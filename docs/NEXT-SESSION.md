@@ -195,6 +195,10 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    rebuild, Scan, Refresh the plan (one line for u-xxhash), the one-step Re-check, then ask the
    chat to migrate u-lz4frame again; then u-xxhash, u-bench, u-lz4io. Not seen yet on a real
    run: a renamed piece's own Rust through the whole judge (u-xxhash will be the first).
+   **2026-11-28:** the fix held in the person's hands. Scan and Refresh the plan recorded the
+   19 names; u-lz4frame went green on its second turn calling `LZ4_XXH32` and three more by
+   their built names, and is accepted: 6 of 9 (59 minutes, $5.86 of plan usage). Next for the
+   person: the one-step Re-check, then u-xxhash, u-bench, u-lz4io.
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 
@@ -501,6 +505,15 @@ What it changes, in the order to take them (each is a decision for the person fi
    functions there that hand out references made from numbers; calls to them from the logic),
    and the contract should say when such a helper is allowed. u-lz4's accepted Rust has no such
    table (49 `unsafe` in a 513-line `ffi.rs`): read it the same way before designing.
+   **Second evidence, 2026-11-28 (u-lz4frame, try a-22e1, green after one repair, 23 checks,
+   15 scenarios, accepted):** the same shape (`logic.rs` no `unsafe`, 69 in `ffi.rs`, an `Env`
+   table), and one thing more. Turn 1 aborted; the repair gets memory from Rust's `System`
+   allocator with alignment 1 and frees it with a made-up layout (size 1), on the stated ground
+   that on this platform the system allocator is malloc and free, because C frees what this
+   piece hands out. It works here and the sanitizers pass; it is not something Rust promises.
+   Not checked: whether the contract's "allowed calls only" is what kept the model from simply
+   declaring C's own `malloc` and `free`. If so, the judge pushed the model to the worse
+   answer, and a piece that shares memory ownership with C should be allowed those two calls.
 5. **One fingerprint per failure** (check, failure class, function, first labelled line): the
    try list can say "the same failure as try 2", and "Do it All" stops for a new kind only, not
    for each occurrence. Small now; the base of the stop policy later.
