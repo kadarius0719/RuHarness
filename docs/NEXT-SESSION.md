@@ -561,6 +561,14 @@ Added the same day, on what a stopped run may do by itself:
 
 ## Small open items (rechecked against the code on 2026-10-18)
 
+- **What a command changed is not on the screen (the person, 2026-11-28).** After Refresh the
+  plan recorded u-xxhash's built names, the cockpit said only "Refresh the plan — done (0 s)";
+  the one line that mattered ("this build puts LZ4_ in front of its 19 function names …") was in
+  the log and behind Details. The person ran it twice and reported "I don't see any new line".
+  Wanted: after Scan and Refresh the plan, the status line carries the command's own change
+  line (or "no changes"), one plain line. Also seen the same day: `plan`'s closing "next" line
+  names `gen-driver u-util`, a blocked piece.
+
 - The ask prompt still asks for fields "in this order" (crates/harness-llm/src/projectask.rs);
   nothing checks the order. Keep it, or drop it and re-record the trace keys.
 - Ask's answer line says "in <program> it did not link"; it could add "when the map was made" like
