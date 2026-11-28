@@ -110,6 +110,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-25 — **The outer loop turned on for lz4, and a ninth wall on the way** — Anthropic's Messages API port read; the whole-program check and 15 scenarios pass on a copy with the three accepted pieces; `features map` stopped on lz4's macro-static helpers and now takes a function's identity from the facts; the scenarios run 9 of u-lz4's 49 functions, which is what the program uses.
 - 2026-11-27 — **One Re-check for every piece the program has left behind** — an accept changes the program as it stands, so every other piece in Rust goes `features=behind(program)`; `harness verify --behind` and one cockpit action re-check them all, in plan order, stopping at the first that is not green; the rule itself is kept.
 - 2026-11-27 — **A build that puts a prefix in front of a piece's functions is followed, not just flagged** — the scanner reads xxhash.c's two `_update` heads; the plan step records lz4's `LZ4_` rename in `link_names`; `symbols` stay the source's and every place a name meets the linker asks for the built name; a rename the plan cannot explain stops `migrate` and `gen-driver` before any model time.
+- 2026-11-28 — **A waiting try can be dropped: set aside, never deleted** — `harness drop-try` moves a try in progress and its unanswered request to `units/<id>/dropped/`, keeping the answered turns for a free replay; "waiting" and the answer file come from the try's record; the cockpit's Drop the waiting try, Keep it first.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -4859,3 +4860,50 @@ still flagged, not followed. The boundary check (opt-in, none of lz4's pieces) r
 functions at the C source level with `-D` flags, which a header that renames by macro would
 collide with: a compile error, so loud. The TRACTOR benchmark's per-symbol cases match plan
 `symbols` by the source's name, which is what their C calls.
+
+## 2026-11-28 — A waiting try can be dropped: set aside, never deleted
+
+**Seen.** The eighth wall (2026-11-11): u-lz4 read "waiting for your answer" because of an
+October try posed under an old contract that nobody would ever answer, and the cockpit had no
+way out; the person removed the try by hand. Task 1 of the guards (2026-11-27) then greyed Scan
+and Refresh the plan while any question is open, which made a dead question block more. Two
+weaknesses sat under it: the answer file the cockpit named was "the newest request without a
+response" under the piece's traces, so a stray request named the wrong file; and a verified
+piece with a new try waiting did not count as a question open.
+
+**Decided.**
+- `harness drop-try <unit> [--attempt <id>]` (harness-core `waiting::drop_try`, a thin CLI
+  under the writer lock) acts on the piece's tries in progress, both stages. **Drop means set
+  aside, not delete**: the record folder moves whole to `units/<id>/dropped/<id>/` (`-2`, `-3`
+  for a second drop of the same id) and the request it waited on to `…/unanswered/`. Why: the
+  turns and the money already spent on them are evidence a person may want to read, and a move
+  can be undone by hand, a delete cannot. The answered request/response pairs stay in the traces
+  folder, the record/replay store: a fresh `migrate` of the same question is the same try (its
+  id comes from the question), replays them at no cost and poses the waited-on question again
+  (tested); a changed question is a new try. An `attempts/` or `driver-attempts/` folder left
+  empty is removed, because the latter's existence marks a generated driver. The command
+  refuses nothing else; the cockpit decides when to offer it.
+- "Waiting" and the answer file come from the try's record: the first request by its tie to the
+  record's id (exact); a repair's request, which the record does not name (the record is
+  written after a turn, the next request after it), as the newest unanswered request in the
+  try's own traces folder that is not older than the record and no other try's first. A request
+  with no try in progress behind it is nobody's. The attempt schema is unchanged: a field naming
+  the next key would have needed every writer and the replay's byte-identity reconsidered, for a
+  case the time rule covers on one machine.
+- A piece has a question open whenever a try of it is in progress, whatever its state.
+- The cockpit's **Drop the waiting try** (the piece's menu, the try's row) runs the command after
+  a confirm with Keep it first, naming the try, its stage, how long ago it asked, its turns and
+  the tokens spent when recorded (the record holds no money). Greyed while the chat answers the
+  piece, by the one guard. The refusals of task 1 now end "…, or drop the waiting try". Not in
+  the chat's tools: dropping is the person's decision.
+
+**Rejected.** Deleting the try (loses the record of what was spent); removing the answered
+traces too (a new try would pay again for the same answers); offering the drop as the Next step
+(answering stays the recommended way; dropping is a choice the person makes).
+
+**Left open.** A repair's request is found by time: a ledger copied to another machine can lose
+the order, and the piece then still waits (and can be dropped) but names no answer file. A
+verified piece with a new try waiting says "in Rust and checked" as its Next step.
+
+**Revisit when** a run shows a repair's answer file misnamed, or the attempt schema changes for
+another reason (then record the next request's key in it).

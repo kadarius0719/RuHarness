@@ -1,0 +1,427 @@
+//! Tries that wait (docs/SCHEMAS.md "Tries set aside"): an attempt record
+//! whose `outcome` is `in-progress`, of either stage, and the hand-off it
+//! stopped at — read from the record, never from "the newest request without
+//! a response", so a stray request file cannot hold a piece waiting or name
+//! the wrong answer file. And the way out of one nobody answers: `harness
+//! drop-try` sets it aside under `units/<id>/dropped/`, where no reader looks
+//! for tries or for pending requests.
+
+use crate::attempts::{self, AttemptRecord};
+use crate::error::Error;
+use crate::ledger::Ledger;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// `migration/units/<unit>/dropped/`: the tries set aside. No reader of
+/// attempts (`attempts/`, `driver-attempts/`) or of hand-offs (`traces/`,
+/// `driver-traces/`) looks here; each try is one folder, its record folder
+/// moved whole, with its unanswered request(s) under [`UNANSWERED_DIR`].
+pub const DROPPED_DIR: &str = "dropped";
+/// `dropped/<id>/unanswered/`: the request file(s) the try waited on.
+pub const UNANSWERED_DIR: &str = "unanswered";
+/// How many entries of a traces folder are looked at.
+const MAX_SCAN: usize = 65_536;
+
+/// A try in progress and the hand-off it waits on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingTry {
+    /// Its record.
+    pub record: AttemptRecord,
+    /// The folder its record lives in (`attempts/<id>/` or
+    /// `driver-attempts/<id>/`).
+    pub dir: PathBuf,
+    /// The traces folder its hand-offs are posed in ([`traces_dir`]).
+    pub traces: PathBuf,
+    /// The key of the request it waits on, when one is found there
+    /// ([`waiting_request`]).
+    pub request: Option<String>,
+    /// When its record was last written (after its last turn).
+    pub written: Option<SystemTime>,
+}
+
+impl WaitingTry {
+    /// A test program's try (`stage: driver`), not a try at the Rust.
+    pub fn is_driver(&self) -> bool {
+        self.record.stage.as_deref() == Some(attempts::DRIVER_STAGE)
+    }
+
+    /// `<traces>/<key>.request.json` of the request it waits on.
+    pub fn request_path(&self) -> Option<PathBuf> {
+        self.request
+            .as_ref()
+            .map(|k| self.traces.join(format!("{k}.request.json")))
+    }
+
+    /// `<traces>/<key>.response.json`: the answer file it waits for.
+    pub fn response_path(&self) -> Option<PathBuf> {
+        self.request
+            .as_ref()
+            .map(|k| crate::traces::response_path(&self.traces, k))
+    }
+
+    /// Input and output tokens its turns recorded, when any did (an
+    /// `external` hand-off records none).
+    pub fn tokens(&self) -> Option<u64> {
+        let known: Vec<u64> = self
+            .record
+            .turns
+            .iter()
+            .flat_map(|t| [t.input_tokens, t.output_tokens])
+            .flatten()
+            .collect();
+        (!known.is_empty()).then(|| known.iter().sum())
+    }
+}
+
+/// The traces folder `record`'s hand-offs are posed in: `traces/` for a try
+/// at the Rust, `driver-traces/` for a test program's, with `chat/` under
+/// it when the chat asked for the try (as `migrate` and `gen-driver` choose
+/// it).
+pub fn traces_dir(ledger: &Ledger, record: &AttemptRecord) -> PathBuf {
+    let stage = if record.stage.as_deref() == Some(attempts::DRIVER_STAGE) {
+        "driver-traces"
+    } else {
+        "traces"
+    };
+    let dir = ledger.unit_dir(&record.unit).join(stage);
+    match record.requester {
+        Some(_) => dir.join(attempts::CHAT_TRACES),
+        None => dir,
+    }
+}
+
+/// The record folder of `record` (`attempts/<id>/`, or `driver-attempts/<id>/`
+/// for a test program's try).
+pub fn record_dir(ledger: &Ledger, record: &AttemptRecord) -> PathBuf {
+    if record.stage.as_deref() == Some(attempts::DRIVER_STAGE) {
+        attempts::driver_attempt_dir(ledger, &record.unit, &record.id)
+    } else {
+        attempts::attempt_dir(ledger, &record.unit, &record.id)
+    }
+}
+
+/// The unanswered requests in `traces` (key, modified), at most
+/// [`MAX_SCAN`] entries looked at.
+fn unanswered(traces: &Path) -> Vec<(String, Option<SystemTime>)> {
+    let Ok(entries) = std::fs::read_dir(traces) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, Option<SystemTime>)> = entries
+        .flatten()
+        .take(MAX_SCAN)
+        .filter_map(|e| {
+            let name = e.file_name();
+            let key = name.to_str()?.strip_suffix(".request.json")?.to_string();
+            if !crate::traces::is_trace_key(&key)
+                || std::fs::symlink_metadata(crate::traces::response_path(traces, &key)).is_ok()
+            {
+                return None;
+            }
+            let modified = e.metadata().ok().and_then(|m| m.modified().ok());
+            Some((key, modified))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The request `record` waits on in its traces folder `traces`, by its
+/// record (`others`: the unit's other tries in progress, whose requests are
+/// theirs):
+///
+/// - While the request the record's id was derived from is there with no
+///   response, that request — the exact tie ([`attempts::first_request_of`]).
+/// - Otherwise the record holds no key for its next turn (a repair's
+///   request is posed after the record is stored, and the schema names only
+///   the turns that were answered): the newest unanswered request there
+///   that is no other try's first request and was written no earlier than
+///   the record — a request older than the try's last turn was not posed by
+///   it.
+///
+/// `None`: no request of it was found (a human try poses none; a request
+///   removed by hand). A request file with no try in progress behind it is
+///   never anyone's.
+pub fn waiting_request(
+    traces: &Path,
+    record: &AttemptRecord,
+    written: Option<SystemTime>,
+    others: &[&AttemptRecord],
+) -> Option<String> {
+    if record.provider_kind == attempts::HUMAN_KIND {
+        return None;
+    }
+    let open = unanswered(traces);
+    if let Some((key, _)) = open
+        .iter()
+        .find(|(k, _)| attempts::first_request_of(record, k))
+    {
+        return Some(key.clone());
+    }
+    open.into_iter()
+        .filter(|(k, _)| !others.iter().any(|o| attempts::first_request_of(o, k)))
+        .filter(|(_, when)| match (when, written) {
+            (Some(when), Some(written)) => *when >= written,
+            _ => true,
+        })
+        .max_by_key(|(k, when)| (*when, k.clone()))
+        .map(|(k, _)| k)
+}
+
+/// When the record in `dir` was last written.
+fn written(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir.join("attempt.json"))
+        .and_then(|m| m.modified())
+        .ok()
+}
+
+/// The tries of a unit in progress, both stages (its tries at the Rust,
+/// then its test program's), each with the request it waits on — from
+/// records already read (`attempts`: migrate's, `driver`: driver
+/// generation's).
+pub fn waiting_of(
+    ledger: &Ledger,
+    attempts: &[AttemptRecord],
+    driver: &[AttemptRecord],
+) -> Vec<WaitingTry> {
+    let in_progress: Vec<&AttemptRecord> = attempts
+        .iter()
+        .chain(driver)
+        .filter(|r| r.outcome == "in-progress")
+        .collect();
+    in_progress
+        .iter()
+        .map(|record| {
+            let dir = record_dir(ledger, record);
+            let traces = traces_dir(ledger, record);
+            let written = written(&dir);
+            let others: Vec<&AttemptRecord> = in_progress
+                .iter()
+                .copied()
+                .filter(|o| o.id != record.id && traces_dir(ledger, o) == traces)
+                .collect();
+            WaitingTry {
+                request: waiting_request(&traces, record, written, &others),
+                record: (*record).clone(),
+                dir,
+                traces,
+                written,
+            }
+        })
+        .collect()
+}
+
+/// The tries of `unit` in progress, both stages, read from the ledger.
+pub fn waiting_tries(ledger: &Ledger, unit: &str) -> Result<Vec<WaitingTry>, Error> {
+    let attempts = attempts::load_unit_attempts(ledger, unit)?;
+    let driver = attempts::load_unit_driver_attempts(ledger, unit)?;
+    Ok(waiting_of(ledger, &attempts, &driver))
+}
+
+/// What setting a try aside did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dropped {
+    /// The try's id.
+    pub id: String,
+    /// A test program's try.
+    pub driver: bool,
+    /// How many turns it had.
+    pub turns: usize,
+    /// The unanswered request(s) moved with it, by key.
+    pub requests: Vec<String>,
+    /// Where it is now (`units/<id>/dropped/<attempt>/`).
+    pub to: PathBuf,
+}
+
+/// `path` is a real folder (never a link).
+fn real_dir(path: &Path) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_dir() => Ok(true),
+        Ok(_) => Err(Error::Invariant(format!(
+            "{} is not a regular folder (links are refused)",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(Error::io(path, e)),
+    }
+}
+
+/// Set `waiting` aside: its record folder moves whole to
+/// `units/<unit>/dropped/<id>/` (`<id>-2`, `-3`, … when a try of that id
+/// was set aside before), and the request it waits on to
+/// `dropped/<id>/unanswered/`. Nothing is deleted: its turns, its candidate
+/// and what it cost stay readable there. The answered request/response
+/// pairs of its earlier turns stay in the traces folder — the record/replay
+/// store a new try of the same question replays for free. An `attempts/`
+/// or `driver-attempts/` folder left empty is removed, so a unit whose only
+/// test-program try was set aside reads as before it (a `driver-attempts/`
+/// folder marks a generated driver). The caller holds the writer lock.
+pub fn drop_try(ledger: &Ledger, waiting: &WaitingTry) -> Result<Dropped, Error> {
+    let record = &waiting.record;
+    if !crate::plan::is_clean_segment(&record.id) || !crate::plan::is_clean_segment(&record.unit) {
+        return Err(Error::Invariant(
+            "the try's id or its piece's is not a plain id; nothing is moved".into(),
+        ));
+    }
+    if !real_dir(&waiting.dir)? {
+        return Err(Error::Invariant(format!(
+            "try {} has no record folder at {}",
+            record.id,
+            waiting.dir.display()
+        )));
+    }
+    let dropped = ledger.unit_dir(&record.unit).join(DROPPED_DIR);
+    if !real_dir(&dropped)? {
+        std::fs::create_dir_all(&dropped).map_err(|e| Error::io(&dropped, e))?;
+    }
+    let mut to = dropped.join(&record.id);
+    let mut n = 2;
+    while std::fs::symlink_metadata(&to).is_ok() {
+        to = dropped.join(format!("{}-{n}", record.id));
+        n += 1;
+    }
+    std::fs::rename(&waiting.dir, &to).map_err(|e| Error::io(&waiting.dir, e))?;
+    let mut requests = Vec::new();
+    if let (Some(key), Some(from)) = (&waiting.request, waiting.request_path()) {
+        if std::fs::symlink_metadata(&from).is_ok() {
+            let into = to.join(UNANSWERED_DIR);
+            std::fs::create_dir_all(&into).map_err(|e| Error::io(&into, e))?;
+            let dest = into.join(format!("{key}.request.json"));
+            std::fs::rename(&from, &dest).map_err(|e| Error::io(&from, e))?;
+            requests.push(key.clone());
+        }
+    }
+    // Only ever an EMPTY folder (a remove_dir of a non-empty one fails).
+    if let Some(parent) = waiting.dir.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+    Ok(Dropped {
+        id: record.id.clone(),
+        driver: waiting.is_driver(),
+        turns: record.turns.len(),
+        requests,
+        to,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, unit: &str, outcome: &str) -> AttemptRecord {
+        AttemptRecord {
+            schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
+            schema_version: attempts::ATTEMPT_SCHEMA_VERSION,
+            id: id.into(),
+            unit: unit.into(),
+            stage: None,
+            provider: "external".into(),
+            provider_kind: "external".into(),
+            model: "m".into(),
+            prompt_digest: String::new(),
+            unit_source: "s".into(),
+            driver: "d".into(),
+            toolchain: vec![],
+            outcome: outcome.into(),
+            turns: vec![],
+            candidate_digest: String::new(),
+            promoted: false,
+            seeded_from: None,
+            steer_note: None,
+            seed_verdict: None,
+            note: None,
+            requester: None,
+            features: String::new(),
+            program: String::new(),
+        }
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let t =
+            std::env::temp_dir().join(format!("ruharness-waiting-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        t
+    }
+
+    /// The first request is found by its tie to the record, whatever else
+    /// waits in the folder; a request with no try in progress behind it is
+    /// nobody's; a repair's is the newest one not older than the record and
+    /// not another try's first.
+    #[test]
+    fn the_request_a_try_waits_on_comes_from_its_record() {
+        let t = scratch("tie");
+        let ledger = Ledger::new(&t);
+        let traces = ledger.unit_dir("u").join("traces");
+        std::fs::create_dir_all(&traces).unwrap();
+        let first = "0123abcd";
+        let id = attempts::attempt_id("u", "s", "d", "external", "m", first);
+        let rec = record(&id, "u", "in-progress");
+        let dir = attempts::attempt_dir(&ledger, "u", &id);
+        std::fs::create_dir_all(&dir).unwrap();
+        rec.store(&dir).unwrap();
+        // A stray request written after the record, and the try's own.
+        std::fs::write(traces.join("ffffffff.request.json"), "{}").unwrap();
+        std::fs::write(traces.join(format!("{first}.request.json")), "{}").unwrap();
+        let w = waiting_tries(&ledger, "u").unwrap();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].request.as_deref(), Some(first));
+        assert_eq!(
+            w[0].response_path().unwrap(),
+            traces.join(format!("{first}.response.json"))
+        );
+        // Answered: the try waits on a later request (a repair), the newest
+        // not older than its record.
+        std::fs::write(traces.join(format!("{first}.response.json")), "{}").unwrap();
+        let w = waiting_tries(&ledger, "u").unwrap();
+        assert_eq!(w[0].request.as_deref(), Some("ffffffff"));
+        // No try in progress: nothing waits, whatever request is there.
+        let mut done = rec.clone();
+        done.outcome = "red".into();
+        done.store(&dir).unwrap();
+        assert!(waiting_tries(&ledger, "u").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// Dropping moves the record folder and the unanswered request under
+    /// `dropped/`, keeps the answered pairs, removes an emptied record
+    /// folder, and a second drop of the same id gets its own folder.
+    #[test]
+    fn a_dropped_try_is_set_aside_not_deleted() {
+        let t = scratch("drop");
+        let ledger = Ledger::new(&t);
+        let traces = ledger.unit_dir("u").join("driver-traces");
+        std::fs::create_dir_all(&traces).unwrap();
+        let first = "0123abcd";
+        let id = attempts::driver_attempt_id("u", "s", "external", "m", first);
+        for round in 0..2 {
+            let mut rec = record(&id, "u", "in-progress");
+            rec.stage = Some("driver".into());
+            let dir = attempts::driver_attempt_dir(&ledger, "u", &id);
+            std::fs::create_dir_all(&dir).unwrap();
+            rec.store(&dir).unwrap();
+            std::fs::write(traces.join(format!("{first}.request.json")), "{}").unwrap();
+            std::fs::write(traces.join("00000001.request.json"), "{}").unwrap();
+            std::fs::write(traces.join("00000001.response.json"), "{}").unwrap();
+            let w = waiting_tries(&ledger, "u").unwrap();
+            let d = drop_try(&ledger, &w[0]).unwrap();
+            assert!(d.driver);
+            assert_eq!(d.requests, vec![first.to_string()]);
+            let want = if round == 0 {
+                ledger.unit_dir("u").join("dropped").join(&id)
+            } else {
+                ledger.unit_dir("u").join("dropped").join(format!("{id}-2"))
+            };
+            assert_eq!(d.to, want);
+            assert!(want.join("attempt.json").is_file());
+            assert!(want
+                .join("unanswered")
+                .join(format!("{first}.request.json"))
+                .is_file());
+            assert!(!traces.join(format!("{first}.request.json")).exists());
+            assert!(traces.join("00000001.response.json").is_file());
+            assert!(!ledger.unit_dir("u").join("driver-attempts").exists());
+            assert!(waiting_tries(&ledger, "u").unwrap().is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&t);
+    }
+}

@@ -248,6 +248,10 @@ pub enum Act {
     ProjectAsk,
     /// `project accept <id>`.
     ProjectAccept,
+    /// `drop-try <unit> --attempt=<id>`: a try waiting on a hand-off nobody
+    /// answers, set aside (docs/NEXT-SESSION.md, "Guards while a question is
+    /// open", task 2).
+    DropTry,
 }
 
 impl Act {
@@ -276,6 +280,7 @@ impl Act {
             Act::ProjectMap => "Map the project",
             Act::ProjectAsk => "Ask a model",
             Act::ProjectAccept => "Accept a program",
+            Act::DropTry => "Drop the waiting try",
         }
     }
 
@@ -303,7 +308,8 @@ impl Act {
             | Act::MeasureMore
             | Act::ProjectMap
             | Act::ProjectAsk
-            | Act::ProjectAccept => None,
+            | Act::ProjectAccept
+            | Act::DropTry => None,
         }
     }
 
@@ -2373,6 +2379,13 @@ impl App {
             if run.act == Act::Plan && ending == Ending::Done {
                 self.plan_before = Some(run.plan_changes);
             }
+            // A dropped try is nobody's hand-off any more, the chat's
+            // included.
+            if run.act == Act::DropTry && ending == Ending::Done {
+                if let Some(id) = &run.pending.attempt {
+                    self.asks.table.remove(id);
+                }
+            }
         }
         if let Some(aw) = self.run_awaiting.take() {
             // One entry per awaited attempt.
@@ -2736,6 +2749,26 @@ impl App {
                 p.expect_attempt = Some(id.to_string());
                 Ok(p)
             }
+            // The harness sets the try aside; the cockpit writes nothing.
+            Act::DropTry => {
+                let u = find_unit()?;
+                let id = attempt.ok_or("select the waiting try first")?;
+                if !u.waiting.iter().any(|w| w.record.id == id) {
+                    return Err(format!("try {} is not waiting", short_id(id)));
+                }
+                let rest = vec![
+                    os("drop-try"),
+                    os(&u.unit.id),
+                    os(format!("--attempt={id}")),
+                    self.target_arg(),
+                ];
+                Ok(pending(
+                    self.harness_argv(&rest)?,
+                    format!("Drop try {} of {}", short_id(id), u.unit.id),
+                    Some(&u.unit.id),
+                    Some(id),
+                ))
+            }
             Act::HandEdit => Err("the hand edit is prepared by the editor flow".into()),
             Act::Migrate | Act::GenDriver | Act::Continue => {
                 Err("only the chat asks for this act".into())
@@ -3003,6 +3036,7 @@ impl App {
                 );
                 v
             }
+            Act::DropTry => full.to_vec(),
             Act::Scan => vec![self.scan_words(), format!("Writes: {ledger}/facts.jsonl.")],
             // No "again" the first time (the whole-journey check, item 11).
             Act::Plan if !self.plan_made() => vec![
@@ -3107,6 +3141,52 @@ impl App {
         }
     }
 
+    /// Drop the waiting try's dialog: which piece, which try, how old, how
+    /// many turns and what it cost when the record says, and what happens
+    /// to it — set aside, not deleted.
+    fn drop_try_words(&self, p: &Pending) -> (String, Vec<String>) {
+        let unit = p.unit.as_deref().unwrap_or("the piece");
+        let id = p.attempt.as_deref().unwrap_or_default();
+        let w = self
+            .snapshot
+            .unit(unit)
+            .and_then(|u| u.waiting.iter().find(|w| w.record.id == id));
+        let what = if w.is_some_and(|w| w.is_driver()) {
+            "test program"
+        } else {
+            "Rust"
+        };
+        let mut facts = Vec::new();
+        if let Some(age) = w.and_then(|w| w.written).and_then(|t| t.elapsed().ok()) {
+            facts.push(format!("asked {} ago", age_words(age)));
+        }
+        let turns = w.map_or(0, |w| w.record.turns.len());
+        facts.push(match turns {
+            0 => "no turn answered yet".into(),
+            1 => "1 turn answered".into(),
+            n => format!("{n} turns answered"),
+        });
+        if let Some(t) = w.and_then(|w| w.tokens()) {
+            facts.push(format!("{t} tokens spent"));
+        }
+        (
+            format!("Drop {unit}'s waiting try?"),
+            vec![
+                format!(
+                    "Try {id} of {unit}'s {what} waits for an answer: {}.",
+                    facts.join(", ")
+                ),
+                format!(
+                    "It is set aside, not deleted: its record and its question move to {}/units/\
+                     {unit}/dropped/, and {unit} no longer waits.",
+                    self.snapshot.ledger_rel()
+                ),
+                "Its answered turns stay: asking the same question again replays them at no cost."
+                    .into(),
+            ],
+        )
+    }
+
     /// What Make the test program's driver calls, in words.
     fn driver_calls(&self, unit: &str) -> String {
         let symbols: Vec<String> = self
@@ -3142,6 +3222,7 @@ impl App {
             }
             Act::SaveFeatures => self.save_features_words(p),
             Act::SaveWorkloads => self.save_workloads_words(p),
+            Act::DropTry => self.drop_try_words(p),
             Act::Measure | Act::MeasureProgram | Act::MeasureMore => self.measure_words(
                 p,
                 harness_oracle::perf_launcher_cache,
@@ -3573,6 +3654,13 @@ impl App {
                 b.label = "Accept".into();
             }
         }
+        // Dropping a try: the safe choice keeps it.
+        if matches!(&purpose, Purpose::Act(p) if p.act == Act::DropTry) {
+            if let [safe, go, ..] = dialog.buttons.as_mut_slice() {
+                safe.label = "Keep it".into();
+                go.label = "Drop it".into();
+            }
+        }
         // A confirm that would stop the chat while it answers: the safe
         // button keeps it running, the other says it goes on anyway.
         let anyway = match &purpose {
@@ -3794,6 +3882,26 @@ impl App {
                     .ok_or_else(|| format!("try {a} is not waiting on this cockpit"))?;
                 if !response_present(&aw.path) {
                     return Err(format!("no response yet at {}", aw.path.display()));
+                }
+                Ok(())
+            }
+            // Still waiting, on the record as it is now.
+            Act::DropTry => {
+                let (Some(u), Some(a)) = (p.unit.as_deref(), p.attempt.as_deref()) else {
+                    return Err("no try".into());
+                };
+                let dir = if harness_core::attempts::is_driver_attempt(a) {
+                    harness_core::attempts::driver_attempt_dir(&ledger, u, a)
+                } else {
+                    harness_core::attempts::attempt_dir(&ledger, u, a)
+                };
+                let r = AttemptRecord::load(&dir)
+                    .map_err(|_| format!("try {} is no longer waiting — press g", short_id(a)))?;
+                if r.outcome != "in-progress" {
+                    return Err(format!(
+                        "try {} is no longer waiting — press g",
+                        short_id(a)
+                    ));
                 }
                 Ok(())
             }
@@ -4473,6 +4581,19 @@ impl App {
                     .into(),
                 "It refuses when the file changed since you started the draft: nothing of yours \
                  is overwritten."
+                    .into(),
+            ],
+            Act::DropTry => vec![
+                "A try waits when it stopped to ask a model and the answer never came: the \
+                 piece then reads \"waiting for your answer\" until someone answers."
+                    .into(),
+                "Dropping it is the way out when nobody will: the harness moves the try aside, \
+                 so Scan, Refresh the plan and a new try are free again. Its record, its turns \
+                 and the question stay readable in the dropped/ folder."
+                    .into(),
+                "Asking again later poses the same question if nothing changed (the turns \
+                 already answered are replayed, at no cost), or a new one if the C or the plan \
+                 changed since."
                     .into(),
             ],
             _ => vec!["The dialog says all this act does.".into()],
@@ -6413,8 +6534,10 @@ impl App {
                         .awaiting
                         .iter()
                         .any(|aw| aw.attempt.as_deref() == Some(a.as_str()))
-                        || (at.record.outcome == "in-progress"
-                            && self.pending_answer(unit).is_some());
+                        || unit
+                            .waiting
+                            .iter()
+                            .any(|w| w.record.id == *a && w.request.is_some());
                     let mut word = at.record.outcome.replace('-', " ");
                     if waiting {
                         word = "waiting for your answer".into();
@@ -6942,6 +7065,18 @@ pub(crate) fn pieces_words(n: usize) -> String {
     format!("{n} piece{}", if n == 1 { "" } else { "s" })
 }
 
+/// How long ago, in words: "under a minute", "5 min", "3 h", "2 days".
+pub(crate) fn age_words(age: Duration) -> String {
+    let s = age.as_secs();
+    match s {
+        0..=59 => "under a minute".into(),
+        60..=3599 => format!("{} min", s / 60),
+        3600..=86_399 => format!("{} h", s / 3600),
+        86_400..=172_799 => "1 day".into(),
+        _ => format!("{} days", s / 86_400),
+    }
+}
+
 /// The Next step when `n` pieces are behind the program as it stands.
 pub(crate) fn recheck_behind_next(n: usize) -> String {
     format!(
@@ -7087,6 +7222,7 @@ pub(crate) mod tests {
             Act::ProjectMap,
             Act::ProjectAsk,
             Act::ProjectAccept,
+            Act::DropTry,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -7112,7 +7248,8 @@ pub(crate) mod tests {
                 | Act::MeasureMore
                 | Act::ProjectMap
                 | Act::ProjectAsk
-                | Act::ProjectAccept => {}
+                | Act::ProjectAccept
+                | Act::DropTry => {}
             }
         }
         for act in all {

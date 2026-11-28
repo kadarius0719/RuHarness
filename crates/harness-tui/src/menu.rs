@@ -220,6 +220,7 @@ fn on_a_piece(act: Act) -> bool {
             | Act::GenDriver
             | Act::Measure
             | Act::MeasureMore
+            | Act::DropTry
     )
 }
 
@@ -263,24 +264,50 @@ impl App {
             .map(|h| format!("busy: `{}` (checked just now)", h.command))
     }
 
-    /// The pieces with a question open (a try in progress stopped at a
-    /// hand-off: `Waiting`, or `ChatAnswering`), in plan order, each with
-    /// whether the cockpit's chat is answering it right now.
+    /// The pieces with a question open — a try of it in progress, whatever
+    /// the piece's state (a verified piece with a new try waiting too) — in
+    /// plan order, each with whether the cockpit's chat is answering it
+    /// right now.
     pub fn open_questions(&self) -> Vec<(String, bool)> {
         self.snapshot
             .units
             .iter()
-            .enumerate()
-            .filter_map(|(u, unit)| {
+            .filter_map(|unit| {
                 let id = &unit.unit.id;
                 let answering = self.chat_answering(id);
-                let open = answering
-                    || self.files.units.get(u).is_some_and(|i| {
-                        matches!(i.state, UnitState::Waiting | UnitState::ChatAnswering)
-                    });
+                let open = answering || !unit.waiting.is_empty();
                 open.then(|| (id.clone(), answering))
             })
             .collect()
+    }
+
+    /// "Drop the waiting try" items of piece `u`, one per try of it in
+    /// progress (`attempt`: only that try, from its own row), each naming
+    /// its try when the piece has several. While the chat answers the
+    /// piece they are greyed by [`App::question_guard`], with its words.
+    fn drop_items(&self, u: usize, attempt: Option<&str>, items: &mut Vec<Item>) {
+        let unit = &self.snapshot.units[u];
+        let tries = &unit.waiting;
+        for w in tries
+            .iter()
+            .filter(|w| attempt.is_none_or(|a| a == w.record.id))
+        {
+            let label = if tries.len() == 1 || attempt.is_some() {
+                Act::DropTry.label().to_string()
+            } else {
+                format!(
+                    "{} ({}, its {})",
+                    Act::DropTry.label(),
+                    crate::app::short_id(&w.record.id),
+                    if w.is_driver() {
+                        "test program"
+                    } else {
+                        "Rust"
+                    }
+                )
+            };
+            items.push(self.act_item(label, Act::DropTry, Some(unit), Some(&w.record.id)));
+        }
     }
 
     /// Why an act that changes what a question is posed against (the facts,
@@ -293,9 +320,7 @@ impl App {
         let way = if *answering {
             "wait for it, or stop the chat with Esc in the chat pane"
         } else {
-            // Task 2 ("Drop the waiting try", docs/NEXT-SESSION.md) adds
-            // its way out here: "…, or drop the waiting try".
-            "answer it first (open the piece)"
+            "answer it first (open the piece), or drop the waiting try"
         };
         let chat = if *answering {
             " (the chat is answering it)"
@@ -342,7 +367,8 @@ impl App {
             return (answer > 0).then(|| {
                 format!(
                     "tool {id} has a question open — accepting it again would leave its answer \
-                     without a home; open the tool and answer it first"
+                     without a home; open the tool and answer it first, or drop its waiting try \
+                     there"
                 )
             });
         }
@@ -796,6 +822,10 @@ impl App {
             Selection::Unit(_) | Selection::Crate(_) => {
                 if let Some(u) = owner {
                     self.unit_items(u, false, &mut items);
+                    // The way out of a question nobody answers.
+                    if matches!(sel, Selection::Unit(_)) {
+                        self.drop_items(u, None, &mut items);
+                    }
                 }
             }
             _ => {}
@@ -1020,6 +1050,9 @@ impl App {
             .any(|aw| aw.attempt.as_deref() == Some(id))
         {
             items.push(self.act_item("Resume".into(), Act::Resume, Some(unit), Some(id)));
+        }
+        if !finished {
+            self.drop_items(u, Some(id), items);
         }
     }
 }

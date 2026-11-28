@@ -2749,3 +2749,37 @@ staticlibs, staticlibs callers' first.
   no question is posed`, or `error: <unit> calls <callee>, whose build gives its functions …`
   (no "invalid plan:": the plan is right). harness-llm refuses the same again, as an invalid
   plan, for every other caller (harness-mcp, the cockpit's chat).
+
+# Tries set aside: `harness drop-try` (2026-11-28; additive)
+
+A **waiting try** is an attempt record of either stage whose `outcome` is `in-progress`. The
+request it waits on is read from its record (harness-core `waiting`), never "the newest
+request without a response": in its own traces folder (`traces/` or `driver-traces/`, with
+`chat/` under it for a `requester: chat` try), the request its id was derived from while that
+one has no response; otherwise (a repair: the record holds no key for its next turn) the
+newest unanswered request there that is no other waiting try's first request and is not older
+than the record's last write. A request file with no waiting try behind it is nobody's: no
+piece waits on it. A human try poses no request.
+
+`harness drop-try <UNIT> [--attempt <ID>]` sets the unit's waiting tries aside, both stages
+(`--attempt`: only that one). It takes the ledger's writer lock and refuses nothing else.
+
+- `units/<id>/dropped/<attempt-id>/` — the try's record folder (`attempts/<id>/` or
+  `driver-attempts/<id>/`) moved whole: `attempt.json`, its candidate, its verdicts. A second
+  drop of the same id goes to `<attempt-id>-2/`, then `-3/`, …
+- `units/<id>/dropped/<attempt-id>/unanswered/<key>.request.json` — the request it waited on.
+- Nothing is deleted. The answered request/response pairs of its earlier turns stay in the
+  traces folder (the record/replay store). An `attempts/` or `driver-attempts/` folder left
+  empty is removed (a `driver-attempts/` folder marks a generated driver).
+- No reader of tries or hand-offs looks under `dropped/`; `--adopt` deletes a dropped try's
+  `candidate/target/` as it does an attempt's.
+- Output, one line per try: `drop-try: <unit> — try <id> of its Rust|test program set aside in
+  <ledger>/units/<unit>/dropped/<id> (<n> turns, its unanswered question with it)`, the last
+  line ending `; the piece is no longer waiting` (or how many other tries still wait). Exit 0.
+- Refusals (exit 1): `drop-try: <unit> has no try waiting — nothing to drop`; with
+  `--attempt`, `drop-try: <unit> has no try <id> waiting — nothing to drop`; an unknown unit,
+  as everywhere.
+- A new `migrate` (or `gen-driver`) of the same piece afterwards, with the same question, is
+  the same try (its id is derived from the question): its answered turns replay from the
+  traces at no cost and the question it waited on is posed again. A changed question (other C,
+  plan, model) is a new try with a question of its own.

@@ -1480,7 +1480,7 @@ fn the_project_view_after_an_accept() {
         again.and_then(|i| i.greyed.as_deref()),
         Some(
             "tool t-lzg has a question open — accepting it again would leave its answer without \
-             a home; open the tool and answer it first"
+             a home; open the tool and answer it first, or drop its waiting try there"
         )
     );
     code(&mut app, KeyCode::Esc);

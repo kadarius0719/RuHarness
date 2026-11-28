@@ -342,7 +342,7 @@ ideas, the first two the ones that matter most to us:
   and listed with the rest kept; files a piece writes compared as output (for `lz4io.c`); the
   report's headline says how much runs in Rust, not only that nothing mismatches.
 
-## Guards while a question is open (the person, 2026-11-27): task 1 built, task 2 next
+## Guards while a question is open (the person, 2026-11-27): tasks 1 and 2 built
 
 The person, after being told what to avoid while the chat answers: "we need to put guards in
 place, if we haven't already, to stop a user from breaking things." What exists: one command at
@@ -377,14 +377,34 @@ command on it or opens an editor on its code. Not guarded: Map the project, the 
 workloads files, speed, the Re-checks of other pieces. Quit, New chat and leaving for another
 screen say what is lost and put "Keep it running" first; the chat column's `[×]` only folds the
 column, so it asks nothing. One guard (`App::question_guard`) serves the menu and the confirm.
-Not covered: a verified piece with a new try waiting does not count as a question open; the
-command line does not warn.
+Not covered: a verified piece with a new try waiting does not count as a question open (task 2
+covers it); the command line does not warn.
 
 **Task 2, the way out: "Drop the waiting try".** Designed 2026-11-11 (item 5 above, the eighth
 wall), never built: on a piece whose question is open and that nobody is answering, remove the
 in-progress try and its unanswered request after a confirm, through a harness command (the
 cockpit writes nothing itself); and read "waiting" from the try's record, not from "newest
 request without a response". Every refusal of task 1 then has its way out.
+
+**Task 2 as built (2026-11-28; DECISIONS 2026-11-28).** `harness drop-try <unit> [--attempt
+<id>]` sets a piece's tries in progress aside, both stages, under the writer lock: each record
+folder moves whole to `units/<id>/dropped/<id>/` and the request it waited on to
+`dropped/<id>/unanswered/`; nothing is deleted, the answered turns stay in the traces, an
+emptied `attempts/` or `driver-attempts/` folder is removed. A fresh migrate of the same
+question is the same try: its answered turns replay for free and the same question is posed
+again (proven in `crates/harness-cli/tests/drop_try.rs`, a format turn and its repair); a
+changed question is a new try. "Waiting" and the answer file now come from the try's record
+(harness-core `waiting`): the first request by its tie to the record's id, a repair's (the
+record holds no key for it) as the newest unanswered request in the try's own traces folder not
+older than the record and no other try's first; a request with no try in progress behind it
+is nobody's. A piece has a question open whenever a try of it is in progress, a verified piece
+too. The cockpit's **Drop the waiting try** (the piece's menu, and the try's row) asks first
+(`Drop u-lz4frame's waiting try?`, Keep it first), runs the command, is greyed while the chat
+answers the piece; the refusals now end "…, or drop the waiting try". Left open: a repair's
+request is found by time, not by a key in the record (an `external` try copied between machines
+may lose its answer file's name, though it still waits and can be dropped); a verified piece
+with a new try waiting still reads "in Rust and checked" in its Next step; the command line
+still does not warn before Scan or Refresh with a question open.
 
 **Later.** The same warning from the command line (`harness scan`/`plan` with a question open).
 

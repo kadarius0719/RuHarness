@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod bench;
+mod drop_try;
 mod features;
 mod gen_driver;
 mod hand_edit;
@@ -116,6 +117,7 @@ impl Cmd {
             | Cmd::Override { target, .. }
             | Cmd::Promote { target, .. }
             | Cmd::GenDriver { target, .. }
+            | Cmd::DropTry { target, .. }
             | Cmd::SyncRuntime { target, .. } => project(&target.target),
             Cmd::Features { cmd } => match cmd {
                 FeaturesCmd::Init { target }
@@ -155,6 +157,7 @@ impl Cmd {
             | Cmd::Override { target, .. }
             | Cmd::Promote { target, .. }
             | Cmd::GenDriver { target, .. }
+            | Cmd::DropTry { target, .. }
             | Cmd::SyncRuntime { target, .. } => target,
             Cmd::Features { cmd } => match cmd {
                 FeaturesCmd::Init { target }
@@ -425,6 +428,20 @@ enum Cmd {
         /// cut short — its writer gone midway — is refused, never filed
         #[arg(long, requires = "answer")]
         answer_bytes: Option<u64>,
+    },
+    /// Set aside a unit's tries waiting on a hand-off nobody answers (both
+    /// stages): each record and its unanswered request move to
+    /// migration/units/<UNIT>/dropped/, nothing is deleted, and the piece no
+    /// longer waits. A new try of the same question replays the answered
+    /// turns for free
+    DropTry {
+        /// Unit id from plan.toml
+        unit: String,
+        /// Only this try (`a-…`, or `d-…` for a test program's)
+        #[arg(long)]
+        attempt: Option<String>,
+        #[command(flatten)]
+        target: TargetArg,
     },
     /// Refresh the generated runtime view (AGENTS.md managed block)
     SyncRuntime {
@@ -918,6 +935,11 @@ fn run(cmd: Cmd) -> Result<u8> {
             allow_unsandboxed,
         } => promote::cmd_promote(unit, attempt, target, replace, allow_unsandboxed),
         Cmd::SyncRuntime { target, check } => cmd_sync_runtime(target, check),
+        Cmd::DropTry {
+            unit,
+            attempt,
+            target,
+        } => drop_try::cmd_drop_try(unit, attempt, target),
         Cmd::Bench { cmd } => bench::run(cmd),
         Cmd::GenDriver {
             unit,

@@ -17,7 +17,7 @@ const MODEL: &str = "claude-opus-5-5";
 const TRY: &str = "a-0000000000c1";
 
 const NOBODY: &str = "u-cache has a question open — this would leave its answer without a \
-                      home; answer it first (open the piece)";
+                      home; answer it first (open the piece), or drop the waiting try";
 const ANSWERING: &str = "u-cache has a question open (the chat is answering it) — this would \
                          leave its answer without a home; wait for it, or stop the chat with \
                          Esc in the chat pane";
@@ -182,6 +182,7 @@ fn starting(action: &Action) -> bool {
                 | Act::GenDriver
                 | Act::Measure
                 | Act::MeasureMore
+                | Act::DropTry
         ) | Action::ChooseAttempt(_)
             | Action::HandEdit
             | Action::Modify
@@ -246,6 +247,7 @@ fn acts_on_the_piece_the_chat_answers_wait() {
         Act::GenDriver,
         Act::Measure,
         Act::MeasureMore,
+        Act::DropTry,
     ] {
         assert_eq!(
             app.question_guard(act, Some("u-cache"), false).as_deref(),
@@ -513,4 +515,256 @@ fn closing_the_chat_while_it_answers_asks() {
     app.choose(&open_tool);
     arm(&mut app);
     assert_eq!(key(&mut app, 'y'), Command::OpenTool("t".into()));
+}
+
+// ----- task 2: the way out, "Drop the waiting try" ----------------------
+
+/// The item that drops a try, on the selected row's menu.
+fn drop_item(app: &App) -> Item {
+    app.menu_items()
+        .into_iter()
+        .find(|i| i.action == Action::Act(Act::DropTry))
+        .unwrap_or_else(|| panic!("no drop item: {:?}", app.menu_items()))
+}
+
+/// A piece whose try waits and that nobody is answering offers the way
+/// out, on its row and on the try's: a confirm that says what is set aside,
+/// the safe choice first, then the harness command (the cockpit writes
+/// nothing). The Next step still points at answering. While the chat
+/// answers the piece the item is greyed with the chat's words, and a
+/// dialog opened before is refused at confirm.
+#[test]
+fn a_waiting_try_can_be_dropped_when_nobody_answers_it() {
+    let tmp = TmpDir::new("guards-drop");
+    let mut app = open_app("guards-drop", &tmp);
+    app.focus = crate::app::Focus::View;
+    let target = app.config.target.display().to_string();
+    for sel in [
+        Selection::Unit("u-cache".into()),
+        Selection::Attempt("u-cache".into(), TRY.into()),
+    ] {
+        app.select(sel.clone());
+        let it = drop_item(&app);
+        assert_eq!(it.label, "Drop the waiting try", "{sel:?}");
+        assert_eq!(it.greyed, None, "{sel:?}");
+        assert!(!it.model);
+        let argv: Vec<String> = it
+            .pending
+            .as_ref()
+            .expect("its command")
+            .argv
+            .iter()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            [
+                "--json".to_string(),
+                "drop-try".into(),
+                "u-cache".into(),
+                format!("--attempt={TRY}"),
+                format!("--target={target}"),
+            ],
+            "{sel:?}"
+        );
+    }
+    // The Next step keeps pointing at answering.
+    app.select(Selection::Unit("u-cache".into()));
+    let next = app.advice(&app.selection.clone()).unwrap();
+    assert!(
+        next.text.starts_with("waiting for your answer"),
+        "{}",
+        next.text
+    );
+    assert_ne!(next.action, Some(Action::Act(Act::DropTry)));
+    // The confirm: what is set aside, Keep it first and focused.
+    let p = drop_item(&app).pending.unwrap();
+    app.ask(p.clone());
+    let (title, body, buttons, focus) = shown(&app);
+    assert_eq!(title, "Drop u-cache's waiting try?");
+    assert_eq!(body.len(), 3, "{body:#?}");
+    assert!(
+        body[0].starts_with(&format!(
+            "Try {TRY} of u-cache's Rust waits for an answer: asked under a minute ago, no turn \
+             answered yet"
+        )),
+        "{body:#?}"
+    );
+    assert!(
+        body[1].starts_with("It is set aside, not deleted: its record and its question move to ")
+            && body[1].contains("/units/u-cache/dropped/"),
+        "{body:#?}"
+    );
+    assert_eq!(buttons, vec!["Keep it", "Drop it"]);
+    assert_eq!(focus, 0);
+    arm(&mut app);
+    assert_eq!(code(&mut app, KeyCode::Enter), Command::None);
+    assert_eq!(app.mode, Mode::Normal);
+    // Drop it: the harness command runs.
+    let (got, _) = confirm(&mut app, p.clone());
+    assert!(
+        matches!(&got, Command::Spawn(s) if s.act == Act::DropTry && s.argv == p.argv),
+        "{got:?}"
+    );
+    // While the chat answers it: greyed with the chat's words, refused by
+    // the argv builder and again at confirm.
+    answer(&mut app);
+    app.select(Selection::Unit("u-cache".into()));
+    assert_eq!(drop_item(&app).greyed.as_deref(), Some(CHAT_ANSWERS_PIECE));
+    assert_eq!(
+        app.act_argv(Act::DropTry, Some("u-cache"), Some(TRY), None),
+        Err(CHAT_ANSWERS_PIECE.to_string())
+    );
+    let (got, said) = confirm(&mut app, p);
+    assert_eq!(got, Command::None);
+    assert!(said.contains(CHAT_ANSWERS_PIECE), "{said}");
+}
+
+/// After the drop ran: the chat's hand-off of that try is forgotten, and
+/// once the ledger reads without it the piece no longer has a question
+/// open, so Scan and Refresh the plan are free again.
+#[test]
+fn after_a_drop_the_piece_no_longer_waits() {
+    use std::os::unix::process::ExitStatusExt;
+    let tmp = TmpDir::new("guards-dropped");
+    let mut app = open_app("guards-dropped", &tmp);
+    app.select(Selection::Unit("u-cache".into()));
+    let p = drop_item(&app).pending.unwrap();
+    // The chat had posed it, and is between turns.
+    answer(&mut app);
+    app.chat.turn = false;
+    app.sync_chat_answering();
+    app.on_spawned(&p);
+    app.on_child_msg(crate::spawn::ChildMsg::event(
+        crate::events::Event::Message {
+            text: format!("drop-try: u-cache — try {TRY} of its Rust set aside"),
+        },
+    ));
+    // What the harness did: the record moved aside.
+    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+    let from = harness_core::attempts::attempt_dir(&ledger, "u-cache", TRY);
+    let to = ledger.unit_dir("u-cache").join("dropped").join(TRY);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::rename(from, &to).unwrap();
+    app.on_child_exit(std::process::ExitStatus::from_raw(0));
+    app.load_now();
+    assert!(!app.asks.table.contains_key(TRY));
+    assert_eq!(app.open_questions(), vec![]);
+    assert_eq!(app.question_open_refusal(), None);
+    assert!(app.act_argv(Act::Scan, None, None, None).is_ok());
+}
+
+/// A try no longer waiting when the confirm is pressed (dropped, or
+/// answered elsewhere) is not dropped: refused, saying so.
+#[test]
+fn a_try_no_longer_waiting_is_not_dropped() {
+    let tmp = TmpDir::new("guards-drop-gone");
+    let mut app = open_app("guards-drop-gone", &tmp);
+    app.focus = crate::app::Focus::View;
+    app.select(Selection::Unit("u-cache".into()));
+    let p = drop_item(&app).pending.unwrap();
+    let dir = harness_core::attempts::attempt_dir(
+        &harness_core::ledger::Ledger::new(&app.config.target),
+        "u-cache",
+        TRY,
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    let (got, said) = confirm(&mut app, p);
+    assert_eq!(got, Command::None);
+    assert!(said.contains("is no longer waiting"), "{said}");
+}
+
+/// A request file with no try in progress behind it makes no piece wait:
+/// no question open, nothing to drop, no answer file named. And a try
+/// that waits on its first question names that question's answer file,
+/// never a newer stray one.
+#[test]
+fn a_stray_request_makes_no_piece_wait() {
+    let mut app = app_of("targets/zopfli", "guards-stray");
+    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+    let traces = ledger.unit_dir("u-hash").join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    std::fs::write(traces.join("0badf00d.request.json"), "{}").unwrap();
+    assert!(app.reload(true));
+    let u = app
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == "u-hash")
+        .unwrap();
+    assert_ne!(app.files.units[u].state, UnitState::Waiting);
+    assert!(app.snapshot.units[u].waiting.is_empty());
+    assert_eq!(app.open_questions(), vec![]);
+    assert_eq!(app.question_open_refusal(), None);
+    app.select(Selection::Unit("u-hash".into()));
+    assert!(app
+        .menu_items()
+        .iter()
+        .all(|i| i.action != Action::Act(Act::DropTry)));
+    let next = app.advice(&app.selection.clone()).unwrap();
+    assert!(!next.text.contains("0badf00d"), "{}", next.text);
+
+    // A try of u-hash waiting on its first question (its id derived from
+    // that request's key), and a stray request written after it.
+    let seed = app.snapshot.unit("u001-katajainen").unwrap().attempts[0]
+        .record
+        .clone();
+    let key = "0123abcd";
+    let id = harness_core::attempts::attempt_id_with(
+        "u-hash",
+        &seed.unit_source,
+        &seed.driver,
+        &seed.provider_kind,
+        &seed.model,
+        key,
+        seed.requester.as_deref(),
+    );
+    let record = harness_core::attempts::AttemptRecord {
+        id: id.clone(),
+        unit: "u-hash".into(),
+        outcome: "in-progress".into(),
+        turns: vec![],
+        candidate_digest: String::new(),
+        promoted: false,
+        seeded_from: None,
+        steer_note: None,
+        ..seed
+    };
+    let dir = harness_core::attempts::attempt_dir(&ledger, "u-hash", &id);
+    std::fs::create_dir_all(&dir).unwrap();
+    record.store(&dir).unwrap();
+    std::fs::write(traces.join(format!("{key}.request.json")), "{}").unwrap();
+    std::fs::write(traces.join("ffffffff.request.json"), "{}").unwrap();
+    assert!(app.reload(true));
+    assert_eq!(app.files.units[u].state, UnitState::Waiting);
+    let next = app.advice(&app.selection.clone()).unwrap();
+    assert!(
+        next.text.contains(&format!("{key}.response.json")),
+        "{}",
+        next.text
+    );
+    assert_eq!(app.open_questions(), vec![("u-hash".to_string(), false)]);
+}
+
+/// A verified piece with a new try waiting has a question open too: the
+/// acts that change the question wait for it, and it offers the way out.
+#[test]
+fn a_verified_piece_with_a_try_waiting_has_a_question_open() {
+    let mut app = app_of("targets/zopfli", "guards-verified");
+    waiting_try(&app, "u001-katajainen", "a-0000000000c3", false);
+    assert!(app.reload(true));
+    assert_eq!(
+        app.open_questions(),
+        vec![("u001-katajainen".to_string(), false)]
+    );
+    assert_eq!(
+        app.question_open_refusal().as_deref(),
+        Some(
+            "u001-katajainen has a question open — this would leave its answer without a home; \
+             answer it first (open the piece), or drop the waiting try"
+        )
+    );
+    app.select(Selection::Unit("u001-katajainen".into()));
+    assert_eq!(drop_item(&app).greyed, None);
 }

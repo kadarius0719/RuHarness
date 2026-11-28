@@ -32,6 +32,7 @@ pub mod text;
 pub mod traces;
 pub mod traits;
 pub mod verdict;
+pub mod waiting;
 pub mod walk;
 
 pub use config::{TargetConfig, TargetContext};

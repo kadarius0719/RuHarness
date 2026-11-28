@@ -167,6 +167,11 @@ pub struct UnitView {
     /// piece ran against a callee nobody has re-checked (the live proof's
     /// first gap).
     pub stale_callees: Vec<String>,
+    /// Its tries in progress, both stages, each with the request it waits
+    /// on — read from the try's own record ([`harness_core::waiting`]): a
+    /// stray request file never makes a piece wait or names its answer
+    /// file.
+    pub waiting: Vec<harness_core::waiting::WaitingTry>,
 }
 
 /// A unit's test program (its differential driver), as `harness gen-driver`
@@ -573,6 +578,11 @@ fn unit_view(
         .oracle_param_str("rust_crate")
         .map(|name| ledger.unit_dir(&unit.id).join(name))
         .filter(|dir| dir.join("Cargo.toml").is_file());
+    // A driver attempt that cannot be read is not shown, as a malformed
+    // superseded.jsonl is not: `bench check` reports it.
+    let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
+    let records: Vec<AttemptRecord> = views.iter().map(|a| a.record.clone()).collect();
+    let waiting = harness_core::waiting::waiting_of(ledger, &records, &driver_attempts);
     Ok(UnitView {
         unit: unit.clone(),
         report,
@@ -591,9 +601,8 @@ fn unit_view(
         ),
         callees: Vec::new(),
         stale_callees: Vec::new(),
-        // A driver attempt that cannot be read is not shown, as a malformed
-        // superseded.jsonl is not: `bench check` reports it.
-        driver_attempts: attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default(),
+        driver_attempts,
+        waiting,
     })
 }
 

@@ -249,40 +249,20 @@ impl App {
         })
     }
 
-    /// The answer file a unit's attempt waits on, when a run of the command
-    /// line left one: the newest request under its traces with no
-    /// response yet (its `.response.json`, not yet written).
-    pub fn pending_answer(&self, unit: &crate::model::UnitView) -> Option<std::path::PathBuf> {
-        let dir = self.snapshot.ledger().unit_dir(&unit.unit.id);
-        let mut found: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
-        // A test program's hand-off waits under driver-traces/ (the
-        // whole-journey check, item 7).
-        for sub in [
-            "traces",
-            "traces/chat",
-            "driver-traces",
-            "driver-traces/chat",
-        ] {
-            let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
-                continue;
-            };
-            for e in entries.flatten().take(10_000) {
-                let name = e.file_name().to_string_lossy().into_owned();
-                let Some(key) = name.strip_suffix(".request.json") else {
-                    continue;
-                };
-                let response = dir.join(sub).join(format!("{key}.response.json"));
-                if response.exists() {
-                    continue;
-                }
-                let when = e
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                found.push((when, response));
-            }
-        }
-        found.into_iter().max().map(|(_, p)| p)
+    /// The try of a unit left waiting on a hand-off, and the answer file it
+    /// waits for — read from the try's own record
+    /// ([`harness_core::waiting`]), never "the newest request without a
+    /// response": a stray request file names nothing. The most recently
+    /// written such try when several wait (a test program's hand-off waits
+    /// under driver-traces/, the whole-journey check, item 7).
+    pub fn pending_answer<'u>(
+        &self,
+        unit: &'u crate::model::UnitView,
+    ) -> Option<(&'u harness_core::waiting::WaitingTry, std::path::PathBuf)> {
+        unit.waiting
+            .iter()
+            .filter_map(|w| w.response_path().map(|p| (w, p)))
+            .max_by_key(|(w, _)| w.written)
     }
 
     /// A waiting piece's Next step (while the chat answers it, that it
@@ -327,8 +307,8 @@ impl App {
         match self.pending_answer(unit) {
             // The command line's try: its answer is the person's (the chat
             // answers only its own tries).
-            Some(path) => {
-                let command = if path.components().any(|c| c.as_os_str() == "driver-traces") {
+            Some((w, path)) => {
+                let command = if w.is_driver() {
                     "gen-driver"
                 } else {
                     "migrate"

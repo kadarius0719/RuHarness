@@ -955,7 +955,8 @@ fn delete_ledger_builds(migration: &Path) -> Result<Vec<PathBuf>, Error> {
             let name = name.to_string_lossy();
             if name.starts_with(".promote-") {
                 remove(&path, &mut deleted)?;
-            } else if name == "attempts" {
+            } else if name == "attempts" || name == crate::waiting::DROPPED_DIR {
+                // A try set aside keeps its candidate folder as it was.
                 for attempt in real_dirs(&path) {
                     let candidate = attempt.join("candidate");
                     if is_real_dir(&candidate) {
