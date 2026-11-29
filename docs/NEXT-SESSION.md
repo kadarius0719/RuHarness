@@ -284,6 +284,21 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    thread-pool paths in line (it creates and frees the pools but hands them no work), which
    is what the C does in this build (`LZ4IO_MULTITHREAD` is 0 off Windows) and would not be
    threaded in a build with threads on: a translation is of one build's settings.
+   **(a) and (b) built and proven the same day** (DECISIONS 2026-11-29): scenario checks
+   compare the files a run leaves; `stdout = "file"`; 32 scenarios; `sys.rs` has
+   `stdout_seek`; the instructions say blocked, never a stand-in. `docs/lz4-features.toml` is
+   now 28 scenarios (13 new). On a copy of the person's project: u-lz4io red on exactly
+   `sparse/output-to-a-file`, the other seven pieces green on all 28; a steered try posed
+   without a model from a-7ce6 carries `stdout_seek`, the blocked rule and the note.
+   **Waiting on the person, in order:** pull and rebuild; save the 28-scenario file (the
+   command, with the digest of their current file, is in the 2026-11-29 hand-over message:
+   `harness features save --expect blake3:51bbd565… --bytes … --target ~/lz4-map <
+   docs/lz4-features.toml`); in the cockpit refresh the feature map and re-check: **u-lz4io
+   will turn red and lose its accepted mark, which is the honest state**; ask the chat to
+   steer u-lz4io from try a-7ce6 with the failing scenario as the note; accept the green try.
+   **Then:** a file piece's test program in its own empty folder; u-bench's decision (the
+   recommendation given: it stays C and the cockpit says so); what the screen says when a
+   re-check turns an accepted piece red (never seen by the person yet, watch their screenshot).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 

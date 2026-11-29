@@ -112,6 +112,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-27 — **A build that puts a prefix in front of a piece's functions is followed, not just flagged** — the scanner reads xxhash.c's two `_update` heads; the plan step records lz4's `LZ4_` rename in `link_names`; `symbols` stay the source's and every place a name meets the linker asks for the built name; a rename the plan cannot explain stops `migrate` and `gen-driver` before any model time.
 - 2026-11-28 — **A waiting try can be dropped: set aside, never deleted** — `harness drop-try` moves a try in progress and its unanswered request to `units/<id>/dropped/`, keeping the answered turns for a free replay; "waiting" and the answer file come from the try's record; the cockpit's Drop the waiting try, Keep it first.
 - 2026-11-28 — **A piece that reads and writes files: Rust's own files, C's own streams** — the model's rules, the reply screen and the judge read one list of what a piece may use, made from its C; a piece whose C opens files may use `std::fs`, and reaches standard output, standard input, `exit`, the processor clock and the system's error words through a small harness-owned module, because the C still in the program shares them; a piece needing what cannot be granted is refused before any question.
+- 2026-11-29 — **A feature check compares the files a run leaves, and a helper that lacks something means blocked** — every scenario run's folder is looked at before and after; the mixed run must leave the C run's files (bytes, permissions, the times the C sets itself); a scenario may ask for its stdout to be a file; 32 scenarios; `sys.rs` gains a seek on stdout and the model is told to answer blocked, never to write a stand-in
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -4990,3 +4991,64 @@ pieces re-judged green under the tightened check (`capabilities` and the 15 scen
 and u-lz4io's question posed without a model carries `[FILES]` and no `[STDOUT]`. The names of
 std's platform layer are std's own and may move between Rust versions (1.94 here): a new
 toolchain is a reason to run the network test again.
+
+## 2026-11-29 — A feature check compares the files a run leaves, and a helper that lacks something means blocked
+
+**Seen.** u-lz4io, the first piece that writes files, came back green and the person accepted
+it (try a-7ce6, one repair turn, $7.85). Read afterwards: all 15 scenarios print to stdout
+(`-c`), so no check had ever compared a file the piece wrote; its test program may not open
+files at all. The built C program and mixed program, copied out and run by hand through 49
+file-writing cases, agreed on 48. The one difference: `lz4 -d --sparse -c f.lz4 > out`. The C
+seeks on stdout and writes the file; the Rust ended with error 72 and an empty file, because
+`sys.rs` had no seek and the model wrote one that always fails (what C does on a pipe) instead
+of answering blocked. On a pipe both sides fail alike, so a check that only pipes stdout could
+never see it.
+
+**Decided.**
+1. A scenario run's own folder is looked at before the run and after it (`left.rs`): each
+   entry's path, kind, permission bits, size, content digest, link target and modification
+   time, never following a link, never opening anything but a regular file, at most 64
+   entries and 256 MiB. The two C runs must agree on all of it but times, or the scenario is
+   the usual "C side unstable" skip. The mixed run must then match the first C run on all of
+   it, and on each time the two C runs agreed on: a time the program sets itself (lz4 copies
+   the input's, which the harness fixes) is stable and compared; "now" is not.
+2. Details stay the harness's words and numbers: a file is named by its place in the list,
+   never by its name. A pass that touched nothing reads byte for byte as before, so recorded
+   verdicts keep their words; one that left files ends "; N files identical".
+3. A scenario may say `stdout = "file"`: the program's stdout is then a regular file outside
+   its folder, read back as its stdout. The key enters the features digest only when present,
+   so every existing file keeps its digest and no verdict went stale; no `schema_version`
+   bump for the same reason (an older harness refuses the key as unknown, which is the right
+   failure).
+4. 32 scenarios in all (was 16); 8 per feature and 16 features stay.
+5. `sys.rs` gains `stdout_seek` (C's `fseeko` on C's own stream, returning C's error number),
+   and a file piece's instructions now say: when the C does something to stdout or stdin the
+   module has no function for, answer blocked and name the call; never write a stand-in that
+   always fails or does nothing.
+6. The harness owns `sys.rs`, so nothing is refused for holding an older harness-written
+   copy: a new try and a hand edit get the current text; an accepted crate is re-judged as it
+   is; a replay of a recorded attempt is judged on the attempt's own copy only when its
+   digest is in the list of texts the harness wrote before (`PAST_SYS_RS_DIGESTS`), so only
+   harness-written text is ever built. **Upkeep: when `SYS_RS` changes, the outgoing text's
+   digest joins that list.**
+
+**Rejected.** Opt-in file comparison per scenario (a person would have to know to ask; the
+gap just found was exactly a thing nobody asked for). File names in details (they come from
+the arguments, which a detail never carries). Comparing every modification time (two honest
+runs differ) or none (lz4 copying the input's time is behaviour). Comparing disk blocks of a
+sparse file (the file system's doing; contents are what a person reads).
+
+**Left open.** stdin, the environment, more than one input, and several commands in one
+scenario (compress then decompress) still cannot be written; no cap on what a run may write
+while it runs, only on what is read back; file contents get no `$TMPDIR` rewriting, so a
+program that writes a path or a time into its files becomes an unstable skip; a file piece's
+test program still cannot open files; Linux never built (`__errno_location`, `fseeko`).
+
+**As built and proven (2026-11-29).** Two Opus agents, reviewed here; formatting, lints, the
+six crates' suites (core 273, model layer 274, judge 520, command line 139, chat server 92,
+cockpit 562) and the guide gate pass on the merged code. On a copy of the person's lz4 project
+with 13 new scenarios (28 in all: eight that write a file, three `--list`, sparse forced to a
+file and to a pipe), under the sandbox: u-lz4io red on exactly `sparse/output-to-a-file`
+("exit 0 vs exit 72"), its other 27 green; the other seven accepted pieces green on all 28;
+the 15 old scenarios' details unchanged. The old `sys.rs` text is byte for byte the one in
+the person's accepted crate, and the new text only adds to it.

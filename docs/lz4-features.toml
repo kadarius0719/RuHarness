@@ -135,3 +135,107 @@ name = "Say what it is"
 feature = "about"
 id = "version"
 args = ["-V"]
+
+[[feature]]
+id = "to-file"
+name = "Write the result to a file"
+
+# Compress into a named file: its bytes, its permissions and its time
+# (copied from the input) are compared.
+[[scenario]]
+feature = "to-file"
+id = "compress"
+args = ["{input}", "out.lz4"]
+input = "NEWS"
+
+# Data that does not compress, into a file.
+[[scenario]]
+feature = "to-file"
+id = "random"
+args = ["{input}", "out.lz4"]
+input = "sample:rand"
+
+# No output name given: -m makes it from the input's name.
+[[scenario]]
+feature = "to-file"
+id = "own-name"
+args = ["-m", "{input}"]
+input = "NEWS"
+
+# Decompress into a named file.
+[[scenario]]
+feature = "to-file"
+id = "decompress"
+args = ["-d", "{input}", "back.txt"]
+input = "tests/goldenSamples/news.lz4"
+
+# Decompress, the output named by dropping ".lz4".
+[[scenario]]
+feature = "to-file"
+id = "decompress-own-name"
+args = ["-m", "-d", "{input}"]
+input = "tests/goldenSamples/news.lz4"
+
+# Decompress without skipping over runs of zeros.
+[[scenario]]
+feature = "to-file"
+id = "no-sparse"
+args = ["-d", "--no-sparse", "{input}", "back.txt"]
+input = "tests/goldenSamples/news-linked.lz4"
+
+# The old format, into a file.
+[[scenario]]
+feature = "to-file"
+id = "legacy"
+args = ["-l", "{input}", "out.lz4"]
+input = "NEWS"
+
+# Remove the input once the output is written.
+[[scenario]]
+feature = "to-file"
+id = "remove-source"
+args = ["--rm", "{input}", "out.lz4"]
+input = "NEWS"
+
+[[feature]]
+id = "list"
+name = "Say what is inside an lz4 file"
+
+[[scenario]]
+feature = "list"
+id = "file"
+args = ["--list", "{input}"]
+input = "tests/goldenSamples/news.lz4"
+
+[[scenario]]
+feature = "list"
+id = "linked"
+args = ["--list", "{input}"]
+input = "tests/goldenSamples/news-linked.lz4"
+
+# Not an lz4 file: it must say so.
+[[scenario]]
+feature = "list"
+id = "not-lz4"
+args = ["--list", "{input}"]
+input = "sample:text"
+
+[[feature]]
+id = "sparse"
+name = "Skip over runs of zeros, asked for by hand"
+
+# Sparse writing forced while the output is the program's own output, sent
+# to a file: the program must move within that file.
+[[scenario]]
+feature = "sparse"
+id = "output-to-a-file"
+args = ["-d", "--sparse", "-c", "{input}"]
+input = "tests/goldenSamples/news.lz4"
+stdout = "file"
+
+# The same through a pipe, where moving is impossible: it must say so.
+[[scenario]]
+feature = "sparse"
+id = "output-to-a-pipe"
+args = ["-d", "--sparse", "-c", "{input}"]
+input = "tests/goldenSamples/news.lz4"
