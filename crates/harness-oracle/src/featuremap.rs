@@ -635,7 +635,7 @@ fn map_inner(
                 len: notes_len,
                 read,
             };
-            confined.run_scenario(&run_path, &args, input, Some(notes))
+            confined.run_scenario(&run_path, &args, input, Some(notes), scenario.stdout)
         };
         let first = run(&plain, false)?;
         let noted = run(&probed, true)?;
@@ -1453,6 +1453,7 @@ fn record(
         noted: noted_word.to_string(),
         reason: reason.map(str::to_string),
         functions,
+        files_left: first.after.changed_from(&first.before),
     }
 }
 

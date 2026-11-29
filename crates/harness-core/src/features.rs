@@ -32,7 +32,7 @@ pub const MAX_FEATURES: usize = 16;
 /// Most scenarios of one feature.
 pub const MAX_SCENARIOS_PER_FEATURE: usize = 8;
 /// Most scenarios in one file.
-pub const MAX_SCENARIOS: usize = 16;
+pub const MAX_SCENARIOS: usize = 32;
 /// Most arguments of one scenario.
 pub const MAX_ARGS: usize = 8;
 /// Longest argument, in bytes.
@@ -49,6 +49,13 @@ pub const INPUT_ARG: &str = "{input}";
 pub const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 /// Longest basename of a project file a scenario names, in bytes.
 pub const MAX_INPUT_NAME_BYTES: usize = 64;
+/// Most entries (files, folders, links, anything else) a scenario run's
+/// folder may hold when it is looked at, before or after the run: past it
+/// the run "left more files than the cap" and nothing of it is compared.
+pub const MAX_LEFT_ENTRIES: usize = 64;
+/// Most bytes of regular files read to compare one look at a scenario
+/// run's folder (256 MiB): past it, as past [`MAX_LEFT_ENTRIES`].
+pub const MAX_LEFT_BYTES: u64 = 256 * 1024 * 1024;
 /// Prefix of every scenario check's name.
 pub const CHECK_PREFIX: &str = "feature:";
 /// The digest recorded when the features file does not validate.
@@ -283,7 +290,24 @@ pub struct Scenario {
     pub args: Vec<String>,
     /// The input, when it has one.
     pub input: Option<Input>,
+    /// What the program's stdout is: a pipe (absent from the file), or a
+    /// regular file when the file says `stdout = "file"`.
+    pub stdout: Stdout,
 }
+
+/// What a scenario's program gets as its stdout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stdout {
+    /// A pipe: the key is absent.
+    #[default]
+    Pipe,
+    /// A regular file, read back after the run (`stdout = "file"`): a
+    /// program that seeks on stdout or asks whether it is a file shows it.
+    File,
+}
+
+/// The one value `stdout` may take in a features file.
+pub const STDOUT_FILE: &str = "file";
 
 impl Scenario {
     /// Its check's name: `feature:<feature>/<scenario>` (ids only).
@@ -626,9 +650,10 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
     for (i, t) in items.into_iter().enumerate() {
         let what = format!("scenario[{i}]");
         for key in t.keys() {
-            if !matches!(key.as_str(), "feature" | "id" | "args" | "input") {
+            if !matches!(key.as_str(), "feature" | "id" | "args" | "input" | "stdout") {
                 return Err(rule(format!(
-                    "{what}: unknown key {key:?} (a scenario has feature, id, args and input)"
+                    "{what}: unknown key {key:?} (a scenario has feature, id, args, input and \
+                     stdout)"
                 )));
             }
         }
@@ -722,11 +747,22 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
                 )))
             }
         }
+        let stdout = match t.get("stdout") {
+            None => Stdout::Pipe,
+            Some(toml::Value::String(s)) if s == STDOUT_FILE => Stdout::File,
+            Some(v) => {
+                return Err(rule(format!(
+                    "{what}: stdout {v} is not allowed — write stdout = \"{STDOUT_FILE}\" for a \
+                     file, or leave it out for a pipe"
+                )))
+            }
+        };
         out.push(Scenario {
             feature: feature.to_string(),
             id: id.to_string(),
             args,
             input,
+            stdout,
         });
     }
     Ok(out)
@@ -767,7 +803,7 @@ pub fn program_name(config: &TargetConfig) -> String {
 /// The `features` digest (§2.4): what the scenarios run — for each feature
 /// by id, each scenario by id, its args and its input's name and bytes —
 /// plus the program's file name as it runs and `[oracle] timeout_secs` as
-/// written. Names are not in it; neither is the order of the file, nor a
+/// written. A scenario's `stdout = "file"` is in it only when written. Names are not in it; neither is the order of the file, nor a
 /// file input's path (§14.1). A file input's bytes are the ones
 /// [`Features::read_inputs`] read: call it first.
 pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
@@ -780,22 +816,30 @@ pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
             scenarios.sort_by(|a, b| a.id.cmp(&b.id));
             serde_json::json!({
                 "id": f.id,
-                "scenarios": scenarios.into_iter().map(|s| serde_json::json!({
-                    "id": s.id,
-                    "args": s.args,
-                    "input": s.input.as_ref().map(|i| match features.input_bytes(s) {
-                        Some(Ok(bytes)) => serde_json::json!({
-                            "name": i.file_name(),
-                            "hash": hash::bytes_hash(&bytes),
+                "scenarios": scenarios.into_iter().map(|s| {
+                    let mut one = serde_json::json!({
+                        "id": s.id,
+                        "args": s.args,
+                        "input": s.input.as_ref().map(|i| match features.input_bytes(s) {
+                            Some(Ok(bytes)) => serde_json::json!({
+                                "name": i.file_name(),
+                                "hash": hash::bytes_hash(&bytes),
+                            }),
+                            // A file the run cannot use is hashed as absent,
+                            // never as empty bytes (as a workload's).
+                            _ => serde_json::json!({
+                                "name": i.file_name(),
+                                "absent": true,
+                            }),
                         }),
-                        // A file the run cannot use is hashed as absent,
-                        // never as empty bytes (as a workload's).
-                        _ => serde_json::json!({
-                            "name": i.file_name(),
-                            "absent": true,
-                        }),
-                    }),
-                })).collect::<Vec<_>>(),
+                    });
+                    // Only when present: a file without the key keeps the
+                    // digest it had before the key existed.
+                    if s.stdout == Stdout::File {
+                        one["stdout"] = serde_json::json!(STDOUT_FILE);
+                    }
+                    one
+                }).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -1129,6 +1173,17 @@ pub struct ScenarioRecord {
     pub reason: Option<String>,
     /// The functions it ran, `[file, canonical id]`, sorted, each once.
     pub functions: Vec<(String, String)>,
+    /// How many entries the first plain run left new or changed in its
+    /// folder (more than the snapshot's cap reads as one past it); absent
+    /// in a map made before files were compared, and written only when
+    /// above zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files_left: u64,
+}
+
+/// Whether `n` is zero (a serde skip rule).
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// The map's `end` of a scenario whose input file cannot be used (§14.1):
@@ -1154,6 +1209,7 @@ impl ScenarioRecord {
             noted: "unavailable".to_string(),
             reason: Some(format!("{INPUT_UNUSABLE_PREFIX}{}", why.token())),
             functions: Vec::new(),
+            files_left: 0,
         }
     }
 
@@ -1328,6 +1384,7 @@ pub fn load_map(ledger: &crate::ledger::Ledger, facts: &crate::Facts) -> MapStat
             _ => false,
         };
         if !ok
+            || r.files_left > MAX_LEFT_ENTRIES as u64 + 1
             || r.stderr_head.len() > STDERR_HEAD_BYTES
             || r.stderr_head.bytes().any(|b| !(b' '..=b'~').contains(&b))
         {
@@ -2275,17 +2332,22 @@ args = ["-h"]
             refused(&with_scenario(&format!("args = [{}]", args.join(","))))
                 .contains("9 arguments; at most 8")
         );
-        let mut seventeen = String::from("schema_version = 1\n");
-        for f in 0..3 {
-            seventeen.push_str(&format!("[[feature]]\nid = \"f{f}\"\nname = \"n\"\n"));
-        }
-        for i in 0..17 {
-            seventeen.push_str(&format!(
-                "[[scenario]]\nfeature = \"f{}\"\nid = \"s{i}\"\n",
-                i % 3
-            ));
-        }
-        assert!(refused(&seventeen).contains("17 scenarios; at most 16"));
+        // 32 scenarios in all are accepted (8 per feature still), 33 not.
+        let scenarios = |n: usize| {
+            let mut text = String::from("schema_version = 1\n");
+            for f in 0..5 {
+                text.push_str(&format!("[[feature]]\nid = \"f{f}\"\nname = \"n\"\n"));
+            }
+            for i in 0..n {
+                text.push_str(&format!(
+                    "[[scenario]]\nfeature = \"f{}\"\nid = \"s{i}\"\n",
+                    i % 5
+                ));
+            }
+            text
+        };
+        assert_eq!(p(&scenarios(32)).expect("32 accepted").scenarios.len(), 32);
+        assert!(refused(&scenarios(33)).contains("33 scenarios; at most 32"));
     }
 
     /// A mapped tool's features file is named by its own path in every
@@ -2393,6 +2455,66 @@ args = ["-h"]
             ),
             "blake3:538b15472cb035bbb6d58ded77a1661d6191dc7922575139334c155c5f24d556"
         );
+    }
+
+    /// `stdout = "file"` (2026-11-29): the one value allowed; absent is a
+    /// pipe and leaves the digest exactly as it was before the key existed
+    /// (the pin above, made before the key); present, it is in the digest.
+    #[test]
+    fn a_scenario_may_ask_for_stdout_to_be_a_file() {
+        let good = p(GOOD).expect("valid");
+        assert!(good.scenarios.iter().all(|s| s.stdout == Stdout::Pipe));
+        let text = GOOD.replace(
+            "args = [\"-c\", \"{input}\"]\n",
+            "args = [\"-c\", \"{input}\"]\nstdout = \"file\"\n",
+        );
+        let filed = p(&text).expect("valid");
+        assert_eq!(filed.scenarios[0].stdout, Stdout::File);
+        assert_eq!(filed.scenarios[1].stdout, Stdout::Pipe);
+        assert_ne!(
+            features_digest(&filed, &config()),
+            features_digest(&good, &config()),
+            "the key is part of what runs"
+        );
+        // What a save writes is the text as typed: it reads back the same.
+        assert_eq!(p(&text).expect("again"), filed);
+        for bad in ["\"pipe\"", "\"File\"", "\"\"", "true", "[\"file\"]"] {
+            let words = refused(&with_scenario(&format!("stdout = {bad}")));
+            assert!(words.contains("stdout = \"file\" for a file"), "{words}");
+            assert!(words.contains("leave it out for a pipe"), "{words}");
+        }
+        assert!(refused(&with_scenario("stdin = \"x\""))
+            .contains("a scenario has feature, id, args, input and stdout"));
+    }
+
+    /// A map made before files were compared has no `files_left`: it loads
+    /// as zero, and a zero is not written, so such a map's bytes stay what
+    /// they were; a count past the snapshot's cap is not one the harness
+    /// writes.
+    #[test]
+    fn a_maps_files_left_is_optional_and_bounded() {
+        let map = a_map();
+        let bytes = map.to_bytes().expect("bytes");
+        assert!(!String::from_utf8_lossy(&bytes).contains("files_left"));
+        let back: FeatureMap = serde_json::from_slice(&bytes).expect("loads");
+        assert_eq!(back.scenarios[0].files_left, 0);
+        let mut some = a_map();
+        some.scenarios[0].files_left = 2;
+        let text = String::from_utf8(some.to_bytes().expect("bytes")).expect("utf-8");
+        assert!(text.contains("\"files_left\": 2"), "{text}");
+
+        let dir = std::env::temp_dir().join(format!("rh-map-left-{}", hash::random_hex(6)));
+        let ledger = crate::ledger::Ledger::new(&dir);
+        std::fs::create_dir_all(features_dir(&ledger)).expect("mkdir");
+        let load = |m: &FeatureMap| {
+            std::fs::write(map_path(&ledger), m.to_bytes().expect("bytes")).expect("write");
+            load_map(&ledger, &map_facts())
+        };
+        some.scenarios[0].files_left = MAX_LEFT_ENTRIES as u64 + 1;
+        assert!(matches!(load(&some), MapState::Loaded { .. }));
+        some.scenarios[0].files_left = MAX_LEFT_ENTRIES as u64 + 2;
+        assert!(matches!(load(&some), MapState::Unreadable(_)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review mutation A2: an id holds no `/` — it would split a check name
@@ -3156,6 +3278,7 @@ args = ["-h"]
                     ("src/a.c".into(), "main".into()),
                     ("src/b.c".into(), "gone".into()),
                 ],
+                files_left: 0,
             }],
         }
     }

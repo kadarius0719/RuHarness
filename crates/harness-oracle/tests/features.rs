@@ -270,8 +270,8 @@ fn every_scenario_becomes_a_check_or_a_recorded_skip() {
     );
     assert_eq!(
         check(&verdict, "feature:write/file").detail,
-        "exit 0; stdout empty; stderr empty",
-        "the file it writes lands in its own temp dir"
+        "exit 0; stdout empty; stderr empty; 1 file identical",
+        "the file it writes lands in its own folder, and is compared (2026-11-29)"
     );
     // Features after every other check, the digests recorded.
     let last_other = verdict

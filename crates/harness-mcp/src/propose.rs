@@ -133,7 +133,8 @@ pub fn tools() -> Vec<Tool> {
             description: format!(
                 "Writes your proposal of the person's features file (features.toml's syntax: \
                  schema_version = 1, [[feature]] tables with id and name, [[scenario]] tables \
-                 with feature, id, args and an optional input) to \
+                 with feature, id, args, an optional input and an optional stdout = \"file\") \
+                 to \
                  features/features.proposed.toml beside it, after checking it with the \
                  features file's own loader — the check `harness features save` runs. Never \
                  the features file itself. {PROPOSE_RULE} {untrusted}"

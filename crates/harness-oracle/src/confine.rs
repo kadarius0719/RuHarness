@@ -14,8 +14,10 @@
 //! either — its temp dir is gone before the candidate side starts.
 
 use crate::exec::{ChildEnd, RunFailure, RunOutput, Runner};
+pub(crate) use crate::left::Left;
 use crate::sandbox::{self, HostDirs, RunSpec};
 use harness_core::error::Error;
+pub(crate) use harness_core::features::Stdout;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -183,15 +185,40 @@ pub(crate) struct ScenarioRun {
     pub stderr: Vec<u8>,
     /// What the run left for [`Extras::collect`], when asked.
     pub collected: Option<Collected>,
+    /// The program's folder before the run (the input only).
+    pub before: Left,
+    /// The program's folder after the run, the child gone.
+    pub after: Left,
 }
 
 impl ScenarioRun {
     /// Whether two runs ended the same way with the same (rewritten)
-    /// streams — what "the same result" means for a scenario. What a run
-    /// left for [`Extras::collect`] is not part of it.
+    /// streams and left the same files in their folders, modification times
+    /// aside — what "the same result" means for a scenario. What a run left
+    /// for [`Extras::collect`] is not part of it.
     pub(crate) fn same_result(&self, other: &ScenarioRun) -> bool {
-        self.end == other.end && self.stdout == other.stdout && self.stderr == other.stderr
+        self.end == other.end
+            && self.stdout == other.stdout
+            && self.stderr == other.stderr
+            && self.after.same_but_time(&other.after)
     }
+}
+
+/// The scenario's stdout file when it asks for one (`stdout = "file"`): in
+/// the run's temp dir, beside the notes file, outside the program's folder.
+pub(crate) const STDOUT_FILE_NAME: &str = ".ruharness-stdout";
+
+/// The bytes of `file` from its start, `None` past `cap` bytes.
+fn read_capped(file: std::fs::File, cap: usize, path: &Path) -> Result<Option<Vec<u8>>, Error> {
+    use std::io::{Read, Seek};
+    let mut file = file;
+    file.seek(std::io::SeekFrom::Start(0))
+        .map_err(|e| Error::io(path, e))?;
+    let mut bytes = Vec::new();
+    file.take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::io(path, e))?;
+    Ok((bytes.len() <= cap).then_some(bytes))
 }
 
 /// How many bytes a person reads for the first `upto` bytes of a rewritten
@@ -240,12 +267,21 @@ impl Confinement<'_> {
     /// process group killed when it exits. Both streams are rewritten
     /// one-to-one: `$` → `$$`, then the temp dir → `$TMPDIR`, then `bin`'s
     /// directory → `$PROGDIR`.
+    ///
+    /// The program's folder is looked at after the input is written and
+    /// before the run, and again once the child is gone
+    /// ([`ScenarioRun::before`], [`ScenarioRun::after`]). With
+    /// [`Stdout::File`] the program's stdout is a regular file
+    /// ([`STDOUT_FILE_NAME`] in the temp dir, outside its folder), read back
+    /// as its stdout — at most the runner's output cap, past it
+    /// [`ScenarioEnd::Overflow`] — and rewritten as a pipe's is.
     pub(crate) fn run_scenario(
         &self,
         bin: &Path,
         args: &[&str],
         input: Option<(&str, &[u8])>,
         notes: Option<NotesFile>,
+        stdout: Stdout,
     ) -> Result<ScenarioRun, Error> {
         let tmp = RunTmp::create()?;
         // The program's own folder, inside the run's temp dir: `$TMPDIR`
@@ -277,6 +313,26 @@ impl Confinement<'_> {
             file.set_len(notes.len)
                 .map_err(|e| Error::io(&notes_path, e))?;
         }
+        // What the program's folder holds before it runs: the input only.
+        let before = crate::left::look(&cwd);
+        // A scenario's stdout as a regular file (`stdout = "file"`): made
+        // here, outside the program's folder, and read back through the
+        // harness's own handle (a program that renames or replaces the entry
+        // changes nothing read).
+        let stdout_file = match stdout {
+            Stdout::Pipe => None,
+            Stdout::File => {
+                let path = tmp.path().join(STDOUT_FILE_NAME);
+                let file = std::fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .map_err(|e| Error::io(&path, e))?;
+                let ours = file.try_clone().map_err(|e| Error::io(&path, e))?;
+                Some((path, file, ours))
+            }
+        };
         let profile = match self.host {
             Some(host) => Some(sandbox::render_scenario_profile(&RunSpec {
                 host,
@@ -288,22 +344,36 @@ impl Confinement<'_> {
             None => None,
         };
         let env: Vec<(&str, &std::ffi::OsStr)> = vec![("TMPDIR", tmp.path().as_os_str())];
-        let out = match self
-            .runner
-            .scenario(bin, args, profile.as_deref(), &env, &cwd)
-        {
-            Ok(out) => out,
-            Err(Error::Interrupted) => return Err(Error::Interrupted),
-            // It could not be started at all (unsandboxed: a missing or
-            // non-executable binary): data, like sandbox-exec's refusal.
-            Err(_) => {
-                return Ok(ScenarioRun {
-                    end: ScenarioEnd::ExecFailed,
-                    stdout: Vec::new(),
-                    stderr: Vec::new(),
-                    collected: None,
-                })
-            }
+        let (stdout_path, child_stdout, ours) = match stdout_file {
+            Some((path, child, ours)) => (Some(path), Some(child), Some(ours)),
+            None => (None, None, None),
+        };
+        let out =
+            match self
+                .runner
+                .scenario(bin, args, profile.as_deref(), &env, &cwd, child_stdout)
+            {
+                Ok(out) => out,
+                Err(Error::Interrupted) => return Err(Error::Interrupted),
+                // It could not be started at all (unsandboxed: a missing or
+                // non-executable binary): data, like sandbox-exec's refusal.
+                Err(_) => {
+                    return Ok(ScenarioRun {
+                        end: ScenarioEnd::ExecFailed,
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                        collected: None,
+                        after: crate::left::look(&cwd),
+                        before,
+                    })
+                }
+            };
+        // What it left, once it (and its process group) is gone.
+        let after = crate::left::look(&cwd);
+        // The file's bytes, as a pipe's would be: at most the output cap.
+        let filed = match (ours, &stdout_path) {
+            (Some(file), Some(path)) => Some(read_capped(file, self.runner.max_output, path)?),
+            _ => None,
         };
         let collected = notes
             .filter(|n| n.read)
@@ -339,10 +409,18 @@ impl Confinement<'_> {
             ChildEnd::TimedOut => ScenarioEnd::TimedOut,
             ChildEnd::OutputOverflow => ScenarioEnd::Overflow,
         };
+        // A stdout file past the cap is too much output, as a pipe's is.
+        let (end, raw_stdout) = match filed {
+            None => (end, out.stdout),
+            Some(None) if matches!(end, ScenarioEnd::Exited(_) | ScenarioEnd::Signaled(_)) => {
+                (ScenarioEnd::Overflow, Vec::new())
+            }
+            Some(bytes) => (end, bytes.unwrap_or_default()),
+        };
         let keep = matches!(end, ScenarioEnd::Exited(_) | ScenarioEnd::Signaled(_));
         Ok(ScenarioRun {
             stdout: if keep {
-                rewrite(&out.stdout)
+                rewrite(&raw_stdout)
             } else {
                 Vec::new()
             },
@@ -353,6 +431,8 @@ impl Confinement<'_> {
             },
             end,
             collected,
+            before,
+            after,
         })
         // `tmp` is dropped (removed) here, after the child is gone.
     }
@@ -445,13 +525,13 @@ fn collect(path: &Path, cap: u64) -> Collected {
 }
 
 #[cfg(unix)]
-fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+pub(crate) fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
 #[cfg(not(unix))]
-fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+pub(crate) fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.len() == b.len()
 }
 
@@ -977,12 +1057,14 @@ int main(int argc, char **argv) {
             stdout: b"out".to_vec(),
             stderr: b"err".to_vec(),
             collected: None,
+            before: Left::empty(),
+            after: Left::empty(),
         };
         let mut collected = run.clone();
         collected.collected = Some(Collected::Missing);
         assert!(
             run.same_result(&collected),
-            "what a run left is not its result"
+            "what the notes file holds is not its result"
         );
         let mut other = run.clone();
         other.stdout.push(b'x');
@@ -990,6 +1072,83 @@ int main(int argc, char **argv) {
         let mut ended = run.clone();
         ended.end = ScenarioEnd::Exited(1);
         assert!(!run.same_result(&ended));
+        // The files it left are (their times aside).
+        let file = |secs: u64| crate::left::Entry {
+            path: b"out".to_vec(),
+            kind: crate::left::Kind::File,
+            mode: 0o644,
+            size: 1,
+            content: Some("blake3:x".into()),
+            target: None,
+            mtime: Some(std::time::UNIX_EPOCH + Duration::from_secs(secs)),
+        };
+        let mut wrote = run.clone();
+        wrote.after = Left::Entries(vec![file(1)]);
+        assert!(!run.same_result(&wrote));
+        let mut later = wrote.clone();
+        later.after = Left::Entries(vec![file(2)]);
+        assert!(wrote.same_result(&later), "a time is not the result");
+        let mut too_much = run.clone();
+        too_much.after = Left::TooMuch;
+        assert!(!run.same_result(&too_much));
+    }
+
+    /// A scenario's run looks at its folder before and after; with
+    /// `stdout = "file"` its stdout is a regular file (outside that folder),
+    /// read back and rewritten as a pipe's, past the cap too much output.
+    #[test]
+    fn a_scenario_run_sees_its_files_and_may_print_to_a_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("scenario-files");
+        let root = tmp.path().canonicalize().expect("root");
+        let f = root.join("f");
+        std::fs::create_dir_all(&f).expect("f/");
+        let bin = f.join("tool");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nif test -f /dev/fd/1; then echo file; else echo pipe; fi\n\
+             pwd\nls -a\n\
+             if [ \"$1\" = write ]; then printf made > out.txt; fi\n\
+             if [ \"$1\" = big ]; then head -c 5000 /dev/zero; fi\n",
+        )
+        .expect("script");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut r = runner(&root);
+        r.max_output = 4096;
+        // Unsandboxed: the shell's own exec is denied under the profile.
+        let c = scenario_confinement(&r, None, &root);
+        let input = Some(("in.txt", &b"abc"[..]));
+        let piped = c
+            .run_scenario(&bin, &["write"], input, None, Stdout::Pipe)
+            .expect("runs");
+        assert_eq!(piped.end, ScenarioEnd::Exited(0));
+        let out = text(&piped.stdout);
+        assert!(out.starts_with("pipe\n$TMPDIR/run\n"), "{out}");
+        assert!(!out.contains(".ruharness-stdout"), "{out}");
+        let names = |left: &Left| match left {
+            Left::Entries(e) => e.iter().map(|e| text(&e.path)).collect::<Vec<_>>(),
+            Left::TooMuch => vec!["too much".into()],
+        };
+        assert_eq!(names(&piped.before), ["in.txt"]);
+        assert_eq!(names(&piped.after), ["in.txt", "out.txt"]);
+        let filed = c
+            .run_scenario(&bin, &["write"], input, None, Stdout::File)
+            .expect("runs");
+        assert_eq!(filed.end, ScenarioEnd::Exited(0));
+        let out = text(&filed.stdout);
+        assert!(out.starts_with("file\n$TMPDIR/run\n"), "{out}");
+        assert_eq!(
+            out.lines().skip(2).collect::<Vec<_>>(),
+            [".", "..", "in.txt"],
+            "the stdout file is not in the program's folder"
+        );
+        assert!(piped.same_result(&piped.clone()));
+        assert!(!piped.same_result(&filed));
+        let big = c
+            .run_scenario(&bin, &["big"], None, None, Stdout::File)
+            .expect("runs");
+        assert_eq!(big.end, ScenarioEnd::Overflow);
+        assert!(big.stdout.is_empty());
     }
 
     #[test]
@@ -1005,10 +1164,10 @@ int main(int argc, char **argv) {
         let c = scenario_confinement(&r, host.as_ref(), &root);
         let input = Some(("sample_text.txt", &b"twelve bytes"[..]));
         let first = c
-            .run_scenario(&bin, &["in:sample_text.txt"], input, None)
+            .run_scenario(&bin, &["in:sample_text.txt"], input, None, Stdout::Pipe)
             .expect("runs");
         let second = c
-            .run_scenario(&bin, &["in:sample_text.txt"], input, None)
+            .run_scenario(&bin, &["in:sample_text.txt"], input, None, Stdout::Pipe)
             .expect("runs");
         assert_eq!(first.end, ScenarioEnd::Exited(0));
         assert!(
@@ -1043,19 +1202,21 @@ int main(int argc, char **argv) {
         let patient = runner(&root);
         let warm = scenario_confinement(&patient, host.as_ref(), &root);
         let first = warm
-            .run_scenario(&bin, &["exit:3"], None, None)
+            .run_scenario(&bin, &["exit:3"], None, None, Stdout::Pipe)
             .expect("runs");
         assert_eq!(first.end, ScenarioEnd::Exited(3));
         let mut r = runner(&root);
         r.timeout = Duration::from_secs(2);
         let c = scenario_confinement(&r, host.as_ref(), &root);
-        let exit3 = c.run_scenario(&bin, &["exit:3"], None, None).expect("runs");
+        let exit3 = c
+            .run_scenario(&bin, &["exit:3"], None, None, Stdout::Pipe)
+            .expect("runs");
         assert_eq!(exit3.end, ScenarioEnd::Exited(3));
         // sandbox-exec's own codes, from the program: its exit, not a
         // refused exec — only sandbox-exec's words make that (§4.1 step 6).
         for code in [65, 71] {
             let run = c
-                .run_scenario(&bin, &[&format!("exit:{code}")], None, None)
+                .run_scenario(&bin, &[&format!("exit:{code}")], None, None, Stdout::Pipe)
                 .expect("runs");
             assert_eq!(run.end, ScenarioEnd::Exited(code));
         }
@@ -1063,18 +1224,24 @@ int main(int argc, char **argv) {
             text(&exit3.stdout).contains("argv0"),
             "streams kept on a non-zero exit"
         );
-        let aborted = c.run_scenario(&bin, &["abort"], None, None).expect("runs");
+        let aborted = c
+            .run_scenario(&bin, &["abort"], None, None, Stdout::Pipe)
+            .expect("runs");
         assert_eq!(
             aborted.end,
             ScenarioEnd::Signaled(6),
             "abort works under the profile"
         );
         assert!(text(&aborted.stdout).contains("argv0"));
-        let slow = c.run_scenario(&bin, &["sleep"], None, None).expect("runs");
+        let slow = c
+            .run_scenario(&bin, &["sleep"], None, None, Stdout::Pipe)
+            .expect("runs");
         assert_eq!(slow.end, ScenarioEnd::TimedOut);
         assert!(slow.stdout.is_empty());
         let missing = build.join("f/missing");
-        let gone = c.run_scenario(&missing, &[], None, None).expect("data");
+        let gone = c
+            .run_scenario(&missing, &[], None, None, Stdout::Pipe)
+            .expect("data");
         assert_eq!(gone.end, ScenarioEnd::ExecFailed);
     }
 
@@ -1093,7 +1260,9 @@ int main(int argc, char **argv) {
         let r = runner(&root);
         let host = HostDirs::from_env().expect("host dirs");
         let c = scenario_confinement(&r, Some(&host), &root);
-        let run = c.run_scenario(&bin, &[], None, None).expect("data");
+        let run = c
+            .run_scenario(&bin, &[], None, None, Stdout::Pipe)
+            .expect("data");
         assert_eq!(
             run.end,
             ScenarioEnd::ExecFailed,
@@ -1114,7 +1283,7 @@ int main(int argc, char **argv) {
         let r = runner(&root);
         // Unconfined, both work — so the denials below are real.
         let open = scenario_confinement(&r, None, &root)
-            .run_scenario(&bin, &["fork", "signal"], None, None)
+            .run_scenario(&bin, &["fork", "signal"], None, None, Stdout::Pipe)
             .expect("runs");
         let open = text(&open.stdout);
         assert!(
@@ -1123,7 +1292,7 @@ int main(int argc, char **argv) {
         );
         let host = HostDirs::from_env().expect("host dirs");
         let run = scenario_confinement(&r, Some(&host), &root)
-            .run_scenario(&bin, &["fork", "signal"], None, None)
+            .run_scenario(&bin, &["fork", "signal"], None, None, Stdout::Pipe)
             .expect("runs");
         let out = text(&run.stdout);
         assert!(out.contains("fork denied"), "{out}");
@@ -1143,7 +1312,7 @@ int main(int argc, char **argv) {
         // is the guard.
         let arg = format!("late:{}", marker.display());
         let run = scenario_confinement(&r, None, &root)
-            .run_scenario(&bin, &[arg.as_str()], None, None)
+            .run_scenario(&bin, &[arg.as_str()], None, None, Stdout::Pipe)
             .expect("runs");
         assert_eq!(run.end, ScenarioEnd::Exited(0));
         std::thread::sleep(Duration::from_secs(3));

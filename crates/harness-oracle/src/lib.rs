@@ -80,6 +80,7 @@ mod exec;
 mod featuremap;
 mod features;
 mod include_rule;
+mod left;
 mod objsyms;
 mod perf;
 mod probebuild;

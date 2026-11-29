@@ -923,6 +923,7 @@ mod tests {
                         noted: "complete".into(),
                         reason: None,
                         functions: funcs.clone(),
+                        files_left: 0,
                     })
                     .collect(),
             };

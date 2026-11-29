@@ -3420,7 +3420,8 @@ fn feature_view(
                     "no notes were recorded ({})",
                     r.reason.as_deref().unwrap_or("unreadable")
                 ))
-            } else if !r.end.starts_with("exit 0") || r.stdout_bytes == 0 {
+            } else if (!r.end.starts_with("exit 0") || r.stdout_bytes == 0) && r.files_left == 0 {
+                // A run that leaves files has them compared too.
                 Some(
                     "it compares little: only the exit status and stderr (it exited non-zero \
                      or printed nothing to stdout)"
@@ -10222,6 +10223,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                     .into_iter()
                     .map(|(a, b)| (a.into(), b.into()))
                     .collect(),
+                files_left: 0,
             };
         let mut map = harness_core::features::FeatureMap {
             schema: harness_core::features::MAP_SCHEMA_NAME.into(),
@@ -11868,6 +11870,54 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(!screen.contains("functions no feature ran"), "{screen}");
     }
 
+    /// A scenario that prints nothing to stdout "compares little" — unless
+    /// its C run left files in its folder, which are compared too
+    /// (2026-11-29).
+    #[test]
+    fn a_scenario_that_leaves_files_does_not_compare_little() {
+        let mut app = zopfli_with_features("feat-files-left", FEATURES_TOML);
+        let read = crate::load::read(&app.config.target).unwrap();
+        let now = read.map_now.expect("today's inputs");
+        let record = |s: &str, files_left: u64| harness_core::features::ScenarioRecord {
+            feature: if s == "text" { "gzip" } else { "help" }.into(),
+            scenario: s.into(),
+            end: "exit 0".into(),
+            stdout_bytes: 0,
+            stderr_bytes: 0,
+            stderr_head: String::new(),
+            stable: true,
+            probe_agrees: true,
+            noted: "complete".into(),
+            reason: None,
+            functions: vec![("src/zopfli/zopfli_bin.c".into(), "main".into())],
+            files_left,
+        };
+        let screen_of = |app: &mut App, files_left: u64| {
+            let map = harness_core::features::FeatureMap {
+                schema: harness_core::features::MAP_SCHEMA_NAME.into(),
+                schema_version: 1,
+                inputs: now.clone(),
+                unwatched: vec![],
+                unwatched_reasons: Vec::new(),
+                scenarios: vec![record("text", files_left), record("flag", 0)],
+            };
+            std::fs::write(
+                harness_core::features::map_path(&harness_core::ledger::Ledger::new(
+                    &app.config.target,
+                )),
+                map.to_bytes().unwrap(),
+            )
+            .unwrap();
+            *app = crate::app::tests::app_of_path(&app.config.target);
+            app.select(Selection::Feature("gzip".into()));
+            text(&render(app, 160, 40))
+        };
+        let screen = screen_of(&mut app, 0);
+        assert!(screen.contains("it compares little"), "{screen}");
+        let screen = screen_of(&mut app, 2);
+        assert!(!screen.contains("compares little"), "{screen}");
+    }
+
     /// Review C5/C6/C10/C12/C14 and fix check N5: an incomplete map makes no
     /// negative claim, a crashed scenario is no check, Help says the rest.
     #[test]
@@ -11891,6 +11941,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                     .into_iter()
                     .map(|(a, b)| (a.into(), b.into()))
                     .collect(),
+                files_left: 0,
             }
         };
         let map = harness_core::features::FeatureMap {

@@ -24,6 +24,15 @@ pub fn file_hash(path: &Path) -> Result<String, Error> {
     Ok(format!("{HASH_PREFIX}{}", hasher.finalize().to_hex()))
 }
 
+/// Hash everything `reader` yields, streamed in bounded memory, rendered as
+/// `blake3:<64-hex>`, with the number of bytes read (a caller with a byte
+/// budget reads through `Read::take`).
+pub fn reader_hash<R: std::io::Read>(reader: &mut R) -> std::io::Result<(String, u64)> {
+    let mut hasher = blake3::Hasher::new();
+    let read = std::io::copy(reader, &mut hasher)?;
+    Ok((format!("{HASH_PREFIX}{}", hasher.finalize().to_hex()), read))
+}
+
 /// File-set hash: for the given (repo-relative path, per-file rendered hash)
 /// pairs, sorted by path, hash the concatenation of `<path>\0<hex>\n` where
 /// `<hex>` is the per-file hash with its `blake3:` prefix stripped.

@@ -176,6 +176,54 @@ fn init_writes_a_starter_once_and_save_guards_the_file() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// A file with `stdout = "file"` saves as typed and reads back with it
+/// (2026-11-29); any other value is refused, naming the two choices.
+#[test]
+fn a_scenario_with_stdout_to_a_file_survives_a_save() {
+    let root = zopfli("stdout-file");
+    let target = format!("--target={}", root.display());
+    let file = root.join("migration/features/features.toml");
+    let text = "schema_version = 1\n[[feature]]\nid = \"help\"\nname = \"Help\"\n\
+                [[scenario]]\nfeature = \"help\"\nid = \"flag\"\nargs = [\"-h\"]\n\
+                stdout = \"file\"\n";
+    let r = harness(
+        &[
+            "features",
+            "save",
+            "--expect=none",
+            "--bytes",
+            &text.len().to_string(),
+            &target,
+        ],
+        Some(text.as_bytes()),
+    );
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, text);
+    let back = harness_core::features::parse(&saved, Path::new("features.toml"), "migration")
+        .expect("reads back");
+    assert_eq!(
+        back.scenarios[0].stdout,
+        harness_core::features::Stdout::File
+    );
+    let bad = text.replace("stdout = \"file\"", "stdout = \"tty\"");
+    let r = harness(
+        &[
+            "features",
+            "save",
+            &format!("--expect={}", blake3_of(&file)),
+            "--bytes",
+            &bad.len().to_string(),
+            &target,
+        ],
+        Some(bad.as_bytes()),
+    );
+    assert_eq!(r.code, 1);
+    assert!(r.stderr.contains("leave it out for a pipe"), "{}", r.stderr);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    std::fs::remove_dir_all(&root).ok();
+}
+
 #[test]
 fn save_and_init_never_write_through_a_symlinked_directory() {
     let root = zopfli("symlink");

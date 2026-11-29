@@ -111,7 +111,7 @@ the project.
 
 features.toml, the rules:
 - schema_version = 1, required. Flat tables: [[feature]] with id and name; [[scenario]] with
-  feature, id, args and an optional input. A scenario names its feature.
+  feature, id, args, an optional input and an optional stdout. A scenario names its feature.
 - id (feature and scenario): ^[a-z0-9][a-z0-9-]{0,23}$; unique among features, and unique among
   one feature's scenarios.
 - name: the person's words, 1-60 characters, no control characters (about 14 show in full).
@@ -126,7 +126,9 @@ features.toml, the rules:
   pseudo-random bytes), sample:empty, or a small file in the project: written relative, no
   component starting with . or -, not under migration/, at most 8 MiB, its own name plain
   (^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$); "{input}" is then that name.
-- Limits: at most 16 features; at most 8 scenarios per feature and 16 in all; every feature has
+- stdout: optional; "file" makes the program's stdout a regular file instead of a pipe (for a
+  program that seeks on stdout or writes differently to a file); leave it out otherwise.
+- Limits: at most 16 features; at most 8 scenarios per feature and 32 in all; every feature has
   at least one scenario. An unknown key, a wrong type, a duplicate or unknown id is refused.
 Example:
 schema_version = 1

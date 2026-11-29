@@ -509,6 +509,7 @@ impl Runner {
             &shown,
             &self.work,
             false,
+            None,
             Wait::Tool,
         )?;
         match out.end {
@@ -595,6 +596,7 @@ impl Runner {
             &shown,
             &self.work,
             false,
+            None,
             Wait::Tool,
         )
     }
@@ -704,13 +706,15 @@ impl Runner {
         wait: Wait,
     ) -> Result<ChildOutput, Error> {
         self.spawn_in(
-            argv, profile, env_keys, extra_env, shown, &self.cwd, false, wait,
+            argv, profile, env_keys, extra_env, shown, &self.cwd, false, None, wait,
         )
     }
 
     /// [`Runner::spawn`] with its working directory given, and — for a
     /// scenario run — the child's process group killed as soon as the child
-    /// itself has exited (docs/FEATURES-DESIGN.md §4.1 step 5).
+    /// itself has exited (docs/FEATURES-DESIGN.md §4.1 step 5), and its
+    /// stdout a file of the caller's when `stdout_file` is given (a scenario
+    /// with `stdout = "file"`; the caller reads it back).
     #[allow(clippy::too_many_arguments)]
     fn spawn_in(
         &self,
@@ -721,6 +725,7 @@ impl Runner {
         shown: &str,
         cwd: &Path,
         kill_group_on_exit: bool,
+        stdout_file: Option<std::fs::File>,
         wait: Wait,
     ) -> Result<ChildOutput, Error> {
         let full: Vec<String> = match profile {
@@ -736,12 +741,13 @@ impl Runner {
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
-        run_with_timeout(
+        run_with_timeout_to(
             cmd,
             shown,
             self.timeout,
             self.max_output,
             kill_group_on_exit,
+            stdout_file,
             wait,
         )
     }
@@ -750,7 +756,9 @@ impl Runner {
     /// (absolute) with `args`, in `cwd`, with only `PATH` and `extra_env`,
     /// under `profile`; its process group killed once it exits. How it ended
     /// is data, whatever the exit code; the outer `Err` is only
-    /// [`Error::Interrupted`] or a spawn that could not happen at all.
+    /// [`Error::Interrupted`] or a spawn that could not happen at all. With
+    /// `stdout_file`, the child's stdout is that file (the returned stdout is
+    /// then empty: the caller reads the file).
     pub(crate) fn scenario(
         &self,
         bin: &Path,
@@ -758,6 +766,7 @@ impl Runner {
         profile: Option<&str>,
         extra_env: &[(&str, &std::ffi::OsStr)],
         cwd: &Path,
+        stdout_file: Option<std::fs::File>,
     ) -> Result<ChildOutput, Error> {
         let bin_str = bin
             .to_str()
@@ -773,6 +782,7 @@ impl Runner {
             &shown,
             cwd,
             true,
+            stdout_file,
             Wait::Built,
         )
     }
@@ -855,14 +865,40 @@ pub(crate) fn terminate(pid: u32) {
 /// (or when a stream exceeds `max_output`). `Err` only for spawn/wait
 /// failures; timeouts and overflows are reported in [`ChildOutput::end`].
 pub(crate) fn run_with_timeout(
-    mut cmd: Command,
+    cmd: Command,
     shown: &str,
     timeout: Duration,
     max_output: usize,
     kill_group_on_exit: bool,
     wait: Wait,
 ) -> Result<ChildOutput, Error> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    run_with_timeout_to(
+        cmd,
+        shown,
+        timeout,
+        max_output,
+        kill_group_on_exit,
+        None,
+        wait,
+    )
+}
+
+/// [`run_with_timeout`], the child's stdout `stdout_file` when given (then
+/// only stderr is drained, and the returned stdout is empty).
+fn run_with_timeout_to(
+    mut cmd: Command,
+    shown: &str,
+    timeout: Duration,
+    max_output: usize,
+    kill_group_on_exit: bool,
+    stdout_file: Option<std::fs::File>,
+    wait: Wait,
+) -> Result<ChildOutput, Error> {
+    match stdout_file {
+        Some(file) => cmd.stdout(Stdio::from(file)),
+        None => cmd.stdout(Stdio::piped()),
+    };
+    cmd.stderr(Stdio::piped());
     // Spawn under the registry lock: a cancellation either happened before
     // (nothing is spawned) or will find this child registered.
     let (mut child, registered) = {

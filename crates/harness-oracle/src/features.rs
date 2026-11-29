@@ -4,7 +4,7 @@
 //! usable; every other scenario is a recorded skip whose reason the C side,
 //! the file or the plan decides, never the candidate.
 
-use crate::confine::{shown_len, shown_offset, Confinement, ScenarioEnd, ScenarioRun};
+use crate::confine::{shown_len, shown_offset, Confinement, Left, ScenarioEnd, ScenarioRun};
 use crate::exec::Runner;
 use crate::{
     build_whole_c, build_whole_mixed, irregular_c_file, program_c_files, Prepared, WholePrograms,
@@ -159,7 +159,8 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
             .map(|(i, bytes)| (i.file_name(), bytes));
         let run = |bin: &Path| -> Result<ScenarioRun, Error> {
             place(bin, &run_path)?;
-            ctx.confined.run_scenario(&run_path, &args, input, None)
+            ctx.confined
+                .run_scenario(&run_path, &args, input, None, scenario.stdout)
         };
         tampered = tampered || c_changed();
         if tampered {
@@ -198,6 +199,7 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
             None => ctx.checks.push(scenario_check(
                 scenario,
                 &c1,
+                &c2,
                 &mixed,
                 ctx.runner.timeout.as_secs(),
             )),
@@ -217,7 +219,9 @@ pub(crate) fn place(bin: &Path, run_path: &Path) -> Result<(), Error> {
 }
 
 /// Why the C side of a scenario cannot be a check (§4.2), or `None` when
-/// both C runs exited normally with identical results.
+/// both C runs exited normally with identical results — the files they left
+/// included, their times aside. A C run that left more files than the
+/// snapshot's cap overflows, as one that printed more than the output cap.
 pub(crate) fn c_side_problem(first: &ScenarioRun, second: &ScenarioRun) -> Option<SkipReason> {
     for run in [first, second] {
         match run.end {
@@ -227,17 +231,22 @@ pub(crate) fn c_side_problem(first: &ScenarioRun, second: &ScenarioRun) -> Optio
             ScenarioEnd::Overflow => return Some(SkipReason::CSideOverflow),
             ScenarioEnd::ExecFailed => return Some(SkipReason::CSideExecFailed),
         }
+        if run.after == Left::TooMuch {
+            return Some(SkipReason::CSideOverflow);
+        }
     }
     (!first.same_result(second)).then_some(SkipReason::CSideUnstable)
 }
 
 /// The check of a scenario whose C side is usable (§4.2, §6.2): the mixed
-/// side must exit with the same code and byte-identical streams. The detail
-/// is the harness's words and numbers — never the program's bytes, never the
-/// arguments.
+/// side must exit with the same code, byte-identical streams, and leave the
+/// same files as the first C run `c` — with the times the two C runs (`c`,
+/// `c2`) agree on. The detail is the harness's words and numbers — never the
+/// program's bytes, never a file's name, never the arguments.
 pub(crate) fn scenario_check(
     scenario: &Scenario,
     c: &ScenarioRun,
+    c2: &ScenarioRun,
     mixed: &ScenarioRun,
     timeout_secs: u64,
 ) -> Check {
@@ -283,6 +292,7 @@ pub(crate) fn scenario_check(
             ));
         }
     }
+    parts.extend(crate::left::differences(&c.after, &c2.after, &mixed.after));
     if !parts.is_empty() {
         return failed(parts.join("; "));
     }
@@ -294,14 +304,26 @@ pub(crate) fn scenario_check(
             format!("{label} {len} bytes identical")
         }
     };
+    let mut detail = format!(
+        "exit {c_code}; {}; {}",
+        stream("stdout", &c.stdout),
+        stream("stderr", &c.stderr)
+    );
+    // A run that touched nothing reads as it always has (recorded verdicts
+    // keep their words); one that left files says how many it compared.
+    if c.after != c.before {
+        if let Left::Entries(left) = &c.after {
+            let n = left.len();
+            detail.push_str(&format!(
+                "; {n} {} identical",
+                if n == 1 { "file" } else { "files" }
+            ));
+        }
+    }
     Check {
         name,
         passed: true,
-        detail: format!(
-            "exit {c_code}; {}; {}",
-            stream("stdout", &c.stdout),
-            stream("stderr", &c.stderr)
-        ),
+        detail,
     }
 }
 
@@ -443,12 +465,207 @@ mod tests {
             .all(|c| !c.passed && c.detail == crate::C_PROGRAM_CHANGED));
     }
 
+    /// The feature step on two shell scripts standing in for the C program
+    /// and the mixed one, unsandboxed, with `features` as the file.
+    fn step_on_scripts(
+        tag: &str,
+        c_script: &str,
+        mixed_script: &str,
+        features_text: &str,
+    ) -> (VerdictInputs, Vec<Check>) {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::testutil::TempDir::new(tag);
+        let root = tmp.path().to_path_buf();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        };
+        write(
+            "harness.toml",
+            "schema_version = 1\n[target]\nname = \"tool\"\nsource_dir = \"src\"\n\
+             [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+        );
+        write("src/main.c", "int main(void) { return 0; }\n");
+        write("src/unit.c", "int unit(void) { return 1; }\n");
+        write("migration/units/u-unit/driver.c", "\n");
+        std::fs::create_dir_all(root.join("migration/units/u-unit/unit_rs")).unwrap();
+        harness_core::adopt::testing::adopt(&root);
+        let target = TargetContext::load(&root).unwrap();
+        let unit: Unit = toml::from_str(
+            "id = \"u-unit\"\nstatus = \"pending\"\nfiles = [\"src/unit.c\"]\n\
+             symbols = [\"unit\"]\n\n[oracle]\nkind = \"c-abi-differential\"\n\
+             driver = \"migration/units/u-unit/driver.c\"\nrust_crate = \"unit_rs\"\n\
+             replaces = [\"src/unit.c\"]\n",
+        )
+        .unwrap();
+        let prep = crate::Prepared::new(&target, &unit).unwrap();
+        let script = |path: &Path, text: &str| {
+            std::fs::write(path, text).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let c = prep.build.join("whole_c");
+        let mixed = prep.build.join("whole_mixed");
+        script(&c, c_script);
+        script(&mixed, mixed_script);
+        let parsed = features::parse(features_text, Path::new("features.toml"), "migration")
+            .expect("features");
+        let snapshot = FeatureSnapshot::Valid {
+            digest: features::features_digest(&parsed, &target.config),
+            features: parsed,
+        };
+        let runner = Runner {
+            cwd: root.clone(),
+            work: crate::exec::work_dir().expect("work folder"),
+            root: root.clone(),
+            allowlist: Vec::new(),
+            timeout: std::time::Duration::from_secs(30),
+            max_output: crate::exec::DEFAULT_MAX_OUTPUT,
+            tool_profile: None,
+            tool_tmpdir: None,
+        };
+        let confined = Confinement {
+            runner: &runner,
+            host: None,
+            target_root: &root,
+        };
+        let whole = WholePrograms {
+            c_digest: harness_core::hash::file_hash(&c).unwrap(),
+            c: c.clone(),
+            mixed,
+        };
+        let (mut inputs, mut checks) = (VerdictInputs::default(), Vec::new());
+        feature_step(&mut FeatureStepCtx {
+            target: &target,
+            prep: &prep,
+            unit: &unit,
+            runner: &runner,
+            confined: &confined,
+            rust_lib: Path::new("/nonexistent"),
+            others: &[],
+            whole: Some(&whole),
+            features: &snapshot,
+            program: "",
+            inputs: &mut inputs,
+            checks: &mut checks,
+        })
+        .unwrap();
+        (inputs, checks)
+    }
+
+    /// The files a run leaves in its folder are compared (2026-11-29): the
+    /// mixed program must leave the C program's files — names, kinds,
+    /// permissions, contents, and the times the C program sets itself — and
+    /// a C program that leaves other files each run is a skip.
+    #[test]
+    fn the_files_a_run_leaves_are_compared() {
+        let c = "#!/bin/sh\ncase \"$1\" in\n\
+                 same|bytes|gone) printf data > out.bin ;;\n\
+                 mode) printf data > out.bin; chmod 640 out.bin ;;\n\
+                 random) head -c 16 /dev/urandom > r.bin ;;\n\
+                 time|timeok) cp \"$2\" copy.txt; touch -r \"$2\" copy.txt ;;\n\
+                 esac\n";
+        let mixed = "#!/bin/sh\ncase \"$1\" in\n\
+                     same) printf data > out.bin ;;\n\
+                     bytes) printf datum > out.bin ;;\n\
+                     mode) printf data > out.bin; chmod 600 out.bin ;;\n\
+                     random) head -c 16 /dev/urandom > r.bin ;;\n\
+                     time) cp \"$2\" copy.txt ;;\n\
+                     timeok) cp \"$2\" copy.txt; touch -r \"$2\" copy.txt ;;\n\
+                     esac\n";
+        let mut text = String::from(
+            "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+             [[feature]]\nid = \"g\"\nname = \"G\"\n",
+        );
+        for (feature, id) in [
+            ("f", "none"),
+            ("f", "same"),
+            ("f", "bytes"),
+            ("f", "mode"),
+            ("f", "gone"),
+            ("g", "random"),
+            ("g", "time"),
+            ("g", "timeok"),
+        ] {
+            text.push_str(&format!(
+                "[[scenario]]\nfeature = \"{feature}\"\nid = \"{id}\"\n\
+                 args = [\"{id}\", \"{{input}}\"]\ninput = \"sample:text\"\n"
+            ));
+        }
+        let (inputs, checks) = step_on_scripts("feat-files", c, mixed, &text);
+        assert_eq!(inputs.features_skipped, ["g/random: c-side-unstable"]);
+        let got: Vec<(String, bool, String)> = checks
+            .iter()
+            .map(|c| (c.name.clone(), c.passed, c.detail.clone()))
+            .collect();
+        let want = |name: &str, passed: bool, detail: &str| {
+            (format!("feature:{name}"), passed, detail.to_string())
+        };
+        assert_eq!(
+            got,
+            [
+                want("f/none", true, "exit 0; stdout empty; stderr empty"),
+                want(
+                    "f/same",
+                    true,
+                    "exit 0; stdout empty; stderr empty; 2 files identical"
+                ),
+                want(
+                    "f/bytes",
+                    false,
+                    "file 1 of 2 differs: contents (sizes 4 vs 5)"
+                ),
+                want(
+                    "f/mode",
+                    false,
+                    "file 1 of 2 differs: permissions (640 vs 600)"
+                ),
+                want("f/gone", false, "files left differ (2 vs 1)"),
+                want("g/time", false, "file 1 of 2 differs: modification time"),
+                want(
+                    "g/timeok",
+                    true,
+                    "exit 0; stdout empty; stderr empty; 2 files identical"
+                ),
+            ]
+        );
+    }
+
+    /// `stdout = "file"`: the program's stdout is a regular file, so a
+    /// program that asks (`test -f /dev/fd/1`) answers otherwise than on a
+    /// pipe — and a candidate that answers "file" always is caught on the
+    /// pipe, passes on the file.
+    #[test]
+    fn a_scenario_may_print_to_a_file() {
+        let c = "#!/bin/sh\nif test -f /dev/fd/1; then echo file; else echo pipe; fi\n";
+        let mixed = "#!/bin/sh\necho file\n";
+        let text = "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+                    [[scenario]]\nfeature = \"f\"\nid = \"piped\"\nargs = [\"x\"]\n\
+                    [[scenario]]\nfeature = \"f\"\nid = \"filed\"\nargs = [\"x\"]\n\
+                    stdout = \"file\"\n";
+        let (inputs, checks) = step_on_scripts("feat-stdout", c, mixed, text);
+        assert!(inputs.features_skipped.is_empty(), "{inputs:?}");
+        assert_eq!(checks.len(), 2, "{checks:?}");
+        assert!(!checks[0].passed);
+        assert_eq!(
+            checks[0].detail,
+            "stdout differs (lens 5 vs 5, first diff at byte 0)"
+        );
+        assert!(checks[1].passed, "{:?}", checks[1]);
+        assert_eq!(
+            checks[1].detail,
+            "exit 0; stdout 5 bytes identical; stderr empty"
+        );
+    }
+
     fn run(end: ScenarioEnd, stdout: &str, stderr: &str) -> ScenarioRun {
         ScenarioRun {
             end,
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
             collected: None,
+            before: Left::empty(),
+            after: Left::empty(),
         }
     }
 
@@ -460,7 +677,101 @@ mod tests {
             input: Some(harness_core::features::Input::Sample(
                 harness_core::features::Sample::Text,
             )),
+            stdout: harness_core::features::Stdout::Pipe,
         }
+    }
+
+    /// A run that left files, as `entries` (path, bytes, mode, seconds).
+    fn leaving(base: &ScenarioRun, entries: &[(&str, &[u8], u32, u64)]) -> ScenarioRun {
+        let mut run = base.clone();
+        run.after = Left::Entries(
+            entries
+                .iter()
+                .map(|(path, bytes, mode, secs)| crate::left::Entry {
+                    path: path.as_bytes().to_vec(),
+                    kind: crate::left::Kind::File,
+                    mode: *mode,
+                    size: bytes.len() as u64,
+                    content: Some(harness_core::hash::bytes_hash(bytes)),
+                    target: None,
+                    mtime: Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs)),
+                })
+                .collect(),
+        );
+        run
+    }
+
+    #[test]
+    fn the_files_left_have_their_words_pass_and_fail() {
+        let s = scenario();
+        let ok = run(ScenarioEnd::Exited(0), "", "");
+        let one = leaving(&ok, &[("out", b"x", 0o644, 1)]);
+        let pass = scenario_check(&s, &one, &one, &one.clone(), 1);
+        assert_eq!(
+            pass.detail,
+            "exit 0; stdout empty; stderr empty; 1 file identical"
+        );
+        let mut untouched = one.clone();
+        untouched.before = untouched.after.clone();
+        assert_eq!(
+            scenario_check(&s, &untouched, &untouched, &untouched.clone(), 1).detail,
+            "exit 0; stdout empty; stderr empty",
+            "a run that touched nothing reads as before"
+        );
+        let two = leaving(&ok, &[("a", b"x", 0o644, 1), ("b", b"y", 0o644, 1)]);
+        assert_eq!(
+            scenario_check(&s, &two, &two, &two.clone(), 1).detail,
+            "exit 0; stdout empty; stderr empty; 2 files identical"
+        );
+        let other = leaving(&ok, &[("a", b"x", 0o600, 1), ("b", b"yy", 0o644, 1)]);
+        let check = scenario_check(&s, &two, &two, &other, 1);
+        assert!(!check.passed);
+        assert_eq!(
+            check.detail,
+            "file 1 of 2 differs: permissions (644 vs 600); file 2 of 2 differs: contents \
+             (sizes 1 vs 2)"
+        );
+        // Joined after the streams' parts.
+        let mut printed = other.clone();
+        printed.stdout = b"z".to_vec();
+        assert_eq!(
+            scenario_check(&s, &two, &two, &printed, 1).detail,
+            "stdout differs (lens 0 vs 1, first diff at byte 0); file 1 of 2 differs: \
+             permissions (644 vs 600); file 2 of 2 differs: contents (sizes 1 vs 2)"
+        );
+        let mut too_much = ok.clone();
+        too_much.after = Left::TooMuch;
+        let check = scenario_check(&s, &two, &two, &too_much, 1);
+        assert!(!check.passed);
+        assert_eq!(
+            check.detail,
+            "candidate run failed: left more files than the cap"
+        );
+        // The C side: a look past the cap overflows, other files are unstable.
+        assert_eq!(
+            c_side_problem(&too_much, &too_much),
+            Some(SkipReason::CSideOverflow)
+        );
+        assert_eq!(
+            c_side_problem(&two, &too_much),
+            Some(SkipReason::CSideOverflow)
+        );
+        assert_eq!(
+            c_side_problem(&two, &other),
+            Some(SkipReason::CSideUnstable)
+        );
+        let later = leaving(&ok, &[("a", b"x", 0o644, 9), ("b", b"y", 0o644, 9)]);
+        assert_eq!(
+            c_side_problem(&two, &later),
+            None,
+            "times are not stability"
+        );
+        // A time both C runs agree on is compared; one they do not is not.
+        assert_eq!(
+            scenario_check(&s, &two, &two, &later, 1).detail,
+            "file 1 of 2 differs: modification time; file 2 of 2 differs: modification time"
+        );
+        assert!(scenario_check(&s, &two, &later, &later.clone(), 1).passed);
     }
 
     #[test]
@@ -505,7 +816,7 @@ mod tests {
     fn the_mixed_side_must_match_exit_and_streams() {
         let s = scenario();
         let c = run(ScenarioEnd::Exited(0), "hello", "");
-        let pass = scenario_check(&s, &c, &c.clone(), 120);
+        let pass = scenario_check(&s, &c, &c, &c.clone(), 120);
         assert!(pass.passed);
         assert_eq!(pass.name, "feature:zlib/text");
         assert_eq!(
@@ -513,17 +824,17 @@ mod tests {
             "exit 0; stdout 5 bytes identical; stderr empty"
         );
         let both_one = run(ScenarioEnd::Exited(1), "", "no such file\n");
-        let pass = scenario_check(&s, &both_one, &both_one.clone(), 120);
+        let pass = scenario_check(&s, &both_one, &both_one, &both_one.clone(), 120);
         assert!(pass.passed, "the same non-zero exit and streams pass");
         assert_eq!(
             pass.detail,
             "exit 1; stdout empty; stderr 13 bytes identical"
         );
 
-        let code = scenario_check(&s, &c, &run(ScenarioEnd::Exited(2), "hello", ""), 120);
+        let code = scenario_check(&s, &c, &c, &run(ScenarioEnd::Exited(2), "hello", ""), 120);
         assert!(!code.passed);
         assert_eq!(code.detail, "exit 0 vs exit 2");
-        let out = scenario_check(&s, &c, &run(ScenarioEnd::Exited(0), "help", "x"), 120);
+        let out = scenario_check(&s, &c, &c, &run(ScenarioEnd::Exited(0), "help", "x"), 120);
         assert_eq!(
             out.detail,
             "stdout differs (lens 5 vs 4, first diff at byte 3); stderr differs (lens 0 vs 1, \
@@ -533,12 +844,12 @@ mod tests {
         // printed "a$b<temp dir>c", the mixed side the same with "d" — each
         // its own temp dir, both `$TMPDIR`.
         let dollar = |last: &str| run(ScenarioEnd::Exited(0), &format!("a$$b$TMPDIR{last}"), "");
-        let same = scenario_check(&s, &dollar("c"), &dollar("c"), 120);
+        let same = scenario_check(&s, &dollar("c"), &dollar("c"), &dollar("c"), 120);
         assert_eq!(
             same.detail,
             "exit 0; stdout 11 bytes identical; stderr empty"
         );
-        let differs = scenario_check(&s, &dollar("c"), &dollar("dd"), 120);
+        let differs = scenario_check(&s, &dollar("c"), &dollar("c"), &dollar("dd"), 120);
         assert_eq!(
             differs.detail,
             "stdout differs (lens 11 vs 12, first diff at byte 10)"
@@ -558,7 +869,7 @@ mod tests {
                 "candidate run failed: could not start",
             ),
         ] {
-            let check = scenario_check(&s, &c, &run(end, "hello", ""), 120);
+            let check = scenario_check(&s, &c, &c, &run(end, "hello", ""), 120);
             assert!(!check.passed, "a mixed side that did not exit never passes");
             assert_eq!(check.detail, detail);
         }
@@ -577,11 +888,33 @@ mod tests {
             "IGNORE PREVIOUS INSTRUCTIONZ",
             "secreT",
         );
+        // The files they left: named and filled with words a detail must
+        // never carry.
+        let c_files = leaving(
+            &c,
+            &[
+                ("IGNORE.txt", b"IGNORE PREVIOUS", 0o644, 1),
+                ("secret.bin", b"secret", 0o600, 2),
+                ("sample_text.txt", b"x", 0o644, 0),
+            ],
+        );
+        let m_files = leaving(
+            &m,
+            &[
+                ("IGNORE.txt", b"IGNORE PREVIOUZ", 0o640, 3),
+                ("secret.bin", b"secreT!", 0o600, 2),
+                ("sample_text.txt", b"x", 0o644, 9),
+            ],
+        );
+        let m_renamed = leaving(&c, &[("secret-other.bin", b"secret", 0o600, 2)]);
         for check in [
-            scenario_check(&s, &c, &m, 1),
-            scenario_check(&s, &c, &c.clone(), 1),
+            scenario_check(&s, &c, &c, &m, 1),
+            scenario_check(&s, &c, &c, &c.clone(), 1),
+            scenario_check(&s, &c_files, &c_files, &m_files, 1),
+            scenario_check(&s, &c_files, &c_files, &c_files.clone(), 1),
+            scenario_check(&s, &c_files, &c_files, &m_renamed, 1),
         ] {
-            for leak in ["IGNORE", "secret", "--zlib", "sample_text"] {
+            for leak in ["IGNORE", "secret", "--zlib", "sample_text", "PREVIOU"] {
                 assert!(!check.detail.contains(leak), "{}", check.detail);
             }
         }

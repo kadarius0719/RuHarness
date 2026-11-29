@@ -1,0 +1,517 @@
+//! What a scenario run leaves in its folder (2026-11-29): a look at the
+//! program's own folder (`<temp dir>/run`) before the run and after it, and
+//! the comparison of two such looks. A piece that writes files is checked on
+//! the files it writes, not only on what it prints.
+//!
+//! A look walks the folder recursively, never following a link, and opens
+//! only regular files (a FIFO or a device is never opened): per entry its
+//! path relative to the folder, its kind, its permission bits, its size, a
+//! regular file's content digest (streamed, never held whole), a link's
+//! target, and its modification time. Past [`MAX_LEFT_ENTRIES`] entries or
+//! [`MAX_LEFT_BYTES`] bytes read, the look is [`Left::TooMuch`].
+
+use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};
+use std::path::Path;
+use std::time::SystemTime;
+
+/// What kind of entry a folder holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A regular file.
+    File,
+    /// A folder.
+    Dir,
+    /// A symbolic link (never followed).
+    Symlink,
+    /// Anything else: a FIFO, a socket, a device (never opened).
+    Other,
+}
+
+/// One entry of a look at a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    /// Its path relative to the folder, as bytes (`a/b` for one below).
+    pub path: Vec<u8>,
+    /// Its kind.
+    pub kind: Kind,
+    /// Its permission bits (`mode & 0o7777`).
+    pub mode: u32,
+    /// Its size in bytes: a regular file's length, a link's target's
+    /// length; 0 for a folder (its own size is the file system's
+    /// bookkeeping, not the program's) and for anything else.
+    pub size: u64,
+    /// A regular file's content digest; `None` for every other kind and for
+    /// a regular file that could not be read (its permissions forbid it).
+    pub content: Option<String>,
+    /// A link's target, as bytes.
+    pub target: Option<Vec<u8>>,
+    /// Its modification time (seconds and nanoseconds); `None` where the
+    /// platform gives none.
+    pub mtime: Option<SystemTime>,
+}
+
+impl Entry {
+    /// Whether two entries hold the same thing, their modification times
+    /// aside: path, kind, permissions, size, contents, link target.
+    pub(crate) fn same_but_time(&self, other: &Entry) -> bool {
+        self.path == other.path
+            && self.kind == other.kind
+            && self.mode == other.mode
+            && self.size == other.size
+            && self.content == other.content
+            && self.target == other.target
+    }
+}
+
+/// A look at a scenario run's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// Every entry, sorted by relative path (bytes).
+    Entries(Vec<Entry>),
+    /// More than [`MAX_LEFT_ENTRIES`] entries, or more than
+    /// [`MAX_LEFT_BYTES`] bytes of regular files to read.
+    TooMuch,
+}
+
+impl Left {
+    /// An empty folder's look.
+    #[cfg(test)]
+    pub(crate) fn empty() -> Left {
+        Left::Entries(Vec::new())
+    }
+
+    /// Whether two looks agree on everything but modification times. Two
+    /// looks that are both too much agree: nothing of either is compared.
+    pub(crate) fn same_but_time(&self, other: &Left) -> bool {
+        match (self, other) {
+            (Left::Entries(a), Left::Entries(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_but_time(y))
+            }
+            (Left::TooMuch, Left::TooMuch) => true,
+            _ => false,
+        }
+    }
+
+    /// How many entries of `self` (the look after a run) are new or changed
+    /// against `before` (the look before it), times included; a look that is
+    /// too much counts one past the cap.
+    pub(crate) fn changed_from(&self, before: &Left) -> u64 {
+        match (self, before) {
+            (Left::Entries(after), Left::Entries(before)) => {
+                after.iter().filter(|e| !before.contains(e)).count() as u64
+            }
+            _ => MAX_LEFT_ENTRIES as u64 + 1,
+        }
+    }
+}
+
+/// Look at `dir` (see the module's doc). A folder or entry that cannot be
+/// read is recorded as far as it can be (a folder without its entries, a
+/// file without its digest), never an error: both sides of a comparison
+/// meet the same rule.
+pub(crate) fn look(dir: &Path) -> Left {
+    let mut entries = Vec::new();
+    let mut budget = MAX_LEFT_BYTES;
+    if walk(dir, &[], &mut entries, &mut budget).is_err() {
+        return Left::TooMuch;
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Left::Entries(entries)
+}
+
+/// The cap was passed.
+struct TooMuch;
+
+/// Add the entries under `dir` (whose path relative to the top is `rel`) to
+/// `out`, depth first; `Err` once past a cap.
+fn walk(dir: &Path, rel: &[u8], out: &mut Vec<Entry>, budget: &mut u64) -> Result<(), TooMuch> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut names: Vec<std::ffi::OsString> =
+        read.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+    names.sort();
+    for name in names {
+        if out.len() >= MAX_LEFT_ENTRIES {
+            return Err(TooMuch);
+        }
+        let path = dir.join(&name);
+        let mut entry_rel = rel.to_vec();
+        if !entry_rel.is_empty() {
+            entry_rel.push(b'/');
+        }
+        entry_rel.extend_from_slice(name.as_encoded_bytes());
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let file_type = meta.file_type();
+        let kind = if file_type.is_symlink() {
+            Kind::Symlink
+        } else if file_type.is_dir() {
+            Kind::Dir
+        } else if file_type.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        };
+        let (size, content, target) = match kind {
+            Kind::File => {
+                if meta.len() > *budget {
+                    return Err(TooMuch);
+                }
+                let content = digest(&path, &meta, budget)?;
+                (meta.len(), content, None)
+            }
+            Kind::Symlink => match std::fs::read_link(&path) {
+                Ok(to) => {
+                    let bytes = to.as_os_str().as_encoded_bytes().to_vec();
+                    (bytes.len() as u64, None, Some(bytes))
+                }
+                Err(_) => (0, None, None),
+            },
+            Kind::Dir | Kind::Other => (0, None, None),
+        };
+        out.push(Entry {
+            path: entry_rel.clone(),
+            kind,
+            mode: mode(&meta),
+            size,
+            content,
+            target,
+            mtime: meta.modified().ok(),
+        });
+        if kind == Kind::Dir {
+            walk(&path, &entry_rel, out, budget)?;
+        }
+    }
+    Ok(())
+}
+
+/// The content digest of the regular file at `path` (`before` its `lstat`),
+/// read only when the opened file is that same file and still regular;
+/// `None` when it cannot be read. The bytes read come off `budget`.
+fn digest(
+    path: &Path,
+    before: &std::fs::Metadata,
+    budget: &mut u64,
+) -> Result<Option<String>, TooMuch> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    match file.metadata() {
+        Ok(now) if now.is_file() && crate::confine::same_inode(before, &now) => {}
+        _ => return Ok(None),
+    }
+    let mut limited = std::io::Read::take(file, budget.saturating_add(1));
+    let Ok((hash, read)) = harness_core::hash::reader_hash(&mut limited) else {
+        return Ok(None);
+    };
+    if read > *budget {
+        return Err(TooMuch);
+    }
+    *budget -= read;
+    Ok(Some(hash))
+}
+
+#[cfg(unix)]
+fn mode(meta: &std::fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o7777
+}
+
+#[cfg(not(unix))]
+fn mode(meta: &std::fs::Metadata) -> u32 {
+    if meta.permissions().readonly() {
+        0o444
+    } else {
+        0o644
+    }
+}
+
+/// How the files a candidate run left differ from the C side's, in the
+/// harness's own words (never a name, never the program's bytes): `c` and
+/// `c2` are the two C runs' looks after the run (equal but for times — the
+/// C side was stable), `mixed` the candidate's. Empty when they agree:
+/// everything but times, and each entry's time where the two C runs agree
+/// on it (a time the program sets itself; "now" is never compared).
+pub(crate) fn differences(c: &Left, c2: &Left, mixed: &Left) -> Vec<String> {
+    let (c, c2) = match (c, c2) {
+        (Left::Entries(c), Left::Entries(c2)) => (c, c2),
+        _ => return vec!["internal: the C side's files were not usable".into()],
+    };
+    let mixed = match mixed {
+        Left::Entries(m) => m,
+        Left::TooMuch => return vec!["candidate run failed: left more files than the cap".into()],
+    };
+    if c.len() != mixed.len() {
+        return vec![format!(
+            "files left differ ({} vs {})",
+            c.len(),
+            mixed.len()
+        )];
+    }
+    if c.iter().zip(mixed).any(|(a, b)| a.path != b.path) {
+        return vec!["files left differ (other names)".into()];
+    }
+    let of = c.len();
+    let mut out = Vec::new();
+    let mut more = 0usize;
+    for (i, ((a, b), a2)) in c.iter().zip(mixed).zip(c2).enumerate() {
+        let mut aspects: Vec<String> = Vec::new();
+        if a.kind != b.kind {
+            aspects.push("kind".into());
+        } else {
+            if a.size != b.size || a.content != b.content || a.target != b.target {
+                aspects.push(format!("contents (sizes {} vs {})", a.size, b.size));
+            }
+            if a.mode != b.mode {
+                aspects.push(format!("permissions ({:o} vs {:o})", a.mode, b.mode));
+            }
+            if a.mtime == a2.mtime && a.mtime != b.mtime {
+                aspects.push("modification time".into());
+            }
+        }
+        if aspects.is_empty() {
+            continue;
+        }
+        if out.len() < 3 {
+            out.push(format!(
+                "file {} of {of} differs: {}",
+                i + 1,
+                aspects.join(", ")
+            ));
+        } else {
+            more += 1;
+        }
+    }
+    if more > 0 {
+        out.push(format!("and {more} more"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn entries(left: &Left) -> &[Entry] {
+        match left {
+            Left::Entries(e) => e,
+            Left::TooMuch => panic!("too much"),
+        }
+    }
+
+    #[test]
+    fn a_look_records_files_folders_and_links_without_following_them() {
+        let tmp = TempDir::new("left-look");
+        let dir = tmp.path();
+        std::fs::write(dir.join("b.txt"), b"hello").unwrap();
+        std::fs::set_permissions(dir.join("b.txt"), std::fs::Permissions::from_mode(0o640))
+            .unwrap();
+        std::fs::create_dir(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/inner"), b"").unwrap();
+        // A link to a file outside: recorded as a link, its target's bytes
+        // never read.
+        std::os::unix::fs::symlink("/etc/hosts", dir.join("c-link")).unwrap();
+        std::os::unix::fs::symlink(".", dir.join("d-loop")).unwrap();
+        let left = look(dir);
+        let e = entries(&left);
+        let paths: Vec<&[u8]> = e.iter().map(|e| e.path.as_slice()).collect();
+        assert_eq!(
+            paths,
+            [&b"a"[..], b"a/inner", b"b.txt", b"c-link", b"d-loop"],
+            "sorted by path, a folder's entries under it"
+        );
+        assert_eq!(e[0].kind, Kind::Dir);
+        assert_eq!(e[0].size, 0);
+        assert_eq!(e[1].kind, Kind::File);
+        assert_eq!(e[1].content, Some(harness_core::hash::bytes_hash(b"")));
+        assert_eq!(e[2].mode, 0o640);
+        assert_eq!(e[2].size, 5);
+        assert_eq!(e[2].content, Some(harness_core::hash::bytes_hash(b"hello")));
+        assert_eq!(e[3].kind, Kind::Symlink);
+        assert_eq!(e[3].target.as_deref(), Some(&b"/etc/hosts"[..]));
+        assert_eq!(e[3].content, None, "a link is never followed");
+        assert_eq!(e[4].kind, Kind::Symlink, "a link to a folder is not walked");
+        assert!(e[2].mtime.is_some());
+        assert_eq!(look(dir), left, "the same folder looks the same");
+    }
+
+    #[test]
+    fn a_fifo_is_recorded_and_never_opened() {
+        let tmp = TempDir::new("left-fifo");
+        let fifo = tmp.path().join("pipe");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        // Opening a FIFO with no writer blocks for ever: a watchdog ends the
+        // test instead of hanging it.
+        let (done, wait) = std::sync::mpsc::channel();
+        let dir = tmp.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = done.send(look(&dir));
+        });
+        let left = match wait.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(left) => left,
+            Err(_) => {
+                eprintln!("a look opened a FIFO");
+                std::process::exit(1);
+            }
+        };
+        let e = entries(&left);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, Kind::Other);
+        assert_eq!(e[0].content, None);
+    }
+
+    #[test]
+    fn past_a_cap_a_look_is_too_much() {
+        let tmp = TempDir::new("left-caps");
+        let dir = tmp.path();
+        for i in 0..MAX_LEFT_ENTRIES {
+            std::fs::write(dir.join(format!("f{i:02}")), b"x").unwrap();
+        }
+        assert_eq!(
+            entries(&look(dir)).len(),
+            MAX_LEFT_ENTRIES,
+            "the cap itself"
+        );
+        std::fs::write(dir.join("one-more"), b"x").unwrap();
+        assert_eq!(look(dir), Left::TooMuch);
+
+        // Bytes: a sparse file just past the budget (no disk taken).
+        let tmp = TempDir::new("left-bytes");
+        let big = std::fs::File::create(tmp.path().join("big")).unwrap();
+        big.set_len(MAX_LEFT_BYTES + 1).unwrap();
+        assert_eq!(look(tmp.path()), Left::TooMuch);
+        big.set_len(16).unwrap();
+        assert_eq!(entries(&look(tmp.path())).len(), 1);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_recorded_without_its_digest() {
+        let tmp = TempDir::new("left-unreadable");
+        let path = tmp.path().join("locked");
+        std::fs::write(&path, b"abc").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let left = look(tmp.path());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let e = entries(&left);
+        assert_eq!((e[0].mode, e[0].size, e[0].content.clone()), (0, 3, None));
+    }
+
+    fn file(path: &str, bytes: &[u8], mode: u32, secs: u64) -> Entry {
+        Entry {
+            path: path.as_bytes().to_vec(),
+            kind: Kind::File,
+            mode,
+            size: bytes.len() as u64,
+            content: Some(harness_core::hash::bytes_hash(bytes)),
+            target: None,
+            mtime: Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs)),
+        }
+    }
+
+    #[test]
+    fn every_difference_has_its_words() {
+        let c = Left::Entries(vec![
+            file("in.txt", b"input", 0o644, 0),
+            file("out", &[b'x'; 100], 0o640, 5),
+            file("z", b"", 0o644, 7),
+        ]);
+        // The second C run: `out` written "now" (another time), `z` set.
+        let mut c2 = c.clone();
+        if let Left::Entries(e) = &mut c2 {
+            e[1].mtime = Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(6));
+        }
+        assert!(differences(&c, &c2, &c).is_empty());
+        let with = |f: &dyn Fn(&mut Vec<Entry>)| {
+            let mut m = c.clone();
+            if let Left::Entries(e) = &mut m {
+                f(e);
+            }
+            differences(&c, &c2, &m).join("; ")
+        };
+        assert_eq!(
+            with(&|e| e[1] = file("out", b"", 0o640, 5)),
+            "file 2 of 3 differs: contents (sizes 100 vs 0)"
+        );
+        assert_eq!(
+            with(&|e| e[1].content = Some("blake3:other".into())),
+            "file 2 of 3 differs: contents (sizes 100 vs 100)"
+        );
+        assert_eq!(
+            with(&|e| e[1].mode = 0o644),
+            "file 2 of 3 differs: permissions (640 vs 644)"
+        );
+        assert_eq!(
+            with(&|e| e[1].kind = Kind::Dir),
+            "file 2 of 3 differs: kind"
+        );
+        assert_eq!(
+            with(&|e| e[1].mtime = None),
+            "",
+            "a time the two C runs disagree on is not compared"
+        );
+        assert_eq!(
+            with(&|e| e[0].mtime = None),
+            "file 1 of 3 differs: modification time"
+        );
+        assert_eq!(
+            with(&|e| {
+                e[0].mode = 0o600;
+                e[0].mtime = None;
+            }),
+            "file 1 of 3 differs: permissions (644 vs 600), modification time"
+        );
+        assert_eq!(with(&|e| e.truncate(2)), "files left differ (3 vs 2)");
+        assert_eq!(
+            with(&|e| e[2].path = b"y".to_vec()),
+            "files left differ (other names)"
+        );
+        assert_eq!(
+            differences(&c, &c2, &Left::TooMuch),
+            ["candidate run failed: left more files than the cap"]
+        );
+        // At most three files, then a count.
+        let many: Vec<Entry> = (0..6)
+            .map(|i| file(&format!("f{i}"), b"a", 0o644, 1))
+            .collect();
+        let other: Vec<Entry> = (0..6)
+            .map(|i| file(&format!("f{i}"), b"b", 0o644, 1))
+            .collect();
+        let (many, other) = (Left::Entries(many), Left::Entries(other));
+        assert_eq!(
+            differences(&many, &many, &other).join("; "),
+            "file 1 of 6 differs: contents (sizes 1 vs 1); file 2 of 6 differs: contents (sizes \
+             1 vs 1); file 3 of 6 differs: contents (sizes 1 vs 1); and 3 more"
+        );
+    }
+
+    #[test]
+    fn looks_agree_without_times_and_count_what_changed() {
+        let before = Left::Entries(vec![file("in", b"i", 0o644, 0)]);
+        let after = Left::Entries(vec![
+            file("in", b"i", 0o644, 0),
+            file("out", b"o", 0o644, 9),
+        ]);
+        assert_eq!(after.changed_from(&before), 1);
+        assert_eq!(before.changed_from(&before), 0);
+        assert_eq!(
+            Left::TooMuch.changed_from(&before),
+            MAX_LEFT_ENTRIES as u64 + 1
+        );
+        let mut later = after.clone();
+        if let Left::Entries(e) = &mut later {
+            e[1].mtime = None;
+        }
+        assert!(after.same_but_time(&later));
+        assert_ne!(after, later);
+        assert!(!after.same_but_time(&before));
+        assert!(!after.same_but_time(&Left::TooMuch));
+    }
+}

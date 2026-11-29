@@ -428,6 +428,7 @@ used. Change or remove it, and propose the corrected features file";
             noted: "complete".into(),
             reason: None,
             functions: Vec::new(),
+            files_left: 0,
         };
         let map = harness_core::features::FeatureMap {
             schema: harness_core::features::MAP_SCHEMA_NAME.into(),
