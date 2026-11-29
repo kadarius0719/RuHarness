@@ -199,6 +199,21 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    19 names; u-lz4frame went green on its second turn calling `LZ4_XXH32` and three more by
    their built names, and is accepted: 6 of 9 (59 minutes, $5.86 of plan usage). Next for the
    person: the one-step Re-check, then u-xxhash, u-bench, u-lz4io.
+   **Later on 2026-11-28:** u-xxhash is accepted, 7 of 9 once u-lz4frame is re-checked (its
+   verdict went out of date when its callee moved, as designed). u-xxhash was the first piece
+   whose own functions are renamed to pass the whole judge: test program on the first try
+   ($3.70), Rust green on turn 1 ($1.23), no `unsafe` in its logic, slices throughout. Seen in
+   the person's hands the same day: "the chat is answering" on the row and the bottom line.
+   **The eleventh wall, u-bench, not a defect:** the chat answered its test-program question
+   as blocked, twice (the second time without a model call): the piece is the benchmark, its
+   seven setters have no getters and `BMK_benchFiles` prints sizes and clock-timed speeds on
+   one line, so no test program can tell a broken copy from a good one (I have not checked
+   this myself; it reads right). Two things to decide with the person, neither built:
+   (1) what a piece with no repeatable output of its own is: left in C and said so on its row,
+   or moved on the strength of the whole-program check alone, which needs a scenario whose
+   timing columns are masked; (2) the row still says "Next: Make the test program" after a
+   blocked try, sending the person round again: after a test program is answered blocked the
+   row should say why and offer what is left.
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 
