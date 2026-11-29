@@ -257,6 +257,33 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    checks compare the files a run leaves behind, and the limit of 16 scenarios is raised, with
    scenarios for `--list`, `-m`, `-m -d`; a file piece's test program gets its own empty
    folder; u-bench's decision (the eleventh wall).
+   **The person's result, 2026-11-29: u-lz4io green and accepted** (try a-7ce6, turn 1 red on
+   one extra exported name, one repair turn, 27 min, $7.85; lz4 at **8 of 9**, u-bench the
+   last). Its Rust read afterwards: 1 946 lines of `logic.rs` with no `unsafe`, files through
+   `std::fs`, the shared streams through `sys`, no stubs. **What the checks did not run, and
+   what running it by hand showed:** every one of the 15 scenarios writes to stdout (`-c`), so
+   nothing the judge ran ever wrote a file: `File::create`, copied permissions and times,
+   `--rm`, `-m`, `--list`, sparse output, the overwrite question. The piece's built C program
+   and mixed program (`build/u-lz4io/whole_c`, `whole_mixed`), copied to a scratch folder and
+   run through 49 such cases (file to file, default names, 9 MB in several block settings,
+   `-m`, `-m -d`, `--list` on four kinds of file, `--rm`, refused and forced overwrite, the
+   y/N question, sparse on and off, legacy, stdin, a dictionary, a folder as input, an
+   unreadable file, two frames, a skippable frame, cut and corrupted files), comparing exit
+   code, stdout, stderr and every file's bytes, permissions, copied time and disk blocks:
+   **48 the same, 1 different.** `lz4 -d --sparse -c f.lz4 > out` (sparse forced while the
+   output is stdout, redirected to a file): the C seeks on stdout and writes the file; the
+   Rust ends with "Error 72 : Sparse skip error(29): Illegal seek" and an empty file. Cause:
+   `sys.rs` has no way to seek stdout, so the model wrote a seek that always fails (what C
+   does on a pipe) instead of saying it was blocked. **So, added to the order above:** (a)
+   `sys.rs` gains a seek on stdout (C's `fseeko` on its own stream, returning the error
+   number), and the build must settle how a changed `sys.rs` reaches a crate accepted with
+   the older one; (b) the file-comparing feature checks take these 49 cases as their first
+   scenarios, and a scenario must be able to send stdout to a file, not only a pipe, or this
+   difference cannot be seen (on a pipe the C fails the same way); (c) u-lz4io then gets a
+   steered try with the failing scenario as its evidence. Also seen: the Rust does the
+   thread-pool paths in line (it creates and frees the pools but hands them no work), which
+   is what the C does in this build (`LZ4IO_MULTITHREAD` is 0 off Windows) and would not be
+   threaded in a build with threads on: a translation is of one build's settings.
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 
