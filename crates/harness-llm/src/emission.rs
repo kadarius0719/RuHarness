@@ -875,8 +875,6 @@ fn undeclared<'a>(body: &'a str, allowed: &[&str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// True when `squeezed` invokes the macro `name` with any delimiter, not
-/// counting hits that are really `<other_prefix><name>!`.
 /// The file grant's own hits in one whitespace-free file: Rust's standard
 /// output and input, which the C around the piece never sees, and a module
 /// named `sys` of the reply's own. One hit per construct.
@@ -961,6 +959,8 @@ pub fn emits_sys_file(reply: &str) -> bool {
     false
 }
 
+/// True when `squeezed` invokes the macro `name` with any delimiter, not
+/// counting hits that are really `<other_prefix><name>!`.
 fn has_macro_call(squeezed: &str, name: &str, other_prefix: &str) -> bool {
     let needle = format!("{name}!");
     squeezed.match_indices(&needle).any(|(at, _)| {
