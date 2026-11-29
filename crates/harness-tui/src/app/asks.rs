@@ -630,7 +630,7 @@ impl App {
                 })
             }
             "harness_steer" => {
-                let from = need("from")?;
+                let from = self.chat_named_try(&unit, need("from")?);
                 let note = need("steer")?;
                 if let Some(why) = note_problem(&note, MAX_NOTE_BYTES) {
                     return Err(format!("the note: {why}"));
@@ -658,7 +658,7 @@ impl App {
                 })
             }
             "harness_retry" => {
-                let attempt = need("attempt")?;
+                let attempt = self.chat_named_try(&unit, need("attempt")?);
                 let mut p = self.chat_retry_argv(&unit, &attempt, &model)?;
                 let external = p.argv.iter().any(|a| a == "--provider=external");
                 p.chat = Some(Box::new(tag(external && !self.config.allow_unsandboxed)));
@@ -910,6 +910,17 @@ impl App {
             ));
         }
         None
+    }
+
+    /// The try a chat named, by its full id: the screen shows short ids
+    /// (`a-7ce6`), and a chat that passes one means the one try it stands
+    /// for ([`UnitView::full_attempt_id`]). Anything else passes through
+    /// unchanged, for the act's own refusal.
+    fn chat_named_try(&self, unit: &str, id: String) -> String {
+        self.snapshot
+            .unit(unit)
+            .and_then(|u| u.full_attempt_id(&id))
+            .map_or(id.clone(), str::to_string)
     }
 
     fn chat_retry_argv(&self, unit: &str, attempt: &str, model: &str) -> Result<Pending, String> {

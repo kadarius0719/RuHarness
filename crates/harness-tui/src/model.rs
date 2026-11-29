@@ -246,6 +246,28 @@ impl UnitView {
         self.attempts.iter().find(|a| a.record.id == id)
     }
 
+    /// The full id of the try a chat named: `id` itself when it is one of
+    /// this piece's tries (or test-program tries), else the one try whose
+    /// id starts with it — the screen shows short ids (`a-7ce6`), so a chat
+    /// asked about one may pass it. `None` when no try or more than one
+    /// starts with it.
+    pub fn full_attempt_id(&self, id: &str) -> Option<&str> {
+        let mut ids = self
+            .attempts
+            .iter()
+            .map(|a| a.record.id.as_str())
+            .chain(self.driver_attempts.iter().map(|r| r.id.as_str()));
+        if let Some(exact) = ids.clone().find(|have| *have == id) {
+            return Some(exact);
+        }
+        // A prefix shorter than the screen's short id names nothing.
+        if id.len() < 6 {
+            return None;
+        }
+        let first = ids.find(|have| have.starts_with(id))?;
+        ids.all(|have| !have.starts_with(id)).then_some(first)
+    }
+
     /// The driver-generation attempt with `id`.
     pub fn driver_attempt(&self, id: &str) -> Option<&AttemptRecord> {
         self.driver_attempts.iter().find(|r| r.id == id)

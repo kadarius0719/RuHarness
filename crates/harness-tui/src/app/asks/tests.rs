@@ -269,6 +269,34 @@ fn each_tool_maps_onto_its_act_and_argv() {
         argv.contains(&"--steer=keep the loop".to_string()),
         "{argv:?}"
     );
+    // The screen shows short ids, so a chat may name a try by one: it
+    // stands for the one try it starts (the person, 2026-11-29: "refused:
+    // try a-7ce6 is gone" for a try that was there).
+    b.asks.requests.clear();
+    let short = crate::model::short_id(RED);
+    assert_ne!(short, RED);
+    ask(
+        &mut b,
+        "s1b",
+        "harness_steer",
+        json!({"unit": "u-lib", "from": short, "steer": "keep the loop"}),
+    );
+    let r = b.asks.shown().expect("a steer by short id").clone();
+    assert!(
+        strs(&r.pending.argv).contains(&format!("--from={RED}")),
+        "the full id reaches the command"
+    );
+    // Too short to be a screen id, or no try's start: refused as before.
+    b.asks.requests.clear();
+    for (rid, from) in [("s1c", "a-"), ("s1d", "a-zzzz")] {
+        ask(
+            &mut b,
+            rid,
+            "harness_steer",
+            json!({"unit": "u-lib", "from": from, "steer": "keep the loop"}),
+        );
+        assert!(wait_denial(&log, rid).contains("is gone"));
+    }
     b.asks.requests.clear();
     ask(
         &mut b,
