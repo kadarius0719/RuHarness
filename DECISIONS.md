@@ -4984,4 +4984,9 @@ screen allows what the prompt offers, no more. A reply's own `src/sys.rs` block,
 parser drops in silence, is found in the reply's text and refused in words. And the judge now
 reads std's platform layer (`std::sys::net`, `::fs`, `::process`, `::env`) as those classes:
 building the network test showed that `TcpStream::connect("…")` written in a piece imports only
-`std::sys::net`, which `capabilities` let through for every piece, granted or not.
+`std::sys::net`, which `capabilities` let through for every piece, granted or not. Reviewed and
+proven the same day on a copy of the lz4 project with the merged build: all seven accepted
+pieces re-judged green under the tightened check (`capabilities` and the 15 scenarios each),
+and u-lz4io's question posed without a model carries `[FILES]` and no `[STDOUT]`. The names of
+std's platform layer are std's own and may move between Rust versions (1.94 here): a new
+toolchain is a reason to run the network test again.
