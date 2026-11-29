@@ -24,6 +24,10 @@ use crate::exec::Runner;
 use crate::symbols::normalize;
 use harness_core::error::Error;
 use harness_core::facts::Facts;
+// The classes and which of them a unit's C uses: one list, in harness-core,
+// read by the prompt and the reply screen too (DECISIONS 2026-11-28).
+pub(crate) use harness_core::grants::unit_classes;
+use harness_core::grants::{libc_class, CLASSES};
 use harness_core::verdict::Check;
 use harness_core::Unit;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,261 +39,8 @@ pub(crate) const CHECK_NAME: &str = "capabilities";
 /// How many offending names a failure detail lists.
 const DETAIL_LIMIT: usize = 10;
 
-/// A capability class: the std module it maps to (legacy-mangled path
-/// component, `None` = no std module) and its libc entry points (names as C
-/// sees them; `$…` variant suffixes are stripped before comparing).
-struct Class {
-    name: &'static str,
-    std_module: Option<&'static str>,
-    libc: &'static [&'static str],
-}
-
-/// The capability classes a candidate may only reach when its C unit does.
-const CLASSES: &[Class] = &[
-    Class {
-        name: "fs",
-        std_module: Some("2fs"),
-        libc: &[
-            "open",
-            "openat",
-            "open64",
-            "openat64",
-            "__open_2",
-            "__openat_2",
-            "creat",
-            "fopen",
-            "fopen64",
-            "freopen",
-            "freopen64",
-            "fdopen",
-            "stat",
-            "lstat",
-            "fstat",
-            "stat64",
-            "lstat64",
-            "fstat64",
-            "fstatat",
-            "fstatat64",
-            "statx",
-            "__xstat",
-            "__lxstat",
-            "__fxstat",
-            "__xstat64",
-            "__lxstat64",
-            "__fxstat64",
-            "opendir",
-            "fdopendir",
-            "readdir",
-            "readdir64",
-            "readdir_r",
-            "access",
-            "faccessat",
-            "realpath",
-            "readlink",
-            "readlinkat",
-            "getcwd",
-            "chdir",
-            "mkdir",
-            "unlink",
-            "rename",
-            "truncate",
-        ],
-    },
-    Class {
-        name: "env",
-        std_module: Some("3env"),
-        libc: &[
-            "getenv",
-            "secure_getenv",
-            "setenv",
-            "unsetenv",
-            "putenv",
-            "environ",
-            "_NSGetEnviron",
-            "_NSGetArgv",
-            "_NSGetArgc",
-        ],
-    },
-    Class {
-        name: "process",
-        std_module: Some("7process"),
-        libc: &[
-            "fork",
-            "vfork",
-            "clone",
-            "execve",
-            "execv",
-            "execvp",
-            "execvpe",
-            "execl",
-            "execlp",
-            "execle",
-            "fexecve",
-            "posix_spawn",
-            "posix_spawnp",
-            "system",
-            "popen",
-            // Process control: at score time the candidate runs inside the
-            // corpus runner's process tree, so signalling or tracing it (or
-            // its parent) must be as unreachable as spawning.
-            "kill",
-            "killpg",
-            "raise",
-            "ptrace",
-            "getppid",
-            "pthread_kill",
-            "_exit",
-            "_Exit",
-        ],
-    },
-    Class {
-        name: "net",
-        std_module: Some("3net"),
-        libc: &[
-            "socket",
-            "connect",
-            "bind",
-            "listen",
-            "accept",
-            "getaddrinfo",
-            "gethostbyname",
-        ],
-    },
-    Class {
-        name: "os",
-        std_module: Some("2os"),
-        libc: &[],
-    },
-    Class {
-        name: "thread",
-        std_module: Some("6thread"),
-        libc: &["pthread_create"],
-    },
-    Class {
-        name: "time",
-        std_module: Some("4time"),
-        libc: &[
-            "time",
-            "clock",
-            "clock_gettime",
-            "clock_gettime_nsec_np",
-            "gettimeofday",
-            "mach_absolute_time",
-            "mach_continuous_time",
-        ],
-    },
-    Class {
-        name: "dl",
-        std_module: None,
-        libc: &["dlopen", "dlsym", "dlvsym"],
-    },
-    Class {
-        name: "syscall",
-        std_module: None,
-        libc: &["syscall"],
-    },
-    // Fault interception (design B, docs/ORACLE-HARDENING.md §B.8): signal
-    // dispositions, Mach exception ports and the raw messaging/thread
-    // primitives that reach them. Split out of `process` so a boundary-checked
-    // unit's candidate can be refused this class whatever its C uses.
-    Class {
-        name: "signal",
-        std_module: None,
-        libc: &[
-            "sigaction",
-            "__sigaction",
-            "signal",
-            "bsd_signal",
-            "sigvec",
-            "sigset",
-            "sigaltstack",
-            "sigprocmask",
-            "pthread_sigmask",
-            "task_set_exception_ports",
-            "thread_set_exception_ports",
-            "task_swap_exception_ports",
-            "thread_swap_exception_ports",
-            "mach_msg",
-            "mach_msg_overwrite",
-            "mach_msg2",
-            "mach_msg_trap",
-            "mach_msg2_trap",
-            "mach_port_allocate",
-            "mach_port_insert_right",
-            "mach_port_construct",
-            "thread_create",
-            "thread_create_running",
-            "thread_set_state",
-            "thread_resume",
-        ],
-    },
-    // Mapping and protecting memory (design B, docs/ORACLE-HARDENING.md
-    // §B.8): the boundary check's guard pages prove nothing if the candidate
-    // can re-protect them. Its own class, not `os`, which fs/process/net
-    // admit implicitly.
-    Class {
-        name: "mem",
-        std_module: None,
-        libc: &[
-            "mmap",
-            "munmap",
-            "mprotect",
-            "madvise",
-            "minherit",
-            "mremap",
-            "mlock",
-            "munlock",
-            "mach_vm_protect",
-            "mach_vm_allocate",
-            "mach_vm_deallocate",
-            "mach_vm_map",
-            "mach_vm_remap",
-            "vm_protect",
-            "vm_allocate",
-            "vm_deallocate",
-            "vm_map",
-            "vm_remap",
-            "mach_vm_remap_new",
-            "vm_remap_new",
-            "vm_copy",
-            "mach_make_memory_entry",
-            "mach_make_memory_entry_64",
-            "mach_task_self",
-            "mach_task_self_",
-            "task_for_pid",
-        ],
-    },
-];
-
 /// `std::thread` sub-module that is storage, not a capability.
 const THREAD_LOCAL_MODULE: &str = "6thread5local";
-
-/// The capability classes the C unit itself uses: its files' unresolved
-/// call refs mapped through [`CLASSES`]. Using any of fs/process/net also
-/// admits `os` (the `std::os::unix::…` extension traits those need). A unit
-/// opted into the boundary check (`[unit.oracle] boundary = true`) is never
-/// granted `mem` or `signal`, whatever its C uses: the guard pages and the
-/// runtime's fault handler are the check (docs/ORACLE-HARDENING.md §B.8).
-pub(crate) fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
-    let mut out = BTreeSet::new();
-    for r in facts
-        .refs
-        .iter()
-        .filter(|r| !r.resolved && unit.files.contains(&r.file))
-    {
-        if let Some(class) = libc_class(&r.to) {
-            out.insert(class);
-        }
-    }
-    if ["fs", "process", "net"].iter().any(|c| out.contains(c)) {
-        out.insert("os");
-    }
-    if unit.oracle_param_bool("boundary") == Some(true) {
-        out.remove("mem");
-        out.remove("signal");
-    }
-    out
-}
 
 /// The program's own functions a candidate may and may not import
 /// (docs/BEYOND-LEAVES-DESIGN.md §3, the import rule): an undefined symbol
@@ -346,15 +97,6 @@ fn is_runtime_name(name: &str) -> bool {
     name.starts_with("ruharness_") || name.starts_with("__sanitizer_cov_")
 }
 
-/// The class of a libc name (after stripping a `$…` variant suffix).
-fn libc_class(name: &str) -> Option<&'static str> {
-    let base = name.split('$').next().unwrap_or(name);
-    CLASSES
-        .iter()
-        .find(|c| c.libc.contains(&base))
-        .map(|c| c.name)
-}
-
 /// The class of a Rust-mangled std path, if it is a capability module.
 fn std_class(normalized: &str) -> Option<&'static str> {
     let legacy = normalized.strip_prefix("_ZN3std");
@@ -378,8 +120,37 @@ fn std_class(normalized: &str) -> Option<&'static str> {
             return Some(class.name);
         }
     }
+    // std's own platform layer: a generic of `std::net` (or `std::fs`, …)
+    // instantiated in the candidate's crate calls `std::sys::<module>`
+    // directly — `TcpStream::connect("…")` imports only
+    // `std::sys::net::connection::socket::TcpStream::connect::inner` — so
+    // the class is read under `std::sys` too (found with the file piece's
+    // test, 2026-11-28).
+    for (module, class) in PLATFORM_MODULES {
+        let hit = match legacy {
+            Some(rest) => rest
+                .strip_prefix("3sys")
+                .is_some_and(|r| r.starts_with(module)),
+            None => {
+                normalized.starts_with("_R") && normalized.contains(&format!("_3std3sys{module}"))
+            }
+        };
+        if hit {
+            return Some(class);
+        }
+    }
     None
 }
+
+/// The modules of std's platform layer (`std::sys::…`, legacy-mangled path
+/// component) that belong to a capability class: what an inlined generic of
+/// that class's std module calls.
+const PLATFORM_MODULES: [(&str, &str); 4] = [
+    ("2fs", "fs"),
+    ("3env", "env"),
+    ("7process", "process"),
+    ("3net", "net"),
+];
 
 /// `(archive member, undefined name)` pairs from `nm -u` of a staticlib.
 pub(crate) fn undefined_by_member(nm_u_output: &str) -> Vec<(String, String)> {
@@ -755,6 +526,38 @@ mod tests {
         assert_eq!(libc_class("dlsym"), Some("dl"));
         assert_eq!(libc_class("malloc"), None);
         assert_eq!(libc_class("close"), None);
+    }
+
+    /// An inlined generic of `std::net` imports std's platform layer, not
+    /// `std::net`: still the `net` class. The layer's other modules are not.
+    #[test]
+    fn std_platform_layer_modules_keep_their_class() {
+        assert_eq!(
+            std_class(
+                "_ZN3std3sys3net10connection6socket9TcpStream7connect5inner17h5ae6b295463cc6e3E"
+            ),
+            Some("net")
+        );
+        assert_eq!(
+            std_class("_ZN3std3sys2fs4unix4File4open17h0123456789abcdefE"),
+            Some("fs")
+        );
+        assert_eq!(
+            std_class("_RNvNtNtCs1234_3std3sys7process5spawn"),
+            Some("process")
+        );
+        assert_eq!(
+            std_class("_ZN3std3sys3env6getenv17h0123456789abcdefE"),
+            Some("env")
+        );
+        assert_eq!(
+            std_class("_ZN3std3sys5alloc4unix6malloc17h0123456789abcdefE"),
+            None
+        );
+        assert_eq!(
+            std_class("_ZN3std3sys4sync5mutex5Mutex4lock17h0123456789abcdefE"),
+            None
+        );
     }
 
     #[test]

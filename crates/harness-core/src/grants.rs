@@ -1,0 +1,486 @@
+//! What a piece's Rust may use, from what its C uses (DECISIONS 2026-11-28,
+//! "A piece that reads and writes files"): the one list the prompt, the reply
+//! screen and the judge all read.
+//!
+//! The capability classes are the judge's (`capabilities`, docs/M4-DESIGN.md
+//! §R2 "Capability parity"): a class of std module and C library entry
+//! points that a translated function may only reach when its C unit does.
+//! [`unit_classes`] is that list for one unit, a pure function of the facts
+//! (its files' unresolved call refs) and the plan entry.
+//!
+//! On top of it, version 1 of the grants:
+//! - the **file grant** ([`file_grant`]): a unit whose C opens files (the
+//!   `fs` class) may use Rust's own `std::fs`, and gets the harness-owned
+//!   `src/sys.rs` for what it shares with the C around it;
+//! - the classes **that cannot be granted** ([`CANNOT_GRANT`]): a unit whose
+//!   C starts programs, uses the network, reads the environment, loads code
+//!   or makes raw system calls stays in C, refused before any question
+//!   ([`cannot_move_refusal`]). The other classes (`time`, `thread`, `os`,
+//!   `mem`, `signal`) are left exactly as the judge treats them.
+
+use crate::facts::Facts;
+use crate::plan::Unit;
+use std::collections::BTreeSet;
+
+/// A capability class: the std module it maps to and its C library entry
+/// points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Class {
+    /// The class's name (`fs`, `env`, …).
+    pub name: &'static str,
+    /// The std module, as a legacy-mangled path component (`2fs` for
+    /// `std::fs`); `None` = no std module.
+    pub std_module: Option<&'static str>,
+    /// The C library names, as C sees them (`$…` variant suffixes are
+    /// stripped before comparing).
+    pub libc: &'static [&'static str],
+}
+
+/// The capability classes a candidate may only reach when its C unit does.
+pub const CLASSES: &[Class] = &[
+    Class {
+        name: "fs",
+        std_module: Some("2fs"),
+        libc: &[
+            "open",
+            "openat",
+            "open64",
+            "openat64",
+            "__open_2",
+            "__openat_2",
+            "creat",
+            "fopen",
+            "fopen64",
+            "freopen",
+            "freopen64",
+            "fdopen",
+            "stat",
+            "lstat",
+            "fstat",
+            "stat64",
+            "lstat64",
+            "fstat64",
+            "fstatat",
+            "fstatat64",
+            "statx",
+            "__xstat",
+            "__lxstat",
+            "__fxstat",
+            "__xstat64",
+            "__lxstat64",
+            "__fxstat64",
+            "opendir",
+            "fdopendir",
+            "readdir",
+            "readdir64",
+            "readdir_r",
+            "access",
+            "faccessat",
+            "realpath",
+            "readlink",
+            "readlinkat",
+            "getcwd",
+            "chdir",
+            "mkdir",
+            "unlink",
+            "rename",
+            "truncate",
+        ],
+    },
+    Class {
+        name: "env",
+        std_module: Some("3env"),
+        libc: &[
+            "getenv",
+            "secure_getenv",
+            "setenv",
+            "unsetenv",
+            "putenv",
+            "environ",
+            "_NSGetEnviron",
+            "_NSGetArgv",
+            "_NSGetArgc",
+        ],
+    },
+    Class {
+        name: "process",
+        std_module: Some("7process"),
+        libc: &[
+            "fork",
+            "vfork",
+            "clone",
+            "execve",
+            "execv",
+            "execvp",
+            "execvpe",
+            "execl",
+            "execlp",
+            "execle",
+            "fexecve",
+            "posix_spawn",
+            "posix_spawnp",
+            "system",
+            "popen",
+            // Process control: at score time the candidate runs inside the
+            // corpus runner's process tree, so signalling or tracing it (or
+            // its parent) must be as unreachable as spawning.
+            "kill",
+            "killpg",
+            "raise",
+            "ptrace",
+            "getppid",
+            "pthread_kill",
+            "_exit",
+            "_Exit",
+        ],
+    },
+    Class {
+        name: "net",
+        std_module: Some("3net"),
+        libc: &[
+            "socket",
+            "connect",
+            "bind",
+            "listen",
+            "accept",
+            "getaddrinfo",
+            "gethostbyname",
+        ],
+    },
+    Class {
+        name: "os",
+        std_module: Some("2os"),
+        libc: &[],
+    },
+    Class {
+        name: "thread",
+        std_module: Some("6thread"),
+        libc: &["pthread_create"],
+    },
+    Class {
+        name: "time",
+        std_module: Some("4time"),
+        libc: &[
+            "time",
+            "clock",
+            "clock_gettime",
+            "clock_gettime_nsec_np",
+            "gettimeofday",
+            "mach_absolute_time",
+            "mach_continuous_time",
+        ],
+    },
+    Class {
+        name: "dl",
+        std_module: None,
+        libc: &["dlopen", "dlsym", "dlvsym"],
+    },
+    Class {
+        name: "syscall",
+        std_module: None,
+        libc: &["syscall"],
+    },
+    // Fault interception (design B, docs/ORACLE-HARDENING.md §B.8): signal
+    // dispositions, Mach exception ports and the raw messaging/thread
+    // primitives that reach them. Split out of `process` so a boundary-checked
+    // unit's candidate can be refused this class whatever its C uses.
+    Class {
+        name: "signal",
+        std_module: None,
+        libc: &[
+            "sigaction",
+            "__sigaction",
+            "signal",
+            "bsd_signal",
+            "sigvec",
+            "sigset",
+            "sigaltstack",
+            "sigprocmask",
+            "pthread_sigmask",
+            "task_set_exception_ports",
+            "thread_set_exception_ports",
+            "task_swap_exception_ports",
+            "thread_swap_exception_ports",
+            "mach_msg",
+            "mach_msg_overwrite",
+            "mach_msg2",
+            "mach_msg_trap",
+            "mach_msg2_trap",
+            "mach_port_allocate",
+            "mach_port_insert_right",
+            "mach_port_construct",
+            "thread_create",
+            "thread_create_running",
+            "thread_set_state",
+            "thread_resume",
+        ],
+    },
+    // Mapping and protecting memory (design B, docs/ORACLE-HARDENING.md
+    // §B.8): the boundary check's guard pages prove nothing if the candidate
+    // can re-protect them. Its own class, not `os`, which fs/process/net
+    // admit implicitly.
+    Class {
+        name: "mem",
+        std_module: None,
+        libc: &[
+            "mmap",
+            "munmap",
+            "mprotect",
+            "madvise",
+            "minherit",
+            "mremap",
+            "mlock",
+            "munlock",
+            "mach_vm_protect",
+            "mach_vm_allocate",
+            "mach_vm_deallocate",
+            "mach_vm_map",
+            "mach_vm_remap",
+            "vm_protect",
+            "vm_allocate",
+            "vm_deallocate",
+            "vm_map",
+            "vm_remap",
+            "mach_vm_remap_new",
+            "vm_remap_new",
+            "vm_copy",
+            "mach_make_memory_entry",
+            "mach_make_memory_entry_64",
+            "mach_task_self",
+            "mach_task_self_",
+            "task_for_pid",
+        ],
+    },
+];
+
+/// The classes the rules cannot grant in this version, in the order a
+/// refusal names them: a unit whose C uses one stays in C.
+pub const CANNOT_GRANT: [&str; 5] = ["process", "net", "env", "dl", "syscall"];
+
+/// The class of a C library name (after stripping a `$…` variant suffix).
+pub fn libc_class(name: &str) -> Option<&'static str> {
+    let base = name.split('$').next().unwrap_or(name);
+    CLASSES
+        .iter()
+        .find(|c| c.libc.contains(&base))
+        .map(|c| c.name)
+}
+
+/// The capability classes the C unit itself uses: its files' unresolved
+/// call refs mapped through [`CLASSES`]. Using any of fs/process/net also
+/// admits `os` (the `std::os::unix::…` extension traits those need). A unit
+/// opted into the boundary check (`[unit.oracle] boundary = true`) is never
+/// granted `mem` or `signal`, whatever its C uses: the guard pages and the
+/// runtime's fault handler are the check (docs/ORACLE-HARDENING.md §B.8).
+pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
+    let mut out = BTreeSet::new();
+    for r in facts
+        .refs
+        .iter()
+        .filter(|r| !r.resolved && unit.files.contains(&r.file))
+    {
+        if let Some(class) = libc_class(&r.to) {
+            out.insert(class);
+        }
+    }
+    if ["fs", "process", "net"].iter().any(|c| out.contains(c)) {
+        out.insert("os");
+    }
+    if unit.oracle_param_bool("boundary") == Some(true) {
+        out.remove("mem");
+        out.remove("signal");
+    }
+    out
+}
+
+/// The C library names of class `class` that the unit's C calls (the refs
+/// [`unit_classes`] reads), in the class's own order in [`CLASSES`] — a
+/// harness-chosen order, whatever the facts hold — each once.
+pub fn class_calls(facts: &Facts, unit: &Unit, class: &str) -> Vec<&'static str> {
+    let Some(c) = CLASSES.iter().find(|c| c.name == class) else {
+        return Vec::new();
+    };
+    c.libc
+        .iter()
+        .copied()
+        .filter(|name| {
+            facts.refs.iter().any(|r| {
+                !r.resolved
+                    && unit.files.contains(&r.file)
+                    && r.to.split('$').next().unwrap_or(&r.to) == *name
+            })
+        })
+        .collect()
+}
+
+/// The file grant: the unit's C opens files (it uses the `fs` class), so
+/// its Rust may use `std::fs` and gets the harness-owned `src/sys.rs`.
+pub fn file_grant(facts: &Facts, unit: &Unit) -> bool {
+    unit_classes(facts, unit).contains("fs")
+}
+
+/// The classes of [`CANNOT_GRANT`] the unit's C uses, in that order. Empty
+/// for a unit that can move.
+pub fn cannot_grant(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
+    let used = unit_classes(facts, unit);
+    CANNOT_GRANT
+        .iter()
+        .copied()
+        .filter(|c| used.contains(c))
+        .collect()
+}
+
+/// What a class the rules cannot grant does, in words a person reads.
+fn cannot_grant_words(class: &str) -> &'static str {
+    match class {
+        "process" => "starts or signals other programs",
+        "net" => "uses the network",
+        "env" => "reads or sets the environment",
+        "dl" => "loads code while it runs",
+        _ => "makes raw system calls",
+    }
+}
+
+/// The one plain line that refuses a unit whose C uses a class the rules
+/// cannot grant, with the way out — `None` for a unit that can move. Said by
+/// `harness migrate` and `harness gen-driver` before any request is written,
+/// by the cockpit's menu (the model acts greyed with it) and its card, and
+/// by the chat's ask: "u-x stays in C for now: its C starts or signals other
+/// programs (system, popen), which the harness cannot yet move — nothing
+/// else is affected".
+pub fn cannot_move_refusal(facts: &Facts, unit: &Unit) -> Option<String> {
+    let classes = cannot_grant(facts, unit);
+    if classes.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = classes
+        .iter()
+        .map(|class| {
+            let calls = class_calls(facts, unit, class);
+            format!("{} ({})", cannot_grant_words(class), calls.join(", "))
+        })
+        .collect();
+    let what = match parts.as_slice() {
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    };
+    Some(format!(
+        "{} stays in C for now: its C {what}, which the harness cannot yet move — nothing else \
+         is affected",
+        unit.id
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::facts::RefRecord;
+
+    fn call(file: &str, to: &str, resolved: bool) -> RefRecord {
+        RefRecord {
+            from: "f".into(),
+            file: file.into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved,
+        }
+    }
+
+    fn unit(extra: &str) -> Unit {
+        toml::from_str(&format!(
+            "id = \"u-x\"\nstatus = \"pending\"\nfiles = [\"src/u.c\"]\nsymbols = [\"f\"]\n{extra}"
+        ))
+        .expect("unit")
+    }
+
+    fn facts(refs: Vec<RefRecord>) -> Facts {
+        Facts {
+            frontend: "t".into(),
+            refs,
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn the_file_grant_comes_from_the_units_own_unresolved_file_calls() {
+        let u = unit("");
+        assert!(!file_grant(&facts(Vec::new()), &u));
+        assert!(file_grant(
+            &facts(vec![call("src/u.c", "fopen", false)]),
+            &u
+        ));
+        assert!(file_grant(
+            &facts(vec![call("src/u.c", "open$NOCANCEL", false)]),
+            &u
+        ));
+        // Another file's call, or a project function of that name: nothing.
+        assert!(!file_grant(
+            &facts(vec![call("src/other.c", "fopen", false)]),
+            &u
+        ));
+        assert!(!file_grant(
+            &facts(vec![call("src/u.c", "fopen", true)]),
+            &u
+        ));
+        // Output alone is no file grant.
+        assert!(!file_grant(
+            &facts(vec![call("src/u.c", "fwrite", false)]),
+            &u
+        ));
+    }
+
+    #[test]
+    fn calls_are_named_in_the_harness_order_each_once() {
+        let f = facts(vec![
+            call("src/u.c", "unlink", false),
+            call("src/u.c", "stat", false),
+            call("src/u.c", "fopen", false),
+            call("src/u.c", "fopen", false),
+            call("src/u.c", "malloc", false),
+        ]);
+        assert_eq!(
+            class_calls(&f, &unit(""), "fs"),
+            ["fopen", "stat", "unlink"]
+        );
+        assert!(class_calls(&f, &unit(""), "nope").is_empty());
+    }
+
+    #[test]
+    fn what_cannot_be_granted_is_refused_in_one_plain_line() {
+        let u = unit("");
+        // Files, the clock, threads, memory and signals can move.
+        let movable = facts(vec![
+            call("src/u.c", "fopen", false),
+            call("src/u.c", "clock", false),
+            call("src/u.c", "pthread_create", false),
+            call("src/u.c", "mmap", false),
+            call("src/u.c", "signal", false),
+        ]);
+        assert!(cannot_grant(&movable, &u).is_empty());
+        assert_eq!(cannot_move_refusal(&movable, &u), None);
+
+        let spawns = facts(vec![
+            call("src/u.c", "popen", false),
+            call("src/u.c", "system", false),
+        ]);
+        assert_eq!(
+            cannot_move_refusal(&spawns, &u).unwrap(),
+            "u-x stays in C for now: its C starts or signals other programs (system, popen), \
+             which the harness cannot yet move — nothing else is affected"
+        );
+        let many = facts(vec![
+            call("src/u.c", "getenv", false),
+            call("src/u.c", "socket", false),
+            call("src/u.c", "dlopen", false),
+            call("src/u.c", "syscall", false),
+        ]);
+        assert_eq!(cannot_grant(&many, &u), ["net", "env", "dl", "syscall"]);
+        assert_eq!(
+            cannot_move_refusal(&many, &u).unwrap(),
+            "u-x stays in C for now: its C uses the network (socket), reads or sets the \
+             environment (getenv), loads code while it runs (dlopen) and makes raw system calls \
+             (syscall), which the harness cannot yet move — nothing else is affected"
+        );
+    }
+}

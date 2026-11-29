@@ -18,6 +18,7 @@ pub mod driver;
 pub mod error;
 pub mod facts;
 pub mod features;
+pub mod grants;
 pub mod hash;
 pub mod ledger;
 pub mod observer;
