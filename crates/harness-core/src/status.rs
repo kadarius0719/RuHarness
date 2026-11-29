@@ -275,6 +275,48 @@ pub fn no_test_possible_now(ledger: &Ledger, unit: &Unit) -> bool {
     )
 }
 
+/// Longest reason [`no_test_possible_reason`] gives, in chars.
+pub const NO_TEST_REASON_MAX: usize = 1200;
+
+/// The model's own reason for a piece that stays C for lack of a test
+/// program: the words inside the first `<blocked>…</blocked>` of the reply
+/// recorded for the last turn of the newest driver attempt
+/// ([`newest_driver_attempt`]), runs of white space made one space, cut at
+/// [`NO_TEST_REASON_MAX`] chars. `None` when that attempt did not end
+/// `blocked`, or its reply cannot be read or holds no such words: the
+/// reason is an explanation shown to a person, never evidence.
+pub fn no_test_possible_reason(ledger: &Ledger, unit: &Unit) -> Option<String> {
+    let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).ok()?;
+    let newest = newest_driver_attempt(ledger, &driver_attempts)?;
+    if newest.outcome != "blocked" {
+        return None;
+    }
+    let key = &newest.turns.last()?.request_key;
+    let dir = crate::waiting::traces_dir(ledger, newest);
+    let (_, reply) = crate::traces::load_recorded(&dir, key).ok()?;
+    blocked_words(&reply.text)
+}
+
+/// The words inside the first `<blocked>…</blocked>` of `reply` (to its end
+/// when the closing tag is missing), white space collapsed, cut at
+/// [`NO_TEST_REASON_MAX`] chars; `None` when there are none.
+fn blocked_words(reply: &str) -> Option<String> {
+    let (_, after) = reply.split_once("<blocked>")?;
+    let inside = after
+        .split_once("</blocked>")
+        .map_or(after, |(inside, _)| inside);
+    let words = inside.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() {
+        return None;
+    }
+    Some(if words.chars().count() > NO_TEST_REASON_MAX {
+        let cut: String = words.chars().take(NO_TEST_REASON_MAX).collect();
+        format!("{cut}…")
+    } else {
+        words
+    })
+}
+
 impl UnitReport {
     /// The verdict is present, green and fresh.
     pub fn fresh_green(&self) -> bool {
@@ -1178,6 +1220,23 @@ mod tests {
              symbols = [\"{symbol}\"]\nsource_hash = \"{source}\"\n{extra}"
         ))
         .expect("unit")
+    }
+
+    /// The reason shown for such a piece is what the model wrote inside
+    /// its blocked answer, on one line, bounded.
+    #[test]
+    fn the_blocked_words_are_the_models_own_on_one_line() {
+        assert_eq!(
+            blocked_words("Sorry.\n<blocked> it prints\n  only speeds </blocked>\nmore"),
+            Some("it prints only speeds".into())
+        );
+        assert_eq!(blocked_words("<blocked>no end"), Some("no end".into()));
+        assert_eq!(blocked_words("<blocked>  </blocked>"), None);
+        assert_eq!(blocked_words("no tag at all"), None);
+        let long = format!("<blocked>{}</blocked>", "x".repeat(NO_TEST_REASON_MAX + 5));
+        let cut = blocked_words(&long).expect("words");
+        assert_eq!(cut.chars().count(), NO_TEST_REASON_MAX + 1);
+        assert!(cut.ends_with('…'));
     }
 
     /// The rule of a piece that stays C for lack of a test program: the

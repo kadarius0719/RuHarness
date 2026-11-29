@@ -632,10 +632,9 @@ const NO_TEST_POSSIBLE_NOW: &str = "it stays in C — asked for its test program
 /// The card's way out for it: asking again replays the recorded answer
 /// while the question and the chat's model are what they were (a try at
 /// the test program asked in chat is re-verified from its traces first).
-const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — the same question \
-                                      to the same model gets the recorded answer back without \
-                                      asking the model again; a changed piece or another model \
-                                      asks anew.";
+const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — the same model \
+                                      gives its recorded answer back at no cost; another \
+                                      model, or a changed piece, is asked anew.";
 
 fn units(app: &App) -> Explained {
     let (pieces, done, stay) = piece_counts(app);
@@ -873,6 +872,9 @@ fn unit(app: &App, id: &str) -> Explained {
         card.push(format!("{why}; the other pieces move around it."));
     }
     if state == UnitState::NoTestPossible {
+        if let Some(reason) = &u.no_test_reason {
+            card.push(format!("The model's reason: {reason}"));
+        }
         card.push("Nothing else is affected: the program runs it in C as before.".into());
         card.push(NO_TEST_POSSIBLE_AGAIN.into());
     }

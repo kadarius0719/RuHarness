@@ -158,6 +158,10 @@ pub struct UnitView {
     /// Its driver-generation attempts (`d-…`), by id: the chat's Continue
     /// of one reads its record here.
     pub driver_attempts: Vec<AttemptRecord>,
+    /// The model's own reason, when the piece stays C for lack of a test
+    /// program ([`harness_core::status::no_test_possible_reason`]): what its
+    /// card says under the state. `None` for every other piece.
+    pub no_test_reason: Option<String>,
     /// The pieces it calls, transitively, in the plan's execution order
     /// (docs/BEYOND-LEAVES-DESIGN.md §1): what its test program and its
     /// Rust are checked with, as the program stands.
@@ -621,6 +625,10 @@ fn unit_view(
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     let records: Vec<AttemptRecord> = views.iter().map(|a| a.record.clone()).collect();
     let waiting = harness_core::waiting::waiting_of(ledger, &records, &driver_attempts);
+    let no_test_reason = report
+        .no_test_possible
+        .then(|| harness_core::status::no_test_possible_reason(ledger, unit))
+        .flatten();
     Ok(UnitView {
         unit: unit.clone(),
         report,
@@ -641,6 +649,7 @@ fn unit_view(
         stale_callees: Vec::new(),
         driver_attempts,
         waiting,
+        no_test_reason,
         file_grant: harness_core::grants::file_grant(facts, unit),
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
     })

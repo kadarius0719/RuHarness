@@ -9562,6 +9562,19 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             card[3].starts_with("To ask again: Make the test program"),
             "{card:#?}"
         );
+        // With the model's recorded reason read, the card gives it, in the
+        // model's words, before what follows from it.
+        app.snapshot.units[i].no_test_reason = Some("it prints only speeds".into());
+        let card = crate::explain::explain(&app, &sel).card;
+        assert_eq!(
+            card[2], "The model's reason: it prints only speeds",
+            "{card:#?}"
+        );
+        assert_eq!(
+            card[3], "Nothing else is affected: the program runs it in C as before.",
+            "{card:#?}"
+        );
+        app.snapshot.units[i].no_test_reason = None;
         app.open_menu();
         let Mode::Menu(m) = &app.mode else {
             panic!("a menu")
