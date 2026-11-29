@@ -1383,6 +1383,14 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     } else if let Some(why) = &unit.cannot_move {
         // Its C uses what the rules cannot grant: the refusal's own words.
         lines.extend(wrapped(why, width, Style::default()));
+    } else if state == Some(&UnitState::NoTestPossible) {
+        // No test program can check it: why it stays C, under its state.
+        lines.extend(wrapped(
+            "It stays in C: asked for its test program, the model answered that none can check \
+             this piece — nothing else is affected",
+            width,
+            Style::default(),
+        ));
     }
     // The Next step: the unit's (or the attempt's) one action, the cause
     // first when it needs attention.
@@ -4759,6 +4767,11 @@ const HELP_LEGEND: &[(&str, &str)] = &[
     (
         "·",
         "holds main: the piece with the program's main stays C in this version; also a header",
+    ),
+    (
+        "·",
+        "stays C (no test found): asked for its test program, the model answered that none can \
+         check it; nothing else is affected",
     ),
     ("⊘", "blocked"),
     ("!", "changed since the scan"),
@@ -9492,6 +9505,114 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         for row in rows(&columns(&sized, 6)) {
             assert!(width_of(&row) <= 6, "{row:?}");
         }
+    }
+
+    /// A piece whose test program the model, asked about today's C,
+    /// answered none can check stays C, like the piece holding main: its
+    /// row, its short word, its card, its Next line, its menu (Make the
+    /// test program still offered, Migrate greyed saying why); not counted
+    /// among the pieces that can move, never the tool's next step, and the
+    /// tool reads as done once every other piece is in Rust. Asked about
+    /// other C, or with a test program written since, it is an ordinary
+    /// piece again.
+    #[test]
+    fn a_piece_no_test_program_can_check_stays_c() {
+        use crate::app::asks::tests::{test_program_blocked, write_test_program};
+        let mut app = app_of("targets/zopfli", "no-test-possible");
+        app.chat_on = true;
+        app.chat.bins = Ok(crate::chat::runtime::Binaries {
+            claude: "/bin/sh".into(),
+            mcp: "/bin/sh".into(),
+        });
+        test_program_blocked(&mut app, "u-cache", None);
+        let i = app
+            .snapshot
+            .units
+            .iter()
+            .position(|u| u.unit.id == "u-cache")
+            .unwrap();
+        let state = app.files.units[i].state.clone();
+        assert_eq!(state, UnitState::NoTestPossible);
+        assert_eq!(state.glyph(), "·");
+        assert_eq!(state.word(), "stays C (no test found)");
+        assert_eq!(state.short_word(), "stays C");
+        let sel = Selection::Unit("u-cache".into());
+        app.select(sel.clone());
+        let screen = text(&render(&mut app, 160, 40));
+        assert!(
+            screen.contains("· u-cache stays C (no test found)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Next: Nothing to do here — it stays in C; nothing else is affected"),
+            "{screen}"
+        );
+        let card = crate::explain::explain(&app, &sel).card;
+        assert_eq!(
+            card[1],
+            "Now: it stays in C — asked for its test program, the model answered that none can \
+             check this piece.",
+            "{card:#?}"
+        );
+        assert_eq!(
+            card[2], "Nothing else is affected: the program runs it in C as before.",
+            "{card:#?}"
+        );
+        assert!(
+            card[3].starts_with("To ask again: Make the test program"),
+            "{card:#?}"
+        );
+        app.open_menu();
+        let Mode::Menu(m) = &app.mode else {
+            panic!("a menu")
+        };
+        let make = m
+            .items
+            .iter()
+            .find(|i| i.label == "Make the test program — ask in chat")
+            .expect("Make the test program listed");
+        assert_eq!(make.greyed, None);
+        let migrate = m
+            .items
+            .iter()
+            .find(|i| i.label == "Migrate — ask in chat")
+            .expect("Migrate listed");
+        assert_eq!(
+            migrate.greyed.as_deref(),
+            Some("it stays in C: no test program can check it")
+        );
+        app.mode = Mode::Normal;
+        // Two stay C (main's piece and this one): 9 can move, 1 done.
+        assert_eq!(crate::explain::piece_counts(&app), (9, 1, 2));
+        let next = app.next_step().expect("a Next step");
+        assert!(!next.text.contains("u-cache"), "{}", next.text);
+        assert!(
+            next.text.contains("1 of the 9 that can move is in Rust"),
+            "{}",
+            next.text
+        );
+        // Every other piece in Rust: done as far as this version goes.
+        for info in app.files.units.iter_mut() {
+            if !info.state.stays_c() {
+                info.state = UnitState::Migrated(crate::files::Origin::Pipeline);
+            }
+        }
+        app.speed.group = crate::speed::Group::NotYetRun;
+        let next = app.next_step().expect("a Next step");
+        assert!(!next.text.contains("u-cache"), "{}", next.text);
+        assert!(
+            next.text == "Done as far as this version goes — 2 pieces stay C"
+                || next.text.starts_with("Write your features"),
+            "{}",
+            next.text
+        );
+        // Asked about other C: an ordinary piece.
+        let mut other = app_of("targets/zopfli", "no-test-other-c");
+        test_program_blocked(&mut other, "u-cache", Some("blake3:other"));
+        assert_eq!(other.files.units[i].state, UnitState::NoTestProgram);
+        // A test program written since: an ordinary piece again.
+        write_test_program(&mut app, "u-cache");
+        assert_eq!(app.files.units[i].state, UnitState::TestProgramStale);
     }
 
     /// A unit with no test program says "No Rust yet" and leads to its test

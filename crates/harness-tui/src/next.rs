@@ -148,6 +148,12 @@ impl App {
             ),
             // Why is the line above it on the card.
             UnitState::HoldsMain => advice("nothing to do on it in this version", None),
+            // Asked for its test program, the model answered that none can
+            // check it; asking again is in its menu, never the Next step.
+            UnitState::NoTestPossible => advice(
+                "nothing to do here — it stays in C; nothing else is affected",
+                None,
+            ),
             UnitState::Waiting | UnitState::ChatAnswering => self.waiting_advice(unit),
             UnitState::RustGreen
             | UnitState::RustTried

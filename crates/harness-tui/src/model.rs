@@ -241,6 +241,14 @@ pub fn driver_state(
 }
 
 impl UnitView {
+    /// It stays C for lack of a test program
+    /// ([`harness_core::status::no_test_possible`], as its report says it)
+    /// and has none today: asked for one, the model answered that none can
+    /// check it.
+    pub fn no_test_possible(&self) -> bool {
+        self.report.no_test_possible && self.driver == DriverState::None
+    }
+
     /// The attempt with `id`.
     pub fn attempt(&self, id: &str) -> Option<&AttemptView> {
         self.attempts.iter().find(|a| a.record.id == id)

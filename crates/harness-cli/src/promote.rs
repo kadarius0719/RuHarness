@@ -57,6 +57,17 @@ pub(crate) fn migrate_preconditions(
         }
         .into());
     }
+    // Asked for its test program, the model answered (about today's C)
+    // that none can check it: it stays C, said in one line with the way
+    // out — before "its generated driver's validation is missing". The way
+    // out is spelled for this target, so it runs as typed.
+    if harness_core::status::no_test_possible_now(ledger, unit) {
+        let id = &unit.id;
+        bail!(harness_core::status::no_test_possible_refusal(id).replace(
+            &format!("harness gen-driver {id}"),
+            &crate::hint(ctx, &format!("gen-driver {id}"))
+        ));
+    }
     if ledger.unit_dir(&unit.id).join("driver-attempts").exists()
         || ledger.driver_validation_path(&unit.id).exists()
     {

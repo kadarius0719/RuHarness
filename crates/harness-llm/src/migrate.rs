@@ -645,7 +645,7 @@ pub fn run_migration(
     unit: &Unit,
     hazards: &[Finding],
 ) -> Result<MigrationOutcome, Error> {
-    let (driver_rel, crate_name) = preconditions(oracle, facts, plan, unit)?;
+    let (driver_rel, crate_name) = preconditions(oracle, target, facts, plan, unit)?;
 
     let root = target
         .root
@@ -899,7 +899,7 @@ pub fn record_human_attempt(
     unit: &Unit,
     edit: &HumanEdit,
 ) -> Result<MigrationOutcome, Error> {
-    let (driver_rel, crate_name) = preconditions(oracle, facts, plan, unit)?;
+    let (driver_rel, crate_name) = preconditions(oracle, target, facts, plan, unit)?;
     if let Some(note) = edit.note {
         validate_note(note, MAX_HUMAN_NOTE_BYTES, false)?;
     }
@@ -1255,6 +1255,7 @@ impl MigrateStage<'_> {
 /// `rust_crate` oracle params.
 fn preconditions<'u>(
     oracle: &dyn OracleStrategy,
+    target: &TargetContext,
     facts: &Facts,
     plan: &Plan,
     unit: &'u Unit,
@@ -1286,6 +1287,12 @@ fn preconditions<'u>(
     // at no cost (DECISIONS 2026-11-28).
     if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
         return Err(refuse(why));
+    }
+    // Asked for its test program, the model answered that none can check
+    // it: the piece stays C, said so instead of "make one first" (asking
+    // again, `harness gen-driver`, is the way out).
+    if harness_core::status::no_test_possible_now(&Ledger::of(target), unit) {
+        return Err(refuse(harness_core::status::no_test_possible_refusal(id)));
     }
     if unit.oracle_kind() != Some(ORACLE_KIND) {
         return Err(refuse(match unit.oracle_kind() {

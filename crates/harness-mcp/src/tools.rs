@@ -128,8 +128,10 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  authorship, requester, superseded by; `blind_hand_off_pending` marks an \
                  unseeded hand-off no chat asked for, which belongs to the blind protocol; \
                  `stays_c`, only on a unit whose C uses what the harness cannot yet move, says \
-                 why in one line: it is never migrated nor given a test program); the \
-                 effective migrate routing; \
+                 why in one line: it is never migrated nor given a test program — or on a unit \
+                 whose test program the model, asked, answered none can check: it is never \
+                 migrated, its test program is asked for again only when the person wants \
+                 to); the effective migrate routing; \
                  this server's own act in flight; and the C-vs-Rust speed (`speed`: the C \
                  alone's and the program as it stands's rows, each unit's worst row — closed \
                  answers and numbers, `current` with closed reasons; the computer and the \
@@ -460,7 +462,10 @@ pub fn cockpit_tools() -> Vec<Tool> {
                      `blind_hand_off_pending` marks an unseeded hand-off no chat asked for, \
                      which is never answered in chat; `stays_c`, only on a unit whose C uses \
                      what the harness cannot yet move, says why in one line: never ask to \
-                     migrate it or make its test program); the effective migrate routing. \
+                     migrate it or make its test program — or on a unit whose test program the \
+                     model, asked, answered none can check: tell the person it stays in C, \
+                     never ask to migrate it, and ask for its test program again only when the \
+                     person wants to); the effective migrate routing. \
                      Read-only. {untrusted}"
                 );
                 t.output.retain(|(name, _)| *name != "act_in_flight");
@@ -490,7 +495,8 @@ pub fn cockpit_tools() -> Vec<Tool> {
             "migrate a unit: a model call recorded as asked in chat (`harness migrate <unit> \
              --no-promote --requester=chat`), which never promotes; with the hand-off provider \
              its model turns are answered by you, here. A unit whose `driver` is none or stale \
-             has no test program yet: ask for harness_gen_driver first",
+             has no test program yet: ask for harness_gen_driver first — unless its `stays_c` \
+             says it stays in C: then tell the person, and ask nothing",
             vec![p(
                 "unit",
                 Kind::Str,
@@ -506,7 +512,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
              recorded as asked in chat (`harness gen-driver <unit> --requester=chat`); the \
              judge checks it against the C before it is kept; with the hand-off provider its \
              model turns are answered by you, here. A unit whose `driver` is `none` or `stale` \
-             needs one before it can be migrated",
+             needs one before it can be migrated; one whose `stays_c` says the model answered \
+             that none can check it is asked again only when the person wants to (the same \
+             question to the same model gets the recorded answer back)",
             vec![p(
                 "unit",
                 Kind::Str,

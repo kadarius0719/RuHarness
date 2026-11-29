@@ -297,7 +297,7 @@ pub fn stale_callees_words(stale: &[String]) -> Option<String> {
 /// none for the piece holding main.
 pub fn unsure_callees(stale: &[String], state: &UnitState) -> Vec<String> {
     match state {
-        UnitState::HoldsMain => Vec::new(),
+        UnitState::HoldsMain | UnitState::NoTestPossible => Vec::new(),
         UnitState::Attention(Cause::CalleeChanged(changed)) => stale
             .iter()
             .filter(|id| !changed.contains(id))
@@ -322,6 +322,9 @@ pub enum Origin {
 
 /// The words for the piece holding `main` (the command line's refusal).
 pub const HOLDS_MAIN: &str = "holds main — stays C in this version";
+
+/// The row word of a piece that stays C for lack of a test program.
+pub const NO_TEST_POSSIBLE_WORD: &str = "stays C (no test found)";
 
 /// Why it does, for its card and its View.
 pub const HOLDS_MAIN_WHY: &str =
@@ -356,6 +359,14 @@ pub enum UnitState {
     /// program would have to replace `main` (docs/BEYOND-LEAVES-DESIGN.md
     /// §1). A piece that calls others has the stage words like any other.
     HoldsMain,
+    /// `· stays C (no test found)`: pending, no test program, and the
+    /// newest try at one ended with the model answering, about today's C,
+    /// that none can check it
+    /// ([`harness_core::status::no_test_possible`]) — it stays C and is not
+    /// counted among the pieces that can move, as [`UnitState::HoldsMain`]
+    /// is not. A test program written since, or a change to its C, makes it
+    /// an ordinary piece again.
+    NoTestPossible,
     /// 11 `✓? Rust green — accept it`: pending, with a green attempt bound
     /// to today's inputs that waits for Accept (§9.4).
     RustGreen,
@@ -383,7 +394,7 @@ impl UnitState {
             UnitState::RustGreen => "✓?",
             UnitState::RustTried => "◐",
             UnitState::Waiting | UnitState::ChatAnswering => "⚑",
-            UnitState::HoldsMain => "·",
+            UnitState::HoldsMain | UnitState::NoTestPossible => "·",
             UnitState::TestProgramReady => "◈",
             UnitState::TestProgramStale | UnitState::NoTestProgram => "◇",
             // The fallback has no glyph (§2.3): only its word.
@@ -407,6 +418,7 @@ impl UnitState {
             // Why it stays C is said on its card and in the greyed items,
             // not in the row (the row stays short).
             UnitState::HoldsMain => "holds main".into(),
+            UnitState::NoTestPossible => NO_TEST_POSSIBLE_WORD.into(),
             UnitState::RustGreen => "Rust green — accept it".into(),
             UnitState::RustTried => "Rust tried".into(),
             UnitState::TestProgramReady => "test program ready".into(),
@@ -432,7 +444,7 @@ impl UnitState {
             UnitState::ChatAnswering => "in chat".into(),
             // Its whole word, "holds main", does not fit beside six
             // letters of its name; what it means does.
-            UnitState::HoldsMain => "stays C".into(),
+            UnitState::HoldsMain | UnitState::NoTestPossible => "stays C".into(),
             UnitState::RustGreen => "accept?".into(),
             UnitState::RustTried => "tried".into(),
             UnitState::TestProgramReady => "ready".into(),
@@ -453,6 +465,12 @@ impl UnitState {
                 | UnitState::TestProgramStale
                 | UnitState::NoTestProgram
         )
+    }
+
+    /// A piece that stays C: it holds main, or no test program can check
+    /// it. Neither is counted among the pieces that can move.
+    pub fn stays_c(&self) -> bool {
+        matches!(self, UnitState::HoldsMain | UnitState::NoTestPossible)
     }
 
     /// A pending unit whose test program is missing or out of date.
@@ -766,6 +784,12 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         // calls others moves, its callees linked as the program stands.
         if unit.unit.holds_main() && acceptable(unit).is_none() {
             return UnitState::HoldsMain;
+        }
+        // Asked for its test program, the model answered that none can
+        // check it: it stays C until its C changes or a test program
+        // appears.
+        if unit.no_test_possible() && acceptable(unit).is_none() {
+            return UnitState::NoTestPossible;
         }
         return if acceptable(unit).is_some() {
             UnitState::RustGreen

@@ -1569,6 +1569,7 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         &harness_core::features::FeatureSnapshot::load(&ctx),
     );
     let mut elsewhere: Vec<String> = Vec::new();
+    let mut no_test: Vec<String> = Vec::new();
     for unit in &plan_doc.units {
         // One computation renders both surfaces (docs/CLI-HARDENING.md §4).
         let r =
@@ -1580,6 +1581,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         if r.made_elsewhere {
             elsewhere.push(r.id.clone());
         }
+        if r.no_test_possible {
+            no_test.push(r.id.clone());
+        }
         report::event(&UnitEvent {
             k: "unit",
             report: &r,
@@ -1588,11 +1592,12 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     if let Some(line) = made_elsewhere_line(&ctx, &elsewhere) {
         out(line);
     }
-    // How much of the program as it stands is Rust, and which piece holds
-    // main (the live proof's third gap).
+    // How much of the program as it stands is Rust, which piece holds main
+    // (the live proof's third gap) and which stay C for lack of a test
+    // program.
     out(format!(
         "status: {}",
-        harness_core::status::program_line(&ledger, &plan_doc)
+        harness_core::status::program_line(&ledger, &plan_doc, &no_test)
     ));
     Ok(0)
 }

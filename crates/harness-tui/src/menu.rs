@@ -155,6 +155,9 @@ pub(crate) fn item(label: impl Into<String>, action: Action, accel: Option<&'sta
 /// The menu's separator text for model-backed items.
 pub const MODEL_SEPARATOR: &str = "Uses a model — can take minutes";
 
+/// Why Migrate is greyed on a piece no test program can check.
+pub const NO_TEST_POSSIBLE_GREY: &str = "it stays in C: no test program can check it";
+
 /// Put the Next step's item first (docs/reviews/2026-10-18-cockpit-usability-
 /// critique.md, pass 1): the item that does what the View's "Next step" says,
 /// when the menu holds it and it can run now. Returns its one-line reason,
@@ -916,7 +919,16 @@ impl App {
                 .then(|| "the chat has a draft — send or clear it first".to_string())
         };
         self.check_chat_item(&mut items);
-        if needs_driver || stays_c.is_some() {
+        // Asked for its test program, the model answered that none can
+        // check it: it stays C, Migrate greyed saying so, and asking again
+        // stays offered — the way out.
+        let untestable = match sel {
+            Selection::Unit(_) => owner
+                .and_then(|u| self.files.units.get(u))
+                .is_some_and(|i| i.state == UnitState::NoTestPossible),
+            _ => false,
+        };
+        if needs_driver || untestable || stays_c.is_some() {
             let mut it = item(
                 "Make the test program — ask in chat",
                 Action::GenDriver,
@@ -926,11 +938,13 @@ impl App {
             it.greyed = stays_c.clone().or_else(|| chat_off(true)).or_else(draft);
             items.push(it);
         }
-        if offer_migrate || stays_c.is_some() {
+        if offer_migrate || untestable || stays_c.is_some() {
             let mut it = item("Migrate — ask in chat", Action::Migrate, None);
             it.model = true;
             it.greyed = if let Some(why) = &stays_c {
                 Some(why.clone())
+            } else if untestable {
+                Some(NO_TEST_POSSIBLE_GREY.into())
             } else if needs_driver {
                 // Never the chat's item while the chat cannot be used
                 // (the whole-journey check, item 13).

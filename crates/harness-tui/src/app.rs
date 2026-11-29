@@ -4873,7 +4873,8 @@ impl App {
         // Units with no Rust yet that can move: the first, in the plan's
         // execution order (leaves first), so the program gains its Rust
         // bottom-up; the piece holding main stays C in this version
-        // (docs/BEYOND-LEAVES-DESIGN.md §1, §5).
+        // (docs/BEYOND-LEAVES-DESIGN.md §1, §5), and so does a piece no test
+        // program can check (neither is one of them).
         let in_order: Vec<(&str, &UnitState)> = self
             .snapshot
             .execution_order()
@@ -4927,7 +4928,7 @@ impl App {
         if !states.iter().any(|(_, s)| in_rust(s))
             || !states
                 .iter()
-                .all(|(_, s)| in_rust(s) || matches!(s, UnitState::Blocked | UnitState::HoldsMain))
+                .all(|(_, s)| in_rust(s) || s.stays_c() || **s == UnitState::Blocked)
         {
             return None;
         }

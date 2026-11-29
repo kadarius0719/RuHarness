@@ -34,6 +34,7 @@ fn copy_dir(src: &Path, dst: &Path) {
 
 struct Run {
     code: i32,
+    stdout: String,
     stderr: String,
 }
 
@@ -45,6 +46,7 @@ fn harness(args: &[&str]) -> Run {
         .expect("spawn harness");
     Run {
         code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
     }
 }
@@ -102,6 +104,131 @@ fn a_piece_whose_c_starts_programs_is_refused_before_any_question() {
         "--provider=external",
         "--model=m",
     ]);
+    assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
+    let _ = std::fs::remove_dir_all(&t);
+}
+
+/// A temp copy of zopfli where `u-lz77`'s one try at its test program was
+/// answered `<blocked>` on today's C (`source` its `unit_source`).
+fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
+    let t = std::env::temp_dir().join(format!("harness-no-test-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&t);
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
+        &t,
+    );
+    let dir = t.join("migration/units/u-lz77/driver-attempts/d-0123456789ab");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("attempt.json"),
+        format!(
+            "{{\"schema\": \"ruharness-attempt\", \"schema_version\": 2, \"id\": \
+             \"d-0123456789ab\", \"unit\": \"u-lz77\", \"stage\": \"driver\", \"provider\": \
+             \"external\", \"provider_kind\": \"external\", \"model\": \"m\", \
+             \"prompt_digest\": \"\", \"unit_source\": \"{source}\", \"driver\": \"\", \
+             \"toolchain\": [], \"outcome\": \"blocked\", \"turns\": [], \
+             \"candidate_digest\": \"\", \"promoted\": false, \"requester\": \"chat\"}}\n"
+        ),
+    )
+    .unwrap();
+    t
+}
+
+/// The plan's `source_hash` of zopfli's `u-lz77`.
+fn lz77_source() -> String {
+    let plan = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli/migration/plan.toml"),
+    )
+    .unwrap();
+    let at = plan.find("id = \"u-lz77\"").unwrap();
+    plan[at..]
+        .lines()
+        .find_map(|l| l.strip_prefix("source_hash = \""))
+        .and_then(|l| l.strip_suffix('"'))
+        .unwrap()
+        .to_string()
+}
+
+/// A piece whose test program the model, asked, answered none can check
+/// (on today's C) stays C: `state status` says so on its line and leaves it
+/// out of the pieces that can move, `migrate` refuses it in one line before
+/// any request is written, and `gen-driver` — asking again — is not
+/// refused. Asked about other C, it is an ordinary piece.
+#[test]
+fn a_piece_no_test_program_can_check_stays_c_and_says_so() {
+    let t = zopfli_where_lz77_cannot_be_tested("refuse", &lz77_source());
+    let target = t.to_str().unwrap();
+    let r = harness(&["state", "status", "--target", target]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let line = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("status: u-lz77 "))
+        .unwrap_or_else(|| panic!("{}", r.stdout));
+    assert!(
+        line.starts_with(
+            "status: u-lz77 [pending] stays C — asked for its test program, the model answered \
+             that none can check it plan=fresh"
+        ),
+        "{line}"
+    );
+    let program = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("status: the program as it stands:"))
+        .unwrap_or_else(|| panic!("{}", r.stdout));
+    assert!(
+        program.ends_with("u-lz77 has no test program that can check it)"),
+        "{program}"
+    );
+    // Zopfli's plan has 11 pieces, none blocked: u-lz77 is not counted.
+    assert!(program.contains(" of 10 pieces in Rust"), "{program}");
+    let r = harness(&[
+        "migrate",
+        "u-lz77",
+        "--target",
+        target,
+        "--provider=external",
+        "--model=m",
+    ]);
+    assert_eq!(r.code, 1, "{}", r.stderr);
+    assert_eq!(
+        r.stderr.trim_end(),
+        format!(
+            "error: u-lz77 stays in C for now: asked for its test program, the model answered \
+             that none can check it — nothing else is affected (to ask again: harness gen-driver \
+             u-lz77 --target {target})"
+        )
+    );
+    let dir = t.join("migration/units/u-lz77");
+    for sub in ["traces", "attempts"] {
+        assert!(!dir.join(sub).exists(), "u-lz77/{sub}");
+    }
+    // Asking again is the way out: not refused for it.
+    let r = harness(&[
+        "gen-driver",
+        "u-lz77",
+        "--target",
+        target,
+        "--provider=external",
+        "--model=m",
+    ]);
+    assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
+    let _ = std::fs::remove_dir_all(&t);
+    // The answer was about other C: an ordinary piece.
+    let t = zopfli_where_lz77_cannot_be_tested("other-c", "blake3:other");
+    let target = t.to_str().unwrap();
+    let r = harness(&["state", "status", "--target", target]);
+    assert!(!r.stdout.contains("stays C —"), "{}", r.stdout);
+    let r = harness(&[
+        "migrate",
+        "u-lz77",
+        "--target",
+        target,
+        "--provider=external",
+        "--model=m",
+    ]);
+    assert_eq!(r.code, 1, "{}", r.stderr);
     assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
     let _ = std::fs::remove_dir_all(&t);
 }

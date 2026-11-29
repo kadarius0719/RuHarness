@@ -469,6 +469,7 @@ In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a w
 | `◈` | test program ready: its Rust is next |
 | `◇` | no test program (or out of date): make its test program first |
 | `·` | holds main: the piece with the program's `main()` stays C in this version; also a header |
+| `·` | stays C (no test found): asked for its test program, the model answered that none can check it; nothing else is affected |
 | `⊘` | blocked |
 | `!` | changed since the scan |
 | `+` | not scanned yet |

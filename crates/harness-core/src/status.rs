@@ -171,6 +171,11 @@ pub struct UnitReport {
     /// (docs/BEYOND-LEAVES-DESIGN.md §1), which its line says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_main: bool,
+    /// The piece stays C for lack of a test program ([`no_test_possible`]):
+    /// asked for one, the model answered that none can check it. Its line
+    /// says so; it is not counted among the pieces that can move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_test_possible: bool,
 }
 
 /// What the line says of a verdict out of date only because a piece the
@@ -179,6 +184,96 @@ pub const CALLEE_CHANGED_WORDS: &str = "out of date: a piece it calls changed";
 
 /// What the line says after the status of the piece holding `main`.
 pub const HOLDS_MAIN_WORDS: &str = "holds main — stays C in this version";
+
+/// What the line says after the status of a piece that stays C for lack of
+/// a test program ([`no_test_possible`]).
+pub const NO_TEST_POSSIBLE_WORDS: &str =
+    "stays C — asked for its test program, the model answered that none can check it";
+
+/// What the program line says of a piece that stays C for lack of a test
+/// program, after its id.
+pub const NO_TEST_POSSIBLE_PROGRAM_WORDS: &str = "has no test program that can check it";
+
+/// The one sentence a piece that stays C for lack of a test program is
+/// refused Migrate with — by `harness migrate`, by the chat's ask, and as
+/// its `stays_c` for an agent — in the style of
+/// [`crate::grants::cannot_move_refusal`]. Asking for its test program
+/// again stays allowed: it is the way out.
+pub fn no_test_possible_refusal(id: &str) -> String {
+    format!(
+        "{id} stays in C for now: asked for its test program, the model answered that none can \
+         check it — nothing else is affected (to ask again: harness gen-driver {id})"
+    )
+}
+
+/// The unit has a test program today, by the facts the cockpit's "no test
+/// program" reads: a `[unit.oracle]` of the differential kind naming a
+/// driver and a crate, and that driver file present under the target root
+/// (`root`). A generated driver out of date still counts: it is there.
+pub fn test_program_present(root: &std::path::Path, unit: &Unit) -> bool {
+    let complete = unit.oracle_kind() == Some("c-abi-differential")
+        && unit.oracle_param_str("rust_crate").is_some();
+    complete
+        && unit
+            .oracle_param_str("driver")
+            .is_some_and(|rel| root.join(rel).exists())
+}
+
+/// The newest of a unit's driver attempts: the one whose `attempt.json` was
+/// written last (its modification time — records carry no clock), ties and
+/// unreadable times broken by the larger id. `None` without any.
+pub fn newest_driver_attempt<'a>(
+    ledger: &Ledger,
+    records: &'a [attempts::AttemptRecord],
+) -> Option<&'a attempts::AttemptRecord> {
+    records.iter().max_by_key(|r| {
+        let written = std::fs::metadata(
+            attempts::driver_attempt_dir(ledger, &r.unit, &r.id).join("attempt.json"),
+        )
+        .and_then(|m| m.modified())
+        .ok();
+        (written, r.id.clone())
+    })
+}
+
+/// The unit stays C for lack of a test program: it is `pending`, does not
+/// hold `main` (that state wins), has no test program today
+/// (`test_program`, see [`test_program_present`]), none of its driver
+/// attempts (`driver_attempts`) is in progress (a waiting question wins),
+/// and the newest of them ([`newest_driver_attempt`]) ended `blocked` on
+/// today's C (its `unit_source` is the plan's `source_hash`): the model,
+/// asked for its test program, answered that none can check it. Read from
+/// what is recorded, never written: once the C changes or a test program
+/// appears, it is an ordinary piece again.
+pub fn no_test_possible(
+    ledger: &Ledger,
+    unit: &Unit,
+    test_program: bool,
+    driver_attempts: &[attempts::AttemptRecord],
+) -> bool {
+    unit.status == UnitStatus::Pending
+        && !unit.holds_main()
+        && !test_program
+        && !driver_attempts.iter().any(|a| a.outcome == "in-progress")
+        && newest_driver_attempt(ledger, driver_attempts).is_some_and(|a| {
+            a.outcome == "blocked"
+                && !unit.source_hash.is_empty()
+                && a.unit_source == unit.source_hash
+        })
+}
+
+/// [`no_test_possible`] from the ledger: the unit's driver attempts read
+/// (an unreadable one reads as none, as the cockpit shows it) and its test
+/// program looked for under the ledger's target root.
+pub fn no_test_possible_now(ledger: &Ledger, unit: &Unit) -> bool {
+    let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
+    no_test_possible(
+        ledger,
+        unit,
+        test_program_present(ledger.target_root(), unit),
+        &driver_attempts,
+    )
+}
 
 impl UnitReport {
     /// The verdict is present, green and fresh.
@@ -260,6 +355,8 @@ impl UnitReport {
         };
         let main = if self.holds_main {
             format!(" {HOLDS_MAIN_WORDS}")
+        } else if self.no_test_possible {
+            format!(" {NO_TEST_POSSIBLE_WORDS}")
         } else {
             String::new()
         };
@@ -517,6 +614,9 @@ fn compute(
         made_elsewhere,
         changed_callees,
         holds_main: unit.holds_main(),
+        // Of today's C only: with the C changed since planning, the piece
+        // is out of date first.
+        no_test_possible: source_fresh && no_test_possible_now(ledger, unit),
     })
 }
 
@@ -539,12 +639,15 @@ pub fn needs_features_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport)
 /// program as it stands is Rust — "the program as it stands: 3 of 4 pieces
 /// in Rust (u-lzg holds main)". A piece is in Rust when its Rust is
 /// accepted (verified or merged, its crate present — what every build
-/// links); blocked pieces are not counted.
-pub fn program_line(ledger: &Ledger, plan: &Plan) -> String {
+/// links); blocked pieces are not counted, nor the pieces that stay C for
+/// lack of a test program (`no_test`, the ids whose report says
+/// [`UnitReport::no_test_possible`]), which it names: "(u-cli holds main;
+/// u-bench has no test program that can check it)".
+pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String {
     let pieces: Vec<&Unit> = plan
         .units
         .iter()
-        .filter(|u| u.status != UnitStatus::Blocked)
+        .filter(|u| u.status != UnitStatus::Blocked && !no_test.contains(&u.id))
         .collect();
     let rust = pieces
         .iter()
@@ -560,10 +663,23 @@ pub fn program_line(ledger: &Ledger, plan: &Plan) -> String {
         "the program as it stands: {rust} of {n} piece{} in Rust",
         if n == 1 { "" } else { "s" }
     );
+    let mut said: Vec<String> = Vec::new();
     match main.as_slice() {
         [] => {}
-        [one] => line.push_str(&format!(" ({one} holds main)")),
-        many => line.push_str(&format!(" ({} hold main)", many.join(", "))),
+        [one] => said.push(format!("{one} holds main")),
+        many => said.push(format!("{} hold main", many.join(", "))),
+    }
+    let untestable: Vec<&str> = plan
+        .units
+        .iter()
+        .filter(|u| u.status != UnitStatus::Blocked && no_test.contains(&u.id))
+        .map(|u| u.id.as_str())
+        .collect();
+    for id in untestable {
+        said.push(format!("{id} {NO_TEST_POSSIBLE_PROGRAM_WORDS}"));
+    }
+    if !said.is_empty() {
+        line.push_str(&format!(" ({})", said.join("; ")));
     }
     line
 }
@@ -820,6 +936,7 @@ mod tests {
             made_elsewhere: false,
             changed_callees: Vec::new(),
             holds_main: false,
+            no_test_possible: false,
         }
     }
 
@@ -883,7 +1000,7 @@ mod tests {
         // u-b says verified but its crate is gone: not linked as Rust.
         std::fs::create_dir_all(ledger.unit_dir("u-a").join("u_a_rs")).expect("crate");
         assert_eq!(
-            program_line(&ledger, &plan),
+            program_line(&ledger, &plan, &[]),
             "the program as it stands: 1 of 3 pieces in Rust (u-main holds main)"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1014,5 +1131,180 @@ mod tests {
         assert!(r
             .render_line()
             .ends_with("verdict=green (fresh) features=current"));
+    }
+
+    /// A driver attempt of `unit` stored under the ledger, its
+    /// `attempt.json` written at `at` seconds past the epoch.
+    fn driver_try(ledger: &Ledger, unit: &str, id: &str, outcome: &str, source: &str, at: u64) {
+        let record = attempts::AttemptRecord {
+            features: String::new(),
+            program: String::new(),
+            schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
+            schema_version: attempts::schema_version_for(Some(attempts::REQUESTER_CHAT)),
+            id: id.into(),
+            unit: unit.into(),
+            stage: Some(attempts::DRIVER_STAGE.into()),
+            provider: "external".into(),
+            provider_kind: "external".into(),
+            model: "m".into(),
+            prompt_digest: String::new(),
+            unit_source: source.into(),
+            driver: String::new(),
+            toolchain: vec![],
+            outcome: outcome.into(),
+            turns: vec![],
+            candidate_digest: String::new(),
+            promoted: false,
+            seeded_from: None,
+            steer_note: None,
+            seed_verdict: None,
+            note: None,
+            requester: Some(attempts::REQUESTER_CHAT.into()),
+        };
+        let dir = attempts::driver_attempt_dir(ledger, unit, id);
+        std::fs::create_dir_all(&dir).expect("dir");
+        record.store(&dir).expect("stored");
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("attempt.json"))
+            .expect("open")
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            .expect("mtime");
+    }
+
+    fn bench(status: &str, symbol: &str, source: &str, extra: &str) -> Unit {
+        toml::from_str(&format!(
+            "id = \"u-bench\"\nstatus = \"{status}\"\nfiles = [\"bench.c\"]\n\
+             symbols = [\"{symbol}\"]\nsource_hash = \"{source}\"\n{extra}"
+        ))
+        .expect("unit")
+    }
+
+    /// The rule of a piece that stays C for lack of a test program: the
+    /// newest try at its test program blocked on today's C, no test program,
+    /// none in progress, not the piece holding main.
+    #[test]
+    fn a_piece_stays_c_when_the_newest_test_program_try_was_blocked_on_todays_c() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-notest-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let plain = bench("pending", "bench", "blake3:today", "");
+        // No try at all: an ordinary piece.
+        assert!(!no_test_possible_now(&ledger, &plain));
+        driver_try(
+            &ledger,
+            "u-bench",
+            "d-000000000001",
+            "blocked",
+            "blake3:today",
+            1_000,
+        );
+        assert!(no_test_possible_now(&ledger, &plain));
+        // The answer was about other C: the plan's source_hash moved on.
+        let moved = bench("pending", "bench", "blake3:tomorrow", "");
+        assert!(!no_test_possible_now(&ledger, &moved));
+        // Not pending.
+        let verified = bench("verified", "bench", "blake3:today", "");
+        assert!(!no_test_possible_now(&ledger, &verified));
+        // The piece holding main keeps its own state.
+        let main = bench("pending", "main", "blake3:today", "");
+        assert!(!no_test_possible_now(&ledger, &main));
+        // A test program written by hand: an ordinary piece again; named
+        // but missing, it still has none.
+        let named = bench(
+            "pending",
+            "bench",
+            "blake3:today",
+            "\n[oracle]\nkind = \"c-abi-differential\"\n\
+             driver = \"migration/units/u-bench/driver.c\"\nrust_crate = \"u_bench_rs\"\n",
+        );
+        assert!(no_test_possible_now(&ledger, &named));
+        std::fs::write(root.join("migration/units/u-bench/driver.c"), "int x;\n").expect("driver");
+        assert!(test_program_present(&root, &named));
+        assert!(!no_test_possible_now(&ledger, &named));
+        std::fs::remove_file(root.join("migration/units/u-bench/driver.c")).expect("removed");
+        // A newer try that is red: the newest decides, by when it was
+        // written, not by its id.
+        driver_try(
+            &ledger,
+            "u-bench",
+            "d-000000000000",
+            "red",
+            "blake3:today",
+            2_000,
+        );
+        assert!(!no_test_possible_now(&ledger, &plain));
+        driver_try(
+            &ledger,
+            "u-bench",
+            "d-000000000002",
+            "blocked",
+            "blake3:today",
+            3_000,
+        );
+        assert!(no_test_possible_now(&ledger, &plain));
+        let records = attempts::load_unit_driver_attempts(&ledger, "u-bench").expect("records");
+        assert_eq!(
+            newest_driver_attempt(&ledger, &records).map(|r| r.id.as_str()),
+            Some("d-000000000002")
+        );
+        // A try in progress waits for its answer, whatever came before.
+        driver_try(
+            &ledger,
+            "u-bench",
+            "d-000000000003",
+            "in-progress",
+            "blake3:today",
+            500,
+        );
+        assert!(!no_test_possible_now(&ledger, &plain));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The status line and the program line say it, in the plan's words.
+    #[test]
+    fn the_status_and_program_lines_say_a_piece_stays_c_for_lack_of_a_test_program() {
+        let mut r = report(VerdictState::Missing, None, &[]);
+        r.status = "pending".into();
+        r.no_test_possible = true;
+        assert_eq!(
+            r.render_line(),
+            "status: u1 [pending] stays C — asked for its test program, the model answered that \
+             none can check it plan=fresh verdict=no verdict"
+        );
+        assert!(serde_json::to_string(&r)
+            .unwrap()
+            .ends_with(",\"no_test_possible\":true}"));
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-notest-line-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let plan = Plan::parse(
+            std::path::Path::new("plan.toml"),
+            "schema_version = 1\n\n\
+             [[unit]]\nid = \"u-a\"\nstatus = \"verified\"\nsymbols = [\"a\"]\n\n\
+             [unit.oracle]\nkind = \"c-abi-differential\"\nrust_crate = \"u_a_rs\"\n\n\
+             [[unit]]\nid = \"u-bench\"\nstatus = \"pending\"\nsymbols = [\"b\"]\n\n\
+             [[unit]]\nid = \"u-main\"\nstatus = \"pending\"\nsymbols = [\"main\"]\n",
+        )
+        .expect("plan");
+        std::fs::create_dir_all(ledger.unit_dir("u-a").join("u_a_rs")).expect("crate");
+        assert_eq!(
+            program_line(&ledger, &plan, &["u-bench".to_string()]),
+            "the program as it stands: 1 of 2 pieces in Rust (u-main holds main; u-bench has no \
+             test program that can check it)"
+        );
+        assert_eq!(
+            no_test_possible_refusal("u-bench"),
+            "u-bench stays in C for now: asked for its test program, the model answered that \
+             none can check it — nothing else is affected (to ask again: harness gen-driver \
+             u-bench)"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

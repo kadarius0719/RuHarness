@@ -63,6 +63,10 @@ pub struct ToolProgress {
     /// Of them, the piece holding main: it stays C in this version (a piece
     /// that calls others moves, docs/BEYOND-LEAVES-DESIGN.md §5).
     pub stay_c: usize,
+    /// Of them, the pieces no test program can check (asked for one, the
+    /// model answered that none can): they stay C too
+    /// ([`harness_core::status::no_test_possible`]).
+    pub no_test: usize,
     /// The person's features file is written.
     pub features: bool,
 }
@@ -93,6 +97,13 @@ impl ToolProgress {
                 p.stay_c += 1;
                 continue;
             }
+            if harness_core::status::no_test_possible_now(
+                &harness_core::ledger::Ledger::at(root, &dir),
+                u,
+            ) {
+                p.no_test += 1;
+                continue;
+            }
             let attempts = dir.join("units").join(&u.id).join("attempts");
             let Ok(entries) = std::fs::read_dir(&attempts) else {
                 continue;
@@ -118,7 +129,7 @@ impl ToolProgress {
 
     /// Its pieces that can move (those that stay C left out).
     pub fn movable(&self) -> usize {
-        self.pieces.saturating_sub(self.stay_c)
+        self.pieces.saturating_sub(self.stay_c + self.no_test)
     }
 
     /// Every piece that can move is done.
@@ -182,6 +193,14 @@ impl ToolProgress {
             } else {
                 format!("{} hold main", self.stay_c)
             });
+        }
+        if self.no_test > 0 {
+            // No test program can check it: it stays C too.
+            parts.push(format!(
+                "{} {} C (no test found)",
+                self.no_test,
+                if self.no_test == 1 { "stays" } else { "stay" }
+            ));
         }
         parts.join(" · ")
     }
@@ -1295,5 +1314,22 @@ mod progress_tests {
         assert_eq!(p.row_word(), "1/3 in Rust");
         let two = ToolProgress { stay_c: 2, ..p };
         assert!(two.words().ends_with("· 2 hold main"));
+        // A piece no test program can check stays C too: not one that can
+        // move, so a tool whose every other piece is done reads as done.
+        let lz4 = ToolProgress {
+            planned: true,
+            pieces: 10,
+            done: 8,
+            stay_c: 1,
+            no_test: 1,
+            ..ToolProgress::default()
+        };
+        assert_eq!(lz4.movable(), 8);
+        assert!(lz4.moved());
+        assert_eq!(lz4.row_word(), "done");
+        assert_eq!(
+            lz4.words(),
+            "10 pieces · 8 done · 1 holds main · 1 stays C (no test found)"
+        );
     }
 }

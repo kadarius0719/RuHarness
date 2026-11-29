@@ -162,15 +162,15 @@ fn state_of<'a>(app: &'a App, id: &str) -> Option<&'a UnitState> {
     app.files.units.get(i).map(|i| &i.state)
 }
 
-/// The counts the tool's summary uses: pieces that can move (blocked and
-/// the piece holding main left out — a piece that calls others can move),
-/// of them done; pieces that stay C.
+/// The counts the tool's summary uses: pieces that can move (blocked, the
+/// piece holding main and a piece no test program can check left out — a
+/// piece that calls others can move), of them done; pieces that stay C.
 pub(crate) fn piece_counts(app: &App) -> (usize, usize, usize) {
     let (mut pieces, mut done, mut stay) = (0, 0, 0);
     for info in &app.files.units {
         match &info.state {
             UnitState::Blocked => {}
-            UnitState::HoldsMain => stay += 1,
+            UnitState::HoldsMain | UnitState::NoTestPossible => stay += 1,
             UnitState::Migrated(_) | UnitState::OriginUnknown => {
                 pieces += 1;
                 done += 1;
@@ -263,11 +263,25 @@ fn project(app: &App) -> Explained {
         });
     } else {
         let mut text = moved_words(done, pieces);
-        if stay > 0 {
+        let untestable = app
+            .files
+            .units
+            .iter()
+            .filter(|i| i.state == UnitState::NoTestPossible)
+            .count();
+        let main = stay - untestable;
+        if main > 0 {
             text.push_str(&format!(
                 "; {} other pieces and {} C",
-                plural(stay, "calls", "call"),
-                if stay == 1 { "stays" } else { "stay" }
+                plural(main, "calls", "call"),
+                if main == 1 { "stays" } else { "stay" }
+            ));
+        }
+        if untestable > 0 {
+            text.push_str(&format!(
+                "; {} C: no test program can check {}",
+                plural(untestable, "stays", "stay"),
+                if untestable == 1 { "it" } else { "them" }
             ));
         }
         card.push(format!("Its pieces: {text}."));
@@ -611,6 +625,18 @@ fn function(app: &App, p: &str, name: &str) -> Explained {
     }
 }
 
+/// The card's "Now:" of a piece no test program can check.
+const NO_TEST_POSSIBLE_NOW: &str = "it stays in C — asked for its test program, the model \
+                                    answered that none can check this piece";
+
+/// The card's way out for it: asking again replays the recorded answer
+/// while the question and the chat's model are what they were (a try at
+/// the test program asked in chat is re-verified from its traces first).
+const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — the same question \
+                                      to the same model gets the recorded answer back without \
+                                      asking the model again; a changed piece or another model \
+                                      asks anew.";
+
 fn units(app: &App) -> Explained {
     let (pieces, done, stay) = piece_counts(app);
     let n = app.snapshot.units.len();
@@ -627,10 +653,34 @@ fn units(app: &App) -> Explained {
         .filter(|(_, i)| i.state == UnitState::HoldsMain)
         .map(|(u, _)| u.unit.id.clone())
         .collect();
-    let holds = match main.as_slice() {
-        [one] => format!("{one} holds main — stays C in this version"),
-        many => format!("{} hold main — they stay C in this version", and_list(many)),
-    };
+    let untestable: Vec<String> = app
+        .snapshot
+        .units
+        .iter()
+        .zip(&app.files.units)
+        .filter(|(_, i)| i.state == UnitState::NoTestPossible)
+        .map(|(u, _)| u.unit.id.clone())
+        .collect();
+    let mut stays: Vec<String> = Vec::new();
+    match main.as_slice() {
+        [] => {}
+        [one] => stays.push(format!("{one} holds main — stays C in this version")),
+        many => stays.push(format!(
+            "{} hold main — they stay C in this version",
+            and_list(many)
+        )),
+    }
+    match untestable.as_slice() {
+        [] => {}
+        [one] => stays.push(format!(
+            "{one} stays C: no test program can check it, the model answered"
+        )),
+        many => stays.push(format!(
+            "{} stay C: no test program can check them, the model answered",
+            and_list(many)
+        )),
+    }
+    let holds = stays.join("; ");
     let hint = if stay > 0 {
         fit(&[
             format!(
@@ -678,6 +728,7 @@ fn unit_state_clause(s: &UnitState) -> String {
         UnitState::Waiting => "a try stopped to wait for your answer".into(),
         UnitState::ChatAnswering => "the chat is answering its question".into(),
         UnitState::HoldsMain => "it holds main — stays C in this version".into(),
+        UnitState::NoTestPossible => NO_TEST_POSSIBLE_NOW.into(),
         UnitState::RustGreen => "a try passed every check and waits for your Accept".into(),
         UnitState::RustTried => "a model tried its Rust; no try has passed every check".into(),
         UnitState::TestProgramReady => "its test program is ready, so its Rust can be made".into(),
@@ -775,6 +826,10 @@ fn unit(app: &App, id: &str) -> Explained {
             format!("{id} holds main — stays C in this version: its test program would have to replace main."),
             format!("{id} holds main — stays C in this version."),
         ]),
+        UnitState::NoTestPossible => fit(&[
+            format!("{id} stays in C: asked for its test program, the model answered that none can check this piece."),
+            format!("{id} stays in C: no test program can check it."),
+        ]),
         s => {
             let clause = match &unsure {
                 Some(more) => format!("{}; {more}", unit_state_clause(s)),
@@ -816,6 +871,10 @@ fn unit(app: &App, id: &str) -> Explained {
     ];
     if let Some(why) = state.holds_main_why() {
         card.push(format!("{why}; the other pieces move around it."));
+    }
+    if state == UnitState::NoTestPossible {
+        card.push("Nothing else is affected: the program runs it in C as before.".into());
+        card.push(NO_TEST_POSSIBLE_AGAIN.into());
     }
     if let Some(calls) = calls_words(u) {
         card.push(format!("{calls}."));

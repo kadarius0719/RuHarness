@@ -2323,9 +2323,14 @@ program ready", "◐ Rust tried", "⚑ waiting for your answer" (a try in progre
 accept it", "✓ done" (with "(steered)", "(asked in chat)", "(by hand)"; a verified one no try is
 known to have made is "✓ done" too, its card saying "origin not recorded"), "· holds main"
 (its plan symbols name `main`; its View and card: "It holds main — stays C in this version: its
-test program would have to replace main"), besides "✗ failing", "⚠ needs attention" and "⊘
-blocked"; under about 36 columns the short forms "no test", "outdated", "ready", "tried",
-"waiting", "accept?", "done", "stays C" (for "holds main"). A piece that calls others has the
+test program would have to replace main"), "· stays C (no test found)" (pending, no test
+program, none of its test-program tries in progress, and the newest of them — by when its
+`attempt.json` was written — `blocked` on the plan's `source_hash`: the model answered that none
+can check it; counted like "holds main", never the next step; Migrate greyed "it stays in C: no
+test program can check it", Make the test program still offered), besides "✗ failing", "⚠ needs
+attention" and "⊘ blocked"; under about 36 columns the short forms "no test", "outdated",
+"ready", "tried", "waiting", "accept?", "done", "stays C" (for "holds main" and "stays C (no test
+found)"). A piece that calls others has the
 stage words like any other (docs/BEYOND-LEAVES-DESIGN.md §5); the tool's Next names the first
 piece in the plan's execution order that can move. A caller's card says what it is checked
 with ("It calls u-checksum: its test program and its Rust are checked with u-checksum as the
@@ -2719,7 +2724,12 @@ leaf's builds, prompts and records are byte for byte what they were.
   [pending] holds main — stays C in this version plan=… verdict=…`. After the units, `state
   status` prints one line: `status: the program as it stands: 3 of 4 pieces in Rust (u-lzg
   holds main)` — the pieces not blocked, of them those whose Rust is accepted (verified or
-  merged, crate present). The cockpit's read model words a verdict stale on `dependencies`
+  merged, crate present). A piece that stays C for lack of a test program (see "Pieces no test
+  program can check" below) has `no_test_possible` (omitted when false), its line reads
+  `status: u-bench [pending] stays C — asked for its test program, the model answered that
+  none can check it plan=… verdict=…`, and the program line leaves it out of the count and
+  names it: `(u-lz4cli holds main; u-bench has no test program that can check it)`. The
+  cockpit's read model words a verdict stale on `dependencies`
   alone as `out of date (a piece it calls changed: <ids>)`, with Re-check as its step.
 - **The features' `program` digest** (pass B). A verdict's `inputs.program` is the program as
   it stands for its unit: the C program's digest (`program_digest_now`), with every OTHER
@@ -2779,6 +2789,14 @@ staticlibs, staticlibs callers' first.
   replay unchanged.
 - **The piece holding `main`** (its plan symbols name `main`) is refused by `migrate`:
   `<id> holds main — stays C in this version`. Every other unit may move whatever it calls.
+- **Pieces no test program can check** (2026-11-29). A pending unit that does not hold `main`,
+  has no test program, has no test-program try in progress, and whose newest test-program try
+  (the one whose `attempt.json` was written last) ended `blocked` with its `unit_source` equal to
+  the plan's `source_hash`, stays C: `migrate` refuses it before any request with `<id> stays in
+  C for now: asked for its test program, the model answered that none can check it — nothing
+  else is affected (to ask again: harness gen-driver <id> [--tool …] [--target …])`; harness-mcp's
+  `stays_c` carries the same sentence. `gen-driver` is not refused. Nothing is recorded for it:
+  a changed C or a test program written since makes it an ordinary piece again.
 - **Renamed functions (2026-11-27).** A unit whose plan entry has `link_names` (a build flag
   that puts a prefix in front of its functions, lz4's `-DXXH_NAMESPACE=LZ4_`) is judged
   under the built names: `symbol-set` wants them exported; `driver-shape` lets the test

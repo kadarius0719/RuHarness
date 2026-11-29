@@ -34,6 +34,57 @@ fn chat_app(rel: Option<&str>, tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
 /// `driver.c` (no validation record: one written by hand, which `migrate`
 /// takes as it is).
 pub(crate) fn give_test_program(a: &mut App, unit: &str) {
+    write_test_program(a, unit);
+    assert_eq!(
+        a.snapshot.unit(unit).unwrap().driver,
+        crate::model::DriverState::Validated
+    );
+}
+
+/// Record that the model, asked for `unit`'s test program, answered that
+/// none can check it: one `blocked` try at its test program, asked in chat,
+/// on today's C (`source`: its `unit_source`; `None` = the plan's
+/// `source_hash`); then read again.
+pub(crate) fn test_program_blocked(a: &mut App, unit: &str, source: Option<&str>) {
+    let ledger = Ledger::new(&a.config.target);
+    let source = source.map_or_else(
+        || a.snapshot.unit(unit).unwrap().unit.source_hash.clone(),
+        str::to_string,
+    );
+    let record = attempts::AttemptRecord {
+        features: String::new(),
+        program: String::new(),
+        schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
+        schema_version: attempts::schema_version_for(Some(attempts::REQUESTER_CHAT)),
+        id: "d-0123456789ab".into(),
+        unit: unit.into(),
+        stage: Some(attempts::DRIVER_STAGE.into()),
+        provider: "external".into(),
+        provider_kind: "external".into(),
+        model: MODEL.into(),
+        prompt_digest: String::new(),
+        unit_source: source,
+        driver: String::new(),
+        toolchain: vec![],
+        outcome: "blocked".into(),
+        turns: vec![],
+        candidate_digest: String::new(),
+        promoted: false,
+        seeded_from: None,
+        steer_note: None,
+        seed_verdict: None,
+        note: None,
+        requester: Some(attempts::REQUESTER_CHAT.into()),
+    };
+    let dir = attempts::driver_attempt_dir(&ledger, unit, &record.id);
+    std::fs::create_dir_all(&dir).unwrap();
+    record.store(&dir).unwrap();
+    assert!(a.reload(true));
+}
+
+/// Write `unit` a test program by hand (its `[unit.oracle]` and a
+/// `driver.c`), then read again.
+pub(crate) fn write_test_program(a: &mut App, unit: &str) {
     let ledger = Ledger::new(&a.config.target);
     let plan_path = ledger.plan_path();
     let plan = std::fs::read_to_string(&plan_path).unwrap();
@@ -54,10 +105,6 @@ pub(crate) fn give_test_program(a: &mut App, unit: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("driver.c"), "int main(void) { return 0; }\n").unwrap();
     assert!(a.reload(true));
-    assert_eq!(
-        a.snapshot.unit(unit).unwrap().driver,
-        crate::model::DriverState::Validated
-    );
 }
 
 /// The lines the cockpit wrote to the runtime so far (waits briefly for the
@@ -2351,4 +2398,29 @@ fn a_piece_that_stays_c_is_refused_in_chat_and_greyed_in_the_menu() {
     let next = a.advice(&a.selection).expect("a Next step");
     assert_eq!(next.action, None, "{}", next.text);
     assert_eq!(next.text, "nothing to do on it in this version");
+}
+
+/// A piece whose test program the model, asked, answered none can check
+/// stays C: the chat's Migrate is refused in `harness migrate`'s own line,
+/// and its Make the test program stays allowed — the way out, asked again
+/// with `--retry` so the recorded answer is re-verified first.
+#[test]
+fn the_chat_cannot_migrate_a_piece_no_test_program_can_check() {
+    let mut a = app_of("targets/zopfli", "chat-no-test");
+    test_program_blocked(&mut a, "u-cache", None);
+    let i = a
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == "u-cache")
+        .unwrap();
+    assert_eq!(a.files.units[i].state, UnitState::NoTestPossible);
+    assert_eq!(
+        a.chat_migrate_argv("u-cache", MODEL).err().as_deref(),
+        Some(harness_core::status::no_test_possible_refusal("u-cache").as_str())
+    );
+    let p = a.chat_gen_driver_argv("u-cache", MODEL).expect("allowed");
+    let argv = strs(&p.argv);
+    assert!(argv.iter().any(|x| x == "gen-driver"), "{argv:?}");
+    assert!(argv.iter().any(|x| x == "--retry"), "{argv:?}");
 }

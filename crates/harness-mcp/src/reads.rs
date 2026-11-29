@@ -373,6 +373,11 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
     // for it. Absent for every other piece.
     if let Some(why) = &u.cannot_move {
         v["stays_c"] = json!(why);
+    } else if u.no_test_possible() {
+        // Asked for its test program, the model answered that none can
+        // check it: it stays C, in the words `harness migrate` refuses it
+        // with — the chat says so instead of asking for it again.
+        v["stays_c"] = json!(harness_core::status::no_test_possible_refusal(&u.unit.id));
     }
     v
 }
@@ -918,6 +923,7 @@ mod tests {
             made_elsewhere: false,
             changed_callees: vec![],
             holds_main: false,
+            no_test_possible: false,
         };
         assert!(report(&r).get("features").is_none());
         r.features = Some(Coverage::Current);
@@ -1416,6 +1422,38 @@ mod tests {
     }
 
     const U001: &str = "u001-katajainen";
+
+    /// A unit whose test program the model, asked about today's C, answered
+    /// none can check carries `stays_c` in `harness migrate`'s own words;
+    /// an ordinary unit carries none.
+    #[test]
+    fn stays_c_says_a_piece_no_test_program_can_check() {
+        use harness_core::attempts;
+        let t = speed_target("no-test", &[]);
+        let ledger = harness_core::ledger::Ledger::new(&t.0);
+        let snap = adopted_load(&t.0).unwrap();
+        let source = snap.unit("u-cache").unwrap().unit.source_hash.clone();
+        let record: attempts::AttemptRecord = serde_json::from_value(json!({
+            "schema": "ruharness-attempt", "schema_version": 2, "id": "d-0123456789ab",
+            "requester": "chat", "unit": "u-cache", "stage": "driver", "provider": "external",
+            "provider_kind": "external", "model": "m", "prompt_digest": "",
+            "unit_source": source, "driver": "", "toolchain": [],
+            "outcome": "blocked", "turns": [], "candidate_digest": "",
+            "promoted": false,
+        }))
+        .unwrap();
+        let dir = attempts::driver_attempt_dir(&ledger, "u-cache", &record.id);
+        std::fs::create_dir_all(&dir).unwrap();
+        record.store(&dir).unwrap();
+        let snap = adopted_load(&t.0).unwrap();
+        let v = unit_head(&snap, snap.unit("u-cache").unwrap());
+        assert_eq!(
+            v["stays_c"],
+            json!(harness_core::status::no_test_possible_refusal("u-cache"))
+        );
+        let v = unit_head(&snap, snap.unit("u-hash").unwrap());
+        assert!(v.get("stays_c").is_none(), "{v}");
+    }
 
     /// A row's inputs with today's digests (`rust`: a unit row's).
     fn speed_inputs(

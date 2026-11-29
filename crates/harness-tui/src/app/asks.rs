@@ -744,6 +744,11 @@ impl App {
         if let Some(why) = &u.cannot_move {
             return Err(why.clone());
         }
+        // Asked for its test program, the model answered that none can
+        // check it: `harness migrate` refuses it with these very words.
+        if state == UnitState::NoTestPossible {
+            return Err(harness_core::status::no_test_possible_refusal(unit));
+        }
         if !(state.before_rust() || state == UnitState::Failing) {
             return Err(format!(
                 "piece {unit} is {} — Migrate is for a piece with no Rust accepted yet, or failing",
@@ -825,7 +830,12 @@ impl App {
                 "{unit} has its test program already — ask for Migrate {unit}"
             ));
         }
-        if !(state.before_rust() || state == UnitState::Failing) {
+        // A piece no test program could check may be asked again: the way
+        // out (the same question to the same model replays its answer).
+        if !(state.before_rust()
+            || state == UnitState::Failing
+            || state == UnitState::NoTestPossible)
+        {
             return Err(format!(
                 "piece {unit} is {} — a test program is made for a piece with no Rust accepted yet",
                 state.word()

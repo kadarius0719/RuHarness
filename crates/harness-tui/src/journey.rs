@@ -230,7 +230,7 @@ impl Journey {
 pub fn unit_stage(unit: &UnitView, state: &UnitState) -> Option<usize> {
     let verified = matches!(unit.report.status.as_str(), "verified" | "merged");
     Some(match state {
-        UnitState::HoldsMain | UnitState::Blocked => return None,
+        UnitState::HoldsMain | UnitState::NoTestPossible | UnitState::Blocked => return None,
         UnitState::Migrated(_) | UnitState::OriginUnknown => 9,
         UnitState::RustGreen => 8,
         UnitState::NoTestProgram | UnitState::TestProgramStale => 6,
@@ -336,12 +336,22 @@ impl App {
                     .zip(self.files.units.get(u))
                     .and_then(|(unit, info)| unit_stage(unit, &info.state));
                 let Some(stage) = stage else {
-                    // The piece holding main has no stages of its own.
+                    // The piece holding main has no stages of its own, nor
+                    // one no test program can check.
+                    let untestable = self
+                        .files
+                        .units
+                        .get(u)
+                        .is_some_and(|i| i.state == UnitState::NoTestPossible);
                     return Journey::of(
                         &done[..5],
                         counts,
                         None,
-                        Some("this piece holds main — stays C in this version"),
+                        Some(if untestable {
+                            "this piece stays C — no test program can check it"
+                        } else {
+                            "this piece holds main — stays C in this version"
+                        }),
                     );
                 };
                 for (i, d) in done.iter_mut().enumerate().skip(5) {
