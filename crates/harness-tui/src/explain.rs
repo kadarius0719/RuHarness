@@ -719,6 +719,7 @@ fn unit_state_clause(s: &UnitState) -> String {
                                (they are gone from the C, or it was a header whose helpers move \
                                with the files that include them)"
             .into(),
+        UnitState::Busy(b) => b.now().into(),
         UnitState::Attention(cause) => format!("it needs attention: {}", cause_words(cause)),
         UnitState::Failing => "its Rust failed the judge's last check".into(),
         UnitState::Migrated(_) | UnitState::OriginUnknown => {

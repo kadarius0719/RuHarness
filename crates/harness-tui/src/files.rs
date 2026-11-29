@@ -330,11 +330,123 @@ pub const NO_TEST_POSSIBLE_WORD: &str = "stays C (no test found)";
 pub const HOLDS_MAIN_WHY: &str =
     "It holds main — stays C in this version: its test program would have to replace main";
 
+/// What a harness command that holds the ledger is doing to a piece whose
+/// records it is writing right now ([`harness_core::status::UnitReport`]'s
+/// `write_in_flight`), worked out from the command line it wrote about
+/// itself (`promote <unit> <attempt>`, `verify <unit>`, …). Said in the
+/// screen's words: the command itself is never shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Busy {
+    /// `promote <this piece> <attempt>`: its Accept of that try (the full
+    /// attempt id; the screen shows its short form).
+    Accepting {
+        /// The try being accepted.
+        attempt: String,
+    },
+    /// `verify <this piece>`: its Re-check.
+    Rechecking,
+    /// Any other command, another piece's, or a line of an unexpected
+    /// shape: a harness command is writing the records.
+    Writing,
+}
+
+impl Busy {
+    /// The busy state of piece `unit` from the holder's `command` line.
+    /// Never panics: a line of any other shape is [`Busy::Writing`].
+    pub fn of_command(command: &str, unit: &str) -> Busy {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let an_id = |s: &str| {
+            s.len() > 2
+                && s.starts_with("a-")
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        };
+        match words.as_slice() {
+            ["promote", u, attempt] if *u == unit && an_id(attempt) => Busy::Accepting {
+                attempt: (*attempt).to_string(),
+            },
+            ["verify", u] if *u == unit => Busy::Rechecking,
+            _ => Busy::Writing,
+        }
+    }
+
+    /// Its row word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Busy::Accepting { .. } => "being accepted",
+            Busy::Rechecking => "being re-checked",
+            Busy::Writing => "busy",
+        }
+    }
+
+    /// Its word in a narrow pane.
+    pub fn short_word(&self) -> &'static str {
+        match self {
+            Busy::Accepting { .. } => "accepting",
+            Busy::Rechecking => "re-checking",
+            Busy::Writing => "busy",
+        }
+    }
+
+    /// Its words where there is room (the View's header).
+    pub fn lead(&self) -> String {
+        match self {
+            Busy::Accepting { attempt } => format!(
+                "being accepted — try {} is checked before it becomes this piece's Rust",
+                crate::model::short_id(attempt)
+            ),
+            Busy::Rechecking => "being re-checked".into(),
+            Busy::Writing => "busy — a harness command is writing its records".into(),
+        }
+    }
+
+    /// Its card's "Now:" clause.
+    pub fn now(&self) -> &'static str {
+        match self {
+            Busy::Accepting { .. } => {
+                "it is being accepted — its new Rust is in place and the check result is being \
+                 written; this takes a few seconds"
+            }
+            Busy::Rechecking => {
+                "it is being re-checked — the judge is checking its Rust and its result is being \
+                 written; this takes a few seconds"
+            }
+            Busy::Writing => "a harness command is writing its records — this takes a few seconds",
+        }
+    }
+
+    /// Why the acts that change the piece are greyed meanwhile.
+    pub fn grey(&self) -> &'static str {
+        match self {
+            Busy::Accepting { .. } => "it is being accepted — wait for that to finish",
+            Busy::Rechecking => "it is being re-checked — wait for that to finish",
+            Busy::Writing => "a harness command is writing its records — wait for that to finish",
+        }
+    }
+
+    /// The tool's Next line about piece `unit` meanwhile: nowhere to go.
+    pub fn next(&self, unit: &str) -> String {
+        match self {
+            Busy::Accepting { .. } => format!("{unit} is being accepted — nothing to do"),
+            Busy::Rechecking => format!("{unit} is being re-checked — nothing to do"),
+            Busy::Writing => {
+                format!("a harness command is writing {unit}'s records — nothing to do")
+            }
+        }
+    }
+}
+
 /// A unit's state (§2.3, first match wins).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitState {
     /// `⊘ blocked` (unit rows only).
     Blocked,
+    /// `… being accepted` (or `being re-checked`, `busy`): a live harness
+    /// command holds the ledger and is writing this piece's records right
+    /// now, so it looks inconsistent for a few seconds — not a cause to
+    /// fix, and never counted as needing attention. Counted as a piece that
+    /// can move and is not done meanwhile.
+    Busy(Busy),
     /// 7 `⚠ needs attention`.
     Attention(Cause),
     /// 8 `✗ failing`: the current verdict is red.
@@ -388,6 +500,7 @@ impl UnitState {
     pub fn glyph(&self) -> &'static str {
         match self {
             UnitState::Blocked => "⊘",
+            UnitState::Busy(_) => "…",
             UnitState::Attention(_) => "⚠",
             UnitState::Failing => "✗",
             UnitState::Migrated(_) | UnitState::OriginUnknown => "✓",
@@ -406,6 +519,7 @@ impl UnitState {
     pub fn word(&self) -> String {
         match self {
             UnitState::Blocked => "blocked".into(),
+            UnitState::Busy(b) => b.word().into(),
             UnitState::Attention(_) => "needs attention".into(),
             UnitState::Failing => "failing".into(),
             UnitState::Migrated(Origin::Pipeline) => "done".into(),
@@ -439,6 +553,7 @@ impl UnitState {
     pub fn short_word(&self) -> String {
         match self {
             UnitState::Attention(_) => "attention".into(),
+            UnitState::Busy(b) => b.short_word().into(),
             UnitState::Migrated(_) | UnitState::OriginUnknown => "done".into(),
             UnitState::Waiting => "waiting".into(),
             UnitState::ChatAnswering => "in chat".into(),
@@ -717,6 +832,11 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     let status = r.status.as_str();
     if status == "blocked" {
         return UnitState::Blocked;
+    }
+    // A live writer is writing its records right now: whatever looked
+    // inconsistent is that write, not a cause to fix.
+    if let Some(holder) = &r.write_in_flight {
+        return UnitState::Busy(Busy::of_command(&holder.command, &unit.unit.id));
     }
     if let Some(id) = &r.promotion_interrupted {
         return UnitState::Attention(Cause::PromotionInterrupted {
@@ -1588,6 +1708,114 @@ mod tests {
             t.unit("u-lib").state,
             UnitState::Attention(Cause::StaleVerdict)
         );
+    }
+
+    /// A live writer at work on a piece (`write_in_flight`) is said as what
+    /// it does, never as needing attention: over a stale, a contradictory
+    /// and a plain green report alike.
+    #[test]
+    fn a_piece_being_written_is_busy_not_needing_attention() {
+        let t = Copy::of(CASE, "busy");
+        let (snap, _) = t.read();
+        let clean = snap.units.iter().find(|u| u.unit.id == "u-lib").unwrap();
+        assert!(matches!(unit_state(clean), UnitState::Migrated(_)));
+        let holder = |command: &str| harness_core::ledger::Holder {
+            pid: 1,
+            command: command.into(),
+            started: "2026-11-29T00:00:00Z".into(),
+        };
+        let accepting = holder("promote u-lib a-75060e53adfc");
+        let mut stale = clean.clone();
+        stale.report.verdict.stale = vec!["features".into()];
+        assert_eq!(
+            unit_state(&stale),
+            UnitState::Attention(Cause::StaleVerdict)
+        );
+        let mut contradictory = clean.clone();
+        contradictory.report.contradiction = true;
+        assert_eq!(
+            unit_state(&contradictory),
+            UnitState::Attention(Cause::Contradiction)
+        );
+        for mut u in [stale, contradictory, clean.clone()] {
+            u.report.write_in_flight = Some(accepting.clone());
+            let s = unit_state(&u);
+            assert_eq!(
+                s,
+                UnitState::Busy(Busy::Accepting {
+                    attempt: "a-75060e53adfc".into()
+                })
+            );
+            assert_eq!(s.glyph(), "…");
+            assert_eq!(s.word(), "being accepted");
+        }
+        // Blocked still comes first.
+        let mut blocked = clean.clone();
+        blocked.report.status = "blocked".into();
+        blocked.report.write_in_flight = Some(accepting);
+        assert_eq!(unit_state(&blocked), UnitState::Blocked);
+    }
+
+    /// The holder's command line says which: an Accept, a Re-check, or any
+    /// other writer (another piece's, or a line of an odd shape).
+    #[test]
+    fn a_busy_piece_says_what_is_writing_it() {
+        let accept = Busy::of_command("promote u-lz4io a-75060e53adfc", "u-lz4io");
+        assert_eq!(accept.word(), "being accepted");
+        assert_eq!(
+            accept.lead(),
+            "being accepted — try a-7506 is checked before it becomes this piece's Rust"
+        );
+        assert_eq!(
+            accept.now(),
+            "it is being accepted — its new Rust is in place and the check result is being \
+             written; this takes a few seconds"
+        );
+        assert_eq!(
+            accept.grey(),
+            "it is being accepted — wait for that to finish"
+        );
+        let verify = Busy::of_command("verify u-lz4io", "u-lz4io");
+        assert_eq!(verify, Busy::Rechecking);
+        assert_eq!(verify.word(), "being re-checked");
+        assert_eq!(verify.lead(), "being re-checked");
+        let other = Busy::of_command("migrate u-lz4io", "u-lz4io");
+        assert_eq!(other, Busy::Writing);
+        assert_eq!(other.word(), "busy");
+        assert_eq!(
+            other.lead(),
+            "busy — a harness command is writing its records"
+        );
+        // Odd shapes are the third case, never a panic.
+        for odd in [
+            "",
+            "   ",
+            "promote",
+            "promote u-lz4io",
+            "promote u-lz4io a-",
+            "promote u-lz4io a-75?0",
+            "promote u-lz4io a-7506 extra",
+            "promote u-other a-75060e53adfc",
+            "verify u-other",
+            "verify",
+            "promote\tu-lz4io\t\u{fffd}",
+            "a very long line ?????????????????????????????????????????????????????????????",
+        ] {
+            assert_eq!(Busy::of_command(odd, "u-lz4io"), Busy::Writing, "{odd:?}");
+        }
+        for b in [&accept, &verify, &other] {
+            for words in [
+                b.word().to_string(),
+                b.lead(),
+                b.now().into(),
+                b.grey().into(),
+            ] {
+                assert!(
+                    !words.contains("promote") && !words.contains('`'),
+                    "{words}"
+                );
+            }
+        }
     }
 
     /// Review ENG-7: a function defined in two `#if` branches is one row.

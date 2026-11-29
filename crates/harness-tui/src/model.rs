@@ -258,6 +258,22 @@ impl UnitView {
         self.attempts.iter().find(|a| a.record.id == id)
     }
 
+    /// The refusal when `id` names no try of this piece (a chat named one
+    /// it does not have — not one that was there and is gone): its tries by
+    /// their short ids, in the order the screen lists them.
+    pub fn no_such_try(&self, id: &str) -> String {
+        let piece = &self.unit.id;
+        if self.attempts.is_empty() {
+            return format!("{piece} has no tries yet");
+        }
+        let tries: Vec<String> = self
+            .attempts
+            .iter()
+            .map(|a| short_id(&a.record.id))
+            .collect();
+        format!("{piece} has no try {id} — its tries: {}", tries.join(", "))
+    }
+
     /// The full id of the try a chat named: `id` itself when it is one of
     /// this piece's tries (or test-program tries), else the one try whose
     /// id starts with it — the screen shows short ids (`a-7ce6`), so a chat
@@ -692,6 +708,31 @@ mod tests {
         assert!(matches!(&p.c, CSide::Source(s) if s.lines[0].contains("read_scalefactors")));
         assert!(p.rust.shim.as_ref().unwrap().file.ends_with("ffi.rs"));
         assert!(p.rust.logic.is_some(), "{:?}", p.rust);
+    }
+
+    /// A chat that names a try the piece never had is told the piece's
+    /// tries by their short ids, in the order the screen lists them — or
+    /// that it has none yet; never that the try "is gone".
+    #[test]
+    fn a_try_a_piece_never_had_is_named_with_its_tries() {
+        let snap = Snapshot::load(&repo().join("targets/zopfli")).unwrap();
+        let unit = snap.unit("u001-katajainen").expect("u001");
+        assert!(unit.attempts.len() > 1);
+        let listed: Vec<String> = unit
+            .attempts
+            .iter()
+            .map(|a| short_id(&a.record.id))
+            .collect();
+        assert_eq!(
+            unit.no_such_try("a-zzzz"),
+            format!(
+                "u001-katajainen has no try a-zzzz — its tries: {}",
+                listed.join(", ")
+            )
+        );
+        let none = snap.unit("u-cache").expect("u-cache");
+        assert!(none.attempts.is_empty());
+        assert_eq!(none.no_such_try("a-zzzz"), "u-cache has no tries yet");
     }
 
     #[test]

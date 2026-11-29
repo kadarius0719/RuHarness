@@ -333,8 +333,18 @@ fn each_tool_maps_onto_its_act_and_argv() {
         strs(&r.pending.argv).contains(&format!("--from={RED}")),
         "the full id reaches the command"
     );
-    // Too short to be a screen id, or no try's start: refused as before.
+    // Too short to be a screen id, or no try's start: refused, naming the
+    // piece's tries — a try it never had is not "gone".
     b.asks.requests.clear();
+    let tries = b
+        .snapshot
+        .unit("u-lib")
+        .unwrap()
+        .attempts
+        .iter()
+        .map(|a| crate::model::short_id(&a.record.id))
+        .collect::<Vec<_>>()
+        .join(", ");
     for (rid, from) in [("s1c", "a-"), ("s1d", "a-zzzz")] {
         ask(
             &mut b,
@@ -342,7 +352,12 @@ fn each_tool_maps_onto_its_act_and_argv() {
             "harness_steer",
             json!({"unit": "u-lib", "from": from, "steer": "keep the loop"}),
         );
-        assert!(wait_denial(&log, rid).contains("is gone"));
+        let denial = wait_denial(&log, rid);
+        assert!(
+            denial.contains(&format!("u-lib has no try {from} — its tries: {tries}")),
+            "{denial}"
+        );
+        assert!(!denial.contains("is gone"), "{denial}");
     }
     b.asks.requests.clear();
     ask(

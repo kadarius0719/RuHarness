@@ -386,7 +386,9 @@ impl App {
     /// Why the person's action `action` on a row of piece `u` cannot start
     /// now because the chat is answering that piece's question (items that
     /// are not acts: Accept's jump to a try, the hand edit, Modify's note,
-    /// the chat's Migrate and Make the test program, the kept hand edit).
+    /// the chat's Migrate and Make the test program, the kept hand edit) —
+    /// or because a harness command is writing the piece's records right
+    /// now ([`UnitState::Busy`], in its own words).
     fn chat_answers_item(&self, u: usize, action: &Action) -> Option<String> {
         let unit = self.snapshot.units.get(u)?;
         let starts = match action {
@@ -399,7 +401,15 @@ impl App {
             | Action::GenDriver => true,
             _ => false,
         };
-        (starts && self.chat_answering(&unit.unit.id)).then(|| CHAT_ANSWERS_PIECE.into())
+        if !starts {
+            return None;
+        }
+        // A harness command is writing the piece right now: its own words.
+        if let Some(UnitState::Busy(b)) = self.files.units.get(u).map(|i| &i.state) {
+            return Some(b.grey().into());
+        }
+        self.chat_answering(&unit.unit.id)
+            .then(|| CHAT_ANSWERS_PIECE.into())
     }
 
     /// Why the project's facts cannot feed `plan`/`detect`, if so.

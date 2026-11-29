@@ -631,6 +631,15 @@ impl App {
             }
             "harness_steer" => {
                 let from = self.chat_named_try(&unit, need("from")?);
+                // A try this piece never had is not "gone": its tries are
+                // named (a plain id only; anything else is refused below).
+                if harness_core::plan::is_clean_segment(&from) {
+                    if let Some(u) = self.snapshot.unit(&unit) {
+                        if u.attempt(&from).is_none() {
+                            return Err(u.no_such_try(&from));
+                        }
+                    }
+                }
                 let note = need("steer")?;
                 if let Some(why) = note_problem(&note, MAX_NOTE_BYTES) {
                     return Err(format!("the note: {why}"));
@@ -943,9 +952,7 @@ impl App {
             .snapshot
             .unit(unit)
             .ok_or_else(|| format!("piece {unit} is gone"))?;
-        let a = u
-            .attempt(attempt)
-            .ok_or_else(|| format!("try {attempt} is not in piece {unit}"))?;
+        let a = u.attempt(attempt).ok_or_else(|| u.no_such_try(attempt))?;
         if let Some(why) = &u.cannot_move {
             return Err(why.clone());
         }
@@ -1020,7 +1027,7 @@ impl App {
         } else {
             u.attempt(attempt).map(|a| &a.record)
         }
-        .ok_or_else(|| format!("try {attempt} is not in piece {unit}"))?;
+        .ok_or_else(|| u.no_such_try(attempt))?;
         let held = self
             .asks
             .table

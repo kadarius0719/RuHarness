@@ -157,6 +157,8 @@ fn glyph_style(glyph: &str) -> Style {
         "✗" | "?" => bad(),
         "⚠" | "!" | "◐" | "⚑" | "↻" => attention(),
         "✓" | "◉" | "✓?" => good(),
+        // A piece being written: plain, nothing is wrong.
+        "…" => Style::default(),
         _ => muted(),
     }
 }
@@ -1343,7 +1345,11 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 glyph_style(s.glyph()),
             ),
             Span::styled(format!("{} ", unit.unit.id), bold()),
-            Span::raw(s.word()),
+            // A piece being written says what is happening, in full here.
+            Span::raw(match s {
+                UnitState::Busy(b) => b.lead(),
+                _ => s.word(),
+            }),
         ];
         // One state per unit: needing attention leads, with its cause; the
         // judge's own words sit under it (the newcomer's ten minutes,
@@ -1357,12 +1363,6 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             crate::files::stale_callees_words(&crate::files::unsure_callees(&unit.stale_callees, s))
         {
             spans.push(Span::styled(format!(" · {more}"), attention()));
-        }
-        if let Some(h) = &unit.report.write_in_flight {
-            spans.push(Span::styled(
-                format!(" · being written by `{}`", h.command),
-                attention(),
-            ));
         }
         // Wrapped, not cut: the cause is the point of the line.
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
@@ -2465,7 +2465,13 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
     lines.extend(summary_speed(app, width, links, start));
     // (The read model's own note — "no plan — run `harness plan`" — is the
     // CLI's wording; the Next step above says it the cockpit's way.)
-    if let Some(h) = &app.holder {
+    // A piece being written already says so in the Next line, in words.
+    let piece_busy = app
+        .files
+        .units
+        .iter()
+        .any(|i| matches!(i.state, UnitState::Busy(_)));
+    if let Some(h) = app.holder.as_ref().filter(|_| !piece_busy) {
         lines.extend(wrapped(
             &format!("Busy: `{}` holds the writer lock", h.command),
             width,
@@ -4758,6 +4764,11 @@ const HELP_LEGEND: &[(&str, &str)] = &[
         "⚑",
         "waiting for your answer: a try stopped at a question for a model (the chat is \
          answering: the chat answers it now, nothing to do)",
+    ),
+    (
+        "…",
+        "being accepted (or being re-checked, or busy): a harness command is writing its \
+         records right now — nothing is wrong, it takes a few seconds",
     ),
     ("◈", "test program ready: its Rust is next"),
     (
@@ -12596,6 +12607,132 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                 "{kind}: {root}"
             );
         }
+    }
+
+    /// The person's run (u-lz4io, an Accept over accepted Rust): for the
+    /// seconds a live Accept holds the ledger and the piece's verdict and
+    /// status disagree, the piece is being accepted — its row, the View's
+    /// header and its card say so, nothing says it needs attention, the
+    /// harness's own command is not on screen, the tool's Next line sends
+    /// the person nowhere, and the acts that change it wait, saying why.
+    #[test]
+    fn a_piece_being_accepted_is_no_false_alarm() {
+        let mut app = app_of("targets/zopfli", "busy-accept");
+        let id = "u001-katajainen";
+        let (before, before_done, _) = crate::explain::piece_counts(&app);
+        use crate::menu::Action;
+        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+        // Mid-Accept: the verdict written, the status not yet.
+        let plan = ledger.plan_path();
+        let saved = std::fs::read_to_string(&plan).unwrap();
+        std::fs::write(
+            &plan,
+            saved.replacen("status = \"verified\"", "status = \"pending\"", 1),
+        )
+        .unwrap();
+        std::fs::write(
+            ledger.lock_path(),
+            format!(
+                "{{\"pid\":{},\"command\":\"promote {id} a-75060e53adfc\",\
+                 \"started\":\"2026-11-29T00:00:00Z\"}}\n",
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        assert!(app.reload(true));
+        app.refresh_holder();
+        let u = app
+            .snapshot
+            .units
+            .iter()
+            .position(|u| u.unit.id == id)
+            .unwrap();
+        assert!(app.snapshot.units[u].report.write_in_flight.is_some());
+        assert_eq!(
+            app.files.units[u].state,
+            UnitState::Busy(files::Busy::Accepting {
+                attempt: "a-75060e53adfc".into()
+            })
+        );
+        // Not counted as needing attention, nor done; it can move.
+        assert_eq!(app.files.rollup("").attention, 0);
+        assert_eq!(app.files.rollup("").migrated, 0);
+        let (pieces, done, _) = crate::explain::piece_counts(&app);
+        assert_eq!((pieces, done), (before, before_done - 1));
+        // The tool's Next line: what is happening, nowhere to go.
+        let next = app.next_step().unwrap();
+        assert_eq!(next.text, format!("{id} is being accepted — nothing to do"));
+        assert_eq!(next.action, None);
+        app.select(Selection::Unit(id.into()));
+        let screen = text(&render(&mut app, 200, 50));
+        for want in [
+            format!("… {id}"),
+            format!(
+                "… {id} being accepted — try a-7506 is checked before it becomes this piece's Rust"
+            ),
+            "Next: Nothing to do — wait a few seconds for it to finish".into(),
+        ] {
+            assert!(screen.contains(&want), "{want}:\n{screen}");
+        }
+        for never in ["⚠", "needs attention", "promote", "being written by"] {
+            assert!(!screen.contains(never), "{never}:\n{screen}");
+        }
+        // The tree's row word.
+        let (_, word) = app.node_label(&Selection::Unit(id.into()));
+        assert_eq!(word, "being accepted");
+        // The tool's summary: its Next line on screen, no alarm.
+        app.select(Selection::Project);
+        let summary = text(&render(&mut app, 200, 50));
+        assert!(
+            summary.contains(&format!("{id} is being accepted — nothing to do")),
+            "{summary}"
+        );
+        assert!(!summary.contains("needs attention"), "{summary}");
+        assert!(!summary.contains("⚠"), "{summary}");
+        assert!(!summary.contains("promote"), "{summary}");
+        // Its card.
+        let card = crate::explain::explain(&app, &Selection::Unit(id.into())).card;
+        assert!(
+            card.contains(
+                &"Now: it is being accepted — its new Rust is in place and the check result is \
+                  being written; this takes a few seconds."
+                    .to_string()
+            ),
+            "{card:#?}"
+        );
+        assert!(!card.iter().any(|l| l.contains("promote")), "{card:#?}");
+        // Its menu: what would change it waits, in the state's own words.
+        app.select(Selection::Unit(id.into()));
+        let items = app.menu_items();
+        let recheck = items
+            .iter()
+            .find(|i| i.action == Action::Act(Act::Verify))
+            .expect("Re-check is offered");
+        assert_eq!(
+            recheck.greyed.as_deref(),
+            Some("it is being accepted — wait for that to finish")
+        );
+        for it in items.iter().filter(|i| {
+            matches!(
+                i.action,
+                Action::Act(_) | Action::Migrate | Action::GenDriver | Action::ChooseAttempt(_)
+            )
+        }) {
+            assert_eq!(
+                it.greyed.as_deref(),
+                Some("it is being accepted — wait for that to finish"),
+                "{}",
+                it.label
+            );
+        }
+        // Once it is done (the lock gone, the status written): itself again.
+        std::fs::remove_file(ledger.lock_path()).unwrap();
+        std::fs::write(&plan, &saved).unwrap();
+        assert!(app.reload(true));
+        assert!(matches!(
+            app.files.units[u].state,
+            UnitState::Migrated(_) | UnitState::OriginUnknown
+        ));
     }
 
     /// The whole-journey check, item 7: a test program waiting for its

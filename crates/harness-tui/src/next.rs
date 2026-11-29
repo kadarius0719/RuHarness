@@ -137,6 +137,10 @@ impl App {
         }
         Some(match state {
             UnitState::Blocked => advice("blocked in the plan — nothing to run on it", None),
+            // A harness command is writing it: nowhere to go meanwhile.
+            UnitState::Busy(_) => {
+                advice("nothing to do — wait a few seconds for it to finish", None)
+            }
             UnitState::Attention(cause) => advice(
                 cause.words(&self.snapshot.ledger_rel()),
                 cause_action(cause),

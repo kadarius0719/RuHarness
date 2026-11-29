@@ -466,6 +466,7 @@ In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a w
 | `✓?` | Rust green — accept it: a try passed every check and waits for you |
 | `◐` | Rust tried: tries exist, none green |
 | `⚑` | waiting for your answer: a try stopped at a question for a model (the chat is answering: the chat answers it now, nothing to do) |
+| `…` | being accepted (or being re-checked, or busy): a harness command is writing its records right now — nothing is wrong, it takes a few seconds |
 | `◈` | test program ready: its Rust is next |
 | `◇` | no test program (or out of date): make its test program first |
 | `·` | holds main: the piece with the program's `main()` stays C in this version; also a header |

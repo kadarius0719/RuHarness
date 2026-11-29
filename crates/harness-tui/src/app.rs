@@ -2548,6 +2548,9 @@ impl App {
         let find_attempt = || -> Result<(&UnitView, &AttemptView), String> {
             let u = find_unit()?;
             let id = attempt.ok_or("select a try first")?;
+            // The cockpit's own callers name a try it listed: missing now,
+            // it was removed since. (A chat's try it never had is refused
+            // before this, with the piece's tries named.)
             u.attempt(id)
                 .map(|a| (u, a))
                 .ok_or_else(|| format!("try {id} is gone"))
@@ -4779,6 +4782,20 @@ impl App {
                 // The menu's "recommended:" line says why, not the item again.
                 reason: Some("no plan yet".into()),
             });
+        }
+        // A harness command is writing a piece's records right now: said,
+        // and nowhere to go until it is done (a few seconds).
+        if let Some((u, b)) =
+            self.snapshot
+                .units
+                .iter()
+                .zip(&self.files.units)
+                .find_map(|(u, i)| match &i.state {
+                    UnitState::Busy(b) => Some((u, b)),
+                    _ => None,
+                })
+        {
+            return say(b.next(&u.unit.id), None);
         }
         // A blocked unit's files left: refreshing the plan never makes it
         // fresh, so it is no next step.
