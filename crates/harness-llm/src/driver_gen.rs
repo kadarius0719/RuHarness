@@ -100,6 +100,33 @@ fail the driver, and surviving mutants are reported back to you by line and func
 /// The `[DRIVER CONTRACT]` section body.
 const DRIVER_CONTRACT: &str = driver_contract!();
 
+/// The `[DRIVER FILES]` section body: present ONLY for a unit with the file
+/// grant ([`harness_core::grants::file_grant`]: its C opens files), directly
+/// after `[DRIVER CONTRACT]`, lifting the contract's rule against files for
+/// that driver. The frozen system prompt keeps the rule, and every other
+/// unit's request is byte for byte what it was (as migrate's `[FILES]`).
+const DRIVER_FILES: &str = "\
+This unit's C reads and writes files, so for this driver the contract's rule against files is \
+lifted, and only as said here. Each run of the driver starts in an empty folder of its own: \
+nothing is there until the driver makes it.
+- From the C library you may also use fopen, fclose, fread, fgetc, getc, fgets, fseek, ftell, \
+rewind, feof, ferror, clearerr, remove and rename, and fwrite, fputc, fputs and fprintf on a \
+file the driver opened. No other file, folder, process or network function, and no header \
+beyond the contract's list.
+- Name files by plain relative names made of letters, digits, '.', '_' and '-': never a '/' \
+and never \"..\". Make every input file yourself, from fixed bytes, before calling the unit; \
+never read a file the driver did not make.
+- Call the unit's file functions on those files, then print what they returned and what they \
+left: for each file the unit should have written, whether it exists, its length, and its bytes \
+or a checksum the driver computes, so that a broken copy of the unit prints something else. \
+Cover the unit's working paths (for example writing a file, reading it back, an output that \
+already exists) and not only its error paths.
+- Never print a time, a date, a file's modification time, or a path outside this folder. What \
+the unit itself writes to stderr is compared as it is; the driver's own code still never \
+writes to stderr.
+- The files left in the folder when the driver ends are compared between runs too (names, \
+kinds, permissions, sizes and contents, not times), so every run must leave the same files.";
+
 /// The fixed system prompt of every driver-generation turn.
 const DRIVER_SYSTEM_PROMPT: &str = concat!(
     "\
@@ -237,7 +264,8 @@ pub fn run_driver_generation(
     let ledger = Ledger::of_under(target, root.clone());
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
-    let pinned = pinned_sections(unit, &unit_source, &sources)?;
+    let file_grant = harness_core::grants::file_grant(facts, unit);
+    let pinned = pinned_sections(unit, &unit_source, &sources, file_grant)?;
 
     let stage = DriverStage {
         judge,
@@ -299,11 +327,13 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 }
 
 /// The sections every turn shares verbatim: `[UNIT]`, `[ABI CONTRACT]`,
-/// `[C SOURCE]`, `[DRIVER CONTRACT]`.
+/// `[C SOURCE]`, `[DRIVER CONTRACT]`, and `[DRIVER FILES]` only for a unit
+/// with the file grant (`file_grant`): absent, not empty, for every other.
 fn pinned_sections(
     unit: &Unit,
     unit_source: &str,
     sources: &[SourceFile],
+    file_grant: bool,
 ) -> Result<String, Error> {
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -314,6 +344,9 @@ fn pinned_sections(
     )?);
     out.push_str(&c_source_section(&unit.id, sources)?);
     out.push_str(&format!("\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n"));
+    if file_grant {
+        out.push_str(&format!("\n[DRIVER FILES]\n{DRIVER_FILES}\n"));
+    }
     Ok(out)
 }
 
@@ -945,6 +978,130 @@ return 0;\n}\n";
         }
     }
 
+    /// The fixture's facts with the file grant: the unit's C prints and
+    /// opens files (as migrate's `migrate-translate-files.txt`).
+    fn file_facts(fx: &Fx) -> Facts {
+        let call = |to: &str| harness_core::facts::RefRecord {
+            from: "add".into(),
+            file: "src/unit.c".into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved: false,
+        };
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![call("printf"), call("fopen")];
+        assert!(harness_core::grants::file_grant(&facts, fx.unit()));
+        facts
+    }
+
+    /// Run a file unit (the file grant) with `replies` and `validations`;
+    /// the requests it sent.
+    fn file_unit_requests(
+        fx: &Fx,
+        replies: Vec<Result<CompletionResponse, String>>,
+        validations: Vec<DriverValidation>,
+    ) -> Vec<CompletionRequest> {
+        let facts = file_facts(fx);
+        let (provider, seen) = scripted("anthropic", false, replies);
+        let judge = FakeJudge::with(validations);
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let f = |path: &Path| judge.judge(path);
+        run_driver_generation(&params, &f, &fx.target, &facts, &fx.plan, fx.unit()).unwrap();
+        let requests = seen.borrow().clone();
+        requests
+    }
+
+    /// The file grant in a driver request: HEAD's renders, byte for byte,
+    /// of a file unit's generate request and of a repair request.
+    #[test]
+    fn driver_files_prompt_fixtures_match_heads_renders() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let fx = fixture("pf-driver-files");
+        let requests = file_unit_requests(&fx, vec![good(), good()], vec![weak(2), green()]);
+        assert_eq!(requests.len(), 2);
+        check_prompt_fixture("driver-generate-files.txt", &fixture_text(&requests[0]));
+        check_prompt_fixture(
+            "driver-repair-files-mutation.txt",
+            &fixture_text(&requests[1]),
+        );
+    }
+
+    /// A unit with the file grant gets `[DRIVER FILES]` exactly once,
+    /// directly after `[DRIVER CONTRACT]`, in the generate request and in
+    /// every repair request; the system prompt stays the frozen one.
+    #[test]
+    fn a_file_unit_gets_the_driver_files_section_after_the_contract() {
+        let fx = fixture("driver-files");
+        let requests = file_unit_requests(
+            &fx,
+            vec![good(), good()],
+            vec![failing_at(Some("driver-build"), "error: x"), green()],
+        );
+        assert_eq!(requests.len(), 2);
+        for request in &requests {
+            let user = &request.user;
+            assert_eq!(request.system, DRIVER_SYSTEM_PROMPT);
+            assert_eq!(user.matches("\n[DRIVER FILES]\n").count(), 1, "{user}");
+            assert_eq!(user.matches(DRIVER_FILES).count(), 1, "{user}");
+            assert!(
+                user.contains(&format!(
+                    "\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n\n[DRIVER FILES]\n{DRIVER_FILES}\n\n["
+                )),
+                "{user}"
+            );
+            assert_eq!(section(user, "DRIVER FILES"), format!("{DRIVER_FILES}\n"));
+        }
+        assert!(requests[1].user.contains("[EVIDENCE]"));
+    }
+
+    /// A unit without the file grant asks byte for byte what it asked
+    /// before `[DRIVER FILES]` existed: the same prompt digest as the
+    /// committed `driver-generate.txt` (and as the digest pinned here), and
+    /// no trace of the section in a repair either.
+    #[test]
+    fn a_unit_without_files_asks_what_it_asked_before() {
+        let fx = fixture("no-driver-files");
+        assert!(!harness_core::grants::file_grant(&fx.facts, fx.unit()));
+        let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
+        let judge = FakeJudge::with(vec![failing_at(Some("driver-build"), "error: x"), green()]);
+        run_with(&fx, &provider, &judge, 1).unwrap();
+        let seen = seen.borrow();
+        let committed = std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/prompt-fixtures/driver-generate.txt"),
+        )
+        .unwrap();
+        let (_, rest) = committed.split_once("=== SYSTEM ===\n").unwrap();
+        let (system, user) = rest.split_once("\n=== USER ===\n").unwrap();
+        let before = CompletionRequest {
+            system: system.to_string(),
+            user: user.to_string(),
+            ..seen[0].clone()
+        };
+        assert_eq!(prompt_digest(&seen[0]), prompt_digest(&before));
+        assert_eq!(prompt_digest(&seen[0]), PINNED_GENERATE_DIGEST);
+        for request in seen.iter() {
+            assert!(!request.user.contains("DRIVER FILES"), "{}", request.user);
+            assert!(!request.user.contains(DRIVER_FILES));
+        }
+    }
+
+    /// The prompt digest of `driver-generate.txt`'s request, as committed
+    /// before `[DRIVER FILES]` was added (3e125c3).
+    const PINNED_GENERATE_DIGEST: &str =
+        "blake3:c2c5890e0f6f760535c4f4c6d0f5322f8e5ba65258ff3f06d3c75eba738aec13";
+
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]
     fn every_driver_prompt_constant_is_covered_by_a_fixture() {
@@ -966,6 +1123,7 @@ return 0;\n}\n";
         for (name, text) in [
             ("DRIVER_SYSTEM_PROMPT", DRIVER_SYSTEM_PROMPT),
             ("DRIVER_CONTRACT", DRIVER_CONTRACT),
+            ("DRIVER_FILES", DRIVER_FILES),
             ("GENERATE_TASK", GENERATE_TASK),
             ("DRIVER_REPAIR_TASK", DRIVER_REPAIR_TASK),
             ("build", explanation("build", &first_failed("driver-build"))),
