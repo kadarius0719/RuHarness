@@ -172,6 +172,14 @@ pub struct UnitView {
     /// stray request file never makes a piece wait or names its answer
     /// file.
     pub waiting: Vec<harness_core::waiting::WaitingTry>,
+    /// Its C opens files ([`harness_core::grants::file_grant`]): its Rust may
+    /// too, and its test program cannot, so the features are its real check
+    /// (DECISIONS 2026-11-28).
+    pub file_grant: bool,
+    /// Why it stays C: its C uses what the rules cannot grant
+    /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
+    /// `harness migrate` refuses it with). `None` = it can move.
+    pub cannot_move: Option<String>,
 }
 
 /// A unit's test program (its differential driver), as `harness gen-driver`
@@ -603,6 +611,8 @@ fn unit_view(
         stale_callees: Vec::new(),
         driver_attempts,
         waiting,
+        file_grant: harness_core::grants::file_grant(facts, unit),
+        cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
     })
 }
 

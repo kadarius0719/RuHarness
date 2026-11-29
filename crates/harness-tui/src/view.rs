@@ -1380,6 +1380,9 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     // The piece holding main: why it stays C, under its state.
     if let Some(why) = state.and_then(UnitState::holds_main_why) {
         lines.extend(wrapped(&why, width, Style::default()));
+    } else if let Some(why) = &unit.cannot_move {
+        // Its C uses what the rules cannot grant: the refusal's own words.
+        lines.extend(wrapped(why, width, Style::default()));
     }
     // The Next step: the unit's (or the attempt's) one action, the cause
     // first when it needs attention.
@@ -1693,6 +1696,15 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
             Style::default(),
         ));
     }
+    // Its C opens files, so its Rust may (DECISIONS 2026-11-28) — unless it
+    // stays C, which the line under its state says.
+    if unit.file_grant && unit.cannot_move.is_none() {
+        piece.extend(wrapped(
+            "Reads and writes files — its Rust may too, as its C does",
+            inner,
+            Style::default(),
+        ));
+    }
     lines.extend(indented(piece));
 
     // Where it stands: its Rust, its features, its speed, its tries.
@@ -1700,6 +1712,15 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     lines.push(heading("Where it stands".into(), None));
     let mut stands = unit_record(app, unit, inner);
     stands.extend(headed(&attempts_line(unit), inner));
+    // What checks a file piece: its test program runs where no file can be
+    // opened, so the program's own runs, the features, are the real check.
+    if unit.file_grant && unit.cannot_move.is_none() {
+        stands.extend(wrapped(
+            "Its test program cannot open files, so the features are this piece's real check",
+            inner,
+            Style::default(),
+        ));
+    }
     lines.extend(indented(stands));
 
     if app.shown_verdict().is_some() {
@@ -9222,6 +9243,49 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                 summary(&unit)
             );
         }
+    }
+
+    /// A piece whose C opens files says so under This piece, and under
+    /// Where it stands that its test program cannot open files; a piece that
+    /// stays C says why, in the refusal's own words, and nothing of files
+    /// (DECISIONS 2026-11-28). Without either, the card says nothing of it.
+    #[test]
+    fn a_file_piece_and_a_piece_that_stays_c_say_so_on_the_card() {
+        let app = app_of("targets/zopfli", "filecard");
+        let mut unit = app
+            .snapshot
+            .units
+            .iter()
+            .find(|u| u.unit.id == "u-cache")
+            .expect("u-cache")
+            .clone();
+        let opens = "Reads and writes files — its Rust may too, as its C does";
+        let checked =
+            "Its test program cannot open files, so the features are this piece's real check";
+        let plain = summary_text(&app, &unit, 300).join("\n");
+        assert!(
+            !plain.contains(opens) && !plain.contains(checked),
+            "{plain}"
+        );
+
+        unit.file_grant = true;
+        let lines = summary_text(&app, &unit, 300);
+        let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
+        let (piece, stands) = (at("This piece").unwrap(), at("Where it stands").unwrap());
+        let opens_at = at(opens).expect("the file line");
+        let checked_at = at(checked).expect("the check line");
+        assert!(piece < opens_at && opens_at < stands, "{lines:?}");
+        assert!(stands < checked_at, "{lines:?}");
+
+        let why = "u-cache stays in C for now: its C starts or signals other programs \
+                   (popen), which the harness cannot yet move — nothing else is affected";
+        unit.cannot_move = Some(why.into());
+        let stays = summary_text(&app, &unit, 300).join("\n");
+        assert!(stays.contains(why), "{stays}");
+        assert!(
+            !stays.contains(opens) && !stays.contains(checked),
+            "{stays}"
+        );
     }
 
     /// A summary's lines as plain text, one string per line.

@@ -739,6 +739,11 @@ impl App {
         if state == UnitState::HoldsMain {
             return Err(format!("{unit} {}", crate::files::HOLDS_MAIN));
         }
+        // Its C uses what the rules cannot grant: `harness migrate` would
+        // refuse it with these very words, so nothing is run.
+        if let Some(why) = &u.cannot_move {
+            return Err(why.clone());
+        }
         if !(state.before_rust() || state == UnitState::Failing) {
             return Err(format!(
                 "piece {unit} is {} — Migrate is for a piece with no Rust accepted yet, or failing",
@@ -809,6 +814,11 @@ impl App {
             .unwrap_or_else(|| crate::files::unit_state(u));
         if state == UnitState::HoldsMain {
             return Err(format!("{unit} {}", crate::files::HOLDS_MAIN));
+        }
+        // A piece that stays C needs no test program (`harness gen-driver`
+        // refuses it with these very words).
+        if let Some(why) = &u.cannot_move {
+            return Err(why.clone());
         }
         if u.driver == crate::model::DriverState::Validated {
             return Err(format!(
@@ -915,6 +925,9 @@ impl App {
         let a = u
             .attempt(attempt)
             .ok_or_else(|| format!("try {attempt} is not in piece {unit}"))?;
+        if let Some(why) = &u.cannot_move {
+            return Err(why.clone());
+        }
         if let Some(why) = self.chat_retry_refusal(&a.record, model) {
             return Err(why);
         }

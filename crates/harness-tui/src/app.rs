@@ -2660,6 +2660,10 @@ impl App {
             Act::Modify => {
                 let (u, a) = find_attempt()?;
                 let r = &a.record;
+                // A piece that stays C: `harness migrate` refuses it.
+                if let Some(why) = &u.cannot_move {
+                    return Err(why.clone());
+                }
                 if r.outcome == "in-progress" {
                     return Err(format!("try {} is not finished", r.id));
                 }
@@ -2707,6 +2711,9 @@ impl App {
             Act::Retry => {
                 let (u, a) = find_attempt()?;
                 let r = &a.record;
+                if let Some(why) = &u.cannot_move {
+                    return Err(why.clone());
+                }
                 if let Some(why) = retry_refusal(r, &self.config.providers) {
                     return Err(why);
                 }

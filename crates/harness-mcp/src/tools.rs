@@ -126,7 +126,9 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  steered, chat, human, none), and its attempts (outcome, provider, bound to the \
                  current inputs, promoted, last turn result, candidate, verdict, seed, \
                  authorship, requester, superseded by; `blind_hand_off_pending` marks an \
-                 unseeded hand-off no chat asked for, which belongs to the blind protocol); the \
+                 unseeded hand-off no chat asked for, which belongs to the blind protocol; \
+                 `stays_c`, only on a unit whose C uses what the harness cannot yet move, says \
+                 why in one line: it is never migrated nor given a test program); the \
                  effective migrate routing; \
                  this server's own act in flight; and the C-vs-Rust speed (`speed`: the C \
                  alone's and the program as it stands's rows, each unit's worst row — closed \
@@ -456,7 +458,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
                      provider, bound to the current inputs, promoted, last turn result, \
                      candidate, verdict, seed, authorship, requester, superseded by; \
                      `blind_hand_off_pending` marks an unseeded hand-off no chat asked for, \
-                     which is never answered in chat); the effective migrate routing. \
+                     which is never answered in chat; `stays_c`, only on a unit whose C uses \
+                     what the harness cannot yet move, says why in one line: never ask to \
+                     migrate it or make its test program); the effective migrate routing. \
                      Read-only. {untrusted}"
                 );
                 t.output.retain(|(name, _)| *name != "act_in_flight");

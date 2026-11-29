@@ -462,6 +462,23 @@ shadowing forging green — all fixed below).
   `src/logic.rs` and `src/ffi.rs` (allowlist lookup, never path sanitization).
   Security boundaries are: the compiler-enforced lint structure, the **symbol-set
   check**, and the sandbox. The textual deny-scan is *quality feedback only*.
+- **A piece with the file grant** (its C opens files: the `fs` class of
+  `harness_core::grants`, the one list the prompt, the deny-scan and `capabilities`
+  read; DECISIONS 2026-11-28) has one file more and one `lib.rs` line more, both
+  harness-owned and the same text in every such piece (`harness_llm::SYS_RS`,
+  `CANDIDATE_LIB_RS_WITH_SYS`): `src/sys.rs`, safe functions over C's own library for
+  what the C around the piece shares (stdout, stdin, `exit`, the processor clock,
+  `strerror`), and `#[allow(unsafe_code)] mod sys;`. The module exports nothing (no
+  `#[no_mangle]`), so the symbol-set check is unchanged; its imports are C library names
+  of no capability class except `clock` (`time`, granted only when the C calls it). The
+  file is written with the candidate, hashed with it (`candidate_digest` and the
+  `rust_crate` digest cover every file under `src/`), promoted with it. A reply holding
+  a `src/sys.rs` block or a `mod sys` of its own is refused by the deny-scan. A piece
+  without the grant keeps the four files and the three-line `lib.rs` above, byte for
+  byte. A piece whose C uses a class the rules cannot grant (`process`, `net`, `env`,
+  `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
+  (`grants::cannot_move_refusal`: "<unit> stays in C for now: its C … — nothing else is
+  affected").
 - **Symbol-set check** (oracle check `symbol-set`, applies to every verification):
   the candidate staticlib's defined external symbols that are not Rust-mangled, minus
   a baseline captured from an empty harness-owned crate built with the same
@@ -1233,7 +1250,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
 - `harness override <UNIT> <DIR> [--note <TEXT>] [--target DIR] [--allow-unsandboxed]` —
   a hand edit's only way into the ledger. Reads exactly `DIR/src/logic.rs` and
   `DIR/src/ffi.rs`; refused (exit 1): DIR inside the target's `migration/`; any other
-  `src/` entry but a `lib.rs` equal to the harness-owned one; a `Cargo.toml` that differs
+  `src/` entry but a `lib.rs` equal to the harness-owned one (and, for a piece with the
+  file grant, a `sys.rs` equal to the harness-owned module); a `Cargo.toml` that differs
   from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").

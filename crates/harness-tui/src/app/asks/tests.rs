@@ -2282,3 +2282,45 @@ fn told_the_chat_says_how_it_ended_in_plain_words() {
     stopped.signal = Some("SIGINT".into());
     assert_eq!(told_words(&stopped), "stopped");
 }
+
+/// A piece whose C uses what the rules cannot grant (DECISIONS
+/// 2026-11-28): the chat's asks to migrate it or make its test program are
+/// refused with `harness migrate`'s own sentence, before anything runs; the
+/// menu greys both model items with it, and its Next step offers nothing.
+#[test]
+fn a_piece_that_stays_c_is_refused_in_chat_and_greyed_in_the_menu() {
+    let tmp = TmpDir::new("asks-stays-c");
+    let (mut a, log) = chat_app(Some("targets/zopfli"), "asks-stays-c", &tmp);
+    let why = "u-cache stays in C for now: its C starts or signals other programs (popen), \
+               which the harness cannot yet move — nothing else is affected";
+    let at = a
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == "u-cache")
+        .expect("u-cache");
+    a.snapshot.units[at].cannot_move = Some(why.into());
+    for (rid, tool) in [("c1", "harness_migrate"), ("c2", "harness_gen_driver")] {
+        ask(&mut a, rid, tool, json!({"unit": "u-cache"}));
+        let m = wait_denial(&log, rid);
+        let v: Value = serde_json::from_str(&m).unwrap();
+        assert_eq!(v["refused"]["text"].as_str(), Some(why), "{tool}: {m}");
+    }
+    assert!(a.asks.requests.is_empty(), "nothing waits to run");
+
+    a.select(Selection::Unit("u-cache".into()));
+    let items = a.menu_items();
+    for label in [
+        "Migrate — ask in chat",
+        "Make the test program — ask in chat",
+    ] {
+        let it = items
+            .iter()
+            .find(|i| i.label == label)
+            .unwrap_or_else(|| panic!("no {label}"));
+        assert_eq!(it.greyed.as_deref(), Some(why), "{label}");
+    }
+    let next = a.advice(&a.selection).expect("a Next step");
+    assert_eq!(next.action, None, "{}", next.text);
+    assert_eq!(next.text, "nothing to do on it in this version");
+}

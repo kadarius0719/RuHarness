@@ -4976,3 +4976,12 @@ C's streams per platform and was tried on macOS only.
 
 **Revisit when** u-lz4io's first real try shows what the model does with the grant, or a
 second project brings a piece of another class.
+
+**As built (2026-11-28, Task A).** Two choices the entry did not settle, and one change it did
+not ask for. A file piece's prompt has `[FILES]` instead of `[STDOUT]` (the stderr rule moved
+into it), and its reply screen no longer allows the `[STDOUT]` block of C stdio functions: the
+screen allows what the prompt offers, no more. A reply's own `src/sys.rs` block, which the
+parser drops in silence, is found in the reply's text and refused in words. And the judge now
+reads std's platform layer (`std::sys::net`, `::fs`, `::process`, `::env`) as those classes:
+building the network test showed that `TcpStream::connect("…")` written in a piece imports only
+`std::sys::net`, which `capabilities` let through for every piece, granted or not.

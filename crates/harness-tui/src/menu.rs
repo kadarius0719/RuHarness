@@ -892,11 +892,14 @@ impl App {
         // The piece holding main stays C: both items greyed, saying so
         // (fix pass, item 2). A piece that calls others moves like any
         // other (docs/BEYOND-LEAVES-DESIGN.md §5).
+        // So does a piece whose C uses what the rules cannot grant, in the
+        // sentence `harness migrate` refuses it with (DECISIONS 2026-11-28).
         let stays_c = match sel {
             Selection::Unit(_) => owner
                 .and_then(|u| self.files.units.get(u))
                 .filter(|i| i.state == UnitState::HoldsMain)
-                .map(|_| format!("it {}", crate::files::HOLDS_MAIN)),
+                .map(|_| format!("it {}", crate::files::HOLDS_MAIN))
+                .or_else(|| owner.and_then(|u| self.snapshot.units.get(u)?.cannot_move.clone())),
             _ => None,
         };
         // With the chat off, the reason names the command line's way.

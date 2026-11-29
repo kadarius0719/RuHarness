@@ -368,6 +368,12 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
     // validated or stale — the chat asks for one before a migrate.
     v["driver"] = json!(u.driver.word());
     v["blind_hand_off_pending"] = Value::Bool(blind_pending(snapshot, u) > 0);
+    // A piece whose C uses what the rules cannot grant stays C: the
+    // harness's own sentence (DECISIONS 2026-11-28), so the chat never asks
+    // for it. Absent for every other piece.
+    if let Some(why) = &u.cannot_move {
+        v["stays_c"] = json!(why);
+    }
     v
 }
 

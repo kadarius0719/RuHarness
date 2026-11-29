@@ -130,6 +130,11 @@ impl App {
         let unit = self.snapshot.units.get(u)?;
         let state = &self.files.units.get(u)?.state;
         let id = unit.unit.id.as_str();
+        // Its C uses what the rules cannot grant: no model act runs on it
+        // (DECISIONS 2026-11-28). Why is the line above it on the card.
+        if unit.cannot_move.is_some() && (state.before_rust() || *state == UnitState::Failing) {
+            return Some(advice("nothing to do on it in this version", None));
+        }
         Some(match state {
             UnitState::Blocked => advice("blocked in the plan — nothing to run on it", None),
             UnitState::Attention(cause) => advice(

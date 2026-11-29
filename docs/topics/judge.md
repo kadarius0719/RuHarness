@@ -11,7 +11,7 @@ The judge (the files call it the oracle) is the part of RuHarness that decides w
 | On screen | What it asks |
 |---|---|
 | `symbol-set` | Does the Rust offer exactly the functions the C unit did, and nothing extra? |
-| `capabilities` | Does the Rust use no more of the computer than the C did: no files, network, other programs or clocks? |
+| `capabilities` | Does the Rust use no more of the computer than its C did? Files, other programs, the network, the environment or the clock only where its C uses them. |
 | `driver-shape` | Is the driver (the unit's test program) still calling only the unit and harmless standard functions? |
 | `rust-build` | Does the Rust compile? It appears only when it does not, and is then the only check. |
 | `differential-driver` | Does every output of the driver match, C against Rust, byte for byte? |
@@ -27,6 +27,8 @@ Every check passes: **GREEN**, and the command ends with exit code 0. Anything e
 **A piece that calls other pieces.** liblzg's `u-encode` calls `u-checksum`'s function. Every build the judge makes for it links the pieces it calls **as the program stands**: their Rust once you have accepted it, else their C. So `u-encode` is tested with the code the program really runs, and its verdict also records each piece it was tested with, in which form (`c` or `rust`), with its fingerprint (`jq '.inputs.dependencies' …/oracle-latest.json` shows them). When `u-checksum`'s accepted Rust changes, `u-encode` reads `out of date (a piece it calls changed)` until a re-check. Changing `checksum.c` once its Rust is accepted does not: the program runs the Rust, not that C. The guide's Part 7 walks it.
 
 **A piece the build renames.** lz4 builds `xxhash.c` with a flag that puts `LZ4_` in front of every function: the source says `XXH32`, the compiled program calls `LZ4_XXH32`. Refresh the plan says so (`this build puts LZ4_ in front of its 19 function names … — recorded`), and the piece card shows it under This piece. The plan keeps the source's names, but the judge holds the Rust, the test program and every caller to the built names, because those are the names the program links: a Rust that exports `XXH32` is a red `symbol-set`. When the plan cannot tell how a build renamed its functions, `migrate` and `gen-driver` refuse that piece, and every piece that calls it, before any model is asked.
+
+**A piece that reads and writes files.** lz4's `u-lz4io` opens, reads and removes files because its C does (`fopen`), so its Rust may use Rust's own files (`std::fs`), and `capabilities` lets it: the classes a piece may use come from its C, the same list its prompt and the reply screen read. Its Rust still runs inside a program whose `main` is C, so standard output, standard input, `exit`, the processor clock and the system's error words go through C's own library, in a module the harness writes into the piece's crate (`src/sys.rs`, the same in every such piece, never the model's). The module exports nothing, so `symbol-set` is unchanged; its clock counts as the clock, allowed only when the C reads it. The test program runs where no file can be opened, so for such a piece your features, which run the real program, are the check that matters. A piece whose C starts programs, uses the network or the environment, loads code or makes raw system calls stays C for now: `migrate` and `gen-driver` refuse it before any question, in one line.
 
 ## What GREEN means, and what it does not
 
