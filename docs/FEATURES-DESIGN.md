@@ -696,7 +696,7 @@ The reasons in words (the marker, the messages, the feature View, F2's next step
 Every scenario runs for every unit — also a scenario whose map says it never runs the unit:
 the map is advisory, and a verdict must not depend on it. The cockpit uses the map to say
 which checks exercise the unit (§8.4). There is no time budget: each run has the oracle's
-per-run timeout, so a verify's feature step takes at most 16 scenarios × 3 runs × the timeout,
+per-run timeout, so a verify's feature step takes at most 32 scenarios (16 before 2026-11-29) × 3 runs × the timeout,
 and only the C side's runs are the person's to shorten (§13).
 
 ### 6.2 The detail
@@ -717,7 +717,7 @@ they are the same on every machine and, for a program that prints no path, its o
 An offset is the C side's, at the start of the first differing byte or of the token holding it.
 (Dogfood on zopfli found the escaped counts: gzip output with one `$` byte read 206 bytes for
 the program's 205. The program's raw counts would carry the temp dir's length, which changes
-from run to run.) Two runs are "the same" on their end and rewritten streams only.
+from run to run.) Two runs are "the same" on their end and rewritten streams only (since 2026-11-29 also on the files left in their folder, times aside: §13, "output files").
 The cockpit shows the scenario's arguments next to a failed check (it has the features file);
 the model and the chat get the id.
 
@@ -1126,6 +1126,19 @@ from the mixed side), and the DECISIONS handoff.
 - **Inputs of the person's own**, stdin, environment, output files: revisit when a target's
   behaviour needs a specific input format, reads stdin, or writes the result to a file (zopfli
   without `-c` — the map already flags such a scenario as comparing little).
+  *Built 2026-11-29 (lz4's file layer was accepted with nothing checking a file it wrote):* the
+  files a run leaves in its folder are compared — each run's folder is looked at before and
+  after (path, kind, permissions, size, a regular file's digest, a link's target, the
+  modification time; at most 64 entries and 256 MiB); the two C runs must agree, times aside;
+  the mixed run must agree with the first C run, plus each time the two C runs agree on (one
+  the program sets itself, as `touch -r`); details give a file's place in the list, never its
+  name; a pass that left files ends `; N files identical`, one that left none reads as before.
+  A scenario may also ask for `stdout = "file"` (a regular file outside its folder instead of a
+  pipe: lz4 seeks on stdout, which a pipe hides because both sides fail alike), and the map
+  records `files_left` so a scenario that writes files no longer "compares little". Still open:
+  stdin; the environment; more than one input; several commands in one scenario (write, then
+  read back); the disk-block layout of sparse files (only sizes and bytes are compared); no
+  cap on what a run may write while it runs (only the look afterwards is bounded).
 - **Folding `[oracle.whole_program]` into features** (its flags + the three samples are
   scenarios; its comparison would then use §4.2's rule): revisit when a second target adopts
   features; then the flag grammar, its constant and its check go, with a migration note for
@@ -1139,7 +1152,8 @@ from the mixed side), and the DECISIONS handoff.
 - **Per-scenario coverage digests**, so adding a scenario leaves the others' verdicts current;
   with it, a "Re-check every unit with Rust" act: revisit when re-checking after an edit is the
   obstacle people hit.
-- **The limits** (16 features, 16 scenarios, 8 args): revisit when a real target hits one.
+- **The limits** (16 features, 32 scenarios — 16 until lz4 needed more, 2026-11-29 — 8 args):
+  revisit when a real target hits one.
 - **Line-level maps**: revisit when two features' function maps are equal but they behave
   differently.
 - **Proposed features**: from `main`'s usage text (deterministic), or by a model in chat —

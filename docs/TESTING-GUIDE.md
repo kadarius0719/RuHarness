@@ -5228,7 +5228,7 @@ git status --short
 
 ### For the curious (optional)
 
-**How scenarios run.** Each scenario runs in an empty folder of its own, with nothing typed into the program (stdin is empty); only the exit code, stdout and stderr are compared. So you never give `lzg` an output file: it would be thrown away with the folder, and stdout would be empty on both sides. The C side runs twice, to make sure its own output is stable.
+**How scenarios run.** Each scenario runs in an empty folder of its own, with nothing typed into the program (stdin is empty); the exit code, stdout, stderr and the files the run leaves in its folder (names, bytes, permissions) are compared. The scenarios here print to stdout, where a difference is shown as a byte offset. The C side runs twice, to make sure its own output, and the files it leaves, are stable.
 
 **The rules of the features file**, for when you write your own:
 
@@ -5238,7 +5238,8 @@ git status --short
 | `[[scenario]]` | `feature` names one of the features. `id` is unique within that feature. |
 | `args` | Up to 8 entries. Each is an option (`-9`, `-V`) or a plain word (`nosuchfile`), **never a path** (no `/`). |
 | `{input}` and `input` | `{input}` stands for the input file's name, and appears exactly once when `input` is set. `input` is `sample:text` (the 30014-byte sentence about a quick brown fox), `sample:rand` (16 KiB, that is 16384 bytes, of random bytes), `sample:empty`, or a small file in the project by its path from the project's top (`tests/small.lzg`: a real file, at most 8 MiB, not under `migration/`, with a plain name). The program then gets a copy under the file's own name (`small.lzg`); commit the file, or a fresh clone cannot run the scenario. A file that is missing makes its scenario say `its input tests/small.lzg is not here — put the file back or change the scenario`, and the other scenarios still run. |
-| Limits | At most 16 features, 8 scenarios per feature, and 16 scenarios in total. |
+| `stdout` | Optional. `stdout = "file"` gives the program a regular file as its stdout instead of a pipe, for a program that seeks on stdout or writes otherwise to a file. |
+| Limits | At most 16 features, 8 scenarios per feature, and 32 scenarios in total. |
 
 **How the notes are compiled.** The harness compiles the noting copy one `.c` file at a time ("round 1"); if the compiler rejects a note in one function, only that function's note is taken out, and the feature map records why. Before that, it checks that the noting copy is the same program as yours apart from its notes.
 

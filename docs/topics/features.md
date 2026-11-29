@@ -19,9 +19,24 @@ id = "flag"
 args = ["-V"]
 ```
 
-The file starts with `schema_version = 1`. Limits: up to 8 arguments, 16 features, 8 scenarios per feature, 16 scenarios in all. Save it through the harness, which checks it first and refuses a copy cut short: `harness features save --expect none --bytes "$(wc -c < ~/lzg-practice/features.toml | tr -d ' ')" --target targets/lzg < ~/lzg-practice/features.toml` (the cockpit opens your editor on it instead).
+The file starts with `schema_version = 1`. Limits: up to 8 arguments, 16 features, 8 scenarios per feature, 32 scenarios in all. Save it through the harness, which checks it first and refuses a copy cut short: `harness features save --expect none --bytes "$(wc -c < ~/lzg-practice/features.toml | tr -d ' ')" --target targets/lzg < ~/lzg-practice/features.toml` (the cockpit opens your editor on it instead).
 
-From then on every verify runs each scenario on the all-C program and on the program with that unit's Rust inside, and compares what a person would see: exit code (closing status number), stdout (normal printed output) and stderr (messages and errors). These are the `feature:<feature>/<scenario>` lines. A scenario the C itself cannot run the same way twice is skipped and named; it never stops your work.
+From then on every verify runs each scenario on the all-C program and on the program with that unit's Rust inside, and compares what a person would see: exit code (closing status number), stdout (normal printed output) and stderr (messages and errors). The files the run leaves in its folder are compared too: their names, kinds, permissions and bytes, and a file's modification time when the C program sets it the same way on both of its runs (a time of "now" is not compared). A pass then ends with how many, such as `; 2 files identical`; a difference names the file by its place in the list, never by its name: `file 1 of 2 differs: contents (sizes 100 vs 0)`. At most 64 entries and 256 MiB are compared; a C run that leaves more is skipped. These are the `feature:<feature>/<scenario>` lines. A scenario the C itself cannot run the same way twice is skipped and named; it never stops your work.
+
+## Stdout as a file
+
+The program's stdout is a pipe by default. A program that seeks on its output, or writes otherwise when it is a file, needs a real file to show that. Add `stdout = "file"` to the scenario:
+
+```toml
+[[scenario]]
+feature = "compress"
+id = "to-stdout"
+args = ["-c", "{input}"]
+input = "sample:text"
+stdout = "file"
+```
+
+The harness gives the program a regular file outside its folder as its stdout, and compares what it holds as it compares a pipe's bytes. Any other value is refused.
 
 ## A real file as the input
 

@@ -18,7 +18,7 @@ The judge (the files call it the oracle) is the part of RuHarness that decides w
 | `whole-program:<sample>` | The whole real program, all-C and with the Rust inside, on one sample file: same exit code (closing status number) and output? |
 | `sanitizers` | Does the C side of the driver run clean under the memory checkers? It checks the C and the driver, not the Rust. |
 | `boundary` | For some units only: given memory sized exactly as the C needs, does the Rust touch nothing more? |
-| `feature:<feature>/<scenario>` | Each of your own uses of the program, run both ways: same exit code, stdout and stderr? |
+| `feature:<feature>/<scenario>` | Each of your own uses of the program, run both ways: same exit code, stdout, stderr and files left in its folder? |
 
 Every check passes: **GREEN**, and the command ends with exit code 0. Anything else: **RED**, exit code 10, and a unit that was verified is **demoted** (lowered to in-progress). `[SKIP] … not run` is not a pass: it means that check was never set up.
 

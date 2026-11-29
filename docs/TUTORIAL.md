@@ -184,7 +184,7 @@ then each of your features, the same way (section 10)
 | `whole-program:<sample>` | whole program | The whole real program, built all-C and C-with-the-Rust, run on a sample file: same exit code and output? One line per sample (`sample_text.txt`, `sample_rand.bin`, `sample_empty`); `[SKIP] … not run` when the target has not said how its program is run (section 13). |
 | `sanitizers` | sanitizers | Does the C side of the driver run clean under the memory checkers? This proves the test itself never does anything illegal; it checks the C and the driver, not the Rust. |
 | `boundary` | boundary calls | For some units only: called with memory sized exactly as the C needs, does the Rust avoid touching anything the C would not? |
-| `feature:<feature>/<scenario>` | (the same name) | Each of your feature scenarios (section 10), run on the whole program both ways: same exit code, stdout and stderr? They run after the other checks, and a target without features has none. |
+| `feature:<feature>/<scenario>` | (the same name) | Each of your feature scenarios (section 10), run on the whole program both ways: same exit code, stdout, stderr and files left in its folder? They run after the other checks, and a target without features has none. |
 
 zopfli's verify prints 16 `[PASS]` lines: eight check lines (three of them whole-program lines, one per sample) and eight feature scenarios, then `GREEN`. A GREEN verify ends with exit code 0, a RED one with 10 (section 16 lists them all). When a verified unit fails, the harness lowers its status back to `in-progress` (it is **demoted**).
 

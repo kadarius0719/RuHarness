@@ -1308,7 +1308,7 @@ verdicts, attempt records, `state status`, harness-mcp's reports, the events.
 ## `migration/features/features.toml` (`ruharness-features` v1, hand-written)
 
 `schema_version = 1`; `[[feature]]` (`id`, `name`) and `[[scenario]]` (`feature`, `id`, `args`,
-`input`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
+`input`, `stdout`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
 display-only (never in a check name, verdict, event or prompt); args 0–8, each `{input}`, a flag
 `^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$` or a word `^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$`, 1–64
 bytes, never `/` or `..`; input one of `sample:text`, `sample:rand`, `sample:empty` (the
@@ -1321,10 +1321,16 @@ leads is checked when it is read, once per `verify` / `features map` / read of t
 through a link, at most 8 MiB): a file that cannot be used is the scenario's `input-unusable`,
 never the file's error. The run copies it into its own folder under its basename with the
 samples' fixed modification time; `{input}` is that basename; `{input}` exactly once iff an
-input; ≤ 16 features, ≤ 8 scenarios per
-feature, ≤ 16 in all, every feature ≥ 1 scenario; ≤ 64 KiB. **Strict**: an unknown key, a
-wrong type, a duplicate or unknown id is refused with its key path — so **every new key bumps
-`schema_version`** (an exception to the pass-over-unknown-fields rule). A file that cannot be
+input; `stdout` optional, absent (a pipe) or exactly `"file"` (the program's stdout is a regular
+file in the run's temp dir, outside its folder, `.ruharness-stdout`, read back as its stdout —
+at most the output cap, more is too much output — and rewritten as a pipe's; stderr stays a
+pipe; any other value is refused naming the two choices; added 2026-11-29 without a
+`schema_version` bump: absent, the file and its `features` digest are what they were, and an
+older harness refuses the key as unknown); ≤ 16 features, ≤ 8 scenarios per feature, ≤ 32 in
+all (16 before 2026-11-29), every feature ≥ 1 scenario; ≤ 64 KiB. **Strict**: an unknown key, a
+wrong type, a duplicate or unknown id is refused with its key path — so a new key that changes
+what an existing file means bumps `schema_version` (an exception to the pass-over-unknown-fields
+rule). A file that cannot be
 used is a value on every read path (the snapshot's `Invalid`), never an error.
 
 ## `migration/features/features.proposed.toml` and `migration/perf/workloads.proposed.toml` (the chat's proposals)
@@ -1356,7 +1362,10 @@ Project view and by a server outside the cockpit (which does not list them).
 `{schema, schema_version, inputs {facts, features, program, platform, probe?}, unwatched [[file,
 id]], unwatched_reasons? [{file, id, kind, detail?}], scenarios [{feature, scenario, end,
 stdout_bytes, stderr_bytes, stderr_head, stable, probe_agrees, noted, reason?, functions [[file,
-id]]}]}`. `probe` is the probe that made it (today `compiler-guided-2`; a map from another probe reads "made by another version of the harness" — its reasons' details shown safely, never refused); a map without it reads out of
+id]], files_left?}]}`. `files_left` (2026-11-29, optional, written only above 0, no version bump):
+how many entries the first plain run left new or changed in its folder (65, one past the cap,
+for more than 64; a larger number is not one the harness writes); `stable` and `probe_agrees`
+include the files left, their times aside. `probe` is the probe that made it (today `compiler-guided-2`; a map from another probe reads "made by another version of the harness" — its reasons' details shown safely, never refused); a map without it reads out of
 date ("made by an older harness"). `unwatched_reasons` (docs/FEATURES-PROBE-REDESIGN.md §3.7):
 `kind` ∈ `parser | not-a-block | conditional-brace | skipped-branch | naked | stringized | data |
 compile | elimination | link | file-limit | not-checked`, `detail` ≤ 160 bytes with no control
@@ -1383,7 +1392,19 @@ reached the feature step. `AttemptRecord.features`, `.program` — omitted when 
 judges with the recorded features when it can (none or `invalid` → none), else explains a
 divergence first ("the features changed since it was recorded" / "other C changed since").
 Checks `feature:<feature>/<scenario>` run last (after sanitizers and boundary): pass iff the
-mixed program exits with the C's code and byte-identical streams; details are numbers only.
+mixed program exits with the C's code and byte-identical streams and leaves the same files in its
+folder (`run/`, looked at after the input is written and again after the run: each entry walked
+without following a link, a FIFO or device never opened — its relative path, kind, permission
+bits, size (a folder's not compared), a regular file's blake3, a link's target; at most 64
+entries and 256 MiB of file bytes, past either the look is "too much"). Two C runs must agree on
+all of it, times aside (else `c-side-unstable`; a C look that is too much is `c-side-overflow`);
+the mixed run must agree with the first C run on all of it plus each entry's modification time
+where the two C runs agree on it. Details are numbers only, never a name: `files left differ (3
+vs 2)` / `files left differ (other names)` / `file 2 of 3 differs: contents (sizes 100 vs 0)`,
+`permissions (640 vs 644)`, `kind`, `modification time` (an entry's place in the C side's sorted
+list; at most three, then `and N more`) / `candidate run failed: left more files than the cap`,
+joined with the streams' parts by `; `. A pass reads as before when the C run left its folder as
+it found it, times included; otherwise it ends `; N files identical` (`1 file identical`).
 
 `UnitReport.features` / the `unit` event's `features` / harness-mcp's unit report `features`:
 `"current"` or reasons from `not-yet | changed | invalid | program | skipped` — a marker beside
@@ -1392,7 +1413,8 @@ the verdict, **never** part of `stale`, `fresh_green` or the contradiction rule.
 ## Digests
 
 `features` = blake3 over each feature's scenarios by id (args, the input's name and bytes — a
-file input's basename and bytes, never its path; one that cannot be used hashed as absent) + the
+file input's basename and bytes, never its path; one that cannot be used hashed as absent; and
+`stdout: "file"` only for a scenario that has it) + the
 program's run
 name + `[oracle] timeout_secs` (names excluded). `program` = blake3 over the top-level `.c` of
 `source_dir` (canonical when a contained symlink), their facts include closure and every `.h`
