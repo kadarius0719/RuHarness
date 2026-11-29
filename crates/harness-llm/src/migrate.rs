@@ -145,6 +145,12 @@ unsafe extern "C" {
     fn fread(data: *mut c_void, size: usize, count: usize, stream: *mut CFile) -> usize;
     /// C's `fflush`.
     fn fflush(stream: *mut CFile) -> c_int;
+    /// C's `fseeko`: `fseek` with a 64-bit offset.
+    fn fseeko(stream: *mut CFile, offset: i64, whence: c_int) -> c_int;
+    /// The place of C's `errno` (named `__error` on Apple's systems, `__errno_location` on glibc and musl).
+    #[cfg_attr(target_vendor = "apple", link_name = "__error")]
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "__errno_location")]
+    fn errno_place() -> *mut c_int;
     /// C's `getchar`.
     fn getchar() -> c_int;
     /// C's `exit`.
@@ -169,6 +175,18 @@ pub fn stdout_write(bytes: &[u8]) -> usize {
 pub fn stdout_flush() -> bool {
     // SAFETY: `stdout` is C's own stream, valid for the whole run.
     unsafe { fflush(stdout) == 0 }
+}
+
+/// Move the place the next byte written to C's standard output stream goes, by `offset` bytes from where it is now, as C's `fseek(stdout, offset, SEEK_CUR)`; `Err` holds C's error number (`errno`): 29 (`ESPIPE`) when standard output is a pipe.
+pub fn stdout_seek(offset: i64) -> Result<(), i32> {
+    // SAFETY: `stdout` is C's own stream, valid for the whole run; 1 is C's
+    // `SEEK_CUR`.
+    if unsafe { fseeko(stdout, offset, 1) } == 0 {
+        return Ok(());
+    }
+    // SAFETY: C's errno accessor takes no argument and returns the place of
+    // the calling thread's `errno`, valid for the whole thread.
+    Err(unsafe { *errno_place() })
 }
 
 /// Read up to `buf.len()` bytes from C's standard input stream into `buf`; the count read, as C's `fread(buf, 1, len, stdin)` returns it (0 at the end of input).
@@ -372,7 +390,8 @@ input never go through std::io::stdout, std::io::stdin, print! or println!: they
 crate::sys (src/sys.rs), a module the harness owns, of safe functions over C's own library that \
 src/logic.rs calls directly. The differential driver prints through C stdio too and the oracle \
 compares stdout byte for byte, so everything this unit writes to stdout goes through \
-sys::stdout_write, in the order the C writes it. The module's public items:";
+sys::stdout_write, in the order the C writes it. To move within what the program prints, as \
+C's fseek on stdout does, use sys::stdout_seek. The module's public items:";
 
 /// The fixed close of the `[FILES]` section, after the module's items.
 const FILES_RULES: &str = "\
@@ -383,7 +402,9 @@ sys::cpu_clock, in ticks of sys::CLOCKS_PER_SEC. Output to stderr IS compared to
 byte, as a stream of its own: whatever this unit writes to C's stderr, your Rust must write to \
 stderr with identical bytes, in the same order. C's stderr is unbuffered and so is Rust's, so \
 write it with eprint! — the one permitted use of Rust's standard streams in this unit. Never \
-drop it and never redirect it to stdout. The harness writes src/sys.rs and src/lib.rs (which \
+drop it and never redirect it to stdout. If the C does something to stdout or stdin that \
+crate::sys has no function for, reply with <blocked>reason</blocked> naming that C call; never \
+write a stand-in that always fails or does nothing. The harness writes src/sys.rs and src/lib.rs (which \
 declares `mod sys;`) for this unit: never emit them, and never define a module named sys.";
 
 /// The `[FILES]` section of a unit whose C opens files: the calls found (in
@@ -983,6 +1004,7 @@ pub fn record_human_attempt(
         features: &features,
         // A hand edit is its two files: no reply around them.
         reply: "",
+        recorded_candidate: None,
     };
     let files = [edit.logic.to_string(), edit.ffi.to_string()];
     let judged = match stage.judge(&ctx, &files, &mut record) {
@@ -1136,8 +1158,15 @@ impl Stage for MigrateStage<'_> {
                 verdict: None,
             });
         }
+        let sys_rs = if !self.file_grant {
+            None
+        } else if ctx.verifying {
+            Some(recorded_sys_rs(ctx.recorded_candidate))
+        } else {
+            Some(SYS_RS.to_string())
+        };
         let candidate =
-            write_candidate(ctx.work_dir, self.crate_name, logic, ffi, self.file_grant)?;
+            write_candidate(ctx.work_dir, self.crate_name, logic, ffi, sys_rs.as_deref())?;
         let verdict = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
         // A red `driver-shape` indicts the unit's DRIVER, not the candidate:
         // it is never fed to the translator as evidence (and never journaled
@@ -1885,16 +1914,19 @@ pub fn candidate_manifest(crate_name: &str) -> String {
 /// Write a FRESH `<work_dir>/candidate`: whatever is at that path (a
 /// previous candidate, a file, a symlink) is removed, the directories are
 /// created anew, and every file is opened with `create_new` — nothing is
-/// ever written through a pre-existing path. A unit with the file grant also
-/// gets the harness-owned [`SYS_RS`] and the `lib.rs` that declares it; any
-/// other unit's crate is exactly the four files it always was.
+/// ever written through a pre-existing path. A unit with the file grant
+/// (`sys_rs` given: the harness's module, [`SYS_RS`] unless a replay
+/// rebuilds an older one) also gets that module and the `lib.rs` that
+/// declares it; any other unit's crate is exactly the four files it always
+/// was.
 fn write_candidate(
     work_dir: &Path,
     crate_name: &str,
     logic: &str,
     ffi: &str,
-    file_grant: bool,
+    sys_rs: Option<&str>,
 ) -> Result<PathBuf, Error> {
+    let file_grant = sys_rs.is_some();
     let dir = fresh_candidate_dir(work_dir)?;
     let src = dir.join("src");
     std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
@@ -1907,10 +1939,41 @@ fn write_candidate(
     ] {
         write_new(&path, content)?;
     }
-    if file_grant {
-        write_new(&dir.join(SYS_PATH), SYS_RS)?;
+    if let Some(sys_rs) = sys_rs {
+        write_new(&dir.join(SYS_PATH), sys_rs)?;
     }
     Ok(dir)
+}
+
+/// The digests (`hash::bytes_hash`) of every text the harness wrote as
+/// `src/sys.rs` before the current [`SYS_RS`], oldest first: an attempt
+/// recorded under one of them is replayed on it. Add the outgoing text's
+/// digest here whenever [`SYS_RS`] changes.
+const PAST_SYS_RS_DIGESTS: &[&str] = &[
+    // 2026-11-28, the first module: without `stdout_seek`.
+    "blake3:14db5ffaac15c8026d807dfec22e3e7d30233294799f35158e66ba948d4d623d",
+];
+
+/// The module a replay of a recorded attempt is judged on: the one in the
+/// attempt's own candidate when it is a text the harness itself wrote
+/// before (its digest is in [`PAST_SYS_RS_DIGESTS`]) — an attempt recorded
+/// before the module changed then reproduces its digest — else the current
+/// [`SYS_RS`]. Nothing but a harness-written text is ever built: a copy
+/// edited after the fact is not taken (and the replay then diverges, as an
+/// edited attempt should).
+fn recorded_sys_rs(recorded_candidate: Option<&Path>) -> String {
+    let past = recorded_candidate.and_then(|dir| {
+        let path = dir.join(SYS_PATH);
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if !meta.file_type().is_file() {
+            return None;
+        }
+        let text = std::fs::read_to_string(&path).ok()?;
+        PAST_SYS_RS_DIGESTS
+            .contains(&hash::bytes_hash(text.as_bytes()).as_str())
+            .then_some(text)
+    });
+    past.unwrap_or_else(|| SYS_RS.to_string())
 }
 
 #[cfg(test)]
@@ -6536,7 +6599,7 @@ int add(int a, int b) { return a + b; }\n";
         std::fs::remove_dir_all(&candidate).unwrap();
         std::os::unix::fs::symlink(&outside, &candidate).unwrap();
 
-        let written = write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, false).unwrap();
+        let written = write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, None).unwrap();
         assert!(!std::fs::symlink_metadata(&written)
             .unwrap()
             .file_type()
@@ -7411,6 +7474,108 @@ int add(int a, int b) { return a + b; }\n";
         (outcome, requests, fake)
     }
 
+    /// What a crate accepted before `stdout_seek` existed holds: the
+    /// harness's module as it was then, without that function and the two
+    /// C names it calls.
+    fn older_sys_rs() -> String {
+        let cut = |text: &str, from: &str, to: &str| {
+            let start = text.find(from).unwrap();
+            let end = start + text[start..].find(to).unwrap();
+            format!("{}{}", &text[..start], &text[end..])
+        };
+        let older = cut(
+            &cut(SYS_RS, "    /// C's `fseeko`", "    /// C's `getchar`"),
+            "\n/// Move the place",
+            "\n/// Read up to",
+        );
+        assert!(!older.contains("stdout_seek") && !older.contains("fseeko"));
+        older
+    }
+
+    /// The module as it was before `stdout_seek` is the one past text the
+    /// harness knows, and the current one is not among the past.
+    #[test]
+    fn the_older_module_is_a_known_past_text() {
+        assert_eq!(
+            PAST_SYS_RS_DIGESTS,
+            [hash::bytes_hash(older_sys_rs().as_bytes()).as_str()]
+        );
+        assert!(!PAST_SYS_RS_DIGESTS.contains(&hash::bytes_hash(SYS_RS.as_bytes()).as_str()));
+    }
+
+    /// An attempt recorded while the harness's module was an older text —
+    /// its candidate's `src/sys.rs` lacks `stdout_seek` — still verifies:
+    /// the replay is judged on the module the attempt was recorded with,
+    /// so its digest reproduces, and nothing is written.
+    #[test]
+    fn an_attempt_recorded_with_an_older_module_still_verifies() {
+        let fx = fixture("older-sys");
+        let facts = file_facts(&fx);
+        let logic = "use crate::sys;\npub fn add(a: i32, b: i32) -> i32 {\n    \
+                     sys::stdout_write(b\"x\");\n    a.wrapping_add(b)\n}\n";
+        let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
+            let params = MigrateParams {
+                requester: None,
+                answer_key: None,
+                provider,
+                model: "m",
+                max_tokens: 4096,
+                max_repairs: 0,
+                traces_dir: &fx.traces,
+                retry: false,
+                attempt,
+                steer: None,
+            };
+            let fake = oracle(vec![green()]);
+            let outcome =
+                run_migration(&params, &fake, &fx.target, &facts, &fx.plan, fx.unit(), &[]);
+            (outcome, fake)
+        };
+        let (provider, _) = handoff(&fx, vec![reply(emit(logic, FFI))]);
+        let (recorded, _) = run(&provider, None);
+        let recorded = recorded.unwrap();
+        assert_eq!(results(&recorded.record), [("translate", "green")]);
+        // Make it what the older harness recorded: its module, its digest.
+        let older = older_sys_rs();
+        let candidate = recorded.candidate_dir.clone().unwrap();
+        std::fs::write(candidate.join(SYS_PATH), &older).unwrap();
+        let mut record = AttemptRecord::load(&recorded.attempt_dir).unwrap();
+        record.candidate_digest = hash::crate_content_hash(&candidate).unwrap();
+        record.store(&recorded.attempt_dir).unwrap();
+
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&replay_provider(&fx), Some(&record.id));
+        let replayed = replayed.unwrap();
+        assert_eq!(replayed.record, record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert_eq!(fake.calls.borrow().len(), 1, "the replay was judged");
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(SYS_PATH)).unwrap(),
+            older
+        );
+        assert_eq!(
+            snapshot(&fx.unit_dir()),
+            before,
+            "verification writes nothing"
+        );
+
+        // A copy edited after the fact is no text the harness wrote: it is
+        // never built, and the replay diverges, as an edited attempt does.
+        std::fs::write(candidate.join(SYS_PATH), format!("{older}// edited\n")).unwrap();
+        record.candidate_digest = hash::crate_content_hash(&candidate).unwrap();
+        record.store(&recorded.attempt_dir).unwrap();
+        let (edited, _) = run(&replay_provider(&fx), Some(&record.id));
+        match edited.unwrap_err() {
+            Error::Diverged { differences, .. } => assert!(
+                differences
+                    .iter()
+                    .any(|d| d.starts_with("candidate_digest: recorded ")),
+                "{differences:?}"
+            ),
+            other => panic!("expected Diverged, got {other}"),
+        }
+    }
+
     /// The module's items as the prompt lists them, read from the constant:
     /// every safe function the decision names, and the clock's rate.
     #[test]
@@ -7425,6 +7590,7 @@ int add(int a, int b) { return a + b; }\n";
             [
                 "pub fn stdout_write",
                 "pub fn stdout_flush",
+                "pub fn stdout_seek",
                 "pub fn stdin_read",
                 "pub fn stdin_byte",
                 "pub fn exit_program",
@@ -7438,14 +7604,23 @@ int add(int a, int b) { return a + b; }\n";
             "pub fn stdout_write(bytes: &[u8]) -> usize — Write `bytes` to C's standard output \
              stream; the count written, as C's `fwrite(bytes, 1, len, stdout)` returns it."
         );
-        assert!(items[4].starts_with("pub fn exit_program(code: i32) -> ! — "));
-        assert!(items[6].starts_with("pub const CLOCKS_PER_SEC: u64 = 1_000_000 — "));
+        assert!(items[2].starts_with(
+            "pub fn stdout_seek(offset: i64) -> Result<(), i32> — Move the place the next byte \
+             written to C's standard output stream goes"
+        ));
+        assert!(items[2].contains("29 (`ESPIPE`)"), "{}", items[2]);
+        assert!(items[5].starts_with("pub fn exit_program(code: i32) -> ! — "));
+        assert!(items[7].starts_with("pub const CLOCKS_PER_SEC: u64 = 1_000_000 — "));
         // Every item documented (the person reads it beside the C).
         assert!(items.iter().all(|i| !i.ends_with(" — ")), "{items:?}");
         // Both platforms' stream names, and the unsafe kept inside.
         assert!(SYS_RS.contains("link_name = \"__stdoutp\""));
         assert!(SYS_RS.contains("link_name = \"__stdinp\""));
         assert!(SYS_RS.contains("static mut stdout: *mut CFile;"));
+        // The seek's errno, by both platforms' names, on C's own stdout.
+        assert!(SYS_RS.contains("link_name = \"__error\""));
+        assert!(SYS_RS.contains("link_name = \"__errno_location\""));
+        assert!(SYS_RS.contains("fseeko(stdout, offset, 1)"));
         assert!(!SYS_RS.contains("pub unsafe"));
         assert!(!SYS_RS.contains("#[no_mangle]"));
         assert_eq!(
@@ -7461,7 +7636,7 @@ int add(int a, int b) { return a + b; }\n";
         let fx = fixture("no-grant-crate");
         let dir = fx.target.root.join("work");
         std::fs::create_dir_all(&dir).unwrap();
-        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, false).unwrap();
+        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, None).unwrap();
         let mut files = Vec::new();
         list_files(&written, "", &mut files);
         assert_eq!(
@@ -7529,6 +7704,12 @@ int add(int a, int b) { return a + b; }\n";
         }
         assert!(files.contains("never emit them"), "{files}");
         assert!(files.contains("eprint!"), "{files}");
+        // The seek on stdout, and what to do when the module lacks a call.
+        assert!(files.contains("use sys::stdout_seek."), "{files}");
+        assert!(
+            files.contains("never write a stand-in that always fails or does nothing"),
+            "{files}"
+        );
         let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
         assert!(at("ORACLE") < at("FILES") && at("FILES") < at("C SOURCE"));
         // std::fs passed the screen; the crate holds the harness's module.

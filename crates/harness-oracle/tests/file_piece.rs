@@ -224,3 +224,145 @@ fn the_modules_clock_is_granted_only_when_the_c_reads_the_clock() {
     assert!(!caps.passed, "{}", describe(&verdict));
     assert!(caps.detail.contains("clock (time)"), "{}", caps.detail);
 }
+
+/// What a crate accepted before `stdout_seek` existed holds: the harness's
+/// module as it was then, without that function and the two C names it
+/// calls.
+fn older_sys_rs() -> String {
+    let cut = |text: &str, from: &str, to: &str| {
+        let start = text.find(from).expect("start marker");
+        let end = start + text[start..].find(to).expect("end marker");
+        format!("{}{}", &text[..start], &text[end..])
+    };
+    let older = cut(
+        &cut(
+            harness_llm::SYS_RS,
+            "    /// C's `fseeko`",
+            "    /// C's `getchar`",
+        ),
+        "\n/// Move the place",
+        "\n/// Read up to",
+    );
+    assert!(!older.contains("stdout_seek") && !older.contains("fseeko"));
+    older
+}
+
+/// An accepted crate holding the older module is re-judged as it is: the
+/// judge builds the crate's own `src/sys.rs` and never compares it with the
+/// harness's current text.
+#[test]
+fn an_accepted_crate_holding_the_older_module_is_judged_as_it_is() {
+    let tmp = TempDir::new("file-piece-older-sys");
+    let (target, unit) = file_target(tmp.path(), LOGIC_RS);
+    write(
+        &tmp.path()
+            .join("migration/units/u-files/files_rs")
+            .join(harness_llm::SYS_PATH),
+        &older_sys_rs(),
+    );
+    let verdict = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    assert!(verdict.green, "{}", describe(&verdict));
+}
+
+/// The seek on C's own stdout, run for real under a C `main`: a crate laid
+/// out as migrate writes it for a granted unit, whose one export writes
+/// `A`, moves 4096 bytes on, writes `B` and returns the seek's error number
+/// (0 when it moved), which the C prints to stderr.
+fn sparse_program(root: &Path) -> std::path::PathBuf {
+    let crate_dir = root.join("sparse_rs");
+    write(
+        &crate_dir.join("Cargo.toml"),
+        &harness_llm::candidate_manifest("sparse_rs"),
+    );
+    write(
+        &crate_dir.join("src/lib.rs"),
+        harness_llm::candidate_lib_rs(true),
+    );
+    write(&crate_dir.join(harness_llm::SYS_PATH), harness_llm::SYS_RS);
+    write(
+        &crate_dir.join("src/logic.rs"),
+        "use crate::sys;\n\npub fn sparse() -> i32 {\n    \
+         sys::stdout_write(b\"A\");\n    \
+         let moved = sys::stdout_seek(4096);\n    \
+         sys::stdout_write(b\"B\");\n    \
+         sys::stdout_flush();\n    \
+         match moved {\n        Ok(()) => 0,\n        Err(code) => code,\n    }\n}\n",
+    );
+    write(
+        &crate_dir.join("src/ffi.rs"),
+        "#[no_mangle]\npub extern \"C\" fn unit_sparse() -> i32 {\n    \
+         crate::logic::sparse()\n}\n",
+    );
+    let built = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "--release",
+            "--offline",
+            "--quiet",
+            "--manifest-path",
+        ])
+        .arg(crate_dir.join("Cargo.toml"))
+        .env_remove("RUSTFLAGS")
+        .output()
+        .expect("cargo runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let main_c = root.join("main.c");
+    write(
+        &main_c,
+        "#include <stdio.h>\nint unit_sparse(void);\n\
+         int main(void) {\n  int r = unit_sparse();\n  fflush(stdout);\n  \
+         fprintf(stderr, \"seek %d\\n\", r);\n  return 0;\n}\n",
+    );
+    let program = root.join("sparse");
+    let mut cc = std::process::Command::new("cc");
+    cc.arg(&main_c)
+        .arg(crate_dir.join("target/release/libsparse_rs.a"))
+        .arg("-o")
+        .arg(&program);
+    if !cfg!(target_vendor = "apple") {
+        // Rust's std in a static library, on glibc: never built here.
+        cc.args(["-lpthread", "-ldl", "-lm"]);
+    }
+    let linked = cc.output().expect("cc runs");
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+    program
+}
+
+#[test]
+fn the_modules_seek_moves_within_a_regular_file_and_says_29_on_a_pipe() {
+    let tmp = TempDir::new("file-piece-seek");
+    let program = sparse_program(tmp.path());
+
+    // Standard output is a regular file: the seek leaves a hole of zeros.
+    let out_path = tmp.path().join("sparse.out");
+    let out = std::fs::File::create(&out_path).expect("output file");
+    let run = std::process::Command::new(&program)
+        .stdout(out)
+        .output()
+        .expect("program runs");
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "seek 0\n");
+    let bytes = std::fs::read(&out_path).expect("output read");
+    assert_eq!(bytes.len(), 4098);
+    assert_eq!(bytes[0], b'A');
+    assert!(bytes[1..4097].iter().all(|&b| b == 0));
+    assert_eq!(bytes[4097], b'B');
+
+    // Standard output is a pipe: C's error number for it, 29 (ESPIPE).
+    let run = std::process::Command::new(&program)
+        .output()
+        .expect("program runs");
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "seek 29\n");
+    assert_eq!(run.stdout, b"AB");
+}

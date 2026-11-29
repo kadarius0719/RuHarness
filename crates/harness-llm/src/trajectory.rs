@@ -169,6 +169,10 @@ pub(crate) struct RunCtx<'a> {
     /// stage may refuse what the parser drops in silence (migrate: a block
     /// for the harness-owned `src/sys.rs`).
     pub(crate) reply: &'a str,
+    /// Verifying a recorded attempt: that attempt's own candidate dir
+    /// (which may be gone). A stage may rebuild a harness-owned file the
+    /// way the attempt was recorded with (migrate: an older `src/sys.rs`).
+    pub(crate) recorded_candidate: Option<&'a Path>,
 }
 
 /// "No features": what a replay of an attempt recorded without them (or
@@ -1457,6 +1461,9 @@ impl Run<'_> {
         let provider = self.provider;
         let stage = self.job.stage;
         let texts = stage.texts();
+        let recorded_candidate = self
+            .verifying
+            .map(|rec| stage.candidate_path(&self.job.attempts_dir().join(&rec.id)));
         // A steer attempt starts where its seed ended: its files are the
         // current ones and its failure (if any) the earlier one.
         let mut state = match self.job.steer() {
@@ -1601,6 +1608,7 @@ impl Run<'_> {
                         scrub: &self.scrub,
                         features: self.features,
                         reply: &response.text,
+                        recorded_candidate: recorded_candidate.as_deref(),
                     };
                     let judged = stage.judge(&ctx, &files, record)?;
                     wrote_candidate |= judged.wrote_candidate;

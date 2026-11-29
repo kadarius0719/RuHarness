@@ -467,13 +467,23 @@ shadowing forging green — all fixed below).
   read; DECISIONS 2026-11-28) has one file more and one `lib.rs` line more, both
   harness-owned and the same text in every such piece (`harness_llm::SYS_RS`,
   `CANDIDATE_LIB_RS_WITH_SYS`): `src/sys.rs`, safe functions over C's own library for
-  what the C around the piece shares (stdout, stdin, `exit`, the processor clock,
-  `strerror`), and `#[allow(unsafe_code)] mod sys;`. The module exports nothing (no
-  `#[no_mangle]`), so the symbol-set check is unchanged; its imports are C library names
-  of no capability class except `clock` (`time`, granted only when the C calls it). The
+  what the C around the piece shares (stdout, stdin, moving within stdout as `fseek`
+  does, `exit`, the processor clock, `strerror`), and `#[allow(unsafe_code)] mod sys;`.
+  The module exports nothing (no `#[no_mangle]`), so the symbol-set check is unchanged;
+  its imports are C library names of no capability class except `clock` (`time`,
+  granted only when the C calls it). The
   file is written with the candidate, hashed with it (`candidate_digest` and the
   `rust_crate` digest cover every file under `src/`), promoted with it. A reply holding
-  a `src/sys.rs` block or a `mod sys` of its own is refused by the deny-scan. A piece
+  a `src/sys.rs` block or a `mod sys` of its own is refused by the deny-scan. The
+  harness owns `src/sys.rs`, so the harness writes it, and nothing is refused because a
+  crate holds an older harness-written copy: every new try and every hand edit gets the
+  current text; the judge builds an accepted crate's own copy as it is and never compares
+  it with the current text; a replay of a recorded attempt is judged on the copy in that
+  attempt's candidate when its digest is one of the texts the harness wrote before
+  (`PAST_SYS_RS_DIGESTS`, to which each outgoing text's digest is added when the module
+  changes), else on the current text (an edited copy is never built; the replay then
+  diverges). The `[FILES]` prompt tells the model to answer blocked, naming the C call,
+  when the C does something to stdout or stdin the module has no function for. A piece
   without the grant keeps the four files and the three-line `lib.rs` above, byte for
   byte. A piece whose C uses a class the rules cannot grant (`process`, `net`, `env`,
   `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
@@ -1251,8 +1261,9 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   a hand edit's only way into the ledger. Reads exactly `DIR/src/logic.rs` and
   `DIR/src/ffi.rs`; refused (exit 1): DIR inside the target's `migration/`; any other
   `src/` entry but a `lib.rs` equal to the harness-owned one (and, for a piece with the
-  file grant, a `sys.rs` equal to the harness-owned module); a `Cargo.toml` that differs
-  from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
+  file grant, a `sys.rs` of any content, which is never taken: the harness writes its
+  current module into the candidate, and says so in one line when DIR's copy differs from
+  it); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan
