@@ -247,6 +247,16 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    so this costs nothing next time; (4) what the card says of a piece that may touch files.
    lz4 stands at **7 of 9** until then: u-bench (the eleventh wall) and u-lz4io wait on
    decisions, not on the person.
+   **Designed the same day at high effort** (DECISIONS 2026-11-28, "A piece that reads and
+   writes files"), after a trial in a scratch crate under a C `main`: Rust's own `std::fs` for
+   files the piece opens; a harness-owned `src/sys.rs` for what the C around it shares
+   (stdout, stdin, `exit`, the processor clock, the system's error words); one list of grants
+   read by the prompt, the reply screen and the judge; a free refusal for what cannot be
+   granted. **Task A (Opus, high effort, in progress):** build exactly that. **Then, in
+   order, each after a real result:** the person migrates u-lz4io in the cockpit; feature
+   checks compare the files a run leaves behind, and the limit of 16 scenarios is raised, with
+   scenarios for `--list`, `-m`, `-m -d`; a file piece's test program gets its own empty
+   folder; u-bench's decision (the eleventh wall).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 

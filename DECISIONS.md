@@ -111,6 +111,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-27 — **One Re-check for every piece the program has left behind** — an accept changes the program as it stands, so every other piece in Rust goes `features=behind(program)`; `harness verify --behind` and one cockpit action re-check them all, in plan order, stopping at the first that is not green; the rule itself is kept.
 - 2026-11-27 — **A build that puts a prefix in front of a piece's functions is followed, not just flagged** — the scanner reads xxhash.c's two `_update` heads; the plan step records lz4's `LZ4_` rename in `link_names`; `symbols` stay the source's and every place a name meets the linker asks for the built name; a rename the plan cannot explain stops `migrate` and `gen-driver` before any model time.
 - 2026-11-28 — **A waiting try can be dropped: set aside, never deleted** — `harness drop-try` moves a try in progress and its unanswered request to `units/<id>/dropped/`, keeping the answered turns for a free replay; "waiting" and the answer file come from the try's record; the cockpit's Drop the waiting try, Keep it first.
+- 2026-11-28 — **A piece that reads and writes files: Rust's own files, C's own streams** — the model's rules, the reply screen and the judge read one list of what a piece may use, made from its C; a piece whose C opens files may use `std::fs`, and reaches standard output, standard input, `exit`, the processor clock and the system's error words through a small harness-owned module, because the C still in the program shares them; a piece needing what cannot be granted is refused before any question.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -4907,3 +4908,71 @@ verified piece with a new try waiting says "in Rust and checked" as its Next ste
 
 **Revisit when** a run shows a repair's answer file misnamed, or the attempt schema changes for
 another reason (then record the next request's key in it).
+
+## 2026-11-28 — A piece that reads and writes files: Rust's own files, C's own streams
+
+**Seen.** The twelfth wall of the lz4 run: u-lz4io, the program's file layer (28 functions),
+was answered blocked for $2.27. The model's rules (the frozen system prompt's PROHIBITED list)
+ban `std::fs`, `std::process`, `std::net`, `std::env` and any foreign block outside the pieces
+a unit calls, for every unit; the reply screen (`emission::deny_scan_allowing`) rejects the same
+words before a build. The judge is not that strict and never was: `capabilities` lets a
+candidate use a class its C uses (`unit_classes`, from the facts' calls). So the harness
+disagreed with itself, the model obeyed the stricter voice, and the person paid for a refusal
+the facts could have given free. Read the same day: the test program's rules forbid it files
+too, which is why u-lz4io's caught only 11 of 18 deliberate breaks; and the feature checks
+compare exit code, stdout and stderr, not the files a run leaves behind.
+
+**Tried before deciding** (a scratch crate linked under a C `main`, this Mac, Rust 1.94):
+a byte written with Rust's `std::io::stdout` between two C `printf`s to a redirected stdout was
+**lost** (`AC` for `ABC`): nothing flushes Rust's buffer when a C `main` returns. A byte read
+with Rust's `std::io::stdin` after a C `getchar` saw the end of input while C's buffer still
+held the rest. The same two through C's own `fwrite`/`fread` on C's streams were right
+(`ABC`, `xyz`). C's `exit` called from Rust flushed C's buffers and gave the code. A file
+written, read and removed with `std::fs` worked, and `strerror` of the error number gave C's
+exact words. Functions of the helper module that were not called were not imported.
+
+**Decided.**
+- **One list.** What a piece may use is computed in one place from its C (the classes of
+  `capabilities`, moved to harness-core) and read by all three: the prompt, the reply screen
+  and the judge. For a piece granted nothing, every byte of its prompt, its crate and its
+  verdict stays what it was.
+- **Files the piece opens itself: Rust's own.** A piece whose C opens files (the `fs` class)
+  may use `std::fs`, `std::io` on those files and `std::os::unix` where the C sets modes,
+  owners or times. Nothing of such a file is shared with the C around it, so Rust's checked,
+  portable file layer is both the safer Rust and faithful. The grant comes as a section of the
+  unit's own prompt that states the exception, as `[STDOUT]` does; the system prompt stays
+  frozen.
+- **What the C around it shares: C's own, through a harness-owned module.** Standard output,
+  standard input, ending the program, the processor clock and the system's error words go
+  through `src/sys.rs`, written once by the harness, the same text in every piece that has it:
+  safe functions (`stdout_write`, `stdin_read`, `stdin_byte`, `stdout_flush`, `exit_program`,
+  `cpu_clock`, `error_text`) over C's own library, callable from `logic.rs`. The unsafe is
+  ours, reviewed once and tested once, instead of a new table of wrappers in every reply.
+  stderr stays `eprint!` (unbuffered on both sides). In version 1 the module comes with the
+  file grant and with nothing else.
+- **Refused before any question.** A piece whose C uses a class the rules cannot grant
+  (starting other programs, the network, the environment, loading code, raw system calls) is
+  refused by `migrate`, by the cockpit's menu and by the chat's ask, in one plain line with
+  the way out ("stays in C for now … nothing else is affected"), at no cost.
+- **Said on the card.** A file piece's card says it may read and write files because its C
+  does, and that its test program cannot open files, so the features are its real check.
+
+**Rejected.** Declaring in `ffi.rs` the very calls the C makes (`fopen`, `stat`, …): exact, but
+C written in Rust's syntax: `struct stat`, `errno` and the stream names differ by platform and
+there is no `libc` crate here, and every access would go through unchecked wrappers, the
+pattern already seen in u-lz4hc and u-lz4frame. Rust's own `std::io` for the standard streams:
+loses output and misreads input, as tried. Lifting the ban for every piece: a pure function has
+no business opening a file, and could read the answers it is judged against.
+
+**Left open.** (1) The facts do not see through macros: a piece whose only file call hides in a
+macro is granted nothing (the compiled object's imports would be the true list; the map
+already runs `nm`). (2) The helper module for a piece that reads stdin or exits without opening
+files, and C's `malloc`/`free` for a piece that shares memory ownership with C (u-lz4frame
+worked around it with Rust's system allocator). (3) A file piece's test program stays thin:
+its own empty folder per run, and feature checks that compare the files a run leaves behind,
+are the next steps, with the limit of 16 scenarios. (4) A stream handed across the piece's
+boundary (`FILE*` in an exported signature) is not handled. (5) Linux: the module names
+C's streams per platform and was tried on macOS only.
+
+**Revisit when** u-lz4io's first real try shows what the model does with the grant, or a
+second project brings a piece of another class.
