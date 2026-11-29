@@ -80,7 +80,8 @@ This unit's C reads and writes files, so for this driver the contract's rule aga
 - Name files by plain relative names made of letters, digits, '.', '_' and '-': never a '/' and never "..". Make every input file yourself, from fixed bytes, before calling the unit; never read a file the driver did not make.
 - Call the unit's file functions on those files, then print what they returned and what they left: for each file the unit should have written, whether it exists, its length, and its bytes or a checksum the driver computes, so that a broken copy of the unit prints something else. Cover the unit's working paths (for example writing a file, reading it back, an output that already exists) and not only its error paths.
 - Never print a time, a date, a file's modification time, or a path outside this folder. What the unit itself writes to stderr is compared as it is; the driver's own code still never writes to stderr.
-- The files left in the folder when the driver ends are compared between runs too (names, kinds, permissions, sizes and contents, not times), so every run must leave the same files.
+- The files left in the folder when the driver ends are compared between runs too (names, kinds, permissions, sizes and contents, not times), so every run must leave the same files: at most 64 of them, 256 MiB in all. Remove the files the driver no longer needs before it ends.
+- If a function of the unit ends the whole program on some input (it calls exit), do not give it that input: nothing after it would be printed. Standard input is empty: a question the unit asks there gets no answer.
 
 [TASK]
 Write the driver now. Reply in the emission contract layout, or with <blocked>reason</blocked>.

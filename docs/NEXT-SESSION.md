@@ -290,15 +290,47 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    now 28 scenarios (13 new). On a copy of the person's project: u-lz4io red on exactly
    `sparse/output-to-a-file`, the other seven pieces green on all 28; a steered try posed
    without a model from a-7ce6 carries `stdout_seek`, the blocked rule and the note.
-   **Waiting on the person, in order:** pull and rebuild; save the 28-scenario file (the
-   command, with the digest of their current file, is in the 2026-11-29 hand-over message:
-   `harness features save --expect blake3:51bbd565… --bytes … --target ~/lz4-map <
-   docs/lz4-features.toml`); in the cockpit refresh the feature map and re-check: **u-lz4io
-   will turn red and lose its accepted mark, which is the honest state**; ask the chat to
-   steer u-lz4io from try a-7ce6 with the failing scenario as the note; accept the green try.
-   **Then:** a file piece's test program in its own empty folder; u-bench's decision (the
-   recommendation given: it stays C and the cockpit says so); what the screen says when a
-   re-check turns an accepted piece red (never seen by the person yet, watch their screenshot).
+   **Done by the person the same day, in their cockpit:** the 28-scenario file saved (11
+   features), the feature map made again, and the chat asked to steer u-lz4io from try a-7ce6
+   with the failing scenario as the note, before any re-check (so the accepted piece was never
+   seen red). The steered try a-75060e53adfc: green on turn 1, 36 of 36 checks, 6 min 23 s,
+   $3.31; **one line changed** (`Output::Stdout => sys::stdout_seek(off)` for `Err(29)`), read
+   and compared by me before the accept; accepted (20 s); the re-check of the other 7 pieces
+   green (1 min 55 s). **lz4 stands at 8 of 9 pieces in Rust, all 11 features holding on real
+   files.** The first model to meet the new `[FILES]` wording used the helper as told.
+   **Seen on the way, to fix:** (1) the chat named the try by its short id and was refused
+   with "try a-7ce6 is gone" (fixed the same hour, 3e125c3: a unique short id resolves; the
+   words "is gone" for an id that never existed are still wrong); (2) for the 20 seconds of an
+   accept the piece's row and card said "needs attention: its verdict is out of date · being
+   written by `promote u-lz4io a-75060e53adfc`" and the tree counted one piece fewer: a false
+   alarm, and a command's own name on the screen; it should say it is being accepted, in the
+   screen's words (`report.write_in_flight`, `view.rs` near the unit header); (3) u-util's row
+   says only "blocked" (its plan line: "files no longer present in facts"; its helpers moved
+   with the pieces that use them): the row should say that.
+   **u-bench decided by the person (2026-11-29): it stays C and the cockpit says so.** Built as
+   a state read from the ledger, nothing new recorded: a pending piece with no test program
+   whose newest test-program try was answered blocked on today's C stays C, is left out of the
+   pieces that can move, and says why on its row, card, Next line, `harness status`, the
+   `migrate` refusal and the chat's read; asking again stays possible.
+   **Built and pushed the same day** (DECISIONS 2026-11-29, three entries): u-bench's state,
+   with the model's reason on its card; every test program run in an empty folder of its
+   own, a file piece's allowed C's file functions there, the files a run leaves compared
+   (runs, mutants, C against Rust); a piece being accepted reads "being accepted", not
+   "needs attention", and only when the running command names it; a try a piece never had
+   is refused with the tries it has. **Proven on a copy of lz4:** all eight accepted pieces
+   green with the person's own details; a new test program for u-lz4io, written by Opus
+   through the hand-off under the new rules, catches 17 of 18 planted bugs (11 before), and
+   the accepted Rust passes it ("74537 bytes identical …; 21 files identical").
+   **Waiting on the person:** pull and rebuild (their cockpit runs the build of 0675800), then
+   u-bench reads "stays C" and the tool reads as done as far as this version goes. Their own
+   u-lz4io keeps its older test program, which stays valid.
+   **Then, in order:** (1) the cockpit's way to make a test program again for a piece that
+   has one (today only `harness gen-driver <piece> --promote`; the card of a file piece with
+   an older test program should offer it; design first); (2) what the screen says when a
+   re-check turns an accepted piece red (still never seen by the person); (3) u-util's row
+   says only "blocked": it should say its helpers moved with the pieces that use them;
+   (4) the contract's gaps the model named (DECISIONS, the test-program entry, Left open 2),
+   which need a decision because the contract is frozen for every piece.
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 

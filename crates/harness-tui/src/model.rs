@@ -177,9 +177,16 @@ pub struct UnitView {
     /// file.
     pub waiting: Vec<harness_core::waiting::WaitingTry>,
     /// Its C opens files ([`harness_core::grants::file_grant`]): its Rust may
-    /// too, and its test program cannot, so the features are its real check
-    /// (DECISIONS 2026-11-28).
+    /// too (DECISIONS 2026-11-28), and so may a test program made for it
+    /// since 2026-11-29 ([`UnitView::test_program_files`]).
     pub file_grant: bool,
+    /// Its test program's recorded check also compared the files its runs
+    /// left in their own folder
+    /// ([`harness_core::driver::DriverValidation::looked_at_files`]): true
+    /// for a file piece's test program made since test programs may open
+    /// files, false for an older one, for a piece with no such record, and
+    /// for every piece that opens no files.
+    pub test_program_files: bool,
     /// Why it stays C: its C uses what the rules cannot grant
     /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
     /// `harness migrate` refuses it with). `None` = it can move.
@@ -667,6 +674,10 @@ fn unit_view(
         waiting,
         no_test_reason,
         file_grant: harness_core::grants::file_grant(facts, unit),
+        test_program_files: harness_core::driver::DriverValidation::load(
+            &ledger.driver_validation_path(&unit.id),
+        )
+        .is_ok_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
     })
 }

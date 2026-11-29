@@ -125,7 +125,11 @@ already exists) and not only its error paths.
 the unit itself writes to stderr is compared as it is; the driver's own code still never \
 writes to stderr.
 - The files left in the folder when the driver ends are compared between runs too (names, \
-kinds, permissions, sizes and contents, not times), so every run must leave the same files.";
+kinds, permissions, sizes and contents, not times), so every run must leave the same files: at \
+most 64 of them, 256 MiB in all. Remove the files the driver no longer needs before it ends.
+- If a function of the unit ends the whole program on some input (it calls exit), do not give \
+it that input: nothing after it would be printed. Standard input is empty: a question the \
+unit asks there gets no answer.";
 
 /// The fixed system prompt of every driver-generation turn.
 const DRIVER_SYSTEM_PROMPT: &str = concat!(
@@ -1035,6 +1039,19 @@ return 0;\n}\n";
             "driver-repair-files-mutation.txt",
             &fixture_text(&requests[1]),
         );
+    }
+
+    /// The limits `[DRIVER FILES]` states are the judge's own
+    /// (`harness_core::features::MAX_LEFT_ENTRIES`, `MAX_LEFT_BYTES`): a
+    /// test program told a limit must be told the one it is held to.
+    #[test]
+    fn the_driver_files_section_states_the_judges_limits() {
+        use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};
+        let stated = format!(
+            "at most {MAX_LEFT_ENTRIES} of them, {} MiB in all",
+            MAX_LEFT_BYTES / (1024 * 1024)
+        );
+        assert!(DRIVER_FILES.contains(&stated), "{stated}");
     }
 
     /// A unit with the file grant gets `[DRIVER FILES]` exactly once,

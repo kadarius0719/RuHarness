@@ -1720,11 +1720,20 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     lines.push(heading("Where it stands".into(), None));
     let mut stands = unit_record(app, unit, inner);
     stands.extend(headed(&attempts_line(unit), inner));
-    // What checks a file piece: its test program runs where no file can be
-    // opened, so the program's own runs, the features, are the real check.
-    if unit.file_grant && unit.cannot_move.is_none() {
+    // What checks a file piece: a test program made since 2026-11-29 makes
+    // and reads files in a folder of its own; an older one ran where no file
+    // could be opened, so the program's own runs, the features, are that
+    // piece's real check. Without a test program there is nothing to say.
+    if unit.file_grant
+        && unit.cannot_move.is_none()
+        && unit.driver != crate::model::DriverState::None
+    {
         stands.extend(wrapped(
-            "Its test program cannot open files, so the features are this piece's real check",
+            if unit.test_program_files {
+                TEST_PROGRAM_FILES
+            } else {
+                TEST_PROGRAM_NO_FILES
+            },
             inner,
             Style::default(),
         ));
@@ -6111,6 +6120,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_overlay(frame, app, area);
 }
 
+/// Where it stands, of a file piece whose test program works on files.
+pub(crate) const TEST_PROGRAM_FILES: &str =
+    "Its test program makes and reads files in an empty folder of its own";
+
+/// Where it stands, of a file piece whose test program was made before
+/// test programs could open files.
+pub(crate) const TEST_PROGRAM_NO_FILES: &str =
+    "Its test program was made before test programs could open files, so the features are \
+     this piece's real check";
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -9271,7 +9290,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
     }
 
     /// A piece whose C opens files says so under This piece, and under
-    /// Where it stands that its test program cannot open files; a piece that
+    /// Where it stands what its test program does with files; a piece that
     /// stays C says why, in the refusal's own words, and nothing of files
     /// (DECISIONS 2026-11-28). Without either, the card says nothing of it.
     #[test]
@@ -9284,23 +9303,41 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             .find(|u| u.unit.id == "u-cache")
             .expect("u-cache")
             .clone();
+        use crate::model::DriverState;
         let opens = "Reads and writes files — its Rust may too, as its C does";
-        let checked =
-            "Its test program cannot open files, so the features are this piece's real check";
+        let (old, new) = (TEST_PROGRAM_NO_FILES, TEST_PROGRAM_FILES);
         let plain = summary_text(&app, &unit, 300).join("\n");
         assert!(
-            !plain.contains(opens) && !plain.contains(checked),
+            !plain.contains(opens) && !plain.contains(old) && !plain.contains(new),
             "{plain}"
         );
 
+        // A file piece with no test program yet: the file line, no line
+        // about a test program it does not have.
         unit.file_grant = true;
+        unit.driver = DriverState::None;
+        let none = summary_text(&app, &unit, 300).join("\n");
+        assert!(
+            none.contains(opens) && !none.contains(old) && !none.contains(new),
+            "{none}"
+        );
+
+        // With a test program made before test programs could open files.
+        unit.driver = DriverState::Validated;
         let lines = summary_text(&app, &unit, 300);
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
         let (piece, stands) = (at("This piece").unwrap(), at("Where it stands").unwrap());
         let opens_at = at(opens).expect("the file line");
-        let checked_at = at(checked).expect("the check line");
+        let checked_at = at(old).expect("the check line");
         assert!(piece < opens_at && opens_at < stands, "{lines:?}");
         assert!(stands < checked_at, "{lines:?}");
+        assert!(at(new).is_none(), "{lines:?}");
+
+        // With one whose check compared the files its runs left.
+        unit.test_program_files = true;
+        let with = summary_text(&app, &unit, 300).join("\n");
+        assert!(with.contains(new) && !with.contains(old), "{with}");
+        let checked = new;
 
         let why = "u-cache stays in C for now: its C starts or signals other programs \
                    (popen), which the harness cannot yet move — nothing else is affected";

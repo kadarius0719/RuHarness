@@ -113,6 +113,8 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-28 — **A waiting try can be dropped: set aside, never deleted** — `harness drop-try` moves a try in progress and its unanswered request to `units/<id>/dropped/`, keeping the answered turns for a free replay; "waiting" and the answer file come from the try's record; the cockpit's Drop the waiting try, Keep it first.
 - 2026-11-28 — **A piece that reads and writes files: Rust's own files, C's own streams** — the model's rules, the reply screen and the judge read one list of what a piece may use, made from its C; a piece whose C opens files may use `std::fs`, and reaches standard output, standard input, `exit`, the processor clock and the system's error words through a small harness-owned module, because the C still in the program shares them; a piece needing what cannot be granted is refused before any question.
 - 2026-11-29 — **A feature check compares the files a run leaves, and a helper that lacks something means blocked** — every scenario run's folder is looked at before and after; the mixed run must leave the C run's files (bytes, permissions, the times the C sets itself); a scenario may ask for its stdout to be a file; 32 scenarios; `sys.rs` gains a seek on stdout and the model is told to answer blocked, never to write a stand-in
+- 2026-11-29 — **A piece no test program can check stays C, read from the record** — a pending piece with no test program whose newest test-program try was answered blocked on today's C stays C, is left out of the pieces that can move, and says so with the model's reason on its row, card, Next line, `state status`, the `migrate` refusal and the chat's read; nothing new is recorded, and asking again stays possible
+- 2026-11-29 — **A test program runs in an empty folder of its own, and a file piece's may use files** — every run of a test program starts in a fresh empty folder, never the project; a file piece's request lifts the ban on files in a section of its own and its test program may use C's stdio file functions there; the files a run leaves are compared between runs, against mutants and between C and Rust; older test programs stay valid; on lz4 the new one caught 17 of 18 planted bugs for 11
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5052,3 +5054,125 @@ file and to a pipe), under the sandbox: u-lz4io red on exactly `sparse/output-to
 ("exit 0 vs exit 72"), its other 27 green; the other seven accepted pieces green on all 28;
 the 15 old scenarios' details unchanged. The old `sys.rs` text is byte for byte the one in
 the person's accepted crate, and the new text only adds to it.
+
+## 2026-11-29 — A piece no test program can check stays C, read from the record
+
+**Seen.** The eleventh wall of the lz4 run: u-bench, the benchmark. Asked for its test
+program, the model answered blocked: its seven setters only store values that
+`BMK_benchFiles` reads, and all that function prints is speeds measured by the clock, so no
+test program can be the same on every run and still tell a broken copy from a good one. The
+harness then behaved as if nothing had been said: the row read "no test program", the tool's
+Next line read "8 of the 9 that can move are in Rust — open u-bench", the piece's Next line
+offered the same question again, and `migrate` said "make one first". The person was sent
+round in a circle, and the count promised a ninth piece that will not come.
+
+**Decided (the person, 2026-11-29: "it stays C and the cockpit says so").** Such a piece is
+treated like the piece holding `main`: it stays C in this version, is not counted among the
+pieces that can move, and is never the next thing to do.
+- **Read from what is recorded, nothing new written.** The rule
+  (`harness_core::status::no_test_possible`): the piece is pending, does not hold `main`, has
+  no test program today, has no test-program try waiting for an answer, and its newest
+  test-program try ended blocked on today's C (the try's `unit_source` is the plan's
+  `source_hash`). When the C changes, or a test program appears (written by hand, or made by
+  a later try), it is an ordinary piece again with no further step. No status, no field, no
+  schema version: a person never has to undo it.
+- **Said the same everywhere.** Row `· stays C (no test found)`; the piece's Next line
+  "nothing to do here — it stays in C; nothing else is affected"; its card with the model's
+  own reason (the words inside the recorded blocked answer, on one line, cut at 1 200
+  characters); `state status` ("stays C — asked for its test program, the model answered that
+  none can check it") and its program line ("8 of 9 pieces in Rust (u-lz4cli holds main;
+  u-bench has no test program that can check it)"); `migrate`, the hand edit and the chat's
+  ask refused in one line with the way out; the chat's read of the piece carries the
+  sentence, so the chat tells the person instead of asking again.
+- **The way out stays open.** Making the test program is never refused on such a piece. The
+  same question to the same model gets its recorded answer back at no cost; another model, a
+  changed question or changed C is asked anew.
+
+**Rejected.** A status the person sets by hand ("leave it in C"): one more thing to record,
+to undo and to explain, for what the ledger already says. Moving such a piece on the
+whole-program checks alone, with the timing columns of its output masked: the judge would
+then accept a piece none of whose own behaviour it compared; a benchmark's numbers are what
+it is for. Counting it as blocked with u-util: that word means the plan could not place the
+piece, which is another thing.
+
+**Left open.** "Newest" is the try whose record was written last (the file's time; records
+carry no clock), so a project copied without its file times can read the wrong try as
+newest when a piece has several. The reason on the card is the model's own wording, with
+its words for our things ("driver", "mutants"). The cockpit side is proven by its tests
+only, not seen on the person's screen yet. A model's "none can check it" is a judgement,
+not a proof: the card says who said it.
+
+**As built and proven (2026-11-29).** One Opus agent, reviewed here; the reason on the card
+added in review. On a copy of the person's lz4 project: `state status` and the `migrate`
+refusal read as above, and the reason read back is the model's 834 characters about
+`BMK_benchFiles`.
+
+## 2026-11-29 — A test program runs in an empty folder of its own, and a file piece's may use files
+
+**Seen.** A test program could not touch a file, and each of its runs started in the project
+folder (kept from harm by the sandbox on macOS, by nothing where there is none). For a piece
+that is a file layer this left the piece's own check thin: u-lz4io's test program could only
+hand its file functions names that do not exist, and caught 11 of 18 planted bugs, the
+weakest of the run. The feature checks cover the real program since the morning's decision,
+but one scenario has one input, so the functions that take several files were run on error
+paths alone.
+
+**Decided.**
+1. **Every run of a test program, of any piece, starts in an empty folder of its own**
+   (`run/` inside the run's own temporary folder, as a scenario's), and what it left there is
+   looked at when it ends. For a piece that opens no files nothing it prints can change; it
+   no longer starts in the project.
+2. **A file piece's test program may use files there.** The request gets a `[DRIVER FILES]`
+   section directly after the contract, only for a piece with the file grant, as `[FILES]`
+   does for its Rust: the frozen system prompt keeps its rule, the section lifts it and says
+   how: C's stdio file functions, plain names with no `/`, every input made by the test
+   program from fixed bytes, print what the piece returned and what it left, never a time,
+   at most 64 files and 256 MiB left behind, do not hand the piece an input on which it
+   ends the program. The shape check allows those functions (`fopen fclose fread fseek ftell
+   rewind fgetc getc fgets feof ferror clearerr remove rename`) for such a piece and for no
+   other. No `stat`, no folders, no new header: times and platform structures stay out.
+3. **What a run leaves is compared, times aside,** wherever its output is: the three
+   determinism runs, `-O0` against `-O2`, each mutant against the original (a planted bug
+   that changes only a written file is now caught), and the judge's C run against its Rust
+   run ("…; 21 files identical"; the detail is unchanged when nothing was left).
+4. **Nothing already accepted goes out of date.** A file piece's new validation records
+   `observable: stdout+stderr+files`; freshness does not read it, an older test program
+   stays valid, a verdict's own list is unchanged for every piece. The card says which kind
+   a file piece has. Every other piece's request, record and verdict detail is byte for byte
+   what it was.
+
+**Rejected.** Letting a test program work in the project folder or a folder shared between
+runs: one run could read what another wrote, or the answers. Forcing existing test programs
+of file pieces out of date: an accepted piece would lose its mark for a check that was true
+when made. `stat`, `mkdir`, `chmod` for test programs: file times and platform structures,
+the very things the Rust side was kept away from; copied permissions and folders stay with
+the features. Rewriting the frozen contract: every piece's request, and every recorded
+try's replay, would change.
+
+**Left open.** (1) The cockpit offers no way to make a test program again for a piece that
+has one: a person with an older file test program can only use `harness gen-driver <piece>
+--promote`; the guided path is to design. (2) What the model that wrote u-lz4io's said of
+the rules, not fixed because they are the frozen contract's and would change every piece's
+request: nothing says a test program may call only the piece's own functions and the listed
+C functions (it called lz4frame's and lost a turn); two functions that take a structure
+private to the piece's C can be reached on error paths only, against "cover the working
+paths"; functions no header declares need prototypes the contract neither allows nor
+forbids. (3) A replay of a file piece's test-program try recorded before today runs today's
+judge on it, in a folder where a missing file is missing for another reason: it may read
+"does not reproduce". (4) The judge comparing files between a C side and a Rust side has
+unit tests and the one real run below, no end-to-end test of its own. (5) A test program
+could write outside `run/` into the run's temporary folder by `..`: told not to, not
+stopped. (6) Linux: never built.
+
+**As built and proven (2026-11-29).** Two Opus agents (the judge; the request), reviewed
+here; the limits and the exit rule added to the section after the first real answer.
+Formatting, lints, all suites and the guide gate pass on the merged code. On a copy of the
+person's lz4 project, under the sandbox: all eight accepted pieces re-judged green, every
+check detail equal to the person's own. Then u-lz4io's test program asked for again through
+the hand-off, answered by Opus from the request alone: green on the third reply (first: it
+called lz4frame's functions, refused by the shape check; second: it left more than 64
+files). The new test program: 1 171 lines for 215, 74 537 bytes of output for 4 609, 17 of
+18 planted bugs caught for 11, real round trips through compress, decompress, the legacy
+format, both several-file compressors, the several-file decompressor and `--list`. The
+accepted Rust of u-lz4io, judged against it: green, "74537 bytes identical (stderr: 3591
+bytes identical); 21 files identical".

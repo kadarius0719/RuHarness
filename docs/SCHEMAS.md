@@ -2709,6 +2709,12 @@ leaf's builds, prompts and records are byte for byte what they were.
   crate's `rust_crate` digest — the sources, not the archive's bytes, so the record is the
   same on every machine and `state status` compares it without building anything. An
   accepted callee whose crate is refused or does not build is linked, and recorded, as `c`.
+- `driver-validation.json`'s `inputs.toolchain` ends with `observable: stdout+stderr+files`
+  instead of `observable: stdout+stderr` for a unit whose C opens files, when the record was
+  made on or after 2026-11-29: its checks also compared the files each run of the test
+  program left in its own folder. Every other unit's record is unchanged, an older record
+  of such a unit stays valid (freshness does not read this entry), and a verdict's own
+  `toolchain` keeps the shorter entry for every unit.
 - `driver-validation.json`'s `inputs.dependencies` has the same shape, always `kind` `c`:
   validation holds a test program to the original C program. It is fresh only when the
   list equals today's (as are `unit_source` and `driver`); `migrate`'s R6 rule reads it so.
