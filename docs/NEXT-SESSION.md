@@ -228,6 +228,25 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    possible defects in lz4's C, from the chat's repair, unverified: a file name shorter than
    the suffix, and a suffix over 19 characters overrunning the name buffer, in the
    `…MultipleFilenames` functions (the real program always passes `.lz4`).
+   **The twelfth wall, u-lz4io's Rust, the harness disagreeing with itself (same day):** the
+   chat answered blocked ($2.27, try a-1545): the piece opens, reads, seeks, stats and removes
+   files, reads stdin and calls `exit`, and the model's rules forbid `std::fs`,
+   `std::process`, `std::net`, `std::env` and any `extern` block outside the pieces it depends
+   on, for every piece (`crates/harness-llm/src/migrate.rs`, PROHIBITED; the reply screen in
+   `emission.rs` rejects the same words before a build). The judge's own check is not that
+   strict: `capabilities` lets a piece use a class its C uses (`unit_classes`, from the
+   facts). So the contract written for pure leaf functions stops the first piece that does
+   input and output, and the model was right to refuse. The same rule is probably why
+   u-lz4frame reached for Rust's system allocator instead of C's `malloc` and `free`.
+   **A design, at high effort, before any build:** (1) how a piece that does input and output
+   is written: Rust's own file layer where the C used files, or the very calls its C makes
+   declared in `ffi.rs` (the second shares C's stdio buffers with the C still in the program,
+   so the order of output cannot differ; the first is the safer Rust); (2) the prompt, the
+   reply screen and the judge reading one list of what this piece may use, made from the
+   facts; (3) a refusal before any question when a piece needs what the rules cannot grant,
+   so this costs nothing next time; (4) what the card says of a piece that may touch files.
+   lz4 stands at **7 of 9** until then: u-bench (the eleventh wall) and u-lz4io wait on
+   decisions, not on the person.
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 
