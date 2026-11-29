@@ -118,6 +118,32 @@ pub struct RowWords {
     pub shift: Option<(f64, f64, f64)>,
     /// Whether "measure again with 31 runs" applies (build note 12).
     pub offers_more_runs: bool,
+    /// A measured row's own numbers, in the form the C row gives its own:
+    /// `CPU 3.13 s`, then `7.10 MB` when memory was measured — the side's
+    /// medians, from the stored runs. Empty on every other row.
+    pub numbers: Vec<String>,
+    /// The answer as a wide row shows it: the short form, except that
+    /// "about as fast" carries its small difference inside it, `about as
+    /// fast (0.4 % less time)` — never a finding of its own.
+    pub wide: String,
+}
+
+impl RowWords {
+    /// The row's words in `width` columns: its numbers, then its answer
+    /// (`CPU 3.13 s · 7.10 MB · slower 35 % (34–36 %)`). When that is too
+    /// wide the memory goes first, then the CPU time, never the answer; the
+    /// short form when even the wide answer alone does not fit.
+    pub fn line(&self, width: usize) -> String {
+        for keep in (0..=self.numbers.len()).rev() {
+            let mut parts: Vec<&str> = self.numbers[..keep].iter().map(String::as_str).collect();
+            parts.push(&self.wide);
+            let line = parts.join(" · ");
+            if line.chars().count() <= width {
+                return line;
+            }
+        }
+        self.short.clone()
+    }
 }
 
 /// The time answer of a measured row.
@@ -599,6 +625,8 @@ fn fixed(headline: String, short: &str, rank: (u8, f64), answer: &'static str) -
         answer,
         shift: None,
         offers_more_runs: false,
+        numbers: Vec::new(),
+        wide: short.into(),
     }
 }
 
@@ -792,11 +820,13 @@ fn baseline(row: &Row, _cx: &Context) -> RowWords {
     RowWords {
         headline: parts.join(" · "),
         details,
+        wide: short.clone(),
         short,
         rank: (14, 0.0),
         answer: "baseline",
         shift: None,
         offers_more_runs: false,
+        numbers: Vec::new(),
     }
 }
 
@@ -824,14 +854,21 @@ fn measured(row: &Row, cx: &Context) -> RowWords {
             }
         }
     };
-    let headline = time_headline(answer, shift.as_ref(), share_note.as_deref());
+    // Each side's own medians: the CPU times the headline gives, and the
+    // numbers a wide row shows.
+    let c_cpu = stats::median(&values(c, cpu));
+    let o_cpu = stats::median(&values(o, cpu));
+    let headline = time_headline(
+        answer,
+        shift.as_ref(),
+        share_note.as_deref(),
+        c_cpu.zip(o_cpu),
+    );
     let offers = offers_more_runs(answer, runs);
     if let Some(n) = metric_note(metric) {
         details.push(format!("measured in {n}"));
     }
-    // CPU seconds: from the headline on a time answer, else each side's own.
-    let c_cpu = stats::median(&values(c, cpu));
-    let o_cpu = stats::median(&values(o, cpu));
+    // CPU seconds: from the estimate on a time answer, else each side's own.
     let answered = !matches!(
         answer,
         Answer::CantTellEstimate | Answer::ShortRun | Answer::TooFew | Answer::SlowCores
@@ -888,6 +925,24 @@ fn measured(row: &Row, cx: &Context) -> RowWords {
         ));
     }
     let (short_form, rank, answer_name) = time_short(answer, shift.as_ref(), parallel.is_some());
+    // The side's own numbers, in the C row's form: no CPU time, none.
+    let numbers = match o_cpu {
+        Some(t) => std::iter::once(format!("CPU {}", seconds(t)))
+            .chain(mem_o.map(bytes))
+            .collect(),
+        None => Vec::new(),
+    };
+    let wide = match (answer, shift.as_ref()) {
+        (Answer::AboutAsFast, Some(s)) => {
+            let head = format!("about as fast ({})", small_difference(s.percent()));
+            if parallel.is_some() {
+                format!("{head} · parallel")
+            } else {
+                head
+            }
+        }
+        _ => short_form.clone(),
+    };
     RowWords {
         headline,
         details,
@@ -899,6 +954,8 @@ fn measured(row: &Row, cx: &Context) -> RowWords {
             (s.percent(), lo, hi)
         }),
         offers_more_runs: offers,
+        numbers,
+        wide,
     }
 }
 
@@ -975,11 +1032,37 @@ fn share_rule(c: &[Run], o: &[Run], row: &Row) -> (Answer, Option<Shift>, Option
     (Answer::SlowCores, None, Some(format!("{note} — {cause}")))
 }
 
-fn time_headline(answer: Answer, shift: Option<&Shift>, share: Option<&str>) -> String {
+/// The small difference inside "about as fast": `0.4 % less time`, `0.4 %
+/// more time`, or `no difference` when it rounds to 0.0 — from the
+/// estimate, one decimal. It stays inside the words that say the row is
+/// within the line: never a finding of its own.
+pub fn small_difference(x: f64) -> String {
+    let r = (x.abs() * 10.0).round() / 10.0;
+    if r == 0.0 {
+        "no difference".into()
+    } else {
+        format!("{r:.1} % {} time", if x < 0.0 { "less" } else { "more" })
+    }
+}
+
+/// A time answer's full words. `cpus`: the C's and the other side's median
+/// CPU time, in microseconds, when both were measured — an answer gives
+/// both (`: CPU 3.13 s against 2.32 s`), before any share-rule note.
+fn time_headline(
+    answer: Answer,
+    shift: Option<&Shift>,
+    share: Option<&str>,
+    cpus: Option<(f64, f64)>,
+) -> String {
     let m = TIME_MARGIN;
-    let suffix = |s: String| match share {
-        Some(n) => format!("{s} — {n}"),
+    let against = cpus.map(|(c, o)| format!("CPU {} against {}", seconds(o), seconds(c)));
+    let times = |s: String| match &against {
+        Some(a) => format!("{s}: {a}"),
         None => s,
+    };
+    let suffix = |s: String| match share {
+        Some(n) => format!("{} — {n}", times(s)),
+        None => times(s),
     };
     let Some(s) = shift else {
         return match answer {
@@ -993,7 +1076,19 @@ fn time_headline(answer: Answer, shift: Option<&Shift>, share: Option<&str>) -> 
     // end too, so a narrow interval just past the line never reads
     // backwards, and a close call's far end never shows inside the line.
     match answer {
-        Answer::AboutAsFast => format!("about as fast as the C (within {} %)", margin(m)),
+        // The opening words stay as they were: what recognises them still
+        // does. The small difference follows, inside them.
+        Answer::AboutAsFast => {
+            let small = small_difference(x);
+            format!(
+                "about as fast as the C (within {} %): {}",
+                margin(m),
+                match &against {
+                    Some(a) => format!("{a}, {small}"),
+                    None => small,
+                }
+            )
+        }
         Answer::Slower if x >= 99.95 => suffix(format!(
             "{}× as slow {}",
             fmt_fixed(1.0 + x / 100.0, 1),
@@ -1015,12 +1110,12 @@ fn time_headline(answer: Answer, shift: Option<&Shift>, share: Option<&str>) -> 
             } else {
                 (end(-hi, &[0.0, m]), end(-lo, &[m]), "faster")
             };
-            format!(
+            times(format!(
                 "about {} % {word} {} — too close to the {} % line to call",
                 pct(x.abs()),
                 interval(&a, &b, " %"),
                 margin(m)
-            )
+            ))
         }
         Answer::Probably { slower } => {
             let (a, b, word) = if slower {
@@ -1028,12 +1123,12 @@ fn time_headline(answer: Answer, shift: Option<&Shift>, share: Option<&str>) -> 
             } else {
                 (end(-hi, &[0.0]), end(-lo, &[]), "faster")
             };
-            format!(
+            times(format!(
                 "probably {word}, by about {} % {} — not clearly past the {} % line",
                 pct(x.abs()),
                 interval(&a, &b, " %"),
                 margin(m)
-            )
+            ))
         }
         Answer::NoClearDifference => {
             format!(
@@ -1338,11 +1433,13 @@ fn too_short(row: &Row, cx: &Context) -> RowWords {
     RowWords {
         headline,
         details: Vec::new(),
+        wide: short.clone(),
         short,
         rank,
         answer: "too-short",
         shift: None,
         offers_more_runs: false,
+        numbers: Vec::new(),
     }
 }
 
@@ -1412,6 +1509,8 @@ fn behaves_differently(row: &Row, cx: &Context) -> RowWords {
         answer: "behaves-differently",
         shift: None,
         offers_more_runs: false,
+        numbers: Vec::new(),
+        wide: short.into(),
     }
 }
 
@@ -1442,6 +1541,8 @@ fn run_failed(row: &Row, cx: &Context) -> RowWords {
         answer,
         shift: None,
         offers_more_runs: false,
+        numbers: Vec::new(),
+        wide: format!("run failed: {kind}"),
     }
 }
 
@@ -1582,6 +1683,11 @@ mod tests {
         }
     }
 
+    /// A time answer's sentence without the CPU times it ends with.
+    fn sentence(headline: &str) -> &str {
+        headline.split(": CPU ").next().unwrap_or(headline)
+    }
+
     /// A side of `n` runs around `base` cycles, spread ±`spread` (a
     /// fraction) evenly.
     fn side(n: usize, base: f64, spread: f64) -> Vec<Run> {
@@ -1687,32 +1793,132 @@ mod tests {
         let short = "can't tell on a run this short — use a bigger input";
         // (runs, [lo, estimate, hi] %, short, answer, headline, the offer)
         #[rustfmt::skip]
+        // Each answer gives both sides' CPU times: the C's runs are 1e9
+        // cycles, 0.31 s; the other side's median is the estimate's.
+        let t = |o: &str| format!(": CPU {o} s against 0.31 s");
         let cases = [
-            (15, [-1.0, 0.2, 1.5], false, "about-as-fast",
-             "about as fast as the C (within 2 %)".to_string(), false),
-            (15, [4.1, 6.2, 8.3], false, "slower", "slower by 6.2 % (4.1–8.3 %)".into(), false),
-            (15, [-14.0, -12.0, -10.0], false, "faster",
-             "faster: takes 12 % less time (10–14 %)".into(), false),
-            (15, [0.6, 2.3, 3.4], false, "close-call-slower",
-             format!("about 2.3 % slower (0.6–3.4 %) — {cc}"), true),
-            (15, [-3.4, -2.3, -0.6], false, "close-call-faster",
-             format!("about 2.3 % faster (0.6–3.4 %) — {cc}"), true),
-            (15, [0.5, 3.1, 5.5], false, "probably-slower",
-             format!("probably slower, by about 3.1 % (0.5–5.5 %) — {pr}"), true),
-            (15, [-5.5, -3.1, -0.5], false, "probably-faster",
-             format!("probably faster, by about 3.1 % (0.5–5.5 %) — {pr}"), true),
-            (15, [-3.0, 0.5, 4.0], false, "cant-tell-estimate",
-             "can't tell: the estimate is ±4.0 %".into(), true),
-            (31, [-3.0, 0.5, 4.0], false, "no-clear-difference",
-             "no clear difference: within ±4.0 %".into(), false),
-            (31, [0.5, 3.1, 5.5], false, "probably-slower",
-             format!("probably slower, by about 3.1 % (0.5–5.5 %) — {pr}"), false),
-            (31, [-3.4, -2.3, -0.6], false, "close-call-faster",
-             format!("about 2.3 % faster (0.6–3.4 %) — {cc}"), false),
-            (15, [-1.0, 0.2, 1.5], true, "cant-tell-short-run", short.into(), false),
-            (15, [-3.0, 0.5, 4.0], true, "cant-tell-short-run", short.into(), false),
-            (15, [0.6, 2.3, 3.4], true, "close-call-slower",
-             format!("about 2.3 % slower (0.6–3.4 %) — {cc}"), true),
+            (
+                15,
+                [-1.0, 0.2, 1.5],
+                false,
+                "about-as-fast",
+                "about as fast as the C (within 2 %): CPU 0.31 s against 0.31 s, 0.2 % more time"
+                    .to_string(),
+                false,
+            ),
+            (
+                15,
+                [4.1, 6.2, 8.3],
+                false,
+                "slower",
+                format!("slower by 6.2 % (4.1–8.3 %){}", t("0.33")),
+                false,
+            ),
+            (
+                15,
+                [-14.0, -12.0, -10.0],
+                false,
+                "faster",
+                format!("faster: takes 12 % less time (10–14 %){}", t("0.28")),
+                false,
+            ),
+            (
+                15,
+                [0.6, 2.3, 3.4],
+                false,
+                "close-call-slower",
+                format!("about 2.3 % slower (0.6–3.4 %) — {cc}{}", t("0.32")),
+                true,
+            ),
+            (
+                15,
+                [-3.4, -2.3, -0.6],
+                false,
+                "close-call-faster",
+                format!("about 2.3 % faster (0.6–3.4 %) — {cc}{}", t("0.31")),
+                true,
+            ),
+            (
+                15,
+                [0.5, 3.1, 5.5],
+                false,
+                "probably-slower",
+                format!(
+                    "probably slower, by about 3.1 % (0.5–5.5 %) — {pr}{}",
+                    t("0.32")
+                ),
+                true,
+            ),
+            (
+                15,
+                [-5.5, -3.1, -0.5],
+                false,
+                "probably-faster",
+                format!(
+                    "probably faster, by about 3.1 % (0.5–5.5 %) — {pr}{}",
+                    t("0.30")
+                ),
+                true,
+            ),
+            (
+                15,
+                [-3.0, 0.5, 4.0],
+                false,
+                "cant-tell-estimate",
+                "can't tell: the estimate is ±4.0 %".into(),
+                true,
+            ),
+            (
+                31,
+                [-3.0, 0.5, 4.0],
+                false,
+                "no-clear-difference",
+                "no clear difference: within ±4.0 %".into(),
+                false,
+            ),
+            (
+                31,
+                [0.5, 3.1, 5.5],
+                false,
+                "probably-slower",
+                format!(
+                    "probably slower, by about 3.1 % (0.5–5.5 %) — {pr}{}",
+                    t("0.32")
+                ),
+                false,
+            ),
+            (
+                31,
+                [-3.4, -2.3, -0.6],
+                false,
+                "close-call-faster",
+                format!("about 2.3 % faster (0.6–3.4 %) — {cc}{}", t("0.31")),
+                false,
+            ),
+            (
+                15,
+                [-1.0, 0.2, 1.5],
+                true,
+                "cant-tell-short-run",
+                short.into(),
+                false,
+            ),
+            (
+                15,
+                [-3.0, 0.5, 4.0],
+                true,
+                "cant-tell-short-run",
+                short.into(),
+                false,
+            ),
+            (
+                15,
+                [0.6, 2.3, 3.4],
+                true,
+                "close-call-slower",
+                format!("about 2.3 % slower (0.6–3.4 %) — {cc}{}", t("0.32")),
+                true,
+            ),
         ];
         for (n, [lo, est, hi], short, answer, headline, offer) in cases {
             let r = row(
@@ -1805,13 +2011,19 @@ mod tests {
             &UNIT,
         );
         assert_eq!(w.answer, "slower");
-        assert_eq!(w.headline, "slower by 2.0 % (2.01 %)");
+        assert_eq!(
+            w.headline,
+            "slower by 2.0 % (2.01 %): CPU 0.32 s against 0.31 s"
+        );
         assert_eq!(w.short, "slower 2.0 % (2.01 %)");
         // An ordered pair when the ends differ: 2.01 … 2.04.
         let mut p = [2.01; 15];
         p[10..].copy_from_slice(&[2.04; 5]);
         let w = words(&row(flat(15), at(1e9, &p), "macos-v6-cycles", false), &UNIT);
-        assert_eq!(w.headline, "slower by 2.0 % (2.01–2.04 %)");
+        assert_eq!(
+            w.headline,
+            "slower by 2.0 % (2.01–2.04 %): CPU 0.32 s against 0.31 s"
+        );
         assert_eq!(w.short, "slower 2.0 % (2.01–2.04 %)");
         assert!(w.short.chars().count() <= SHORT_WIDTH);
         // Faster, the mirror: 2.01 % less time on every run.
@@ -1820,7 +2032,10 @@ mod tests {
             &UNIT,
         );
         assert_eq!(w.answer, "faster");
-        assert_eq!(w.headline, "faster: takes 2.0 % less time (2.01 %)");
+        assert_eq!(
+            w.headline,
+            "faster: takes 2.0 % less time (2.01 %): CPU 0.31 s against 0.31 s"
+        );
         assert_eq!(w.short, "faster 2.0 % (2.01 %)");
         // Instructions, nearly the same on every run: 1.52 % more and
         // fewer — before, "(1.53–1.5 %)".
@@ -1869,9 +2084,9 @@ mod tests {
         };
         // The design's example: the interval [+240, +300] %.
         let wide: Vec<f64> = (0..15).map(|i| 200.0 + 10.0 * i as f64).collect();
-        assert_eq!(w(&wide).headline, "3.7× as slow (3.4–4.0×)");
+        assert_eq!(sentence(&w(&wide).headline), "3.7× as slow (3.4–4.0×)");
         // Every run exactly twice the C: one number.
-        assert_eq!(w(&[100.0; 15]).headline, "2.0× as slow (2.0×)");
+        assert_eq!(sentence(&w(&[100.0; 15]).headline), "2.0× as slow (2.0×)");
         // A narrow 3.7×: one number, the whole headline.
         let narrow = words(
             &row(
@@ -1882,7 +2097,7 @@ mod tests {
             ),
             &UNIT,
         );
-        assert_eq!(narrow.headline, "3.7× as slow (3.7×)");
+        assert_eq!(sentence(&narrow.headline), "3.7× as slow (3.7×)");
         assert_eq!(narrow.short, "3.7× as slow");
         // A two-cluster Rust: [+3, +250] %, estimate +200 % — the low end
         // shows 1.03×, never "1.0×", which reads as the same speed.
@@ -1892,14 +2107,14 @@ mod tests {
         ];
         let b = w(&bimodal);
         assert_eq!(b.answer, "slower");
-        assert_eq!(b.headline, "3.0× as slow (1.03–3.5×)");
+        assert_eq!(sentence(&b.headline), "3.0× as slow (1.03–3.5×)");
         // A low end of +2.2 % is 1.022×: two decimals at the nearest would
         // show 1.02×, the line itself, so it rounds up past it — 1.03×.
         let mut near = bimodal;
         near[4] = 2.2;
         let n = w(&near);
         assert_eq!(n.answer, "slower");
-        assert_eq!(n.headline, "3.0× as slow (1.03–3.5×)");
+        assert_eq!(sentence(&n.headline), "3.0× as slow (1.03–3.5×)");
         // A low end of exactly +2 % in the pair that sets it comes out a
         // float hair past the line (2.0000000000000053 %), which as a
         // ratio is 1.02 itself: it is past the line, so it still reads one
@@ -1908,7 +2123,7 @@ mod tests {
         on[4] = 2.0;
         let o = w(&on);
         assert_eq!(o.answer, "slower");
-        assert_eq!(o.headline, "3.0× as slow (1.03–3.5×)");
+        assert_eq!(sentence(&o.headline), "3.0× as slow (1.03–3.5×)");
     }
 
     #[test]
@@ -1924,7 +2139,7 @@ mod tests {
         );
         assert_eq!(w.answer, "close-call-slower");
         assert_eq!(
-            w.headline,
+            sentence(&w.headline),
             "about 1.2 % slower (0.5–2.03 %) — too close to the 2 % line to call"
         );
         let faster: Vec<f64> = slower.iter().rev().map(|p| -p).collect();
@@ -1934,7 +2149,7 @@ mod tests {
         );
         assert_eq!(w.answer, "close-call-faster");
         assert_eq!(
-            w.headline,
+            sentence(&w.headline),
             "about 1.2 % faster (0.5–2.03 %) — too close to the 2 % line to call"
         );
     }
@@ -1958,13 +2173,13 @@ mod tests {
         let s = w(known(15, 1.97, 2.5, 3.6));
         assert_eq!(s.answer, "close-call-slower");
         assert_eq!(
-            s.headline,
+            sentence(&s.headline),
             format!("about 2.5 % slower (1.97–3.6 %) — {cc}")
         );
         let f = w(known(15, -3.6, -2.5, -1.97));
         assert_eq!(f.answer, "close-call-faster");
         assert_eq!(
-            f.headline,
+            sentence(&f.headline),
             format!("about 2.5 % faster (1.97–3.6 %) — {cc}")
         );
         // A near end just past 0 % shows a step past it, never "0.0", which
@@ -1972,25 +2187,25 @@ mod tests {
         let s = w(known(15, 0.004, 1.2, 2.5));
         assert_eq!(s.answer, "close-call-slower");
         assert_eq!(
-            s.headline,
+            sentence(&s.headline),
             format!("about 1.2 % slower (0.01–2.5 %) — {cc}")
         );
         let f = w(known(15, -2.5, -1.2, -0.004));
         assert_eq!(f.answer, "close-call-faster");
         assert_eq!(
-            f.headline,
+            sentence(&f.headline),
             format!("about 1.2 % faster (0.01–2.5 %) — {cc}")
         );
         let s = w(known(15, 0.004, 3.1, 6.0));
         assert_eq!(s.answer, "probably-slower");
         assert_eq!(
-            s.headline,
+            sentence(&s.headline),
             format!("probably slower, by about 3.1 % (0.01–6.0 %) — {pr}")
         );
         let f = w(known(15, -6.0, -3.1, -0.004));
         assert_eq!(f.answer, "probably-faster");
         assert_eq!(
-            f.headline,
+            sentence(&f.headline),
             format!("probably faster, by about 3.1 % (0.01–6.0 %) — {pr}")
         );
     }
@@ -3300,6 +3515,8 @@ mod tests {
             answer: "measured",
             shift: None,
             offers_more_runs: false,
+            numbers: Vec::new(),
+            wide: String::new(),
         };
         let base = row(Vec::new(), Vec::new(), "macos-v6-pnorm", false);
         let of = |outcome: &str| {
@@ -3447,5 +3664,140 @@ mod tests {
             words(&r, &cx).headline,
             "the C crashes on big-text (signal 6)"
         );
+    }
+
+    /// lz4's rows (2026-11-29): the C at 2.32 s of CPU on every run, with
+    /// 6.93 MB when memory was measured; the other side `percents` of it,
+    /// with `memory` bytes (`None`: neither side's memory measured).
+    fn lz4_row(percents: &[f64], memory: Option<u64>) -> Row {
+        let base = 2.32e6 * 3_200.0;
+        let with = |runs: Vec<Run>, m: Option<u64>| -> Vec<Run> {
+            runs.into_iter().map(|r| Run { memory: m, ..r }).collect()
+        };
+        row(
+            with(at(base, &[0.0; 15]), memory.map(|_| 6_930_000)),
+            with(at(base, percents), memory),
+            "macos-v6-cycles",
+            false,
+        )
+    }
+
+    #[test]
+    fn a_measured_row_shows_its_own_numbers_then_its_answer() {
+        // Slower: the Rust's own CPU time and memory, then the short form.
+        let slower = words(
+            &lz4_row(&known(15, 34.0, 35.0, 36.0), Some(7_100_000)),
+            &UNIT,
+        );
+        assert_eq!(slower.numbers, ["CPU 3.13 s", "7.10 MB"]);
+        assert_eq!(slower.wide, "slower 35 % (34–36 %)");
+        assert_eq!(
+            slower.line(80),
+            "CPU 3.13 s · 7.10 MB · slower 35 % (34–36 %)"
+        );
+        // Too narrow: the memory goes first, then the CPU time, never the
+        // answer.
+        assert_eq!(slower.line(40), "CPU 3.13 s · slower 35 % (34–36 %)");
+        assert_eq!(slower.line(30), "slower 35 % (34–36 %)");
+        assert_eq!(slower.line(5), "slower 35 % (34–36 %)");
+        // About as fast: the small difference inside its words.
+        let same = words(
+            &lz4_row(&known(15, -1.0, -0.4, 1.0), Some(6_930_000)),
+            &UNIT,
+        );
+        assert_eq!(same.answer, "about-as-fast");
+        assert_eq!(same.short, "about as fast");
+        assert_eq!(
+            same.line(80),
+            "CPU 2.31 s · 6.93 MB · about as fast (0.4 % less time)"
+        );
+        // The wide answer alone too wide: the short form, still the answer.
+        assert_eq!(same.line(20), "about as fast");
+        let more = words(&lz4_row(&known(15, -1.0, 0.4, 1.0), Some(6_930_000)), &UNIT);
+        assert_eq!(more.wide, "about as fast (0.4 % more time)");
+        // Can't tell, without memory: the CPU time alone, as the C row.
+        let unsure = words(&lz4_row(&known(15, -2.1, 0.3, 2.2), None), &UNIT);
+        assert_eq!(unsure.answer, "cant-tell-estimate");
+        assert_eq!(unsure.numbers, ["CPU 2.33 s"]);
+        assert_eq!(unsure.line(80), "CPU 2.33 s · can't tell: ±2.2 %");
+        // Faster, with its existing answer words.
+        let faster = words(
+            &lz4_row(&known(15, -14.0, -12.0, -10.0), Some(6_930_000)),
+            &UNIT,
+        );
+        assert_eq!(
+            faster.line(80),
+            "CPU 2.04 s · 6.93 MB · faster 12 % (10–14 %)"
+        );
+        // A row that is not a measured one keeps today's words alone.
+        let mut r = lz4_row(&known(15, 34.0, 35.0, 36.0), None);
+        r.outcome = "behaves-differently".into();
+        let w = words(&r, &UNIT);
+        assert!(w.numbers.is_empty());
+        assert_eq!(w.line(80), w.short);
+        let mut c = lz4_row(&[0.0; 15], Some(1));
+        c.outcome = "baseline".into();
+        let w = words(
+            &c,
+            &Context {
+                side: Side::C,
+                ..UNIT
+            },
+        );
+        assert!(w.numbers.is_empty());
+        assert_eq!(w.line(80), "CPU 2.32 s · 6.93 MB");
+    }
+
+    #[test]
+    fn the_full_words_give_both_times() {
+        let same = words(
+            &lz4_row(&known(15, -1.0, -0.4, 1.0), Some(6_930_000)),
+            &UNIT,
+        );
+        assert_eq!(
+            same.headline,
+            "about as fast as the C (within 2 %): CPU 2.31 s against 2.32 s, 0.4 % less time"
+        );
+        // Still recognised by its opening words.
+        assert!(same
+            .headline
+            .starts_with("about as fast as the C (within 2 %)"));
+        let slower = words(
+            &lz4_row(&known(15, 34.0, 35.0, 36.0), Some(7_100_000)),
+            &UNIT,
+        );
+        assert_eq!(
+            slower.headline,
+            "slower by 35 % (34–36 %): CPU 3.13 s against 2.32 s"
+        );
+        let faster = words(&lz4_row(&known(15, -14.0, -12.0, -10.0), None), &UNIT);
+        assert_eq!(
+            faster.headline,
+            "faster: takes 12 % less time (10–14 %): CPU 2.04 s against 2.32 s"
+        );
+        // No difference: an estimate that rounds to 0.0, either way.
+        let none = words(&lz4_row(&known(15, -1.0, 0.0, 1.0), None), &UNIT);
+        assert_eq!(none.wide, "about as fast (no difference)");
+        assert_eq!(
+            none.headline,
+            "about as fast as the C (within 2 %): CPU 2.32 s against 2.32 s, no difference"
+        );
+        assert_eq!(small_difference(0.04), "no difference");
+        assert_eq!(small_difference(-0.04), "no difference");
+        assert_eq!(small_difference(-0.06), "0.1 % less time");
+        assert_eq!(small_difference(1.96), "2.0 % more time");
+        // Without CPU times the sentence keeps its small difference inside
+        // "about as fast", and the row has no numbers.
+        let mut r = lz4_row(&known(15, -1.0, -0.4, 1.0), None);
+        for run in r.other.iter_mut().flatten() {
+            run.cpu_us = None;
+        }
+        let w = words(&r, &UNIT);
+        assert_eq!(
+            w.headline,
+            "about as fast as the C (within 2 %): 0.4 % less time"
+        );
+        assert!(w.numbers.is_empty());
+        assert_eq!(w.line(80), "about as fast (0.4 % less time)");
     }
 }

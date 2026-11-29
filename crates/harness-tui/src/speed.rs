@@ -1433,4 +1433,74 @@ mod tests {
             "Speed (2 of 3)"
         );
     }
+
+    /// The full words now end with both CPU times (and "about as fast" with
+    /// its small difference): the interval the unit's header takes from
+    /// them, the short form's split, the summary's word and the parallel
+    /// check still find what they found before.
+    #[test]
+    fn the_parsers_still_read_the_words_with_both_times() {
+        let w = |answer: &'static str, headline: &str, short: &str| RowWords {
+            headline: headline.into(),
+            details: vec!["uses several cores: the words compare total CPU work".into()],
+            short: short.into(),
+            rank: (4, 0.0),
+            answer,
+            shift: None,
+            offers_more_runs: false,
+            numbers: vec!["CPU 3.13 s".into(), "7.10 MB".into()],
+            wide: short.into(),
+        };
+        for (answer, headline, short, interval) in [
+            (
+                "slower",
+                "slower by 35 % (34–36 %): CPU 3.13 s against 2.32 s",
+                "slower 35 % (34–36 %)",
+                Some("(34–36 %)"),
+            ),
+            (
+                "slower",
+                "3.7× as slow (3.4–4.0×): CPU 1.16 s against 0.31 s",
+                "3.7× as slow",
+                Some("(3.4–4.0×)"),
+            ),
+            (
+                "faster",
+                "faster: takes 12 % less time (10–14 %): CPU 2.04 s against 2.32 s",
+                "faster 12 % (10–14 %)",
+                Some("(10–14 %)"),
+            ),
+            (
+                "probably-slower",
+                "probably slower, by about 3.1 % (0.5–5.5 %) — not clearly past the 2 % line: \
+                 CPU 0.32 s against 0.31 s",
+                "probably slower ≈3.1 %",
+                Some("(0.5–5.5 %)"),
+            ),
+            (
+                "close-call-faster",
+                "about 2.3 % faster (0.6–3.4 %) — too close to the 2 % line to call: CPU 0.31 s \
+                 against 0.31 s",
+                "close call: ≈2.3 % faster",
+                Some("(0.6–3.4 %)"),
+            ),
+            (
+                "about-as-fast",
+                "about as fast as the C (within 2 %): CPU 2.31 s against 2.32 s, 0.4 % less time",
+                "about as fast",
+                None,
+            ),
+        ] {
+            let words = w(answer, headline, short);
+            assert_eq!(headline_interval(&words), interval, "{headline}");
+            assert!(is_parallel(&words));
+        }
+        assert_eq!(
+            split_interval("slower 35 % (34–36 %)"),
+            ("slower 35 %", Some("(34–36 %)"))
+        );
+        assert_eq!(split_interval("about as fast"), ("about as fast", None));
+        assert_eq!(summary_kind("about-as-fast"), "about as fast");
+        assert_eq!(summary_kind("slower"), "slower");
+    }
 }

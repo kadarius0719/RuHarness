@@ -5754,7 +5754,7 @@ targets/lzg/
 
 **The question.** Is the program with your Rust in it as fast as the original C?
 
-**You will know the answer when** `harness perf run` prints, for each unit and workload, a line such as `about as fast as the C (within 2 %)` (Step 11.4).
+**You will know the answer when** `harness perf run` prints, for each unit and workload, a line such as `about as fast as the C (within 2 %): CPU …` (Step 11.4).
 
 **Takes** 15–20 minutes, mostly waiting. **Uses Claude:** no. macOS only, for now.
 
@@ -5889,7 +5889,7 @@ harness perf run --target targets/lzg; echo "exit=$?"
 **You should see** many lines scroll past. Look for three things:
 
 1. the first line, `perf: building the C program…`;
-2. for each unit and workload, a line with its answer, such as `perf: u-checksum on best — about as fast as the C (within 2 %)`;
+2. for each unit and workload, a line with its answer and both CPU times, such as `perf: u-checksum on best — about as fast as the C (within 2 %): CPU <n.nn> s against <n.nn> s, <n.n> % less time` (or `more time`, or `no difference`);
 3. the last two lines, `perf: measured 8 rows, 0 too short, 0 behave differently — wrote migration/perf …` and `exit=0`.
 
 The whole screen, shortened (`…` stands for lines left out):
@@ -5908,7 +5908,8 @@ perf: the C on best — CPU about <n.nn> s here today (varies with load) · <nnn
       15 runs
 perf: u-checksum on best — C, u-checksum, C…
 …
-perf: u-checksum on best — about as fast as the C (within 2 %)
+perf: u-checksum on best — about as fast as the C (within 2 %): CPU <n.nn> s
+      against <n.nn> s, <n.n> % less time
 …
 perf: measured 8 rows, 0 too short, 0 behave differently — wrote migration/perf (commit it to keep a history; perf compares what the program prints and how it ends)
 exit=0
@@ -5920,8 +5921,8 @@ The first time, it also says `building the launcher…`: perf builds its own sma
 
 | Answer | Meaning |
 |---|---|
-| `about as fast as the C (within 2 %)` | The difference, whichever way, is under 2 %. |
-| `slower by about 6.2 % (4.1–8.3 %)` | The best guess, and the range it lies in (perf is at least 95 % sure of it). `faster` is the mirror. |
+| `about as fast as the C (within 2 %): CPU <n.nn> s against <n.nn> s, <n.n> % less time` | The difference, whichever way, is under 2 %: too small to call. The two CPU times are the Rust's, then the C's; the small difference stays inside these words. |
+| `slower by 6.2 % (4.1–8.3 %): CPU <n.nn> s against <n.nn> s` | The best guess, and the range it lies in (perf is at least 95 % sure of it). `faster` is the mirror. |
 | `probably slower …` / `close call …` | Slower, but not clearly past the 2 % line — or too close to it to call. |
 | `can't tell: the estimate is ±Y %` | The runs varied too much. It ends with the command to measure again with 31 runs. |
 | `too short to time` | The C ran too briefly. It says how many times bigger the input should be. |
@@ -5949,7 +5950,8 @@ harness perf show --target targets/lzg
 **You should see** every row of Step 11.4 again, each with its words, grouped: the C on each workload first, then the program as it stands, then each unit. A unit's row looks like this:
 
 ```text
-perf: u-checksum on best — about as fast as the C (within 2 %)
+perf: u-checksum on best — about as fast as the C (within 2 %): CPU <n.nn> s
+      against <n.nn> s, <n.n> % less time
       CPU about <n.nn> s → about <n.nn> s (from the estimate)
       · about the same instructions (within 1.5 %)
       · about the same memory (within 5 %) · 15 runs each
@@ -5999,7 +6001,7 @@ harness-tui --target targets/lzg
 
 **Do** these, one press at a time, and check the screen after each:
 
-1. Press `↓` until the **Speed** row, below Features, is highlighted. **You should see** it labelled `Speed (2 of 2)`: both verified units are measured. The View starts with the computer and the Rust compiler the rows were measured with, then `The original C`, `As it stands (2 units)` and each unit, worst first, each workload with its short answer.
+1. Press `↓` until the **Speed** row, below Features, is highlighted. **You should see** it labelled `Speed (2 of 2)`: both verified units are measured. The View starts with the computer and the Rust compiler the rows were measured with, then `The original C`, `As it stands (2 units)` and each unit, worst first, each workload with its own CPU time and memory, then its answer, such as `best  CPU <n.nn> s · <n.nn> MB · about as fast (<n.n> % less time)`.
 2. Press `Tab`. **You should see** the focus move into the View.
 3. Press `↓` onto a row. **You should see** that row's full sentence below the list.
 4. Press `Esc`. **You should see** the focus back on the Files list, on the Speed row.

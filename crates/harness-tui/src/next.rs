@@ -488,6 +488,26 @@ impl App {
     fn speed_advice(&self) -> Option<Advice> {
         use crate::speed::{Group, SideKey};
         let model = &self.speed;
+        // While a measurement runs: what is happening and how far it is,
+        // in the count the tree's Speed row gives.
+        if model.measuring {
+            let so_far = match &model.group {
+                Group::Units { measured, of } => Some(format!(
+                    "{measured} of {of} piece{} measured",
+                    if *of == 1 { "" } else { "s" }
+                )),
+                Group::COnly => Some("only the C measured so far".into()),
+                Group::NotYetRun => Some(String::new()),
+                _ => None,
+            };
+            if let Some(so_far) = so_far {
+                let sep = if so_far.is_empty() { "" } else { "; " };
+                return Some(advice(
+                    format!("measuring speed — {so_far}{sep}rows appear as each finishes"),
+                    None,
+                ));
+            }
+        }
         Some(match &model.group {
             Group::NoFile => self
                 .proposal_advice(crate::app::features_edit::DraftKind::Workloads)

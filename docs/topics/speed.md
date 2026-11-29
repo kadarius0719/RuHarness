@@ -27,9 +27,11 @@ For each workload perf runs the original C alone, then each verified unit's Rust
 
 | Kind | Reads like | What to do |
 |---|---|---|
-| An answer | `about as fast as the C (within 2 %)`, `slower by about 6.2 % (4.1–8.3 %)`, `faster …`, `probably slower …`, `close call …` | Nothing, or decide whether it matters. The range is where the true value lies; perf is at least 95 % sure of it. |
+| An answer | `about as fast as the C (within 2 %): CPU 0.85 s against 0.86 s, 0.4 % less time`, `slower by 6.2 % (4.1–8.3 %): CPU 0.91 s against 0.86 s`, `faster …`, `probably slower …`, `close call …` | Nothing, or decide whether it matters. The range is where the true value lies; perf is at least 95 % sure of it. The two CPU times are the Rust's, then the C's. |
 | Can't tell | `can't tell: the estimate is ±Y %` | The runs varied too much: measure again on a quiet computer; the line gives the command for 31 runs. |
 | Too short | `too short to time` | The C ran too briefly (perf wants half a second of CPU time, or a billion instructions): use a bigger input. More runs will not help. |
+
+"About as fast" still says how small the difference was (`0.4 % less time`, `0.4 % more time`, or `no difference`), always inside its own words: under the 2 % line, perf cannot say it is real. In the cockpit's Speed view each measured row gives its own numbers first, the way the C's row does, then its answer: `best  CPU 0.85 s · 1.20 MB · about as fast (0.4 % less time)`. In a narrow pane the memory goes first, then the CPU time, never the answer.
 
 One more line can appear, and it is not about speed: `behaves differently` means the Rust printed or ended differently from the C on that workload. The judge never runs your workloads, so only perf can find this; both outputs are kept in `migration/build/.perf-out/`.
 
@@ -45,7 +47,7 @@ These boxes assume the guided liblzg run, with both units verified and the input
 harness perf run --target targets/lzg; echo "exit=$?"
 ```
 
-Look for: a line per unit and workload such as `perf: u-checksum on best — about as fast as the C (within 2 %)`, and at the end `perf: measured 8 rows, 0 too short, 0 behave differently …` and `exit=0`.
+Look for: a line per unit and workload such as `perf: u-checksum on best — about as fast as the C (within 2 %): CPU …`, and at the end `perf: measured 8 rows, 0 too short, 0 behave differently …` and `exit=0`.
 
 ```bash
 harness perf show --target targets/lzg

@@ -2658,17 +2658,23 @@ fn speed_side_label(side: &speed::SideKey) -> String {
     }
 }
 
-/// One row of the Speed View: the workload, its short form (dimmed with
-/// "out of date: …" when stale), and its last-try or found-before line.
+/// One row of the Speed View: the workload, a measured row's own numbers
+/// and its answer (the short form alone, dimmed with "out of date: …",
+/// when stale), and its last-try or found-before line.
 fn speed_row_lines(row: &speed::SpeedRow, column: usize, width: usize) -> Vec<Line<'static>> {
     let name = ellipsis(
         &display::line(&row.workload),
         column.saturating_sub(2).max(4),
     );
     let pad = column.saturating_sub(width_of(&name));
-    let mut spans = vec![Span::raw(format!("  {name}{}", " ".repeat(pad)))];
+    let lead = format!("  {name}{}", " ".repeat(pad));
+    let room = width.saturating_sub(width_of(&lead));
+    let mut spans = vec![Span::raw(lead)];
     if row.out_of_date.is_empty() {
-        spans.push(Span::raw(row.words.short.clone()));
+        // A measured row's own numbers, then its answer, as wide as the
+        // pane allows (memory goes first, then the CPU time); uncoloured,
+        // so "about as fast"'s small difference never reads as a finding.
+        spans.push(Span::raw(row.words.line(room)));
     } else {
         spans.push(Span::styled(row.words.short.clone(), muted()));
         spans.push(Span::styled(
@@ -11554,8 +11560,10 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             screen.contains("not measured yet — Measure speed on this row measures"),
             "{screen}"
         );
+        // The Rust's own CPU time, then its answer; the memory left out
+        // for want of room.
         assert!(
-            screen.contains("big-text    slower 6.2 % (5.6–6.8 %)"),
+            screen.contains("big-text    CPU 1.29 s · slower 6.2 % (5.6–6.8 %)"),
             "{screen}"
         );
     }
@@ -11627,6 +11635,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "CPU 12.4 s · 124 MB",
         ] {
             row.words.short = short.into();
+            row.words.wide = short.into();
             let lines = speed_row_lines(&row, column, 54);
             let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
             assert_eq!(first, format!("  {LONG_WORKLOAD}  {short}"));
@@ -11643,6 +11652,132 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                 "last try: the C ends or prints differently from one run to the next"
             );
         }
+    }
+
+    /// A measured row shows its own numbers in the C row's form, then its
+    /// answer: lz4's three rows as the person saw them (2026-11-29), with
+    /// and without memory, and in a narrow pane memory goes first, then the
+    /// CPU time, never the answer. An out-of-date row keeps its short form.
+    #[test]
+    fn a_measured_row_shows_its_numbers_beside_its_answer() {
+        let app = app_of("targets/zopfli", "speed-numbers");
+        let app = write_speed_golden(&app);
+        let mut row = app
+            .speed
+            .row(&crate::speed::SideKey::C, "big-text")
+            .unwrap()
+            .clone();
+        row.words.details.clear();
+        row.workload = "hc12-big".into();
+        let line = |row: &crate::speed::SpeedRow, width: usize| -> String {
+            speed_row_lines(row, "hc12-big".len() + 2, width)[0]
+                .spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect()
+        };
+        let set = |row: &mut crate::speed::SpeedRow, numbers: &[&str], wide: &str, short: &str| {
+            row.words.numbers = numbers.iter().map(|s| s.to_string()).collect();
+            row.words.wide = wide.into();
+            row.words.short = short.into();
+        };
+        set(
+            &mut row,
+            &["CPU 3.13 s", "7.10 MB"],
+            "slower 35 % (34–36 %)",
+            "slower 35 % (34–36 %)",
+        );
+        assert_eq!(
+            line(&row, 80),
+            "  hc12-big  CPU 3.13 s · 7.10 MB · slower 35 % (34–36 %)"
+        );
+        assert_eq!(
+            line(&row, 46),
+            "  hc12-big  CPU 3.13 s · slower 35 % (34–36 %)"
+        );
+        assert_eq!(line(&row, 45), "  hc12-big  slower 35 % (34–36 %)");
+        set(
+            &mut row,
+            &["CPU 2.31 s", "6.93 MB"],
+            "about as fast (0.4 % less time)",
+            "about as fast",
+        );
+        assert_eq!(
+            line(&row, 80),
+            "  hc12-big  CPU 2.31 s · 6.93 MB · about as fast (0.4 % less time)"
+        );
+        assert_eq!(line(&row, 30), "  hc12-big  about as fast");
+        row.workload = "hc9-big".into();
+        set(
+            &mut row,
+            &["CPU 1.25 s"],
+            "can't tell: ±2.2 %",
+            "can't tell: ±2.2 %",
+        );
+        assert_eq!(
+            line(&row, 80),
+            "  hc9-big   CPU 1.25 s · can't tell: ±2.2 %"
+        );
+        // Out of date: today's words, the numbers left out.
+        row.out_of_date = vec!["your workload changed".into()];
+        assert_eq!(
+            line(&row, 80),
+            "  hc9-big   can't tell: ±2.2 % · out of date: your workload changed"
+        );
+        // The whole Speed view, from the stored rows: u001's slower row
+        // gives the Rust's own CPU time and memory.
+        let mut app = write_speed_results(&app, false);
+        app.select(Selection::Speed);
+        let screen = text(&render(&mut app, 160, 40));
+        assert!(
+            screen.contains("big-text    CPU 1.29 s · 12.4 MB · slower 6.2 % (5.6–6.8 %)"),
+            "{screen}"
+        );
+        // The C row as before.
+        assert!(
+            screen.contains("big-text    CPU 1.22 s · 12.4 MB"),
+            "{screen}"
+        );
+    }
+
+    /// While a measurement runs, the Next line says what is happening and
+    /// how far it is, in the count the tree's Speed row gives.
+    #[test]
+    fn the_next_line_while_measuring_says_how_far_it_is() {
+        let app = app_of("targets/zopfli", "speed-measuring");
+        let mut app = write_speed_results(&app, false);
+        assert_eq!(app.speed.label(), "Speed (1 of 1)");
+        app.speed.measuring = true;
+        app.select(Selection::Speed);
+        let speed_next = |app: &App| app.advice(&Selection::Speed).unwrap().text;
+        let next = app.advice(&Selection::Speed).unwrap();
+        assert_eq!(
+            next.text,
+            "measuring speed — 1 of 1 piece measured; rows appear as each finishes"
+        );
+        assert_eq!(next.action, None);
+        let screen = text(&render(&mut app, 160, 40));
+        assert!(
+            screen.contains(
+                "Next: Measuring speed — 1 of 1 piece measured; rows appear as each finishes"
+            ),
+            "{screen}"
+        );
+        assert!(!screen.contains("Nothing to do"), "{screen}");
+        app.speed.group = crate::speed::Group::Units { measured: 2, of: 8 };
+        assert_eq!(
+            speed_next(&app),
+            "measuring speed — 2 of 8 pieces measured; rows appear as each finishes"
+        );
+        app.speed.group = crate::speed::Group::NotYetRun;
+        assert_eq!(
+            speed_next(&app),
+            "measuring speed — rows appear as each finishes"
+        );
+        // Done: the usual words again.
+        app.speed.measuring = false;
+        app.speed.group = crate::speed::Group::Units { measured: 1, of: 1 };
+        assert!(!speed_next(&app).starts_with("measuring speed"));
     }
 
     /// Help's glossary has an entry for each can't-tell short form, each
