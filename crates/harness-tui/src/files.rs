@@ -345,15 +345,18 @@ pub enum Busy {
     },
     /// `verify <this piece>`: its Re-check.
     Rechecking,
-    /// Any other command, another piece's, or a line of an unexpected
-    /// shape: a harness command is writing the records.
+    /// Any other command that names this piece: a harness command is
+    /// writing its records.
     Writing,
 }
 
 impl Busy {
-    /// The busy state of piece `unit` from the holder's `command` line.
-    /// Never panics: a line of any other shape is [`Busy::Writing`].
-    pub fn of_command(command: &str, unit: &str) -> Busy {
+    /// The busy state of piece `unit` from the holder's `command` line:
+    /// `None` when the command does not name this piece (its second word
+    /// is another piece's id, or the line has another shape) — a writer at
+    /// work elsewhere explains nothing about this piece, which keeps the
+    /// state its records give it. Never panics.
+    pub fn of_command(command: &str, unit: &str) -> Option<Busy> {
         let words: Vec<&str> = command.split_whitespace().collect();
         let an_id = |s: &str| {
             s.len() > 2
@@ -362,11 +365,12 @@ impl Busy {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
         };
         match words.as_slice() {
-            ["promote", u, attempt] if *u == unit && an_id(attempt) => Busy::Accepting {
+            ["promote", u, attempt] if *u == unit && an_id(attempt) => Some(Busy::Accepting {
                 attempt: (*attempt).to_string(),
-            },
-            ["verify", u] if *u == unit => Busy::Rechecking,
-            _ => Busy::Writing,
+            }),
+            ["verify", u] if *u == unit => Some(Busy::Rechecking),
+            [_, u, ..] if *u == unit => Some(Busy::Writing),
+            _ => None,
         }
     }
 
@@ -835,8 +839,12 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     }
     // A live writer is writing its records right now: whatever looked
     // inconsistent is that write, not a cause to fix.
-    if let Some(holder) = &r.write_in_flight {
-        return UnitState::Busy(Busy::of_command(&holder.command, &unit.unit.id));
+    if let Some(busy) = r
+        .write_in_flight
+        .as_ref()
+        .and_then(|holder| Busy::of_command(&holder.command, &unit.unit.id))
+    {
+        return UnitState::Busy(busy);
     }
     if let Some(id) = &r.promotion_interrupted {
         return UnitState::Attention(Cause::PromotionInterrupted {
@@ -1749,6 +1757,15 @@ mod tests {
             assert_eq!(s.glyph(), "…");
             assert_eq!(s.word(), "being accepted");
         }
+        // A writer at work on another piece explains nothing here: a piece
+        // that is out of date stays so, said as needing attention.
+        let mut elsewhere = clean.clone();
+        elsewhere.report.verdict.stale = vec!["features".into()];
+        elsewhere.report.write_in_flight = Some(holder("verify u-other"));
+        assert_eq!(
+            unit_state(&elsewhere),
+            UnitState::Attention(Cause::StaleVerdict)
+        );
         // Blocked still comes first.
         let mut blocked = clean.clone();
         blocked.report.status = "blocked".into();
@@ -1756,11 +1773,12 @@ mod tests {
         assert_eq!(unit_state(&blocked), UnitState::Blocked);
     }
 
-    /// The holder's command line says which: an Accept, a Re-check, or any
-    /// other writer (another piece's, or a line of an odd shape).
+    /// The holder's command line says which: this piece's Accept, its
+    /// Re-check, or another command that names it; a command about another
+    /// piece is not about this one.
     #[test]
     fn a_busy_piece_says_what_is_writing_it() {
-        let accept = Busy::of_command("promote u-lz4io a-75060e53adfc", "u-lz4io");
+        let accept = Busy::of_command("promote u-lz4io a-75060e53adfc", "u-lz4io").expect("busy");
         assert_eq!(accept.word(), "being accepted");
         assert_eq!(
             accept.lead(),
@@ -1775,33 +1793,47 @@ mod tests {
             accept.grey(),
             "it is being accepted — wait for that to finish"
         );
-        let verify = Busy::of_command("verify u-lz4io", "u-lz4io");
+        let verify = Busy::of_command("verify u-lz4io", "u-lz4io").expect("busy");
         assert_eq!(verify, Busy::Rechecking);
         assert_eq!(verify.word(), "being re-checked");
         assert_eq!(verify.lead(), "being re-checked");
-        let other = Busy::of_command("migrate u-lz4io", "u-lz4io");
+        let other = Busy::of_command("migrate u-lz4io", "u-lz4io").expect("busy");
         assert_eq!(other, Busy::Writing);
         assert_eq!(other.word(), "busy");
         assert_eq!(
             other.lead(),
             "busy — a harness command is writing its records"
         );
-        // Odd shapes are the third case, never a panic.
+        // An odd line that still names this piece is the third case; a
+        // line that names another piece, or none, is not about it. Never a
+        // panic.
         for odd in [
-            "",
-            "   ",
-            "promote",
             "promote u-lz4io",
             "promote u-lz4io a-",
             "promote u-lz4io a-75?0",
             "promote u-lz4io a-7506 extra",
+            "promote\tu-lz4io\t\u{fffd}",
+        ] {
+            assert_eq!(
+                Busy::of_command(odd, "u-lz4io"),
+                Some(Busy::Writing),
+                "{odd:?}"
+            );
+        }
+        for elsewhere in [
+            "",
+            "   ",
+            "promote",
+            "verify",
             "promote u-other a-75060e53adfc",
             "verify u-other",
-            "verify",
-            "promote\tu-lz4io\t\u{fffd}",
             "a very long line ?????????????????????????????????????????????????????????????",
         ] {
-            assert_eq!(Busy::of_command(odd, "u-lz4io"), Busy::Writing, "{odd:?}");
+            assert_eq!(
+                Busy::of_command(elsewhere, "u-lz4io"),
+                None,
+                "{elsewhere:?}"
+            );
         }
         for b in [&accept, &verify, &other] {
             for words in [
