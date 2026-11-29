@@ -214,6 +214,20 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    timing columns are masked; (2) the row still says "Next: Make the test program" after a
    blocked try, sending the person round again: after a test program is answered blocked the
    row should say why and offer what is left.
+   **u-lz4io's test program, the weakest of the run (same day):** kept after two repairs
+   ($2.76), and thin by the chat's own word: it caught 11 of 18 deliberate breaks (61%; the
+   floor is 60%; u-lz4frame 14 of 16, u-xxhash 15 of 15). It checks the setters exactly and
+   gives the file functions only names that do not exist. The 15 scenarios run 15 of its 28
+   exported functions. Left to error paths alone: `LZ4IO_compressFilename_extRess_MT` (202
+   lines), the three `…MultipleFilenames` functions (158 lines) and
+   `LZ4IO_displayCompressedFilesInfo` (53). To do, mine: scenarios for them (`--list` on a
+   project file, `-m`, `-m -d`, `-l -m`, a threaded run if this build has one), which needs
+   the limit of 16 scenarios raised (one slot is left) and perhaps two inputs for a scenario;
+   an accepted piece is re-checked by a new scenario, so accepting first loses nothing. And
+   the card should say how many breaks a test program caught, not only "ready". Two more
+   possible defects in lz4's C, from the chat's repair, unverified: a file name shorter than
+   the suffix, and a suffix over 19 characters overrunning the name buffer, in the
+   `…MultipleFilenames` functions (the real program always passes `.lz4`).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 
