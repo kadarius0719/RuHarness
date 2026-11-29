@@ -45,7 +45,11 @@
 //!   without it were judged by the stdout-only oracle;
 //! - every run of a built binary is confined (module `confine`, R1): a fresh
 //!   per-run `TMPDIR`, no reads under the home dir or the target root beyond
-//!   the binary and its listed inputs;
+//!   the binary and its listed inputs; a unit's test program (the driver)
+//!   starts every run in its own empty folder inside that temp dir, never
+//!   the project, and what a run leaves there is compared too, times aside
+//!   (2026-11-29; a file unit's validation records `observable:
+//!   stdout+stderr+files`);
 //! - two new gating checks right after `symbol-set`, each ending the run on
 //!   failure: `capabilities` (R2, module `capabilities`) and `driver-shape`
 //!   (R1, module `shape`);
@@ -111,7 +115,7 @@ pub use probebuild::{
 pub use sandbox::sandbox_mode;
 pub use validate::validate_driver;
 
-use confine::Confinement;
+use confine::{Confinement, DriverRun};
 use exec::{RunFailure, RunOutput, Runner};
 use features::{feature_step, FeatureStepCtx};
 use harness_core::config::flags::Flag;
@@ -144,6 +148,13 @@ pub(crate) const CFLAGS_TOOLCHAIN_ENTRY: &str = "cflags: -ffp-contract=off";
 /// The `inputs.toolchain` entry recording what a clean run is judged on
 /// (differential checks and driver validation): both streams.
 pub(crate) const OBSERVABLE_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr";
+
+/// The entry that ends a driver validation's `inputs.toolchain` instead of
+/// [`OBSERVABLE_TOOLCHAIN_ENTRY`] for a unit with the file grant: its test
+/// program's runs were also compared on the files they left. A verdict's
+/// list never carries it (an accepted file unit's verdict keeps its bytes).
+pub(crate) const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str =
+    harness_core::driver::OBSERVABLE_FILES_TOOLCHAIN_ENTRY;
 
 /// The sanitizer build flags (verify's `sanitizers` check and
 /// `validate_driver`'s use the same).
@@ -1123,7 +1134,14 @@ impl CAbiDifferential {
                     &driver_lint_names(unit),
                     &unit_header_names(target, &facts, unit),
                 );
-                shape::shape_check(shape::object_violations(&syms, &unit.link_symbols()), lint)
+                shape::shape_check(
+                    shape::object_violations(
+                        &syms,
+                        &unit.link_symbols(),
+                        harness_core::grants::file_grant(&facts, unit),
+                    ),
+                    lint,
+                )
             }
         };
         let shape_ok = shape_check.passed;
@@ -1194,18 +1212,23 @@ impl CAbiDifferential {
             });
             return Ok(finish(inputs, checks));
         }
+        // Each run in its own empty folder; what both left is compared too.
         match (
-            confined.run(&build.join("drv_c"), &[], &[])?,
-            confined.run(&build.join("drv_rs"), &[], &[])?,
+            confined.run_driver(&build.join("drv_c"))?,
+            confined.run_driver(&build.join("drv_rs"))?,
         ) {
-            (Ok(out_c), Ok(out_rs)) => {
-                write_file(&build.join("drv_c.out"), &out_c.stdout)?;
-                write_file(&build.join("drv_rs.out"), &out_rs.stdout)?;
-                write_file(&build.join("drv_c.err"), &out_c.stderr)?;
-                write_file(&build.join("drv_rs.err"), &out_rs.stderr)?;
-                checks.push(run_diff_check("differential-driver", &out_c, &out_rs));
+            (Ok(c), Ok(rs)) => {
+                write_file(&build.join("drv_c.out"), &c.out.stdout)?;
+                write_file(&build.join("drv_rs.out"), &rs.out.stdout)?;
+                write_file(&build.join("drv_c.err"), &c.out.stderr)?;
+                write_file(&build.join("drv_rs.err"), &rs.out.stderr)?;
+                checks.push(driver_diff_check("differential-driver", &c, &rs));
             }
-            (c, r) => checks.push(run_failure_check("differential-driver", c, r)),
+            (c, r) => checks.push(run_failure_check(
+                "differential-driver",
+                c.map(|c| c.out),
+                r.map(|r| r.out),
+            )),
         }
 
         // 6. Whole-program (opt-in, R8): all C vs (all minus replaces) +
@@ -1230,7 +1253,9 @@ impl CAbiDifferential {
         let san_flags: Vec<String> = SANITIZER_FLAGS.iter().map(|s| (*s).to_string()).collect();
         let san_bin = build.join("drv_c_san");
         match cc(&san_bin, &drv_c_inputs, &san_flags) {
-            Ok(()) => checks.push(sanitizer_check(confined.run(&san_bin, &[], &[])?)),
+            Ok(()) => checks.push(sanitizer_check(
+                confined.run_driver(&san_bin)?.map(|run| run.out),
+            )),
             Err(e) => checks.push(Check {
                 name: "sanitizers".into(),
                 passed: false,
@@ -1774,6 +1799,41 @@ fn run_diff_check(name: &str, c_side: &RunOutput, candidate: &RunOutput) -> Chec
         } else {
             format!("{}; {stderr}", stdout.detail)
         },
+    }
+}
+
+/// [`run_diff_check`] of two test-program runs, and then the files each
+/// left in its own folder, times aside: a difference fails the check in the
+/// words of [`left::two_run_differences`]; more files than a look reads on
+/// either side fails it too. A pass whose runs left nothing reads as
+/// [`run_diff_check`]'s, byte for byte; one that left files adds how many.
+fn driver_diff_check(name: &str, c_side: &DriverRun, candidate: &DriverRun) -> Check {
+    let streams = run_diff_check(name, &c_side.out, &candidate.out);
+    if !streams.passed {
+        return streams;
+    }
+    let failed = |detail: String| Check {
+        name: name.into(),
+        passed: false,
+        detail,
+    };
+    if c_side.left == left::Left::TooMuch {
+        return failed(format!("C-side run: {}", left::too_much_words()));
+    }
+    if candidate.left == left::Left::TooMuch {
+        return failed(format!("candidate run: {}", left::too_much_words()));
+    }
+    let words = left::two_run_differences(&c_side.left, &candidate.left);
+    if !words.is_empty() {
+        return failed(format!(
+            "the output is identical, but the candidate's test program left other files than the \
+             C side's: {}",
+            words.join("; ")
+        ));
+    }
+    Check {
+        detail: streams.detail + &left::identical_files_tail(&c_side.left),
+        ..streams
     }
 }
 
@@ -2346,6 +2406,77 @@ mod tests {
             "outputs differ (lens 3 vs 3, first diff at byte 2); \
              stderr differs (lens 2 vs 2, first diff at byte 1)"
         );
+    }
+
+    /// The judge's comparison of two test-program runs: a pass that left no
+    /// file reads exactly as before; one that left files says how many; a
+    /// difference in them, or too many on either side, fails in plain words.
+    #[test]
+    fn driver_diff_check_compares_the_files_left_and_keeps_its_words() {
+        let entry = |bytes: &[u8], secs: u64| left::Entry {
+            path: b"out.txt".to_vec(),
+            kind: left::Kind::File,
+            mode: 0o644,
+            size: bytes.len() as u64,
+            content: Some(hash::bytes_hash(bytes)),
+            target: None,
+            mtime: Some(std::time::UNIX_EPOCH + Duration::from_secs(secs)),
+        };
+        let run = |o: &[u8], left: left::Left| DriverRun {
+            out: RunOutput {
+                stdout: o.to_vec(),
+                stderr: Vec::new(),
+            },
+            left,
+        };
+        let none = || left::Left::Entries(Vec::new());
+        let ok = driver_diff_check("x", &run(b"4609", none()), &run(b"4609", none()));
+        assert_eq!((ok.passed, ok.detail.as_str()), (true, "4 bytes identical"));
+        let one = |bytes: &[u8], secs| left::Left::Entries(vec![entry(bytes, secs)]);
+        let ok = driver_diff_check(
+            "x",
+            &run(b"4609", one(b"ab", 1)),
+            &run(b"4609", one(b"ab", 2)),
+        );
+        assert_eq!(
+            (ok.passed, ok.detail.as_str()),
+            (true, "4 bytes identical; 1 file identical"),
+            "times aside"
+        );
+        let two = left::Left::Entries(vec![entry(b"a", 1), {
+            let mut e = entry(b"b", 1);
+            e.path = b"z".to_vec();
+            e
+        }]);
+        let ok = driver_diff_check("x", &run(b"o", two.clone()), &run(b"o", two));
+        assert_eq!(ok.detail, "1 bytes identical; 2 files identical");
+        let bad = driver_diff_check("x", &run(b"o", one(b"ab", 1)), &run(b"o", one(b"", 1)));
+        assert!(!bad.passed);
+        assert_eq!(
+            bad.detail,
+            "the output is identical, but the candidate's test program left other files than the \
+             C side's: file 1 of 1 differs: contents (sizes 2 vs 0)"
+        );
+        let missing = driver_diff_check("x", &run(b"o", one(b"ab", 1)), &run(b"o", none()));
+        assert!(
+            missing.detail.ends_with("files left differ (1 vs 0)"),
+            "{}",
+            missing.detail
+        );
+        // A stream difference keeps its own words.
+        let streams = driver_diff_check("x", &run(b"a", one(b"ab", 1)), &run(b"b", none()));
+        assert_eq!(
+            streams.detail,
+            "outputs differ (lens 1 vs 1, first diff at byte 0)"
+        );
+        let limit = "the test program left more files than the limit of 64, or more than 256 MiB";
+        let c_much = driver_diff_check("x", &run(b"o", left::Left::TooMuch), &run(b"o", none()));
+        assert_eq!(
+            (c_much.passed, c_much.detail),
+            (false, format!("C-side run: {limit}"))
+        );
+        let rs_much = driver_diff_check("x", &run(b"o", none()), &run(b"o", left::Left::TooMuch));
+        assert_eq!(rs_much.detail, format!("candidate run: {limit}"));
     }
 
     #[test]

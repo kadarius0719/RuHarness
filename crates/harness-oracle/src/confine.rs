@@ -7,6 +7,9 @@
 //! may read nothing under the user's home or the target root except the
 //! binary itself and the explicitly listed input files (a whole-program
 //! sample), and may `exec` nothing but itself ([`crate::sandbox::render_run_profile`]).
+//! A unit's test program ([`Confinement::run_driver`]) starts in an empty
+//! folder of that temp dir, never the project, and what it leaves there is
+//! looked at before the dir is removed.
 //!
 //! This closes a real hole: before M4 a run could read the target root, so a
 //! Rust candidate could open the previous turn's `migration/build/<unit>/
@@ -73,13 +76,39 @@ impl Confinement<'_> {
         inputs: &[PathBuf],
         extras: &Extras<'_>,
     ) -> Result<(Result<RunOutput, RunFailure>, Option<Collected>), Error> {
-        let (tmp, run, collected) = self.run_raw_with(bin, args, inputs, extras)?;
-        let path = tmp.as_os_str().as_encoded_bytes();
-        let run = run.map(|out| RunOutput {
-            stdout: replace_bytes(&out.stdout, path, TMPDIR_TOKEN),
-            stderr: replace_bytes(&out.stderr, path, TMPDIR_TOKEN),
-        });
-        Ok((run, collected))
+        let (tmp, run, collected, _) = self.run_raw_with(bin, args, inputs, extras, false)?;
+        Ok((run.map(|out| tokenized(&tmp, out)), collected))
+    }
+
+    /// Run a built test program (the unit's driver, a build of it, a
+    /// mutant's program) with no arguments: [`Confinement::run_driver_with`]
+    /// without extras.
+    pub(crate) fn run_driver(&self, bin: &Path) -> Result<Result<DriverRun, RunFailure>, Error> {
+        Ok(self.run_driver_with(bin, &[], &Extras::default())?.0)
+    }
+
+    /// Run a built test program as [`Confinement::run_with`] does — the
+    /// same temp dir as `TMPDIR`, the same profile, the same `$TMPDIR`
+    /// rewriting of both streams — but with its working directory a fresh,
+    /// empty folder ([`SCENARIO_CWD`]) inside that temp dir, never the
+    /// project: every run starts empty and sees no other run's files. What
+    /// it left in that folder is looked at once the child is gone, before
+    /// the temp dir is removed ([`DriverRun::left`]).
+    pub(crate) fn run_driver_with(
+        &self,
+        bin: &Path,
+        inputs: &[PathBuf],
+        extras: &Extras<'_>,
+    ) -> Result<(Result<DriverRun, RunFailure>, Option<Collected>), Error> {
+        let (tmp, run, collected, left) = self.run_raw_with(bin, &[], inputs, extras, true)?;
+        let left = left.unwrap_or(Left::TooMuch);
+        Ok((
+            run.map(|out| DriverRun {
+                out: tokenized(&tmp, out),
+                left,
+            }),
+            collected,
+        ))
     }
 
     /// [`Confinement::run`] without the temp dir replacement; also returns
@@ -91,17 +120,21 @@ impl Confinement<'_> {
         args: &[&str],
         inputs: &[PathBuf],
     ) -> Result<Result<(PathBuf, RunOutput), RunFailure>, Error> {
-        let (tmp, run, _) = self.run_raw_with(bin, args, inputs, &Extras::default())?;
+        let (tmp, run, _, _) = self.run_raw_with(bin, args, inputs, &Extras::default(), false)?;
         Ok(run.map(|out| (tmp, out)))
     }
 
-    /// The run itself: `(removed temp dir path, how it ended, collected file)`.
+    /// The run itself: `(removed temp dir path, how it ended, collected
+    /// file, what it left)`. With `in_folder` its working directory is a
+    /// fresh, empty [`SCENARIO_CWD`] inside its temp dir, looked at after
+    /// the run (the last field); without, the runner's own `cwd` and `None`.
     fn run_raw_with(
         &self,
         bin: &Path,
         args: &[&str],
         inputs: &[PathBuf],
         extras: &Extras<'_>,
+        in_folder: bool,
     ) -> Result<RawRun, Error> {
         for (name, _) in extras.env {
             if matches!(*name, "TMPDIR" | "PATH") || !name.starts_with("RUHARNESS_") {
@@ -118,6 +151,13 @@ impl Confinement<'_> {
             }
         }
         let tmp = RunTmp::create()?;
+        let folder = if in_folder {
+            let cwd = tmp.path().join(SCENARIO_CWD);
+            std::fs::create_dir(&cwd).map_err(|e| Error::io(&cwd, e))?;
+            Some(cwd)
+        } else {
+            None
+        };
         let profile = match self.host {
             Some(host) => Some(sandbox::render_run_profile(&RunSpec {
                 host,
@@ -130,15 +170,44 @@ impl Confinement<'_> {
         };
         let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("TMPDIR", tmp.path().as_os_str())];
         env.extend(extras.env.iter().copied());
-        let out = self
-            .runner
-            .built_with_env(bin, args, profile.as_deref(), &env)?;
+        let out = match folder.as_deref() {
+            Some(cwd) => self
+                .runner
+                .built_in(bin, args, profile.as_deref(), &env, cwd)?,
+            None => self
+                .runner
+                .built_with_env(bin, args, profile.as_deref(), &env)?,
+        };
         let collected = extras
             .collect
             .map(|(name, cap)| collect(&tmp.path().join(name), cap));
-        Ok((tmp.path().to_path_buf(), out, collected))
+        // What it left in its folder, the child gone.
+        let left = folder.as_deref().map(crate::left::look);
+        Ok((tmp.path().to_path_buf(), out, collected, left))
         // `tmp` is dropped (removed) here, after the child is gone.
     }
+}
+
+/// `out` with every occurrence of the run's temp dir `tmp` in both streams
+/// written [`TMPDIR_TOKEN`].
+fn tokenized(tmp: &Path, out: RunOutput) -> RunOutput {
+    let path = tmp.as_os_str().as_encoded_bytes();
+    RunOutput {
+        stdout: replace_bytes(&out.stdout, path, TMPDIR_TOKEN),
+        stderr: replace_bytes(&out.stderr, path, TMPDIR_TOKEN),
+    }
+}
+
+/// A clean run of a built test program
+/// ([`Confinement::run_driver_with`]): both streams, rewritten as
+/// [`Confinement::run`] rewrites them, and what it left in its own folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DriverRun {
+    /// Both streams.
+    pub out: RunOutput,
+    /// What it left in its folder (empty for a test program that makes no
+    /// file).
+    pub left: Left,
 }
 
 /// How a scenario run ended (docs/FEATURES-DESIGN.md §4.1 step 6) — data,
@@ -465,8 +534,13 @@ fn exit_signal(_: &std::process::ExitStatus) -> Option<i32> {
 }
 
 /// A raw run's outcome: the (removed) temp dir, how the run ended, the
-/// collected file.
-type RawRun = (PathBuf, Result<RunOutput, RunFailure>, Option<Collected>);
+/// collected file, what it left in its folder (when it had one).
+type RawRun = (
+    PathBuf,
+    Result<RunOutput, RunFailure>,
+    Option<Collected>,
+    Option<Left>,
+);
 
 /// What a run receives and leaves beyond [`Confinement::run`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -926,6 +1000,84 @@ int main(int argc, char **argv) {
                 )
                 .expect_err("refused");
             assert!(err.to_string().contains("RUHARNESS_"), "{err}");
+        }
+    }
+
+    /// A test program's run starts in its own empty folder inside its temp
+    /// dir — not the project folder, not the folder of any other run — and
+    /// what it leaves there is looked at; its stdout names the folder as
+    /// `$TMPDIR/run`, the same on every run.
+    #[test]
+    fn a_test_program_starts_in_its_own_empty_folder() {
+        const FOLDER_PROBE: &str = r#"
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+  char cwd[4096];
+  printf("cwd %s\n", getcwd(cwd, sizeof cwd) ? cwd : "?");
+  int n = 0;
+  DIR *d = opendir(".");
+  struct dirent *e;
+  while (d && (e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) n++;
+  if (d) closedir(d);
+  printf("entries %d\n", n);
+  FILE *f = fopen("mark", "wb");
+  if (f) { fputs("left\n", f); fclose(f); }
+  return 0;
+}
+"#;
+        let tmp = TempDir::new("confine-folder");
+        let root = tmp.path().canonicalize().expect("root");
+        // Something in the project folder the run must not see.
+        std::fs::write(root.join("project-file"), "x").expect("project file");
+        let src = root.join("folder.c");
+        std::fs::write(&src, FOLDER_PROBE).expect("source");
+        let bin = root.join("folder");
+        let status = Command::new("cc")
+            .arg("-o")
+            .arg(&bin)
+            .arg(&src)
+            .status()
+            .expect("cc runs");
+        assert!(status.success());
+        let r = runner(&root);
+        assert_eq!(r.cwd, root, "the runner's own folder is the project");
+        let host = (sandbox::sandbox_mode() == "sandbox-exec")
+            .then(|| HostDirs::from_env().expect("host dirs"));
+        let c = Confinement {
+            runner: &r,
+            host: host.as_ref(),
+            target_root: &root,
+        };
+        let first = c.run_driver(&bin).expect("set up").expect("runs");
+        let second = c.run_driver(&bin).expect("set up").expect("runs");
+        assert_eq!(
+            text(&first.out.stdout),
+            "cwd $TMPDIR/run\nentries 0\n",
+            "an empty folder of its own, not the project"
+        );
+        assert_eq!(
+            first.out, second.out,
+            "the second run sees no file of the first"
+        );
+        let names = |left: &Left| match left {
+            Left::Entries(e) => e.iter().map(|e| text(&e.path)).collect::<Vec<_>>(),
+            Left::TooMuch => vec!["too much".into()],
+        };
+        assert_eq!(names(&first.left), ["mark"]);
+        assert!(first.left.same_but_time(&second.left));
+        assert!(
+            !root.join("mark").exists(),
+            "nothing written in the project"
+        );
+        // The plain run keeps the runner's folder (whole programs).
+        let plain = c.run(&bin, &[], &[]).expect("set up");
+        if host.is_none() {
+            let out = text(&plain.expect("runs").stdout);
+            assert!(out.contains(&format!("cwd {}\n", root.display())), "{out}");
+            std::fs::remove_file(root.join("mark")).expect("written unsandboxed");
         }
     }
 

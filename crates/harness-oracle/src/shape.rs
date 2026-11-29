@@ -9,7 +9,9 @@
 //!   the same flags as its real builds) must define exactly `{main}` as
 //!   external symbols; everything it leaves undefined must be a unit symbol
 //!   or on [`DRIVER_LIBC_ALLOWLIST`] (no file, env, time, dl, process or
-//!   syscall function is reachable); and it may carry no weak reference or
+//!   syscall function is reachable) — or, for a unit with the file grant, on
+//!   [`DRIVER_FILE_ALLOWLIST`] (a few stdio file functions, used in the run's
+//!   own empty folder); and it may carry no weak reference or
 //!   definition (a weak ref to a Rust-runtime symbol is the classic
 //!   "which side am I on?" probe);
 //! - **source lint** — [`harness_scan::lint_driver`] with the unit's symbols
@@ -250,6 +252,20 @@ pub(crate) const DRIVER_LIBC_ALLOWLIST: LibcAllowlist = LibcAllowlist {
     ],
 };
 
+/// What the test program of a unit with the file grant
+/// ([`harness_core::grants::file_grant`]: its C opens files) may call
+/// besides [`DRIVER_LIBC_ALLOWLIST`]: open, read, seek in, close, remove and
+/// rename files — in its own empty folder, where every run starts and what
+/// it leaves is compared. No `stat`, `open`, `mkdir`, `chmod`, `tmpfile`,
+/// `stdin` or `fscanf`.
+pub(crate) const DRIVER_FILE_ALLOWLIST: LibcAllowlist = LibcAllowlist {
+    exact: &[
+        "fopen", "fclose", "fread", "fseek", "ftell", "rewind", "fgetc", "getc", "fgets", "feof",
+        "ferror", "clearerr", "remove", "rename",
+    ],
+    libm: &[],
+};
+
 impl LibcAllowlist {
     /// True when the (normalized) undefined name `name` may be referenced.
     pub(crate) fn allows(&self, name: &str) -> bool {
@@ -353,8 +369,15 @@ fn symbols_of(read: &objsyms::External) -> ObjectSymbols {
 }
 
 /// The object half of the gate: violations of the `{main}`-only export
-/// rule, the undefined-symbol allowlist and the no-weak rule.
-pub(crate) fn object_violations(syms: &ObjectSymbols, unit_symbols: &[String]) -> Vec<String> {
+/// rule, the undefined-symbol allowlist and the no-weak rule. With
+/// `file_grant` (the unit's C opens files) the test program may call
+/// [`DRIVER_FILE_ALLOWLIST`] too; without, every result is what it always
+/// was.
+pub(crate) fn object_violations(
+    syms: &ObjectSymbols,
+    unit_symbols: &[String],
+    file_grant: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(size) = syms.too_large {
         out.push(format!(
@@ -394,7 +417,12 @@ pub(crate) fn object_violations(syms: &ObjectSymbols, unit_symbols: &[String]) -
     let not_allowed: Vec<&str> = syms
         .undefined
         .iter()
-        .filter(|n| !unit_symbols.contains(n) && !DRIVER_LIBC_ALLOWLIST.allows(n))
+        .filter(|n| {
+            let allowed = unit_symbols.contains(n)
+                || DRIVER_LIBC_ALLOWLIST.allows(n)
+                || (file_grant && DRIVER_FILE_ALLOWLIST.allows(n));
+            !allowed
+        })
         .map(String::as_str)
         .collect();
     if !not_allowed.is_empty() {
@@ -531,7 +559,10 @@ mod tests {
         assert!(syms.defined.contains("main"), "{syms:?}");
         assert!(syms.undefined.contains("unit_f"), "{syms:?}");
         assert!(syms.odd.is_empty(), "{syms:?}");
-        assert!(object_violations(&syms, &unit).is_empty(), "{syms:?}");
+        assert!(
+            object_violations(&syms, &unit, false).is_empty(),
+            "{syms:?}"
+        );
 
         // An asm-forged name: `fopen` called under a label an nm line
         // would read as two harmless tokens.
@@ -544,7 +575,7 @@ mod tests {
         let syms = object_symbols(&forged).expect("reads");
         assert!(!syms.odd.is_empty(), "{syms:?}");
         assert!(!syms.undefined.contains("printf"), "{syms:?}");
-        let v = object_violations(&syms, &unit);
+        let v = object_violations(&syms, &unit, false);
         assert!(v.iter().any(|v| v.contains("not C identifiers")), "{v:?}");
         assert!(!shape_check(v, Vec::new()).passed);
 
@@ -568,7 +599,7 @@ mod tests {
         );
         let syms = object_symbols(&absolute).expect("reads");
         assert!(syms.defined.contains("absval"), "{syms:?}");
-        let v = object_violations(&syms, &unit);
+        let v = object_violations(&syms, &unit, false);
         assert!(v.iter().any(|v| v.contains("absval")), "{v:?}");
 
         // An object over the cap is refused unread.
@@ -578,7 +609,7 @@ mod tests {
             .expect("sparse object");
         let syms = object_symbols(&big).expect("sized");
         assert_eq!(syms.too_large, Some(MAX_OBJECT_BYTES + 1));
-        let v = object_violations(&syms, &unit);
+        let v = object_violations(&syms, &unit, false);
         assert!(
             v.len() == 1 && v[0].contains("larger than the 64 MiB"),
             "{v:?}"
@@ -620,7 +651,7 @@ mod tests {
             odd: BTreeSet::new(),
             too_large: None,
         };
-        assert!(object_violations(&clean, &unit).is_empty());
+        assert!(object_violations(&clean, &unit, false).is_empty());
 
         let bad = ObjectSymbols {
             defined: set(&["main", "helper", "table"]),
@@ -629,7 +660,7 @@ mod tests {
             odd: BTreeSet::new(),
             too_large: None,
         };
-        let v = object_violations(&bad, &unit);
+        let v = object_violations(&bad, &unit, false);
         assert_eq!(v.len(), 3, "{v:?}");
         assert!(v[0].contains("helper, table"), "{v:?}");
         assert!(v[1].contains("fopen, getenv"), "{v:?}");
@@ -639,7 +670,48 @@ mod tests {
             defined: BTreeSet::new(),
             ..clean
         };
-        assert!(object_violations(&no_main, &unit)[0].contains("must define `main`"));
+        assert!(object_violations(&no_main, &unit, false)[0].contains("must define `main`"));
+    }
+
+    /// The file functions are allowed only to the test program of a unit
+    /// with the file grant, their `_chk` forms too; nothing else is widened.
+    #[test]
+    fn the_file_functions_are_for_a_file_unit_only() {
+        let unit = vec!["unit_f".to_string()];
+        let files = [
+            "fopen", "fclose", "fread", "fseek", "ftell", "rewind", "fgetc", "getc", "fgets",
+            "feof", "ferror", "clearerr", "remove", "rename",
+        ];
+        let syms = |names: &[&str]| ObjectSymbols {
+            defined: set(&["main"]),
+            undefined: set(names),
+            weak: BTreeSet::new(),
+            odd: BTreeSet::new(),
+            too_large: None,
+        };
+        let all = syms(&files);
+        assert!(object_violations(&all, &unit, true).is_empty());
+        let refused = object_violations(&all, &unit, false);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].starts_with(
+                "the driver references functions outside the unit and the driver libc \
+                 allowlist: clearerr, fclose, feof"
+            ),
+            "{refused:?}"
+        );
+        for chk in ["__fread_chk", "__fgets_chk"] {
+            assert!(object_violations(&syms(&[chk]), &unit, true).is_empty());
+            assert!(!object_violations(&syms(&[chk]), &unit, false).is_empty());
+        }
+        for never in [
+            "stat", "open", "mkdir", "chmod", "tmpfile", "stdin", "__stdinp", "fscanf", "opendir",
+            "unlink", "getenv", "fopenf",
+        ] {
+            let v = object_violations(&syms(&[never]), &unit, true);
+            assert_eq!(v.len(), 1, "{never}: {v:?}");
+            assert!(v[0].ends_with(never), "{v:?}");
+        }
     }
 
     #[test]

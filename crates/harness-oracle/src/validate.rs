@@ -11,8 +11,9 @@
 //! is written to `dv/mut-<index>/<basename>`, a directory that can never
 //! collide with the driver or a unit file.
 
-use crate::confine::Confinement;
+use crate::confine::{Confinement, DriverRun};
 use crate::exec::{RunFailure, RunOutput, Runner};
+use crate::left::{self, Left};
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
@@ -143,6 +144,10 @@ fn run(
     )?;
     let dep_inputs = crate::deps::inputs(target, &runner, &dep_plan)?;
     let dep_c = crate::deps::link_paths(&dep_inputs);
+    // A unit whose C opens files: its test program may make, read and
+    // remove files in its run's own folder, and what a run leaves there is
+    // compared — recorded as such. Every other unit's record is unchanged.
+    let file_grant = harness_core::grants::file_grant(&facts, unit);
     let inputs = DriverValidationInputs {
         unit_source,
         driver: driver_digest,
@@ -150,7 +155,12 @@ fn run(
             cc_version,
             format!("sandbox: {}", sandbox::sandbox_mode()),
             crate::CFLAGS_TOOLCHAIN_ENTRY.to_string(),
-            crate::OBSERVABLE_TOOLCHAIN_ENTRY.to_string(),
+            if file_grant {
+                crate::OBSERVABLE_FILES_TOOLCHAIN_ENTRY
+            } else {
+                crate::OBSERVABLE_TOOLCHAIN_ENTRY
+            }
+            .to_string(),
         ],
         dependencies: crate::deps::records(&dep_inputs),
     };
@@ -171,6 +181,7 @@ fn run(
             target_root: &root,
         },
         facts: &facts,
+        file_grant,
     };
     let (mut checks, mutation) = ctx.checks(&policy)?;
     for check in &mut checks {
@@ -203,6 +214,8 @@ struct Ctx<'a> {
     runner: &'a Runner,
     confined: Confinement<'a>,
     facts: &'a harness_core::Facts,
+    /// The unit has the file grant ([`harness_core::grants::file_grant`]).
+    file_grant: bool,
 }
 
 fn pass(name: &str, detail: String) -> Check {
@@ -342,7 +355,7 @@ impl Ctx<'_> {
         // the built names when the build renames them.
         let link_symbols = self.unit.link_symbols();
         gate!(shape::shape_check(
-            shape::object_violations(&syms, &link_symbols),
+            shape::object_violations(&syms, &link_symbols, self.file_grant),
             lint
         ));
 
@@ -364,21 +377,24 @@ impl Ctx<'_> {
             )
         });
 
-        // 4. determinism: three separate runs, identical, bounded.
+        // 4. determinism: three separate runs, each in its own empty
+        // folder, identical in what they print and what they leave, bounded.
         let mut outputs: Vec<RunOutput> = Vec::new();
+        let mut lefts: Vec<Left> = Vec::new();
         let mut run_failed: Option<Check> = None;
         let mut slowest = Duration::ZERO;
         for i in 0..DETERMINISM_RUNS {
             let started = std::time::Instant::now();
-            match self.confined.run(&o2, &[], &[])? {
-                Ok(out) => {
+            match self.confined.run_driver(&o2)? {
+                Ok(run) => {
                     // The first run of a just-linked binary can carry the
                     // system's first-exec check (seconds on macOS): the
                     // bound is the driver's own, so the later runs time it.
                     if i > 0 {
                         slowest = slowest.max(started.elapsed());
                     }
-                    outputs.push(out);
+                    outputs.push(run.out);
+                    lefts.push(run.left);
                 }
                 Err(e) => {
                     run_failed = Some(fail("determinism", format!("run {} failed: {e}", i + 1)));
@@ -407,23 +423,38 @@ impl Ctx<'_> {
                 )
             ));
         }
-        let pinned = outputs.first().cloned().unwrap_or_default();
-        gate!(determinism_check(&outputs));
+        let pinned = DriverRun {
+            out: outputs.first().cloned().unwrap_or_default(),
+            left: lefts.first().cloned().unwrap_or(Left::Entries(Vec::new())),
+        };
+        gate!(match determinism_check(&outputs) {
+            check if check.passed => left_determinism(&lefts).unwrap_or(check),
+            check => check,
+        });
 
-        // 5. opt-levels: -O0 must print exactly what -O2 printed (both streams).
+        // 5. opt-levels: -O0 must print exactly what -O2 printed (both
+        // streams), and leave the same files, times aside.
         let o0 = self.dv.join("drv_o0");
         let mut o0_inputs = driver_in.to_vec();
         o0_inputs.extend(self.unit_paths());
         gate!(match self.build(&o0, &o0_inputs, &["-O0".to_string()])? {
             Err(stderr) => fail("opt-levels", format!("the -O0 build failed: {stderr}")),
-            Ok(()) => match self.confined.run(&o0, &[], &[])? {
+            Ok(()) => match self.confined.run_driver(&o0)? {
                 Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
-                Ok(out) if out == pinned => pass(
+                Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => fail(
+                    "opt-levels",
+                    format!(
+                        "the -O0 build left other files than -O2: {} — undefined or unspecified \
+                         behavior?",
+                        left::two_run_differences(&pinned.left, &run.left).join("; ")
+                    ),
+                ),
+                Ok(DriverRun { out, .. }) if out == pinned.out => pass(
                     "opt-levels",
                     format!("-O0 output identical to -O2 ({} bytes)", out.stdout.len()),
                 ),
-                Ok(out) => {
-                    let (stream, a, b) = differing_stream(&out, &pinned);
+                Ok(DriverRun { out, .. }) => {
+                    let (stream, a, b) = differing_stream(&out, &pinned.out);
                     fail(
                         "opt-levels",
                         format!(
@@ -446,7 +477,7 @@ impl Ctx<'_> {
             .collect();
         gate!(match self.build(&san, &o0_inputs, &san_flags)? {
             Err(stderr) => fail("sanitizers", format!("sanitizer build failed: {stderr}")),
-            Ok(()) => crate::sanitizer_check(self.confined.run(&san, &[], &[])?),
+            Ok(()) => crate::sanitizer_check(self.confined.run_driver(&san)?.map(|run| run.out)),
         });
 
         // 7. mutation adequacy.
@@ -460,7 +491,7 @@ impl Ctx<'_> {
     fn mutation(
         &self,
         driver_obj: &Path,
-        pinned: &RunOutput,
+        pinned: &DriverRun,
         policy: &harness_core::config::DriverPolicy,
     ) -> Result<(MutationStats, Check), Error> {
         let mut all = Vec::new();
@@ -535,7 +566,7 @@ impl Ctx<'_> {
         index: usize,
         mutant: &harness_core::driver::Mutant,
         driver_obj: &Path,
-        pinned: &RunOutput,
+        pinned: &DriverRun,
         confined: &Confinement<'_>,
         originals: &[Original],
         dep_objects: &[PathBuf],
@@ -599,8 +630,12 @@ impl Ctx<'_> {
         if built.is_err() {
             return Ok(MutantOutcome::NotCompiled);
         }
-        Ok(match confined.run(&bin, &[], &[])? {
-            Ok(out) if out == *pinned => MutantOutcome::Survived,
+        // It survives only by printing what the original printed AND
+        // leaving the same files, times aside.
+        Ok(match confined.run_driver(&bin)? {
+            Ok(run) if run.out == pinned.out && run.left.same_but_time(&pinned.left) => {
+                MutantOutcome::Survived
+            }
             Ok(_) | Err(RunFailure::Failed(_)) | Err(RunFailure::TimedOut { .. }) => {
                 MutantOutcome::Killed
             }
@@ -722,6 +757,31 @@ fn determinism_check(outputs: &[RunOutput]) -> Check {
     )
 }
 
+/// The `determinism` check's failure over what the runs left in their own
+/// folders, when there is one: the first run left more than a look reads,
+/// or a later run left other files than run 1 (times aside). `None` when
+/// every run left the same files — the check is the streams' then.
+fn left_determinism(lefts: &[Left]) -> Option<Check> {
+    let first = lefts.first()?;
+    if *first == Left::TooMuch {
+        return Some(fail("determinism", left::too_much_words()));
+    }
+    let (i, other) = lefts
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, l)| !l.same_but_time(first))?;
+    Some(fail(
+        "determinism",
+        format!(
+            "run {} left other files than run 1: {} — what the test program leaves depends on \
+             the time, addresses or other run state",
+            i + 1,
+            left::two_run_differences(first, other).join("; ")
+        ),
+    ))
+}
+
 /// Which streams two runs differ in, as a label for the detail, and the
 /// byte strings its lens/first-diff describe: stdout alone → no label (the
 /// wording predating stderr comparison); stderr alone → ` on stderr`; both →
@@ -805,5 +865,37 @@ mod tests {
         // stderr alone is not an observation: stdout must still say something.
         assert!(!determinism_check(&[out(b"", b"e"), out(b"", b"e")]).passed);
         assert!(determinism_check(&[out(b"a", b"e"), out(b"a", b"e")]).passed);
+    }
+
+    /// What the runs left: the same files (times aside) pass; another file
+    /// on a later run, or too much on the first, fails in plain words.
+    #[test]
+    fn determinism_compares_what_the_runs_left() {
+        let file = |bytes: &[u8], secs: u64| crate::left::Entry {
+            path: b"out.bin".to_vec(),
+            kind: crate::left::Kind::File,
+            mode: 0o644,
+            size: bytes.len() as u64,
+            content: Some(harness_core::hash::bytes_hash(bytes)),
+            target: None,
+            mtime: Some(std::time::UNIX_EPOCH + Duration::from_secs(secs)),
+        };
+        let a = Left::Entries(vec![file(b"abc", 1)]);
+        let later = Left::Entries(vec![file(b"abc", 9)]);
+        assert!(left_determinism(&[a.clone(), later.clone(), a.clone()]).is_none());
+        assert!(left_determinism(&[Left::empty(), Left::empty()]).is_none());
+        let other = Left::Entries(vec![file(b"", 1)]);
+        let check = left_determinism(&[a.clone(), later, other]).expect("fails");
+        assert!(!check.passed);
+        assert_eq!(
+            check.detail,
+            "run 3 left other files than run 1: file 1 of 1 differs: contents (sizes 3 vs 0) — \
+             what the test program leaves depends on the time, addresses or other run state"
+        );
+        let too_much = left_determinism(&[Left::TooMuch, Left::TooMuch]).expect("fails");
+        assert_eq!(
+            too_much.detail,
+            "the test program left more files than the limit of 64, or more than 256 MiB"
+        );
     }
 }

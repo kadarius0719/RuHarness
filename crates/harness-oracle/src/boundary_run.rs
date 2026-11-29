@@ -488,8 +488,11 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
     };
 
     // 5. Phase 0: the plain reference run.
-    let plain_out = match ctx.confined.run(&plain, &[], &[])? {
-        Ok(out) => out,
+    // Every run of the test program starts in its own empty folder; the
+    // guard's record goes to `$TMPDIR` (an absolute path), not to that
+    // folder, and the windows table is passed by its absolute path.
+    let plain_out = match ctx.confined.run_driver(&plain)? {
+        Ok(run) => run.out,
         Err(e) => return Ok(c_side(format!("the driver's plain run failed: {e}"))),
     };
 
@@ -505,15 +508,15 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
             env.push(("RUHARNESS_GUARD_WINDOWS", t.as_os_str()));
         }
         let inputs: Vec<PathBuf> = table.map(Path::to_path_buf).into_iter().collect();
-        ctx.confined.run_with(
+        let (run, collected) = ctx.confined.run_driver_with(
             bin,
-            &[],
             &inputs,
             &Extras {
                 env: &env,
                 collect: Some((boundary::OUT_FILE, boundary::MAX_OUT_BYTES)),
             },
-        )
+        )?;
+        Ok((run.map(|run| run.out), collected))
     };
     let bytes_of = |c: Option<Collected>| -> Result<Vec<u8>, String> {
         match c {

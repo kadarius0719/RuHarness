@@ -635,6 +635,20 @@ impl Runner {
         profile: Option<&str>,
         extra_env: &[(&str, &std::ffi::OsStr)],
     ) -> Result<Result<RunOutput, RunFailure>, Error> {
+        self.built_in(bin, args, profile, extra_env, &self.cwd)
+    }
+
+    /// [`Runner::built_with_env`] in the working directory `cwd` instead of
+    /// [`Runner::cwd`] (a test program's run starts in its own empty
+    /// folder).
+    pub(crate) fn built_in(
+        &self,
+        bin: &Path,
+        args: &[&str],
+        profile: Option<&str>,
+        extra_env: &[(&str, &std::ffi::OsStr)],
+        cwd: &Path,
+    ) -> Result<Result<RunOutput, RunFailure>, Error> {
         let Some(bin_str) = bin.to_str() else {
             return Ok(Err(RunFailure::Failed(format!(
                 "non-UTF-8 path: {}",
@@ -644,7 +658,17 @@ impl Runner {
         let mut argv: Vec<String> = vec![bin_str.to_string()];
         argv.extend(args.iter().map(|a| (*a).to_string()));
         let shown = argv.join(" ");
-        let out = match self.spawn(&argv, profile, BUILT_ENV, extra_env, &shown, Wait::Built) {
+        let out = match self.spawn_in(
+            &argv,
+            profile,
+            BUILT_ENV,
+            extra_env,
+            &shown,
+            cwd,
+            false,
+            None,
+            Wait::Built,
+        ) {
             Ok(out) => out,
             Err(Error::Interrupted) => return Err(Error::Interrupted),
             Err(e) => return Ok(Err(RunFailure::Failed(e.to_string()))),

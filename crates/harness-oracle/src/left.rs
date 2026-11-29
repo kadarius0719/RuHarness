@@ -1,7 +1,9 @@
 //! What a scenario run leaves in its folder (2026-11-29): a look at the
 //! program's own folder (`<temp dir>/run`) before the run and after it, and
 //! the comparison of two such looks. A piece that writes files is checked on
-//! the files it writes, not only on what it prints.
+//! the files it writes, not only on what it prints. A unit's test program
+//! runs in such a folder too (empty before every run), and what it left is
+//! compared the same way, times aside ([`two_run_differences`]).
 //!
 //! A look walks the folder recursively, never following a link, and opens
 //! only regular files (a FIFO or a device is never opened): per entry its
@@ -243,6 +245,51 @@ pub(crate) fn differences(c: &Left, c2: &Left, mixed: &Left) -> Vec<String> {
         Left::Entries(m) => m,
         Left::TooMuch => return vec!["candidate run failed: left more files than the cap".into()],
     };
+    entry_differences(c, mixed, Some(c2.as_slice()))
+}
+
+/// How the files a second run left (`b`) differ from a first run's (`a`),
+/// modification times aside, in the words of [`differences`] (an entry by
+/// its position, never its name; no time, no path): the evidence of a test
+/// program whose runs leave other files (the same on every run of the
+/// harness, so it can be fed back to the model). Empty when they agree. A
+/// look that is too much on either side is [`too_much_words`].
+pub(crate) fn two_run_differences(a: &Left, b: &Left) -> Vec<String> {
+    match (a, b) {
+        (Left::Entries(a), Left::Entries(b)) => entry_differences(a, b, None),
+        _ => vec![too_much_words()],
+    }
+}
+
+/// The words for a test program's run that left more than a look reads.
+pub(crate) fn too_much_words() -> String {
+    format!(
+        "the test program left more files than the limit of {MAX_LEFT_ENTRIES}, or more than {} \
+         MiB",
+        MAX_LEFT_BYTES >> 20
+    )
+}
+
+/// What a passing comparison of two runs adds for the files they left:
+/// nothing when they left none (a detail reads as it always has), else
+/// `"; N files identical"` (`"; 1 file identical"`).
+pub(crate) fn identical_files_tail(left: &Left) -> String {
+    match left {
+        Left::Entries(e) if e.is_empty() => String::new(),
+        Left::Entries(e) => format!(
+            "; {} {} identical",
+            e.len(),
+            if e.len() == 1 { "file" } else { "files" }
+        ),
+        Left::TooMuch => String::new(),
+    }
+}
+
+/// The words shared by [`differences`] and [`two_run_differences`]: how
+/// `b` differs from `a`; with `times` (a second look of `a`'s side), each
+/// entry's modification time too where `a` and `times` agree on it.
+fn entry_differences(a: &[Entry], b: &[Entry], times: Option<&[Entry]>) -> Vec<String> {
+    let (c, mixed) = (a, b);
     if c.len() != mixed.len() {
         return vec![format!(
             "files left differ ({} vs {})",
@@ -254,9 +301,12 @@ pub(crate) fn differences(c: &Left, c2: &Left, mixed: &Left) -> Vec<String> {
         return vec!["files left differ (other names)".into()];
     }
     let of = c.len();
+    // With times, as many entries as the second look holds (it holds as
+    // many: the side was stable).
+    let compared = times.map_or(of, |t| t.len().min(of));
     let mut out = Vec::new();
     let mut more = 0usize;
-    for (i, ((a, b), a2)) in c.iter().zip(mixed).zip(c2).enumerate() {
+    for (i, (a, b)) in c.iter().zip(mixed).take(compared).enumerate() {
         let mut aspects: Vec<String> = Vec::new();
         if a.kind != b.kind {
             aspects.push("kind".into());
@@ -267,8 +317,10 @@ pub(crate) fn differences(c: &Left, c2: &Left, mixed: &Left) -> Vec<String> {
             if a.mode != b.mode {
                 aspects.push(format!("permissions ({:o} vs {:o})", a.mode, b.mode));
             }
-            if a.mtime == a2.mtime && a.mtime != b.mtime {
-                aspects.push("modification time".into());
+            if let Some(a2) = times.and_then(|t| t.get(i)) {
+                if a.mtime == a2.mtime && a.mtime != b.mtime {
+                    aspects.push("modification time".into());
+                }
             }
         }
         if aspects.is_empty() {
@@ -489,6 +541,65 @@ mod tests {
             differences(&many, &many, &other).join("; "),
             "file 1 of 6 differs: contents (sizes 1 vs 1); file 2 of 6 differs: contents (sizes \
              1 vs 1); file 3 of 6 differs: contents (sizes 1 vs 1); and 3 more"
+        );
+    }
+
+    /// Two runs of a test program: the words of `differences`, by position,
+    /// with no time compared; a look that is too much on either side is the
+    /// limit's words.
+    #[test]
+    fn two_runs_are_described_in_the_same_words_without_times() {
+        let one = Left::Entries(vec![
+            file("in.txt", b"input", 0o644, 0),
+            file("out", &[b'x'; 100], 0o640, 5),
+            file("z", b"", 0o644, 7),
+        ]);
+        assert!(two_run_differences(&one, &one).is_empty());
+        let with = |f: &dyn Fn(&mut Vec<Entry>)| {
+            let mut m = one.clone();
+            if let Left::Entries(e) = &mut m {
+                f(e);
+            }
+            two_run_differences(&one, &m).join("; ")
+        };
+        assert_eq!(
+            with(&|e| e[1] = file("out", b"", 0o640, 5)),
+            "file 2 of 3 differs: contents (sizes 100 vs 0)"
+        );
+        assert_eq!(
+            with(&|e| e[0].mtime = None),
+            "",
+            "a time is never compared between two runs"
+        );
+        assert_eq!(
+            with(&|e| e[2].mode = 0o600),
+            "file 3 of 3 differs: permissions (644 vs 600)"
+        );
+        assert_eq!(with(&|e| e.truncate(1)), "files left differ (3 vs 1)");
+        assert_eq!(
+            with(&|e| e[2].path = b"secret-name".to_vec()),
+            "files left differ (other names)",
+            "no name is shown"
+        );
+        let limit = "the test program left more files than the limit of 64, or more than 256 MiB";
+        assert_eq!(two_run_differences(&one, &Left::TooMuch), [limit]);
+        assert_eq!(two_run_differences(&Left::TooMuch, &one), [limit]);
+        assert_eq!(too_much_words(), limit);
+    }
+
+    #[test]
+    fn a_passing_comparison_counts_the_files_left_only_when_there_are_some() {
+        assert_eq!(identical_files_tail(&Left::empty()), "");
+        assert_eq!(
+            identical_files_tail(&Left::Entries(vec![file("a", b"x", 0o644, 1)])),
+            "; 1 file identical"
+        );
+        assert_eq!(
+            identical_files_tail(&Left::Entries(vec![
+                file("a", b"x", 0o644, 1),
+                file("b", b"y", 0o644, 1)
+            ])),
+            "; 2 files identical"
         );
     }
 

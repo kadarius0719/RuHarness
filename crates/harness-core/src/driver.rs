@@ -21,6 +21,11 @@ pub const DRIVER_VALIDATION_SCHEMA_NAME: &str = "ruharness-driver-validation";
 /// "all but at most one killed" (a single equivalent mutant must not make a
 /// tiny unit unvalidatable).
 pub const RATIO_RULE_MIN_COMPILED: u32 = 10;
+/// The last `inputs.toolchain` entry of a validation that also compared the
+/// files the test program's runs left in their own folder (a unit whose C
+/// opens files, from 2026-11-29 on); every other validation ends with
+/// `observable: stdout+stderr`.
+pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+files";
 
 /// One mutation of the unit's C source: replace bytes `start..end` of `file`
 /// with `replacement`.
@@ -395,11 +400,48 @@ impl DriverValidation {
         }
         Ok(v)
     }
+
+    /// Whether this validation also compared the files the test program's
+    /// runs left in their own folder ([`OBSERVABLE_FILES_TOOLCHAIN_ENTRY`]
+    /// recorded): true for a file unit's validation made from 2026-11-29 on,
+    /// false for every other one — an older file unit's record included,
+    /// which stays valid but never looked at files.
+    pub fn looked_at_files(&self) -> bool {
+        self.inputs
+            .toolchain
+            .iter()
+            .any(|t| t == OBSERVABLE_FILES_TOOLCHAIN_ENTRY)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_validation_says_whether_it_looked_at_files() {
+        let record = |toolchain: &[&str]| {
+            DriverValidation::new(
+                "u",
+                DriverValidationInputs {
+                    unit_source: "s".into(),
+                    driver: "d".into(),
+                    toolchain: toolchain.iter().map(|t| (*t).to_string()).collect(),
+                    dependencies: Vec::new(),
+                },
+                POLICY,
+                Vec::new(),
+                None,
+            )
+        };
+        assert!(record(&["cc 1", OBSERVABLE_FILES_TOOLCHAIN_ENTRY]).looked_at_files());
+        assert!(!record(&["cc 1", "observable: stdout+stderr"]).looked_at_files());
+        assert!(!record(&[]).looked_at_files());
+        assert!(
+            !record(&["observable: stdout+stderr+files+more"]).looked_at_files(),
+            "the entry itself, not a prefix"
+        );
+    }
 
     fn m(function: &str, start: usize, op: &str) -> Mutant {
         Mutant {
