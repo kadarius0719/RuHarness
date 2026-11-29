@@ -229,7 +229,7 @@ pub fn run_driver_generation(
             "internal: a driver-generation attempt cannot be steered".to_string(),
         ));
     }
-    preconditions(plan, unit)?;
+    preconditions(facts, plan, unit)?;
     let root = target
         .root
         .canonicalize()
@@ -267,8 +267,10 @@ pub fn run_driver_generation(
     })
 }
 
-/// Refuse units no driver can be generated for.
-fn preconditions(plan: &Plan, unit: &Unit) -> Result<(), Error> {
+/// Refuse units no driver can be generated for — and a unit whose C uses
+/// what the rules cannot grant: it stays C, so its test program would be
+/// money spent for nothing (DECISIONS 2026-11-28).
+fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
     plan.unit(&unit.id)?;
     if !is_clean_segment(&unit.id) {
         return Err(Error::InvalidPlan(format!(
@@ -289,6 +291,9 @@ fn preconditions(plan: &Plan, unit: &Unit) -> Result<(), Error> {
         return Err(harness_core::deps::unfollowed_names_refusal(
             unit, blocked_by,
         ));
+    }
+    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+        return Err(Error::InvalidPlan(why));
     }
     Ok(())
 }

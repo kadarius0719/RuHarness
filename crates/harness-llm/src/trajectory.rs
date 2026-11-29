@@ -165,6 +165,10 @@ pub(crate) struct RunCtx<'a> {
     /// §2.2, §3): the command's snapshot for a live run; for a replay, the
     /// ones the attempt was recorded under when it can.
     pub(crate) features: &'a FeatureSnapshot,
+    /// The whole reply the files were parsed from ("" for a hand edit): a
+    /// stage may refuse what the parser drops in silence (migrate: a block
+    /// for the harness-owned `src/sys.rs`).
+    pub(crate) reply: &'a str,
 }
 
 /// "No features": what a replay of an attempt recorded without them (or
@@ -1596,6 +1600,7 @@ impl Run<'_> {
                         verifying: self.verifying.is_some(),
                         scrub: &self.scrub,
                         features: self.features,
+                        reply: &response.text,
                     };
                     let judged = stage.judge(&ctx, &files, record)?;
                     wrote_candidate |= judged.wrote_candidate;

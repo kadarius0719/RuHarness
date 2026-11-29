@@ -33,7 +33,12 @@ pub(crate) fn cmd_override(
     promote::recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "recording a hand edit")?;
-    let (logic, ffi) = read_hand_edit(&ctx, unit, &dir)?;
+    let (logic, ffi) = read_hand_edit(
+        &ctx,
+        unit,
+        &dir,
+        harness_core::grants::file_grant(&facts, unit),
+    )?;
 
     // A no-op edit would file a second attempt with an existing candidate's
     // digest and make the crate's provenance ambiguous (R-5).
@@ -114,9 +119,16 @@ pub(crate) fn cmd_override(
 /// Read the two files of a hand edit, refusing anything else the harness
 /// would otherwise silently drop or trust: DIR inside the target's ledger;
 /// any `src/` entry but `logic.rs`, `ffi.rs` and a `lib.rs` equal to the
-/// harness-owned one; a `Cargo.toml` that differs from the harness-owned
-/// manifest; a symlink, a non-regular file, or a file over 1 MiB.
-fn read_hand_edit(ctx: &TargetContext, unit: &Unit, dir: &Path) -> Result<(String, String)> {
+/// harness-owned one (for a unit with the file grant, the one that declares
+/// `mod sys;`, and a `sys.rs` equal to the harness-owned module); a
+/// `Cargo.toml` that differs from the harness-owned manifest; a symlink, a
+/// non-regular file, or a file over 1 MiB.
+fn read_hand_edit(
+    ctx: &TargetContext,
+    unit: &Unit,
+    dir: &Path,
+    file_grant: bool,
+) -> Result<(String, String)> {
     let dir = dir
         .canonicalize()
         .with_context(|| format!("reading {}", dir.display()))?;
@@ -163,10 +175,20 @@ fn read_hand_edit(ctx: &TargetContext, unit: &Unit, dir: &Path) -> Result<(Strin
         match name.as_str() {
             "logic.rs" | "ffi.rs" => {}
             "lib.rs" => {
-                if read(&src.join("lib.rs"))? != harness_llm::CANDIDATE_LIB_RS {
+                if read(&src.join("lib.rs"))? != harness_llm::candidate_lib_rs(file_grant) {
                     bail!(
                         "src/lib.rs differs from the harness-owned one: a hand edit is exactly \
                          src/logic.rs and src/ffi.rs (the harness owns Cargo.toml and src/lib.rs)"
+                    );
+                }
+            }
+            // A crate with the file grant, copied as it is: its module is the
+            // harness's own, and only an unchanged copy is accepted.
+            "sys.rs" if file_grant => {
+                if read(&src.join("sys.rs"))? != harness_llm::SYS_RS {
+                    bail!(
+                        "src/sys.rs differs from the harness-owned one: a hand edit is exactly \
+                         src/logic.rs and src/ffi.rs (the harness owns src/sys.rs)"
                     );
                 }
             }

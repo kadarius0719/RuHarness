@@ -2125,6 +2125,22 @@ pub(crate) fn unfollowed_names_first(plan: &Plan, unit: &harness_core::Unit) -> 
     Ok(())
 }
 
+/// Refuse, before any request is written, a unit whose C uses what the rules
+/// cannot grant (starting programs, the network, the environment, loading
+/// code, raw system calls): the one plain line of
+/// [`harness_core::grants::cannot_move_refusal`], which says the way out.
+/// `migrate` and `gen-driver` both ask; harness-llm refuses the same again
+/// for every other caller.
+pub(crate) fn cannot_move_first(
+    facts: &harness_core::Facts,
+    unit: &harness_core::Unit,
+) -> Result<()> {
+    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+        bail!(why);
+    }
+    Ok(())
+}
+
 fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let resume = args.resume_command();
     let MigrateArgs {
@@ -2164,6 +2180,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     promote::recover_promotion(&ctx, &ledger, unit)?;
 
     let facts = crate::load_facts(&ctx, &ledger)?;
+    cannot_move_first(&facts, unit)?;
     // The plan's staleness rule and R6 (a generated driver must carry a
     // FRESH green validation) — shared with `harness promote`.
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "migrate")?;

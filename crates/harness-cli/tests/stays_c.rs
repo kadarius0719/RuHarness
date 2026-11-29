@@ -1,0 +1,107 @@
+//! A piece whose C uses what the rules cannot grant (DECISIONS 2026-11-28,
+//! "A piece that reads and writes files"): `harness gen-driver` and `harness
+//! migrate` refuse it in one plain line with the way out, before any request
+//! is written — on a temp copy of the vendored zopfli target whose facts say
+//! `u-hash`'s C calls `popen` and `getenv`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn copy_dir(src: &Path, dst: &Path) {
+    // Every child inherits the test process's own adoption file, never the
+    // person's (docs/PROJECT-MAP-DESIGN.md §3.7).
+    harness_core::adopt::testing::adoption_file();
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == "build" || name_str == "target" || name_str == ".git" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if from.is_dir() {
+            copy_dir(&from, &to);
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+    if dst.join("migration").is_dir() {
+        harness_core::adopt::testing::adopt(dst);
+    }
+}
+
+struct Run {
+    code: i32,
+    stderr: String,
+}
+
+fn harness(args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(args)
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn zopfli_where_hash_starts_programs(tag: &str) -> PathBuf {
+    let t = std::env::temp_dir().join(format!("harness-stays-c-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&t);
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
+        &t,
+    );
+    let facts = t.join("migration/facts.jsonl");
+    let mut text = std::fs::read_to_string(&facts).unwrap();
+    for to in ["popen", "getenv"] {
+        text.push_str(&format!(
+            "{{\"k\":\"ref\",\"from\":\"ZopfliResetHash\",\"file\":\"src/zopfli/hash.c\",\
+             \"to\":\"{to}\",\"refkind\":\"call\",\"resolved\":false}}\n"
+        ));
+    }
+    std::fs::write(&facts, text).unwrap();
+    t
+}
+
+#[test]
+fn a_piece_whose_c_starts_programs_is_refused_before_any_question() {
+    let t = zopfli_where_hash_starts_programs("refuse");
+    let target = t.to_str().unwrap();
+    let words = "error: u-hash stays in C for now: its C starts or signals other programs \
+                 (popen) and reads or sets the environment (getenv), which the harness cannot \
+                 yet move — nothing else is affected";
+    for command in ["gen-driver", "migrate"] {
+        let r = harness(&[
+            command,
+            "u-hash",
+            "--target",
+            target,
+            "--provider=external",
+            "--model=m",
+        ]);
+        assert_eq!(r.code, 1, "{command}: {}", r.stderr);
+        assert!(r.stderr.contains(words), "{command}: {}", r.stderr);
+        assert!(!r.stderr.contains("invalid plan"), "{}", r.stderr);
+    }
+    // Nothing was written: no hand-off, no try.
+    let dir = t.join("migration/units/u-hash");
+    for sub in ["traces", "driver-traces", "attempts", "driver-attempts"] {
+        assert!(!dir.join(sub).exists(), "u-hash/{sub}");
+    }
+    // A piece that calls it moves as before: only u-hash stays C.
+    let r = harness(&[
+        "migrate",
+        "u-lz77",
+        "--target",
+        target,
+        "--provider=external",
+        "--model=m",
+    ]);
+    assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
+    let _ = std::fs::remove_dir_all(&t);
+}

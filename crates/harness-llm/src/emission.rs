@@ -475,6 +475,24 @@ fn listed_names(names: &[&str]) -> String {
 /// of the pieces the unit depends on). Any other foreign declaration stays
 /// refused; with both lists empty this IS [`deny_scan`].
 pub fn deny_scan_allowing(logic: &str, ffi: &str, stdio: &[&str], callees: &[&str]) -> Vec<String> {
+    deny_scan_granting(logic, ffi, stdio, callees, false)
+}
+
+/// [`deny_scan_allowing`] for a unit with the file grant when `file_grant`
+/// (DECISIONS 2026-11-28; its prompt's `[FILES]` section): `std::fs` is no
+/// longer a violation (`std::process`, `std::net` and `std::env` still are);
+/// Rust's own standard streams are — `std::io::stdout`, `std::io::stdin`
+/// (also as `io::stdout(` / `io::stdin(`), `print!` and `println!` (never
+/// `eprint!` / `eprintln!`) — each pointing at `crate::sys`; and so is a
+/// `mod sys` of the reply's own, since the harness owns `src/sys.rs`. With
+/// `file_grant` false this IS [`deny_scan_allowing`], byte for byte.
+pub fn deny_scan_granting(
+    logic: &str,
+    ffi: &str,
+    stdio: &[&str],
+    callees: &[&str],
+    file_grant: bool,
+) -> Vec<String> {
     let ffi_externs: Vec<&str> = stdio.iter().chain(callees).copied().collect();
     let ffi_externs = ffi_externs.as_slice();
     /// (needle in the whitespace-free text, what to tell the model).
@@ -575,6 +593,9 @@ pub fn deny_scan_allowing(logic: &str, ffi: &str, stdio: &[&str], callees: &[&st
             hits.push("`#[link…]` attribute — no linking against anything".into());
         }
         for (needle, what) in SUBSTRING_RULES {
+            if file_grant && needle == "std::fs" {
+                continue; // the file grant: Rust's own files, as its C does
+            }
             if squeezed.contains(needle) {
                 hits.push(what.into());
             }
@@ -583,6 +604,9 @@ pub fn deny_scan_allowing(logic: &str, ffi: &str, stdio: &[&str], callees: &[&st
             if has_macro_call(&squeezed, name, other_prefix) {
                 hits.push(format!("`{name}!` macro"));
             }
+        }
+        if file_grant {
+            hits.extend(granted_stream_hits(&squeezed));
         }
         violations.extend(hits.into_iter().map(|what| format!("{path}: {what}")));
     }
@@ -853,6 +877,90 @@ fn undeclared<'a>(body: &'a str, allowed: &[&str]) -> Vec<&'a str> {
 
 /// True when `squeezed` invokes the macro `name` with any delimiter, not
 /// counting hits that are really `<other_prefix><name>!`.
+/// The file grant's own hits in one whitespace-free file: Rust's standard
+/// output and input, which the C around the piece never sees, and a module
+/// named `sys` of the reply's own. One hit per construct.
+fn granted_stream_hits(squeezed: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    // `std::io::stdout`, `io::stdout()`, `use std::io::stdout;` alike.
+    if squeezed.contains("io::stdout") {
+        hits.push(
+            "`std::io::stdout` — Rust's own stdout buffer is never flushed into C's stream: \
+             write standard output with crate::sys::stdout_write"
+                .to_string(),
+        );
+    }
+    if squeezed.contains("io::stdin") {
+        hits.push(
+            "`std::io::stdin` — Rust's own stdin buffer misreads what C's stream holds: read \
+             standard input with crate::sys::stdin_read or crate::sys::stdin_byte"
+                .to_string(),
+        );
+    }
+    // `eprint!` / `eprintln!` are stderr, which stays Rust's.
+    for name in ["print", "println"] {
+        if has_macro_call(squeezed, name, "e") {
+            hits.push(format!(
+                "`{name}!` macro — it writes through Rust's own stdout buffer: format the bytes \
+                 and write them with crate::sys::stdout_write"
+            ));
+        }
+    }
+    if squeezed.contains("modsys;") || squeezed.contains("modsys{") {
+        hits.push(
+            "`mod sys` — the harness owns src/sys.rs and declares it in src/lib.rs: call \
+             crate::sys, never define a module of that name"
+                .to_string(),
+        );
+    }
+    hits
+}
+
+/// The emission layout of the harness-owned module, for [`emits_sys_file`].
+const SYS_SPEC: FileSpec = FileSpec {
+    paths: &["src/sys.rs"],
+    fence_lang: "rust",
+    language: "Rust",
+};
+
+/// True when a reply holds a code block for `src/sys.rs` — the
+/// harness-owned module of a unit with the file grant — found by the same
+/// path rules as the migrate files (a label above the fence, the fence's
+/// info string, or the block's first line). [`parse_spec`] drops such a
+/// block in silence; the migrate stage refuses it in words instead.
+pub fn emits_sys_file(reply: &str) -> bool {
+    let normalized = reply.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut floor = 0;
+    let mut open: Option<(usize, usize)> = None;
+    for (index, line) in lines.iter().enumerate() {
+        match open {
+            None => {
+                if let Some(ticks) = fence_open(line) {
+                    open = Some((index, ticks));
+                }
+            }
+            Some((start, ticks)) => {
+                if !is_fence_close(line, ticks) {
+                    continue;
+                }
+                let info = lines[start][ticks..].trim();
+                let named = label_path(&SYS_SPEC, &lines[floor..start]).is_some()
+                    || info_path(&SYS_SPEC, info).is_some()
+                    || lines.get(start + 1).is_some_and(|first| {
+                        start + 1 < index && first_line_path(&SYS_SPEC, first).is_some()
+                    });
+                if named {
+                    return true;
+                }
+                floor = index + 1;
+                open = None;
+            }
+        }
+    }
+    false
+}
+
 fn has_macro_call(squeezed: &str, name: &str, other_prefix: &str) -> bool {
     let needle = format!("{name}!");
     squeezed.match_indices(&needle).any(|(at, _)| {

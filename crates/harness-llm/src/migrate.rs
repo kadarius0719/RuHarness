@@ -71,6 +71,179 @@ pub const CANDIDATE_LIB_RS: &str = "#![deny(unsafe_code)]\n\
 #[forbid(unsafe_code)] mod logic;\n\
 #[allow(unsafe_code)] mod ffi;\n";
 
+/// The harness-owned `src/lib.rs` of a candidate with the file grant
+/// ([`harness_core::grants::file_grant`]): [`CANDIDATE_LIB_RS`] and one line
+/// more, which declares the harness-owned [`SYS_RS`] with unsafe allowed in
+/// it alone (DECISIONS 2026-11-28).
+pub const CANDIDATE_LIB_RS_WITH_SYS: &str = "#![deny(unsafe_code)]\n\
+#[forbid(unsafe_code)] mod logic;\n\
+#[allow(unsafe_code)] mod ffi;\n\
+#[allow(unsafe_code)] mod sys;\n";
+
+/// The harness-owned `src/lib.rs` of a candidate: [`CANDIDATE_LIB_RS_WITH_SYS`]
+/// for a unit with the file grant, else [`CANDIDATE_LIB_RS`] (every other
+/// unit's crate is byte for byte what it was).
+pub fn candidate_lib_rs(file_grant: bool) -> &'static str {
+    if file_grant {
+        CANDIDATE_LIB_RS_WITH_SYS
+    } else {
+        CANDIDATE_LIB_RS
+    }
+}
+
+/// The path of the harness-owned module in a candidate with the file grant.
+pub const SYS_PATH: &str = "src/sys.rs";
+
+/// The harness-owned `src/sys.rs` of a candidate with the file grant
+/// (DECISIONS 2026-11-28, "A piece that reads and writes files"): the few
+/// things a piece inside a C program must do through C's own library,
+/// because the C still in the program shares them — standard output and
+/// input, ending the program, the processor clock and the system's words for
+/// an error. The same text in every piece that has it, reviewed and tested
+/// once: safe functions over `unsafe` calls. It is a text constant: the
+/// harness itself never compiles it (every harness crate forbids unsafe
+/// code). Every item is documented, since the person reads it in the
+/// side-by-side view; each `pub` item's signature sits on one line, which
+/// the prompt lists ([`sys_items`]).
+pub const SYS_RS: &str = r#"//! Written by RuHarness, the same in every piece that reads and writes files:
+//! never edited by hand or by a model. This piece's Rust runs inside a C
+//! program whose `main` and other parts are still C. They share the
+//! process's standard output and input, which C buffers in its own library:
+//! Rust's `std::io::stdout` and `std::io::stdin` keep buffers of their own
+//! that the C never flushes or sees, so output would be lost or reordered and
+//! input misread. These functions go through C's own streams instead, and end
+//! the program, read the processor clock and name an error as C does. Files
+//! the piece opens itself are Rust's own (`std::fs`). Standard error needs
+//! nothing here: both sides leave it unbuffered, so `eprint!` is right.
+#![allow(dead_code)]
+
+use std::ffi::{c_char, c_int, c_void, CStr};
+
+/// C's `FILE`: only ever handled through a pointer, never looked into.
+#[repr(C)]
+struct CFile {
+    _opaque: [u8; 0],
+}
+
+/// C's `clock_t` on Apple's systems.
+#[cfg(target_vendor = "apple")]
+type ClockTicks = std::ffi::c_ulong;
+/// C's `clock_t` on other systems (glibc, musl).
+#[cfg(not(target_vendor = "apple"))]
+type ClockTicks = std::ffi::c_long;
+
+unsafe extern "C" {
+    /// C's standard output stream (named `__stdoutp` on Apple's systems).
+    #[cfg_attr(target_vendor = "apple", link_name = "__stdoutp")]
+    static mut stdout: *mut CFile;
+    /// C's standard input stream (named `__stdinp` on Apple's systems).
+    #[cfg_attr(target_vendor = "apple", link_name = "__stdinp")]
+    static mut stdin: *mut CFile;
+    /// C's `fwrite`.
+    fn fwrite(data: *const c_void, size: usize, count: usize, stream: *mut CFile) -> usize;
+    /// C's `fread`.
+    fn fread(data: *mut c_void, size: usize, count: usize, stream: *mut CFile) -> usize;
+    /// C's `fflush`.
+    fn fflush(stream: *mut CFile) -> c_int;
+    /// C's `getchar`.
+    fn getchar() -> c_int;
+    /// C's `exit`.
+    fn exit(code: c_int) -> !;
+    /// C's `clock`.
+    fn clock() -> ClockTicks;
+    /// C's `strerror`.
+    fn strerror(code: c_int) -> *const c_char;
+}
+
+/// Write `bytes` to C's standard output stream; the count written, as C's `fwrite(bytes, 1, len, stdout)` returns it.
+pub fn stdout_write(bytes: &[u8]) -> usize {
+    if bytes.is_empty() {
+        return 0;
+    }
+    // SAFETY: the pointer and length come from a live slice, and `stdout` is
+    // C's own stream, valid for the whole run of the program.
+    unsafe { fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout) }
+}
+
+/// Flush C's standard output stream, as C's `fflush(stdout)`; false when it failed.
+pub fn stdout_flush() -> bool {
+    // SAFETY: `stdout` is C's own stream, valid for the whole run.
+    unsafe { fflush(stdout) == 0 }
+}
+
+/// Read up to `buf.len()` bytes from C's standard input stream into `buf`; the count read, as C's `fread(buf, 1, len, stdin)` returns it (0 at the end of input).
+pub fn stdin_read(buf: &mut [u8]) -> usize {
+    if buf.is_empty() {
+        return 0;
+    }
+    // SAFETY: the pointer and length come from a live mutable slice, and
+    // `stdin` is C's own stream, valid for the whole run.
+    unsafe { fread(buf.as_mut_ptr().cast(), 1, buf.len(), stdin) }
+}
+
+/// The next byte of C's standard input stream, as C's `getchar()` reads it; `None` at the end of input or on an error (C's `EOF`).
+pub fn stdin_byte() -> Option<u8> {
+    // SAFETY: `getchar` takes no argument and reads C's own stream.
+    let c = unsafe { getchar() };
+    u8::try_from(c).ok()
+}
+
+/// End the program with `code`, as C's `exit(code)` does: C's buffers are flushed and C's exit handlers run; never returns.
+pub fn exit_program(code: i32) -> ! {
+    // SAFETY: C's `exit` may be called at any point of the program.
+    unsafe { exit(code) }
+}
+
+/// The processor time the program has used, in ticks of `CLOCKS_PER_SEC`, as C's `clock()` returns it.
+pub fn cpu_clock() -> u64 {
+    // SAFETY: `clock` takes no argument.
+    let ticks = unsafe { clock() };
+    ticks as u64
+}
+
+/// C's `CLOCKS_PER_SEC`: 1000000 on every system that follows POSIX's XSI rules (macOS, glibc, musl).
+pub const CLOCKS_PER_SEC: u64 = 1_000_000;
+
+/// The system's own words for the error number `code`, as C's `strerror(code)` gives them (`code` is `std::io::Error::raw_os_error()`, C's `errno`).
+pub fn error_text(code: i32) -> String {
+    // SAFETY: `strerror` returns a pointer to a NUL-terminated string that
+    // stays valid at least until the next call; it is copied at once.
+    let text = unsafe { strerror(code) };
+    if text.is_null() {
+        return String::new();
+    }
+    // SAFETY: not null, and NUL-terminated as above.
+    unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned()
+}
+"#;
+
+/// The public items of [`SYS_RS`], as the prompt lists them: each `pub`
+/// item's one-line signature (a function without its body, a constant with
+/// its value), then ` — ` and its one-line doc comment. Read from the
+/// constant itself, so the prompt cannot drift from the module.
+pub fn sys_items() -> Vec<String> {
+    let lines: Vec<&str> = SYS_RS.lines().collect();
+    let mut out = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let signature = if let Some(rest) = line.strip_prefix("pub fn ") {
+            format!("pub fn {}", rest.trim_end_matches(" {"))
+        } else if line.starts_with("pub const ") {
+            line.trim_end_matches(';').to_string()
+        } else {
+            continue;
+        };
+        let doc = at
+            .checked_sub(1)
+            .and_then(|above| lines[above].strip_prefix("///"))
+            .map(str::trim)
+            .unwrap_or_default();
+        out.push(format!("{signature} — {doc}"));
+    }
+    out
+}
+
 /// The fixed system prompt of every executor turn. No per-request text: the
 /// delimiter nonce is stated in the user content's `[C SOURCE]` header.
 /// FROZEN (docs/M4-DESIGN.md R11): recorded attempts replay against it.
@@ -182,6 +355,52 @@ of its own: whatever this unit writes to C's stderr, your Rust must write to std
 identical bytes, in the same order. C's stderr is unbuffered and so is Rust's, so write it with \
 eprint! — the one permitted use of Rust's std::io in this unit. Never drop it and never \
 redirect it to stdout.";
+
+/// The fixed body of the `[FILES]` section, before the list of the
+/// harness-owned module's items — present ONLY for a unit with the file grant
+/// ([`harness_core::grants::file_grant`]: its C opens files), which gets it
+/// INSTEAD of `[STDOUT]`, so every other unit's prompt is byte for byte what
+/// it was (DECISIONS 2026-11-28).
+const FILES_PARAGRAPH: &str = "\
+For this unit only, the ban on std::fs does not apply: do what the C does to the files it opens \
+through std::fs, std::io on those files (Read, Write, Seek, BufReader, BufWriter), and \
+std::os::unix where the C sets modes, owners or times. Use them for nothing the C does not do; \
+std::process, std::net and std::env stay banned. Your Rust runs inside a C program whose main \
+and other parts are still C and share the process's standard streams with it. Rust's std::io \
+keeps buffers of its own that the C never flushes or sees, so standard output and standard \
+input never go through std::io::stdout, std::io::stdin, print! or println!: they go through \
+crate::sys (src/sys.rs), a module the harness owns, of safe functions over C's own library that \
+src/logic.rs calls directly. The differential driver prints through C stdio too and the oracle \
+compares stdout byte for byte, so everything this unit writes to stdout goes through \
+sys::stdout_write, in the order the C writes it. The module's public items:";
+
+/// The fixed close of the `[FILES]` section, after the module's items.
+const FILES_RULES: &str = "\
+Where the C ends the program (exit), call sys::exit_program with the same code, never \
+std::process, a panic or an abort. The system's words for an error (C's strerror(errno)) are \
+sys::error_text of the std::io::Error's raw_os_error(). The processor clock (C's clock()) is \
+sys::cpu_clock, in ticks of sys::CLOCKS_PER_SEC. Output to stderr IS compared too, byte for \
+byte, as a stream of its own: whatever this unit writes to C's stderr, your Rust must write to \
+stderr with identical bytes, in the same order. C's stderr is unbuffered and so is Rust's, so \
+write it with eprint! — the one permitted use of Rust's standard streams in this unit. Never \
+drop it and never redirect it to stdout. The harness writes src/sys.rs and src/lib.rs (which \
+declares `mod sys;`) for this unit: never emit them, and never define a module named sys.";
+
+/// The `[FILES]` section of a unit whose C opens files: the calls found (in
+/// the harness's order), the grant, the module's items read from [`SYS_RS`]
+/// itself, and the rules.
+fn files_section(file_calls: &[&str]) -> String {
+    let mut out = format!(
+        "\n[FILES]\nThis unit's C opens files: {}.\n{FILES_PARAGRAPH}\n",
+        file_calls.join(", ")
+    );
+    for item in sys_items() {
+        out.push_str(&format!("- {item}\n"));
+    }
+    out.push_str(FILES_RULES);
+    out.push('\n');
+    out
+}
 
 /// The `[TASK]` line of a translate turn.
 const TRANSLATE_TASK: &str = "\
@@ -405,7 +624,7 @@ pub fn run_migration(
     unit: &Unit,
     hazards: &[Finding],
 ) -> Result<MigrationOutcome, Error> {
-    let (driver_rel, crate_name) = preconditions(oracle, plan, unit)?;
+    let (driver_rel, crate_name) = preconditions(oracle, facts, plan, unit)?;
 
     let root = target
         .root
@@ -421,6 +640,12 @@ pub fn run_migration(
     let stdio = stdio_output_calls(facts, &sources);
     let callees = Callees::of(facts, plan, unit, &sources)?;
     let helpers = helper_lines(facts, unit);
+    let file_grant = harness_core::grants::file_grant(facts, unit);
+    let file_calls = if file_grant {
+        harness_core::grants::class_calls(facts, unit, "fs")
+    } else {
+        Vec::new()
+    };
     let pinned = pinned_sections(
         unit,
         &unit_source,
@@ -431,6 +656,7 @@ pub fn run_migration(
             callees: &callees.prototypes,
             renamed: &callees.renamed,
             helpers: &helpers,
+            files: &file_calls,
         },
         target.tool.as_deref(),
     )?;
@@ -442,12 +668,9 @@ pub fn run_migration(
         unit,
         crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
-        ffi_externs: if stdio.is_empty() {
-            Vec::new()
-        } else {
-            STDIO_OUTPUT_FNS.to_vec()
-        },
+        ffi_externs: stdio_externs(&stdio, file_grant),
         callee_externs: callees.symbols,
+        file_grant,
     };
     // The person's features, once for the whole command: every turn of a
     // live run is judged under them (docs/FEATURES-DESIGN.md §2.2).
@@ -655,7 +878,7 @@ pub fn record_human_attempt(
     unit: &Unit,
     edit: &HumanEdit,
 ) -> Result<MigrationOutcome, Error> {
-    let (driver_rel, crate_name) = preconditions(oracle, plan, unit)?;
+    let (driver_rel, crate_name) = preconditions(oracle, facts, plan, unit)?;
     if let Some(note) = edit.note {
         validate_note(note, MAX_HUMAN_NOTE_BYTES, false)?;
     }
@@ -668,18 +891,16 @@ pub fn record_human_attempt(
     let unit_source = unit_source_hash(&sources);
     let driver = hash::file_hash(&root.join(driver_rel))?;
     let stdio = stdio_output_calls(facts, &sources);
+    let file_grant = harness_core::grants::file_grant(facts, unit);
     let stage = MigrateStage {
         oracle,
         target,
         unit,
         crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
-        ffi_externs: if stdio.is_empty() {
-            Vec::new()
-        } else {
-            STDIO_OUTPUT_FNS.to_vec()
-        },
+        ffi_externs: stdio_externs(&stdio, file_grant),
         callee_externs: Callees::of(facts, plan, unit, &sources)?.symbols,
+        file_grant,
     };
     let response_hash = human_edit_hash(edit.logic, edit.ffi);
     let id = attempts::attempt_id(
@@ -760,6 +981,8 @@ pub fn record_human_attempt(
         verifying: false,
         scrub: &scrub,
         features: &features,
+        // A hand edit is its two files: no reply around them.
+        reply: "",
     };
     let files = [edit.logic.to_string(), edit.ffi.to_string()];
     let judged = match stage.judge(&ctx, &files, &mut record) {
@@ -831,6 +1054,24 @@ struct MigrateStage<'a> {
     /// Foreign functions `src/ffi.rs` may declare besides: the symbols of
     /// the pieces the unit calls (docs/BEYOND-LEAVES-DESIGN.md §3).
     callee_externs: Vec<String>,
+    /// The unit has the file grant ([`harness_core::grants::file_grant`]):
+    /// the screen lets `std::fs` through and points standard streams at
+    /// `crate::sys`; the candidate gets [`SYS_RS`] and
+    /// [`CANDIDATE_LIB_RS_WITH_SYS`].
+    file_grant: bool,
+}
+
+/// The foreign functions `src/ffi.rs` may declare for a unit whose C calls
+/// the C stdio output functions `stdio`: those functions — unless the unit
+/// has the file grant, whose standard output goes through `crate::sys`
+/// (its prompt has `[FILES]`, never `[STDOUT]`, so the screen does not allow
+/// what the prompt does not offer).
+fn stdio_externs(stdio: &[&str], file_grant: bool) -> Vec<&'static str> {
+    if stdio.is_empty() || file_grant {
+        Vec::new()
+    } else {
+        STDIO_OUTPUT_FNS.to_vec()
+    }
 }
 
 impl Stage for MigrateStage<'_> {
@@ -872,7 +1113,17 @@ impl Stage for MigrateStage<'_> {
             )));
         };
         let callees: Vec<&str> = self.callee_externs.iter().map(String::as_str).collect();
-        let violations = emission::deny_scan_allowing(logic, ffi, &self.ffi_externs, &callees);
+        let mut violations =
+            emission::deny_scan_granting(logic, ffi, &self.ffi_externs, &callees, self.file_grant);
+        if self.file_grant && emission::emits_sys_file(ctx.reply) {
+            violations.insert(
+                0,
+                format!(
+                    "{SYS_PATH}: the harness owns this file (and src/lib.rs) and writes it \
+                     itself — emit only src/logic.rs and src/ffi.rs, and call crate::sys as it is"
+                ),
+            );
+        }
         if !violations.is_empty() {
             let listed: Vec<String> = violations.iter().map(|v| format!("- {v}\n")).collect();
             return Ok(Judged {
@@ -885,7 +1136,8 @@ impl Stage for MigrateStage<'_> {
                 verdict: None,
             });
         }
-        let candidate = write_candidate(ctx.work_dir, self.crate_name, logic, ffi)?;
+        let candidate =
+            write_candidate(ctx.work_dir, self.crate_name, logic, ffi, self.file_grant)?;
         let verdict = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
         // A red `driver-shape` indicts the unit's DRIVER, not the candidate:
         // it is never fed to the translator as evidence (and never journaled
@@ -974,6 +1226,7 @@ impl MigrateStage<'_> {
 /// `rust_crate` oracle params.
 fn preconditions<'u>(
     oracle: &dyn OracleStrategy,
+    facts: &Facts,
     plan: &Plan,
     unit: &'u Unit,
 ) -> Result<(&'u str, &'u str), Error> {
@@ -998,6 +1251,12 @@ fn preconditions<'u>(
         return Err(harness_core::deps::unfollowed_names_refusal(
             unit, blocked_by,
         ));
+    }
+    // A piece whose C uses what the rules cannot grant (starting programs,
+    // the network, the environment, …) stays C: refused before any question,
+    // at no cost (DECISIONS 2026-11-28).
+    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+        return Err(refuse(why));
     }
     if unit.oracle_kind() != Some(ORACLE_KIND) {
         return Err(refuse(match unit.oracle_kind() {
@@ -1240,18 +1499,23 @@ fn helper_lines(facts: &Facts, unit: &Unit) -> Vec<String> {
 }
 
 /// The C beyond the unit's own that its prompt names: the prototypes of
-/// the other pieces' functions it calls, and the helpers written in headers
-/// it uses.
+/// the other pieces' functions it calls, the helpers written in headers it
+/// uses, and the file calls that give it the file grant.
 struct OtherCode<'a> {
     callees: &'a [String],
     /// The callees this build renames (source name, built name).
     renamed: &'a [(String, String)],
     helpers: &'a [String],
+    /// The unit's C calls of the `fs` class
+    /// ([`harness_core::grants::class_calls`]): non-empty for a unit with
+    /// the file grant, which gets `[FILES]` instead of `[STDOUT]`.
+    files: &'a [&'static str],
 }
 
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
 /// `[ABI CONTRACT]`, `[HAZARDS]`, `[ORACLE]`, `[STDOUT]` (only when the C
-/// prints), `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
+/// prints and opens no file), `[FILES]` (only when it opens files: the file
+/// grant), `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[HELPERS WRITTEN IN HEADERS]` (only when it calls
 /// helpers written `static` in headers), `[C SOURCE]`.
 fn pinned_sections(
@@ -1267,6 +1531,7 @@ fn pinned_sections(
         callees,
         renamed,
         helpers,
+        files,
     } = other;
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -1308,7 +1573,12 @@ fn pinned_sections(
     out.extend(hazard_lines);
 
     out.push_str(&format!("\n[ORACLE]\n{ORACLE_PARAGRAPH}\n"));
-    if !stdio.is_empty() {
+    if !files.is_empty() {
+        // The file grant: its section says how stdout and stderr are
+        // written too, so `[STDOUT]` (an extern block of C stdio functions)
+        // would contradict it.
+        out.push_str(&files_section(files));
+    } else if !stdio.is_empty() {
         out.push_str(&format!(
             "\n[STDOUT]\nThis unit's C calls C stdio output functions: {}.\n{STDOUT_PARAGRAPH}\n",
             stdio.join(", ")
@@ -1615,12 +1885,15 @@ pub fn candidate_manifest(crate_name: &str) -> String {
 /// Write a FRESH `<work_dir>/candidate`: whatever is at that path (a
 /// previous candidate, a file, a symlink) is removed, the directories are
 /// created anew, and every file is opened with `create_new` — nothing is
-/// ever written through a pre-existing path.
+/// ever written through a pre-existing path. A unit with the file grant also
+/// gets the harness-owned [`SYS_RS`] and the `lib.rs` that declares it; any
+/// other unit's crate is exactly the four files it always was.
 fn write_candidate(
     work_dir: &Path,
     crate_name: &str,
     logic: &str,
     ffi: &str,
+    file_grant: bool,
 ) -> Result<PathBuf, Error> {
     let dir = fresh_candidate_dir(work_dir)?;
     let src = dir.join("src");
@@ -1628,11 +1901,14 @@ fn write_candidate(
     let manifest = candidate_manifest(crate_name);
     for (path, content) in [
         (dir.join("Cargo.toml"), manifest.as_str()),
-        (src.join("lib.rs"), CANDIDATE_LIB_RS),
+        (src.join("lib.rs"), candidate_lib_rs(file_grant)),
         (src.join("logic.rs"), logic),
         (src.join("ffi.rs"), ffi),
     ] {
         write_new(&path, content)?;
+    }
+    if file_grant {
+        write_new(&dir.join(SYS_PATH), SYS_RS)?;
     }
     Ok(dir)
 }
@@ -5148,6 +5424,20 @@ int add(int a, int b) { return a + b; }\n";
             &crate::trajectory::fixture_text(&r[0]),
         );
 
+        // The file grant (DECISIONS 2026-11-28): a unit that prints AND
+        // opens files gets [FILES], never [STDOUT].
+        let fx = fixture("pf-files");
+        let mut files = fx.facts.clone();
+        files.refs = vec![
+            call_ref("src/unit.c", "printf", false),
+            call_ref("src/unit.c", "fopen", false),
+        ];
+        let r = requests_of(&fx, &files, &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-files.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+
         let fx = fixture("pf-stderr");
         std::fs::write(
             fx.target.root.join("src/unit.c"),
@@ -5337,6 +5627,8 @@ int add(int a, int b) { return a + b; }\n";
             ("SYSTEM_PROMPT", SYSTEM_PROMPT),
             ("ORACLE_PARAGRAPH", ORACLE_PARAGRAPH),
             ("STDOUT_PARAGRAPH", STDOUT_PARAGRAPH),
+            ("FILES_PARAGRAPH", FILES_PARAGRAPH),
+            ("FILES_RULES", FILES_RULES),
             ("TRANSLATE_TASK", TRANSLATE_TASK),
             ("REPAIR_TASK", REPAIR_TASK),
             ("FORMAT_EXPLANATION", FORMAT_EXPLANATION),
@@ -6244,7 +6536,7 @@ int add(int a, int b) { return a + b; }\n";
         std::fs::remove_dir_all(&candidate).unwrap();
         std::os::unix::fs::symlink(&outside, &candidate).unwrap();
 
-        let written = write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI).unwrap();
+        let written = write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, false).unwrap();
         assert!(!std::fs::symlink_metadata(&written)
             .unwrap()
             .file_type()
@@ -6328,7 +6620,7 @@ int add(int a, int b) { return a + b; }\n";
         facts.refs = vec![
             call_ref("src/other.c", "printf", false), // not the unit's
             call_ref("src/unit.c", "puts", true),     // a project function
-            call_ref("src/unit.c", "fopen", false),   // not an output fn
+            call_ref("src/unit.c", "fclose", false),  // not an output fn
         ];
         let (user, _) = translate_user_under(&fx, &facts, FFI);
         assert!(!user.contains("[STDOUT]"), "{user}");
@@ -7073,5 +7365,286 @@ int add(int a, int b) { return a + b; }\n";
         assert!(err.contains("its seeded_from is not the seed"), "{err}");
         rewrite(&steer_dir, &|r| *r = done.record.clone());
         assert!(pinned(&done.record.id).is_ok());
+    }
+
+    /// A unit whose C opens files (DECISIONS 2026-11-28): the facts give it
+    /// the file grant.
+    fn file_facts(fx: &Fx) -> Facts {
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![
+            call_ref("src/unit.c", "stat", false),
+            call_ref("src/unit.c", "fopen", false),
+            call_ref("src/unit.c", "fwrite", false),
+            call_ref("src/unit.c", "printf", false),
+        ];
+        facts
+    }
+
+    /// Run once under `facts` with `replies`; the requests and the oracle.
+    fn run_under(
+        fx: &Fx,
+        facts: &Facts,
+        replies: Vec<Result<CompletionResponse, String>>,
+        verdicts: Vec<Verdict>,
+        max_repairs: u32,
+    ) -> (
+        Result<MigrationOutcome, Error>,
+        Vec<CompletionRequest>,
+        FakeOracle,
+    ) {
+        let (provider, seen) = scripted("anthropic", false, replies);
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "m",
+            max_tokens: 4096,
+            max_repairs,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let fake = oracle(verdicts);
+        let outcome = run_migration(&params, &fake, &fx.target, facts, &fx.plan, fx.unit(), &[]);
+        let requests = seen.borrow().clone();
+        (outcome, requests, fake)
+    }
+
+    /// The module's items as the prompt lists them, read from the constant:
+    /// every safe function the decision names, and the clock's rate.
+    #[test]
+    fn the_sys_module_lists_its_items_from_its_own_text() {
+        let items = sys_items();
+        let names: Vec<&str> = items
+            .iter()
+            .map(|i| i.split(['(', ':']).next().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "pub fn stdout_write",
+                "pub fn stdout_flush",
+                "pub fn stdin_read",
+                "pub fn stdin_byte",
+                "pub fn exit_program",
+                "pub fn cpu_clock",
+                "pub const CLOCKS_PER_SEC",
+                "pub fn error_text",
+            ]
+        );
+        assert_eq!(
+            items[0],
+            "pub fn stdout_write(bytes: &[u8]) -> usize — Write `bytes` to C's standard output \
+             stream; the count written, as C's `fwrite(bytes, 1, len, stdout)` returns it."
+        );
+        assert!(items[4].starts_with("pub fn exit_program(code: i32) -> ! — "));
+        assert!(items[6].starts_with("pub const CLOCKS_PER_SEC: u64 = 1_000_000 — "));
+        // Every item documented (the person reads it beside the C).
+        assert!(items.iter().all(|i| !i.ends_with(" — ")), "{items:?}");
+        // Both platforms' stream names, and the unsafe kept inside.
+        assert!(SYS_RS.contains("link_name = \"__stdoutp\""));
+        assert!(SYS_RS.contains("link_name = \"__stdinp\""));
+        assert!(SYS_RS.contains("static mut stdout: *mut CFile;"));
+        assert!(!SYS_RS.contains("pub unsafe"));
+        assert!(!SYS_RS.contains("#[no_mangle]"));
+        assert_eq!(
+            CANDIDATE_LIB_RS_WITH_SYS,
+            format!("{CANDIDATE_LIB_RS}#[allow(unsafe_code)] mod sys;\n")
+        );
+    }
+
+    /// A unit granted nothing: its candidate is the four files it always
+    /// was, byte for byte — so every digest of it is what it was.
+    #[test]
+    fn a_unit_without_the_grant_keeps_its_crate_byte_for_byte() {
+        let fx = fixture("no-grant-crate");
+        let dir = fx.target.root.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, false).unwrap();
+        let mut files = Vec::new();
+        list_files(&written, "", &mut files);
+        assert_eq!(
+            files,
+            ["Cargo.toml", "src/ffi.rs", "src/lib.rs", "src/logic.rs"]
+        );
+        // The lib.rs every candidate had before the file grant existed.
+        let before = "#![deny(unsafe_code)]\n#[forbid(unsafe_code)] mod logic;\n\
+                      #[allow(unsafe_code)] mod ffi;\n";
+        assert_eq!(
+            std::fs::read_to_string(written.join("src/lib.rs")).unwrap(),
+            before
+        );
+        let pairs: Vec<(String, String)> = [
+            ("Cargo.toml", candidate_manifest("unit_rs")),
+            ("src/ffi.rs", FFI.to_string()),
+            ("src/lib.rs", before.to_string()),
+            ("src/logic.rs", LOGIC.to_string()),
+        ]
+        .into_iter()
+        .map(|(p, text)| (p.to_string(), hash::bytes_hash(text.as_bytes())))
+        .collect();
+        assert_eq!(
+            hash::crate_content_hash(&written).unwrap(),
+            hash::file_set_hash(&pairs)
+        );
+        // And a run of a printing unit without file calls judges exactly
+        // that crate, under its [STDOUT] prompt.
+        let mut printing = fx.facts.clone();
+        printing.refs = vec![call_ref("src/unit.c", "printf", false)];
+        let (outcome, requests, fake) = run_under(&fx, &printing, vec![good()], vec![green()], 0);
+        outcome.unwrap();
+        assert!(requests[0].user.contains("\n[STDOUT]\n"));
+        assert!(!requests[0].user.contains("[FILES]"));
+        assert_eq!(fake.calls.borrow()[0].lib_rs, before);
+        assert_eq!(
+            fake.calls.borrow()[0].files,
+            ["Cargo.toml", "src/ffi.rs", "src/lib.rs", "src/logic.rs"]
+        );
+    }
+
+    /// The file grant in the prompt: one `[FILES]` section instead of
+    /// `[STDOUT]`, naming the calls in the harness's order and the module's
+    /// items; the candidate gets the module.
+    #[test]
+    fn a_unit_whose_c_opens_files_is_granted_files_and_the_module() {
+        let fx = fixture("file-grant");
+        let facts = file_facts(&fx);
+        let logic = "use crate::sys;\npub fn add(a: i32, b: i32) -> i32 {\n    \
+                     let _ = std::fs::metadata(\"x\");\n    \
+                     sys::stdout_write(b\"x\");\n    a.wrapping_add(b)\n}\n";
+        let (outcome, requests, fake) =
+            run_under(&fx, &facts, vec![reply(emit(logic, FFI))], vec![green()], 0);
+        let outcome = outcome.unwrap();
+        assert_eq!(results(&outcome.record), [("translate", "green")]);
+        let user = &requests[0].user;
+        assert!(!user.contains("[STDOUT]"), "{user}");
+        let files = section(user, "FILES");
+        assert!(
+            files.starts_with("This unit's C opens files: fopen, stat.\n"),
+            "{files}"
+        );
+        for item in sys_items() {
+            assert!(files.contains(&format!("- {item}\n")), "{item}");
+        }
+        assert!(files.contains("never emit them"), "{files}");
+        assert!(files.contains("eprint!"), "{files}");
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("ORACLE") < at("FILES") && at("FILES") < at("C SOURCE"));
+        // std::fs passed the screen; the crate holds the harness's module.
+        let calls = fake.calls.borrow();
+        assert_eq!(
+            calls[0].files,
+            [
+                "Cargo.toml",
+                "src/ffi.rs",
+                "src/lib.rs",
+                "src/logic.rs",
+                "src/sys.rs"
+            ]
+        );
+        assert_eq!(calls[0].lib_rs, CANDIDATE_LIB_RS_WITH_SYS);
+        let candidate = outcome.candidate_dir.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(candidate.join("src/sys.rs")).unwrap(),
+            SYS_RS
+        );
+        // The system prompt is the frozen one.
+        assert_eq!(requests[0].system, SYSTEM_PROMPT);
+    }
+
+    /// The screen for a granted unit: Rust's own standard streams, a module
+    /// named sys and a reply that brings its own src/sys.rs are refused in
+    /// words; std::process, std::net and std::env stay refused.
+    #[test]
+    fn a_granted_unit_is_screened_for_standard_streams_and_the_module() {
+        let fx = fixture("file-screen");
+        let facts = file_facts(&fx);
+        let bad = "pub fn add(a: i32, b: i32) -> i32 {\n    println!(\"x\");\n    \
+                   print!(\"y\");\n    eprintln!(\"fine\");\n    \
+                   let _ = std::io::stdout();\n    let _ = std::env::var(\"X\");\n    \
+                   a.wrapping_add(b)\n}\nmod sys {}\n";
+        let with_sys = format!(
+            "{}src/sys.rs\n```rust\npub fn stdout_write(_: &[u8]) -> usize {{ 0 }}\n```\n{}\n",
+            emission::render_files(LOGIC, FFI),
+            emission::END_SENTINEL
+        );
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &facts,
+            vec![reply(emit(bad, FFI)), reply(with_sys), good()],
+            vec![green()],
+            2,
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!(
+            results(&outcome.record),
+            [
+                ("translate", "check"),
+                ("repair", "check"),
+                ("repair", "green")
+            ]
+        );
+        let evidence = section(&requests[1].user, "EVIDENCE");
+        for needle in [
+            "`println!` macro — it writes through Rust's own stdout buffer",
+            "`print!` macro",
+            "`std::io::stdout` — ",
+            "`mod sys` — the harness owns src/sys.rs",
+            "`std::env` — no environment access",
+        ] {
+            assert!(evidence.contains(needle), "{needle}:\n{evidence}");
+        }
+        assert!(!evidence.contains("`std::fs`"), "{evidence}");
+        assert!(!evidence.contains("eprintln"), "{evidence}");
+        let evidence = section(&requests[2].user, "EVIDENCE");
+        assert!(
+            evidence.contains("src/sys.rs: the harness owns this file"),
+            "{evidence}"
+        );
+        assert_eq!(fake.calls.borrow().len(), 1);
+
+        // Ungranted, the same words are what they always were.
+        assert_eq!(
+            emission::deny_scan_granting(bad, FFI, &[], &[], false),
+            emission::deny_scan_allowing(bad, FFI, &[], &[])
+        );
+        let plain = emission::deny_scan_allowing(
+            "pub fn f() { let _ = std::fs::read(\"x\"); println!(\"x\"); }\n",
+            FFI,
+            &[],
+            &[],
+        );
+        assert_eq!(plain, ["src/logic.rs: `std::fs` — no filesystem access"]);
+        // A granted unit is not offered the [STDOUT] extern block either.
+        let ffi = format!("{FFI}extern \"C\" {{\n    fn putchar(c: i32) -> i32;\n}}\n");
+        let granted = emission::deny_scan_granting(LOGIC, &ffi, &[], &[], true);
+        assert_eq!(granted.len(), 1, "{granted:?}");
+        assert!(granted[0].contains("foreign `extern"), "{granted:?}");
+    }
+
+    /// A unit whose C uses what the rules cannot grant is refused before any
+    /// request is written: no question, no attempt, one plain line.
+    #[test]
+    fn a_unit_that_cannot_move_is_refused_before_any_question() {
+        let fx = fixture("cannot-move");
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![
+            call_ref("src/unit.c", "fopen", false),
+            call_ref("src/unit.c", "popen", false),
+        ];
+        let before = snapshot(&fx.target.root.join("migration"));
+        let (outcome, requests, fake) = run_under(&fx, &facts, vec![good()], vec![green()], 0);
+        let err = outcome.unwrap_err().to_string();
+        assert!(
+            err.contains(&format!(
+                "{UNIT} stays in C for now: its C starts or signals other programs (popen), \
+                 which the harness cannot yet move — nothing else is affected"
+            )),
+            "{err}"
+        );
+        assert!(requests.is_empty());
+        assert!(fake.calls.borrow().is_empty());
+        assert_eq!(snapshot(&fx.target.root.join("migration")), before);
     }
 }

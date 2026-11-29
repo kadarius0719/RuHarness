@@ -23,3 +23,9 @@ harness-core.workspace = true
 # driver validation, M4 R5) and `lint_driver` (the driver-shape source lint,
 # M4 R1) — so tree-sitter C parsing keeps a single owner.
 harness-scan.workspace = true
+
+[dev-dependencies]
+# Workspace path dependency (no crates.io addition; tests only): the file
+# piece's test builds a candidate with the harness-owned `src/sys.rs`, whose
+# one text lives in harness-llm beside the candidate's `lib.rs`.
+harness-llm.workspace = true
