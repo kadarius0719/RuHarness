@@ -200,6 +200,51 @@ impl App {
         Ok((self.with_sandbox_flag(self.harness_argv(&rest)?), label))
     }
 
+    /// The rows a Measure act about to start will measure again, from what
+    /// the cockpit knows now (`None` for any other act): a whole
+    /// measurement the C alone, every verified piece (perf writes a row for
+    /// one it cannot measure today, saying why) and the program as it
+    /// stands when two pieces are measurable — as its dialog says; a
+    /// piece's the piece's rows; the program as it stands's its rows; a
+    /// measure again with 31 runs only the workloads it names.
+    pub(super) fn rerun_of(&self, p: &Pending) -> Option<crate::speed::Rerun> {
+        let m = &self.speed;
+        let unit = p.unit.as_deref();
+        let (sides, only): (Vec<SideKey>, Option<Vec<String>>) = match (p.act, unit) {
+            (Act::Measure, None) => {
+                let mut sides = vec![SideKey::C];
+                if m.measurable.len() >= 2 {
+                    sides.push(SideKey::AsItStands);
+                }
+                let verified = |id: &str| {
+                    self.snapshot.unit(id).is_some_and(|u| {
+                        matches!(
+                            u.unit.status,
+                            harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
+                        )
+                    })
+                };
+                for id in m
+                    .measurable
+                    .iter()
+                    .chain(m.units.iter().map(|u| &u.id).filter(|id| verified(id)))
+                {
+                    sides.push(SideKey::Unit(id.clone()));
+                }
+                (sides, None)
+            }
+            (Act::Measure, Some(id)) => (vec![SideKey::Unit(id.to_string())], None),
+            (Act::MeasureProgram, _) => (vec![SideKey::AsItStands], None),
+            (Act::MeasureMore, _) => {
+                let side = unit.map_or(SideKey::AsItStands, |u| SideKey::Unit(u.to_string()));
+                let only = m.more_runs(&side);
+                (vec![side], Some(only))
+            }
+            _ => return None,
+        };
+        Some(crate::speed::Rerun::new(m, &sides, only.as_deref()))
+    }
+
     /// The Measure dialogs' words (§3.11), with what the run makes of
     /// perf's launcher cache asked of `probe` (the dialog passes
     /// [`harness_oracle::perf_launcher_cache`]) off the UI thread, waited

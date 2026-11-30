@@ -2482,7 +2482,7 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
         .any(|i| matches!(i.state, UnitState::Busy(_)));
     if let Some(h) = app.holder.as_ref().filter(|_| !piece_busy) {
         lines.extend(wrapped(
-            &format!("Busy: `{}` holds the writer lock", h.command),
+            &format!("Busy: {}", files::Busy::running_words(&h.command)),
             width,
             attention(),
         ));
@@ -2658,10 +2658,47 @@ fn speed_side_label(side: &speed::SideKey) -> String {
     }
 }
 
+/// A row's numbers and its answer with `tail` after them, in `room`
+/// columns: the memory goes first, then the CPU time; `None` when even the
+/// answer alone does not fit with it (with `short`, its short form is
+/// tried last).
+fn speed_line_with(
+    w: &harness_core::perf::words::RowWords,
+    tail: &str,
+    room: usize,
+    short: bool,
+) -> Option<String> {
+    let mut answers = vec![w.wide.as_str()];
+    if short {
+        answers.push(w.short.as_str());
+    }
+    for (i, answer) in answers.into_iter().enumerate() {
+        let most = if i == 0 { w.numbers.len() } else { 0 };
+        for keep in (0..=most).rev() {
+            let mut parts: Vec<&str> = w.numbers[..keep].iter().map(String::as_str).collect();
+            parts.push(answer);
+            let line = format!("{}{tail}", parts.join(" · "));
+            if width_of(&line) <= room {
+                return Some(line);
+            }
+        }
+    }
+    None
+}
+
 /// One row of the Speed View: the workload, a measured row's own numbers
 /// and its answer (the short form alone, dimmed with "out of date: …",
-/// when stale), and its last-try or found-before line.
-fn speed_row_lines(row: &speed::SpeedRow, column: usize, width: usize) -> Vec<Line<'static>> {
+/// when stale), and its last-try or found-before line. During a
+/// measurement started here (`mark`): a row it has not reached yet ends
+/// "· earlier", dimmed; the row it is on says "measuring" with its
+/// progress in place of its answer; a row it replaced ends with what it
+/// was, when that compares.
+fn speed_row_lines(
+    row: &speed::SpeedRow,
+    mark: &speed::RowMark,
+    column: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
     let name = ellipsis(
         &display::line(&row.workload),
         column.saturating_sub(2).max(4),
@@ -2670,17 +2707,47 @@ fn speed_row_lines(row: &speed::SpeedRow, column: usize, width: usize) -> Vec<Li
     let lead = format!("  {name}{}", " ".repeat(pad));
     let room = width.saturating_sub(width_of(&lead));
     let mut spans = vec![Span::raw(lead)];
-    if row.out_of_date.is_empty() {
-        // A measured row's own numbers, then its answer, as wide as the
-        // pane allows (memory goes first, then the CPU time); uncoloured,
-        // so "about as fast"'s small difference never reads as a finding.
-        spans.push(Span::raw(row.words.line(room)));
-    } else {
-        spans.push(Span::styled(row.words.short.clone(), muted()));
-        spans.push(Span::styled(
-            format!(" · out of date: {}", row.out_of_date.join(", ")),
-            label_role(),
-        ));
+    match mark {
+        speed::RowMark::Earlier => {
+            // From before: "earlier" is kept as long as the answer fits
+            // with it.
+            let text = speed_line_with(&row.words, " · earlier", room, true)
+                .unwrap_or_else(|| row.words.line(room));
+            spans.push(Span::styled(text, muted()));
+        }
+        speed::RowMark::Measuring(progress) => {
+            let text = match progress {
+                Some(p) => format!("measuring — {}", display::line(p)),
+                None => "measuring".to_string(),
+            };
+            spans.push(Span::styled(text, notice()));
+        }
+        speed::RowMark::Was(was) if row.out_of_date.is_empty() => {
+            let tail = format!(" · was {was}");
+            match speed_line_with(&row.words, &tail, room, false) {
+                Some(line) => {
+                    let head = line[..line.len() - tail.len()].to_string();
+                    spans.push(Span::raw(head));
+                    spans.push(Span::styled(tail, label_role()));
+                }
+                // The memory, the CPU time, then the `was` part go: never
+                // the answer.
+                None => spans.push(Span::raw(row.words.line(room))),
+            }
+        }
+        _ if row.out_of_date.is_empty() => {
+            // A measured row's own numbers, then its answer, as wide as the
+            // pane allows (memory goes first, then the CPU time); uncoloured,
+            // so "about as fast"'s small difference never reads as a finding.
+            spans.push(Span::raw(row.words.line(room)));
+        }
+        _ => {
+            spans.push(Span::styled(row.words.short.clone(), muted()));
+            spans.push(Span::styled(
+                format!(" · out of date: {}", row.out_of_date.join(", ")),
+                label_role(),
+            ));
+        }
     }
     let mut lines = vec![Line::from(clipped(spans, width))];
     // Under its row, wrapped whole at a shallow indent: never cut mid-word
@@ -2706,6 +2773,12 @@ struct SpeedSection<'l, 'r> {
     sentences: Vec<Option<(speed::SideKey, &'r speed::SpeedRow)>>,
     column: usize,
     width: usize,
+    /// The model the rows are from.
+    model: &'r speed::SpeedModel,
+    /// The last measurement started here, if any.
+    rerun: Option<&'r speed::Rerun>,
+    /// The row it is on now, while it runs.
+    now: Option<&'r speed::InProgress>,
 }
 
 impl<'r> SpeedSection<'_, 'r> {
@@ -2728,8 +2801,11 @@ impl<'r> SpeedSection<'_, 'r> {
             };
             self.links.push((self.lines.len(), link));
             self.sentences.push(Some((side.clone(), row)));
+            let mark = self.rerun.map_or(speed::RowMark::None, |r| {
+                r.mark(self.model, &side, row, self.now)
+            });
             self.lines
-                .extend(speed_row_lines(row, self.column, self.width));
+                .extend(speed_row_lines(row, &mark, self.column, self.width));
         }
     }
 }
@@ -2819,6 +2895,13 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
         sentences: Vec::new(),
         column,
         width,
+        model,
+        rerun: app.speed_rerun.as_ref(),
+        now: app
+            .run
+            .as_ref()
+            .filter(|_| app.running)
+            .and_then(|r| r.narrator.perf_on()),
     };
     if model.group == speed::Group::NotYetRun {
         section
@@ -4949,6 +5032,15 @@ const HELP_SPEED_WORDS: &[(&str, &str)] = &[
         "parallel",
         "it uses several cores: the words compare total CPU work",
     ),
+    (
+        "earlier",
+        "while a measurement runs: a row from before that it will measure again",
+    ),
+    (
+        "was slower 63 %",
+        "a row just measured again, and what it said before — same workload, C and computer, \
+         so the difference is the Rust's",
+    ),
 ];
 
 const HELP_CHAT: &[&str] = &[
@@ -6151,6 +6243,8 @@ pub(crate) mod tests {
     mod project;
     /// The guards while a question is open (2026-11-27).
     mod question_guards;
+    /// A measurement again, read as a comparison (2026-11-29).
+    mod speed_rerun;
     use crate::app::{Act, Command, Purpose, RunLine, RunPanel};
     use crate::files::{Cause, FileInfo, FunctionInfo, Origin};
     use crate::narrate::Narrator;
@@ -11636,7 +11730,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         ] {
             row.words.short = short.into();
             row.words.wide = short.into();
-            let lines = speed_row_lines(&row, column, 54);
+            let lines = speed_row_lines(&row, &speed::RowMark::None, column, 54);
             let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
             assert_eq!(first, format!("  {LONG_WORKLOAD}  {short}"));
             assert!(width_of(&first) <= 54, "{first}");
@@ -11670,7 +11764,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         row.words.details.clear();
         row.workload = "hc12-big".into();
         let line = |row: &crate::speed::SpeedRow, width: usize| -> String {
-            speed_row_lines(row, "hc12-big".len() + 2, width)[0]
+            speed_row_lines(row, &speed::RowMark::None, "hc12-big".len() + 2, width)[0]
                 .spans
                 .iter()
                 .map(|s| s.content.as_ref())
@@ -11887,6 +11981,21 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let screen = text(&render(&mut app, 80, 40));
         assert!(
             screen.contains("The harness is measuring speed now"),
+            "{screen}"
+        );
+        // The summary says what runs in the screen's words, never the
+        // command.
+        app.select(Selection::Project);
+        let screen = text(&render(&mut app, 120, 60));
+        let busy: Vec<&str> = screen
+            .lines()
+            .filter_map(|l| l.split("││").nth(1))
+            .map(|l| l.trim_end_matches('│').trim())
+            .filter(|l| l.starts_with("Busy:"))
+            .collect();
+        assert_eq!(busy, ["Busy: measuring speed"], "{screen}");
+        assert!(
+            !screen.contains('`') && !screen.contains("perf run"),
             "{screen}"
         );
         // Another writer is no perf run: the input is hashed.

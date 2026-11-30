@@ -262,9 +262,12 @@ impl App {
         if let Some(e) = &self.holder_error {
             return Some(format!("the writer lock could not be read ({e})"));
         }
-        self.holder
-            .as_ref()
-            .map(|h| format!("busy: `{}` (checked just now)", h.command))
+        self.holder.as_ref().map(|h| {
+            format!(
+                "busy: {} — wait for it to finish",
+                crate::files::Busy::running_words(&h.command)
+            )
+        })
     }
 
     /// The pieces with a question open — a try of it in progress, whatever

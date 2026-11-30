@@ -877,6 +877,9 @@ pub struct App {
     /// The C-vs-Rust speed as the cockpit shows it
     /// (docs/PERF-DESIGN.md §3.11).
     pub speed: crate::speed::SpeedModel,
+    /// The last measurement started here: the rows it measures again, as
+    /// they were before it (kept until the next one starts).
+    pub speed_rerun: Option<crate::speed::Rerun>,
     /// What is selected.
     pub selection: Selection,
     /// Which nodes are folded or opened.
@@ -1216,6 +1219,7 @@ impl App {
             files,
             features,
             speed,
+            speed_rerun: None,
             selection: Selection::Project,
             expansion: Expansion::default(),
             rows: Vec::new(),
@@ -1841,6 +1845,9 @@ impl App {
         let step_before = run.narrator.step().to_string();
         run.narrator.on_event(&ev);
         run.collect.on_event(&ev);
+        // A perf row written: read it now, so the Speed View shows the new
+        // row (and what it was) without waiting for the next tick.
+        let row_written = matches!(ev, Event::PerfRow { .. });
         match ev {
             Event::Header {
                 schema,
@@ -2066,6 +2073,9 @@ impl App {
                 );
             }
         }
+        if row_written {
+            self.request_load(LoadWhy::Tick);
+        }
     }
 
     /// A confirmed act was spawned.
@@ -2074,6 +2084,9 @@ impl App {
         self.run_awaiting = None;
         self.try_again = None;
         self.plan_notice = None;
+        if let Some(rerun) = self.rerun_of(pending) {
+            self.speed_rerun = Some(rerun);
+        }
         self.run = Some(RunPanel {
             argv: pending.argv.clone(),
             lines: Vec::new(),
@@ -2170,6 +2183,9 @@ impl App {
     pub fn on_child_exit(&mut self, status: ExitStatus) -> Option<PathBuf> {
         use std::os::unix::process::ExitStatusExt;
         self.running = false;
+        if let Some(rerun) = self.speed_rerun.as_mut() {
+            rerun.running = false;
+        }
         // A Cancel dialog of the command that ended has nothing left to
         // stop: it closes, and its "Stop it" can never land on a later one
         // (review SAF-3).
@@ -7879,7 +7895,9 @@ pub(crate) mod tests {
         arm(&mut app);
         assert_eq!(key(&mut app, 'y'), Command::None);
         assert!(
-            said(&app).contains("busy: `verify u-lib`"),
+            said(&app).contains("busy: re-checking u-lib — wait for it to finish")
+                && !said(&app).contains('`')
+                && !said(&app).contains("verify"),
             "{}",
             said(&app)
         );
@@ -7890,7 +7908,10 @@ pub(crate) mod tests {
             .iter()
             .find(|i| i.action == Action::Act(Act::Accept))
             .unwrap();
-        assert!(accept.greyed.as_deref().unwrap().contains("busy"));
+        assert_eq!(
+            accept.greyed.as_deref(),
+            Some("busy: re-checking u-lib — wait for it to finish")
+        );
         std::fs::remove_file(&lock).unwrap();
         code(&mut app, KeyCode::Esc);
         app.open_menu();

@@ -146,6 +146,8 @@ pub struct Narrator {
     locked_by: Option<String>,
     /// The perf rows this run wrote.
     perf_rows: usize,
+    /// The row a `perf run` is measuring now, from its progress lines.
+    perf_on: Option<crate::speed::InProgress>,
     /// A `verify --behind` run: one verdict per piece it re-checks.
     sweep: bool,
     /// The piece a `verify --behind` run is on (its "(1 of 3)" line), and
@@ -195,6 +197,7 @@ impl Narrator {
             last_message: None,
             locked_by: None,
             perf_rows: 0,
+            perf_on: None,
             sweep: subcommand == "verify" && argv.iter().any(|a| a == "--behind"),
             sweep_on: None,
             subcommand,
@@ -204,6 +207,12 @@ impl Narrator {
     /// What the command is doing now.
     pub fn step(&self) -> &str {
         &self.step
+    }
+
+    /// The row a `perf run` is measuring now (its side, workload and
+    /// progress), from its lines; `None` between rows.
+    pub fn perf_on(&self) -> Option<&crate::speed::InProgress> {
+        self.perf_on.as_ref()
     }
 
     /// The checks this run reported, in order.
@@ -221,6 +230,11 @@ impl Narrator {
                     // "verify: u-lorem (1 of 3)": the piece it moves to.
                     if let Some(unit) = sweep_piece(text) {
                         self.sweep_on = Some(unit.to_string());
+                    }
+                }
+                if self.subcommand == "perf" {
+                    if let Some(on) = crate::speed::InProgress::of_message(text) {
+                        self.perf_on = Some(on);
                     }
                 }
                 self.step = text.clone();
@@ -313,6 +327,8 @@ impl Narrator {
                 ..
             } => {
                 self.perf_rows += 1;
+                // The row is written: the run moves on.
+                self.perf_on = None;
                 let who = match (side.as_str(), unit) {
                     ("unit", Some(u)) => u.clone(),
                     ("program", _) => "the program as it stands".into(),

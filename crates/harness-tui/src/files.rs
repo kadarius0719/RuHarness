@@ -374,6 +374,45 @@ impl Busy {
         }
     }
 
+    /// What any running harness command is doing, in the screen's words,
+    /// from the command line it wrote about itself when it took the lock —
+    /// for where the line is not about the selected piece (the summary's
+    /// "Busy:", a greyed item's reason). The command itself is never
+    /// shown: an odd line is "a harness command is running". Never panics.
+    pub fn running_words(command: &str) -> String {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let an_id = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        let a_try = |s: &str| s.len() > 2 && s.starts_with("a-") && an_id(s);
+        match words.as_slice() {
+            ["perf", "run", ..] => "measuring speed".into(),
+            ["perf", "save"] => "saving the workloads file".into(),
+            ["perf", "init"] => "writing a starter workloads file".into(),
+            ["verify", u] if an_id(u) => format!("re-checking {u}"),
+            ["promote", u, attempt] if an_id(u) && a_try(attempt) => {
+                format!("accepting a try of {u}")
+            }
+            ["migrate" | "override", u] if an_id(u) => {
+                format!("a try is being made for {u}")
+            }
+            ["gen-driver", u] if an_id(u) => format!("a test program is being made for {u}"),
+            ["drop-try", u] if an_id(u) => format!("a waiting try of {u} is being dropped"),
+            ["scan"] => "scanning the project".into(),
+            ["plan"] => "refreshing the plan".into(),
+            ["detect"] => "finding risky patterns".into(),
+            ["features", "save"] => "saving the features file".into(),
+            ["features", "map"] => "mapping the features".into(),
+            ["features", "init"] => "writing a starter features file".into(),
+            ["project", "map"] => "mapping the project".into(),
+            ["project", "ask"] => "a model is being asked about the project".into(),
+            ["project", "accept"] => "a program is being accepted".into(),
+            _ => "a harness command is running".into(),
+        }
+    }
+
     /// Its row word.
     pub fn word(&self) -> &'static str {
         match self {
@@ -1778,6 +1817,45 @@ mod tests {
     /// piece is not about this one.
     #[test]
     fn a_busy_piece_says_what_is_writing_it() {
+        // Any command, in the screen's words where it is not about the
+        // selected piece: never the command itself.
+        for (line, words) in [
+            ("perf run", "measuring speed"),
+            ("perf run --target .", "measuring speed"),
+            ("verify u-lib", "re-checking u-lib"),
+            (
+                "promote u-lz4io a-75060e53adfc",
+                "accepting a try of u-lz4io",
+            ),
+            ("migrate u-lib", "a try is being made for u-lib"),
+            ("override u-lib", "a try is being made for u-lib"),
+            ("gen-driver u-lib", "a test program is being made for u-lib"),
+            ("drop-try u-lib", "a waiting try of u-lib is being dropped"),
+            ("scan", "scanning the project"),
+            ("plan", "refreshing the plan"),
+            ("detect", "finding risky patterns"),
+            ("perf save", "saving the workloads file"),
+            ("perf init", "writing a starter workloads file"),
+            ("features save", "saving the features file"),
+            ("features map", "mapping the features"),
+            ("features init", "writing a starter features file"),
+            ("project map", "mapping the project"),
+            ("project ask", "a model is being asked about the project"),
+            ("project accept", "a program is being accepted"),
+            // Odd lines: no piece, a try that is no try, junk, nothing.
+            ("verify", "a harness command is running"),
+            ("promote u-lib u-other", "a harness command is running"),
+            ("verify `rm -rf`", "a harness command is running"),
+            ("verify u-lib extra", "a harness command is running"),
+            ("observe", "a harness command is running"),
+            ("bench boundary", "a harness command is running"),
+            ("", "a harness command is running"),
+            ("\u{1b}[31m", "a harness command is running"),
+        ] {
+            let said = Busy::running_words(line);
+            assert_eq!(said, words, "{line:?}");
+            assert!(!said.contains('`'), "{said}");
+        }
         let accept = Busy::of_command("promote u-lz4io a-75060e53adfc", "u-lz4io").expect("busy");
         assert_eq!(accept.word(), "being accepted");
         assert_eq!(

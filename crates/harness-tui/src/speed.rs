@@ -504,6 +504,186 @@ impl SpeedModel {
     }
 }
 
+/// What the Speed View says of a row during a measurement the cockpit
+/// started, and after it until the next one starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowMark {
+    /// Nothing: the row as stored.
+    None,
+    /// The run will measure it again and has not reached it yet: it is
+    /// from before.
+    Earlier,
+    /// The run is measuring it now, with the progress its lines give
+    /// ("timed run 5 of 30"), when they give one.
+    Measuring(Option<String>),
+    /// The run replaced it, and the row before was comparable and read
+    /// otherwise: what it said ("slower 63 %").
+    Was(String),
+}
+
+/// Which row a running measurement is on, from its progress lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InProgress {
+    /// The side it measures.
+    pub side: SideKey,
+    /// The workload.
+    pub workload: String,
+    /// How far it is ("timed run 5 of 30"), when the line says.
+    pub progress: Option<String>,
+}
+
+impl InProgress {
+    /// From one of `perf run`'s progress lines: `perf: <who> on <workload>
+    /// — timed run 5 of 30…` (also `— checking it ends the same way
+    /// twice…`, and `— C, <who>, C…`, its first runs, which give no
+    /// progress), where `<who>` is "the C", "the program as it stands" or a
+    /// piece's id. `None` for every other line (the answer once a row is
+    /// done, a build, "keep the computer quiet", …): those do not move it.
+    pub fn of_message(text: &str) -> Option<InProgress> {
+        let rest = text.strip_prefix("perf: ")?;
+        let (left, what) = rest.split_once(" — ")?;
+        let (who, workload) = left.rsplit_once(" on ")?;
+        let plain = |s: &str| !s.is_empty() && !s.contains(char::is_whitespace);
+        if !plain(workload) {
+            return None;
+        }
+        let side = match who {
+            "the C" => SideKey::C,
+            "the program as it stands" => SideKey::AsItStands,
+            id if plain(id) => SideKey::Unit(id.to_string()),
+            _ => return None,
+        };
+        let what = what.trim_end_matches('…').trim_end();
+        let progress = if what.starts_with("timed run ")
+            || what.starts_with("checking it ends the same way twice")
+        {
+            Some(what.to_string())
+        } else if what.starts_with("C, ") && what.ends_with(", C") {
+            None
+        } else {
+            return None;
+        };
+        Some(InProgress {
+            side,
+            workload: workload.to_string(),
+            progress,
+        })
+    }
+}
+
+/// A measurement the cockpit started: the rows it will measure again, as
+/// they were when it started. Kept in the cockpit's memory only (the
+/// stored files keep one row per side and workload, never the one before)
+/// until the next measurement starts or the cockpit closes.
+#[derive(Debug, Clone)]
+pub struct Rerun {
+    /// The ledger it measures (a tool's rows are not another's).
+    pub ledger_rel: String,
+    /// Every side and workload it will measure.
+    pub planned: Vec<(SideKey, String)>,
+    /// The rows those had when it started.
+    pub earlier: Vec<(SideKey, SpeedRow)>,
+    /// It has not ended yet.
+    pub running: bool,
+}
+
+impl Rerun {
+    /// A measurement of `sides` on `workloads` (every workload of the file
+    /// when `None`), the rows `model` holds now kept as the earlier ones.
+    pub fn new(model: &SpeedModel, sides: &[SideKey], workloads: Option<&[String]>) -> Rerun {
+        let mut planned = Vec::new();
+        let mut earlier = Vec::new();
+        for side in sides {
+            for (w, _) in &model.workloads {
+                if workloads.is_some_and(|only| !only.contains(w)) {
+                    continue;
+                }
+                if planned.iter().any(|(s, x)| s == side && x == w) {
+                    continue;
+                }
+                planned.push((side.clone(), w.clone()));
+                if let Some(row) = model.row(side, w) {
+                    earlier.push((side.clone(), row.clone()));
+                }
+            }
+        }
+        Rerun {
+            ledger_rel: model.ledger_rel.clone(),
+            planned,
+            earlier,
+            running: true,
+        }
+    }
+
+    /// What `side`'s stored `row` says now, in `model`, while the run is on
+    /// `now` (when it is running and its lines said where it is).
+    pub fn mark(
+        &self,
+        model: &SpeedModel,
+        side: &SideKey,
+        row: &SpeedRow,
+        now: Option<&InProgress>,
+    ) -> RowMark {
+        if model.ledger_rel != self.ledger_rel
+            || !self
+                .planned
+                .iter()
+                .any(|(s, w)| s == side && *w == row.workload)
+        {
+            return RowMark::None;
+        }
+        let Some(before) = self
+            .earlier
+            .iter()
+            .find(|(s, r)| s == side && r.workload == row.workload)
+            .map(|(_, r)| r)
+        else {
+            // A row the run made where there was none: nothing to compare.
+            return RowMark::None;
+        };
+        if before.row != row.row {
+            return was(before, row).map_or(RowMark::None, RowMark::Was);
+        }
+        if !self.running {
+            return RowMark::None;
+        }
+        match now {
+            Some(n) if n.side == *side && n.workload == row.workload => {
+                RowMark::Measuring(n.progress.clone())
+            }
+            _ => RowMark::Earlier,
+        }
+    }
+}
+
+/// An answer's short form as a `was` gives it: without its interval nor
+/// "· parallel"; every can't-tell kind as "can't tell".
+fn was_words(w: &RowWords) -> String {
+    if w.answer.starts_with("cant-tell") {
+        return "can't tell".into();
+    }
+    let short = w.short.as_str();
+    let short = short.strip_suffix(" · parallel").unwrap_or(short);
+    split_interval(short).0.to_string()
+}
+
+/// What `before` said, when `after` replaced it and the two compare: the
+/// row before was measured and recorded the same workload, the same C and
+/// the same computer (only the Rust differs) — `None` otherwise, or when
+/// both read the same.
+fn was(before: &SpeedRow, after: &SpeedRow) -> Option<String> {
+    let (b, a) = (&before.row.inputs, &after.row.inputs);
+    let comparable = before.row.outcome == "measured"
+        && b.workload == a.workload
+        && b.program == a.program
+        && b.computer == a.computer;
+    if !comparable {
+        return None;
+    }
+    let (then, now) = (was_words(&before.words), was_words(&after.words));
+    (then != now).then_some(then)
+}
+
 /// The summary's word for a unit's worst answer.
 fn summary_kind(answer: &str) -> &'static str {
     match answer {
@@ -1389,6 +1569,105 @@ mod tests {
             "{:?}",
             m.unreadable
         );
+    }
+
+    /// perf's progress lines as a real run printed them (lz4,
+    /// 2026-11-29): which row each is on, and the lines that move nothing.
+    #[test]
+    fn the_progress_lines_name_the_row_in_progress() {
+        let on = |t: &str| InProgress::of_message(t);
+        assert_eq!(
+            on("perf: u-lorem on hc12-big — timed run 5 of 30…"),
+            Some(InProgress {
+                side: SideKey::Unit("u-lorem".into()),
+                workload: "hc12-big".into(),
+                progress: Some("timed run 5 of 30".into()),
+            })
+        );
+        assert_eq!(
+            on("perf: the C on hc12-big — checking it ends the same way twice…"),
+            Some(InProgress {
+                side: SideKey::C,
+                workload: "hc12-big".into(),
+                progress: Some("checking it ends the same way twice".into()),
+            })
+        );
+        assert_eq!(
+            on("perf: the program as it stands on hc9-big — C, it, C…"),
+            Some(InProgress {
+                side: SideKey::AsItStands,
+                workload: "hc9-big".into(),
+                progress: None,
+            })
+        );
+        assert_eq!(
+            on("perf: u-lz4 on hc12-big — C, u-lz4, C…").map(|p| p.side),
+            Some(SideKey::Unit("u-lz4".into()))
+        );
+        for other in [
+            "perf: u-lorem on hc12-big — about as fast as the C (within 2 %)",
+            "perf: keep the computer quiet while it measures",
+            "perf: u-lorem — building its Rust…",
+            "perf: the program as it stands — u-lorem, u-lz4",
+            "perf: building the C program…",
+            "perf: u-lorem on hc12-big — the earlier result is kept, with this try beside it",
+            "verify: u-lorem (1 of 3)",
+            "perf: some thing on hc12-big — timed run 1 of 5…",
+        ] {
+            assert_eq!(on(other), None, "{other}");
+        }
+    }
+
+    /// A `was` only when the row before was measured on the same workload,
+    /// C and computer, and read otherwise; its words without the interval.
+    #[test]
+    fn was_compares_only_rows_that_differ_in_their_rust() {
+        let speed_row = |outcome: &str, answer: &'static str, short: &str| {
+            let mut row = unit_row();
+            row.outcome = outcome.into();
+            SpeedRow {
+                workload: row.workload.clone(),
+                outcome: outcome.into(),
+                words: RowWords {
+                    headline: String::new(),
+                    details: Vec::new(),
+                    short: short.into(),
+                    rank: (0, 0.0),
+                    answer,
+                    shift: None,
+                    offers_more_runs: false,
+                    numbers: Vec::new(),
+                    wide: short.into(),
+                },
+                out_of_date: Vec::new(),
+                out_of_date_tokens: Vec::new(),
+                measured_on: String::new(),
+                difference: None,
+                found_before: false,
+                row,
+            }
+        };
+        let before = speed_row("measured", "slower", "slower 63 % (62–64 %)");
+        let after = speed_row("measured", "slower", "slower 32 % (31–33 %)");
+        assert_eq!(was(&before, &after).as_deref(), Some("slower 63 %"));
+        let fast = speed_row("measured", "about-as-fast", "about as fast · parallel");
+        assert_eq!(was(&fast, &after).as_deref(), Some("about as fast"));
+        let cant = speed_row("measured", "cant-tell-estimate", "can't tell: ±3.4 %");
+        assert_eq!(was(&cant, &after).as_deref(), Some("can't tell"));
+        // The same short answer: no `was`.
+        let same = speed_row("measured", "slower", "slower 32 % (30–34 %)");
+        assert_eq!(was(&same, &after), None);
+        // Another workload, another C, another computer, a row not measured.
+        for change in 0..4 {
+            let mut b = before.clone();
+            match change {
+                0 => b.row.inputs.workload = "blake3:other".into(),
+                1 => b.row.inputs.program = "blake3:other".into(),
+                2 => b.row.inputs.computer.cpu = "Apple M1".into(),
+                _ => b.row.outcome = "too-short".into(),
+            }
+            assert_eq!(was(&b, &after), None, "change {change}");
+        }
     }
 
     #[test]
