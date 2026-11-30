@@ -376,9 +376,12 @@ impl Narrator {
                     // Folded into the pause.
                     "awaiting" => {}
                     "locked" => {
-                        let who = holder
-                            .as_ref()
-                            .map_or_else(|| "another command".into(), |h| h.command.clone());
+                        // In the screen's words, never the command's own
+                        // name (it stays in the run log and Details).
+                        let who = holder.as_ref().map_or_else(
+                            || "another command".into(),
+                            |h| crate::files::Busy::running_words(&h.command),
+                        );
                         self.locked_by = Some(who.clone());
                         self.step = format!(
                             "Another command is changing this project ({who}). Nothing was done."
@@ -669,7 +672,7 @@ mod tests {
         assert_eq!(n.ending(Some(1), None), Ending::Locked);
         assert_eq!(
             n.last(Some(1), None, Duration::from_secs(1)),
-            "Scan the project — Refused: another command is changing this project (verify \
+            "Scan the project — Refused: another command is changing this project (re-checking \
              u001-katajainen) — nothing was done (1 s)"
         );
     }
