@@ -5222,3 +5222,24 @@ could tell). (4) A way to time a fast program under the input cap.
 agent each, reviewed here; formatting, lints, all suites and the guide gate pass (577
 cockpit tests). Seen on the person's screen: the numbers of both rounds, "being accepted",
 "measuring". The "earlier" and "was" marks are proven by tests only.
+
+**Added the same day: a time measured on a busy computer says so.** Seen: the C's own row
+is the one bare time on the Speed view, and it read 3.68 s for 2.32 s after a run started
+while a test suite was running; every comparison row was sound, because each times its own
+C alternately with the Rust. Built (one Opus agent, reviewed here; 282 + 530 + 140 + 93 +
+579 tests, lints and the guide gate pass): the C's row carries "measured on a busy
+computer" when a typical run did more than 5 % of its work off the fast cores (on a
+computer with one kind of core: when the load less the program's own was at least the
+cores), with the load and the share in its full words, on `perf show`, the run's lines,
+the cockpit's row and Next line and the chat's read; "Measure the C again" (`harness perf
+run --c-only`, about two minutes, no other row touched); every Measure dialog and `perf
+run` warn, without refusing, when the load is at or past all the cores. Proven on the
+person's stored rows (the 3.68 s row is marked, the other is not) and live on a copy (a
+C-only run at load 7 to 11 marked itself: 19 % of the work on the slower cores).
+**Its limit, seen in the same data:** the other workload's C row reads 1.23 s where quiet
+measurements of the same C give 0.96 s, with 98 % of the work on the fast cores and the
+same cycles: the processor's clock ran slower, and nothing marks that. A bare CPU time is
+soft by nature; the cycles are not. To consider: the C's row shows the quietest of all
+current measurements of that C on that workload (each comparison row holds 15), with the
+range. Also seen: for minutes after a build, a system process that checks new programs
+(`syspolicyd`) keeps a core busy, so "quiet" comes later than the build's end.

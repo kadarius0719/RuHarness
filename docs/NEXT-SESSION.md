@@ -330,9 +330,10 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    a-f8a6c55f9512, accepted, re-check green, all 11 features hold). The person's rule from
    it: a slower piece is a trade-off the harness shows with its numbers and choices, and the
    person decides. Built on the way: rows show their own numbers; a re-measure shows which
-   rows are earlier and what a replaced row was; busy lines name no command. Being built at
-   the time of writing: the C's own row says when it was measured on a busy computer, a
-   measurement warns before it starts on a busy one, and "Measure the C again".
+   rows are earlier and what a replaced row was; busy lines name no command; the C's own row
+   says when it was measured on a busy computer, a measurement warns before it starts on a
+   busy one, and "Measure the C again" is the cheap way out (the mark does not catch a
+   slower processor clock: DECISIONS 2026-11-30, the added paragraph).
    **Stale in the person's project until they run it:** the two "As it stands" rows (from
    before both rounds) and the C's `hc12-big` row (3.68 s, timed on a busy machine; 2.32 s
    is right). One full Speed run on a quiet machine, about 20 minutes, fixes all three.
@@ -350,10 +351,13 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    not run a piece, and a way to time a fast program under the 64 MiB input cap;
    (7) `docs/COCKPIT-WRAPPER-DESIGN.md` still quotes the old busy words (lines 252, 389).
    **The speed budget is designed and its risky part proven (docs/SPEED-BUDGET-DESIGN.md,
-   draft 2, 2026-11-30):** a note written by the harness from the stored measurement alone
+   draft 3, 2026-11-30):** a note written by the harness from the stored measurement alone
    took u-lz4hc from 10 % and 19 % to 5.4 % and 12 % on a copy (green on the first answer).
-   The person's own project still holds the 10 % and 19 % try. Waiting on the person: the
-   four decisions of the design's section 7. Also found: a request's 16 384-token answer
+   The person's own project still holds the 10 % and 19 % try. Draft 3 takes in a critical
+   check (three readings, Accept per piece, five missing Next lines, "put it back in C" as
+   its own design). Waiting on the person: the four decisions of the design's section 7.
+   Still to run before Make it faster is built: one round from u-lz4hc's first try (the
+   63 % one) with the harness's note alone. Also found: a request's 16 384-token answer
    limit is too small for a large piece's whole files (harmless through the hand-off).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
