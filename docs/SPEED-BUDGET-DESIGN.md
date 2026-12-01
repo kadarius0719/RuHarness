@@ -166,12 +166,25 @@ Green on the first answer, 36 of 36 checks, no `unsafe` in the logic. The model 
 hot loop itself and named what it changed. The Rust's instructions for the same output
 fell from 2.03 to 1.66 times the C's at level 9, and from 1.69 to 1.32 at level 12.
 
-**What this does not prove**, and the check was right to say so: the round started from
-Rust two hand-written notes had already shaped; the answer came from an Opus subagent at
-high effort, not the cockpit's chat; the workloads' arguments (`-9`, `-12`) name the work
-outright. **Still to run before step 2 is built:** one round from the first try (the 63 %
-one) with the harness's note alone. If it gains little, the note needs more (a profile of
-where the time goes) and section 4 is revised.
+**The stricter proof the check asked for (same day).** The first trial started from Rust
+two hand-written notes had already shaped, and its answer came from Opus at high effort
+with a brief that told it to take its time. So a second copy was put back to the very
+first Rust of the piece (measured again: 35 % and 64 %), the note was produced from those
+rows by the same rule, and it was answered by Opus at ordinary effort with a brief that
+said only "answer the request".
+
+| u-lz4hc against the C | the first Rust | hand note 1 | harness note, from the first Rust |
+|---|---|---|---|
+| level 12 | 35 % (34–35 %) | 15 % | **14 %** (13–15 %) |
+| level 9 | 64 % (62–66 %) | 32 % | **36 %** (36–37 %) |
+
+Green on the first answer, 36 of 36 checks, no `unsafe`. It found a different cause than
+the hand note named (reads that searched up to four memory regions where these runs have
+one) and removed about the same share of the slowdown. **The premise holds for a first
+version without a profiler.** What stays unproven: a workload whose arguments do not name
+the work; a piece whose cost sits in the pieces it calls; the answer coming through the
+cockpit's chat (the person's own two rounds went that way with hand-written notes, whole
+files and all).
 
 **Tried and dropped: a build setting.** rust-anything times its Rust with link-time
 optimisation. With `lto = true` and `codegen-units = 1` in the piece's manifest (judged
@@ -193,7 +206,7 @@ green again), the same Rust measured 4.5 % (4.2–4.9 %) and 13 % (12–14 %): n
 1. The budget, the three readings and Accept: the file, `harness perf budget [N|none]`,
    `harness perf accept <piece>` (and its undo), the lines in `perf show` and `state
    status`, the Speed view, the rows and the Next lines.
-2. Make it faster, after the second proof of section 6: the note, `--steer-speed`, the
+2. Make it faster (both proofs of section 6 are done): the note, `--steer-speed`, the
    chat's speed mode, the five Next lines, the reply-size fix.
 3. The earlier figure stored in the row: "was" everywhere, "no clear gain", "not faster
    than before".
