@@ -10,6 +10,7 @@ use crate::featmap;
 use crate::files::{Cause, FileState, UnitState};
 use crate::menu::Action;
 use crate::tree::Selection;
+use harness_core::perf::budget::{self, Assessment, Reading, Unjudged, WorkloadReading};
 
 /// The Next step of a piece (or its try) whose question the cockpit's chat
 /// is answering right now ([`App::chat_answering`]): nothing to do, and the
@@ -235,20 +236,19 @@ impl App {
                             w,
                         )),
                     )
-                } else if let Some(speed) =
-                    Some(self.speed.advice(unit, !self.config.providers.is_empty()))
-                        .filter(|s| s.next.is_some())
+                } else if !self
+                    .speed
+                    .advice(unit, !self.config.providers.is_empty())
+                    .differences
+                    .is_empty()
                 {
                     advice(
-                        if speed.differences.is_empty() {
-                            "its Rust is slower than the C — if speed matters here, change it as \
-                             said below"
-                        } else {
-                            "with its Rust the program behaves differently on a workload — change \
-                             its Rust as said below"
-                        },
+                        "with its Rust the program behaves differently on a workload — change its \
+                         Rust as said below",
                         None,
                     )
+                } else if let Some(a) = self.standing_advice(id) {
+                    a
                 } else if self.speed.unit(id).is_none()
                     && !matches!(self.speed.group, crate::speed::Group::NoFile)
                 {
@@ -542,32 +542,274 @@ impl App {
                         "the program as it stands behaves differently — Compare the outputs",
                         Some(Action::CompareOutputs(SideKey::AsItStands, w)),
                     )
+                } else if let Some(a) = self.over_budget_advice(false) {
+                    a
                 } else if !model.more_runs(&SideKey::AsItStands).is_empty() {
                     advice(
                         "some rows cannot tell yet — Measure again with 31 runs",
                         Some(Action::Act(Act::MeasureMore)),
                     )
+                } else if let Some(a) = self.not_sure_advice(false) {
+                    a
+                } else if let Some(a) = self.not_judged_advice(false) {
+                    a
                 } else if let Some(a) = busy_c(model) {
                     a
-                } else if let Some(u) = model.units.iter().find(|u| {
-                    u.rows.iter().any(|r| {
-                        r.out_of_date.is_empty()
-                            && matches!(r.words.answer, "slower" | "probably-slower")
-                    })
-                }) {
-                    advice(
-                        format!(
-                            "{}'s Rust is slower than the C — open it under Pieces to see how to \
-                             change it, if speed matters there",
-                            u.id
-                        ),
-                        None,
-                    )
+                } else if let Some(a) = self.raised_advice() {
+                    a
+                } else if let Some(a) = self.set_budget_advice(false) {
+                    a
                 } else {
-                    advice("nothing to do — Measure speed again after a change", None)
+                    match self.over_by_accepted() {
+                        Some(words) => advice(format!("{words} — nothing to do"), None),
+                        None => advice("nothing to do — Measure speed again after a change", None),
+                    }
                 }
             }
         })
+    }
+}
+
+/// The workload the program is most over its budget on, not only by
+/// accepted pieces, and its estimate.
+fn worst_over(a: &Assessment) -> Option<(&WorkloadReading, f64)> {
+    a.workloads
+        .iter()
+        .filter(|w| w.reading == Reading::Over && !w.over_by_accepted())
+        .filter_map(|w| w.band.as_ref().map(|b| (w, b.figure.estimate)))
+        .max_by(|x, y| x.1.total_cmp(&y.1))
+}
+
+/// The tool row's form of a Speed row's Next step: said as Speed's, with
+/// where to go; only a jump to a piece stays an item of its own menu.
+fn on_speed_row(mut a: Advice, tool_row: bool) -> Advice {
+    if tool_row && !matches!(a.action, Some(Action::OpenUnit(_))) {
+        a.text = format!("Speed: {} (on the Speed row)", a.text);
+        a.action = None;
+    }
+    a
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_words(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+impl App {
+    /// The program over its budget, the pieces that cost it not accepted
+    /// (docs/SPEED-BUDGET-DESIGN.md §2): its worst workload, the budget and
+    /// who costs it, with the way to the first of them. `tool_row`: the
+    /// tool row's words.
+    pub fn over_budget_advice(&self, tool_row: bool) -> Option<Advice> {
+        let a = self.speed.assessment.as_ref()?;
+        let p = a.percent?;
+        let (w, x) = worst_over(a)?;
+        let how = if x >= 99.95 {
+            format!(
+                "{} the C",
+                budget::estimate_words(x).replace(" as slow", " as slow as")
+            )
+        } else {
+            format!("{} slower than the C", budget::estimate_words(x))
+        };
+        let head = format!(
+            "the program is {how} on {} — over your budget of {}",
+            w.workload,
+            budget::amount(p)
+        );
+        let not: Vec<&str> = w
+            .costs
+            .iter()
+            .filter(|c| !c.accepted)
+            .map(|c| c.unit.as_str())
+            .collect();
+        Some(match not.as_slice() {
+            [] => on_speed_row(
+                advice(
+                    format!("{head}; no piece is slower alone — {}", budget::TOGETHER),
+                    None,
+                ),
+                tool_row,
+            ),
+            [one] => advice(
+                format!("{head}; {one} costs it: open it under Pieces"),
+                Some(Action::OpenUnit(one.to_string())),
+            ),
+            [first, ..] => advice(
+                format!(
+                    "{head}; {} cost it: open {first} under Pieces",
+                    and_words(&not)
+                ),
+                Some(Action::OpenUnit(first.to_string())),
+            ),
+        })
+    }
+
+    /// Over the budget only by pieces the person accepted: said in the
+    /// ordinary words, never raised.
+    pub fn over_by_accepted(&self) -> Option<String> {
+        let a = self.speed.assessment.as_ref()?;
+        let p = a.percent?;
+        let w = a.workloads.iter().find(|w| w.over_by_accepted())?;
+        let ids: Vec<&str> = w.costs.iter().map(|c| c.unit.as_str()).collect();
+        Some(match ids.as_slice() {
+            [one] => format!(
+                "over your budget of {} by a piece you accepted ({one})",
+                budget::amount(p)
+            ),
+            _ => format!(
+                "over your budget of {} by pieces you accepted ({})",
+                budget::amount(p),
+                ids.join(", ")
+            ),
+        })
+    }
+
+    /// Not sure the program is within its budget on a workload: measure
+    /// again with 31 runs (the program as it stands, or the one piece whose
+    /// row is the program's), or when the computer is quiet.
+    pub fn not_sure_advice(&self, tool_row: bool) -> Option<Advice> {
+        use crate::speed::SideKey;
+        let a = self.speed.assessment.as_ref()?;
+        let p = a.percent?;
+        let w = a.workloads.iter().find(|w| w.reading == Reading::NotSure)?;
+        let head = format!(
+            "not sure the program is within your budget of {} on {}",
+            budget::amount(p),
+            w.workload
+        );
+        let next = match self.speed.budget_more_runs() {
+            Some((SideKey::Unit(id), _)) => advice(
+                format!("{head} — Measure {id} again with 31 runs"),
+                Some(Action::Act(Act::MeasureMore)),
+            ),
+            Some((_, _)) => advice(
+                format!("{head} — Measure the program as it stands again with 31 runs"),
+                Some(Action::Act(Act::MeasureMore)),
+            ),
+            None => advice(
+                format!("{head} — measure again when the computer is quiet"),
+                None,
+            ),
+        };
+        Some(on_speed_row(next, tool_row))
+    }
+
+    /// The program not judged against its budget on a workload, for a
+    /// reason a measurement settles (out of date, not measured, too few
+    /// runs, the slower cores): measure it. A short run or another outcome
+    /// is not: its row says why.
+    pub fn not_judged_advice(&self, tool_row: bool) -> Option<Advice> {
+        let a = self.speed.assessment.as_ref()?;
+        a.percent?;
+        a.workloads.iter().find(|w| match &w.reading {
+            Reading::NotJudged(why) => !matches!(why, Unjudged::ShortRun | Unjudged::Outcome(_)),
+            _ => false,
+        })?;
+        let next = if self.speed.measurable.len() >= 2 {
+            advice(
+                "not judged against your budget — Measure the program as it stands",
+                Some(Action::Act(Act::MeasureProgram)),
+            )
+        } else {
+            advice(
+                "not judged against your budget — Measure speed",
+                Some(Action::Act(Act::Measure)),
+            )
+        };
+        Some(on_speed_row(next, tool_row))
+    }
+
+    /// A piece raised against the budget (or, with none, slower than the
+    /// C) and not accepted, or whose acceptance no longer holds: open it.
+    pub fn raised_advice(&self) -> Option<Advice> {
+        let a = self.speed.assessment.as_ref()?;
+        let u = a.raised().into_iter().next()?;
+        let id = &u.unit;
+        let text = match u.standing {
+            budget::Standing::Lapsed => format!(
+                "{id}'s Rust changed since you accepted it — open it under Pieces to measure it"
+            ),
+            budget::Standing::SlowerThanAccepted => {
+                format!("{id} is slower than when you accepted it — open it under Pieces")
+            }
+            _ => match (u.raised_for, a.percent) {
+                (Some(budget::RaisedFor::OverAlone), Some(p)) => format!(
+                    "{id} is over your budget of {} on its own — open it under Pieces to make \
+                     it faster or accept it",
+                    budget::amount(p)
+                ),
+                _ => format!(
+                    "{id}'s Rust is slower than the C — open it under Pieces to make it faster \
+                     or accept it"
+                ),
+            },
+        };
+        Some(advice(text, Some(Action::OpenUnit(id.clone()))))
+    }
+
+    /// No budget set while a piece is slower than the C and accepted
+    /// (nothing is raised by then): say how much slower is acceptable.
+    pub fn set_budget_advice(&self, tool_row: bool) -> Option<Advice> {
+        let a = self.speed.assessment.as_ref()?;
+        if a.percent.is_some() || a.units.is_empty() {
+            return None;
+        }
+        Some(on_speed_row(
+            advice(
+                "Say how much slower is acceptable — Set the speed budget",
+                Some(Action::BudgetPicker),
+            ),
+            tool_row,
+        ))
+    }
+
+    /// A piece's own Next step from its speed against the budget: raised —
+    /// accept it as it is, or change it (the words below); slower than when
+    /// accepted — the same; its Rust changed since — measure it. `None`
+    /// when it is accepted and still as accepted, or not raised at all.
+    pub fn standing_advice(&self, id: &str) -> Option<Advice> {
+        let percent = self.speed.assessment.as_ref()?.percent;
+        let s = self.speed.standing(id)?;
+        let words = budget::standing_words(s, percent, true);
+        Some(match s.standing {
+            budget::Standing::Accepted => return None,
+            budget::Standing::Raised => {
+                let what = match s.raised_for {
+                    Some(budget::RaisedFor::Slower) | None => {
+                        words.replacen("slower than the C", "its Rust is slower than the C", 1)
+                    }
+                    _ => format!("it {words}"),
+                };
+                advice(
+                    format!("{what} — accept it as it is, or change it as said below"),
+                    Some(Action::Act(Act::AcceptSpeed)),
+                )
+            }
+            budget::Standing::SlowerThanAccepted => advice(
+                format!("{words} — accept it again as it is, or change it as said below"),
+                Some(Action::Act(Act::AcceptSpeed)),
+            ),
+            budget::Standing::Lapsed => advice(
+                format!("{words} — Measure this piece's speed, then accept it again or change it"),
+                Some(Action::Act(Act::Measure)),
+            ),
+        })
+    }
+
+    /// The tool row's Speed line, once everything that can move is in
+    /// Rust: the budget's lines in the Speed row's order of urgency; none
+    /// when nothing is asked.
+    pub fn speed_tool_advice(&self) -> Option<Advice> {
+        self.over_budget_advice(true)
+            .or_else(|| self.not_sure_advice(true))
+            .or_else(|| self.not_judged_advice(true))
+            .or_else(|| self.raised_advice())
+            .or_else(|| self.set_budget_advice(true))
     }
 }
 

@@ -6,6 +6,7 @@
 
 use crate::model::{short_id, ProvenanceView, Snapshot, UnitView};
 use crate::perfread::InputNow;
+use harness_core::perf::budget;
 use harness_core::perf::currency::{self, Today};
 use harness_core::perf::estimate::{self, Job};
 use harness_core::perf::results::{self, Difference, Row, RowKind};
@@ -233,9 +234,148 @@ pub struct SpeedModel {
     /// The ledger folder, root-relative (`migration`, or a tool's), in the
     /// words that name perf's files.
     pub ledger_rel: String,
+    /// Each unit's Rust digest today (the snapshot's), for the budget's
+    /// judging function (docs/SPEED-BUDGET-DESIGN.md §3).
+    pub crates_now: BTreeMap<String, String>,
+    /// The speed budget file: none is the normal state; or why it could not
+    /// be read.
+    pub budget: Result<budget::Budget, String>,
+    /// The program against its budget, judged by harness-core's one
+    /// function on these rows — what the chat's Speed read says too.
+    /// `None` without a workloads file or when the budget file cannot be
+    /// read.
+    pub assessment: Option<budget::Assessment>,
 }
 
 impl SpeedModel {
+    /// Everything stored, with today's currency, for the budget's judging
+    /// function: the rows of the workloads in the file, at most one per
+    /// workload. Without facts the C (and the units the program as it
+    /// stands holds) are not judged: no row reads as current against the
+    /// budget then. The one construction the cockpit and the chat's Speed
+    /// read share, so the two never disagree.
+    pub fn program_now(&self) -> budget::ProgramNow<'_> {
+        budget::ProgramNow {
+            workloads: self.workloads.iter().map(|(id, _)| id.as_str()).collect(),
+            as_it_stands: self.known(&self.program_rows),
+            units: self
+                .units
+                .iter()
+                .map(|u| budget::UnitNow {
+                    id: &u.id,
+                    rows: self.known(&u.rows),
+                    crate_now: self.crates_now.get(&u.id).map(String::as_str),
+                })
+                .collect(),
+            measurable: (self.program_checked && self.plan_refused.is_none())
+                .then_some(self.measurable.as_slice()),
+        }
+    }
+
+    /// `rows` of the workloads in the file, with their reasons to be out of
+    /// date (and, without facts, that the C is not checked).
+    fn known<'a>(&self, rows: &'a [SpeedRow]) -> Vec<budget::RowNow<'a>> {
+        rows.iter()
+            .filter(|r| self.workloads.iter().any(|(id, _)| *id == r.workload))
+            .map(|r| {
+                let mut out_of_date = r.out_of_date.clone();
+                if !self.program_checked {
+                    out_of_date.push("the C not checked (no facts)".into());
+                }
+                budget::RowNow {
+                    row: &r.row,
+                    out_of_date,
+                }
+            })
+            .collect()
+    }
+
+    /// How unit `id` stands against the budget, when it is raised or
+    /// accepted.
+    pub fn standing(&self, id: &str) -> Option<&budget::UnitStanding> {
+        self.assessment
+            .as_ref()?
+            .units
+            .iter()
+            .find(|u| u.unit == id)
+    }
+
+    /// The program's reading on `workload` when `side`'s row is the one it
+    /// rests on (the program as it stands's, or the one piece measured).
+    pub fn reading_of(&self, side: &SideKey, workload: &str) -> Option<&budget::WorkloadReading> {
+        let a = self.assessment.as_ref()?;
+        a.workloads.iter().find(|w| {
+            w.workload == workload
+                && match (&w.source, side) {
+                    (budget::Source::AsItStands, SideKey::AsItStands) => true,
+                    (budget::Source::OnePiece(one), SideKey::Unit(id)) => one == id,
+                    _ => false,
+                }
+        })
+    }
+
+    /// The acceptance `perf accept` would record for unit `id` now, or why
+    /// it would refuse (the same function, on the same rows).
+    pub fn accept_preview(&self, id: &str) -> Result<budget::Accepted, budget::AcceptRefusal> {
+        let p = self.program_now();
+        let u = p
+            .units
+            .iter()
+            .find(|u| u.id == id)
+            .ok_or(budget::AcceptRefusal::NotMeasured)?;
+        budget::accept_entry(u, "")
+    }
+
+    /// The workloads where the program is not sure against the budget and
+    /// 31 runs could tell (fewer runs so far, not timed on the slower
+    /// cores), with the side whose row it is — the budget's own ask for
+    /// more runs.
+    pub fn budget_more_runs(&self) -> Option<(SideKey, Vec<String>)> {
+        let a = self.assessment.as_ref()?;
+        let mut side = None;
+        let mut out = Vec::new();
+        for w in &a.workloads {
+            let Some(band) = w.band.as_ref() else {
+                continue;
+            };
+            if w.reading != budget::Reading::NotSure
+                || band.slow_cores.is_some()
+                || band.runs >= harness_core::perf::stats::MAX_RUNS as u32
+            {
+                continue;
+            }
+            let s = match &w.source {
+                budget::Source::AsItStands => SideKey::AsItStands,
+                budget::Source::OnePiece(id) => SideKey::Unit(id.clone()),
+                budget::Source::Missing => continue,
+            };
+            if side.as_ref().is_some_and(|x| *x != s) {
+                continue;
+            }
+            side = Some(s);
+            out.push(w.workload.clone());
+        }
+        side.map(|s| (s, out))
+    }
+
+    /// The workloads `side`'s Measure again with 31 runs measures: those
+    /// its rows ask for ([`Self::more_runs`]), and those the budget is not
+    /// sure about on that side, in file order.
+    pub fn runs_again(&self, side: &SideKey) -> Vec<String> {
+        let mine = self.more_runs(side);
+        let budget = self
+            .budget_more_runs()
+            .filter(|(s, _)| s == side)
+            .map(|(_, w)| w)
+            .unwrap_or_default();
+        self.workloads
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| mine.contains(id) || budget.contains(id))
+            .cloned()
+            .collect()
+    }
+
     /// The tree's label, at most 19 columns (§3.11, build note 28).
     pub fn label(&self) -> String {
         match &self.group {
@@ -835,6 +975,9 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
         c_clock: BTreeMap::new(),
         blocker: None,
         ledger_rel: snapshot.ledger_rel(),
+        crates_now: perf.crates.clone(),
+        budget: perf.budget.clone(),
+        assessment: None,
     };
     let workloads = match &perf.workloads {
         Ok(WorkloadsState::Ready(w)) => w,
@@ -1153,6 +1296,11 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
             });
         }
     }
+    // The program against its budget, from the rows just built.
+    model.assessment = match &model.budget {
+        Ok(b) => Some(budget::assess(&model.program_now(), b)),
+        Err(_) => None,
+    };
     model
 }
 
@@ -1714,6 +1862,9 @@ mod tests {
             c_clock: BTreeMap::new(),
             blocker: None,
             ledger_rel: "migration".into(),
+            crates_now: BTreeMap::new(),
+            budget: Ok(Default::default()),
+            assessment: None,
         };
         for g in [
             Group::NoFile,

@@ -285,3 +285,71 @@ budget, u-lz4hc raised; `perf budget 10`, then `perf budget 1` refused; u-lz4hc 
 "up to 5 % on hc12-big, 15 % on hc9-big"; then both workloads "not judged against your budget —
 out of date: u-lz4hc's Rust changed since; …" and `status: speed: not judged against your
 budget of 10 %`.
+
+## As built: step 1, the cockpit (2026-12-01)
+
+Built: the Speed view's budget line (`Budget: up to 10 % slower than the C`, `Budget: not set`),
+each reading at the end of the rows it rests on (`· over your budget` in the attention colour,
+`· within your budget`, `· not sure`; nothing when not judged), `· accepted` on an accepted
+piece's rows and the lapsed or slower-than-accepted words on its heading, the reading and the
+standing in core's words in the focused row's full words; the Speed row's, the tool row's and a
+piece's Next lines; **Set the speed budget…** (a picker), **Accept its speed as it is** (a
+dialog) and **Stop accepting its speed**; the busy words of `perf budget` and `perf accept`; the
+Speed row's and a piece's cards; a paragraph in the chat's brief. The judging is core's: the
+cockpit's read model (`SpeedModel`) builds `ProgramNow` once (`program_now`) and keeps the
+`Assessment`; the chat's Speed read now calls the same construction, so the two cannot disagree.
+Core gained the short forms the screen needed, beside the long ones and sharing their words:
+`budget_heading`, `Reading::short`, `WorkloadReading::over_by_accepted`, `reading_words` (the
+reading without its command; `reading_line` is now built on it), `standing_words` (a unit's
+standing without its id or next step; `unit_line` is built on it), `accepted_highs`, and
+`estimate_words` made public.
+
+Where it differs from the cockpit's brief, or settles what it left open:
+
+- **The picker runs on Enter, with no dialog.** The brief asked for it; it is the one changing
+  item that skips the cockpit's dialog, because the list is itself the deliberate choice. The
+  highlight starts on the budget set now, and Enter on that one changes nothing (a notice says
+  the budget stays), so a stray second Enter never removes or changes a budget. A budget set on
+  the command line that the list does not hold (14 %) is listed in its place, marked `← now`.
+  The picker has its own **What is this?** (`i`), a card of six lines.
+- **Not judged** reads `Not judged against your budget — Measure the program as it stands` with
+  two or more pieces measurable, and `— Measure speed` with fewer (Measure the program as it
+  stands is refused then: the one piece's row is the program's). A row not judged because it is
+  a short run or behaves differently asks nothing here: measuring again would not settle it,
+  and its own row and the behaves-differently line say what does.
+- **Not sure** names whose 31 runs: the program as it stands's, or the one piece's whose row is
+  the program's (`Measure u-a again with 31 runs`; the Speed menu offers that piece's item too).
+  Measure again with 31 runs now also covers the workloads the budget is not sure about
+  (`SpeedModel::runs_again`), not only those the row's own words ask about. Where 31 runs could
+  not tell either, or the row was timed on the slower cores, the line says to measure again when
+  the computer is quiet, with no item.
+- **Over only by accepted pieces** is said where "nothing to do" was: `Over your budget of 10 %
+  by a piece you accepted (u-lz4hc) — nothing to do`; on the rows `· over your budget` is then in
+  the ordinary colour.
+- **The tool row** never raised a slower piece before this build: its Next went from the last
+  piece moved to "Done as far as this version goes". It now says the budget's lines (over, not
+  sure, not judged, a raised piece, set a budget) just before that line, once everything that
+  can move is in Rust; a line the tool row's menu cannot act on is said as Speed's, `Speed: … (on
+  the Speed row)`, and a raised piece keeps its jump (`Open piece u-a`). Behaves differently,
+  cannot tell yet and the busy C stay the Speed row's alone, as before.
+- **A raised piece with a budget** reads by why it is raised: `it costs your budget of 10 % (36 %
+  on hc9-big) — accept it as it is, or change it as said below`, or `… over your budget of 10 %
+  on its own …`. Without a budget, the brief's `its Rust is slower than the C (36 % on hc9-big)`.
+  One workload is named, the worst (`standing_words(…, worst_only)`); the full words name all.
+- **"Probably slower" no longer raises a piece** in its own Next line or the Speed row's: core's
+  rule raises only "slower" rows. The piece's View still shows the "if speed matters here"
+  lead-in and the change words for a probably-slower row, as before, but not for a piece
+  accepted as it is.
+- **The piece's card** gains a line `Its speed: accepted as it is on 2026-12-01 (up to 7 % on
+  big-text)` (or the raised or lapsed words), in the View under its Speed lines and on its `i`
+  card, rather than a suffix on the `Speed: …` line, which is already cut to 54 columns.
+- **The Speed row's card** keeps to its seven lines: the budget now is folded into its `Now:`
+  line (`Now: 1 of the 1 pieces in Rust measured; budget: up to 10 % slower than the C.`), and
+  the two sentences say what the budget is and what accepting does.
+- **The tree's `⚠` count** counts the pieces whose state needs attention (the judge's causes),
+  never speed. It is unchanged: a piece over the budget is raised by the Next lines and its rows,
+  not by a ⚠ beside a piece the judge passed.
+- **The busy words** of the two new commands: `setting the speed budget`, `recording a piece's
+  accepted speed`.
+- **Not done:** Make it faster (step 2), which the raised lines and the Accept card name only as
+  "change it as said below"; the earlier figure (step 3).

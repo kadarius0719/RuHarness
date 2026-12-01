@@ -299,40 +299,9 @@ fn speed_budget(snapshot: &Snapshot, model: &SpeedModel, head: &mut Value) {
             return;
         }
     };
-    // Without facts the C (and the units the program as it stands holds)
-    // are not judged: no row of it reads as current against the budget.
-    fn now(r: &SpeedRow, checked: bool) -> harness_core::perf::budget::RowNow<'_> {
-        let mut out_of_date = r.out_of_date.clone();
-        if !checked {
-            out_of_date.push("the C not checked (no facts)".into());
-        }
-        harness_core::perf::budget::RowNow {
-            row: &r.row,
-            out_of_date,
-        }
-    }
-    let checked = model.program_checked;
-    let program = b::ProgramNow {
-        workloads: model.workloads.iter().map(|(id, _)| id.as_str()).collect(),
-        as_it_stands: known_rows(model, &model.program_rows)
-            .into_iter()
-            .map(|r| now(r, checked))
-            .collect(),
-        units: model
-            .units
-            .iter()
-            .map(|u| b::UnitNow {
-                id: &u.id,
-                rows: known_rows(model, &u.rows)
-                    .into_iter()
-                    .map(|r| now(r, checked))
-                    .collect(),
-                crate_now: snapshot.perf.crates.get(&u.id).map(String::as_str),
-            })
-            .collect(),
-        measurable: (model.program_checked && model.plan_refused.is_none())
-            .then_some(model.measurable.as_slice()),
-    };
+    // The cockpit's own construction (`SpeedModel::program_now`): the chat
+    // and the screen judge the same rows, so they never disagree.
+    let program = model.program_now();
     let a = b::assess(&program, budget);
     if !a.says_something() {
         return;

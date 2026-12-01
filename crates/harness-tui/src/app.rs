@@ -15,6 +15,7 @@
 
 mod adopt_offer;
 pub mod asks;
+pub mod budget_acts;
 mod connect;
 pub mod features_edit;
 pub mod fix;
@@ -255,6 +256,13 @@ pub enum Act {
     /// answers, set aside (docs/NEXT-SESSION.md, "Guards while a question is
     /// open", task 2).
     DropTry,
+    /// `perf budget <N|none>`: the speed budget set (or removed), from its
+    /// picker (docs/SPEED-BUDGET-DESIGN.md §3).
+    SetBudget,
+    /// `perf accept <unit>`: a piece's speed accepted as it is.
+    AcceptSpeed,
+    /// `perf accept <unit> --undo`: that acceptance removed.
+    UnacceptSpeed,
 }
 
 impl Act {
@@ -285,6 +293,9 @@ impl Act {
             Act::ProjectAsk => "Ask a model",
             Act::ProjectAccept => "Accept a program",
             Act::DropTry => "Drop the waiting try",
+            Act::SetBudget => "Set the speed budget",
+            Act::AcceptSpeed => "Accept its speed as it is",
+            Act::UnacceptSpeed => "Stop accepting its speed",
         }
     }
 
@@ -314,7 +325,10 @@ impl Act {
             | Act::ProjectMap
             | Act::ProjectAsk
             | Act::ProjectAccept
-            | Act::DropTry => None,
+            | Act::DropTry
+            | Act::SetBudget
+            | Act::AcceptSpeed
+            | Act::UnacceptSpeed => None,
         }
     }
 
@@ -2625,6 +2639,10 @@ impl App {
                 let (argv, label) = self.measure_argv(act, unit)?;
                 Ok(pending(argv, label, unit, None))
             }
+            Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => {
+                let (argv, label) = self.budget_argv(act, unit, note)?;
+                Ok(pending(argv, label, unit, None))
+            }
             Act::MapFeatures => {
                 let argv = self.with_sandbox_flag(self.harness_argv(&[
                     os("features"),
@@ -3082,7 +3100,7 @@ impl App {
                 }
                 v
             }
-            Act::DropTry => full.to_vec(),
+            Act::DropTry | Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => full.to_vec(),
             Act::Scan => vec![self.scan_words(), format!("Writes: {ledger}/facts.jsonl.")],
             // No "again" the first time (the whole-journey check, item 11).
             Act::Plan if !self.plan_made() => vec![
@@ -3269,6 +3287,7 @@ impl App {
             Act::SaveFeatures => self.save_features_words(p),
             Act::SaveWorkloads => self.save_workloads_words(p),
             Act::DropTry => self.drop_try_words(p),
+            Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_words(p),
             Act::Measure | Act::MeasureProgram | Act::MeasureMore | Act::MeasureC => self
                 .measure_words(
                     p,
@@ -4584,6 +4603,15 @@ impl App {
                 }
                 Command::None
             }
+            Action::BudgetPicker => {
+                self.open_budget_picker();
+                Command::None
+            }
+            Action::Budget(choice) => self.budget_chosen(it, *choice),
+            Action::ExplainBudget => {
+                self.explain_budget();
+                Command::None
+            }
         }
     }
 
@@ -4644,6 +4672,7 @@ impl App {
                  changed since."
                     .into(),
             ],
+            Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),
             _ => vec!["The dialog says all this act does.".into()],
         }
     }
@@ -5007,6 +5036,12 @@ impl App {
                 "Name a workload for Speed — Enter on the Speed row".into(),
                 None,
             );
+        }
+        // The speed budget's ask (docs/SPEED-BUDGET-DESIGN.md §2): a piece
+        // over it (or, with none, slower) and not accepted. A piece accepted,
+        // or the program within its budget, asks nothing here.
+        if let Some(a) = self.speed_tool_advice() {
+            return Some(a);
         }
         say(
             match stay {
@@ -7287,6 +7322,9 @@ pub(crate) mod tests {
             Act::ProjectAsk,
             Act::ProjectAccept,
             Act::DropTry,
+            Act::SetBudget,
+            Act::AcceptSpeed,
+            Act::UnacceptSpeed,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -7314,7 +7352,10 @@ pub(crate) mod tests {
                 | Act::ProjectMap
                 | Act::ProjectAsk
                 | Act::ProjectAccept
-                | Act::DropTry => {}
+                | Act::DropTry
+                | Act::SetBudget
+                | Act::AcceptSpeed
+                | Act::UnacceptSpeed => {}
             }
         }
         for act in all {

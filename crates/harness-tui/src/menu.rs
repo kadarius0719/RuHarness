@@ -117,6 +117,12 @@ pub enum Action {
         /// The workloads file, not the features file.
         workloads: bool,
     },
+    /// Set the speed budget…: its picker (docs/SPEED-BUDGET-DESIGN.md §3).
+    BudgetPicker,
+    /// The picker's choice: a budget in percent, or none.
+    Budget(Option<u32>),
+    /// The picker's What is this?: the budget's card.
+    ExplainBudget,
 }
 
 /// The last item of every Enter menu: the row's card.
@@ -224,6 +230,8 @@ fn on_a_piece(act: Act) -> bool {
             | Act::Measure
             | Act::MeasureMore
             | Act::DropTry
+            | Act::AcceptSpeed
+            | Act::UnacceptSpeed
     )
 }
 
@@ -494,11 +502,22 @@ impl App {
                 None,
             )));
         }
-        if !self.speed.more_runs(&SideKey::AsItStands).is_empty() {
+        if !self.speed.runs_again(&SideKey::AsItStands).is_empty() {
             items.push(scanned(self.act_item(
                 "Measure the program as it stands again with 31 runs".into(),
                 Act::MeasureMore,
                 None,
+                None,
+            )));
+        }
+        // The budget is not sure on the one piece measured, whose row is
+        // the program's: 31 runs of that piece, from here too.
+        if let Some((SideKey::Unit(id), more)) = self.speed.budget_more_runs() {
+            let unit = self.snapshot.unit(&id);
+            items.push(scanned(self.act_item(
+                format!("Measure {id} again with 31 runs ({})", more.join(", ")),
+                Act::MeasureMore,
+                unit,
                 None,
             )));
         }
@@ -518,6 +537,14 @@ impl App {
                 Action::CompareOutputs(SideKey::AsItStands, w),
                 None,
             ));
+        }
+        // With workloads named, the budget can be set (it judges the rows
+        // there are, and measures nothing).
+        if !matches!(
+            self.speed.group,
+            Group::NoFile | Group::NoWorkload | Group::FileError(_)
+        ) {
+            items.push(self.budget_item());
         }
     }
 
@@ -554,7 +581,7 @@ impl App {
             None,
         )));
         let side = crate::speed::SideKey::Unit(unit.unit.id.clone());
-        let more = self.speed.more_runs(&side);
+        let more = self.speed.runs_again(&side);
         if !more.is_empty() {
             items.push(scanned(self.act_item(
                 format!("Measure again with 31 runs ({})", more.join(", ")),
@@ -563,6 +590,8 @@ impl App {
                 None,
             )));
         }
+        // Its speed against the budget: accept it as it is, or stop.
+        self.budget_unit_items(&unit.unit.id, items);
     }
 
     /// An act item: its argv (or why not), greyed while busy.
@@ -834,6 +863,11 @@ impl App {
             }
         }
         if matches!(sel, Selection::Speed) {
+            // Speed's Next step names a piece (over the budget, or slower
+            // and not accepted): the jump to it.
+            if let Some(Action::OpenUnit(id)) = self.advice(sel).and_then(|n| n.action) {
+                items.push(item(format!("Open piece {id}"), Action::OpenUnit(id), None));
+            }
             self.speed_items(&mut items);
         }
         let owner = self.owning_unit(sel);

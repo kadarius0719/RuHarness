@@ -391,6 +391,8 @@ impl Busy {
             ["perf", "run", ..] => "measuring speed".into(),
             ["perf", "save"] => "saving the workloads file".into(),
             ["perf", "init"] => "writing a starter workloads file".into(),
+            ["perf", "budget", ..] => "setting the speed budget".into(),
+            ["perf", "accept", ..] => "recording a piece's accepted speed".into(),
             ["verify", u] if an_id(u) => format!("re-checking {u}"),
             ["promote", u, attempt] if an_id(u) && a_try(attempt) => {
                 format!("accepting a try of {u}")

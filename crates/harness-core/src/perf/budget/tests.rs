@@ -876,3 +876,119 @@ fn accepting_records_the_high_ends_rounded_up() {
         Err(AcceptRefusal::NotMeasured)
     );
 }
+
+// ---- The cockpit's short forms ------------------------------------------
+
+/// The cockpit's words beside the command line's long forms: the budget's
+/// heading, a reading's short word and its line without a command, a
+/// unit's standing without its id or next step, an entry's highs.
+#[test]
+fn the_cockpits_short_forms_name_no_command() {
+    assert_eq!(
+        budget_heading(Some(10)),
+        "Budget: up to 10 % slower than the C"
+    );
+    assert_eq!(
+        budget_heading(Some(200)),
+        "Budget: up to 3× as slow as the C"
+    );
+    assert_eq!(budget_heading(None), "Budget: not set");
+    assert_eq!(Reading::Over.short(), Some("over your budget"));
+    assert_eq!(Reading::Within.short(), Some("within your budget"));
+    assert_eq!(Reading::NotSure.short(), Some("not sure"));
+    assert_eq!(Reading::NotJudged(Unjudged::NotMeasured).short(), None);
+
+    // Over: the same words as the line, which carry no command.
+    let stands = measured("w", 1.2);
+    let a = unit_row("u-a", "w", 1.2, 'a');
+    let p = program(
+        &["w"],
+        vec![now(&stands)],
+        vec![UnitNow {
+            id: "u-a",
+            rows: vec![now(&a)],
+            crate_now: None,
+        }],
+    );
+    let got = assess(&p, &budget(Some(10)));
+    let w = &got.workloads[0];
+    assert_eq!(reading_words(w, 10), reading_line(w, 10, Some("t-x")));
+    assert!(!w.over_by_accepted());
+    assert_eq!(
+        standing_words(&got.units[0], Some(10), true),
+        "costs your budget of 10 % (20 % on w)"
+    );
+    let mut bud = budget(Some(10));
+    bud.accept(accepted("u-a", 'a', &[("w", 21)]));
+    let got = assess(&p, &bud);
+    assert!(got.workloads[0].over_by_accepted());
+    assert_eq!(
+        standing_words(&got.units[0], Some(10), true),
+        "accepted as it is on 2026-11-30 (up to 21 % on w)"
+    );
+    assert_eq!(
+        accepted_highs(got.units[0].entry.as_ref().unwrap()),
+        "21 % on w"
+    );
+
+    // Not judged and not sure: the reading without the command.
+    let p = program(
+        &["w"],
+        vec![stale(&stands)],
+        vec![UnitNow {
+            id: "u-a",
+            rows: vec![now(&a)],
+            crate_now: None,
+        }],
+    );
+    let got = assess(&p, &budget(Some(10)));
+    assert_eq!(
+        reading_words(&got.workloads[0], 10),
+        "w: not judged against your budget — out of date: u-a's Rust changed since"
+    );
+    let line = reading_line(&got.workloads[0], 10, Some("t-x"));
+    assert!(
+        line.starts_with(&reading_words(&got.workloads[0], 10)),
+        "{line}"
+    );
+    assert!(line.contains("harness perf run"), "{line}");
+    let mut w = WorkloadReading {
+        workload: "hc9-big".into(),
+        reading: Reading::NotSure,
+        band: Some(band_of(&[(19.2, 22.4)], false)),
+        source: Source::AsItStands,
+        left_out: Vec::new(),
+        costs: Vec::new(),
+    };
+    w.band.as_mut().unwrap().figure.estimate = 21.0;
+    assert_eq!(
+        reading_words(&w, 20),
+        "hc9-big: not sure it is within your budget of 20 % (21 %, 19–22 %)"
+    );
+
+    // A raised unit's one-line form names its worst workload only.
+    let u = UnitStanding {
+        unit: "u-a".into(),
+        standing: Standing::Raised,
+        raised_for: Some(RaisedFor::Slower),
+        on: vec![("w1".into(), 15.0), ("w2".into(), 36.4)],
+        worse: Vec::new(),
+        entry: None,
+    };
+    assert_eq!(
+        standing_words(&u, None, true),
+        "slower than the C (36 % on w2)"
+    );
+    assert_eq!(
+        standing_words(&u, None, false),
+        "slower than the C (15 % on w1, 36 % on w2)"
+    );
+    let lapsed = UnitStanding {
+        standing: Standing::Lapsed,
+        ..u
+    };
+    assert_eq!(
+        standing_words(&lapsed, None, true),
+        "its Rust changed since you accepted it"
+    );
+}

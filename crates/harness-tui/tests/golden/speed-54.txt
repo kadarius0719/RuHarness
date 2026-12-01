@@ -1,10 +1,10 @@
 ┌ Files ───────────────┐┌ Speed (1 of 1) ──────────────────────────────────────┐
 │▾ harness…000000 ✓1/10││Step 6 of 8: Test program 1/10                        │
 │  ▾ Pieces (11)       ││Next: u001-katajainen's Rust is slower than the C —   │
-│    ▸ ✓ u001…inen done││open it under Pieces to see how to change it, if speed│
-│      ◇ u-c…he no test││matters there                                         │
-│      ◇ u-hash no test││                                                      │
-│      ◇ u-lz77 no test││Speed — your workloads, the C against the Rust in use │
+│    ▸ ✓ u001…inen done││open it under Pieces to make it faster or accept it   │
+│      ◇ u-c…he no test││                                                      │
+│      ◇ u-hash no test││Speed — your workloads, the C against the Rust in use │
+│      ◇ u-lz77 no test││Budget: not set                                       │
 │      ◇ u-tree no test││measured on Apple M3 with 2 compilers — see each row ·│
 │      ◇ u-b…ze no test││as verify builds them · 15 runs each · compares what  │
 │      ◇ u-g…er no test││the program prints and how it ends                    │

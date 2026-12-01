@@ -178,7 +178,7 @@ impl App {
             }
             Act::MeasureMore => {
                 let side = unit.map_or(SideKey::AsItStands, |u| SideKey::Unit(u.to_string()));
-                let workloads = self.speed.more_runs(&side);
+                let workloads = self.speed.runs_again(&side);
                 if workloads.is_empty() {
                     return Err("no row asks to be measured again".into());
                 }
@@ -254,7 +254,7 @@ impl App {
             (Act::MeasureProgram, _) => (vec![SideKey::AsItStands], None),
             (Act::MeasureMore, _) => {
                 let side = unit.map_or(SideKey::AsItStands, |u| SideKey::Unit(u.to_string()));
-                let only = m.more_runs(&side);
+                let only = m.runs_again(&side);
                 (vec![side], Some(only))
             }
             (Act::MeasureC, _) => (vec![SideKey::C], Some(m.busy_c())),
@@ -318,7 +318,7 @@ impl App {
         let all: Vec<String> = m.workloads.iter().map(|(id, _)| id.clone()).collect();
         let more = match p.act {
             Act::MeasureMore => {
-                m.more_runs(&unit.map_or(SideKey::AsItStands, |u| SideKey::Unit(u.into())))
+                m.runs_again(&unit.map_or(SideKey::AsItStands, |u| SideKey::Unit(u.into())))
             }
             Act::MeasureC => m.busy_c(),
             _ => Vec::new(),

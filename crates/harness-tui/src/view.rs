@@ -1541,7 +1541,30 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             width,
         )));
     }
-    let advice = app.speed.advice(unit, !app.config.providers.is_empty());
+    // Its speed against the budget: accepted as it is, or raised.
+    let standing = app.speed.standing(&unit.unit.id);
+    if let Some(s) = standing {
+        use harness_core::perf::budget::{self, Standing};
+        let percent = app.speed.assessment.as_ref().and_then(|a| a.percent);
+        let words = budget::standing_words(s, percent, true);
+        let (text, style) = match s.standing {
+            Standing::Accepted => (format!("Its speed: {words}"), label_role()),
+            Standing::Raised => (
+                format!("Its speed: {words} — not accepted"),
+                Style::default(),
+            ),
+            _ => (format!("Its speed: {words}"), attention()),
+        };
+        lines.extend(wrapped(&text, width, style));
+    }
+    let mut advice = app.speed.advice(unit, !app.config.providers.is_empty());
+    // Accepted as it is: nothing asks to change it.
+    if standing.is_some_and(|s| s.standing == harness_core::perf::budget::Standing::Accepted)
+        && advice.differences.is_empty()
+    {
+        advice.next = None;
+        advice.change = None;
+    }
     for d in &advice.differences {
         lines.extend(wrapped(d, width, bad()));
     }
@@ -2686,6 +2709,83 @@ fn speed_line_with(
     None
 }
 
+/// A row's words with its reading against the budget after them (`tail`,
+/// each part in its own style: `· over your budget`, `· accepted`), in
+/// `room` columns: the memory goes first, then the CPU time, then the wide
+/// answer for the short one — the reading stays to the last.
+fn speed_with_tail(
+    w: &harness_core::perf::words::RowWords,
+    tail: &[(String, Style)],
+    room: usize,
+    style: Style,
+) -> Vec<Span<'static>> {
+    let joined: String = tail.iter().map(|(t, _)| t.as_str()).collect();
+    // Then the short answer without its interval (`slower 6.2 %`); last,
+    // the reading alone.
+    let head = match speed_line_with(w, &joined, room, true) {
+        Some(line) => line[..line.len() - joined.len()].to_string(),
+        None => speed::split_interval(&w.short).0.trim_end().to_string(),
+    };
+    if width_of(&head) + width_of(&joined) > room {
+        return tail
+            .iter()
+            .enumerate()
+            .map(|(i, (t, s))| {
+                let t = if i == 0 {
+                    t.trim_start_matches(" · ")
+                } else {
+                    t
+                };
+                Span::styled(t.to_string(), *s)
+            })
+            .collect();
+    }
+    let mut spans = vec![Span::styled(head, style)];
+    spans.extend(tail.iter().map(|(t, s)| Span::styled(t.clone(), *s)));
+    spans
+}
+
+/// The words a row of `side` on `workload` ends with: the program's
+/// reading against the budget when the row is the one it rests on
+/// (`· over your budget` in the attention colour, unless only accepted
+/// pieces cost it; `· within your budget`; `· not sure`; nothing when not
+/// judged), and `· accepted` on a piece whose acceptance counts.
+fn budget_tail(
+    model: &speed::SpeedModel,
+    side: &speed::SideKey,
+    row: &speed::SpeedRow,
+) -> Vec<(String, Style)> {
+    let mut tail = Vec::new();
+    if !row.out_of_date.is_empty() {
+        return tail;
+    }
+    if let Some(r) = model.reading_of(side, &row.workload) {
+        if let Some(short) = r.reading.short() {
+            let style = if r.reading == harness_core::perf::budget::Reading::Over
+                && !r.over_by_accepted()
+            {
+                attention()
+            } else {
+                Style::default()
+            };
+            tail.push((format!(" · {short}"), style));
+        }
+    }
+    if let speed::SideKey::Unit(id) = side {
+        let counts = model.standing(id).is_some_and(|s| {
+            matches!(
+                s.standing,
+                harness_core::perf::budget::Standing::Accepted
+                    | harness_core::perf::budget::Standing::SlowerThanAccepted
+            )
+        });
+        if counts {
+            tail.push((" · accepted".into(), label_role()));
+        }
+    }
+    tail
+}
+
 /// One row of the Speed View: the workload, a measured row's own numbers
 /// and its answer (the short form alone, dimmed with "out of date: …",
 /// when stale), and its last-try or found-before line. During a
@@ -2698,6 +2798,7 @@ fn speed_row_lines(
     mark: &speed::RowMark,
     column: usize,
     width: usize,
+    tail: &[(String, Style)],
 ) -> Vec<Line<'static>> {
     let name = ellipsis(
         &display::line(&row.workload),
@@ -2723,17 +2824,22 @@ fn speed_row_lines(
             spans.push(Span::styled(text, notice()));
         }
         speed::RowMark::Was(was) if row.out_of_date.is_empty() => {
-            let tail = format!(" · was {was}");
-            match speed_line_with(&row.words, &tail, room, false) {
+            let was = format!(" · was {was}");
+            let reading: String = tail.iter().map(|(t, _)| t.as_str()).collect();
+            match speed_line_with(&row.words, &format!("{was}{reading}"), room, false) {
                 Some(line) => {
-                    let head = line[..line.len() - tail.len()].to_string();
+                    let head = line[..line.len() - was.len() - reading.len()].to_string();
                     spans.push(Span::raw(head));
-                    spans.push(Span::styled(tail, label_role()));
+                    spans.push(Span::styled(was, label_role()));
+                    spans.extend(tail.iter().map(|(t, s)| Span::styled(t.clone(), *s)));
                 }
                 // The memory, the CPU time, then the `was` part go: never
-                // the answer.
-                None => spans.push(Span::raw(row.words.line(room))),
+                // the answer, and the reading after it the last.
+                None => spans.extend(speed_with_tail(&row.words, tail, room, Style::default())),
             }
+        }
+        _ if row.out_of_date.is_empty() && !tail.is_empty() => {
+            spans.extend(speed_with_tail(&row.words, tail, room, Style::default()));
         }
         _ if row.out_of_date.is_empty() => {
             // A measured row's own numbers, then its answer, as wide as the
@@ -2811,8 +2917,16 @@ impl<'r> SpeedSection<'_, 'r> {
             let mark = self.rerun.map_or(speed::RowMark::None, |r| {
                 r.mark(self.model, &side, row, self.now)
             });
+            // A row being measured, or not reached yet, is from before: its
+            // reading too.
+            let tail = match mark {
+                speed::RowMark::None | speed::RowMark::Was(_) => {
+                    budget_tail(self.model, &side, row)
+                }
+                _ => Vec::new(),
+            };
             self.lines
-                .extend(speed_row_lines(row, &mark, self.column, self.width));
+                .extend(speed_row_lines(row, &mark, self.column, self.width, &tail));
         }
     }
 }
@@ -2868,6 +2982,22 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
         width,
         bold(),
     ));
+    // The speed budget, one line (docs/SPEED-BUDGET-DESIGN.md §2).
+    match &model.budget {
+        Ok(b) => lines.extend(wrapped(
+            &harness_core::perf::budget::budget_heading(b.percent),
+            width,
+            Style::default(),
+        )),
+        Err(e) => lines.extend(wrapped(
+            &format!(
+                "Budget: its file cannot be read — {}",
+                display::line(e.lines().next().unwrap_or_default())
+            ),
+            width,
+            bold(),
+        )),
+    }
     for h in &model.header {
         lines.extend(wrapped(h, width, label_role()));
     }
@@ -2956,8 +3086,20 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
         }
     }
     for u in &model.units {
+        // An acceptance that no longer holds, said on the piece's heading.
+        let mut heading = vec![Span::styled(u.id.clone(), bold())];
+        match model.standing(&u.id).map(|s| s.standing) {
+            Some(harness_core::perf::budget::Standing::SlowerThanAccepted) => heading.push(
+                Span::styled(" · slower than when you accepted it", attention()),
+            ),
+            Some(harness_core::perf::budget::Standing::Lapsed) => heading.push(Span::styled(
+                " · its Rust changed since you accepted it",
+                attention(),
+            )),
+            _ => {}
+        }
         section.push(
-            Line::from(clipped(vec![Span::styled(u.id.clone(), bold())], width)),
+            Line::from(clipped(heading, width)),
             Some(Selection::Unit(u.id.clone())),
             speed::SideKey::Unit(u.id.clone()),
             &u.rows,
@@ -3005,6 +3147,41 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
                 label_role()
             };
             lines.extend(wrapped(d, width, style));
+        }
+        // The program's reading against the budget on this row, and the
+        // piece's own standing, in harness-core's words.
+        if let (Some(r), Some(p)) = (
+            model.reading_of(side, &row.workload),
+            model.assessment.as_ref().and_then(|a| a.percent),
+        ) {
+            let style = if r.reading == harness_core::perf::budget::Reading::Over
+                && !r.over_by_accepted()
+            {
+                attention()
+            } else {
+                Style::default()
+            };
+            lines.extend(wrapped(
+                &format!(
+                    "The program on {}",
+                    harness_core::perf::budget::reading_words(r, p)
+                ),
+                width,
+                style,
+            ));
+        }
+        if let speed::SideKey::Unit(id) = side {
+            if let Some(s) = model.standing(id) {
+                let percent = model.assessment.as_ref().and_then(|a| a.percent);
+                lines.extend(wrapped(
+                    &format!(
+                        "{id}: {}",
+                        harness_core::perf::budget::standing_words(s, percent, false)
+                    ),
+                    width,
+                    Style::default(),
+                ));
+            }
         }
         lines.extend(wrapped(&row.measured_on, width, label_role()));
         if !row.out_of_date.is_empty() {
@@ -6255,6 +6432,8 @@ pub(crate) mod tests {
     mod project;
     /// The guards while a question is open (2026-11-27).
     mod question_guards;
+    /// The speed budget in the cockpit (2026-12-01).
+    mod speed_budget;
     /// A measurement again, read as a comparison (2026-11-29).
     mod speed_rerun;
     use crate::app::{Act, Command, Purpose, RunLine, RunPanel};
@@ -6344,7 +6523,10 @@ pub(crate) mod tests {
         "✓", "✗", "⚠", "!", "?", "◐", "⚑", "↻", "◉", "–", "●", "✓?", "◇",
     ];
     /// …or the words that say a state.
-    const STATE_WORDS: [&str; 23] = [
+    const STATE_WORDS: [&str; 25] = [
+        // The speed budget's (docs/SPEED-BUDGET-DESIGN.md §2).
+        "over your budget",
+        "you accepted it",
         "waiting",
         "passed",
         "failed",
@@ -11149,8 +11331,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         );
         assert!(
             screen.contains(
-                "Next: Its Rust is slower than the C — if speed matters here, change it as \
-                 said below"
+                "Next: Its Rust is slower than the C (6.2 % on big-text) — accept it as it is, \
+                 or change it as said below"
             ),
             "{screen}"
         );
@@ -11848,7 +12030,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         ] {
             row.words.short = short.into();
             row.words.wide = short.into();
-            let lines = speed_row_lines(&row, &speed::RowMark::None, column, 54);
+            let lines = speed_row_lines(&row, &speed::RowMark::None, column, 54, &[]);
             let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
             assert_eq!(first, format!("  {LONG_WORKLOAD}  {short}"));
             assert!(width_of(&first) <= 54, "{first}");
@@ -11882,7 +12064,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         row.words.details.clear();
         row.workload = "hc12-big".into();
         let line = |row: &crate::speed::SpeedRow, width: usize| -> String {
-            speed_row_lines(row, &speed::RowMark::None, "hc12-big".len() + 2, width)[0]
+            speed_row_lines(row, &speed::RowMark::None, "hc12-big".len() + 2, width, &[])[0]
                 .spans
                 .iter()
                 .map(|s| s.content.as_ref())

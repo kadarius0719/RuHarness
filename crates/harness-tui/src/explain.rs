@@ -922,6 +922,20 @@ fn unit(app: &App, id: &str) -> Explained {
             "Its test program: {driver}, a small C program the judge runs on the C and the Rust."
         ));
     }
+    // Its speed against the budget, in harness-core's words.
+    if let Some(s) = app.speed.standing(id) {
+        let percent = app.speed.assessment.as_ref().and_then(|a| a.percent);
+        let words = harness_core::perf::budget::standing_words(s, percent, true);
+        card.push(match s.standing {
+            harness_core::perf::budget::Standing::Accepted => {
+                format!("Its speed: {words} — Stop accepting its speed, on its menu, undoes it.")
+            }
+            harness_core::perf::budget::Standing::Raised => format!(
+                "Its speed: {words}, not accepted — accept it as it is, or change its Rust."
+            ),
+            _ => format!("Its speed: {words}."),
+        });
+    }
     Explained {
         title,
         hint,
@@ -1261,13 +1275,34 @@ fn speed(app: &App) -> Explained {
         ),
         format!("Speed of the Rust against the C: {state}."),
     ]);
-    let card = vec![
+    // With workloads named, the budget there is now (Set the speed budget
+    // is on this row's menu then).
+    let named = !matches!(
+        app.speed.group,
+        SpeedGroup::NoFile | SpeedGroup::NoWorkload | SpeedGroup::FileError(_)
+    );
+    let now = match app.speed.budget.as_ref().ok().map(|b| b.percent) {
+        Some(p) if named => format!(
+            "Now: {state}; {}.",
+            harness_core::perf::budget::budget_line(p)
+        ),
+        None if named => format!("Now: {state}; the budget file cannot be read."),
+        _ => format!("Now: {state}."),
+    };
+    let card: Vec<String> = vec![
         "Speed: the program's run time with its Rust, against the C alone.".into(),
         "You name the workloads: runs of the program with its flags and an input.".into(),
         "Each is run on the C, with each piece's Rust in its place, and with all of them; \
          your C is not changed."
             .into(),
-        format!("Now: {state}."),
+        now,
+        "The speed budget says how much slower than the C the Rust may be: below it nothing is \
+         raised, above it each piece that costs the time is (Set the speed budget, on this \
+         row's menu)."
+            .into(),
+        "A slower piece can also be accepted as it is: it is not raised again unless its Rust \
+         changes or it measures surely worse."
+            .into(),
         format!("The workloads file: {path}"),
     ];
     let hint = app

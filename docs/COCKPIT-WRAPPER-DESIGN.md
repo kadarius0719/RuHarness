@@ -249,7 +249,10 @@ Where the other states show:
 migrated share, for example `✗2 ⚠1 ✓3/11 (+1 ✓?)`.
 
 **Busy** is not a file state. A live holder of the writer lock is shown at project level as
-"busy: `<holder command>`", and every spawning item is greyed with it. The holder could be the
+"Busy: <what it is doing>" in words, and every spawning item is greyed with "busy: <what it is
+doing> — wait for it to finish" (`Busy::running_words`: "measuring speed", "re-checking u-lib",
+"setting the speed budget", …; the command itself is in Details and the run log, never on the
+screen). The holder could be the
 CLI, another cockpit, or an act from chat. It comes from harness-core's `status::live_holder`,
 which becomes public. The cockpit never re-implements the pid check and never guesses a unit
 from the holder's text.
@@ -312,6 +315,20 @@ the selection changes. A file's View (a `.c` or `.h` row) keeps showing its code
      first, u-…: press Enter and choose Migrate — ask in chat";
   10. every unit that can move in Rust and green → write your features, else measure speed
       (Speed, under Features in the tree), else "nothing to do".
+
+  *As built, 2026-12-01 (the speed budget, docs/SPEED-BUDGET-DESIGN.md "As built: step 1, the
+  cockpit"):* the Speed view says the budget on one line under its heading (`Budget: up to 10 %
+  slower than the C`, `Budget: not set`); the rows the program's reading rests on end with
+  `· over your budget` (the attention colour, unless only accepted pieces cost it), `· within
+  your budget` or `· not sure`, a piece accepted as it is ends its rows with `· accepted`, and its
+  heading says `slower than when you accepted it` or `its Rust changed since you accepted it` in
+  the attention colour. Speed's Next step goes: behaves differently → over the budget (who costs
+  it, open it) → cannot tell yet → not sure (31 runs) → not judged (measure) → busy C → a piece
+  slower and not accepted → `Say how much slower is acceptable — Set the speed budget`. Before
+  step 10's "nothing to do" the tool row says the same budget lines, never a piece accepted, and
+  nothing at all while the program is within its budget. The acts: **Set the speed budget…** (a
+  picker, Enter sets it), **Accept its speed as it is** and **Stop accepting its speed** on a
+  piece.
 
   Model work is only ever recommended as **Migrate — ask in chat**, which types a request
   into the chat for the person to send; nothing starts on its own (pass 1 of
@@ -386,7 +403,9 @@ read**.
 
 **Busy.**
 - While this cockpit runs a command: "a command is running (one at a time)".
-- While another process holds the lock: "busy: `<holder command>` (checked just now)".
+- While another process holds the lock: "busy: <what it is doing> — wait for it to finish"
+  (`Busy::running_words`, for example "busy: measuring speed — wait for it to finish"; the
+  holder is read again just before).
 
 **Refresh the plan, Find risky patterns in the C.**
 - No facts: "nothing is scanned yet — scan first".

@@ -273,7 +273,7 @@ fn a_narrow_pane_drops_memory_then_cpu_then_was() {
     row.words.wide = "slower 32 % (31–33 %)".into();
     row.words.short = "slower 32 % (31–33 %)".into();
     let line = |mark: &RowMark, width: usize| -> String {
-        speed_row_lines(&row, mark, "hc9-big".len() + 2, width)[0]
+        speed_row_lines(&row, mark, "hc9-big".len() + 2, width, &[])[0]
             .spans
             .iter()
             .map(|s| s.content.as_ref())

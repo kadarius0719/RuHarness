@@ -1162,7 +1162,7 @@ pub fn figure_words(f: &Figure, budget: f64) -> String {
 }
 
 /// An estimate alone: `13 %`, or `3.7× as slow`.
-fn estimate_words(x: f64) -> String {
+pub fn estimate_words(x: f64) -> String {
     if x >= 99.95 {
         format!("{}× as slow", words::fmt_fixed(1.0 + x / 100.0, 1))
     } else {
@@ -1204,31 +1204,89 @@ fn measure_command(source: &Source, extra: &str, tool: Option<&str>) -> String {
     crate::runtime_view::command_line(&run, tool)
 }
 
+/// The budget's line in the cockpit's Speed view, under its heading:
+/// `Budget: up to 10 % slower than the C`, `Budget: up to 3× as slow as
+/// the C`, or `Budget: not set` ([`budget_line`]'s short form).
+pub fn budget_heading(percent: Option<u32>) -> String {
+    match percent {
+        Some(p) if p > 100 => format!("Budget: up to {} as slow as the C", ratio_words(p as f64)),
+        Some(p) => format!("Budget: up to {p} % slower than the C"),
+        None => "Budget: not set".into(),
+    }
+}
+
+impl Reading {
+    /// The reading at the end of a row in the cockpit: `over your budget`,
+    /// `within your budget`, `not sure`; `None` when not judged (the row's
+    /// own note says why).
+    pub fn short(&self) -> Option<&'static str> {
+        match self {
+            Reading::Within => Some("within your budget"),
+            Reading::Over => Some("over your budget"),
+            Reading::NotSure => Some("not sure"),
+            Reading::NotJudged(_) => None,
+        }
+    }
+}
+
+impl WorkloadReading {
+    /// Over the budget only by pieces the person accepted: said, never
+    /// raised.
+    pub fn over_by_accepted(&self) -> bool {
+        self.reading == Reading::Over
+            && !self.costs.is_empty()
+            && self.costs.iter().all(|c| c.accepted)
+    }
+}
+
+/// One workload's reading without its next step ([`reading_line`] without
+/// the command that measures again): `hc9-big: over your budget of 10 %
+/// (19 %, 17–20 %) — u-lz4hc costs it`, `hc12-big: not sure it is within
+/// your budget of 14 % (14 %, 13–15 %)`, `hc9-big: not judged against your
+/// budget — out of date: …`. The cockpit's words, which name no command.
+pub fn reading_words(r: &WorkloadReading, percent: u32) -> String {
+    let b = percent as f64;
+    let budget = amount(percent);
+    let w = &r.workload;
+    match (&r.reading, &r.band) {
+        (Reading::Within, Some(band)) => {
+            format!("{w}: within your budget ({})", reading_figure(r, band, b))
+        }
+        (Reading::Over, Some(band)) => format!(
+            "{w}: over your budget of {budget} ({}) — {}",
+            reading_figure(r, band, b),
+            costs_words(&r.costs)
+        ),
+        (Reading::NotSure, Some(band)) => format!(
+            "{w}: not sure it is within your budget of {budget} ({})",
+            reading_figure(r, band, b)
+        ),
+        (Reading::NotJudged(why), _) => {
+            format!("{w}: not judged against your budget — {}", why.words())
+        }
+        (_, None) => format!("{w}: not judged against your budget"),
+    }
+}
+
+/// A reading's figure, with whose row it is and the pieces it leaves out.
+fn reading_figure(r: &WorkloadReading, band: &Band, budget: f64) -> String {
+    let mut f = figure_words(&band.figure, budget);
+    if let Source::OnePiece(id) = &r.source {
+        f.push_str(&format!("; {id} alone"));
+    }
+    if !r.left_out.is_empty() {
+        f.push_str(&format!("; without {}", and_list(&r.left_out)));
+    }
+    f
+}
+
 /// One workload's line (`percent` is the budget): `hc9-big: over your
 /// budget of 10 % (19 %, 17–20 %) — u-lz4hc costs it`.
 pub fn reading_line(r: &WorkloadReading, percent: u32, tool: Option<&str>) -> String {
-    let b = percent as f64;
-    let budget = amount(percent);
-    let figure = |band: &Band| {
-        let mut f = figure_words(&band.figure, b);
-        if let Source::OnePiece(id) = &r.source {
-            f.push_str(&format!("; {id} alone"));
-        }
-        if !r.left_out.is_empty() {
-            f.push_str(&format!("; without {}", and_list(&r.left_out)));
-        }
-        f
-    };
+    let head = reading_words(r, percent);
     let w = &r.workload;
     match (&r.reading, &r.band) {
-        (Reading::Within, Some(band)) => format!("{w}: within your budget ({})", figure(band)),
-        (Reading::Over, Some(band)) => {
-            format!(
-                "{w}: over your budget of {budget} ({}) — {}",
-                figure(band),
-                costs_words(&r.costs)
-            )
-        }
+        (Reading::Within, Some(_)) | (Reading::Over, Some(_)) => head,
         (Reading::NotSure, Some(band)) => {
             let next = match band.slow_cores {
                 Some((slow, of)) => format!(
@@ -1243,10 +1301,7 @@ pub fn reading_line(r: &WorkloadReading, percent: u32, tool: Option<&str>) -> St
                     "31 runs could not tell either; measure again when the computer is quiet".into()
                 }
             };
-            format!(
-                "{w}: not sure it is within your budget of {budget} ({}) — {next}",
-                figure(band)
-            )
+            format!("{head} — {next}")
         }
         (Reading::NotJudged(why), _) => {
             let next = match why {
@@ -1269,13 +1324,10 @@ pub fn reading_line(r: &WorkloadReading, percent: u32, tool: Option<&str>) -> St
                     ),
                 },
             };
-            format!(
-                "{w}: not judged against your budget — {}; {next}",
-                why.words()
-            )
+            format!("{head}; {next}")
         }
         // A reading with no band is never Within, Over or NotSure.
-        (_, None) => format!("{w}: not judged against your budget"),
+        (_, None) => head,
     }
 }
 
@@ -1315,72 +1367,90 @@ fn costs_words(costs: &[Cost]) -> String {
     }
 }
 
+/// How a unit stands, without its id and without a next step: `slower
+/// than the C (36 % on hc9-big)`, `costs your budget of 10 % (…)`, `over
+/// your budget of 10 % on its own (…)`, `accepted as it is on 2026-12-01
+/// (up to 5 % on hc12-big)`, `slower than when you accepted it on hc9-big
+/// (19 % then, 31 % now)`, `its Rust changed since you accepted it`. With
+/// `worst_only`, a raised unit names only the workload where it costs the
+/// most (the cockpit's one-line form); else every one, as [`unit_line`].
+pub fn standing_words(u: &UnitStanding, percent: Option<u32>, worst_only: bool) -> String {
+    let on: Vec<&(String, f64)> = if worst_only {
+        u.on.iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .into_iter()
+            .collect()
+    } else {
+        u.on.iter().collect()
+    };
+    let on_list = on
+        .iter()
+        .map(|(w, x)| format!("{} on {w}", estimate_words(*x)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    match u.standing {
+        Standing::Raised => match (u.raised_for, percent) {
+            (Some(RaisedFor::CostsBudget), Some(p)) => {
+                format!("costs your budget of {} ({on_list})", amount(p))
+            }
+            (Some(RaisedFor::OverAlone), Some(p)) => {
+                format!("over your budget of {} on its own ({on_list})", amount(p))
+            }
+            _ => format!("slower than the C ({on_list})"),
+        },
+        Standing::Accepted => match &u.entry {
+            Some(a) => format!(
+                "accepted as it is on {} (up to {})",
+                a.on,
+                accepted_highs(a)
+            ),
+            None => "accepted as it is".into(),
+        },
+        Standing::SlowerThanAccepted => u
+            .worse
+            .iter()
+            .map(|w| match w.then {
+                Some(then) => format!(
+                    "slower than when you accepted it on {} ({} then, {} now)",
+                    w.workload,
+                    whole_words(then),
+                    estimate_words(w.now)
+                ),
+                None => format!(
+                    "slower on {}, which you did not accept ({} now)",
+                    w.workload,
+                    estimate_words(w.now)
+                ),
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+        Standing::Lapsed => "its Rust changed since you accepted it".into(),
+    }
+}
+
 /// A unit's line: raised, accepted, worse than accepted, or lapsed.
 pub fn unit_line(u: &UnitStanding, percent: Option<u32>) -> String {
     let id = &u.unit;
-    let on_list = || {
-        u.on.iter()
-            .map(|(w, x)| format!("{} on {w}", estimate_words(*x)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let what = standing_words(u, percent, false);
     match u.standing {
         Standing::Raised => {
-            let what = match (u.raised_for, percent) {
-                (Some(RaisedFor::CostsBudget), Some(p)) => {
-                    format!("costs your budget of {} ({})", amount(p), on_list())
-                }
-                (Some(RaisedFor::OverAlone), Some(p)) => {
-                    format!(
-                        "over your budget of {} on its own ({})",
-                        amount(p),
-                        on_list()
-                    )
-                }
-                _ => format!("slower than the C ({})", on_list()),
-            };
             format!("{id}: {what} and not accepted — make it faster, or accept it as it is")
         }
-        Standing::Accepted => {
-            let Some(a) = &u.entry else {
-                return format!("{id}: accepted as it is");
-            };
-            let highs: Vec<String> = a
-                .high
-                .iter()
-                .map(|(w, n)| format!("{} on {w}", whole_words(*n)))
-                .collect();
-            format!(
-                "{id}: accepted as it is on {} (up to {})",
-                a.on,
-                highs.join(", ")
-            )
+        Standing::Accepted | Standing::SlowerThanAccepted => format!("{id}: {what}"),
+        Standing::Lapsed => {
+            format!("{id}: {what} — measure it, then accept it again or make it faster")
         }
-        Standing::SlowerThanAccepted => {
-            let parts: Vec<String> = u
-                .worse
-                .iter()
-                .map(|w| match w.then {
-                    Some(then) => format!(
-                        "slower than when you accepted it on {} ({} then, {} now)",
-                        w.workload,
-                        whole_words(then),
-                        estimate_words(w.now)
-                    ),
-                    None => format!(
-                        "slower on {}, which you did not accept ({} now)",
-                        w.workload,
-                        estimate_words(w.now)
-                    ),
-                })
-                .collect();
-            format!("{id}: {}", parts.join("; "))
-        }
-        Standing::Lapsed => format!(
-            "{id}: its Rust changed since you accepted it — measure it, then accept it again or \
-             make it faster"
-        ),
     }
+}
+
+/// What an entry records, per workload: `15 % on hc12-big, 37 % on
+/// hc9-big` (`3× as slow` past 100 %).
+pub fn accepted_highs(a: &Accepted) -> String {
+    a.high
+        .iter()
+        .map(|(w, n)| format!("{} on {w}", whole_words(*n)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The next command when something is raised: `next: harness perf accept
@@ -1523,16 +1593,11 @@ pub fn lines(a: &Assessment, tool: Option<&str>) -> Vec<String> {
 
 /// What `perf accept` prints of an entry it recorded.
 pub fn accepted_words(a: &Accepted) -> String {
-    let highs: Vec<String> = a
-        .high
-        .iter()
-        .map(|(w, n)| format!("{} on {w}", whole_words(*n)))
-        .collect();
     format!(
         "accepted {} as it is (up to {}) — it will not be raised again unless its Rust changes \
          or it measures surely worse",
         a.unit,
-        highs.join(", ")
+        accepted_highs(a)
     )
 }
 
