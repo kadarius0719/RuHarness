@@ -5301,3 +5301,28 @@ suites pass on the merged code (299 + 530 + 142 + 94 + 589 tests), and the guide
 On a copy with current rows: over (10 %), within (50 %), not sure (14 % against 13–15 %;
 37 % against 36.75–37.33 %, the ends shown finer so none sits on the budget), accept,
 "over … by pieces you accepted", undo, and the file removed when empty.
+
+**Added 2026-12-01: Make it faster, as built (step 2).** `harness migrate <piece>
+--steer-speed` finds the try in use by itself (the finished try, bound to today's inputs,
+whose candidate is the crate in use), writes the note from the stored rows (one function,
+always under the 2 000-byte limit, the person's arguments cut and made safe, an earlier
+failed speed try named so the question is a new one), marks the try's record (`note_by`),
+and resumes a waiting one with its stored note. With a direct model connection it refuses
+before any call when the two Rust files could not fit the answer limit, naming the number
+to set; the same now holds for a hand-written `--steer`. The chat's steer tool has a speed
+mode that takes no note. The cockpit: "Make it faster — ask in chat" on a piece that is
+surely slower, in place of the old "Modify the try with a note about speed"; each greyed
+reason from the core's own refusals; the Next lines the check found missing (accept the
+faster try, re-check the pieces that call it, measure this piece again, measure the
+program again); a red or blocked faster try reads "the faster version did not keep the
+behaviour — the Rust in use is unchanged" and raises no alarm; an earlier Rust of a piece
+offers "Go back to a-…" with what it costs. Three Opus agents over the two steps' halves,
+reviewed here; formatting, lints, all suites and the guide gate pass on the merged code.
+**Proven on a copy of lz4, through the built command:** from the piece's first Rust, two
+rounds by the harness's notes alone took u-lz4hc from 35 % and 64 % slower to 14 % and
+36 %, then to 4.9 % and 17 % (the two hand-written rounds: 15 % and 32 %, then 10 % and
+19 %), each green on the first answer. **Not proven:** the answer coming from the
+cockpit's own chat with a harness-written note; anything of these screens on a live
+terminal. **Left:** two greyed reasons still name a command where no act exists (a try
+judged against an older test program; the chat switched off); the tool row does not show
+the two "measure again" lines; the earlier figure is not stored (step 3).

@@ -363,9 +363,17 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    speed line in `state status`; over, within and not sure all seen on real rows of a
    copy). The cockpit side of step 1 is on main too (the budget line, each row's reading, the
    Next lines, Set the speed budget…, Accept its speed as it is; the chat's brief no longer
-   lets it advise measuring a try before accepting): **not yet seen on a live screen —
-   the person's rebuild and look come first.** Then Make it faster (step 2), the earlier
-   figure stored in the row (step 3), "put it back in C" (its own design). Also found: a request's 16 384-token answer
+   lets it advise measuring a try before accepting): **not yet seen on a live screen.**
+   **Step 2, Make it faster, is on main too (2026-12-01):** `harness migrate <piece>
+   --steer-speed`, the chat tool's speed mode, and in the cockpit "Make it faster — ask in
+   chat" with the Next lines after it; two rounds by the harness's notes alone took a
+   copy's u-lz4hc from 35 % and 64 % to 4.9 % and 17 % (DECISIONS 2026-11-30, the added
+   paragraph). **Waiting on the person:** pull, rebuild all three programs (the chat's tool
+   list changed), run the full Speed measurement, set a budget, then either Accept
+   u-lz4hc's speed or press Make it faster: their press is the first test of the chat
+   answering a harness-written note, and of every new screen. Then: the earlier figure
+   stored in the row (step 3), "put it back in C" (its own design), measuring a try before
+   it is accepted. Also found: a request's 16 384-token answer
    limit is too small for a large piece's whole files (harmless through the hand-off).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
