@@ -1,10 +1,12 @@
-//! `harness perf run | init | save | show` (docs/PERF-DESIGN.md §3.10):
-//! information only — perf writes no verdict and no plan status, and
-//! `verify`, `migrate`, `promote` and `bench check` never read it.
+//! `harness perf run | init | save | show | budget | accept`
+//! (docs/PERF-DESIGN.md §3.10, docs/SPEED-BUDGET-DESIGN.md): information
+//! only — perf writes no verdict and no plan status, and `verify`,
+//! `migrate`, `promote` and `bench check` never read it.
 
 use crate::{lock_ledger, out, report, safe_ledger_dir, TargetArg};
 use anyhow::{bail, Context, Result};
 use harness_core::ledger::Ledger;
+use harness_core::perf::budget::{self, Budget};
 use harness_core::perf::results::{self as res, Row, RowKind};
 use harness_core::perf::words::{self as words, Side};
 use harness_core::perf::workloads::{self as wl, Workloads, WorkloadsState};
@@ -449,25 +451,60 @@ fn stored_units(
     (units, bad)
 }
 
-/// `harness perf show` (§3.9): every stored row's words, rebuilt, with why
-/// it is out of date; the computer checked only when the launcher cache is
-/// current, the compilers only as tool runs (sandboxed; without a sandbox
-/// only with `--allow-unsandboxed`); `--no-check` skips both, and with no
-/// row stored there is nothing to judge, so neither is checked or said —
-/// "nothing measured yet" is the line. Without facts the C cannot be
-/// hashed: it is not judged (said once), never "the C changed" on every
-/// row; nor are the units the program as it stands holds, said in the same
-/// line when such a row is stored. A results file that cannot be read (the
-/// program's or a unit's), or a units folder that is not one, hides no
-/// other row: the rows that read are shown, then every error is named and
-/// the show exits 1. It writes nothing.
-pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: bool) -> Result<u8> {
-    let ctx = target.load()?;
-    let ledger = Ledger::of(&ctx);
+/// One thing `perf show` prints, in its order.
+enum Shown {
+    /// A stored row, with why it is out of date today.
+    Row {
+        /// `the C`, `the program as it stands`, or the unit's id.
+        label: String,
+        /// The unit, on a unit's row.
+        unit: Option<String>,
+        /// Which list it is in.
+        kind: RowKind,
+        /// The row.
+        row: Box<Row>,
+        /// Its out-of-date reasons, in words (empty: current as far as
+        /// the read could tell).
+        why: Vec<String>,
+    },
+    /// A results file of a unit no longer in the plan.
+    Orphan(String),
+}
+
+/// Everything stored for the open program, with today's currency: what
+/// `perf show`, `perf budget`, `perf accept` and `state status` read.
+struct Stored {
+    /// The lines said before the rows ("computer not checked", …), each
+    /// starting `perf: `.
+    notes: Vec<String>,
+    /// The rows and the orphans, in the order `perf show` prints them.
+    shown: Vec<Shown>,
+    /// What could not be read.
+    bad: Vec<anyhow::Error>,
+    /// The workloads file, when it is ready.
+    workloads: Option<Workloads>,
+    /// The units measurable today (`None`: not judged).
+    measurable: Option<Vec<String>>,
+    /// Each unit with rows: the digest of its Rust today.
+    crates_now: std::collections::BTreeMap<String, String>,
+    /// `perf/`, when it exists.
+    dir: Option<PathBuf>,
+    /// The C was judged (facts read): without, no row is judged against
+    /// the budget.
+    facts_ok: bool,
+}
+
+/// Read every stored row and judge its currency (§3.9): the computer and
+/// the compilers only when `check` (and a row is stored); never anything
+/// else started. A results file that cannot be read is kept in `bad`, beside
+/// the rows that read. It writes nothing.
+fn read_stored(ctx: &TargetContext, check: bool, allow_unsandboxed: bool) -> Result<Stored> {
+    let ledger = Ledger::of(ctx);
     let mut perf_parts = ctx.ledger_parts();
     perf_parts.push(harness_core::perf::PERF_DIR.to_string());
     let perf_parts: Vec<&str> = perf_parts.iter().map(String::as_str).collect();
     let dir = stored_dir(&ctx.root, &perf_parts)?;
+    let mut notes = Vec::new();
     // What cannot be read is named after the rows that read (exit 1): the
     // program's file, the units' folder, each unit's file.
     let mut bad: Vec<anyhow::Error> = Vec::new();
@@ -488,17 +525,16 @@ pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: boo
             }),
         None => None,
     };
-    let workloads = match wl::load(&Ledger::of(&ctx))? {
+    let workloads = match wl::load(&ledger)? {
         WorkloadsState::Ready(w) => Some(w),
         state => {
-            out(format!(
+            notes.push(format!(
                 "perf: {}",
                 state.blocker(&ctx.ledger_rel()).unwrap_or_default()
             ));
             None
         }
     };
-    let workloads_ready = workloads.is_some();
     let facts = Facts::load(&ledger.facts_path()).ok();
     let plan = plan(&ledger)?;
     let units = match &units_dir {
@@ -519,17 +555,17 @@ pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: boo
             .filter(|u| u.replaces.is_some())
             .map(|u| u.rows.len())
             .sum::<usize>();
-    let check = !no_check && to_judge > 0;
+    let check = check && to_judge > 0;
     // `None`: no facts (none, or unreadable), so the C cannot be hashed.
     let program_digest = facts
         .as_ref()
-        .map(|f| harness_core::features::program_digest_now(&ctx, f));
+        .map(|f| harness_core::features::program_digest_now(ctx, f));
     let name = harness_core::features::program_name(&ctx.config);
     // `None` (no facts, or the units could not be read): which units the
     // program as it stands holds today is not judged — said below.
     let measurable = facts
         .as_ref()
-        .map(|f| harness_oracle::perf_measurable_for_currency(&ctx, &plan, f));
+        .map(|f| harness_oracle::perf_measurable_for_currency(ctx, &plan, f));
     let (measurable, measurable_error) = match measurable {
         Some(Ok(ids)) => (Some(ids), None),
         Some(Err(e)) => (None, Some(e)),
@@ -542,25 +578,25 @@ pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: boo
         None
     };
     let compilers = if check {
-        harness_oracle::perf_compilers(&ctx, allow_unsandboxed)
+        harness_oracle::perf_compilers(ctx, allow_unsandboxed)
     } else {
         None
     };
     if check && computer.is_none() {
-        out(format!(
+        notes.push(format!(
             "perf: computer not checked — run {} once",
-            crate::hint(&ctx, "perf run")
+            crate::hint(ctx, "perf run")
         ));
     }
     if check && compilers.is_none() {
-        out("perf: compilers not checked".into());
+        notes.push("perf: compilers not checked".into());
     }
     // Said once for the show. Without facts the units the program as it
     // stands holds cannot be checked either ("left out now", "accepted
     // since", the plan's order): a row of it would read current unjudged.
     if to_judge > 0 && program_digest.is_none() {
-        let scan = crate::hint(&ctx, "scan");
-        out(if as_it_stands_stored {
+        let scan = crate::hint(ctx, "scan");
+        notes.push(if as_it_stands_stored {
             format!(
                 "perf: the C and the units the program as it stands holds not checked: no \
                  facts — run {scan}"
@@ -569,7 +605,7 @@ pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: boo
             format!("perf: the C not checked: no facts — run {scan}")
         });
     } else if let (true, Some(e)) = (as_it_stands_stored, &measurable_error) {
-        out(format!(
+        notes.push(format!(
             "perf: the units the program as it stands holds not checked: {e}"
         ));
     }
@@ -587,18 +623,15 @@ pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: boo
         };
         Some(wl::digest(w, bytes.as_deref()))
     };
-    let mut printed = 0;
-    let mut show = |rows: &[Row],
-                    side: Side<'_>,
-                    kind: RowKind,
-                    label: &str,
-                    replaces: Option<Vec<String>>| {
+    let mut shown = Vec::new();
+    let judge = |rows: &[Row],
+                 unit: Option<&str>,
+                 kind: RowKind,
+                 label: &str,
+                 replaces: Option<Vec<String>>|
+     -> Vec<Shown> {
+        let mut out = Vec::new();
         for row in rows {
-            let input = workloads
-                .as_ref()
-                .and_then(|w| w.get(&row.workload))
-                .and_then(|w| w.input.as_deref());
-            let mut w = row_words(row, side, input, ctx.tool.as_deref());
             let today_workload = workload_digest(&row.workload);
             // Without facts only the C's comparison is skipped (said once
             // above), as the cockpit does: the row is held to its own
@@ -614,55 +647,492 @@ pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: boo
                 computer: computer.as_ref(),
                 compilers: compilers.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
             };
-            let why = harness_core::perf::currency::out_of_date(row, kind, &today);
-            if !why.is_empty() {
-                w.details.push(format!("out of date: {}", why.join("; ")));
-            }
-            for line in words::cli_lines(label, &row.workload, &w) {
-                out(line);
-            }
-            printed += 1;
+            out.push(Shown::Row {
+                label: label.to_string(),
+                unit: unit.map(str::to_string),
+                kind,
+                row: Box::new(row.clone()),
+                why: harness_core::perf::currency::out_of_date(row, kind, &today),
+            });
         }
+        out
     };
     if let Some(p) = &program {
-        show(&p.c_alone, Side::C, RowKind::CAlone, "the C", None);
-        show(
+        shown.extend(judge(&p.c_alone, None, RowKind::CAlone, "the C", None));
+        shown.extend(judge(
             &p.as_it_stands,
-            Side::AsItStands,
+            None,
             RowKind::AsItStands,
             "the program as it stands",
             None,
-        );
+        ));
     }
+    let mut crates_now = std::collections::BTreeMap::new();
     for unit in &units {
         match &unit.replaces {
-            Some(replaces) => show(
-                &unit.rows,
-                Side::Unit(&unit.id),
-                RowKind::Unit,
-                &unit.id,
-                Some(replaces.clone()),
-            ),
-            None => out(format!("perf: {} — no longer in the plan", unit.id)),
+            Some(replaces) => {
+                if let Some(d) = crate_digest(&unit.id) {
+                    crates_now.insert(unit.id.clone(), d);
+                }
+                shown.extend(judge(
+                    &unit.rows,
+                    Some(&unit.id),
+                    RowKind::Unit,
+                    &unit.id,
+                    Some(replaces.clone()),
+                ))
+            }
+            None => shown.push(Shown::Orphan(unit.id.clone())),
         }
+    }
+    Ok(Stored {
+        notes,
+        shown,
+        bad,
+        workloads,
+        measurable,
+        crates_now,
+        dir,
+        facts_ok: program_digest.is_some(),
+    })
+}
+
+impl Stored {
+    /// The rows of every unit and of the program as it stands, with their
+    /// currency, for the budget's judging function.
+    fn program_now(&self) -> budget::ProgramNow<'_> {
+        let mut workloads: Vec<&str> = self
+            .workloads
+            .iter()
+            .flat_map(|w| w.workloads.iter().map(|w| w.id.as_str()))
+            .collect();
+        let mut as_it_stands = Vec::new();
+        let mut units: Vec<budget::UnitNow<'_>> = Vec::new();
+        for s in &self.shown {
+            let Shown::Row {
+                unit,
+                kind,
+                row,
+                why,
+                ..
+            } = s
+            else {
+                continue;
+            };
+            if *kind == RowKind::CAlone {
+                continue;
+            }
+            if !workloads.contains(&row.workload.as_str()) {
+                workloads.push(&row.workload);
+            }
+            // Without facts (or without the units held today, for the
+            // program as it stands) a row is not known to be current: it
+            // is never judged against the budget.
+            let mut out_of_date = why.clone();
+            if !self.facts_ok {
+                out_of_date.push("the C not checked (no facts)".into());
+            } else if *kind == RowKind::AsItStands && self.measurable.is_none() {
+                out_of_date.push("the pieces it holds not checked".into());
+            }
+            let now = budget::RowNow { row, out_of_date };
+            match (kind, unit) {
+                (RowKind::Unit, Some(id)) => match units.iter_mut().find(|u| u.id == id) {
+                    Some(u) => u.rows.push(now),
+                    None => units.push(budget::UnitNow {
+                        id,
+                        rows: vec![now],
+                        crate_now: self.crates_now.get(id).map(String::as_str),
+                    }),
+                },
+                _ => as_it_stands.push(now),
+            }
+        }
+        budget::ProgramNow {
+            workloads,
+            as_it_stands,
+            units,
+            measurable: self.measurable.as_deref(),
+        }
+    }
+
+    /// Whether a unit's or the program as it stands's row is stored.
+    fn compares(&self) -> bool {
+        self.shown
+            .iter()
+            .any(|s| matches!(s, Shown::Row { kind, .. } if *kind != RowKind::CAlone))
+    }
+
+    /// The budget file, or none (the normal state).
+    fn budget(&self) -> Result<Budget> {
+        Ok(match &self.dir {
+            Some(dir) => budget::read_budget(&budget::budget_path(dir))?.unwrap_or_default(),
+            None => Budget::default(),
+        })
+    }
+
+    /// The errors of what did not read, as one error (`None`: all read).
+    fn errors(&mut self) -> Option<anyhow::Error> {
+        let mut bad = std::mem::take(&mut self.bad).into_iter();
+        let first = bad.next()?;
+        let rest: Vec<String> = bad.map(|e| format!("{e:#}")).collect();
+        if rest.is_empty() {
+            return Some(first);
+        }
+        Some(anyhow::anyhow!("{first:#}\n{}", rest.join("\n")))
+    }
+}
+
+/// Print one `perf: …` line wrapped as the rows are (80 columns, a 6-space
+/// hanging indent).
+fn say(line: String) {
+    for l in words::wrap(&line) {
+        out(l);
+    }
+}
+
+/// The `perf-budget` event (`--json`): the same facts as the lines.
+fn budget_event(a: &budget::Assessment, tool: Option<&str>) {
+    #[derive(serde::Serialize)]
+    struct Cost<'a> {
+        unit: &'a str,
+        estimate: f64,
+        accepted: bool,
+    }
+    #[derive(serde::Serialize)]
+    struct Reading<'a> {
+        workload: &'a str,
+        reading: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        estimate: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        low: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        high: Option<f64>,
+        costs: Vec<Cost<'a>>,
+        words: String,
+    }
+    #[derive(serde::Serialize)]
+    struct Unit<'a> {
+        unit: &'a str,
+        standing: &'static str,
+        words: String,
+    }
+    #[derive(serde::Serialize)]
+    struct Event<'a> {
+        k: &'static str,
+        percent: Option<u32>,
+        readings: Vec<Reading<'a>>,
+        units: Vec<Unit<'a>>,
+    }
+    let two = |v: f64| (v * 100.0).round() / 100.0;
+    report::event(&Event {
+        k: "perf-budget",
+        percent: a.percent,
+        readings: a
+            .workloads
+            .iter()
+            .map(|w| Reading {
+                workload: &w.workload,
+                reading: w.reading.token(),
+                reason: match &w.reading {
+                    budget::Reading::NotJudged(why) => Some(why.token()),
+                    _ => None,
+                },
+                estimate: w.band.as_ref().map(|b| two(b.figure.estimate)),
+                low: w.band.as_ref().map(|b| two(b.figure.low)),
+                high: w.band.as_ref().map(|b| two(b.figure.high)),
+                costs: w
+                    .costs
+                    .iter()
+                    .map(|c| Cost {
+                        unit: &c.unit,
+                        estimate: two(c.estimate),
+                        accepted: c.accepted,
+                    })
+                    .collect(),
+                words: budget::reading_line(w, a.percent.unwrap_or(0), tool),
+            })
+            .collect(),
+        units: a
+            .units
+            .iter()
+            .map(|u| Unit {
+                unit: &u.unit,
+                standing: u.standing.token(),
+                words: budget::unit_line(u, a.percent),
+            })
+            .collect(),
+    });
+}
+
+/// `harness perf show` (§3.9): every stored row's words, rebuilt, with why
+/// it is out of date; the computer checked only when the launcher cache is
+/// current, the compilers only as tool runs (sandboxed; without a sandbox
+/// only with `--allow-unsandboxed`); `--no-check` skips both, and with no
+/// row stored there is nothing to judge, so neither is checked or said —
+/// "nothing measured yet" is the line. Without facts the C cannot be
+/// hashed: it is not judged (said once), never "the C changed" on every
+/// row; nor are the units the program as it stands holds, said in the same
+/// line when such a row is stored. A results file that cannot be read (the
+/// program's or a unit's), or a units folder that is not one, hides no
+/// other row: the rows that read are shown, then every error is named and
+/// the show exits 1. When a unit's or the program as it stands's row is
+/// stored (or a budget is set or a piece accepted), the rows are followed
+/// by the speed budget's lines. It writes nothing.
+pub(crate) fn cmd_show(target: TargetArg, no_check: bool, allow_unsandboxed: bool) -> Result<u8> {
+    let ctx = target.load()?;
+    let mut stored = read_stored(&ctx, !no_check, allow_unsandboxed)?;
+    for note in &stored.notes {
+        out(note.clone());
+    }
+    let tool = ctx.tool.as_deref();
+    let mut printed = 0;
+    for s in &stored.shown {
+        match s {
+            Shown::Row {
+                label,
+                unit,
+                kind,
+                row,
+                why,
+            } => {
+                let side = match kind {
+                    RowKind::CAlone => Side::C,
+                    RowKind::AsItStands => Side::AsItStands,
+                    RowKind::Unit => Side::Unit(unit.as_deref().unwrap_or(label)),
+                };
+                let input = stored
+                    .workloads
+                    .as_ref()
+                    .and_then(|w| w.get(&row.workload))
+                    .and_then(|w| w.input.as_deref());
+                let mut w = row_words(row, side, input, tool);
+                if !why.is_empty() {
+                    w.details.push(format!("out of date: {}", why.join("; ")));
+                }
+                for line in words::cli_lines(label, &row.workload, &w) {
+                    out(line);
+                }
+                printed += 1;
+            }
+            Shown::Orphan(id) => out(format!("perf: {id} — no longer in the plan")),
+        }
+    }
+    // The speed budget's lines, after the rows: once a comparison is
+    // stored, or a budget or an acceptance is.
+    let budget = stored.budget();
+    let set = budget.as_ref().map_or(true, |b| !b.is_empty());
+    if printed > 0 && (stored.compares() || set) {
+        match &budget {
+            Ok(b) if stored.bad.is_empty() => {
+                let a = budget::assess(&stored.program_now(), b);
+                for line in budget::lines(&a, tool) {
+                    say(format!("perf: {line}"));
+                }
+                budget_event(&a, tool);
+            }
+            Ok(_) => out(
+                "perf: the speed budget is not judged while a results file cannot be read \
+                          (below)"
+                    .into(),
+            ),
+            Err(_) => {}
+        }
+    }
+    if let Err(e) = budget {
+        stored.bad.push(e);
     }
     // The rows that read are shown; then each thing that did not read is
     // named, one a line, and the show fails (exit 1).
-    let mut bad = bad.into_iter();
-    if let Some(first) = bad.next() {
-        let rest: Vec<String> = bad.map(|e| format!("{e:#}")).collect();
-        if rest.is_empty() {
-            return Err(first);
-        }
-        bail!("{first:#}\n{}", rest.join("\n"));
+    if let Some(e) = stored.errors() {
+        return Err(e);
     }
     // With no usable workloads file, `perf run` would refuse as the line
     // above says: that line is the next step, not a run.
-    if printed == 0 && workloads_ready {
+    if printed == 0 && stored.workloads.is_some() {
         out(format!(
             "perf: nothing measured yet — run {}",
             crate::hint(&ctx, "perf run")
         ));
     }
     Ok(0)
+}
+
+/// `harness perf budget [N|none]`: without a value, the budget's line and
+/// every reading (the stored rows judged without starting anything: the
+/// computer and the compilers are not checked); with one, sets the budget
+/// (2 to 1000 %) or removes it (`none`; the accepted pieces stay), under
+/// the writer lock.
+pub(crate) fn cmd_budget(target: TargetArg, value: Option<String>) -> Result<u8> {
+    let ctx = target.load()?;
+    let tool = ctx.tool.as_deref();
+    let Some(value) = value else {
+        let mut stored = read_stored(&ctx, false, false)?;
+        let b = stored.budget()?;
+        if let Some(e) = stored.errors() {
+            return Err(
+                e.context("the speed budget is not judged while a results file cannot be read")
+            );
+        }
+        let a = budget::assess(&stored.program_now(), &b);
+        for line in budget::lines(&a, tool) {
+            say(format!("perf: {line}"));
+        }
+        budget_event(&a, tool);
+        return Ok(0);
+    };
+    let percent = if value == "none" {
+        None
+    } else {
+        let n: i64 = value.parse().map_err(|_| {
+            anyhow::anyhow!(
+                "{value:?} is not a budget: give a whole percent from {} to {} ({}), or none to \
+                 remove it",
+                budget::MIN_BUDGET_PERCENT,
+                budget::MAX_BUDGET_PERCENT,
+                crate::hint(&ctx, "perf budget 20")
+            )
+        })?;
+        Some(budget::check_percent(n).map_err(|why| {
+            anyhow::anyhow!(
+                "{why} — give {} or more, or none for no budget",
+                budget::MIN_BUDGET_PERCENT
+            )
+        })?)
+    };
+    let ledger = Ledger::of(&ctx);
+    let _lock = lock_ledger(&ledger, "perf budget")?;
+    let dir = perf_dir(&ctx)?;
+    let path = budget::budget_path(&dir);
+    let mut b = budget::read_budget(&path)?.unwrap_or_default();
+    if percent.is_none() && b.percent.is_none() {
+        out("perf: no speed budget is set — nothing to remove".into());
+        return Ok(0);
+    }
+    b.percent = percent;
+    let wrote = save_budget(&ctx, &path, &b)?;
+    say(match percent {
+        Some(p) => format!(
+            "perf: set the speed budget to {} — {wrote}",
+            budget::amount(p)
+        ),
+        None => format!("perf: removed the speed budget (the accepted pieces stay) — {wrote}"),
+    });
+    out(format!("perf: {}", budget::budget_line(percent)));
+    Ok(0)
+}
+
+/// Write `b` to `path`, or remove the file when nothing is left in it (no
+/// file is the normal state); what was done, in words.
+fn save_budget(ctx: &TargetContext, path: &Path, b: &Budget) -> Result<String> {
+    if b.is_empty() {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
+        }
+        return Ok(format!(
+            "removed {} (nothing else was in it)",
+            shown(&ctx.root, path)
+        ));
+    }
+    budget::write_budget(path, b)?;
+    Ok(format!("wrote {}", shown(&ctx.root, path)))
+}
+
+/// `harness perf accept <unit> [--undo]`: record the unit as accepted as
+/// it is, with today's figures (or remove the entry), under the writer
+/// lock.
+pub(crate) fn cmd_accept(target: TargetArg, unit: String, undo: bool) -> Result<u8> {
+    let ctx = target.load()?;
+    let ledger = Ledger::of(&ctx);
+    let plan = plan(&ledger)?;
+    if !plan.units.iter().any(|u| u.id == unit) {
+        bail!(
+            "{unit} is not a piece in the plan — {} lists them",
+            crate::hint(&ctx, "state status")
+        );
+    }
+    let _lock = lock_ledger(&ledger, "perf accept")?;
+    let dir = perf_dir(&ctx)?;
+    let path = budget::budget_path(&dir);
+    let mut b = budget::read_budget(&path)?.unwrap_or_default();
+    if undo {
+        if !b.unaccept(&unit) {
+            bail!("{unit} is not accepted — there is nothing to undo");
+        }
+        let wrote = save_budget(&ctx, &path, &b)?;
+        say(format!(
+            "perf: {unit} is no longer accepted — it is raised again while it is slower than \
+             the C — {wrote}"
+        ));
+        return Ok(0);
+    }
+    let mut stored = read_stored(&ctx, false, false)?;
+    if let Some(e) = stored.errors() {
+        return Err(e.context(format!(
+            "{unit} is not accepted while a results file cannot be read"
+        )));
+    }
+    let program = stored.program_now();
+    let empty = budget::UnitNow {
+        id: &unit,
+        rows: Vec::new(),
+        crate_now: None,
+    };
+    let u = program
+        .units
+        .iter()
+        .find(|u| u.id == unit)
+        .unwrap_or(&empty);
+    let today = harness_core::ledger::now_utc();
+    let entry = match budget::accept_entry(u, &today[..10]) {
+        Ok(e) => e,
+        Err(budget::AcceptRefusal::NotMeasured) => bail!(
+            "{unit} has no current speed measurement — measure it first: {}",
+            crate::hint(&ctx, &format!("perf run --unit {unit}"))
+        ),
+        Err(budget::AcceptRefusal::NotSlower) => {
+            bail!("nothing to accept: {unit} is not slower than the C")
+        }
+    };
+    let said = budget::accepted_words(&entry);
+    b.accept(entry);
+    let wrote = save_budget(&ctx, &path, &b)?;
+    say(format!("perf: {said}"));
+    out(format!("perf: {wrote}"));
+    Ok(0)
+}
+
+/// `state status`'s speed line (after "status: "): read from the stored
+/// results without starting any process and without the computer or
+/// compiler checks. `None` when there is nothing to say (no perf folder; no
+/// budget, nothing raised or accepted). A results file that cannot be read
+/// is said.
+pub(crate) fn status_line(ctx: &TargetContext) -> Option<String> {
+    let perf = ctx.ledger.join(harness_core::perf::PERF_DIR);
+    std::fs::symlink_metadata(&perf).ok()?;
+    let see = format!("see {}", crate::hint(ctx, "perf show"));
+    let Ok(mut stored) = read_stored(ctx, false, false) else {
+        return Some(format!("speed: the speed results cannot be read — {see}"));
+    };
+    let b = match stored.budget() {
+        Ok(b) => b,
+        Err(_) => {
+            return Some(format!(
+                "speed: the speed budget file cannot be read — {see}"
+            ))
+        }
+    };
+    if stored.errors().is_some() {
+        return Some(format!(
+            "speed: a speed results file cannot be read — {see}"
+        ));
+    }
+    let a = budget::assess(&stored.program_now(), &b);
+    let line = budget::status_line(&a, ctx.tool.as_deref())?;
+    budget_event(&a, ctx.tool.as_deref());
+    Some(line)
 }

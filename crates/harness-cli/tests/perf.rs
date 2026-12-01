@@ -1895,3 +1895,375 @@ fn show_judges_the_program_as_it_stands_on_a_plan_over_999_units() {
         "{stands}"
     );
 }
+
+// ---- The speed budget (docs/SPEED-BUDGET-DESIGN.md §2, §3, §8 step 1) ----
+
+/// u001's results file with one measured row on `w`, its Rust `factor`
+/// times the C's CPU time (5 runs, the C's spread by 0.1 % a run), the
+/// crate's digest today's — so it reads current — unless `digest` names
+/// another.
+fn store_u001(t: &Path, factor: f64, digest: Option<&str>) {
+    use harness_core::perf::results as res;
+    let units = t.join("migration/perf/units");
+    std::fs::create_dir_all(&units).unwrap();
+    let today = harness_core::hash::unit_crate_file_set_hash(
+        t,
+        &t.join("migration/units/u001-katajainen/katajainen_rs"),
+    )
+    .unwrap();
+    let digest = digest.map_or(today, str::to_string);
+    let crates = serde_json::json!({"crates": [{"id": "u001-katajainen", "digest": digest}]});
+    let mut row = stored_row(t, "measured", crates);
+    let c: Vec<serde_json::Value> = (0..5)
+        .map(|i| {
+            let us = 1_300_000.0 * (1.0 + 0.001 * i as f64);
+            serde_json::json!({"cpu_us": us as u64, "wall_us": us as u64, "end": "exit 0"})
+        })
+        .collect();
+    let other: Vec<serde_json::Value> = c
+        .iter()
+        .map(|r| {
+            let us = (r["cpu_us"].as_u64().unwrap() as f64 * factor) as u64;
+            serde_json::json!({"cpu_us": us, "wall_us": us, "end": "exit 0"})
+        })
+        .collect();
+    row["c"] = serde_json::json!(c);
+    row["other"] = serde_json::json!(other);
+    let mut u001 = res::UnitResults::new("u001-katajainen");
+    u001.rows.push(serde_json::from_value(row).unwrap());
+    res::write_unit(&units.join("u001-katajainen.json"), &u001).unwrap();
+}
+
+/// The lines of a run, each `perf:` line joined with its continuations.
+fn lines_of(r: &Run) -> Vec<String> {
+    rows_of(&r.stdout)
+}
+
+/// `harness perf budget`, `perf budget N | none`, `perf accept` and its
+/// undo, end to end on one stored piece (zopfli has one measurable piece,
+/// so u001's row is the program's): the words of each, the file they
+/// write, each refusal with its way out, and the lines `perf show` and
+/// `state status` add.
+#[test]
+fn the_budget_and_accept_end_to_end() {
+    let t = zopfli("budget");
+    let target = t.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let mut all = args.to_vec();
+        all.extend(["--target", target]);
+        harness(&all, None)
+    };
+    store_a_baseline(&t);
+    // Only the C: perf show says nothing of a budget.
+    let r = run(&["perf", "show", "--no-check"]);
+    assert!(!r.stdout.contains("budget"), "{}", r.stdout);
+    let r = run(&["state", "status"]);
+    assert!(!r.stdout.contains("speed:"), "{}", r.stdout);
+
+    store_u001(&t, 1.2, None);
+    let file = t.join("migration/perf/budget.toml");
+
+    // No budget: the slower piece is raised, with the next command.
+    let r = run(&["perf", "budget"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        lines_of(&r),
+        vec![
+            "perf: no speed budget set — every slower piece is shown".to_string(),
+            "perf: u001-katajainen: slower than the C (20 % on w) and not accepted — make it \
+             faster, or accept it as it is"
+                .to_string(),
+            "perf: next: harness perf accept u001-katajainen, or make it faster — or say how \
+             much slower is acceptable: harness perf budget <percent>"
+                .to_string(),
+        ]
+    );
+    assert!(!file.exists(), "showing writes nothing");
+    let r = run(&["state", "status"]);
+    assert!(
+        r.stdout.ends_with(
+            "status: speed: u001-katajainen is slower than the C and not accepted — see harness \
+             perf show\n"
+        ),
+        "{}",
+        r.stdout
+    );
+
+    // The refusals, each with its way out.
+    let r = run(&["perf", "budget", "1"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr.contains(
+            "the smallest budget is 2 %: under that, Speed already reads the Rust as about as \
+             fast as the C — give 2 or more, or none for no budget"
+        ),
+        "{}",
+        r.stderr
+    );
+    let r = run(&["perf", "budget", "lots"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr
+            .contains("\"lots\" is not a budget: give a whole percent from 2 to 1000"),
+        "{}",
+        r.stderr
+    );
+    let r = run(&["perf", "budget", "none"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        r.stdout,
+        "perf: no speed budget is set — nothing to remove\n"
+    );
+    assert!(!file.exists());
+
+    // Set it: what it wrote, and the readings.
+    let r = run(&["perf", "budget", "10"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        r.stdout,
+        "perf: set the speed budget to 10 % — wrote migration/perf/budget.toml\n\
+         perf: budget: up to 10 % slower than the C\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "schema_version = 1\npercent = 10\n"
+    );
+    let r = run(&["perf", "budget"]);
+    let lines = lines_of(&r);
+    assert_eq!(lines[0], "perf: budget: up to 10 % slower than the C");
+    assert!(
+        lines[1].starts_with("perf: w: over your budget of 10 % (20 %, ")
+            && lines[1].ends_with("; u001-katajainen alone) — u001-katajainen costs it"),
+        "{lines:#?}"
+    );
+    assert_eq!(
+        lines[2],
+        "perf: u001-katajainen: costs your budget of 10 % (20 % on w) and not accepted — make \
+         it faster, or accept it as it is"
+    );
+    assert_eq!(
+        lines[3],
+        "perf: next: harness perf accept u001-katajainen, or make it faster"
+    );
+    // perf show ends with the same lines, after the rows.
+    let r = run(&["perf", "show", "--no-check"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let shown = lines_of(&r);
+    assert_eq!(shown[shown.len() - 4..], lines[..], "{}", r.stdout);
+    assert!(shown[0].starts_with("perf: the C on w — "), "{shown:#?}");
+    let r = run(&["state", "status"]);
+    assert!(
+        r.stdout.ends_with(
+            "status: speed: over your budget of 10 % (20 % on w) — see harness perf show\n"
+        ),
+        "{}",
+        r.stdout
+    );
+    // A larger budget: within.
+    run(&["perf", "budget", "30"]);
+    let r = run(&["state", "status"]);
+    assert!(
+        r.stdout
+            .ends_with("status: speed: within your budget of 30 %\n"),
+        "{}",
+        r.stdout
+    );
+    let r = run(&["perf", "budget"]);
+    assert!(
+        lines_of(&r)[1].starts_with("perf: w: within your budget (20 %, "),
+        "{}",
+        r.stdout
+    );
+    run(&["perf", "budget", "10"]);
+
+    // Accept: refused for a piece not in the plan, then recorded.
+    let r = run(&["perf", "accept", "u-nope"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr
+            .contains("u-nope is not a piece in the plan — harness state status lists them"),
+        "{}",
+        r.stderr
+    );
+    let r = run(&["perf", "accept", "u001-katajainen"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let said = lines_of(&r);
+    assert_eq!(
+        said,
+        vec![
+            "perf: accepted u001-katajainen as it is (up to 21 % on w) — it will not be raised \
+             again unless its Rust changes or it measures surely worse"
+                .to_string(),
+            "perf: wrote migration/perf/budget.toml".to_string(),
+        ]
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.starts_with("schema_version = 1\npercent = 10\n\n[[accepted]]\nunit = \"u001-katajainen\"\ncrate = \"blake3:"),
+        "{text}"
+    );
+    assert!(text.ends_with("[accepted.high]\nw = 21\n"), "{text}");
+    let r = run(&["perf", "budget"]);
+    let lines = lines_of(&r);
+    assert!(
+        lines[1].ends_with(" — by a piece you accepted (u001-katajainen)"),
+        "{lines:#?}"
+    );
+    assert!(
+        lines[2].starts_with("perf: u001-katajainen: accepted as it is on 20")
+            && lines[2].ends_with(" (up to 21 % on w)"),
+        "{lines:#?}"
+    );
+    assert_eq!(lines.len(), 3, "nothing raised, no next line: {lines:#?}");
+    let r = run(&["state", "status"]);
+    assert!(
+        r.stdout.ends_with(
+            "status: speed: over your budget of 10 % (20 % on w), by pieces you accepted — see \
+             harness perf show\n"
+        ),
+        "{}",
+        r.stdout
+    );
+
+    // Undo, then undo again: refused.
+    let r = run(&["perf", "accept", "u001-katajainen", "--undo"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        lines_of(&r),
+        vec![
+            "perf: u001-katajainen is no longer accepted — it is raised again while it is \
+             slower than the C — wrote migration/perf/budget.toml"
+                .to_string()
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "schema_version = 1\npercent = 10\n"
+    );
+    let r = run(&["perf", "accept", "u001-katajainen", "--undo"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr
+            .contains("u001-katajainen is not accepted — there is nothing to undo"),
+        "{}",
+        r.stderr
+    );
+
+    // Accepted again, then the budget removed: the acceptance stays.
+    run(&["perf", "accept", "u001-katajainen"]);
+    let r = run(&["perf", "budget", "none"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        lines_of(&r),
+        vec![
+            "perf: removed the speed budget (the accepted pieces stay) — wrote \
+             migration/perf/budget.toml"
+                .to_string(),
+            "perf: no speed budget set — every slower piece is shown".to_string(),
+        ]
+    );
+    let r = run(&["state", "status"]);
+    assert!(
+        r.stdout.ends_with(
+            "status: speed: u001-katajainen accepted as it is — see harness perf show\n"
+        ),
+        "{}",
+        r.stdout
+    );
+    // Nothing left in the file: it is removed.
+    run(&["perf", "accept", "u001-katajainen", "--undo"]);
+    assert!(!file.exists());
+
+    // The --json form: one perf-budget event with the same facts.
+    run(&["perf", "budget", "10"]);
+    let r = run(&["--json", "perf", "budget"]);
+    let events: Vec<serde_json::Value> = r
+        .stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter(|v: &serde_json::Value| v["k"] == "perf-budget")
+        .collect();
+    assert_eq!(events.len(), 1, "{}", r.stdout);
+    let e = &events[0];
+    assert_eq!(e["percent"], 10);
+    assert_eq!(e["readings"][0]["workload"], "w");
+    assert_eq!(e["readings"][0]["reading"], "over");
+    assert_eq!(e["readings"][0]["costs"][0]["unit"], "u001-katajainen");
+    assert_eq!(e["readings"][0]["costs"][0]["accepted"], false);
+    assert_eq!(e["units"][0]["standing"], "raised");
+}
+
+/// `perf accept` refuses a piece with no current measurement and one that
+/// is not slower, each with its way out; a budget file with an error is
+/// refused by name everywhere it is read, and `state status` says so.
+#[test]
+fn accept_refuses_with_a_way_out() {
+    let t = zopfli("accept-refusals");
+    let target = t.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let mut all = args.to_vec();
+        all.extend(["--target", target]);
+        harness(&all, None)
+    };
+    store_a_baseline(&t);
+    let r = run(&["perf", "accept", "u001-katajainen"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr.contains(
+            "u001-katajainen has no current speed measurement — measure it first: harness perf \
+             run --unit u001-katajainen"
+        ),
+        "{}",
+        r.stderr
+    );
+    // Its Rust changed since the row: out of date, so no current row.
+    let other = format!("blake3:{}", "e".repeat(64));
+    store_u001(&t, 1.2, Some(&other));
+    let r = run(&["perf", "accept", "u001-katajainen"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(r.stderr.contains("measure it first"), "{}", r.stderr);
+    // About as fast: nothing to accept.
+    store_u001(&t, 1.0, None);
+    let r = run(&["perf", "accept", "u001-katajainen"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr
+            .contains("nothing to accept: u001-katajainen is not slower than the C"),
+        "{}",
+        r.stderr
+    );
+    assert!(!t.join("migration/perf/budget.toml").exists());
+
+    // A budget file with an error: named, with the way out.
+    std::fs::write(
+        t.join("migration/perf/budget.toml"),
+        "schema_version = 1\npercent = 1\n",
+    )
+    .unwrap();
+    let r = run(&["perf", "budget"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr
+            .contains("perf/budget.toml: percent 1: the smallest budget is 2 %")
+            && r.stderr.contains("remove it to start again"),
+        "{}",
+        r.stderr
+    );
+    let r = run(&["perf", "show", "--no-check"]);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stdout.contains("perf: u001-katajainen on w — "),
+        "{}",
+        r.stdout
+    );
+    assert!(r.stderr.contains("perf/budget.toml"), "{}", r.stderr);
+    let r = run(&["state", "status"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.ends_with(
+            "status: speed: the speed budget file cannot be read — see harness perf show\n"
+        ),
+        "{}",
+        r.stdout
+    );
+}

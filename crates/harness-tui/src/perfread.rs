@@ -65,6 +65,9 @@ pub struct PerfRead {
     pub measuring: bool,
     /// The C program's digest today (with facts and a workloads file).
     pub program_now: Option<String>,
+    /// The speed budget file (`perf/budget.toml`): none is the normal
+    /// state (no budget, nothing accepted); or why it could not be read.
+    pub budget: Result<harness_core::perf::budget::Budget, String>,
 }
 
 impl Default for PerfRead {
@@ -81,6 +84,7 @@ impl Default for PerfRead {
             crates: BTreeMap::new(),
             measuring: false,
             program_now: None,
+            budget: Ok(Default::default()),
         }
     }
 }
@@ -163,6 +167,10 @@ fn read_with_budget(
     let dir_ok = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
     if dir_ok {
         read.program = res::read_program(&res::program_path(&dir)).map_err(|e| e.to_string());
+        read.budget =
+            harness_core::perf::budget::read_budget(&harness_core::perf::budget::budget_path(&dir))
+                .map(Option::unwrap_or_default)
+                .map_err(|e| e.to_string());
         let units_dir = dir.join(res::UNITS_DIR);
         // The units' folder is never followed through a link: a file read
         // through it could be outside the target (§3.9).

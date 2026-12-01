@@ -1,6 +1,6 @@
 # Speed
 
-By the end of this page you will know what a workload is, how to read the three kinds of answer speed gives, and what it means when a speed row is out of date.
+By the end of this page you will know what a workload is, how to read the three kinds of answer speed gives, how to say how much slower is acceptable, and what it means when a speed row is out of date.
 
 ## The idea
 
@@ -39,6 +39,22 @@ For each workload perf runs the original C alone, then each verified unit's Rust
 **Measuring again, in the cockpit.** While a measurement you started runs, every row it is going to measure again and has not reached yet is dimmed and ends `· earlier` (a whole measurement: the C, As it stands and every verified piece; Measure this piece's speed: that piece's rows only). The row it is on says so in place of its answer, `hc9-big   measuring — timed run 5 of 30`. A row it has just replaced shows its new line and, after it, what it was: `hc9-big   CPU 1.64 s · 6.87 MB · slower 32 % (31–33 %) · was slower 63 %`. The `was` part appears only when the earlier row was a measured one on the same workload, the same C and the same computer, so the difference is the Rust's, and only when the answer changed. It stays until the next measurement starts or the cockpit is closed: the cockpit keeps the earlier rows in memory, and the files keep only the newest row. In a narrow pane the memory goes first, then the CPU time, then the `was` part.
 
 One more line can appear, and it is not about speed: `behaves differently` means the Rust printed or ended differently from the C on that workload. The judge never runs your workloads, so only perf can find this; both outputs are kept in `migration/build/.perf-out/`.
+
+## The speed budget
+
+A slower piece is still a correct one: whether 13 % matters is yours to say. **The budget** is one number for the program: how much slower than the C the Rust may be. `harness perf budget 20` sets it (the smallest is 2 %, the line under which Speed already reads "about as fast"; over 100 % it reads as `3× as slow`), `harness perf budget none` removes it, and `harness perf budget` shows it with how the program reads against it. Without a budget, every piece that is surely slower and not accepted is shown.
+
+With a budget, each workload of the program as it stands reads one of three ways (with one piece in Rust, that piece's row is the program's):
+
+| Reads | Means |
+|---|---|
+| `hc9-big: within your budget (12 %, 11–13 %)` | The measurement is sure it is at or under the budget. |
+| `hc9-big: over your budget of 10 % (19 %, 17–20 %) — u-lz4hc costs it` | Sure it is over; the pieces surely slower on their own there are named, largest first. |
+| `hc9-big: not sure it is within your budget of 20 % (21 %, 19–22 %) — measure again with 31 runs: …` | The range straddles the budget. |
+
+A row that is out of date, could not tell, or was timed partly on the slower cores with its two measures disagreeing is never counted as within: the line says `not judged against your budget — <why>; measure the program as it stands: …`.
+
+**Accepting a piece.** A piece that costs the time is raised until you make it faster or accept it as it is: `harness perf accept u-lz4hc` records today's figures (`accepted u-lz4hc as it is (up to 5 % on hc12-big, 15 % on hc9-big)`). It is not raised again unless its Rust changes (`its Rust changed since you accepted it`) or it measures surely worse than what you accepted, by more than the 2 % line (`slower than when you accepted it on hc9-big (15 % then, 31 % now)`). `harness perf accept u-lz4hc --undo` takes it back. Both are kept in `migration/perf/budget.toml` (the harness writes it; changing it makes no measurement out of date). `harness perf show` ends with the same lines, and `harness state status` adds one line, such as `status: speed: over your budget of 10 % (19 % on hc9-big) — see harness perf show`, whenever a budget is set or a piece is raised or accepted.
 
 ## Out of date
 

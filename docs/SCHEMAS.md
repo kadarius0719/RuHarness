@@ -1628,10 +1628,100 @@ plan-order | computer | compilers`, and the cockpit's own `measuring | too-large
   a too-new file keeps its own words, "<path> has schema_version N, but this harness supports up
   to 1; upgrade the harness") — and the show exits 1. A
   results file of a unit no longer in the plan is named ("perf: u009 — no longer in the plan"),
-  not read. Exit 0/1.
+  not read. Exit 0/1. *Since 2026-11-30:* when a unit's or the program as it stands's row is
+  stored (or a budget is set or a piece accepted), the rows are followed by the speed budget's
+  lines — the same lines as `harness perf budget` (below) — and, when a piece is raised, a last
+  line naming the next command (`perf: next: harness perf accept u-lz4hc, or make it faster`).
+  While a results file cannot be read the budget is not judged ("perf: the speed budget is not
+  judged while a results file cannot be read (below)"); a budget file that cannot be read is
+  named with the other errors (exit 1).
+- `harness perf budget [PERCENT|none] [--target]` (docs/SPEED-BUDGET-DESIGN.md) — without a
+  value: the budget's line (`budget: up to 20 % slower than the C`, or `no speed budget set —
+  every slower piece is shown`), the program's reading on each workload (only with a budget),
+  each raised or accepted piece, and the next command when one is raised; it reads the stored
+  rows as `perf show --no-check` does (nothing started, the computer and the compilers not
+  checked) and writes nothing. With a whole percent from 2 to 1000 it sets the budget; with
+  `none` it removes it (the accepted pieces stay). Both take the writer lock (a running `perf
+  run` holds it: refused as `locked`) and say what they wrote. Below 2: "the smallest budget is 2
+  %: under that, Speed already reads the Rust as about as fast as the C — give 2 or more, or
+  none for no budget" (exit 1); not a number: "… is not a budget: give a whole percent from 2 to
+  1000 …" (exit 1). A file left with nothing in it is removed.
+- `harness perf accept <UNIT> [--undo] [--target]` — under the writer lock, records the piece as
+  accepted with today's figures: for each workload where it has a current measured row, the
+  high end of its interval rounded up to a whole percent (at least 2), its Rust's digest, and
+  the day (UTC). Prints what it recorded and the consequence ("accepted u-lz4hc as it is (up to
+  5 % on hc12-big, 15 % on hc9-big) — it will not be raised again unless its Rust changes or it
+  measures surely worse"). Refused (exit 1), each with its way out: not in the plan ("… is not
+  a piece in the plan — harness state status lists them"); no current measured row ("… has no
+  current speed measurement — measure it first: harness perf run --unit …"); not surely slower
+  on any workload ("nothing to accept: … is not slower than the C"); a results file that cannot
+  be read. `--undo` removes the entry ("… is not accepted — there is nothing to undo" when
+  there is none).
+- `harness state status` adds one last line, only when a budget is set or a piece is raised or
+  accepted, read from the stored results with nothing started and the computer and compilers
+  not checked: `status: speed: over your budget of 10 % (19 % on hc9-big) — see harness perf
+  show` (`…, by pieces you accepted` when only accepted pieces cost it), `status: speed:
+  u-lz4hc is slower than the C and not accepted — see …`, `status: speed: not judged against
+  your budget of 10 % — see …`, `status: speed: not sure it is within your budget of 20 % — see
+  …`, `status: speed: within your budget of 20 %`, `status: speed: u-lz4hc accepted as it is —
+  see …`; a results or budget file that cannot be read: `status: speed: a speed results file
+  cannot be read — see …` (status still exits as before).
 - Events (`--json`) of `perf run` (`perf show` sends its lines as `message` events): `perf-row
   {side: c | program | unit, unit (unit rows), workload, outcome, words}` — `words` is a
-  display-only courtesy (the CLI's line), never parsed.
+  display-only courtesy (the CLI's line), never parsed. `perf budget`, `perf show` (when it
+  prints the budget's lines) and `state status` (when it prints the speed line) also send
+  `perf-budget {percent (null: none), readings [{workload, reading: within | over | not-sure |
+  not-judged, reason? (not-judged: out-of-date | not-measured | short-run | too-few | slow-cores
+  | measures-disagree | behaves-differently | too-short | outcome), estimate?, low?, high?
+  (percent), costs [{unit, estimate, accepted}], words}], units [{unit, standing: raised |
+  accepted | slower-than-accepted | lapsed, words}]}` — `words` a display-only courtesy.
+
+## `migration/perf/budget.toml` (`ruharness-perf-budget` v1, written by the harness)
+
+Beside `workloads.toml` (a mapped tool's in its own `perf/`): one per program. Written only by
+`perf budget` and `perf accept`, through a temporary file and a rename, units in id order and
+workloads in id order; readable by a person:
+
+```toml
+schema_version = 1
+percent = 20
+
+[[accepted]]
+unit = "u-lz4hc"
+crate = "blake3:…"
+on = "2026-11-30"
+[accepted.high]
+hc12-big = 11
+hc9-big = 20
+```
+
+`percent` optional, a whole number 2–1000 (2 is the time margin, under which Speed reads "about
+as fast"); `[[accepted]]` at most one per unit (≤ 999): `unit` a clean id, `crate` the digest of
+the unit's Rust as its rows record it (`inputs.crates[].digest`), `on` `YYYY-MM-DD` (UTC), `high`
+1–16 workload ids each a whole percent 2–100000. **Strict**, ≤ 256 KiB, a link refused: an unknown
+key, a wrong type, a duplicate unit or a bad id is refused with a sentence naming the file and
+the way out ("remove it to start again (the budget and the accepted pieces go with it)"); a newer
+`schema_version` asks for a newer harness. No file is the normal state: no budget, nothing
+accepted. **It is no input of any row**: changing it makes no measurement out of date. The
+adoption check counts it with `perf/`'s other files (a fixed name: its files are results); the
+cockpit's and the chat's readers read only the files they know under `perf/`.
+
+**The readings** (one function, `harness_core::perf::budget`, for the CLI, the chat and the
+cockpit), per workload, of the program's row — the program as it stands's; with one piece
+measured and fewer than two measurable, that piece's row: `over` when the low end of the
+interval is above the budget (a share-rule row, `macos-v6-share`: both measures' low ends);
+`within` when the high end is at or below it (both high ends); `not-sure` when it straddles;
+`not-judged` with a reason when the row is out of date (never judged), not measured, a short
+run, too few values, on the slower cores with no normalised value, its two measures one surely
+over and one surely within, or another outcome. Without facts no row is judged. The shown ends
+treat the budget as a rounding boundary. **Who costs it** (over or not sure): the pieces whose
+own current row there is answered `slower`, largest first. **An acceptance** counts only while
+the piece's Rust (today's digest, else the one its rows record) is the one accepted, else it
+has `lapsed`; while it counts, the piece is raised again (`slower-than-accepted`) only when a
+current row's low end is above `high + 2`, or it is surely slower on a workload the entry does
+not list. **Raised**: with a budget, a piece not accepted that costs an over workload, or, where
+the program is not judged, whose own row is over the budget; with none, every piece surely
+slower somewhere and not accepted.
 
 ## harness-mcp
 
@@ -1673,6 +1763,18 @@ it was measured on a busy computer (more than 5 % of a typical run's work on the
 load past the cores on a computer with one kind; the key is absent otherwise).
 Ids and the workload are fenced as untrusted text; everything else is closed or a number.
 
+*Since 2026-11-30:* `harness_status.speed.budget`, present only when it says something (a budget
+set, or a piece raised or accepted): `{percent (null: no budget), line, readings [{workload,
+reading: within | over | not-sure | not-judged, source: as-it-stands | one-piece | none,
+reason? (not-judged only: out-of-date | not-measured | short-run | too-few | slow-cores |
+measures-disagree | behaves-differently | too-short | outcome), shift_percent? {estimate, low,
+high}, left_out? [id], costs? [{unit, estimate_percent, accepted}], words}], units [{id,
+standing: raised | accepted | slower-than-accepted | lapsed, raised, accepted, accepted_on?,
+words}], units_omitted?, next?}` — `readings` only with a budget (one per workload in the
+file), `units` at most 20; `line`, `words` and `next` are the CLI's own sentences (fenced, up
+to 1 KiB). A budget file that cannot be read gives no `budget` and is listed in `unreadable`
+as `budget.toml`.
+
 ## Trust boundaries
 
 The results are **forgeable and non-canonical**: committed files any writer of the repository can
@@ -1697,6 +1799,7 @@ with a compiler found through root-owned paths, and every sandbox profile denies
 |---|---|
 | `migration/perf/workloads.toml` | a person; `perf init`; `perf save` |
 | `migration/perf/program.json`, `migration/perf/units/<id>.json` | `perf run` |
+| `migration/perf/budget.toml` | `perf budget`, `perf accept` |
 | `migration/build/.perf/**` (fresh each run), `migration/build/.perf-out/**`, `migration/build/perf-logs/` (last 20) (gitignored) | `perf run` |
 | `units/<id>/<crate>/target/**`, `Cargo.lock` | `perf run` (builds, as `verify` does) |
 | `~/Library/Caches/ruharness/perf/perf-launcher-2-<hash>/` (outside the target) | `perf run` (only when stale) |

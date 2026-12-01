@@ -5947,7 +5947,7 @@ The first time, it also says `building the launcher…`: perf builds its own sma
 harness perf show --target targets/lzg
 ```
 
-**You should see** every row of Step 11.4 again, each with its words, grouped: the C on each workload first, then the program as it stands, then each unit. A unit's row looks like this:
+**You should see** every row of Step 11.4 again, each with its words, grouped: the C on each workload first, then the program as it stands, then each unit, then the speed budget's lines, starting `perf: no speed budget set — every slower piece is shown` (a piece surely slower than the C is named after it: docs/topics/speed.md). A unit's row looks like this:
 
 ```text
 perf: u-checksum on best — about as fast as the C (within 2 %): CPU <n.nn> s

@@ -229,3 +229,59 @@ line; budgets over 100 % in the "3.7× as slow" form; the header fitted to 54 co
 
 A profiler. A budget per workload. Measuring a try before it is accepted (wanted next: the
 chat has twice told a person to do it). Any loop without the person. Memory as a budget.
+
+## As built: step 1, rules and command line (2026-11-30/12-01)
+
+Built: `perf/budget.toml` with its strict capped reader and its writer
+(`harness_core::perf::budget`); the one judging function (`judge`, on the statistics the row
+words use, `words::time_intervals`) and the whole program's reading (`assess`), with the word
+functions every surface shares (`budget_line`, `reading_line`, `unit_line`, `next_line`,
+`status_line`, `lines`, `accepted_words`); `harness perf budget [PERCENT|none]`, `harness perf
+accept <unit> [--undo]`, the budget's lines at the end of `perf show`, one line in `state
+status`, a `perf-budget` event under `--json`; the chat's Speed read (`speed.budget`). The
+cockpit's Speed view, its rows and its Next lines are not built (the next task); the cockpit's
+read model gained only the file (`PerfRead::budget`) for the chat's read, and the sentence "it
+is how they work together" now comes from core (`budget::TOGETHER`) for both.
+
+Where it differs from sections 2, 3 and 7, or settles what they left open:
+
+- **A piece over the budget on its own is raised where the program is not judged.** Section 3
+  says the pieces' own rows do not pass or fail the budget. Built that way while the program's
+  row is judged; but where it is not (out of date, not measured) a stale row would otherwise
+  hide a piece surely over the budget alone, so that piece is raised ("over your budget of 10 %
+  on its own"). On lz4 today the program's rows are out of date and u-lz4hc (13 % on hc9-big)
+  is raised under a 10 % budget.
+- **Not sure raises nothing**; the pieces surely slower there are carried in the data (the
+  chat's `costs`), not raised.
+- **Share-rule rows:** over when both low ends are past the budget, within when both high ends
+  are at or under it; one measure surely over while the other is surely within is "not judged
+  — its two measures disagree"; otherwise "not sure". The figure shown is the raw measure, as
+  the row's own words show it. Accepting such a row records the higher of the two high ends.
+- **Without facts no row is judged** against the budget (the C and the pieces held cannot be
+  checked), and `perf budget` and `state status` judge currency as `perf show --no-check` does:
+  nothing started, the computer and the compilers not checked.
+- **The day accepted is UTC** (`ledger::now_utc`, the code base's one clock): an evening in
+  Europe or America can read as the next day (the run below recorded 2026-12-01 on the 30th).
+- **Setting the budget takes the writer lock** (section 9 left it open): refused as `locked`
+  while a measurement runs, as `perf save` is.
+- **The budget's lines in `perf show`** appear once a piece's or the program as it stands's
+  row is stored, or a budget or an acceptance is; a show of the C alone is unchanged. A file
+  left with nothing in it (`budget none` with nothing accepted, the last `--undo`) is removed.
+- **The words left open:** a budget or figure over 100 % reads "N× as slow" (`3× as slow`,
+  ends never on the budget from the wrong side); a faster interval reads `10 % faster, 8.1–12 %
+  less time`, one holding 0 `0.5 %, -3.0 to 4.0 %`; one piece's row as the program's adds `; u-a
+  alone`, a left-out piece `; without u-b`; "not judged" ends `; use a bigger input` on a short
+  run and `; see harness perf show` when the program behaves differently; "not sure" at 31 runs
+  or on the slower cores says to measure again when the computer is quiet. A raised piece reads
+  `u-lz4hc: slower than the C (13 % on hc9-big) and not accepted — make it faster, or accept it
+  as it is` (with a budget: `costs your budget of 10 % (…)` or `over your budget of 10 % on its
+  own (…)`); a lapsed acceptance is raised too and its next step is to measure the piece. The
+  status line says `, by pieces you accepted` when only accepted pieces cost the time.
+- **Not done:** naming the computer on the budget line; the 54-column header and the short
+  forms a narrow pane needs; the cockpit's acts.
+
+The run on a copy of lz4 (u-lz4hc 4.5 % and 13 % slower, the program's rows out of date): no
+budget, u-lz4hc raised; `perf budget 10`, then `perf budget 1` refused; u-lz4hc accepted as
+"up to 5 % on hc12-big, 15 % on hc9-big"; then both workloads "not judged against your budget —
+out of date: u-lz4hc's Rust changed since; …" and `status: speed: not judged against your
+budget of 10 %`.

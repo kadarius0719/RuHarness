@@ -134,7 +134,9 @@ impl Cmd {
                 PerfCmd::Run { target, .. }
                 | PerfCmd::Init { target }
                 | PerfCmd::Save { target, .. }
-                | PerfCmd::Show { target, .. } => project(&target.target),
+                | PerfCmd::Show { target, .. }
+                | PerfCmd::Budget { target, .. }
+                | PerfCmd::Accept { target, .. } => project(&target.target),
             },
             Cmd::Bench { cmd } => bench::suite_root(cmd).map(|s| (s, adopt::Scope::Suite)),
         }
@@ -168,7 +170,9 @@ impl Cmd {
                 PerfCmd::Run { target, .. }
                 | PerfCmd::Init { target }
                 | PerfCmd::Save { target, .. }
-                | PerfCmd::Show { target, .. } => target,
+                | PerfCmd::Show { target, .. }
+                | PerfCmd::Budget { target, .. }
+                | PerfCmd::Accept { target, .. } => target,
             },
             Cmd::Project { .. } | Cmd::Bench { .. } => return None,
         };
@@ -621,6 +625,28 @@ enum PerfCmd {
         #[arg(long)]
         allow_unsandboxed: bool,
     },
+    /// The speed budget: how much slower than the C the Rust may be. Without
+    /// a value, show it and how the program reads against it; with a whole
+    /// percent (2 to 1000), set it; with `none`, remove it (the accepted
+    /// pieces stay)
+    Budget {
+        /// The budget in percent, or `none`
+        #[arg(value_name = "PERCENT|none")]
+        value: Option<String>,
+        #[command(flatten)]
+        target: TargetArg,
+    },
+    /// Accept a piece as it is, with today's figures: it is not raised again
+    /// unless its Rust changes or it measures surely worse
+    Accept {
+        /// The piece's id from plan.toml
+        unit: String,
+        /// Remove the acceptance instead
+        #[arg(long)]
+        undo: bool,
+        #[command(flatten)]
+        target: TargetArg,
+    },
 }
 
 #[derive(Subcommand)]
@@ -881,6 +907,8 @@ fn run(cmd: Cmd) -> Result<u8> {
                 no_check,
                 allow_unsandboxed,
             } => perf::cmd_show(target, no_check, allow_unsandboxed),
+            PerfCmd::Budget { value, target } => perf::cmd_budget(target, value),
+            PerfCmd::Accept { unit, undo, target } => perf::cmd_accept(target, unit, undo),
         },
         Cmd::Detect { target } => cmd_detect(target),
         Cmd::Observe { target } => cmd_observe(target),
@@ -1603,6 +1631,11 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         "status: {}",
         harness_core::status::program_line(&ledger, &plan_doc, &no_test)
     ));
+    // The speed budget, when a budget is set or a piece is raised or
+    // accepted: read from the stored results, nothing started.
+    if let Some(line) = perf::status_line(&ctx) {
+        out(format!("status: {line}"));
+    }
     Ok(0)
 }
 

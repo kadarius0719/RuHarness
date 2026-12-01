@@ -272,7 +272,155 @@ fn known_rows<'r>(model: &SpeedModel, rows: &'r [SpeedRow]) -> Vec<&'r SpeedRow>
 /// measurable (a plan over 999 units; `units_measurable` is then 0), else
 /// `null`. Bounded whatever the plan's size, so the units' page always has
 /// room.
-fn speed_head(model: &SpeedModel) -> Value {
+fn speed_head(snapshot: &Snapshot, model: &SpeedModel) -> Value {
+    let mut head = speed_rows_head(model);
+    if !head.is_null() {
+        speed_budget(snapshot, model, &mut head);
+    }
+    head
+}
+
+/// The speed budget in the Speed read (docs/SPEED-BUDGET-DESIGN.md §3):
+/// `budget` only when it says something — a budget set, or a unit raised
+/// or accepted — judged by harness-core's one function on the rows the
+/// cockpit reads, with the same words. A budget file that cannot be read
+/// is listed in `unreadable` (`budget.toml`).
+fn speed_budget(snapshot: &Snapshot, model: &SpeedModel, head: &mut Value) {
+    use harness_core::perf::budget as b;
+    let budget = match &snapshot.perf.budget {
+        Ok(budget) => budget,
+        Err(e) => {
+            if let Some(list) = head["unreadable"].as_array_mut() {
+                list.push(json!({
+                    "file": short("results file", b::BUDGET_FILE),
+                    "error": short("results file error", e),
+                }));
+            }
+            return;
+        }
+    };
+    // Without facts the C (and the units the program as it stands holds)
+    // are not judged: no row of it reads as current against the budget.
+    fn now(r: &SpeedRow, checked: bool) -> harness_core::perf::budget::RowNow<'_> {
+        let mut out_of_date = r.out_of_date.clone();
+        if !checked {
+            out_of_date.push("the C not checked (no facts)".into());
+        }
+        harness_core::perf::budget::RowNow {
+            row: &r.row,
+            out_of_date,
+        }
+    }
+    let checked = model.program_checked;
+    let program = b::ProgramNow {
+        workloads: model.workloads.iter().map(|(id, _)| id.as_str()).collect(),
+        as_it_stands: known_rows(model, &model.program_rows)
+            .into_iter()
+            .map(|r| now(r, checked))
+            .collect(),
+        units: model
+            .units
+            .iter()
+            .map(|u| b::UnitNow {
+                id: &u.id,
+                rows: known_rows(model, &u.rows)
+                    .into_iter()
+                    .map(|r| now(r, checked))
+                    .collect(),
+                crate_now: snapshot.perf.crates.get(&u.id).map(String::as_str),
+            })
+            .collect(),
+        measurable: (model.program_checked && model.plan_refused.is_none())
+            .then_some(model.measurable.as_slice()),
+    };
+    let a = b::assess(&program, budget);
+    if !a.says_something() {
+        return;
+    }
+    let tool = harness_core::runtime_view::tool_of(&model.ledger_rel);
+    let words = |text: &str| fence::untrusted("speed budget words", text, 1024);
+    let readings: Vec<Value> = a
+        .workloads
+        .iter()
+        .map(|w| {
+            let mut v = json!({
+                "workload": short("workload id", &w.workload),
+                "reading": closed("budget reading", w.reading.token(), b::READINGS),
+                "source": match &w.source {
+                    b::Source::AsItStands => "as-it-stands",
+                    b::Source::OnePiece(_) => "one-piece",
+                    b::Source::Missing => "none",
+                },
+                "words": words(&b::reading_line(w, a.percent.unwrap_or(0), tool)),
+            });
+            if let b::Reading::NotJudged(why) = &w.reading {
+                v["reason"] = closed("budget reason", why.token(), b::UNJUDGED);
+            }
+            if let Some(band) = &w.band {
+                v["shift_percent"] = json!({
+                    "estimate": two(band.figure.estimate),
+                    "low": two(band.figure.low),
+                    "high": two(band.figure.high),
+                });
+            }
+            if !w.left_out.is_empty() {
+                v["left_out"] = json!(w
+                    .left_out
+                    .iter()
+                    .take(MAX_LISTED)
+                    .map(|id| short("unit id", id))
+                    .collect::<Vec<_>>());
+            }
+            if !w.costs.is_empty() {
+                v["costs"] = json!(w
+                    .costs
+                    .iter()
+                    .take(MAX_LISTED)
+                    .map(|c| json!({
+                        "unit": short("unit id", &c.unit),
+                        "estimate_percent": two(c.estimate),
+                        "accepted": c.accepted,
+                    }))
+                    .collect::<Vec<_>>());
+            }
+            v
+        })
+        .collect();
+    let units: Vec<Value> = a
+        .units
+        .iter()
+        .take(MAX_LISTED)
+        .map(|u| {
+            let mut v = json!({
+                "id": short("unit id", &u.unit),
+                "standing": closed("budget standing", u.standing.token(), b::STANDINGS),
+                "raised": u.standing.raised(),
+                "accepted": u.entry.is_some() && u.standing != b::Standing::Lapsed,
+                "words": words(&b::unit_line(u, a.percent)),
+            });
+            if let Some(e) = &u.entry {
+                v["accepted_on"] = short("date", &e.on);
+            }
+            v
+        })
+        .collect();
+    let mut out = json!({
+        "percent": a.percent,
+        "line": words(&b::budget_line(a.percent)),
+        "readings": readings,
+        "units": units,
+    });
+    if a.units.len() > MAX_LISTED {
+        out["units_omitted"] = json!(a.units.len() - MAX_LISTED);
+    }
+    if let Some(next) = b::next_line(&a, tool) {
+        out["next"] = words(&next);
+    }
+    head["budget"] = out;
+}
+
+/// [`speed_head`] without the budget.
+fn speed_rows_head(model: &SpeedModel) -> Value {
     let (state, measured) = match &model.group {
         speed::Group::NoFile => return Value::Null,
         speed::Group::NoWorkload => ("no-workload", 0),
@@ -482,7 +630,7 @@ pub fn status(
     let mut out = json!({
         "target": fence::path("path", &snapshot.root.to_string_lossy()),
         "tool": tool,
-        "speed": speed_head(&model),
+        "speed": speed_head(snapshot, &model),
         "facts": snapshot.facts_state.as_ref().map(|f| json!({"files": f.files, "stale": f.stale})),
         "note": status_note(snapshot).map(|n| short("note", &n)),
         "routing": routing,
@@ -1667,6 +1815,108 @@ mod tests {
             assert_eq!(c["answer"], "baseline");
             assert!(c.get("shift_percent").is_none(), "{c}");
         }
+    }
+
+    /// The speed budget in the Speed read (docs/SPEED-BUDGET-DESIGN.md §3):
+    /// absent while it says nothing; the raised piece with no budget; the
+    /// program's reading (one piece in Rust: its row is the program's) with
+    /// who costs it, as closed values; an accepted piece; a budget file
+    /// that cannot be read listed in `unreadable`.
+    #[test]
+    fn the_speed_read_carries_the_budget() {
+        use harness_core::perf::budget as b;
+        let t = speed_target("speed-budget", &["big"]);
+        let snap = adopted_load(&t.0).unwrap();
+        let slower = |k: f64| {
+            speed_runs(false)
+                .into_iter()
+                .map(|mut r| {
+                    let c = (r.cycles.unwrap() as f64 * k) as u64;
+                    r.cycles = Some(c);
+                    r.p_cycles = Some(c);
+                    r.cpu_us = Some(c / 3_200);
+                    r
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |k: f64| speed_row_of(&snap, "big", Some(slower(k)), "macos-v6-pnorm", false);
+        let program = || harness_core::perf::results::ProgramResults {
+            c_alone: vec![speed_row_of(&snap, "big", None, "macos-v6-cycles", false)],
+            ..Default::default()
+        };
+        let head = || {
+            let snap = adopted_load(&t.0).unwrap();
+            status(&snap, json!({}), Value::Null, None).unwrap()["speed"].clone()
+        };
+        // About as fast, no budget: nothing to say.
+        write_speed(&t, program(), vec![row(1.0)]);
+        assert!(head().get("budget").is_none(), "{}", head());
+        // Slower, no budget: raised.
+        write_speed(&t, program(), vec![row(1.2)]);
+        let v = head();
+        let budget = &v["budget"];
+        assert_eq!(budget["percent"], Value::Null, "{budget}");
+        assert_eq!(budget["readings"], json!([]));
+        assert_eq!(budget["units"][0]["id"]["text"], U001);
+        assert_eq!(budget["units"][0]["standing"], "raised");
+        assert_eq!(budget["units"][0]["raised"], true);
+        assert_eq!(budget["units"][0]["accepted"], false);
+        assert!(budget["units"][0]["words"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("u001-katajainen: slower than the C (20 % on big)"));
+        assert!(budget["next"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("next: harness perf accept u001-katajainen"));
+        // A budget of 10 %: the one piece's row is the program's, over.
+        let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&t.0));
+        let path = b::budget_path(&perf);
+        let mut file = b::Budget {
+            percent: Some(10),
+            accepted: Vec::new(),
+        };
+        b::write_budget(&path, &file).unwrap();
+        let v = head();
+        let r = &v["budget"]["readings"][0];
+        assert_eq!(v["budget"]["percent"], 10);
+        assert_eq!(r["workload"]["text"], "big");
+        assert_eq!(r["reading"], "over", "{r}");
+        assert_eq!(r["source"], "one-piece");
+        assert_eq!(r["costs"][0]["unit"]["text"], U001);
+        assert_eq!(r["costs"][0]["accepted"], false);
+        assert!(r["shift_percent"]["low"].as_f64().unwrap() > 10.0, "{r}");
+        assert!(r.get("reason").is_none(), "{r}");
+        // Accepted with its Rust of today: counted, not raised.
+        let snap = adopted_load(&t.0).unwrap();
+        let krate = speed_inputs(&snap, "big", true).crates.unwrap()[0]
+            .digest
+            .clone();
+        file.accept(b::Accepted {
+            unit: U001.into(),
+            crate_digest: krate,
+            on: "2026-11-30".into(),
+            high: [("big".to_string(), 30)].into_iter().collect(),
+        });
+        b::write_budget(&path, &file).unwrap();
+        let v = head();
+        assert_eq!(v["budget"]["readings"][0]["costs"][0]["accepted"], true);
+        assert_eq!(v["budget"]["units"][0]["standing"], "accepted");
+        assert_eq!(v["budget"]["units"][0]["raised"], false);
+        assert_eq!(v["budget"]["units"][0]["accepted"], true);
+        assert_eq!(v["budget"]["units"][0]["accepted_on"]["text"], "2026-11-30");
+        assert!(v["budget"].get("next").is_none(), "{}", v["budget"]);
+        // A budget file that cannot be read: listed, no budget given.
+        std::fs::write(&path, "schema_version = 1\npercent = 1\n").unwrap();
+        let v = head();
+        assert!(v.get("budget").is_none(), "{v}");
+        let unreadable = v["unreadable"].as_array().unwrap();
+        assert!(
+            unreadable
+                .iter()
+                .any(|u| u["file"]["text"] == "budget.toml"),
+            "{v}"
+        );
     }
 
     /// The holder read inside `Snapshot::load` (§3.11, §4): while a perf run

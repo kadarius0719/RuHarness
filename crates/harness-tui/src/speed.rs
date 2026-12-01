@@ -395,7 +395,10 @@ impl SpeedModel {
                 })
                 .collect();
             let which = if missing.is_empty() {
-                "no piece's Rust differs alone — it is how they work together".to_string()
+                format!(
+                    "no piece's Rust differs alone — {}",
+                    harness_core::perf::budget::TOGETHER
+                )
             } else {
                 format!(
                     "to find which piece, measure each alone: {}",

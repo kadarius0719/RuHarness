@@ -721,6 +721,11 @@ c79]. Stale facts: `perf run` refuses ("scan first").
   compilers: `currency.rs`), never the C alone's row, so replacing that row leaves every other row
   as current as it was. The cockpit offers it as "Measure the C again (hc12-big)" when a C row
   carries the busy mark, and Speed's Next step points at it.
+- *As built 2026-11-30/12-01.* The speed budget, step 1 (docs/SPEED-BUDGET-DESIGN.md, its
+  "As built" section): `harness perf budget [PERCENT|none]`, `harness perf accept <unit>
+  [--undo]`, the budget's lines at the end of `perf show` and one line in `state status`, all
+  from `perf/budget.toml` and one judging function in `harness_core::perf::budget`; the chat's
+  Speed read carries the same. The words of every existing row are unchanged.
 
 ### 3.11 The cockpit [c85–c92]
 

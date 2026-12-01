@@ -227,7 +227,8 @@ fn decimals(v: f64) -> usize {
     }
 }
 
-fn fmt_fixed(v: f64, d: usize) -> String {
+/// `v` at `d` decimals, never "-0".
+pub(crate) fn fmt_fixed(v: f64, d: usize) -> String {
     let s = format!("{v:.d$}");
     if s == "-0.0" || s == "-0" || s == "-0.00" {
         s[1..].to_string()
@@ -276,7 +277,7 @@ pub fn end(v: f64, boundaries: &[f64]) -> String {
 /// `v` at two decimals, rounded away from `b` — a value already on the
 /// 0.01 step stays put (1.52 shows 1.52, not 1.53), and one a hair past
 /// `b` still shows a step past it, never on it.
-fn away_from(v: f64, b: f64) -> f64 {
+pub(crate) fn away_from(v: f64, b: f64) -> f64 {
     if v > b {
         up_past(v, b)
     } else {
@@ -510,6 +511,65 @@ pub fn choose_metric(
         }
         (Some(_), Some(_)) => "macos-v6-pnorm",
         _ => "macos-v6-cycles",
+    }
+}
+
+/// The time intervals a measured row's answer rests on, from the same
+/// statistics [`words`] uses (never the rounded words): what the speed
+/// budget judges (`super::budget`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TimeIntervals {
+    /// Not a `measured` row.
+    NotMeasured,
+    /// Fewer than five runs gave a value on a side.
+    TooFew,
+    /// The row's one measure.
+    One(Shift),
+    /// The share rule (`macos-v6-share`): raw cycles and, when the runs
+    /// gave any, performance-core-normalised cycles, on the same runs.
+    Share {
+        /// Raw cycles.
+        raw: Shift,
+        /// Normalised cycles; `None` when no run gave a value.
+        norm: Option<Shift>,
+        /// Runs mostly on the slower cores.
+        slow: usize,
+        /// Runs in all (both sides).
+        of: usize,
+    },
+}
+
+/// A measured row's [`TimeIntervals`], by its `platform_metrics` as
+/// [`words`] reads them.
+pub fn time_intervals(row: &Row) -> TimeIntervals {
+    if row.outcome != "measured" {
+        return TimeIntervals::NotMeasured;
+    }
+    let c = row.c.as_deref().unwrap_or_default();
+    let o = row.other.as_deref().unwrap_or_default();
+    let metric = row.platform_metrics.as_deref().unwrap_or("cpu-time");
+    if metric == "macos-v6-share" {
+        let Some(raw) = stats::hodges_lehmann(&values(c, cycles), &values(o, cycles)) else {
+            return TimeIntervals::TooFew;
+        };
+        let norm = stats::hodges_lehmann(&values(c, pnorm), &values(o, pnorm));
+        let of = c.len() + o.len();
+        let slow = c.iter().chain(o.iter()).filter(|r| !mostly_fast(r)).count();
+        return TimeIntervals::Share {
+            raw,
+            norm,
+            slow,
+            of,
+        };
+    }
+    let f: fn(&Run) -> Option<f64> = match metric {
+        "macos-v6-pnorm" => pnorm,
+        "cpu-time" => cpu,
+        _ => cycles,
+    };
+    match stats::hodges_lehmann(&values(c, f), &values(o, f)) {
+        Some(s) => TimeIntervals::One(s),
+        None => TimeIntervals::TooFew,
     }
 }
 
@@ -1728,6 +1788,12 @@ pub fn cli_lines(label: &str, workload: &str, w: &RowWords) -> Vec<String> {
         lines.extend(wrap_words(&line));
     }
     lines
+}
+
+/// One CLI line (`perf: …`) wrapped as the rows are: at 80 columns by
+/// words, continuing with a 6-space indent.
+pub fn wrap(text: &str) -> Vec<String> {
+    wrap_words(text)
 }
 
 /// Wrap `text` at 80 columns by words, continuing with a 6-space indent;
