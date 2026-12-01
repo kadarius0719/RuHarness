@@ -837,6 +837,14 @@ c79]. Stale facts: `perf run` refuses ("scan first").
   Help gains a Speed section, those paths, "perf stops even a fork; verify allows a fork but not
   starting another program", "perf compares what the program prints and how it ends", and the
   glossary [c90, c114, n34].
+  **Note (2026-12-01):** the model-made branch's next step is now the act **Make it faster — ask
+  in chat** (docs/SPEED-BUDGET-DESIGN.md §4, "As built: step 2, the cockpit"): the View reads
+  "choose Make it faster — ask in chat, on this piece's menu: a model changes its Rust from these
+  numbers and the judge checks it behaves the same; then accept the faster try and measure this
+  piece again", and the harness writes the note, not the person. It applies when harness-core finds
+  the try the Rust in use came from (`attempts::try_in_use`); a hand edit and code no try made keep
+  the words above, and a row that behaves differently keeps the Modify words. **Modify with a
+  note** stays on every finished try's menu.
 - **The MCP reads** export per unit, and for the As-it-stands heading and the C alone, a Speed fact
   of closed values and numbers [n35, m27, p27]: the row's **answer**, computed by the same
   `harness-core` words, from a closed set (about-as-fast, slower, faster, probably-slower,

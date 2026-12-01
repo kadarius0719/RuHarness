@@ -432,3 +432,87 @@ bytes (the two workloads, the worst first, and the fixed paragraph); run again, 
 same try with the same request key; `u-lz4` and `u-timefn` were refused as not slower; `u-bench`
 and `u-lz4cli` by their stays-in-C preconditions; `--provider anthropic` by the answer-size
 check.
+
+## As built: step 2, the cockpit (2026-12-01)
+
+Built: **Make it faster — ask in chat** on a slower piece's menu (`app/faster.rs`): it types `Make
+u-lz4hc faster.` into the chat; the chat's `harness_steer` with `speed: true` is accepted (no note;
+`from` optional, as both servers' schema says), the request line reads `Make u-lz4hc faster from
+a-2743 — a model call, answered here in chat`, its dialog `The chat asks: Make u-lz4hc faster from
+a-2743?` with the exact `harness migrate u-lz4hc … --from=<try in use> --steer-speed
+--requester=chat`, and `i` there the act's card (what the model is told, what guards it, what it
+costs, what comes after). A call with neither `steer` nor `speed: true`, or with both, is refused in
+harness-mcp's words. The read model gained the try in use (`UnitView::in_use`, from core's
+`attempts::try_in_use`) and a blocked try's reason (`AttemptView::blocked_reason`, from core's
+`status::blocked_words`, now public). The four Next lines, the red and blocked speed try, an earlier
+Rust and **Go back to a-94c9**, the tree's `faster try ← a-2743`, the cards, and the Help, topic and
+design notes.
+
+Where it differs from section 4 or the cockpit's brief, or settles what they left open:
+
+- **Offered** when one of the piece's current rows is surely slower (core's own rule: the note
+  `speed_note` would be written), or when its rows are out of date and one was slower when it was
+  measured (then greyed). Offered on an accepted piece too; its Next line then asks nothing.
+- **Greyed, in this order**, each with its way out: its Rust edited by hand (`… open its Rust and
+  choose Hand edit`); its Rust matching no recorded try (`record it or restore it first`); the try it
+  came from judged against an older test program or C, or its files gone (`a new try of the piece is
+  needed first: run harness migrate <piece> --no-promote`); its measurement out of date (`… —
+  Measure this piece's speed first`); a question open on it; no provider; the chat off or not
+  connected (the existing words); another command holding the lock (the busy words); a draft in the
+  chat. The try's reasons come first, as `--steer-speed` refuses, so a hand edit is never sent to
+  measure.
+- **The title.** The brief's `Make u-lz4hc faster from a-2743 — a model call, answered here in chat`
+  is the request line's (as Modify's is); the dialog's title is in the dialogs' own form, `The chat
+  asks: … ?`. The cockpit passes `--from` with the try it names, so the dialog says what runs; a
+  `from` the chat gives must share the Rust in use (a short id too), else it is refused naming them.
+- **A raised piece's Next line** reads `… — accept it as it is, or Make it faster — ask in chat` when
+  harness-core finds the try its Rust came from; its recommended item stays **Accept its speed as it
+  is** (a model call is never the default). For a hand edit or code no try made, `… or change it as
+  said below` stays, with the View's old words. The View's guidance under a slower row is the act's
+  (`choose Make it faster — ask in chat, on this piece's menu: …`); a row that behaves differently
+  keeps the Modify words, which change the behaviour, not the speed.
+- **The Next lines after it, in order, on the piece:** `Accept the faster try a-26dc — the judge found
+  the same behaviour` (`changed` for a hand-noted try; the menu opens on Accept, which now opens that
+  try first); `Re-check the 2 pieces that call it — open u-a, then Re-check with the judge`; then
+  (after its speed lines) `Measure this piece's speed — its Rust changed`. **The re-check chosen:**
+  the piece's menu gains **Open piece u-a** for each caller whose check is out of date because of it,
+  and the line recommends the first: a caller's Re-check needs that caller open (the cockpit
+  re-checks only code it shows), and `Re-check the pieces not yet checked` is about the features, not
+  callers. **On the Speed row**, no budget set: `Measure the program as it stands — a piece's Rust
+  changed` (with one piece measurable, `Measure speed — a piece's Rust changed`), after the budget's
+  lines; with a budget, "not judged against your budget" asks instead.
+- **The tool row** says `Accept u-lz4hc's faster try a-26dc — the judge found the same behaviour`
+  (it names the piece; it opens it). The callers then read as `u-a needs attention` there, as before;
+  the two measure lines stay the piece's and the Speed row's.
+- **A failed round** is a finished speed try over the Rust in use that did not come back green, with
+  no green one waiting and none in progress. The try's View and card, the piece's View and card and
+  both Next lines say `the faster version did not keep the behaviour — the Rust in use is unchanged`
+  (Next: `… — Make it faster again, or accept its speed as it is`, recommending the act); a blocked
+  one adds `The model's reason: …`. The tree's row keeps the outcome word (`red asked in chat faster
+  try ← a-2743`): the sentence does not fit a tree row. The piece's state and the `⚠` count are
+  untouched (a speed try never writes the piece's verdict).
+- **An earlier Rust** is a try accepted once whose Rust is not the piece's now (and is not among the
+  tries that share it), read only while the Rust in use is one the harness recorded. Its Next: `an
+  earlier Rust of this piece — nothing to do; Go back to a-94c9 puts it in use again`; its menu: **Go
+  back to a-94c9** (the replace-accept), whose dialog is titled with the full id, `Go back to
+  a-94c976851dd5?`, and says `It costs: every check runs again on it, the pieces that call it need a
+  re-check after, and its speed is measured again.` The piece's Accept list holds earlier Rusts
+  after the tries never accepted. One existing screen changed by design: the tractor case's `u-lib`
+  try `a-28d8` (accepted once, replaced since) now reads Go back on its menu, its piece's and its
+  file's.
+- **A waiting speed try** reads like any try in progress (`in progress asked in chat faster try ←
+  a-2743`); while it waits the act is greyed as a question open. The chat may still ask for the
+  piece: `--steer-speed` resumes the waiting try with its stored note. Asked again with no key held,
+  the chat is told to ask again with `speed: true`.
+
+Not done: the tool row's measure lines; the earlier figure (step 3); the piece's origin words
+(`from try a-2544 (steered)`) do not say "faster"; the try in use still lists `Replace … with` itself
+(as before). Checked as rendered text in tests and once read-only on a copy of lz4 (below), never on
+a live screen.
+
+The read-only render of the scratch copy (`u-lz4hc` with the speed try `a-2544` accepted, now 17 %
+slower on hc9-big): the piece's Next `Its Rust is slower than the C (17 % on hc9-big) — accept it as
+it is, or Make it faster — ask in chat`, its menu with the act under the model line, its five earlier
+tries each `an earlier Rust of this piece` with **Go back to …**, the speed try's row `in use
+(steered) faster try ← a-2743`, and the Speed row's `Measure the program as it stands — a piece's
+Rust changed`.

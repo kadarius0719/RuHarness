@@ -215,7 +215,34 @@ impl App {
                 }
             }
             UnitState::Migrated(_) | UnitState::OriginUnknown => {
-                if self.features.recheck.iter().any(|r| r == id) {
+                // The path after Make it faster (docs/SPEED-BUDGET-DESIGN.md
+                // §4): the green try waiting first, then the pieces that call
+                // it, then its speed measured again.
+                let callers = self.callers_to_recheck(id);
+                if let Some(a) = unit.changed_try() {
+                    advice(
+                        format!(
+                            "Accept the {} try {} — the judge found the same behaviour",
+                            if harness_core::attempts::speed_note_by(&a.record) {
+                                "faster"
+                            } else {
+                                "changed"
+                            },
+                            crate::app::short_id(&a.record.id)
+                        ),
+                        Some(Action::ChooseAttempt(id.to_string())),
+                    )
+                } else if let Some(first) = callers.first() {
+                    advice(
+                        format!(
+                            "Re-check the {} that call{} it — open {first}, then Re-check with \
+                             the judge",
+                            crate::app::pieces_words(callers.len()),
+                            if callers.len() == 1 { "s" } else { "" }
+                        ),
+                        Some(Action::OpenUnit(first.clone())),
+                    )
+                } else if self.features.recheck.iter().any(|r| r == id) {
                     advice(
                         "your features are not checked on it yet — Re-check with the judge",
                         Some(Action::Act(Act::Verify)),
@@ -247,8 +274,23 @@ impl App {
                          Rust as said below",
                         None,
                     )
+                } else if unit.failed_speed_try().is_some() {
+                    // The last round did not keep the behaviour: the Rust in
+                    // use is fine; one more round, or accept it as it is.
+                    advice(
+                        format!(
+                            "{} — Make it faster again, or accept its speed as it is",
+                            crate::app::faster::FASTER_FAILED,
+                        ),
+                        Some(Action::MakeFaster),
+                    )
                 } else if let Some(a) = self.standing_advice(id) {
                     a
+                } else if self.speed_rust_changed(id) {
+                    advice(
+                        "Measure this piece's speed — its Rust changed",
+                        Some(Action::Act(Act::Measure)),
+                    )
                 } else if self.speed.unit(id).is_none()
                     && !matches!(self.speed.group, crate::speed::Group::NoFile)
                 {
@@ -359,10 +401,45 @@ impl App {
                 Some(Action::Act(Act::Resume)),
             ));
         }
+        if r.promoted && unit.earlier_rust(a) {
+            return Some(advice(
+                format!(
+                    "an earlier Rust of this piece — nothing to do; Go back to {} puts it in use \
+                     again",
+                    crate::app::short_id(id)
+                ),
+                None,
+            ));
+        }
         if r.promoted {
             return Some(advice(
                 "this is the Rust the piece uses — nothing to do",
                 None,
+            ));
+        }
+        // A speed try that did not keep the behaviour: the Rust in use is
+        // unchanged (docs/SPEED-BUDGET-DESIGN.md §4).
+        if unit.failed_speed_try().is_some_and(|f| f.record.id == id) {
+            return Some(advice(
+                format!(
+                    "{} — Make it faster again, or accept its speed as it is",
+                    crate::app::faster::FASTER_FAILED
+                ),
+                Some(Action::MakeFaster),
+            ));
+        }
+        if r.outcome == "green" && unit.changed_try().is_some_and(|c| c.record.id == id) {
+            return Some(advice(
+                format!(
+                    "the judge found the same behaviour — look over its code below, then Accept \
+                     the {} try",
+                    if harness_core::attempts::speed_note_by(r) {
+                        "faster"
+                    } else {
+                        "changed"
+                    }
+                ),
+                Some(Action::Act(Act::Accept)),
             ));
         }
         Some(match r.outcome.as_str() {
@@ -552,6 +629,8 @@ impl App {
                 } else if let Some(a) = self.not_sure_advice(false) {
                     a
                 } else if let Some(a) = self.not_judged_advice(false) {
+                    a
+                } else if let Some(a) = self.program_changed_advice() {
                     a
                 } else if let Some(a) = busy_c(model) {
                     a
@@ -786,18 +865,94 @@ impl App {
                     _ => format!("it {words}"),
                 };
                 advice(
-                    format!("{what} — accept it as it is, or change it as said below"),
+                    format!("{what} — accept it as it is, or {}", self.change_way(id)),
                     Some(Action::Act(Act::AcceptSpeed)),
                 )
             }
             budget::Standing::SlowerThanAccepted => advice(
-                format!("{words} — accept it again as it is, or change it as said below"),
+                format!(
+                    "{words} — accept it again as it is, or {}",
+                    self.change_way(id)
+                ),
                 Some(Action::Act(Act::AcceptSpeed)),
             ),
             budget::Standing::Lapsed => advice(
                 format!("{words} — Measure this piece's speed, then accept it again or change it"),
                 Some(Action::Act(Act::Measure)),
             ),
+        })
+    }
+
+    /// How a raised piece's Rust is changed, in a Next line: Make it faster
+    /// where the act is offered (a model made its Rust); else the way the
+    /// View says below (a hand edit, code the harness did not record).
+    fn change_way(&self, id: &str) -> &'static str {
+        // A model's try made the Rust in use, and the act is offered.
+        let offered = self.snapshot.unit(id).is_some_and(|u| {
+            matches!(u.in_use, Some(Ok(_)))
+                && self.faster(u) != crate::app::faster::Faster::NotOffered
+        });
+        if offered {
+            "Make it faster — ask in chat"
+        } else {
+            "change it as said below"
+        }
+    }
+
+    /// The pieces that call piece `id` whose check is out of date only
+    /// because a piece they call changed, `id` among them — right after its
+    /// Rust was replaced (docs/SPEED-BUDGET-DESIGN.md §4), in plan order.
+    pub fn callers_to_recheck(&self, id: &str) -> Vec<String> {
+        self.snapshot
+            .units
+            .iter()
+            .zip(&self.files.units)
+            .filter(|(_, i)| {
+                matches!(&i.state, UnitState::Attention(Cause::CalleeChanged(changed))
+                    if changed.iter().any(|c| c == id))
+            })
+            .map(|(u, _)| u.unit.id.clone())
+            .collect()
+    }
+
+    /// Piece `id`'s Speed rows are out of date because its own Rust changed.
+    pub fn speed_rust_changed(&self, id: &str) -> bool {
+        let mine = format!("{id}'s Rust changed since");
+        self.speed
+            .unit(id)
+            .is_some_and(|u| u.rows.iter().any(|r| r.out_of_date.contains(&mine)))
+    }
+
+    /// The program as it stands's rows out of date because a piece's Rust
+    /// changed, with no budget set (with one, "not judged against your
+    /// budget" already asks): measure it again.
+    pub fn program_changed_advice(&self) -> Option<Advice> {
+        if self
+            .speed
+            .assessment
+            .as_ref()
+            .is_some_and(|a| a.percent.is_some())
+        {
+            return None;
+        }
+        let changed = self.speed.program_rows.iter().any(|r| {
+            r.out_of_date
+                .iter()
+                .any(|w| w.ends_with("'s Rust changed since"))
+        });
+        if !changed {
+            return None;
+        }
+        Some(if self.speed.measurable.len() >= 2 {
+            advice(
+                "Measure the program as it stands — a piece's Rust changed",
+                Some(Action::Act(Act::MeasureProgram)),
+            )
+        } else {
+            advice(
+                "Measure speed — a piece's Rust changed",
+                Some(Action::Act(Act::Measure)),
+            )
         })
     }
 

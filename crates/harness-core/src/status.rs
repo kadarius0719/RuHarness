@@ -307,8 +307,10 @@ pub fn no_test_possible_reason(ledger: &Ledger, unit: &Unit) -> Option<String> {
 
 /// The words inside the first `<blocked>…</blocked>` of `reply` (to its end
 /// when the closing tag is missing), white space collapsed, cut at
-/// [`NO_TEST_REASON_MAX`] chars; `None` when there are none.
-fn blocked_words(reply: &str) -> Option<String> {
+/// [`NO_TEST_REASON_MAX`] chars; `None` when there are none. The cockpit
+/// shows a blocked try's reason with it (a speed try the model would not
+/// write, docs/SPEED-BUDGET-DESIGN.md §4).
+pub fn blocked_words(reply: &str) -> Option<String> {
     let (_, after) = reply.split_once("<blocked>")?;
     let inside = after
         .split_once("</blocked>")

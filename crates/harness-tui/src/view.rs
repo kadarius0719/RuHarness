@@ -1437,8 +1437,30 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 width,
                 notice(),
             ));
+            // A speed try (docs/SPEED-BUDGET-DESIGN.md §4): what became of
+            // it, the model's reason when it would not write one, and the
+            // note the harness wrote.
+            if unit.failed_speed_try().is_some_and(|f| f.record.id == r.id) {
+                lines.extend(wrapped(
+                    crate::app::faster::FASTER_FAILED,
+                    width,
+                    Style::default(),
+                ));
+            }
+            if let Some(reason) = &a.blocked_reason {
+                lines.extend(wrapped(
+                    &format!("The model's reason: {reason}"),
+                    width,
+                    Style::default(),
+                ));
+            }
             if let Some(note) = &r.steer_note {
-                lines.extend(wrapped(&format!("Steer note: {note}"), width, label_role()));
+                let label = if harness_core::attempts::speed_note_by(r) {
+                    "Its note, written from the Speed measurement"
+                } else {
+                    "Steer note"
+                };
+                lines.extend(wrapped(&format!("{label}: {note}"), width, label_role()));
             }
             if let Some(note) = &r.note {
                 lines.extend(wrapped(
@@ -1556,6 +1578,42 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             _ => (format!("Its speed: {words}"), attention()),
         };
         lines.extend(wrapped(&text, width, style));
+    }
+    // The last round to make it faster: a try waiting for Accept, or one
+    // that did not keep the behaviour (the Rust in use is fine).
+    if app.shown_attempt().is_none() {
+        if let Some(a) = unit.changed_try() {
+            lines.extend(wrapped(
+                &format!(
+                    "{} try {} passed every check — it waits for your Accept",
+                    if harness_core::attempts::speed_note_by(&a.record) {
+                        "Its faster"
+                    } else {
+                        "Its changed"
+                    },
+                    short_id(&a.record.id)
+                ),
+                width,
+                Style::default(),
+            ));
+        } else if let Some(f) = unit.failed_speed_try() {
+            lines.extend(wrapped(
+                &format!(
+                    "Its faster try {}: {}",
+                    short_id(&f.record.id),
+                    crate::app::faster::FASTER_FAILED
+                ),
+                width,
+                Style::default(),
+            ));
+            if let Some(reason) = &f.blocked_reason {
+                lines.extend(wrapped(
+                    &format!("The model's reason: {reason}"),
+                    width,
+                    Style::default(),
+                ));
+            }
+        }
     }
     let mut advice = app.speed.advice(unit, !app.config.providers.is_empty());
     // Accepted as it is: nothing asks to change it.
@@ -5163,8 +5221,10 @@ const HELP_SPEED: &[&str] = &[
      unit, Measure this unit's speed. Keep the computer quiet while it measures. Commit \
      the ledger's perf/ to keep a history: measuring again replaces a row.",
     "When a piece's Rust is slower and speed matters, change the Rust the way it was made: \
-     made by a model — Modify its try with a note about speed, Replace the verified crate \
-     with the new try, measure again, and Replace it back if it is not faster; a hand \
+     made by a model — Make it faster — ask in chat, on the piece's menu: the harness writes \
+     the note from the measured numbers, a model changes the Rust and the judge checks it \
+     behaves the same; then accept the faster try, re-check the pieces that call it and \
+     measure again (an earlier Rust's try offers Go back if it is not faster); a hand \
      edit — Hand edit its crate, Replace the verified crate with the new try, measure \
      again, and Replace it back if it is not faster (a hand edit alone is recorded, never \
      accepted: perf would time the same crate); written outside the cockpit — commit the crate \
@@ -6428,6 +6488,8 @@ pub(crate) mod tests {
     /// The run log while the cockpit waits (docs/RUN-LOG-DESIGN.md §B,
     /// 2026-11-27).
     mod log_waits;
+    /// Make it faster in the cockpit (2026-12-01).
+    mod make_faster;
     /// The Project view (pass 3 of the 2026-10-18 critique).
     mod project;
     /// The guards while a question is open (2026-11-27).

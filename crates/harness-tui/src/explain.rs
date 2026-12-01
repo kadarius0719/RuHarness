@@ -936,6 +936,25 @@ fn unit(app: &App, id: &str) -> Explained {
             _ => format!("Its speed: {words}."),
         });
     }
+    // The last round to make it faster (docs/SPEED-BUDGET-DESIGN.md §4).
+    if let Some(a) = u.changed_try() {
+        card.push(format!(
+            "Its {} try {} passed every check and waits for your Accept; then re-check the \
+             pieces that call it and measure its speed again.",
+            if harness_core::attempts::speed_note_by(&a.record) {
+                "faster"
+            } else {
+                "changed"
+            },
+            short_id(&a.record.id)
+        ));
+    } else if let Some(f) = u.failed_speed_try() {
+        card.push(format!(
+            "Its faster try {}: {}.",
+            short_id(&f.record.id),
+            crate::app::faster::FASTER_FAILED
+        ));
+    }
     Explained {
         title,
         hint,
@@ -1136,6 +1155,31 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
     ));
     if let Some(t) = tag_clause {
         card.push(format!("{}{}.", t[..1].to_uppercase(), &t[1..]));
+    }
+    // A speed try (docs/SPEED-BUDGET-DESIGN.md §4), and an earlier Rust of
+    // the piece.
+    if harness_core::attempts::speed_note_by(&at.record) {
+        card.push(
+            "A faster try: the harness wrote its note to the model from the Speed measurement."
+                .into(),
+        );
+    }
+    if u.failed_speed_try().is_some_and(|f| f.record.id == a) {
+        card.push(format!(
+            "{}.",
+            capitalised(crate::app::faster::FASTER_FAILED)
+        ));
+        if let Some(reason) = &at.blocked_reason {
+            card.push(format!("The model's reason: {reason}"));
+        }
+    }
+    if u.earlier_rust(at) {
+        card.push(format!(
+            "An earlier Rust of this piece: accepted once, replaced since. Go back to {} puts it \
+             in use again: {}",
+            short_id(a),
+            crate::app::GO_BACK_COSTS.trim_start_matches("It costs: ")
+        ));
     }
     card.push(format!(
         "Why its own folder: each try keeps its Rust apart, in {}/, so tries can be compared; \

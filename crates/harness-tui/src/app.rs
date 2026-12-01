@@ -17,6 +17,7 @@ mod adopt_offer;
 pub mod asks;
 pub mod budget_acts;
 mod connect;
+pub mod faster;
 pub mod features_edit;
 pub mod fix;
 mod project_view;
@@ -263,6 +264,11 @@ pub enum Act {
     AcceptSpeed,
     /// `perf accept <unit> --undo`: that acceptance removed.
     UnacceptSpeed,
+    /// The chat's Make it faster: `migrate <unit> --no-promote
+    /// --from=<try in use> --steer-speed --requester=chat`, a steer try
+    /// whose note the harness writes from the Speed rows
+    /// (docs/SPEED-BUDGET-DESIGN.md §4).
+    MakeFaster,
 }
 
 impl Act {
@@ -296,6 +302,7 @@ impl Act {
             Act::SetBudget => "Set the speed budget",
             Act::AcceptSpeed => "Accept its speed as it is",
             Act::UnacceptSpeed => "Stop accepting its speed",
+            Act::MakeFaster => "Make it faster",
         }
     }
 
@@ -328,7 +335,8 @@ impl Act {
             | Act::DropTry
             | Act::SetBudget
             | Act::AcceptSpeed
-            | Act::UnacceptSpeed => None,
+            | Act::UnacceptSpeed
+            | Act::MakeFaster => None,
         }
     }
 
@@ -343,6 +351,7 @@ impl Act {
                 | Act::GenDriver
                 | Act::Continue
                 | Act::ProjectAsk
+                | Act::MakeFaster
         )
     }
 
@@ -357,6 +366,10 @@ impl Act {
         }
     }
 }
+
+/// What going back to an earlier Rust of a piece costs (its dialog).
+pub const GO_BACK_COSTS: &str = "It costs: every check runs again on it, the pieces that call it \
+                                  need a re-check after, and its speed is measured again.";
 
 /// A command waiting for its dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2830,6 +2843,7 @@ impl App {
                 ))
             }
             Act::HandEdit => Err("the hand edit is prepared by the editor flow".into()),
+            Act::MakeFaster => self.faster_argv(find_unit()?, attempt),
             Act::Migrate | Act::GenDriver | Act::Continue => {
                 Err("only the chat asks for this act".into())
             }
@@ -3133,6 +3147,16 @@ impl App {
                      code."
                 ),
             ],
+            Act::Accept if self.going_back(p) => vec![
+                format!(
+                    "Makes this earlier Rust {unit}'s Rust again; the judge checks it once more."
+                ),
+                GO_BACK_COSTS.into(),
+                format!(
+                    "Writes: {unit}'s Rust and its check; if the judge does not pass it, the Rust \
+                      it has now is put back."
+                ),
+            ],
             Act::Accept => vec![
                 format!("Makes this try {unit}'s Rust and runs the judge on it once more."),
                 format!(
@@ -3201,6 +3225,14 @@ impl App {
                 "The edit is staged as exactly src/logic.rs + src/ffi.rs; Keep for later keeps it \
                  (E offers it again)."
                     .into(),
+            ],
+            Act::MakeFaster => vec![
+                full.iter()
+                    .find(|l| l.starts_with("A new try of"))
+                    .cloned()
+                    .unwrap_or_default(),
+                format!("Writes: a new try under {ledger}/units/{unit}/attempts/."),
+                model_line(),
             ],
         }
     }
@@ -3438,6 +3470,18 @@ impl App {
                 )
                 .collect(),
             ),
+            Act::Accept if self.going_back(p) => (
+                format!("Go back to {attempt}?"),
+                vec![
+                    format!(
+                        "Makes this earlier Rust {unit}'s Rust again and runs the judge on it once \
+                          more (it writes {unit}'s Rust, the judge's check and {unit}'s status in \
+                          the plan)."
+                    ),
+                    GO_BACK_COSTS.into(),
+                    "If the judge does not pass it there, the Rust it has now is put back.".into(),
+                ],
+            ),
             Act::Accept => {
                 let replace = p.argv.iter().any(|a| a == "--replace");
                 (
@@ -3462,6 +3506,28 @@ impl App {
                 )
             }
             Act::GenDriver => self.gen_driver_words(p, unit),
+            Act::MakeFaster => {
+                let arg = |flag: &str| {
+                    p.argv
+                        .iter()
+                        .find_map(|a| a.to_string_lossy().strip_prefix(flag).map(str::to_string))
+                };
+                let provider = arg("--provider=").unwrap_or_default();
+                let model = arg("--model=").unwrap_or_default();
+                let model = if p.chat.is_some() && provider == EXTERNAL_PROVIDER {
+                    format!("{model} (the chat's — it answers the hand-offs)")
+                } else {
+                    format!("{model} (the target's migrate routing)")
+                };
+                let (title, mut body) = self.faster_dialog(
+                    p,
+                    format!("A model call: provider {provider}, model {model}."),
+                );
+                if let Some(tag) = &p.chat {
+                    asks::chat_words(tag, &mut body, self.migrate_turns);
+                }
+                (title, body)
+            }
             Act::Modify | Act::Retry | Act::Resume | Act::Migrate | Act::Continue => {
                 let provider = p.argv.iter().find_map(|a| {
                     a.to_string_lossy()
@@ -4392,18 +4458,12 @@ impl App {
             Action::ChooseAttempt(id) => {
                 let unit = Selection::Unit(id.clone());
                 self.expansion.set(&unit, true);
-                // The menu's rule exactly (review ENG-5/NEW-4).
-                let first = self.snapshot.unit(id).and_then(|u| {
-                    u.attempts
-                        .iter()
-                        .find(|a| {
-                            a.record.outcome == "green"
-                                && a.last_result() == "green"
-                                && a.bound
-                                && !a.record.promoted
-                        })
-                        .map(|a| a.record.id.clone())
-                });
+                // The menu's rule exactly (review ENG-5/NEW-4): the faster
+                // or changed try waiting first.
+                let first = self
+                    .snapshot
+                    .unit(id)
+                    .and_then(|u| crate::menu::accept_order(u).first().map(|a| a.to_string()));
                 match first {
                     Some(a) => self.jump(Selection::Attempt(id.clone(), a)),
                     None => self.jump(unit),
@@ -4504,6 +4564,12 @@ impl App {
             Action::GenDriver => {
                 if self.chat_connected() {
                     self.chat_gen_driver_item();
+                }
+                Command::None
+            }
+            Action::MakeFaster => {
+                if self.chat_connected() {
+                    self.chat_faster_item();
                 }
                 Command::None
             }
@@ -4627,6 +4693,16 @@ impl App {
         };
     }
 
+    /// `p` accepts an earlier Rust of its piece again (Go back to …).
+    fn going_back(&self, p: &Pending) -> bool {
+        p.act == Act::Accept
+            && p.unit
+                .as_deref()
+                .and_then(|u| self.snapshot.unit(u))
+                .zip(p.attempt.as_deref())
+                .is_some_and(|(u, a)| u.attempt(a).is_some_and(|at| u.earlier_rust(at)))
+    }
+
     /// What an act's card says beyond its dialog, for an act whose dialog
     /// already says all its words: Map the project at length.
     fn act_more(&self, p: &Pending) -> Vec<String> {
@@ -4673,6 +4749,7 @@ impl App {
                     .into(),
             ],
             Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),
+            Act::MakeFaster => self.faster_card(),
             _ => vec!["The dialog says all this act does.".into()],
         }
     }
@@ -4760,7 +4837,9 @@ impl App {
         let (_, mut card) = self.act_words(p);
         // A card that would say only what the dialog says says the rest
         // (the whole-journey check, item 18): the dialog's lines go.
-        if card.iter().all(|l| short.contains(l)) {
+        // Make it faster's card says what the dialog cannot: what the model
+        // is told, what guards it, what it costs, what comes after.
+        if card.iter().all(|l| short.contains(l)) || p.act == Act::MakeFaster {
             card = self.act_more(p);
         }
         // The full words, and what the dialog says that they do not: where
@@ -4950,6 +5029,30 @@ impl App {
                 format!(
                     "{} has a GREEN try waiting for you — open it and Accept it",
                     u.unit.id
+                ),
+                Some(Action::OpenUnit(u.unit.id.clone())),
+            );
+        }
+        // A green try waiting over a piece's Rust in use (the round after
+        // Make it faster, docs/SPEED-BUDGET-DESIGN.md §4): accept it.
+        if let Some((u, a)) = self
+            .snapshot
+            .units
+            .iter()
+            .zip(&self.files.units)
+            .filter(|(_, i)| matches!(i.state, UnitState::Migrated(_) | UnitState::OriginUnknown))
+            .find_map(|(u, _)| u.changed_try().map(|a| (u, a)))
+        {
+            return say(
+                format!(
+                    "Accept {}'s {} try {} — the judge found the same behaviour",
+                    u.unit.id,
+                    if harness_core::attempts::speed_note_by(&a.record) {
+                        "faster"
+                    } else {
+                        "changed"
+                    },
+                    short_id(&a.record.id)
                 ),
                 Some(Action::OpenUnit(u.unit.id.clone())),
             );
@@ -7145,7 +7248,13 @@ pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
         tags.push("asked in chat".into());
     }
     if let Some(seed) = &a.record.seeded_from {
-        tags.push(format!("steer ← {}", short_id(seed)));
+        // A try the harness's speed note steered: said in the screen's
+        // words (docs/SPEED-BUDGET-DESIGN.md §4).
+        if harness_core::attempts::speed_note_by(&a.record) {
+            tags.push(format!("faster try ← {}", short_id(seed)));
+        } else {
+            tags.push(format!("steer ← {}", short_id(seed)));
+        }
     }
     if let (Some(_), AuthorshipView::Human(origin)) = (&a.record.seeded_from, &a.authorship) {
         tags.push(format!("(hand edit {})", short_id(origin)));
@@ -7325,6 +7434,7 @@ pub(crate) mod tests {
             Act::SetBudget,
             Act::AcceptSpeed,
             Act::UnacceptSpeed,
+            Act::MakeFaster,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -7355,7 +7465,8 @@ pub(crate) mod tests {
                 | Act::DropTry
                 | Act::SetBudget
                 | Act::AcceptSpeed
-                | Act::UnacceptSpeed => {}
+                | Act::UnacceptSpeed
+                | Act::MakeFaster => {}
             }
         }
         for act in all {

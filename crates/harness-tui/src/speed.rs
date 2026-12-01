@@ -172,6 +172,30 @@ pub fn change_words(unit: &UnitView, has_provider: bool, ledger_rel: &str) -> St
     )
 }
 
+/// How a slower piece's Rust is made faster when a model made it
+/// (docs/SPEED-BUDGET-DESIGN.md §4): the act on its menu, and the path after
+/// it. `None` for a hand edit or code no recorded try made: [`change_words`]
+/// says their way. Without a provider the act is greyed, in the cockpit's
+/// own words.
+pub fn faster_words(unit: &UnitView, has_provider: bool) -> Option<String> {
+    // A model's try made the Rust in use (harness-core's rule): the act
+    // continues it.
+    if !matches!(unit.in_use, Some(Ok(_))) {
+        return None;
+    }
+    let way = "choose Make it faster — ask in chat, on this piece's menu: a model changes its \
+                Rust from these numbers and the judge checks it behaves the same; then accept the \
+                faster try and measure this piece again";
+    Some(if has_provider {
+        way.to_string()
+    } else {
+        format!(
+            "Make it faster is greyed: {} — with one, {way}",
+            crate::model::NO_PROVIDER
+        )
+    })
+}
+
 /// A unit's rows.
 #[derive(Debug, Clone)]
 pub struct UnitSpeed {
@@ -477,8 +501,15 @@ impl SpeedModel {
                 self.ledger_rel
             ));
         }
-        if advice.next.is_some() {
+        if !advice.differences.is_empty() {
             advice.change = Some(change_words(unit, has_provider, &self.ledger_rel));
+        } else if advice.next.is_some() {
+            // A slower row: a model's Rust is made faster by the act
+            // (docs/SPEED-BUDGET-DESIGN.md §4); a hand edit's as before.
+            advice.change = Some(
+                faster_words(unit, has_provider)
+                    .unwrap_or_else(|| change_words(unit, has_provider, &self.ledger_rel)),
+            );
         }
         advice
     }

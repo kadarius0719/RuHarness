@@ -113,6 +113,10 @@ pub struct AttemptView {
     pub superseded_by: Option<String>,
     /// Who authored it, by its seed lineage.
     pub authorship: AuthorshipView,
+    /// A try that ended `blocked`: the model's own reason, from the reply
+    /// recorded for its last turn ([`status::blocked_words`]); `None` for
+    /// every other try, or when the reply cannot be read.
+    pub blocked_reason: Option<String>,
 }
 
 impl AttemptView {
@@ -131,6 +135,35 @@ impl AttemptView {
     pub fn crate_dir(&self) -> Option<&Path> {
         self.candidate.as_deref().or(self.edit.as_deref())
     }
+}
+
+/// The try behind a piece's Rust in use, as harness-core's
+/// [`attempts::try_in_use`] finds it: what Make it faster continues
+/// (docs/SPEED-BUDGET-DESIGN.md §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InUse {
+    /// The try a speed try is seeded from (the lowest id when several share
+    /// the Rust).
+    pub found: String,
+    /// Every model try whose Rust is the crate, bound to today's inputs.
+    pub sharing: Vec<String>,
+}
+
+/// Why no try behind a piece's Rust in use can be continued
+/// ([`attempts::NoTryInUse`], by id).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoInUse {
+    /// Its Rust in use is a hand edit (the matched try).
+    HandEdited(String),
+    /// The try that made it was judged against older inputs.
+    Unbound {
+        /// That try.
+        id: String,
+        /// The piece's C changed since (else its test program did).
+        source_changed: bool,
+    },
+    /// No recorded try made it.
+    NoMatch,
 }
 
 /// One plan unit.
@@ -191,6 +224,10 @@ pub struct UnitView {
     /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
     /// `harness migrate` refuses it with). `None` = it can move.
     pub cannot_move: Option<String>,
+    /// The try behind its Rust in use (verified or merged, with a crate):
+    /// found, or why none can be continued. `None` when it has no Rust in
+    /// use.
+    pub in_use: Option<Result<InUse, NoInUse>>,
 }
 
 /// A unit's test program (its differential driver), as `harness gen-driver`
@@ -306,6 +343,86 @@ impl UnitView {
     /// The driver-generation attempt with `id`.
     pub fn driver_attempt(&self, id: &str) -> Option<&AttemptRecord> {
         self.driver_attempts.iter().find(|r| r.id == id)
+    }
+
+    /// The tries whose Rust is the piece's Rust in use (the one a new try
+    /// is seeded from first): empty when none can be continued.
+    pub fn in_use_tries(&self) -> Vec<&str> {
+        match &self.in_use {
+            Some(Ok(u)) => std::iter::once(u.found.as_str())
+                .chain(
+                    u.sharing
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|s| *s != u.found),
+                )
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A try seeded from the Rust in use: a new round over it.
+    fn over_in_use(&self, a: &AttemptView) -> bool {
+        a.record
+            .seeded_from
+            .as_deref()
+            .is_some_and(|s| self.in_use_tries().contains(&s))
+    }
+
+    /// The green try waiting on a piece that already has Rust in use: a
+    /// finished green try, bound to today's inputs, not in use, seeded from
+    /// the try in use — a speed try first (docs/SPEED-BUDGET-DESIGN.md §4).
+    pub fn changed_try(&self) -> Option<&AttemptView> {
+        let mut found: Vec<&AttemptView> = self
+            .attempts
+            .iter()
+            .filter(|a| {
+                a.record.outcome == "green"
+                    && a.last_result() == "green"
+                    && a.bound
+                    && !a.record.promoted
+                    && self.over_in_use(a)
+            })
+            .collect();
+        found.sort_by_key(|a| !attempts::speed_note_by(&a.record));
+        found.first().copied()
+    }
+
+    /// The last round to make it faster failed: a finished speed try over
+    /// the Rust in use that did not come back green, with no green one
+    /// waiting and none in progress — the one shown (the first listed).
+    pub fn failed_speed_try(&self) -> Option<&AttemptView> {
+        let speed = |a: &&AttemptView| attempts::speed_note_by(&a.record) && self.over_in_use(a);
+        if self.changed_try().is_some()
+            || self
+                .attempts
+                .iter()
+                .filter(speed)
+                .any(|a| a.record.outcome == "in-progress")
+        {
+            return None;
+        }
+        self.attempts
+            .iter()
+            .filter(speed)
+            .find(|a| a.record.outcome != "green")
+    }
+
+    /// A try that was accepted and has been replaced since: an earlier Rust
+    /// of this piece (its accepted mark stays on its record). Only said
+    /// while the Rust in use is one the harness recorded.
+    pub fn earlier_rust(&self, a: &AttemptView) -> bool {
+        let known = matches!(
+            self.in_use,
+            Some(Ok(_)) | Some(Err(NoInUse::HandEdited(_))) | Some(Err(NoInUse::Unbound { .. }))
+        );
+        known
+            && a.record.promoted
+            && !self.in_use_tries().contains(&a.record.id.as_str())
+            && self
+                .crate_digest
+                .as_deref()
+                .is_some_and(|d| a.record.candidate_digest != d)
     }
 }
 
@@ -606,6 +723,27 @@ fn unit_view(
                 ProvenanceView::Ambiguous(rs.iter().map(|r| r.id.clone()).collect())
             }
         };
+    // The try behind the Rust in use, by harness-core's rule (what
+    // `harness migrate --steer-speed` seeds from).
+    let in_use = crate_digest
+        .as_deref()
+        .filter(|_| matches!(report.status.as_str(), "verified" | "merged"))
+        .map(
+            |digest| match attempts::try_in_use(&records, &unit_source, &driver, digest) {
+                Ok(t) => Ok(InUse {
+                    found: t.found.id.clone(),
+                    sharing: t.sharing.iter().map(|r| r.id.clone()).collect(),
+                }),
+                Err(attempts::NoTryInUse::HandEdited(r)) => Err(NoInUse::HandEdited(r.id.clone())),
+                Err(attempts::NoTryInUse::Unbound { id, source_changed }) => {
+                    Err(NoInUse::Unbound {
+                        id: id.to_string(),
+                        source_changed,
+                    })
+                }
+                Err(attempts::NoTryInUse::NoMatch) => Err(NoInUse::NoMatch),
+            },
+        );
     let authored: Vec<AuthorshipView> = records.iter().map(authorship).collect();
     // A malformed superseded.jsonl is shown as absent here; `bench check`
     // reports it.
@@ -630,6 +768,14 @@ fn unit_view(
                     .find(|s| s.stage == "migrate" && s.attempt == record.id)
                     .map(|s| s.superseded_by.clone()),
                 authorship,
+                blocked_reason: (record.outcome == "blocked")
+                    .then(|| {
+                        let key = &record.turns.last()?.request_key;
+                        let dir = harness_core::waiting::traces_dir(ledger, &record);
+                        let (_, reply) = harness_core::traces::load_recorded(&dir, key).ok()?;
+                        status::blocked_words(&reply.text)
+                    })
+                    .flatten(),
                 record,
             }
         })
@@ -679,6 +825,7 @@ fn unit_view(
         )
         .is_ok_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
+        in_use,
     })
 }
 

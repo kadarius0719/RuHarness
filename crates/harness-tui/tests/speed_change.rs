@@ -140,10 +140,13 @@ fn replace(root: &Path, attempt: &str) {
         "Replace {UNIT}'s verified crate with {}",
         harness_tui::model::short_id(attempt)
     );
+    // An earlier Rust of the piece (accepted once, replaced since) offers
+    // the same replace under its own name (docs/SPEED-BUDGET-DESIGN.md §4).
+    let back = format!("Go back to {}", harness_tui::model::short_id(attempt));
     let item = app
         .menu_items()
         .into_iter()
-        .find(|i| i.label == label)
+        .find(|i| i.label == label || i.label == back)
         .unwrap_or_else(|| panic!("{label} offered"));
     assert_eq!(item.greyed, None, "{label}");
     run(&item.pending.expect("an act").argv);

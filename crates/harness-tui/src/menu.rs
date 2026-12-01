@@ -123,6 +123,9 @@ pub enum Action {
     Budget(Option<u32>),
     /// The picker's What is this?: the budget's card.
     ExplainBudget,
+    /// Make it faster — ask in chat: the sentence typed into the chat's
+    /// input (docs/SPEED-BUDGET-DESIGN.md §4).
+    MakeFaster,
 }
 
 /// The last item of every Enter menu: the row's card.
@@ -232,7 +235,42 @@ fn on_a_piece(act: Act) -> bool {
             | Act::DropTry
             | Act::AcceptSpeed
             | Act::UnacceptSpeed
+            | Act::MakeFaster
     )
+}
+
+/// The tries of `unit` that Accept can take, in the order its Accept item
+/// opens them: the green try waiting over the Rust in use (a speed try
+/// first, [`UnitView::changed_try`]), then the others not yet accepted, then
+/// the earlier Rusts of the piece ([`UnitView::earlier_rust`]).
+pub fn accept_order(unit: &UnitView) -> Vec<&str> {
+    let mut out: Vec<&str> = unit
+        .changed_try()
+        .map(|a| a.record.id.as_str())
+        .into_iter()
+        .collect();
+    let ok = |a: &&crate::model::AttemptView| {
+        a.record.outcome == "green" && a.last_result() == "green" && a.bound
+    };
+    for a in unit
+        .attempts
+        .iter()
+        .filter(ok)
+        .filter(|a| !a.record.promoted)
+    {
+        if !out.contains(&a.record.id.as_str()) {
+            out.push(&a.record.id);
+        }
+    }
+    for a in unit
+        .attempts
+        .iter()
+        .filter(ok)
+        .filter(|a| unit.earlier_rust(a))
+    {
+        out.push(&a.record.id);
+    }
+    out
 }
 
 /// A Next step's reason: its words up to the first " — ".
@@ -409,7 +447,8 @@ impl App {
             | Action::Modify
             | Action::ContinueKept
             | Action::Migrate
-            | Action::GenDriver => true,
+            | Action::GenDriver
+            | Action::MakeFaster => true,
             _ => false,
         };
         if !starts {
@@ -592,6 +631,10 @@ impl App {
         }
         // Its speed against the budget: accept it as it is, or stop.
         self.budget_unit_items(&unit.unit.id, items);
+        // Make it faster (docs/SPEED-BUDGET-DESIGN.md §4): a model item.
+        if let Some(it) = self.faster_item(u) {
+            items.push(it);
+        }
     }
 
     /// An act item: its argv (or why not), greyed while busy.
@@ -688,26 +731,28 @@ impl App {
             recheck.greyed = self.recheck_gate(u);
         }
         items.push(recheck);
-        let acceptable: Vec<&str> = unit
-            .attempts
-            .iter()
-            .filter(|a| {
-                a.record.outcome == "green"
-                    && a.last_result() == "green"
-                    && a.bound
-                    && !a.record.promoted
-            })
-            .map(|a| a.record.id.as_str())
-            .collect();
+        // The tries that can be accepted: not accepted yet, or an earlier
+        // Rust of the piece (accepted, then replaced) — the faster or
+        // changed try waiting first ([`App::accept_order`]).
+        let acceptable: Vec<&str> = accept_order(unit);
         // Accept is confirmed on the attempt, where its code is shown — a
         // unit's view shows the unit crate (review ENG-5): the item opens it.
         match acceptable.as_slice() {
             [] => {}
             [one] => items.push(item(
-                format!(
-                    "Accept {} into {id} (opens it first)",
-                    crate::app::short_id(one)
-                ),
+                match unit.attempt(one) {
+                    Some(a) if unit.earlier_rust(a) && labelled => format!(
+                        "Go back to {} in {id} (opens it first)",
+                        crate::app::short_id(one)
+                    ),
+                    Some(a) if unit.earlier_rust(a) => {
+                        format!("Go back to {} (opens it first)", crate::app::short_id(one))
+                    }
+                    _ => format!(
+                        "Accept {} into {id} (opens it first)",
+                        crate::app::short_id(one)
+                    ),
+                },
                 Action::ChooseAttempt(id.to_string()),
                 None,
             )),
@@ -881,6 +926,17 @@ impl App {
             }
             Selection::Unit(_) | Selection::Crate(_) => {
                 if let Some(u) = owner {
+                    // The pieces that call it, out of date because its Rust
+                    // changed: the way to each one's Re-check.
+                    if matches!(sel, Selection::Unit(_)) {
+                        for id in self.callers_to_recheck(&self.snapshot.units[u].unit.id) {
+                            items.push(item(
+                                format!("Open piece {id}"),
+                                Action::OpenUnit(id),
+                                None,
+                            ));
+                        }
+                    }
                     self.unit_items(u, false, &mut items);
                     // The way out of a question nobody answers.
                     if matches!(sel, Selection::Unit(_)) {
@@ -1079,7 +1135,12 @@ impl App {
         if r.outcome == "green" {
             let replace =
                 r.promoted || matches!(unit.report.status.as_str(), "verified" | "merged");
-            let label = if replace {
+            let label = if unit.earlier_rust(a) {
+                // An earlier Rust of the piece: the same replace, under the
+                // name that says what it does (docs/SPEED-BUDGET-DESIGN.md
+                // §4, "Going back").
+                format!("Go back to {}", crate::app::short_id(id))
+            } else if replace {
                 format!(
                     "Replace {}'s verified crate with {}",
                     unit.unit.id,
@@ -1103,6 +1164,14 @@ impl App {
         }
         if a.is_human() {
             return;
+        }
+        // A speed try that did not come back green: one more round, or the
+        // piece's speed accepted as it is (docs/SPEED-BUDGET-DESIGN.md §4).
+        if unit.failed_speed_try().is_some_and(|f| f.record.id == id) {
+            if let Some(it) = self.faster_item(u) {
+                items.push(it);
+            }
+            self.budget_unit_items(&unit.unit.id, items);
         }
         // Model-backed.
         if finished {
@@ -1214,6 +1283,9 @@ mod tests {
                 "Open piece u-lib",
                 "Show the checks (u-lib)",
                 "Re-check with the judge (u-lib)",
+                // a-28d8 was accepted once and replaced since: an earlier
+                // Rust, offered as Go back (docs/SPEED-BUDGET-DESIGN.md §4).
+                "Go back to a-28d8 in u-lib (opens it first)",
                 "Re-read the project"
             ]
         );
@@ -1226,6 +1298,7 @@ mod tests {
             [
                 "Show the checks",
                 "Re-check with the judge",
+                "Go back to a-28d8 (opens it first)",
                 // Greyed: no workloads file yet.
                 "(Measure this piece's speed)",
                 "Re-read the project"
@@ -1236,6 +1309,7 @@ mod tests {
             [
                 "Show the checks",
                 "Re-check with the judge",
+                "Go back to a-28d8 (opens it first)",
                 "Hand edit",
                 "Re-read the project"
             ]
@@ -1255,7 +1329,7 @@ mod tests {
             [
                 "Hand edit",
                 "Show the checks",
-                "Replace u-lib's verified crate with a-28d8",
+                "Go back to a-28d8",
                 "Compare with the accepted try",
                 "Re-read the project",
                 "Modify with a note"

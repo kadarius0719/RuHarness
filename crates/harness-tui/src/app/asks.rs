@@ -629,6 +629,65 @@ impl App {
                     continue_asks: false,
                 })
             }
+            "harness_steer"
+                if input.get("speed").and_then(Value::as_bool) == Some(true)
+                    || input.get("steer").is_none() =>
+            {
+                // Make it faster (docs/SPEED-BUDGET-DESIGN.md §4): the
+                // harness writes the note, so the call carries none.
+                let speed = input.get("speed").and_then(Value::as_bool) == Some(true);
+                if input.get("steer").is_some() && speed {
+                    return Err(
+                        "give `steer` (your note) or `speed: true` (the harness writes \
+                                the note from the Speed measurement), not both"
+                            .into(),
+                    );
+                }
+                if !speed {
+                    return Err(
+                        "give `steer` (your note, with `from`) or `speed: true` (the \
+                                harness writes the note from the Speed measurement)"
+                            .into(),
+                    );
+                }
+                if !harness_core::plan::is_clean_segment(&unit) {
+                    return Err(format!("{unit:?} is not a plain piece id"));
+                }
+                let u = self
+                    .snapshot
+                    .unit(&unit)
+                    .ok_or_else(|| format!("piece {unit} is not in the plan"))?;
+                // `from` may name the try in use (a short id too); without
+                // it the harness finds it.
+                let from = arg(input, "from").map(|f| self.chat_named_try(&unit, f.to_string()));
+                if let Some(f) = &from {
+                    if !harness_core::plan::is_clean_segment(f) {
+                        return Err(format!("{f:?} is not a plain id"));
+                    }
+                    if u.attempt(f).is_none() {
+                        return Err(u.no_such_try(f));
+                    }
+                }
+                let mut p =
+                    self.act_argv_unchecked(Act::MakeFaster, Some(&unit), from.as_deref(), None)?;
+                chat_shape(&mut p.argv, &model, external);
+                p.label = format!("Make {unit} faster (asked in chat)");
+                p.chat = Some(Box::new(tag(grant)));
+                let from = p.attempt.as_deref().map(short_id).unwrap_or_default();
+                Ok(Request {
+                    words: format!(
+                        "Make {unit} faster from {from} — a model call{}",
+                        if external {
+                            ", answered here in chat"
+                        } else {
+                            ""
+                        }
+                    ),
+                    pending: p,
+                    shown_at: None,
+                    continue_asks: false,
+                })
+            }
             "harness_steer" => {
                 let from = self.chat_named_try(&unit, need("from")?);
                 // A try this piece never had is not "gone": its tries are
@@ -2199,6 +2258,10 @@ fn request_input(p: &Pending) -> Value {
             v["steer"] = json!(p.note.clone().unwrap_or_default());
         }
         Act::Retry => v["attempt"] = json!(p.attempt.clone().unwrap_or_default()),
+        Act::MakeFaster => {
+            v["speed"] = json!(true);
+            v["from"] = json!(p.attempt.clone().unwrap_or_default());
+        }
         _ => {}
     }
     v
@@ -2227,6 +2290,11 @@ fn no_key_held(r: &AttemptRecord) -> String {
     let sample = harness_core::attempts::sample_base(&r.id) != r.id;
     let act = match (&r.seeded_from, &r.steer_note) {
         _ if sample => format!("ask for Retry of {}", r.id),
+        // A speed try: asked the same way (speed: true), its stored note
+        // is reused.
+        (Some(_), Some(_)) if harness_core::attempts::speed_note_by(r) => {
+            format!("ask again to make {} faster (speed: true)", r.unit)
+        }
         (Some(seed), Some(note)) => format!(
             "ask for Modify from {seed} with its recorded note {}",
             json!(fence::untrusted("note", note, fence::STEER_NOTE_CAP))

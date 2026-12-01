@@ -1165,6 +1165,16 @@ and the key bar name `i`. Docs: the cockpit topic (the hint line, `i`, the short
 TUTORIAL's keys table, the guide's quoted screens where the Ready line or a dialog body changed
 (the gate stays green), SCHEMAS's mirror.
 
+**As built (2026-12-01): Make it faster.** A slower piece whose Rust a model made offers **Make it
+faster — ask in chat** under the model line, as **Make the test program — ask in chat** does: it
+types `Make u-lz4hc faster.` into the chat, the chat calls `harness_steer` with `speed: true`, and
+the request line reads `Make u-lz4hc faster from a-2743 — a model call, answered here in chat`;
+its dialog is titled `The chat asks: Make u-lz4hc faster from a-2743?` and shows the
+exact `harness migrate u-lz4hc … --from=… --steer-speed --requester=chat`; `i` there is the act's
+card (what the model is told, what guards it, what it costs, what comes after). Greyed items and
+the Next lines of the path after it follow the screen rules of §9.3–§9.5; the full list is in
+docs/SPEED-BUDGET-DESIGN.md, "As built: step 2, the cockpit".
+
 ### 9.6 A model proposes the features and the workloads (2026-10-20)
 
 The person, at the end of t-benchmark's journey with no features yet: "it would be good to have
