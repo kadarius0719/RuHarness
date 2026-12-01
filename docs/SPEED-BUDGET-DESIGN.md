@@ -186,6 +186,19 @@ the work; a piece whose cost sits in the pieces it calls; the answer coming thro
 cockpit's chat (the person's own two rounds went that way with hand-written notes, whole
 files and all).
 
+**A second round from the harness's own result, through the built command (2026-12-01).**
+On the same copy, `harness migrate u-lz4hc --steer-speed` found the try in use, wrote its
+note from the new rows (1 363 bytes), was resumed with the stored note, and Opus answered
+at ordinary effort: green on the first answer.
+
+| u-lz4hc against the C | the first Rust | after round 1 | after round 2 |
+|---|---|---|---|
+| by hand-written notes, level 12 / level 9 | 35 % / 63 % | 15 % / 32 % | 10 % / 19 % |
+| by the harness's notes alone, level 12 / level 9 | 35 % / 64 % | 14 % / 36 % | **4.9 %** (4.3–6.0 %) / **17 %** (14–18 %) |
+
+So a later round still gains, and the path works end to end on the command line: pose,
+answer, judge, accept, measure.
+
 **Tried and dropped: a build setting.** rust-anything times its Rust with link-time
 optimisation. With `lto = true` and `codegen-units = 1` in the piece's manifest (judged
 green again), the same Rust measured 4.5 % (4.2–4.9 %) and 13 % (12–14 %): no gain.
