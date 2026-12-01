@@ -420,8 +420,8 @@ impl App {
                     ),
                     format!(
                         "Runs the C and {who} again on {on} — the rows that could not tell, were \
-                         \"probably\" or a close call — 31 runs a side. On a busy computer it \
-                         may still not tell.",
+                         \"probably\", a close call, or not sure against your budget — 31 runs \
+                         a side. On a busy computer it may still not tell.",
                     ),
                     m.job(Some(&more), Some(31), false, 1, crates, 1),
                     unit.map_or_else(|| units.clone(), |u| vec![u.to_string()]),

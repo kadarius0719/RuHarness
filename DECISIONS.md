@@ -116,6 +116,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-29 — **A piece no test program can check stays C, read from the record** — a pending piece with no test program whose newest test-program try was answered blocked on today's C stays C, is left out of the pieces that can move, and says so with the model's reason on its row, card, Next line, `state status`, the `migrate` refusal and the chat's read; nothing new is recorded, and asking again stays possible
 - 2026-11-29 — **A test program runs in an empty folder of its own, and a file piece's may use files** — every run of a test program starts in a fresh empty folder, never the project; a file piece's request lifts the ban on files in a section of its own and its test program may use C's stdio file functions there; the files a run leaves are compared between runs, against mutants and between C and Rust; older test programs stay valid; on lz4 the new one caught 17 of 18 planted bugs for 11
 - 2026-11-30 — **Speed on lz4: a slower piece is the person's decision, shown with its numbers** — lz4's first Speed run found one piece, u-lz4hc, 35 % and 63 % slower than the C and the other seven as fast; two notes to the model, each guarded by the judge, brought it to 10 % and 19 % with no `unsafe`; the rule the person set: the harness shows the finding and the choices and the person decides; rows show their own numbers, a re-measure shows what each row was, busy lines name no command
+- 2026-11-30 — **The speed budget: one number per program, three readings, a piece accepted as it is** — an optional budget (2 % at the least) judged on the program as it stands, read as within, over or not sure and never "within" from a stale or noisy row; a slower piece is raised until it is made faster or accepted with the day's figures; a note written by the harness from the measurement alone proven twice on lz4; `unsafe` is not offered and "put it back in C" waits for its own design
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5243,3 +5244,60 @@ soft by nature; the cycles are not. To consider: the C's row shows the quietest 
 current measurements of that C on that workload (each comparison row holds 15), with the
 range. Also seen: for minutes after a build, a system process that checks new programs
 (`syspolicyd`) keeps a core busy, so "quiet" comes later than the build's end.
+
+## 2026-11-30 — The speed budget: one number per program, three readings, a piece accepted as it is
+
+**Seen.** After lz4's Speed run the harness showed a slower piece and told the person to
+write a note about speed to the model; the session wrote it twice by hand. The person's
+rule: the harness shows the trade-off and its choices, the person decides, and no
+hand-written note or separate session is needed. Designed in docs/SPEED-BUDGET-DESIGN.md
+(three drafts in a day: the draft, two proofs on copies of lz4, one critical check by an
+Opus checker against the code, and what was built).
+
+**Decided (the person, 2026-11-30: "go with those").** (1) One optional budget for the
+whole program, how much slower than the C the Rust may be, 2 % at the least. (2) Accepting
+is recorded per piece with the figures of the day; the piece is raised again only if its
+Rust changes or it measures surely worse. (3) `unsafe` in a piece's logic is not offered;
+"put it back in C" comes with its own design. (4) Each round of Make it faster is the
+person's act; the harness never loops by itself.
+
+**The rules as built.** The program as it stands is what the budget judges, on each
+workload (one piece in Rust: its row is the program's). Three readings from the interval,
+by the rule Speed uses to say "slower" with the budget as the line: over when the low end
+is past it, within when the high end is at or under it, otherwise not sure; a row out of
+date or with no estimate is "not judged" and never reads as within. The pieces' own rows
+name who costs it. A piece over the budget on its own is still raised where the program's
+row is not judged (added in the build: a stale row would hide it). With no budget, a piece
+surely slower and not accepted is raised; "probably slower" no longer raises anything.
+The record is `perf/budget.toml`, written by the harness; it is no row's input.
+
+**Rejected.** Accepting by raising the one number (the first draft): accepting 60 % on one
+workload would let every other piece and workload get that slow unseen. Two readings
+(over, else within): a noisy row would read "within". A budget per workload or per piece:
+more to set than "how much margin do I have". Link-time optimisation as a fourth choice:
+tried on lz4, no gain. `unsafe` for speed: the brief's rule, and the judge's structure
+check enforces it. A profiler in the note: both proofs worked without one.
+
+**The proofs (copies of the person's lz4, their project untouched).** A note produced
+from the stored rows alone (the workloads' arguments, the answer and interval, both
+sides' instructions and cycles, a fixed paragraph), answered by Opus from the request
+alone: from the Rust two hand notes had shaped, 10 % and 19 % became 5.4 % and 12 %; from
+the piece's first Rust, at ordinary effort with a neutral brief, 35 % and 64 % became 14 %
+and 36 % (the first hand note: 15 % and 32 %). Both green on the first answer, 36 of 36
+checks, no `unsafe`.
+
+**Left open.** Make it faster is not built (step 2: the note, a flag that finds the try
+in use, the chat's speed mode, five Next lines the check found missing, what a red speed
+try says, an answer-size check for large pieces). The earlier figure is not stored in the
+row (step 3: "was" everywhere, "no clear gain"). "Put it back in C" has no design yet; it
+reverses the 2026-11-29 rejection of a hand-set "stays C", for a reason that did not apply
+then. Unproven: a workload whose arguments do not name the work; a piece whose cost sits
+in the pieces it calls. The accepted date is UTC. Nothing of the cockpit side has been
+seen on a live screen.
+
+**As built and proven.** Two Opus agents (the rules, commands and chat's read; the
+cockpit), reviewed here; one dialog sentence corrected here. Formatting, lints and all
+suites pass on the merged code (299 + 530 + 142 + 94 + 589 tests), and the guide gate.
+On a copy with current rows: over (10 %), within (50 %), not sure (14 % against 13–15 %;
+37 % against 36.75–37.33 %, the ends shown finer so none sits on the budget), accept,
+"over … by pieces you accepted", undo, and the file removed when empty.

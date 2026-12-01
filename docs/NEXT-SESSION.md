@@ -361,8 +361,11 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    main for the command line and the chat** (d8330b3: `harness perf budget [N|none]`,
    `harness perf accept <piece> [--undo]`, the budget's lines at the end of `perf show`, a
    speed line in `state status`; over, within and not sure all seen on real rows of a
-   copy). The cockpit side of step 1 is being built; then Make it faster (step 2), the
-   earlier figure stored in the row (step 3), "put it back in C" (its own design). Also found: a request's 16 384-token answer
+   copy). The cockpit side of step 1 is on main too (the budget line, each row's reading, the
+   Next lines, Set the speed budget…, Accept its speed as it is; the chat's brief no longer
+   lets it advise measuring a try before accepting): **not yet seen on a live screen —
+   the person's rebuild and look come first.** Then Make it faster (step 2), the earlier
+   figure stored in the row (step 3), "put it back in C" (its own design). Also found: a request's 16 384-token answer
    limit is too small for a large piece's whole files (harmless through the hand-off).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
