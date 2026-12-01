@@ -355,10 +355,11 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    took u-lz4hc from 10 % and 19 % to 5.4 % and 12 % on a copy (green on the first answer).
    The person's own project still holds the 10 % and 19 % try. Draft 3 takes in a critical
    check (three readings, Accept per piece, five missing Next lines, "put it back in C" as
-   its own design).    The person said go with them (2026-11-30). The stricter proof is done too: from
-   u-lz4hc's first Rust (35 % and 64 %) the harness's note alone gave 14 % and 36 %, as the
-   first hand note did. Step 1 (the rules, the commands, the chat's read) is being built;
-   then the cockpit side, then Make it faster. Also found: a request's 16 384-token answer
+   its own design). The person took the four decisions of its section 7 as recommended
+   (2026-11-30). The stricter proof is done too: from u-lz4hc's first Rust (35 % and 64 %)
+   the harness's note alone gave 14 % and 36 %, as the first hand note did. Step 1 (the
+   rules, the commands, the chat's read) is being built; then the cockpit side, then Make
+   it faster. Also found: a request's 16 384-token answer
    limit is too small for a large piece's whole files (harmless through the hand-off).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
