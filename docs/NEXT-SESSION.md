@@ -496,6 +496,52 @@ ideas, the first two the ones that matter most to us:
   and listed with the rest kept; files a piece writes compared as output (for `lz4io.c`); the
   report's headline says how much runs in Rust, not only that nothing mismatches.
 
+**Third read, 2026-11-30 (it is at 5.1.0: 682 commits and 64 authors in eleven days, about
+12 000 stars; read through GitHub's pages by an Opus agent, nothing cloned or run).** Its C
+path grew on 2026-11-20 from scalars and strings to buffers with their length, out-pointers
+and structs of scalar fields; state structs, contexts, function pointers and memory the
+function allocates still stay in C ("bridge a small wrapper"), which is where lz4 lives.
+Its one real C proof is ten units of ffmpeg's libavutil, four of them through wrappers.
+What is new and bears on us, most useful first:
+
+- **Speed: it confirms the three choices and has none of the rest.** Its verdict on a slower
+  C unit is "Profile and optimize it, or keep it in C"; its one-command loop leaves a slower
+  port switched off; there is no budget, no recorded "accept", no profiler for C, no loop on
+  speed. Its ffmpeg write-up is the useful part: "A first port is not a fast one"; a second
+  pass (unrolling as the C does, table layout, no `strlen` per call) closed most gaps, each
+  change replayed against the recordings; five timings and the median, under 5 % read as
+  noise, "run it on a quiet machine, run it twice, name the hardware". It builds the Rust
+  with `lto = true` to time it: **to try on lz4** (link-time optimisation and one codegen
+  unit on u-lz4hc's crate), a lever that costs no model call. Its order is measure, then
+  switch on: ours accepts first, which is the "measure a try before accepting" item.
+- **A self-test of the judge.** One command plants wrong ports one at a time (does nothing,
+  a table of the recorded answers, calls the original, exits, prints extra) and tampered
+  recordings, and requires the named check to refuse each; a catch by another check counts
+  as a failure. Ours proves each check in unit tests and proves a test program by planted
+  bugs in the C; it has no end-to-end "plant a cheating crate in a real project" run.
+- **A held-out check.** After the cases pass: a fresh seeded batch, and recorded inputs
+  changed in one place, through both sides. For us the person's features are the held-out
+  check (the model never sees them) and the trap catalogue (first read, 1) is the batch; a
+  piece no feature runs has neither, and the request shows the model its whole test program.
+- **Checks against a port that cheats**: recorded answers written into the code, fewer
+  tests than at its last pass, a process started, a library loaded, a `build.rs`. Ours has
+  the allowed-calls and capabilities checks and a crate whose shape the harness owns; the
+  "answers written into the code" case is not checked.
+- **Found by its own audit (sixteen reviewers, 2026-11-28): past false passes**, among them
+  an empty port passing every case of a function that only changes its arguments or prints,
+  until those were recorded. The lesson for ours: what a test program does not print, the
+  judge does not see; the mutation score is the measure, and it belongs on the card.
+- **An append-only log of every accept, switch and forced pass**, committed with the
+  project, and a reviewer page naming the end state, the intended differences and what
+  stayed in the original. The home for "this slowdown was accepted" and "this piece stays
+  C" beyond one number in a file.
+- **The person's corrections kept and fed to every later prompt** (`RULES.md`): the simple
+  shape of the memory loop already listed from the Messages API read (item 3).
+- Already ours or already listed: where a mismatch first differs and one line per cause
+  (Messages API read, items 2 and 5); a recording that cannot be weakened silently (our
+  verdicts and test programs are bound by digests); stall detection and the known-differences
+  file (second read).
+
 ## Guards while a question is open (the person, 2026-11-27): tasks 1 and 2 built
 
 The person, after being told what to avoid while the chat answers: "we need to put guards in
