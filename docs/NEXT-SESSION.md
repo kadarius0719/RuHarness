@@ -321,16 +321,34 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    green with the person's own details; a new test program for u-lz4io, written by Opus
    through the hand-off under the new rules, catches 17 of 18 planted bugs (11 before), and
    the accepted Rust passes it ("74537 bytes identical …; 21 files identical").
-   **Waiting on the person:** pull and rebuild (their cockpit runs the build of 0675800), then
-   u-bench reads "stays C" and the tool reads as done as far as this version goes. Their own
-   u-lz4io keeps its older test program, which stays valid.
-   **Then, in order:** (1) the cockpit's way to make a test program again for a piece that
-   has one (today only `harness gen-driver <piece> --promote`; the card of a file piece with
-   an older test program should offer it; design first); (2) what the screen says when a
-   re-check turns an accepted piece red (still never seen by the person); (3) u-util's row
-   says only "blocked": it should say its helpers moved with the pieces that use them;
-   (4) the contract's gaps the model named (DECISIONS, the test-program entry, Left open 2),
-   which need a decision because the contract is frozen for every piece.
+   **Seen by the person since (2026-11-29/30):** u-bench reads "stays C (no test found)" and
+   the tool reads 8 of 8. Their own u-lz4io keeps its older test program, which stays valid.
+   **Speed on lz4 (DECISIONS 2026-11-30).** Two workloads on a 41 MB text file
+   (`bench/big.txt`, levels 12 and 9). One piece was slow, u-lz4hc: 35 % and 63 % slower
+   than the C; the other seven as fast. Two steer notes written by hand from the
+   measurement, both green on turn 1: 15 % and 32 %, then **10 % and 19 %** (try
+   a-f8a6c55f9512, accepted, re-check green, all 11 features hold). The person's rule from
+   it: a slower piece is a trade-off the harness shows with its numbers and choices, and the
+   person decides. Built on the way: rows show their own numbers; a re-measure shows which
+   rows are earlier and what a replaced row was; busy lines name no command. Being built at
+   the time of writing: the C's own row says when it was measured on a busy computer, a
+   measurement warns before it starts on a busy one, and "Measure the C again".
+   **Stale in the person's project until they run it:** the two "As it stands" rows (from
+   before both rounds) and the C's `hc12-big` row (3.68 s, timed on a busy machine; 2.32 s
+   is right). One full Speed run on a quiet machine, about 20 minutes, fixes all three.
+   **Then, in order:** (1) **the speed budget and its three choices** (design first, high
+   effort, with the person's go-ahead): a budget set once per program; on a piece over it,
+   Make it faster (the harness hands the measurement to the model; today the note is
+   written by hand), Accept the slowdown (recorded, raised again only if worse), or give up
+   safety there (`unsafe` in the hot path, or leave it in C); with it, measuring a try
+   before accepting and the chat no longer advising that; (2) the cockpit's way to make a
+   test program again for a piece that has one (today only `harness gen-driver <piece>
+   --promote`); (3) what the screen says when a re-check turns an accepted piece red (still
+   never seen by the person); (4) u-util's row says only "blocked": it should say its
+   helpers moved with the pieces that use them; (5) the contract's gaps the model named
+   (DECISIONS, the test-program entry, Left open 2); (6) Speed saying when a workload does
+   not run a piece, and a way to time a fast program under the 64 MiB input cap;
+   (7) `docs/COCKPIT-WRAPPER-DESIGN.md` still quotes the old busy words (lines 252, 389).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 

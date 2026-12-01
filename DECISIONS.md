@@ -115,6 +115,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-29 — **A feature check compares the files a run leaves, and a helper that lacks something means blocked** — every scenario run's folder is looked at before and after; the mixed run must leave the C run's files (bytes, permissions, the times the C sets itself); a scenario may ask for its stdout to be a file; 32 scenarios; `sys.rs` gains a seek on stdout and the model is told to answer blocked, never to write a stand-in
 - 2026-11-29 — **A piece no test program can check stays C, read from the record** — a pending piece with no test program whose newest test-program try was answered blocked on today's C stays C, is left out of the pieces that can move, and says so with the model's reason on its row, card, Next line, `state status`, the `migrate` refusal and the chat's read; nothing new is recorded, and asking again stays possible
 - 2026-11-29 — **A test program runs in an empty folder of its own, and a file piece's may use files** — every run of a test program starts in a fresh empty folder, never the project; a file piece's request lifts the ban on files in a section of its own and its test program may use C's stdio file functions there; the files a run leaves are compared between runs, against mutants and between C and Rust; older test programs stay valid; on lz4 the new one caught 17 of 18 planted bugs for 11
+- 2026-11-30 — **Speed on lz4: a slower piece is the person's decision, shown with its numbers** — lz4's first Speed run found one piece, u-lz4hc, 35 % and 63 % slower than the C and the other seven as fast; two notes to the model, each guarded by the judge, brought it to 10 % and 19 % with no `unsafe`; the rule the person set: the harness shows the finding and the choices and the person decides; rows show their own numbers, a re-measure shows what each row was, busy lines name no command
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5176,3 +5177,48 @@ files). The new test program: 1 171 lines for 215, 74 537 bytes of output for 4 
 format, both several-file compressors, the several-file decompressor and `--list`. The
 accepted Rust of u-lz4io, judged against it: green, "74537 bytes identical (stderr: 3591
 bytes identical); 21 files identical".
+
+## 2026-11-30 — Speed on lz4: a slower piece is the person's decision, shown with its numbers
+
+**Seen (2026-11-29 and 30, the person's lz4 project, Apple M3, rustc 1.94.1).** The first
+Speed run on lz4, two workloads the chat proposed on a 41 MB text file the person made
+(`-12` and `-9`; lz4's fast level cannot be timed: 14 MB in 0.02 s, and an input is capped
+at 64 MiB). The program as it stood: 35 % slower at level 12 and 63 % at level 9. All of it
+was one piece, u-lz4hc (35 % and 62 %); the other seven read "about as fast", two of them
+"can't tell: ±2.2 %". The cause, read in the Rust by hand: the piece keeps the C's pointer
+arithmetic as addresses over up to four memory regions and checks every read, and the
+hash-chain search does several such reads per candidate. Two steer notes, each written by
+hand from the measurement and each answered green on the first turn with all 36 checks:
+after the first (a fast path for the main region) 15 % and 32 %; after the second (the
+search works on the main region's slice directly, one range check per candidate) 10 %
+(9.3–11 %) and 19 % (17–20 %). Memory equal to the C's throughout; no `unsafe` in the
+piece's logic. Cost of the two rounds: about $8.3 of plan usage, 12 minutes of model time.
+What the screens got wrong on the way: a row said "about as fast" with no number (the
+person: "isn't helpful here"); a re-measure showed old and new rows with nothing to tell
+them apart; busy lines showed a command's name; the chat told the person to measure a try
+before accepting it, which the product cannot do; a full run started while a test suite
+was running left the C's own row at 3.68 s for 2.32 s.
+
+**Decided (the person, 2026-11-29).** A finding of this kind is a trade-off, not a defect:
+the harness shows it with its numbers and the choices, and the person decides ("for
+performant systems … a no-go"; with more margin "they may prefer the memory safety over all
+else"). No hand-written note and no separate session should be needed to act on it. Built
+so far toward that: every row shows its own numbers (both CPU times, the small difference
+inside "about as fast"); the Next line says how far a measurement is; during a re-measure
+the rows not yet reached read "earlier", the row being timed says so, and a replaced row
+says what it was ("· was slower 32 %") when the workload, the C and the computer are the
+same; busy lines and the "another command is changing this project" refusal say what is
+happening in the screen's words.
+
+**Not built yet (to design, in this order).** (1) A speed budget set once per program, and
+on a piece over it the three choices as acts: make it faster (the measurement handed to
+the model by the harness, the judge guarding, measured again after the accept), accept the
+slowdown (recorded, raised again only if it gets worse), or give up safety in that piece
+(allow `unsafe` in its hot path, or leave it in C). (2) Measuring a try before accepting
+it. (3) Saying when a workload does not run a piece at all (the feature map's probed build
+could tell). (4) A way to time a fast program under the input cap.
+
+**As built and proven.** The row words, the re-measure marks and the busy words: one Opus
+agent each, reviewed here; formatting, lints, all suites and the guide gate pass (577
+cockpit tests). Seen on the person's screen: the numbers of both rounds, "being accepted",
+"measuring". The "earlier" and "was" marks are proven by tests only.
