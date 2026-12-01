@@ -1,106 +1,153 @@
-# The speed budget — design (2026-11-30, draft 2)
+# The speed budget — design (2026-11-30, draft 3)
 
-**Status: draft, not built.** Written after lz4's first Speed run (DECISIONS 2026-11-30). It
-adds to `docs/PERF-DESIGN.md` (how Speed measures) and changes none of it. The person's
-decisions it needs are listed in section 7.
+**Status: draft, not built.** Written after lz4's first Speed run (DECISIONS 2026-11-30),
+proven in part on a copy of lz4 (section 6), and revised after a critical check against
+the code (section 9). It adds to `docs/PERF-DESIGN.md` and replaces one thing in it: the
+next step of a slower row in §3.11 ("Modify the try with a note about speed (give these
+numbers)"). The person's decisions it needs are in section 7.
 
 ## 1. The problem, in plain words
 
 Speed found that one lz4 piece's Rust made the program 35 % and 63 % slower than the C. That
 is not a defect the judge can settle: the Rust behaves the same. It is a trade-off, and the
 person's rule is that the harness shows it with its numbers and the choices, and the person
-decides. Today the harness shows the numbers and then says "Modify the try with a note
-about speed (give these numbers)": the person has to write that note. On lz4 the session
-wrote it twice, after reading the Rust by hand (63 % to 32 % to 19 %). That hand-written
-step is the gap this design closes.
+decides. Today the harness shows the numbers and tells the person to write a note about
+speed to the model. On lz4 the session wrote that note twice, after reading the Rust by
+hand (63 % to 32 % to 19 %). That hand-written step is the gap this design closes.
 
 ## 2. What the person sees
 
-One number, set once per program: **how much slower than the C the Rust may be.**
+Two sentences carry the whole idea:
 
-- **Within the budget.** A slower piece is listed with its numbers, in the ordinary colour.
-  Nothing asks for action. The Speed header reads `Budget: up to 20 % slower than the C —
-  the program is within it (19 % on hc9-big)`.
-- **Over the budget.** The Speed row, the piece's row and the Next line say so in the
-  attention colour: `The program is 32 % slower than the C on hc9-big — over your budget of
-  20 %. u-lz4hc is the piece that costs it.` The piece offers three acts:
-  1. **Make it faster** — a model changes the Rust, the judge checks it behaves the same.
-  2. **Accept the slowdown** — set the budget to what was measured (`Set the budget to
-     33 %`).
-  3. **Put it back in C** — the program runs this piece in C again; its Rust is kept.
-- **No budget yet.** Today's behaviour, with one more line: `Say how much slower is
-  acceptable: Set the speed budget`. Every slower piece still offers Make it faster.
+- **The budget** (optional, one number per program): how much slower than the C the Rust
+  may be. Below it, nothing is raised.
+- **Above it**, each piece that costs the time is raised until the person either makes it
+  faster or accepts it.
 
-The harness never picks among the three. It never loops on its own: each round of Make it
-faster is the person's act, and it costs model usage.
+On every workload the program reads one of three ways, never fewer:
+
+- **within your budget** — the measurement is sure of it;
+- **over your budget** — the measurement is sure of it; in the attention colour, with the
+  pieces that cost it named, the largest first;
+- **not sure** — the estimate straddles the budget: `measure again with 31 runs`.
+
+A row that is out of date, could not tell, or was timed on the slower cores is never
+counted as "within": the line says `not judged — measure the program as it stands`.
+
+A piece that costs the time offers two acts:
+
+1. **Make it faster** — a model changes the Rust, the judge checks it behaves the same.
+2. **Accept this piece as it is** — recorded with today's figures; it is not raised again
+   unless its Rust changes or it measures surely worse than what was accepted.
+
+With no budget set, every piece that is surely slower and not accepted is raised as today,
+with the same two acts, and one more line: `Say how much slower is acceptable: Set the
+speed budget`. The harness never picks, and never loops on its own.
+
+A third choice, putting a piece back in C, is wanted and is not in the first build
+(section 5).
 
 ## 3. The rules
 
-**The budget.** A whole number of percent, 0 to 1000, in `perf/budget.toml` beside the
-workloads file (`schema_version = 1`, `percent = 20`), written by the harness and readable
-by a person. No file means no budget. Command line: `harness perf budget` prints it,
-`harness perf budget 20` sets it, `harness perf budget none` removes it. It is not part of
-any row's inputs: changing it makes no measurement out of date.
+**The file.** `perf/budget.toml` in the tool's ledger (one per program), written by the
+harness, readable by a person: `schema_version = 1`, an optional `percent`, and one
+`[[accepted]]` entry per accepted piece (the piece, the digest of its Rust, the high end
+accepted on each workload, the date). It is not an input of any row: changing it makes no
+measurement out of date. It gets a schema row, a strict capped read, and a place in the
+chat's Speed read, so the chat cannot contradict the screen.
 
-**What it judges.** Every current row that times Rust against the C, on every workload:
-the program as it stands, and each piece (a piece's row is the whole program with only
-that piece in Rust, so every figure is a slowdown of the program). A row that is out of
-date is not judged: the Next line asks to measure it.
+**The smallest budget is 2 %**, the line under which Speed already says "about as fast".
+A smaller number is refused with that reason.
 
-**Over or within.** A row is over the budget only when the measurement is sure of it: the
-low end of its interval is above the budget (`slower 19 % (17–20 %)` is over a budget of
-15, within a budget of 17). This is the same caution Speed already uses before it says
-"slower". A row that cannot tell is never over.
+**What is judged: the program as it stands**, on each workload. With one piece in Rust,
+that piece's row is the program's. When the program's row leaves pieces out, the line says
+so. The pieces' own rows do not pass or fail the budget: they name who costs it (a piece
+whose own row on that workload is surely slower). When no piece is slower alone: `no piece
+is slower alone — it is how they work together`.
 
-**Who costs it.** When the program as it stands is over, the pieces named are those whose
-own row on that workload is slower, the largest first.
+**Over, within, not sure.** One function in `harness-core` decides, for the command line,
+the cockpit and the chat alike. It is the rule Speed already uses to say "slower", with the
+budget as the line instead of 2 %: over when the low end of the interval is above the
+budget (on rows timed partly on the slower cores, when both of the row's two measures
+agree); within when the high end is at or below it; otherwise not sure. A shown end never
+sits on the budget (the rounding treats the budget as a boundary).
 
-**Accept the slowdown** is not a separate record. It sets the budget to the high end of the
-worst current interval, rounded up to a whole percent. A later measurement is flagged only
-if it is surely over that. One number is the whole of the person's decision.
+**An accepted piece** is not raised while its Rust is the one accepted. Measured again, it
+is raised only if it is surely above what was accepted plus the 2 % line: `slower than when
+you accepted it (19 % then, 31 % now)`. When its Rust changes the acceptance lapses. When
+the program is over the budget only by pieces the person accepted, the line says so in the
+ordinary colour.
 
 ## 4. Make it faster
 
-Offered on a piece with a current slower row. Greyed, with the reason and the way out,
-when its rows are out of date (`measure it first`), when its Rust in use was not written
-by a model (the hand-edit path stays as it is), or while a question is open on the piece.
+**Offered** on a piece whose current row is surely slower ("probably slower" is not enough
+to spend a model call on). Greyed, each with its true reason and a way out, when: its rows
+are out of date (`measure it first`); a question is open on it; its Rust in use was edited
+by hand (the hand-edit path stays); the try behind its Rust cannot be continued (its files
+are gone, or it was judged against an older test program — said as that, never as "not
+written by a model").
 
-**What runs.** A new try from the try in use, with a note the harness writes from the
-stored rows: `harness migrate <piece> --from <try in use> --steer-speed`. In the cockpit it
-is a chat ask like Make the test program, answered through the hand-off. The try records
-that its note came from the measurement.
+**What runs.** `harness migrate <piece> --steer-speed`: the harness finds the try in use
+itself (any of several tries that share the Rust), writes the note from the stored rows,
+stores the note in the try's record on the first call and reuses it when the hand-off is
+resumed, and marks the try as steered by a speed note. It is refused together with
+`--steer`. In the cockpit it is a chat ask; the chat's steer tool gets a speed mode that
+takes no note, so the chat cannot reword it.
 
-**The note** is one function of the stored rows (in `harness-core`'s `perf`), so the same
-measurement always gives the same words. Per slower workload: the program's arguments, the
-answer with its interval, the instructions and cycles of both sides (on lz4 the Rust ran
-twice the C's instructions for the same output: the most useful single fact), and memory.
-Then a fixed paragraph: work out from the arguments which functions these runs spend their
-time in; the usual causes in translated Rust (a check repeated per element, a byte read
-where the C reads a word, a bounds check the compiler cannot lift out of the loop, a value
-rebuilt each iteration, a helper too large to inline); keep the behaviour byte for byte;
-keep `logic.rs` free of `unsafe`. No profiler: the model reads the workload's arguments and
-its own code. Section 6 says how that is proven before anything is built.
+**The note** is one function of the stored rows, always under the 2 000-byte limit of a
+steer note: the three worst workloads at most; per workload the program's arguments (cut
+and escaped: they are the person's free text), the answer with its interval, the
+instructions and cycles of both sides, memory; the computer; any earlier speed try of this
+Rust that failed, by its failed check (which also makes the request a new one). Then a
+fixed paragraph: work out from the arguments which functions these runs spend their time
+in, and say so when the arguments do not tell; the usual causes in translated Rust; keep
+the behaviour byte for byte; keep `logic.rs` free of `unsafe`. No profiler.
 
-**The path after it**, each step on the Next line, none of them new machinery: green →
-Accept it (the judge found the same behaviour) → Re-check the pieces that call it →
-Measure this piece's speed (its Rust changed) → the row shows the new figure beside the old
-(`slower 10 % · was slower 15 %`). If it is not faster: `not faster than before — accept
-a-94c9 again to go back`. If a round gained less than two points: `the last round gained
-little — accept the slowdown, or put it back in C`.
+**The path after it needs new Next lines.** The check found five places where today's
+screen would say something else or nothing; each is part of this build:
 
-## 5. Put it back in C
+1. a green try waiting on a piece that already has Rust: `Accept the faster try a-26dc —
+   the judge found the same behaviour`;
+2. right after the accept, on the piece: `Re-check the 2 pieces that call it`;
+3. then: `Measure this piece's speed — its Rust changed` (today: "nothing to do");
+4. then, on the Speed row: `Measure the program as it stands — a piece's Rust changed`;
+5. where "over your budget" sits among the Speed row's lines: after "behaves differently",
+   before "cannot tell yet".
 
-The third choice, and the largest to build. `unsafe` in the piece's logic is **not**
-offered: the brief allows `unsafe` only at the boundary shim, and the judge's structure
-check enforces it. A person who wants the C's speed in one piece gets it by keeping that
-piece in C, which gives up memory safety there and nowhere else.
+**A speed try that comes back red or blocked** reads: `the faster version did not keep the
+behaviour — the Rust in use is unchanged`, with the model's reason when blocked, and
+offers one more round, or accepting the piece as it is.
 
-The act undoes an accept: the program links the piece's C again, the piece reads `stays C
-(your choice)` and is left out of the pieces that can move, its tries are kept (accepting
-one brings the Rust back), and the pieces that call it need a re-check, as after any
-accept. It needs a recorded decision (unlike a piece no test program can check, which is
-read from the ledger) and its own short design when it is built: what the record is, what
-`state status` says, and how it differs from a piece that was never moved.
+**Going back** after a round that made it slower uses the act that exists, under its real
+name on the earlier try: `Replace u-lz4hc's Rust with a-94c9` (a full check, a re-check of
+its callers, a new measurement: its dialog says so).
+
+**Before it ships:** the request tells a model it may answer in 16 384 tokens, and a large
+piece's two files need about 25 000. Through the chat nothing enforces it (the person's
+two rounds on u-lz4hc carried whole files that way); a direct call would be cut off. The
+limit grows with the piece, or the reply carries only what changed.
+
+**Left out of the first build:** "the last round gained little" and "not faster than
+before". Both need the earlier figure, which a new measurement replaces; the cockpit
+remembers it only while it is open ("· was slower 32 %"). Storing it in the row (a new
+version of the results file) brings both, and "was" on the command line: step 3 of the
+order of work.
+
+## 5. Put it back in C (its own design, after this one)
+
+`unsafe` in a piece's logic is not offered: the brief allows `unsafe` only at the boundary
+shim and the judge's structure check enforces it. A person who needs the C's speed in one
+piece gets it by keeping that piece in C.
+
+It is not "undo an accept". What links a piece's Rust into the program is one rule (the
+piece is verified and its crate is there), read by the program's build, the callers'
+records, the feature checks, the count of pieces in Rust and Speed. The choice needs a
+record of its own that each of those honours, that a new plan does not lose, and that
+keeps the piece out of the pieces left to move; the callers need a re-check; the piece's
+Speed rows must read `stays C (your choice)`, not "over"; bringing the Rust back must be
+one act. It also reverses a rejection of 2026-11-29 ("a status the person sets by hand"),
+for a reason that did not apply then: nothing in the ledger says a person chose the C for
+its speed. Until it is designed and built, the screen does not offer it.
 
 ## 6. Proof before building
 
@@ -116,48 +163,56 @@ the request alone, judged, accepted on the copy and measured on a quiet machine.
 | level 9 | 63 % | 32 % | 19 % | **12 %** (11–13 %) |
 
 Green on the first answer, 36 of 36 checks, no `unsafe` in the logic. The model found the
-hot loop itself (the hash-chain candidate loop) and named what it changed: two flags the C
-fixes at compile time made compile-time parameters, the bytes of the cheap pre-test
-computed once per best length instead of per candidate, the match-length loop cut into two
-equal windows so its steps carry no check. The Rust's instructions for the same output fell
-from 2.03 to 1.66 times the C's at level 9, and from 1.69 to 1.32 at level 12. **The
-premise holds: no profiler is needed for a first version.**
+hot loop itself and named what it changed. The Rust's instructions for the same output
+fell from 2.03 to 1.66 times the C's at level 9, and from 1.69 to 1.32 at level 12.
 
-What the proof does not show: it is one piece and one round; the answer came from an Opus
-subagent at high effort, not from the cockpit's chat, and its brief told it to take its
-time; a later round will gain less.
+**What this does not prove**, and the check was right to say so: the round started from
+Rust two hand-written notes had already shaped; the answer came from an Opus subagent at
+high effort, not the cockpit's chat; the workloads' arguments (`-9`, `-12`) name the work
+outright. **Still to run before step 2 is built:** one round from the first try (the 63 %
+one) with the harness's note alone. If it gains little, the note needs more (a profile of
+where the time goes) and section 4 is revised.
 
 **Tried and dropped: a build setting.** rust-anything times its Rust with link-time
 optimisation. With `lto = true` and `codegen-units = 1` in the piece's manifest (judged
-green again), the same Rust measured 4.5 % (4.2–4.9 %) and 13 % (12–14 %): no gain worth a
-fourth choice. The manifest stays as it is.
-
-**Found on the way.** The request tells the model it may answer in 16 384 tokens, and this
-piece's two files in full need about 25 000. Through the hand-off nothing enforces the
-limit; a direct call to a model would be cut off. To fix before Make it faster is used
-with a live provider: a larger limit for large pieces, or a reply that carries only what
-changed.
+green again), the same Rust measured 4.5 % (4.2–4.9 %) and 13 % (12–14 %): no gain.
 
 ## 7. For the person to decide
 
-1. **One budget for the whole program**, judged on every workload (not one per workload,
-   not one per piece). Recommended: one number is what "how much margin do I have" means.
-2. **Accepting a slowdown raises the budget**, with no separate list of accepted pieces.
-   Recommended: one number to read and to change.
-3. **No `unsafe` option; the third choice is the C.** Recommended, and the brief's rule.
-4. **Each round is the person's act**; the harness never loops by itself. Recommended:
-   every round costs model usage (about $3 to $5 on lz4) and gains less than the last.
+1. **One optional budget for the whole program**, the smallest being 2 %. Recommended.
+2. **Accepting is recorded per piece**, with the figures of the day. (Draft 2 said
+   "accepting raises the budget". The check showed what that does: accepting 60 % on one
+   workload would let every other piece and workload get that slow with nothing raised.)
+3. **No `unsafe` option; "put it back in C" comes with its own design**, after the first
+   build. Until then the screen offers two choices, not three.
+4. **Each round is the person's act**; the harness never loops by itself (each costs about
+   $3 to $5 on lz4 and gains less than the last).
 
 ## 8. Order of work
 
-1. The proof of section 6 (done 2026-11-30).
-2. The budget: the file, the command, the words on the Speed view, the rows and the Next
-   line, on the command line and in the cockpit.
-3. Make it faster: the note, the flag, the chat ask, the Next lines after it.
-4. Put it back in C, after its own short design.
+1. The budget, the three readings and Accept: the file, `harness perf budget [N|none]`,
+   `harness perf accept <piece>` (and its undo), the lines in `perf show` and `state
+   status`, the Speed view, the rows and the Next lines.
+2. Make it faster, after the second proof of section 6: the note, `--steer-speed`, the
+   chat's speed mode, the five Next lines, the reply-size fix.
+3. The earlier figure stored in the row: "was" everywhere, "no clear gain", "not faster
+   than before".
+4. Put it back in C: its design, then its build.
 
-## 9. Not in this design
+## 9. The check (2026-11-30)
+
+One Opus checker read draft 2 against the code. Taken into this draft: three readings
+instead of two; one judging function shared by every surface, with the both-measures rule
+and the 2 % floor; the program's row decides and the pieces' rows name who costs it; stale
+rows never read "within"; Accept per piece, not a raised budget; the five missing Next
+lines; the try in use that cannot be continued; red and blocked speed tries; the note's
+length and escaping; the chat's speed mode and the stored note; the command for every act;
+the proof's limits and a second proof; "put it back in C" taken out of the first build
+with the list of what its design must settle. Left for the build: whether setting the
+budget takes the writer lock while a measurement runs; naming the computer on the budget
+line; budgets over 100 % in the "3.7× as slow" form; the header fitted to 54 columns.
+
+## 10. Not in this design
 
 A profiler. A budget per workload. Measuring a try before it is accepted (wanted next: the
-chat has twice told a person to do it). Any loop without the person. Memory as a budget
-(Speed reports it; lz4's is equal to the C's).
+chat has twice told a person to do it). Any loop without the person. Memory as a budget.
