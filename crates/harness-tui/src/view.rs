@@ -2739,7 +2739,14 @@ fn speed_row_lines(
             // A measured row's own numbers, then its answer, as wide as the
             // pane allows (memory goes first, then the CPU time); uncoloured,
             // so "about as fast"'s small difference never reads as a finding.
-            spans.push(Span::raw(row.words.line(room)));
+            // The C's row measured on a busy computer needs attention: its
+            // line ends with the mark, in the attention colour.
+            let style = if row.words.busy.is_some() {
+                attention()
+            } else {
+                Style::default()
+            };
+            spans.push(Span::styled(row.words.line(room), style));
         }
         _ => {
             spans.push(Span::styled(row.words.short.clone(), muted()));
@@ -2992,7 +2999,12 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
             Style::default(),
         ));
         for d in &row.words.details {
-            lines.extend(wrapped(d, width, label_role()));
+            let style = if row.words.busy.as_ref() == Some(d) {
+                attention()
+            } else {
+                label_role()
+            };
+            lines.extend(wrapped(d, width, style));
         }
         lines.extend(wrapped(&row.measured_on, width, label_role()));
         if !row.out_of_date.is_empty() {
@@ -10894,6 +10906,82 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.select(Selection::Project);
         let screen = text(&render(&mut app, 160, 40));
         assert!(screen.contains("· 1 out of date — see Speed"), "{screen}");
+    }
+
+    /// [`write_speed_results`] with the C's row on big-text measured on a
+    /// busy computer: a fifth of each run's work on the slower cores, at
+    /// load 18.
+    fn write_busy_c(app: &App) -> App {
+        use harness_core::perf::results as res;
+        let app = write_speed_results(app, false);
+        let root = app.config.target.clone();
+        let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&root));
+        let path = res::program_path(&perf);
+        let mut program = res::read_program(&path).unwrap().unwrap();
+        let c = program
+            .c_alone
+            .iter_mut()
+            .find(|r| r.workload == "big-text")
+            .unwrap();
+        for r in c.c.iter_mut().flatten() {
+            r.p_instructions = r.instructions.map(|i| i / 5 * 4);
+            r.load = Some(1800);
+        }
+        res::write_program(&path, &program).unwrap();
+        crate::app::tests::app_of_path(&root)
+    }
+
+    /// The C's row measured on a busy computer (change of 2026-11-30): its
+    /// line ends with the mark in the attention colour, its full words say
+    /// why, and Speed's Next step names the workload; a quiet one says
+    /// none of it.
+    #[test]
+    fn a_c_row_measured_on_a_busy_computer_is_marked() {
+        let app = app_of("targets/zopfli", "speed-busy");
+        let quiet = write_speed_results(&app, false);
+        assert!(quiet.speed.busy_c().is_empty());
+        let next = quiet.advice(&Selection::Speed).unwrap();
+        assert!(!next.text.contains("busy"), "{next:?}");
+        let mut app = write_busy_c(&app);
+        assert_eq!(app.speed.busy_c(), ["big-text"]);
+        app.select(Selection::Speed);
+        let buffer = render(&mut app, 160, 40);
+        let screen = text(&buffer);
+        assert!(
+            screen.contains("big-text    CPU 1.22 s · 12.4 MB · measured on a busy computer"),
+            "{screen}"
+        );
+        let y = (0..buffer.area.height)
+            .find(|&y| {
+                runs(&buffer, y)
+                    .iter()
+                    .any(|r| r.text.contains("12.4 MB · measured on a busy computer"))
+            })
+            .expect("the marked row");
+        let run = runs(&buffer, y)
+            .into_iter()
+            .find(|r| r.text.contains("12.4 MB · measured on a busy computer"))
+            .unwrap();
+        assert_eq!(Some(run.fg), attention().fg, "the attention colour");
+        // The many-small row is not marked, nor coloured.
+        assert!(!screen.contains("many-small  too short · busy"), "{screen}");
+        let next = app.advice(&Selection::Speed).unwrap();
+        assert_eq!(
+            next.line(),
+            "Next: The C's time on big-text was measured on a busy computer — Measure speed \
+             again when it is quiet"
+        );
+        // The focused row's full words give the sentence.
+        app.focus = Focus::View;
+        app.link = Some(0);
+        let screen = text(&render(&mut app, 200, 60));
+        assert!(
+            screen.contains(
+                "measured while the computer was busy (load about 18 on 4 fast cores, about 20 % \
+                 of the work on the slower cores)"
+            ),
+            "{screen}"
+        );
     }
 
     #[test]

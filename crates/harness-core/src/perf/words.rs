@@ -126,6 +126,13 @@ pub struct RowWords {
     /// "about as fast" carries its small difference inside it, `about as
     /// fast (0.4 % less time)` — never a finding of its own.
     pub wide: String,
+    /// Set only on the C alone's row when its own runs say it was measured
+    /// on a busy computer (most of a run's work off the fast cores, or the
+    /// load past the cores): the sentence that says so, also the first of
+    /// [`Self::details`]. The short and wide forms then end with the mark
+    /// (`· busy computer`, `· measured on a busy computer`). `None` on
+    /// every other row.
+    pub busy: Option<String>,
 }
 
 impl RowWords {
@@ -627,6 +634,7 @@ fn fixed(headline: String, short: &str, rank: (u8, f64), answer: &'static str) -
         offers_more_runs: false,
         numbers: Vec::new(),
         wide: short.into(),
+        busy: None,
     }
 }
 
@@ -804,12 +812,25 @@ fn baseline(row: &Row, _cx: &Context) -> RowWords {
     if let Some(i) = ins_med {
         parts.push(format!("{} instructions", count(i)));
     }
-    let short = match (cpu_med, mem_med) {
+    let mut short = match (cpu_med, mem_med) {
         (Some(t), Some(m)) => format!("CPU {} · {}", seconds(t), bytes(m)),
         (Some(t), None) => format!("CPU {}", seconds(t)),
         _ => "measured".into(),
     };
-    let mut details = vec![format!("{} runs", row.runs.unwrap_or(0))];
+    let mut wide = short.clone();
+    let mut details = Vec::new();
+    let busy = busy_baseline(row);
+    if let Some(b) = &busy {
+        // The mark ends every form: the narrow one gives up the memory for
+        // it, never the mark.
+        wide = format!("{wide} · measured on a busy computer");
+        short = match cpu_med {
+            Some(t) => format!("CPU {} · busy computer", seconds(t)),
+            None => "measured · busy computer".into(),
+        };
+        details.push(b.clone());
+    }
+    details.push(format!("{} runs", row.runs.unwrap_or(0)));
     // A short run is under both legs of the floor (§3.5 step 2).
     if row.short == Some(true) {
         details.push(
@@ -820,13 +841,14 @@ fn baseline(row: &Row, _cx: &Context) -> RowWords {
     RowWords {
         headline: parts.join(" · "),
         details,
-        wide: short.clone(),
+        wide,
         short,
         rank: (14, 0.0),
         answer: "baseline",
         shift: None,
         offers_more_runs: false,
         numbers: Vec::new(),
+        busy,
     }
 }
 
@@ -956,6 +978,7 @@ fn measured(row: &Row, cx: &Context) -> RowWords {
         offers_more_runs: offers,
         numbers,
         wide,
+        busy: None,
     }
 }
 
@@ -997,26 +1020,9 @@ fn share_rule(c: &[Run], o: &[Run], row: &Row) -> (Answer, Option<Shift>, Option
             return (Answer::Faster, Some(raw), Some(format!("cycles; {note}")));
         }
     }
-    let load = stats::median(
-        &all.iter()
-            .map(|r| r.load.map(|l| l as f64 / 100.0))
-            .collect::<Vec<_>>(),
-    );
+    let load = median_load(all.iter().copied());
     let fast = row.inputs.computer.fast_cores;
-    let parallelism = [c, o]
-        .iter()
-        .filter_map(|side| {
-            let ratios: Vec<Option<f64>> = side
-                .iter()
-                .map(|r| match (r.cpu_us, r.wall_us) {
-                    (Some(cu), Some(w)) if w > 0 => Some(cu as f64 / w as f64),
-                    _ => None,
-                })
-                .collect();
-            stats::median(&ratios)
-        })
-        .fold(1.0f64, f64::max)
-        .ceil();
+    let parallelism = parallelism(&[c, o]);
     let busy = load.map(|l| {
         format!(
             "the computer may have been busy (load about {} on {fast} fast cores)",
@@ -1030,6 +1036,140 @@ fn share_rule(c: &[Run], o: &[Run], row: &Row) -> (Answer, Option<Shift>, Option
         None => design.to_string(),
     };
     (Answer::SlowCores, None, Some(format!("{note} — {cause}")))
+}
+
+/// The median load the runs recorded, in load units (the stored
+/// hundredths ÷ 100); `None` when no run recorded one.
+fn median_load<'r>(runs: impl IntoIterator<Item = &'r Run>) -> Option<f64> {
+    stats::median(
+        &runs
+            .into_iter()
+            .map(|r| r.load.map(|l| l as f64 / 100.0))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The program's own parallelism: the ceiling of the largest side's median
+/// CPU time over clock time, at least 1.
+fn parallelism(sides: &[&[Run]]) -> f64 {
+    sides
+        .iter()
+        .filter_map(|side| {
+            let ratios: Vec<Option<f64>> = side
+                .iter()
+                .map(|r| match (r.cpu_us, r.wall_us) {
+                    (Some(cu), Some(w)) if w > 0 => Some(cu as f64 / w as f64),
+                    _ => None,
+                })
+                .collect();
+            stats::median(&ratios)
+        })
+        .fold(1.0f64, f64::max)
+        .ceil()
+}
+
+/// Below this median share of a run's instructions on the fast cores, a
+/// C-alone row on a computer with two kinds of cores was measured on a busy
+/// computer: more than 5 % of a typical run's work was done elsewhere. A
+/// quiet M3 keeps about 99.8 % there; a busy one about 82 %.
+pub const BUSY_FAST_SHARE: f64 = 0.95;
+
+/// The C-alone row's own runs read as measured on a busy computer: on a
+/// computer with two kinds of cores, when the median share of each run's
+/// instructions done on the fast cores is under [`BUSY_FAST_SHARE`]; on one
+/// with one kind, when the median load less the program's own parallelism
+/// is at least the cores. The values it needs absent (no fast-core counts,
+/// no load, no core count): not busy — never guessed. The sentence the
+/// full words give when it is busy.
+fn busy_baseline(row: &Row) -> Option<String> {
+    let c = row.c.as_deref().unwrap_or_default();
+    let computer = &row.inputs.computer;
+    let load = median_load(c);
+    let slower = if computer.two_kinds {
+        let shares: Vec<Option<f64>> = c
+            .iter()
+            .map(|r| match (r.p_instructions, r.instructions) {
+                (Some(p), Some(i)) if i > 0 => Some(p as f64 / i as f64),
+                _ => None,
+            })
+            .collect();
+        let fast = stats::median(&shares)?;
+        if fast >= BUSY_FAST_SHARE {
+            return None;
+        }
+        Some(1.0 - fast)
+    } else {
+        let l = load?;
+        let cores = computer.fast_cores;
+        if cores == 0 || l - parallelism(&[c]) < cores as f64 {
+            return None;
+        }
+        None
+    };
+    let mut facts = Vec::new();
+    if let Some(l) = load {
+        let kind = if computer.two_kinds {
+            "fast cores"
+        } else {
+            "cores"
+        };
+        facts.push(format!(
+            "load about {} on {} {kind}",
+            l.round() as u64,
+            computer.fast_cores
+        ));
+    }
+    if let Some(s) = slower {
+        facts.push(format!(
+            "about {} % of the work on the slower cores",
+            (s * 100.0).round() as u64
+        ));
+    }
+    Some(format!(
+        "measured while the computer was busy ({}): on a quiet computer this time is lower — \
+         measure the C again when it is quiet",
+        facts.join(", ")
+    ))
+}
+
+/// Whether the computer is busy now: its 1-minute load average `load` at
+/// least its `cores` (all of them, of either kind). On an M3 (8 cores) at
+/// load 5.5–7.9, 99.5 % of the work stayed on the fast cores; at 15–21 it
+/// did not. `None`: the load could not be read — not busy.
+pub fn busy_now(load: Option<f64>, cores: usize) -> bool {
+    load.is_some_and(|l| cores > 0 && l >= cores as f64)
+}
+
+/// How the busy-now warning opens, in the dialog and in the run's message.
+pub const BUSY_NOW_OPENING: &str = "The computer is busy now";
+
+fn busy_now_head(load: f64, cores: usize) -> String {
+    format!(
+        "{BUSY_NOW_OPENING}, or was until a moment ago (load about {} on {cores} cores): times \
+         measured now will read high",
+        load.round() as u64
+    )
+}
+
+/// The warning a Measure dialog opens with when [`busy_now`] (the load
+/// average trails by about a minute, hence "or was until a moment ago");
+/// `None` when it is not busy.
+pub fn busy_now_words(load: Option<f64>, cores: usize) -> Option<String> {
+    let l = load.filter(|_| busy_now(load, cores))?;
+    Some(format!(
+        "{}. Wait until it is quiet, or measure anyway.",
+        busy_now_head(l, cores)
+    ))
+}
+
+/// The same warning as `perf run`'s progress message, said once before the
+/// first row; `None` when it is not busy.
+pub fn busy_now_message(load: Option<f64>, cores: usize) -> Option<String> {
+    let l = load.filter(|_| busy_now(load, cores))?;
+    Some(format!(
+        "{} — cancel and measure when it is quiet, or let it run",
+        busy_now_head(l, cores)
+    ))
 }
 
 /// The small difference inside "about as fast": `0.4 % less time`, `0.4 %
@@ -1440,6 +1580,7 @@ fn too_short(row: &Row, cx: &Context) -> RowWords {
         shift: None,
         offers_more_runs: false,
         numbers: Vec::new(),
+        busy: None,
     }
 }
 
@@ -1511,6 +1652,7 @@ fn behaves_differently(row: &Row, cx: &Context) -> RowWords {
         offers_more_runs: false,
         numbers: Vec::new(),
         wide: short.into(),
+        busy: None,
     }
 }
 
@@ -1543,6 +1685,7 @@ fn run_failed(row: &Row, cx: &Context) -> RowWords {
         offers_more_runs: false,
         numbers: Vec::new(),
         wide: format!("run failed: {kind}"),
+        busy: None,
     }
 }
 
@@ -3517,6 +3660,7 @@ mod tests {
             offers_more_runs: false,
             numbers: Vec::new(),
             wide: String::new(),
+            busy: None,
         };
         let base = row(Vec::new(), Vec::new(), "macos-v6-pnorm", false);
         let of = |outcome: &str| {
@@ -3799,5 +3943,210 @@ mod tests {
         );
         assert!(w.numbers.is_empty());
         assert_eq!(w.line(80), "about as fast (0.4 % less time)");
+    }
+
+    /// One run of the C alone as the M3 measured it: 26.1 billion
+    /// instructions, `share` of them on the fast cores, `cpu` seconds at
+    /// `cpu / wall` = `ratio`, the load in hundredths.
+    fn m3_run(cpu: f64, share: f64, load: Option<u32>, ratio: f64) -> Run {
+        let ins: u64 = 26_100_000_000;
+        let cycles = (cpu * 4.05e9) as u64;
+        Run {
+            instructions: Some(ins),
+            p_instructions: Some((ins as f64 * share) as u64),
+            cycles: Some(cycles),
+            p_cycles: Some((cycles as f64 * share) as u64),
+            cpu_us: Some((cpu * 1e6).round() as u64),
+            wall_us: Some((cpu * 1e6 / ratio).round() as u64),
+            memory: Some(7_000_000),
+            load,
+            end: "exit 0".into(),
+            ..Run::default()
+        }
+    }
+
+    /// The C alone's row of these runs on a computer of `fast_cores`, two
+    /// kinds or one.
+    fn c_alone_row(runs: Vec<Run>, two_kinds: bool, fast_cores: u32) -> Row {
+        let mut r = row(runs, Vec::new(), "macos-v6-pnorm", false);
+        r.outcome = "baseline".into();
+        r.other = None;
+        r.inputs.computer.two_kinds = two_kinds;
+        r.inputs.computer.fast_cores = fast_cores;
+        r
+    }
+
+    const C_SIDE: Context = Context {
+        side: Side::C,
+        ..UNIT
+    };
+
+    /// The M3's two measurements of the same C on the same workload (4
+    /// fast cores, 4 slow): quiet, load 4.1–5.4 and a median of 99.8 % of
+    /// the work on the fast cores; busy, load 15–21 and 82 % — with the
+    /// load recorded or not.
+    fn m3_rows(load: bool) -> (Row, Row) {
+        let l = |v: u32| load.then_some(v);
+        let quiet_cpu = [
+            2.28, 2.29, 2.30, 2.31, 2.31, 2.32, 2.32, 2.33, 2.34, 2.36, 2.40, 2.45, 2.50, 2.58,
+            2.63,
+        ];
+        let quiet_share = [
+            0.94, 0.99, 0.995, 0.996, 0.997, 0.997, 0.998, 0.998, 0.998, 0.999, 0.999, 1.0, 1.0,
+            1.0, 1.0,
+        ];
+        let quiet_load = [
+            409, 420, 430, 440, 450, 460, 470, 480, 490, 500, 505, 510, 520, 530, 537,
+        ];
+        let busy_cpu = [
+            2.99, 3.10, 3.25, 3.40, 3.50, 3.60, 3.65, 3.68, 3.75, 3.85, 3.95, 4.00, 4.10, 4.20,
+            4.23,
+        ];
+        let busy_share = [
+            0.62, 0.70, 0.74, 0.76, 0.78, 0.80, 0.81, 0.82, 0.84, 0.86, 0.88, 0.90, 0.93, 0.96,
+            0.99,
+        ];
+        let busy_load = [
+            1516, 1600, 1650, 1700, 1720, 1750, 1780, 1800, 1820, 1850, 1900, 1950, 2000, 2050,
+            2091,
+        ];
+        let quiet = (0..15)
+            .map(|i| m3_run(quiet_cpu[i], quiet_share[i], l(quiet_load[i]), 0.99))
+            .collect();
+        // The runs in the reverse order of their shares: the median is the
+        // values', not the order's.
+        let busy = (0..15)
+            .map(|i| m3_run(busy_cpu[i], busy_share[14 - i], l(busy_load[i]), 0.85))
+            .collect();
+        (c_alone_row(quiet, true, 4), c_alone_row(busy, true, 4))
+    }
+
+    #[test]
+    fn the_cs_row_measured_on_a_busy_computer_says_so_and_a_quiet_one_does_not() {
+        let (quiet, busy) = m3_rows(true);
+        let q = words(&quiet, &C_SIDE);
+        assert_eq!(q.busy, None);
+        assert_eq!(q.short, "CPU 2.33 s · 7.00 MB");
+        assert_eq!(q.line(80), "CPU 2.33 s · 7.00 MB");
+        assert_eq!(q.details, ["15 runs"]);
+        assert_eq!(q.answer, "baseline");
+        let b = words(&busy, &C_SIDE);
+        let sentence =
+            "measured while the computer was busy (load about 18 on 4 fast cores, about \
+                        18 % of the work on the slower cores): on a quiet computer this time is \
+                        lower — measure the C again when it is quiet";
+        assert_eq!(b.busy.as_deref(), Some(sentence));
+        assert_eq!(b.details, [sentence, "15 runs"]);
+        assert_eq!(
+            b.headline,
+            "CPU about 3.68 s here today (varies with load) · 7.00 MB · 2.61e10 instructions"
+        );
+        assert_eq!(b.answer, "baseline", "the MCP's closed set is unchanged");
+        assert_eq!(b.rank, q.rank);
+        // Every form keeps the mark: wide, then the narrow form gives up the
+        // memory for it.
+        assert_eq!(
+            b.line(80),
+            "CPU 3.68 s · 7.00 MB · measured on a busy computer"
+        );
+        assert_eq!(b.short, "CPU 3.68 s · busy computer");
+        assert!(b.short.chars().count() <= SHORT_WIDTH);
+        for width in [49, 30, 26, 10] {
+            assert_eq!(b.line(width), b.short, "{width}");
+        }
+        // The CLI prints the sentence under the row.
+        let lines = cli_lines("the C", "hc12-big", &b).join("\n");
+        assert!(
+            lines.contains("measured while the computer was busy"),
+            "{lines}"
+        );
+        // Without the load recorded: the share alone says it.
+        let (quiet, busy) = m3_rows(false);
+        assert_eq!(words(&quiet, &C_SIDE).busy, None);
+        assert_eq!(
+            words(&busy, &C_SIDE).busy.as_deref(),
+            Some(
+                "measured while the computer was busy (about 18 % of the work on the slower \
+                 cores): on a quiet computer this time is lower — measure the C again when it is \
+                 quiet"
+            )
+        );
+        // No fast-core counts on a two-kinds computer: not busy, whatever
+        // the load.
+        let (_, mut busy) = m3_rows(true);
+        for r in busy.c.iter_mut().flatten() {
+            r.p_instructions = None;
+        }
+        assert_eq!(words(&busy, &C_SIDE).busy, None);
+        // At the line: a median of exactly 95 % on the fast cores is quiet,
+        // just under it busy.
+        let at = |share: f64| {
+            let runs = (0..15)
+                .map(|_| m3_run(2.5, share, Some(500), 0.99))
+                .collect();
+            words(&c_alone_row(runs, true, 4), &C_SIDE).busy
+        };
+        assert_eq!(at(0.951), None);
+        assert!(at(0.949).is_some());
+        // Only the C alone's row: a measured row never carries the mark.
+        let (_, mut measured) = m3_rows(true);
+        measured.outcome = "measured".into();
+        measured.other = measured.c.clone();
+        assert_eq!(words(&measured, &UNIT).busy, None);
+    }
+
+    #[test]
+    fn on_one_kind_of_core_the_load_past_the_programs_own_threads_decides() {
+        // Eight cores of one kind; every run at `load` hundredths with
+        // `threads` the CPU time over the clock time.
+        let w = |load: Option<u32>, threads: f64| {
+            let runs = (0..15).map(|_| m3_run(2.5, 1.0, load, threads)).collect();
+            words(&c_alone_row(runs, false, 8), &C_SIDE).busy
+        };
+        assert_eq!(
+            w(Some(1800), 0.9).as_deref(),
+            Some(
+                "measured while the computer was busy (load about 18 on 8 cores): on a quiet \
+                 computer this time is lower — measure the C again when it is quiet"
+            )
+        );
+        // One thread: 9 − 1 is 8, busy; 8.99 − 1 is not.
+        assert!(w(Some(900), 1.0).is_some());
+        assert_eq!(w(Some(899), 1.0), None);
+        // Two threads of its own: 10 − 2 is 8, busy; 9.5 − 2 is not.
+        assert!(w(Some(1000), 2.0).is_some());
+        assert_eq!(w(Some(950), 2.0), None);
+        // A quiet machine, and no load recorded: not busy.
+        assert_eq!(w(Some(480), 1.0), None);
+        assert_eq!(w(None, 1.0), None);
+        // No core count: never guessed.
+        let runs = (0..15).map(|_| m3_run(2.5, 1.0, Some(5000), 1.0)).collect();
+        assert_eq!(words(&c_alone_row(runs, false, 0), &C_SIDE).busy, None);
+    }
+
+    #[test]
+    fn busy_now_is_the_load_at_the_cores() {
+        assert!(busy_now(Some(8.0), 8));
+        assert!(!busy_now(Some(7.99), 8));
+        assert!(busy_now(Some(18.2), 8));
+        assert!(!busy_now(None, 8));
+        assert!(!busy_now(Some(5.0), 0));
+        assert_eq!(busy_now_words(Some(7.9), 8), None);
+        assert_eq!(busy_now_message(None, 8), None);
+        assert_eq!(
+            busy_now_words(Some(18.2), 8).as_deref(),
+            Some(
+                "The computer is busy now, or was until a moment ago (load about 18 on 8 cores): \
+                 times measured now will read high. Wait until it is quiet, or measure anyway."
+            )
+        );
+        assert_eq!(
+            busy_now_message(Some(8.0), 8).as_deref(),
+            Some(
+                "The computer is busy now, or was until a moment ago (load about 8 on 8 cores): \
+                 times measured now will read high — cancel and measure when it is quiet, or let \
+                 it run"
+            )
+        );
     }
 }

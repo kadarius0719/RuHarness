@@ -529,10 +529,13 @@ impl App {
                 "nothing measured yet — press Enter and choose Measure speed",
                 Some(Action::Act(Act::Measure)),
             ),
-            Group::COnly => advice(
-                "only the C is measured: a piece is measured once its Rust is verified",
-                None,
-            ),
+            Group::COnly => match busy_c(model) {
+                Some(a) => a,
+                None => advice(
+                    "only the C is measured: a piece is measured once its Rust is verified",
+                    None,
+                ),
+            },
             Group::Units { .. } => {
                 if let Some(w) = model.comparable(&SideKey::AsItStands).into_iter().next() {
                     advice(
@@ -544,6 +547,8 @@ impl App {
                         "some rows cannot tell yet — Measure again with 31 runs",
                         Some(Action::Act(Act::MeasureMore)),
                     )
+                } else if let Some(a) = busy_c(model) {
+                    a
                 } else if let Some(u) = model.units.iter().find(|u| {
                     u.rows.iter().any(|r| {
                         r.out_of_date.is_empty()
@@ -564,4 +569,22 @@ impl App {
             }
         })
     }
+}
+
+/// Speed's Next step when the C's time on some workloads was measured on a
+/// busy computer (their rows carry the mark): those workloads named, and
+/// the way out. `None` when no C row carries it.
+fn busy_c(model: &crate::speed::SpeedModel) -> Option<Advice> {
+    let busy = model.busy_c();
+    if busy.is_empty() {
+        return None;
+    }
+    Some(advice(
+        format!(
+            "the C's time on {} was measured on a busy computer — Measure speed again when it is \
+             quiet",
+            busy.join(", ")
+        ),
+        Some(Action::Act(Act::Measure)),
+    ))
 }

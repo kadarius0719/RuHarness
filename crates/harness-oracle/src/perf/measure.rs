@@ -72,6 +72,11 @@ pub struct PerfRequest {
     pub runs: Option<u32>,
     /// Only the program as it stands.
     pub as_it_stands_only: bool,
+    /// The computer's 1-minute load average as the caller read it before
+    /// the run ([`super::load::load_now`]; `None`: not read). At or past
+    /// all the cores, the run says once, before it builds or measures, that
+    /// times measured now will read high — it never refuses or waits.
+    pub load_now: Option<f64>,
 }
 
 impl PerfRequest {
@@ -777,6 +782,11 @@ pub fn perf_run(
     // The results first: a units folder that is a link or not a folder is
     // refused before anything is built, read or written (§3.9).
     let mut store = Store::load(perf_dir, workloads)?;
+    // A busy computer, said once before anything is built: the builds that
+    // follow raise the load themselves, so it is read before them.
+    if let Some(m) = perf_words::busy_now_message(req.load_now, super::load::cores_now()) {
+        progress.message(&m);
+    }
     let ledger = Ledger::of(target);
     let host = HostDirs::from_env()?;
     let launcher = launcher::launcher(&host, &mut |w: &str| progress.message(w))?;
@@ -2647,16 +2657,37 @@ mod tests {
             messages: Vec::new(),
             rows: Vec::new(),
         };
+        // Measured on a busy computer (the load given, never read here): the
+        // run says so once, before anything else, and measures all the same.
         let summary = perf_run(
             &target,
             &plan,
             &facts,
             &workloads,
             &perf_dir,
-            &PerfRequest::default(),
+            &PerfRequest {
+                load_now: Some(1e6),
+                ..PerfRequest::default()
+            },
             &mut second,
         )
         .expect("the run goes on past the missing input");
+        let busy = |s: &Seen| {
+            s.messages
+                .iter()
+                .filter(|m| m.starts_with("The computer is busy now"))
+                .count()
+        };
+        assert_eq!(busy(&seen), 0, "no load given: no warning");
+        assert_eq!(busy(&second), 1, "{:?}", second.messages);
+        assert!(
+            second.messages[0].ends_with(
+                "times measured now will read high — cancel and measure when it is quiet, or \
+                 let it run"
+            ),
+            "{:?}",
+            second.messages
+        );
         let shown: Vec<(&str, &str)> = second
             .rows
             .iter()

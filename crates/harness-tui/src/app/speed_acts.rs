@@ -24,6 +24,12 @@ pub(super) const LAUNCHER_WAIT: Duration = Duration::from_millis(250);
 /// `wait`: `None` when it did not come in time (the thread runs on and its
 /// answer is dropped) or the thread could not start.
 fn ask_within<T: Send + 'static>(probe: fn() -> T, wait: Duration) -> Option<T> {
+    ask(probe)?.recv_timeout(wait).ok()
+}
+
+/// `probe` asked on a thread of its own: where its answer will come
+/// (`None` when the thread could not start).
+fn ask<T: Send + 'static>(probe: fn() -> T) -> Option<std::sync::mpsc::Receiver<T>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("harness-tui-launcher".into())
@@ -33,7 +39,7 @@ fn ask_within<T: Send + 'static>(probe: fn() -> T, wait: Duration) -> Option<T> 
             let _ = tx.send(probe());
         })
         .ok()?;
-    rx.recv_timeout(wait).ok()
+    Some(rx)
 }
 
 /// Whether `harness` is this cockpit's own build: the `harness` next to
@@ -252,18 +258,30 @@ impl App {
     /// the `harness` the act runs is the cockpit's own build
     /// ([`App::harness_own_build`]): another build may name another version
     /// folder, so its answer is not known here.
+    ///
+    /// `busy` says whether the computer is busy now (the dialog passes
+    /// [`App::busy_probe`], [`harness_oracle::perf_busy_now_words`] outside
+    /// tests): its warning, asked off the UI thread the same way and waited
+    /// for at most `wait`, opens the body; late or not busy, nothing does.
     pub(super) fn measure_words(
         &self,
         p: &Pending,
         probe: fn() -> LauncherCache,
+        busy: fn() -> Option<String>,
         wait: Duration,
     ) -> (String, Vec<String>) {
+        // Both asked at once: the dialog waits `wait` at most for each, side
+        // by side.
+        let started = std::time::Instant::now();
+        let busy = ask(busy);
         let launcher = if self.harness_own_build {
             ask_within(probe, wait)
         } else {
             None
         };
-        self.measure_words_with(p, launcher)
+        let left = wait.saturating_sub(started.elapsed());
+        let busy = busy.and_then(|rx| rx.recv_timeout(left).ok()).flatten();
+        self.measure_words_with(p, launcher, busy)
     }
 
     /// [`Self::measure_words`] given what the run makes of perf's launcher
@@ -272,11 +290,14 @@ impl App {
     /// and the dialog names the cache it builds; current: neither (§3.11
     /// "and — when stale — the launcher cache"); cannot use: the plain
     /// estimate, and that perf will refuse and why; not known: the plain
-    /// estimate and the hedge "the first time, or after an update".
+    /// estimate and the hedge "the first time, or after an update". `busy`:
+    /// the warning that the computer is busy now, the body's first line
+    /// (the quiet line stays at its end; the act stays confirmable).
     fn measure_words_with(
         &self,
         p: &Pending,
         launcher: Option<LauncherCache>,
+        busy: Option<String>,
     ) -> (String, Vec<String>) {
         let m = &self.speed;
         let units = &m.measurable;
@@ -470,6 +491,9 @@ impl App {
             "Keep the computer quiet while it measures — other work makes the numbers noisier."
                 .into(),
         );
+        if let Some(b) = busy {
+            body.insert(0, b);
+        }
         (title, body)
     }
 
@@ -839,10 +863,10 @@ mod tests {
                 .into_iter()
                 .collect();
             let p = app.act_argv(act, unit, None, None).expect("offered");
-            let (_, built) = app.measure_words_with(&p, Some(LauncherCache::Current));
-            let (_, not_built) = app.measure_words_with(&p, Some(LauncherCache::WillBuild));
-            let (_, unknown) = app.measure_words_with(&p, None);
-            let (_, cannot) = app.measure_words_with(&p, cannot_use());
+            let (_, built) = app.measure_words_with(&p, Some(LauncherCache::Current), None);
+            let (_, not_built) = app.measure_words_with(&p, Some(LauncherCache::WillBuild), None);
+            let (_, unknown) = app.measure_words_with(&p, None, None);
+            let (_, cannot) = app.measure_words_with(&p, cannot_use(), None);
             assert!(!says_launcher(&built), "built: {built:?}");
             assert_eq!(
                 not_built[1].replace(cold, ""),
@@ -884,9 +908,9 @@ mod tests {
             // The C's time not known: no figure, the launcher's build still
             // said with its seconds.
             app.speed.c_clock.clear();
-            let (_, built) = app.measure_words_with(&p, Some(LauncherCache::Current));
-            let (_, not_built) = app.measure_words_with(&p, Some(LauncherCache::WillBuild));
-            let (_, cannot) = app.measure_words_with(&p, cannot_use());
+            let (_, built) = app.measure_words_with(&p, Some(LauncherCache::Current), None);
+            let (_, not_built) = app.measure_words_with(&p, Some(LauncherCache::WillBuild), None);
+            let (_, cannot) = app.measure_words_with(&p, cannot_use(), None);
             assert!(
                 built[1].starts_with("The C's time is not known yet"),
                 "{built:?}"
@@ -903,6 +927,63 @@ mod tests {
             );
             assert_eq!(cannot[1], built[1], "cannot use: no build counted");
         }
+    }
+
+    /// A computer busy now (the probe injected, never the machine's own
+    /// load): every Measure dialog opens with the warning and keeps the
+    /// quiet line at its end; the short dialog keeps it first, then what
+    /// runs and how long; quiet, none of it. The act stays offered.
+    #[test]
+    fn a_busy_computer_opens_the_measure_dialog_with_its_warning() {
+        if !cfg!(target_os = "macos") {
+            // Measure is greyed off macOS: no dialog opens.
+            return;
+        }
+        fn busy() -> Option<String> {
+            harness_core::perf::words::busy_now_words(Some(18.0), 8)
+        }
+        let warning = busy().expect("busy at load 18 on 8 cores");
+        assert!(warning.starts_with("The computer is busy now, or was until a moment ago"));
+        let mut app = measurable_app("speed-busy-now");
+        app.speed.c_clock = [("big-text".to_string(), 0.01), ("many-small".into(), 0.01)]
+            .into_iter()
+            .collect();
+        for (act, unit) in [
+            (Act::Measure, None),
+            (Act::Measure, Some("u001-katajainen")),
+        ] {
+            let p = app.act_argv(act, unit, None, None).expect("offered");
+            let (_, quiet) = app.measure_words_with(&p, Some(LauncherCache::Current), None);
+            let (_, loud) =
+                app.measure_words_with(&p, Some(LauncherCache::Current), Some(warning.clone()));
+            assert_eq!(loud[0], warning);
+            assert_eq!(loud[1..], quiet[..], "the rest as when quiet");
+            assert!(
+                loud.last().unwrap().starts_with("Keep the computer quiet"),
+                "{loud:?}"
+            );
+            // Through the dialog's own probe.
+            app.busy_probe = busy;
+            let (_, short) = app.dialog_words(&p);
+            assert_eq!(short.len(), 3, "{short:?}");
+            assert_eq!(short[0], warning);
+            assert_eq!(short[1..], quiet[0..2]);
+            assert_eq!(app.act_words(&p).1[0], warning);
+            app.busy_probe = || None;
+            let (_, short) = app.dialog_words(&p);
+            assert!(!short.iter().any(|l| l == &warning), "{short:?}");
+            assert_eq!(short[0], quiet[0]);
+        }
+        // Busy, the act is still offered and confirmable.
+        app.busy_probe = busy;
+        app.select(crate::tree::Selection::Speed);
+        let items = app.menu_items();
+        let measure = items
+            .iter()
+            .find(|i| i.label == "Measure speed")
+            .expect("offered");
+        assert_eq!(measure.greyed, None, "{measure:?}");
+        assert!(measure.pending.is_some());
     }
 
     /// The launcher check never holds a dialog: a slow answer is waited
@@ -938,13 +1019,13 @@ mod tests {
             .act_argv(Act::Measure, None, None, None)
             .expect("offered");
         let started = std::time::Instant::now();
-        let (_, words) = app.measure_words(&p, slow_cache, LAUNCHER_WAIT);
+        let (_, words) = app.measure_words(&p, slow_cache, || None, LAUNCHER_WAIT);
         assert!(
             started.elapsed() < Duration::from_secs(3),
             "the dialog waited {:?}",
             started.elapsed()
         );
-        assert_eq!(words, app.measure_words_with(&p, None).1, "the hedge");
+        assert_eq!(words, app.measure_words_with(&p, None, None).1, "the hedge");
     }
 
     /// The Measure dialog asks the machine's own launcher cache and reads
@@ -969,15 +1050,20 @@ mod tests {
             LauncherCache::Current => LauncherCache::WillBuild,
             _ => LauncherCache::Current,
         };
-        let (_, right) = app.measure_words_with(&p, Some(cached));
-        let (_, wrong) = app.measure_words_with(&p, Some(other));
-        let (_, late) = app.measure_words_with(&p, None);
+        let (_, right) = app.measure_words_with(&p, Some(cached), None);
+        let (_, wrong) = app.measure_words_with(&p, Some(other), None);
+        let (_, late) = app.measure_words_with(&p, None, None);
         assert_ne!(right, wrong);
         // A loaded machine may answer late: the dialog is asked again.
         let words = (0..5)
             .map(|_| {
-                app.measure_words(&p, harness_oracle::perf_launcher_cache, LAUNCHER_WAIT)
-                    .1
+                app.measure_words(
+                    &p,
+                    harness_oracle::perf_launcher_cache,
+                    || None,
+                    LAUNCHER_WAIT,
+                )
+                .1
             })
             .find(|w| *w != late)
             .unwrap_or(late.clone());
@@ -1019,13 +1105,19 @@ mod tests {
         let p = app
             .act_argv(Act::Measure, None, None, None)
             .expect("offered");
-        let hedge = app.measure_words_with(&p, None).1;
-        let current_words = app.measure_words_with(&p, Some(LauncherCache::Current)).1;
+        let hedge = app.measure_words_with(&p, None, None).1;
+        let current_words = app
+            .measure_words_with(&p, Some(LauncherCache::Current), None)
+            .1;
         assert_ne!(hedge, current_words);
-        let words = app.measure_words(&p, current, Duration::from_secs(30)).1;
+        let words = app
+            .measure_words(&p, current, || None, Duration::from_secs(30))
+            .1;
         assert_eq!(words, hedge, "another build: not known");
         app.harness_own_build = true;
-        let words = app.measure_words(&p, current, Duration::from_secs(30)).1;
+        let words = app
+            .measure_words(&p, current, || None, Duration::from_secs(30))
+            .1;
         assert_eq!(words, current_words, "its own build: the answer");
     }
 

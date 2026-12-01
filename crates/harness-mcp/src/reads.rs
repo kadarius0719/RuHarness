@@ -194,7 +194,9 @@ fn two(v: f64) -> Value {
 /// not checked here. `judged` false (a C-alone or as-it-stands row without
 /// facts: the head's `program_checked`): `current` is `null` — not known —
 /// unless a reason was found all the same (then `false`, the reasons
-/// listed). The C alone's adds its median CPU time and memory.
+/// listed). The C alone's adds its median CPU time and memory, and
+/// `busy_computer: true` only when its own runs say it was measured on a
+/// busy computer.
 pub fn speed_row(r: &SpeedRow, c_alone: bool, judged: bool) -> Value {
     let row = &r.row;
     let mut v = json!({
@@ -235,6 +237,11 @@ pub fn speed_row(r: &SpeedRow, c_alone: bool, judged: bool) -> Value {
         };
         v["cpu_seconds"] = median(|r| r.cpu_us).map_or(Value::Null, |us| two(us / 1e6));
         v["memory_bytes"] = median(|r| r.memory).map_or(Value::Null, |b| json!(b.round() as u64));
+        // Only when true: its own runs say it was measured on a busy
+        // computer, so its time reads high.
+        if r.words.busy.is_some() {
+            v["busy_computer"] = json!(true);
+        }
     }
     v
 }
@@ -1365,6 +1372,27 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&json!("rust")));
+        assert!(c.get("busy_computer").is_none(), "only when true: {c}");
+        // The C measured with most of its work off the fast cores: the row
+        // says it was measured on a busy computer.
+        let mut busy = row(false);
+        for r in busy.c.iter_mut().flatten() {
+            r.p_instructions = r.instructions.map(|i| i / 5 * 4);
+            r.p_cycles = r.cycles.map(|c| c / 5 * 4);
+        }
+        res::write_program(
+            &res::program_path(&perf),
+            &ProgramResults {
+                c_alone: vec![busy],
+                ..ProgramResults::default()
+            },
+        )
+        .unwrap();
+        let snap = adopted_load(&root).unwrap();
+        let s = status(&snap, json!({}), Value::Null, None).unwrap();
+        let c = &s["speed"]["c_alone"][0];
+        assert_eq!(c["busy_computer"], true, "{c}");
+        assert_eq!(c["answer"], "baseline");
         let _ = std::fs::remove_dir_all(&root);
     }
 

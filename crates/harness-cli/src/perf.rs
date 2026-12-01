@@ -182,6 +182,9 @@ pub(crate) fn cmd_run(
         workloads: workload_ids,
         runs,
         as_it_stands_only,
+        // Read before anything is built: the run warns once when the
+        // computer is busy now, and measures all the same.
+        load_now: harness_oracle::load_now(),
     };
     let mut progress = Progress {
         workloads: &workloads,

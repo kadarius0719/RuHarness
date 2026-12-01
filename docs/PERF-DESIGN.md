@@ -468,6 +468,22 @@ one), never onto a unit's or the as-it-stands row. Its words: "the C: CPU about 
 (varies with load) · 12.4 MB · 1.21e10 instructions". The View's "The original C" lines read these
 rows, C-side outcomes shown there once. Event side `c`.
 
+*As built 2026-11-30: a busy computer.* A comparison row is protected from a busy computer by its
+alternation (and the share rule); the C alone's is not, and its CPU time is printed as a plain
+number. Real data on an M3 (4 fast, 4 slow cores), one C and one workload, 26.1e9 instructions every
+run: quiet, load 4.1–5.4, a median 99.8 % of each run's instructions on the fast cores, CPU median
+2.33 s; busy (a test suite running), load 15–21, a median 82 %, CPU median 3.68 s. The load alone
+is a poor signal on macOS (4–5 on a quiet machine with the cockpit open). So a `baseline` row is
+judged on its own runs, on every read (`words.rs`, `busy_baseline`): on a two-kinds computer, busy
+when the median of `p_instructions / instructions` is below 0.95; on a one-kind computer, when the
+median load less the program's own parallelism (as the share rule computes it) is at least
+`fast_cores`; the values absent, not busy. A busy row's words gain `RowWords::busy` (the sentence,
+also its first detail: "measured while the computer was busy (load about 18 on 4 fast cores, about
+18 % of the work on the slower cores): on a quiet computer this time is lower — measure the C again
+when it is quiet"), its wide form ends "· measured on a busy computer" and its short form "CPU 3.68 s
+· busy computer"; `answer` stays `baseline`, and harness-mcp's C-alone row adds `busy_computer:
+true`. The stored row and its inputs are unchanged, so every stored measurement stays current.
+
 ### 3.7 Outcomes (closed set) [c57, m20, p28]
 
 - **Measured**: `baseline`, `measured` (`short: true` for a short run).
@@ -688,6 +704,15 @@ c79]. Stale facts: `perf run` refuses ("scan first").
   prints and how it ends)".
 - Events: `perf-row {side: "c"|"program"|"unit", unit (unit rows only), workload, outcome, words}` —
   `words` a display-only courtesy (SCHEMAS says so) [c83].
+- *As built 2026-11-30.* Before anything is built, `perf run` reads the 1-minute load average
+  (`/proc/loadavg`; on macOS `/usr/sbin/sysctl -n vm.loadavg`) and, when it is at least all the
+  cores (`available_parallelism`, 8 on the M3), says once: "The computer is busy now, or was until a
+  moment ago (load about 18 on 8 cores): times measured now will read high — cancel and measure when
+  it is quiet, or let it run". It is read before the builds because they raise the load themselves;
+  the load average trails by about a minute, hence "or was until a moment ago". It never refuses or
+  waits. Evidence for the line: at load 5.5–7.9 on the M3, 99.5 % of the work stayed on the fast
+  cores; at 15–21 it did not. The cockpit's Measure dialogs open with the same warning (ending
+  "Wait until it is quiet, or measure anyway.").
 
 ### 3.11 The cockpit [c85–c92]
 

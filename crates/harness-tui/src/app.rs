@@ -972,6 +972,12 @@ pub struct App {
     /// next to its binary): only then does a Measure dialog say for certain
     /// whether perf's launcher cache is current (docs/PERF-DESIGN.md §3.11).
     pub harness_own_build: bool,
+    /// Whether the computer is busy now, asked by every Measure dialog: the
+    /// warning it opens with, `None` when quiet (docs/PERF-DESIGN.md, as
+    /// built 2026-11-30). [`harness_oracle::perf_busy_now_words`] outside
+    /// tests; in this crate's tests a quiet stand-in, so no test reads the
+    /// machine's real load.
+    pub busy_probe: fn() -> Option<String>,
     /// The tree keeps the selected row in view; the wheel lets it go until
     /// the next key in the tree or click on it.
     pub tree_follow: bool,
@@ -1256,6 +1262,11 @@ impl App {
             last_stopped: false,
             project_waiting: None,
             harness_own_build,
+            busy_probe: if cfg!(test) {
+                || None
+            } else {
+                harness_oracle::perf_busy_now_words
+            },
             tree_follow: true,
             view_follow: true,
             kept_edits: Vec::new(),
@@ -3049,17 +3060,21 @@ impl App {
                 v
             }
             Act::Measure | Act::MeasureProgram | Act::MeasureMore => {
-                let mut v: Vec<String> = full.iter().take(2).cloned().collect();
-                v.push(
-                    full.iter()
-                        .find(|l| l.starts_with("perf will refuse"))
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            format!(
-                                "Writes: {ledger}/perf/; it only measures, nothing else changes."
-                            )
-                        }),
-                );
+                // A busy computer's warning opens the card; the dialog keeps
+                // it first, then what runs and how long — unless perf will
+                // refuse anyway, which then says so instead.
+                let busy = full
+                    .first()
+                    .filter(|l| l.starts_with(harness_core::perf::words::BUSY_NOW_OPENING));
+                let rest = &full[busy.map_or(0, |_| 1)..];
+                let refuse = full.iter().find(|l| l.starts_with("perf will refuse"));
+                let mut v: Vec<String> = rest.iter().take(2).cloned().collect();
+                match (busy, refuse) {
+                    (Some(b), None) => v.insert(0, b.clone()),
+                    _ => v.push(refuse.cloned().unwrap_or_else(|| {
+                        format!("Writes: {ledger}/perf/; it only measures, nothing else changes.")
+                    })),
+                }
                 v
             }
             Act::DropTry => full.to_vec(),
@@ -3252,6 +3267,7 @@ impl App {
             Act::Measure | Act::MeasureProgram | Act::MeasureMore => self.measure_words(
                 p,
                 harness_oracle::perf_launcher_cache,
+                self.busy_probe,
                 speed_acts::LAUNCHER_WAIT,
             ),
             Act::Scan => {

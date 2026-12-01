@@ -267,6 +267,16 @@ impl SpeedModel {
             .collect()
     }
 
+    /// The workloads whose C-alone row was measured on a busy computer (its
+    /// words carry the mark), in the rows' order.
+    pub fn busy_c(&self) -> Vec<String> {
+        self.c_rows
+            .iter()
+            .filter(|r| r.words.busy.is_some())
+            .map(|r| r.workload.clone())
+            .collect()
+    }
+
     /// What a perf command over `only` (all workloads when `None`) at
     /// `runs` (each workload's own when `None`) measures, for its estimate.
     pub fn job(
@@ -1616,6 +1626,14 @@ mod tests {
         ] {
             assert_eq!(on(other), None, "{other}");
         }
+        // The warning before a measurement on a busy computer moves nothing
+        // either (its "(load about 18 on 8 cores)" holds an " on ").
+        for load in [8.0, 18.0, 123.4] {
+            let busy = harness_core::perf::words::busy_now_message(Some(load), 8)
+                .expect("busy at that load");
+            let line = format!("perf: {busy}");
+            assert_eq!(on(&line), None, "{line}");
+        }
     }
 
     /// A `was` only when the row before was measured on the same workload,
@@ -1638,6 +1656,7 @@ mod tests {
                     offers_more_runs: false,
                     numbers: Vec::new(),
                     wide: short.into(),
+                    busy: None,
                 },
                 out_of_date: Vec::new(),
                 out_of_date_tokens: Vec::new(),
@@ -1729,6 +1748,7 @@ mod tests {
             offers_more_runs: false,
             numbers: vec!["CPU 3.13 s".into(), "7.10 MB".into()],
             wide: short.into(),
+            busy: None,
         };
         for (answer, headline, short, interval) in [
             (

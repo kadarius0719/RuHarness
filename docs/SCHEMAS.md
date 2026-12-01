@@ -1665,7 +1665,9 @@ stopped-by-sigkill | run-failed-timeout | run-failed-exit | run-failed-signal` a
 set-up's outcomes), `outcome`, `platform_metrics`, `short`, `runs`, `shift_percent {estimate,
 low, high}` (only when the answer tells), `current` (`true`, `false`, or `null` as above),
 `out_of_date` (the closed tokens above, each once), `environment_checked: false`; the C alone's
-adds `cpu_seconds` and `memory_bytes` (medians).
+adds `cpu_seconds` and `memory_bytes` (medians), and `busy_computer: true` only when its own runs say
+it was measured on a busy computer (more than 5 % of a typical run's work on the slower cores, or the
+load past the cores on a computer with one kind; the key is absent otherwise).
 Ids and the workload are fenced as untrusted text; everything else is closed or a number.
 
 ## Trust boundaries
