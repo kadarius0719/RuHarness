@@ -357,9 +357,12 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    check (three readings, Accept per piece, five missing Next lines, "put it back in C" as
    its own design). The person took the four decisions of its section 7 as recommended
    (2026-11-30). The stricter proof is done too: from u-lz4hc's first Rust (35 % and 64 %)
-   the harness's note alone gave 14 % and 36 %, as the first hand note did. Step 1 (the
-   rules, the commands, the chat's read) is being built; then the cockpit side, then Make
-   it faster. Also found: a request's 16 384-token answer
+   the harness's note alone gave 14 % and 36 %, as the first hand note did. **Step 1 is on
+   main for the command line and the chat** (d8330b3: `harness perf budget [N|none]`,
+   `harness perf accept <piece> [--undo]`, the budget's lines at the end of `perf show`, a
+   speed line in `state status`; over, within and not sure all seen on real rows of a
+   copy). The cockpit side of step 1 is being built; then Make it faster (step 2), the
+   earlier figure stored in the row (step 3), "put it back in C" (its own design). Also found: a request's 16 384-token answer
    limit is too small for a large piece's whole files (harmless through the hand-off).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
