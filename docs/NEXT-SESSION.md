@@ -349,6 +349,12 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    (DECISIONS, the test-program entry, Left open 2); (6) Speed saying when a workload does
    not run a piece, and a way to time a fast program under the 64 MiB input cap;
    (7) `docs/COCKPIT-WRAPPER-DESIGN.md` still quotes the old busy words (lines 252, 389).
+   **The speed budget is designed and its risky part proven (docs/SPEED-BUDGET-DESIGN.md,
+   draft 2, 2026-11-30):** a note written by the harness from the stored measurement alone
+   took u-lz4hc from 10 % and 19 % to 5.4 % and 12 % on a copy (green on the first answer).
+   The person's own project still holds the 10 % and 19 % try. Waiting on the person: the
+   four decisions of the design's section 7. Also found: a request's 16 384-token answer
+   limit is too small for a large piece's whole files (harmless through the hand-off).
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 

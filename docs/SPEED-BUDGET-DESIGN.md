@@ -1,4 +1,4 @@
-# The speed budget — design (2026-11-30, draft 1)
+# The speed budget — design (2026-11-30, draft 2)
 
 **Status: draft, not built.** Written after lz4's first Speed run (DECISIONS 2026-11-30). It
 adds to `docs/PERF-DESIGN.md` (how Speed measures) and changes none of it. The person's
@@ -104,14 +104,39 @@ read from the ledger) and its own short design when it is built: what the record
 
 ## 6. Proof before building
 
-The risky premise is that a note written from the measurement alone works as well as the
-two written by hand. It is tested first, on a copy of the person's lz4 project: a third
-round on u-lz4hc from the try in use (10 % and 19 % slower), the note produced from the
-stored rows by the rule of section 4, answered by Opus from the request alone, judged,
-accepted on the copy and measured. **Result so far (2026-11-30): green on the first answer, 36 of
-36 checks, no `unsafe`; not measured yet.** If the round fails or
-gains nothing, the note needs more (a profile of where the time goes) and this section is
-revised before any build.
+The risky premise was that a note written from the measurement alone works as well as the
+two written by hand. Tested on 2026-11-30 on a copy of the person's lz4 project: a third
+round on u-lz4hc from the try in use, the note produced from the stored rows by the rule of
+section 4 (1 341 characters, nothing in it from reading the Rust), answered by Opus from
+the request alone, judged, accepted on the copy and measured on a quiet machine.
+
+| u-lz4hc against the C | first run | hand note 1 | hand note 2 | harness note |
+|---|---|---|---|---|
+| level 12 | 35 % | 15 % | 10 % | **5.4 %** (4.9–6.3 %) |
+| level 9 | 63 % | 32 % | 19 % | **12 %** (11–13 %) |
+
+Green on the first answer, 36 of 36 checks, no `unsafe` in the logic. The model found the
+hot loop itself (the hash-chain candidate loop) and named what it changed: two flags the C
+fixes at compile time made compile-time parameters, the bytes of the cheap pre-test
+computed once per best length instead of per candidate, the match-length loop cut into two
+equal windows so its steps carry no check. The Rust's instructions for the same output fell
+from 2.03 to 1.66 times the C's at level 9, and from 1.69 to 1.32 at level 12. **The
+premise holds: no profiler is needed for a first version.**
+
+What the proof does not show: it is one piece and one round; the answer came from an Opus
+subagent at high effort, not from the cockpit's chat, and its brief told it to take its
+time; a later round will gain less.
+
+**Tried and dropped: a build setting.** rust-anything times its Rust with link-time
+optimisation. With `lto = true` and `codegen-units = 1` in the piece's manifest (judged
+green again), the same Rust measured 4.5 % (4.2–4.9 %) and 13 % (12–14 %): no gain worth a
+fourth choice. The manifest stays as it is.
+
+**Found on the way.** The request tells the model it may answer in 16 384 tokens, and this
+piece's two files in full need about 25 000. Through the hand-off nothing enforces the
+limit; a direct call to a model would be cut off. To fix before Make it faster is used
+with a live provider: a larger limit for large pieces, or a reply that carries only what
+changed.
 
 ## 7. For the person to decide
 
@@ -125,7 +150,7 @@ revised before any build.
 
 ## 8. Order of work
 
-1. The proof of section 6.
+1. The proof of section 6 (done 2026-11-30).
 2. The budget: the file, the command, the words on the Speed view, the rows and the Next
    line, on the command line and in the cockpit.
 3. Make it faster: the note, the flag, the chat ask, the Next lines after it.
