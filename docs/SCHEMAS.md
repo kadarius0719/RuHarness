@@ -1286,6 +1286,59 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   `resume` is the human hint: every value POSIX single-quoted and attached
   (`--steer='- keep it'`, `--target=…`), `--from`/`--steer` kept, global flags
   (`--json`) omitted.
+- *Since 2026-12-01 (docs/SPEED-BUDGET-DESIGN.md §4, "As built: step 2"):* `harness migrate
+  <UNIT> --steer-speed [--from <ATTEMPT>] …` — make the piece faster: a steer attempt over
+  the try its Rust in use came from, with a note the harness writes from the stored Speed
+  rows. Refused with `--steer` (by the parser, exit 2) and with `--provider replay`. Without
+  `--from` the harness finds the try in use (`attempts::try_in_use`: the matching of
+  provenance — a green model try, bound to today's inputs, whose `candidate_digest` is the
+  unit crate's; several sharing it: the lowest id); `--from` must name that try or one
+  sharing its crate. Refused (exit 1), each with its reason and the way out: the unit is not
+  verified/merged or has no crate ("has no Rust in use — accept a try first"); its crate is a
+  hand edit or matches no try (naming `--from … --steer …` when a try exists); the try in use
+  is bound to an older test program or C, or its `candidate/` is gone ("cannot be
+  continued"); no current measured row of the unit (currency as `perf accept` judges it:
+  nothing started) ("measure it first: harness perf run --unit <UNIT>"); no current row
+  surely slower ("not slower than the C on any workload measured now"). The note
+  (`harness_core::perf::note::speed_note`) lists the current rows the row words answer
+  "slower", the worst first, at most three: the program and its arguments (`{input}` as the
+  input's file name and its size; each argument cut to 48 bytes, all of them to 160, every
+  unsafe character `?`), the answer with its interval, the medians of instructions and cycles
+  of both sides and their ratio, memory — each part only when the row holds it; the computer
+  (CPU name, the Rust compiler's first line, runs a side; "measured on more than one
+  computer" when the rows disagree); the earlier speed tries of the same seed that failed the
+  judge (`a-… (<first failed check, or the outcome>)`), which also makes the request a new
+  one; then a fixed paragraph. Always ≤ 2000 bytes and accepted by `note_problem` (trimmed:
+  the arguments, then the earlier tries counted instead of named, then the usual causes, then
+  workloads past the first; never the two rules). A speed try already in progress, seeded
+  from that try, is resumed with its STORED note (`steer_note`), so a measurement taken in
+  between does not change the request. The resume hint carries `--steer-speed`, never the
+  note. The record gains `note_by: "speed"` (below). `harness perf show`/`perf budget`'s
+  `next:` line names the command: `perf: next: harness perf accept u-lz4hc, or make it
+  faster: harness migrate u-lz4hc --steer-speed`.
+- *Since 2026-12-01:* **the answer-size check.** For every steer attempt (`--steer` or
+  `--steer-speed`) through a provider other than `external` and `replay`: when the seed's
+  `candidate/src/logic.rs` + `ffi.rs` bytes ÷ 3 (rounded up) exceed the effective
+  `max_tokens` (`[llm.migrate] max_tokens`, else `[llm] max_tokens`, in the tool's
+  `harness.toml`), refused before any model call ("the answer would not fit: … set
+  max_tokens = N under [llm] … in migration/tools/<id>/harness.toml, or answer through the
+  hand-off (--provider external)"; past the harness's limit of 65 536, only the hand-off).
+  Through `external` nothing is refused.
+- *Since 2026-12-01:* attempt record: additive, optional **`note_by`** — closed set
+  `speed`: the steer note was written by the harness from the Speed measurement
+  (`--steer-speed`). Omitted otherwise (older and other records byte-identical); not an input
+  of the id (the note is, through its request); a record with another value is never written
+  (`store` refuses it); a reader treats any other value as absent. A hand-given `--steer`
+  note identical to a speed try's of the same seed (a retry in its own run shape) keeps the
+  mark. `state status` adds ` (note written from the Speed measurement)` after such a try in
+  its attempts line, and the `unit` event's attempt summaries carry `note_by`; harness-mcp's
+  `harness_unit` shows it beside `steer_note`.
+- *Since 2026-12-01:* harness-mcp's **`harness_steer`** gains an optional boolean `speed`;
+  `from` and `steer` are optional in the schema. Exactly one of `steer` (the note, with
+  `from`) and `speed: true` (the harness writes the note; `from` optional) — both, neither,
+  or a note without `from` is `-32602`. With `speed` the act is `migrate <unit> … --steer-speed
+  [--from=<from>]`: the chat cannot word the note. The cockpit's `harness_steer` lists the
+  same arguments (the cockpit's own handling of `speed` is a later step).
 - `state status` / the `unit` event: additive `promotion_interrupted` — the attempt id of
   a `.promote-<id>/` marker, or `legacy` for a bare `.<crate>.prev`, reported only when no
   live writer holds the ledger, INSTEAD of `contradiction`; human line `<< promotion of
@@ -1631,7 +1684,8 @@ plan-order | computer | compilers`, and the cockpit's own `measuring | too-large
   not read. Exit 0/1. *Since 2026-11-30:* when a unit's or the program as it stands's row is
   stored (or a budget is set or a piece accepted), the rows are followed by the speed budget's
   lines — the same lines as `harness perf budget` (below) — and, when a piece is raised, a last
-  line naming the next command (`perf: next: harness perf accept u-lz4hc, or make it faster`).
+  line naming the next command (`perf: next: harness perf accept u-lz4hc, or make it faster:
+  harness migrate u-lz4hc --steer-speed`; the second command since 2026-12-01).
   While a results file cannot be read the budget is not judged ("perf: the speed budget is not
   judged while a results file cannot be read (below)"); a budget file that cannot be read is
   named with the other errors (exit 1).

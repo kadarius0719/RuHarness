@@ -81,6 +81,11 @@ fn p(name: &'static str, kind: Kind, required: bool, description: &'static str) 
     }
 }
 
+/// `harness_steer`'s `speed` parameter.
+const SPEED_PARAM: &str = "true: make the piece faster — the harness writes the note from the \
+stored Speed measurement (`--steer-speed`), so give no `steer`. Exactly one of `steer` and \
+`speed: true`.";
+
 const TARGET: &str = "A target directory; absent = the server's --target. Only a directory \
 strictly inside one of the server's --target-root directories (with a harness.toml) is served.";
 
@@ -269,7 +274,13 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
             description: format!(
                 "Pose a STEER attempt: `harness migrate <unit> --no-promote --from=<from> \
                  --steer=<note>` — the reviewer's note over the finished, bound attempt `from` \
-                 (it needs a candidate and a verdict). Recorded with authorship `steered`: the \
+                 (it needs a candidate and a verdict). With `speed: true` and no `steer`, make \
+                 the piece faster instead (`--steer-speed`): the harness finds the try its \
+                 Rust in use came from (`from` optional) and writes the note itself from the \
+                 Speed measurement — you cannot word it; it refuses, saying why and what to do, \
+                 when the piece is not measured now, not slower, or its Rust was edited by \
+                 hand. Exactly one of `steer` and `speed: true`. Recorded with authorship \
+                 `steered`: the \
                  benchmark reports it as a problem, never a score. Never promotes. `provider` \
                  defaults to `external` when this server allows it; `model` is required \
                  exactly when the provider is `external` (it names the model that answers the \
@@ -282,14 +293,21 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
             open_world: live,
             params: vec![
                 p("unit", Kind::Str, true, "The unit id."),
-                p("from", Kind::Str, true, "The finished attempt to revise."),
+                p(
+                    "from",
+                    Kind::Str,
+                    false,
+                    "The finished attempt to revise: required with `steer`; with `speed`, \
+                     optional (the try the Rust in use came from, or one sharing it).",
+                ),
                 p(
                     "steer",
                     Kind::Str,
-                    true,
+                    false,
                     "The note: 1..2000 bytes, printable (newlines and tabs allowed), no line \
-                     shaped like a prompt section header ([WORDS]).",
+                     shaped like a prompt section header ([WORDS]). Omitted with `speed`.",
                 ),
+                p("speed", Kind::Bool, false, SPEED_PARAM),
                 p(
                     "model",
                     Kind::Str,
@@ -526,22 +544,26 @@ pub fn cockpit_tools() -> Vec<Tool> {
             "harness_steer",
             "Ask to modify an attempt with a note",
             "modify a finished attempt with a note: a steer attempt seeded from `from`, \
-             recorded as asked in chat; never promotes",
+             recorded as asked in chat; never promotes. With `speed: true` and no note, make a \
+             piece faster after a Speed measurement: the harness finds the try in use and \
+             writes the note from the measurement (do not write one)",
             vec![
                 p("unit", Kind::Str, true, "The unit id."),
                 p(
                     "from",
                     Kind::Str,
-                    true,
-                    "The finished attempt to revise (it needs a candidate and a verdict).",
+                    false,
+                    "The finished attempt to revise (it needs a candidate and a verdict): \
+                     required with `steer`; optional with `speed`.",
                 ),
                 p(
                     "steer",
                     Kind::Str,
-                    true,
+                    false,
                     "The note: 1..2000 bytes, printable (newlines and tabs allowed), no line \
-                     shaped like a prompt section header ([WORDS]).",
+                     shaped like a prompt section header ([WORDS]). Omitted with `speed`.",
                 ),
+                p("speed", Kind::Bool, false, SPEED_PARAM),
             ],
         ),
         act(
@@ -890,11 +912,15 @@ mod tests {
         let steer = tool("harness_steer");
         let ok = json!({"unit": "u", "from": "a-1", "steer": "x"});
         assert!(steer.validate(Some(&ok)).is_ok());
+        // The note or `speed` (which one is the act's own check).
+        let speed = json!({"unit": "u", "speed": true});
+        assert!(steer.validate(Some(&speed)).is_ok());
         for (bad, why) in [
             (
-                json!({"unit": "u", "from": "a-1"}),
-                "missing required argument `steer`",
+                json!({"from": "a-1", "steer": "x"}),
+                "missing required argument `unit`",
             ),
+            (json!({"unit": "u", "speed": "yes"}), "must be a boolean"),
             (
                 json!({"unit": "u", "from": "a-1", "steer": 3}),
                 "must be a string",

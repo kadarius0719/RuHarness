@@ -523,6 +523,10 @@ pub struct SteerArgs<'a> {
     /// The reviewer's note (1..=[`MAX_STEER_NOTE_BYTES`] bytes, printable;
     /// `\n` and `\t` allowed; no line may look like a prompt section header).
     pub note: &'a str,
+    /// Who wrote the note when not the person: recorded as the attempt's
+    /// `note_by` ([`harness_core::attempts::NOTE_BY_SPEED`] for a note the
+    /// harness wrote from the Speed measurement). Not part of the request.
+    pub note_by: Option<&'a str>,
 }
 
 /// Refuse a note that cannot travel into a prompt
@@ -743,7 +747,7 @@ fn first_turn(
         (true, Some(id)) => attempts::load_pinned(ledger, &unit.id, id)?,
         _ => None,
     };
-    let (from, note) = match (pinned, params.steer) {
+    let (from, note, note_by) = match (pinned, params.steer) {
         (Some(record), cli) => match &record.seeded_from {
             Some(seed) => {
                 let note = record.steer_note.clone().ok_or_else(|| {
@@ -761,7 +765,7 @@ fn first_turn(
                         )));
                     }
                 }
-                (seed.clone(), note)
+                (seed.clone(), note, record.note_by.clone())
             }
             None if cli.is_some() => {
                 return Err(Error::Invariant(format!(
@@ -771,7 +775,11 @@ fn first_turn(
             }
             None => return Ok(FirstTurn::Translate),
         },
-        (None, Some(cli)) => (cli.from.to_string(), cli.note.to_string()),
+        (None, Some(cli)) => (
+            cli.from.to_string(),
+            cli.note.to_string(),
+            cli.note_by.map(str::to_string),
+        ),
         (None, None) => return Ok(FirstTurn::Translate),
     };
     validate_note(&note, MAX_STEER_NOTE_BYTES, true)?;
@@ -848,6 +856,7 @@ fn first_turn(
         failure,
         green_explanation: GREEN_SEED_EXPLANATION,
         verdict_hash,
+        note_by,
     }))
 }
 
@@ -981,6 +990,7 @@ pub fn record_human_attempt(
         seeded_from: None,
         steer_note: None,
         seed_verdict: None,
+        note_by: None,
         note: edit.note.map(str::to_string),
         requester: None,
     };
@@ -6873,6 +6883,7 @@ int add(int a, int b) { return a + b; }\n";
             let steer = SteerArgs {
                 from: &seed.id,
                 note: NOTE,
+                note_by: None,
             };
             let err = run_steer(fx, &provider, &oracle(vec![]), 3, None, Some(steer)).unwrap_err();
             assert!(err.to_string().starts_with("awaiting response"), "{err}");
@@ -6927,9 +6938,12 @@ int add(int a, int b) { return a + b; }\n";
         // The steer's reply is red, the repair's green.
         let broken = reply(emit(&LOGIC.replace("add(b)", "sub(b)"), FFI));
         let (provider, seen) = handoff(&fx, vec![broken, good()]);
+        // A note the harness wrote (`--steer-speed`): recorded as such, and
+        // not part of the request (the prompt fixtures are unchanged).
         let steer = SteerArgs {
             from: &seed.id,
             note: NOTE,
+            note_by: Some(harness_core::attempts::NOTE_BY_SPEED),
         };
         // Each oracle run writes its own driver outputs, as the real one does:
         // the REPAIR turn quotes the build dir its predecessor's judge wrote.
@@ -6955,6 +6969,7 @@ int add(int a, int b) { return a + b; }\n";
         let kinds: Vec<&str> = done.record.turns.iter().map(|t| t.kind.as_str()).collect();
         assert_eq!(kinds, ["steer", "repair"]);
         assert_eq!(done.record.outcome, "green");
+        assert_eq!(done.record.note_by.as_deref(), Some("speed"));
 
         // Evidence-first replay of the pinned steer attempt: rendered from its
         // record (no --steer on the command line), conformant, with the build
@@ -6978,6 +6993,7 @@ int add(int a, int b) { return a + b; }\n";
         let wrong = SteerArgs {
             from: &seed.id,
             note: "something else",
+            note_by: None,
         };
         let err = run_steer(
             &fx,
@@ -6997,6 +7013,7 @@ int add(int a, int b) { return a + b; }\n";
         let steer = SteerArgs {
             from: &seed.id,
             note: NOTE,
+            note_by: None,
         };
         let err = run_steer(
             &fx,
@@ -7017,7 +7034,11 @@ int add(int a, int b) { return a + b; }\n";
         let ledger = Ledger::new(fx.target.root.canonicalize().unwrap());
         let refused = |fx: &Fx, from: &str, note: &str| {
             let (provider, seen) = scripted("anthropic", false, vec![good()]);
-            let steer = SteerArgs { from, note };
+            let steer = SteerArgs {
+                from,
+                note,
+                note_by: None,
+            };
             let err = run_steer(fx, &provider, &oracle(vec![green()]), 3, None, Some(steer))
                 .unwrap_err()
                 .to_string();
@@ -7328,6 +7349,7 @@ int add(int a, int b) { return a + b; }\n";
         let steer = SteerArgs {
             from: &seed.id,
             note: NOTE,
+            note_by: None,
         };
         let (provider, _) = handoff(&fx, vec![good()]);
         let done = run_steer(&fx, &provider, &oracle(vec![green()]), 3, None, Some(steer)).unwrap();
@@ -7414,6 +7436,7 @@ int add(int a, int b) { return a + b; }\n";
         let other_steer = SteerArgs {
             from: &seed.id,
             note: "another note",
+            note_by: None,
         };
         // Red, so its stored verdict differs from the true seed's.
         let other = run_steer(

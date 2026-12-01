@@ -1973,8 +1973,9 @@ fn the_budget_and_accept_end_to_end() {
             "perf: u001-katajainen: slower than the C (20 % on w) and not accepted — make it \
              faster, or accept it as it is"
                 .to_string(),
-            "perf: next: harness perf accept u001-katajainen, or make it faster — or say how \
-             much slower is acceptable: harness perf budget <percent>"
+            "perf: next: harness perf accept u001-katajainen, or make it faster: harness \
+             migrate u001-katajainen --steer-speed — or say how much slower is acceptable: \
+             harness perf budget <percent>"
                 .to_string(),
         ]
     );
@@ -2043,7 +2044,8 @@ fn the_budget_and_accept_end_to_end() {
     );
     assert_eq!(
         lines[3],
-        "perf: next: harness perf accept u001-katajainen, or make it faster"
+        "perf: next: harness perf accept u001-katajainen, or make it faster: harness migrate \
+         u001-katajainen --steer-speed"
     );
     // perf show ends with the same lines, after the rows.
     let r = run(&["perf", "show", "--no-check"]);

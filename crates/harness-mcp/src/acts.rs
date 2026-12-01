@@ -100,24 +100,54 @@ fn harness_argv(cfg: &Config, rest: Vec<OsString>) -> Result<Vec<OsString>, Refu
 pub struct SteerArgs<'a> {
     /// The unit.
     pub unit: &'a str,
-    /// The finished attempt to seed from.
-    pub from: &'a str,
-    /// The reviewer's note.
-    pub steer: &'a str,
+    /// The finished attempt to seed from: required with a note; with
+    /// `speed`, optional (the harness finds the try in use).
+    pub from: Option<&'a str>,
+    /// The reviewer's note — or none, with `speed`.
+    pub steer: Option<&'a str>,
+    /// Make it faster: the harness writes the note from the Speed
+    /// measurement (`--steer-speed`); the chat cannot word it.
+    pub speed: bool,
     /// The provider profile (one of the server's list).
     pub provider: &'a str,
     /// The model that answers an `external` hand-off.
     pub model: Option<&'a str>,
 }
 
+/// Why a `harness_steer` call is not one of its two shapes: a note with
+/// `from`, or `speed: true` (with `from` or without) — exactly one of the
+/// note and `speed`.
+pub fn steer_shape(steer: Option<&str>, speed: bool, from: Option<&str>) -> Option<&'static str> {
+    match (steer, speed, from) {
+        (Some(_), true, _) => Some(
+            "give `steer` (your note) or `speed: true` (the harness writes the note from the \
+             Speed measurement), not both",
+        ),
+        (None, false, _) => Some(
+            "give `steer` (your note, with `from`) or `speed: true` (the harness writes the \
+             note from the Speed measurement)",
+        ),
+        (Some(_), false, None) => Some("`from` is required with a note: the try to revise"),
+        _ => None,
+    }
+}
+
 /// A steer attempt: `migrate <unit> --target=<t> --no-promote
 /// --provider=<p> --requester=chat [--model=<m>] --from=<from>
-/// --steer=<note>`.
+/// --steer=<note>`; with `speed`, `--steer-speed` (and `--from=<from>` only
+/// when given) — the note is the harness's, never the chat's.
 pub fn steer_argv(cfg: &Config, target: &Path, a: &SteerArgs) -> Result<Vec<OsString>, Refusal> {
     clean("unit", a.unit)?;
-    clean("from", a.from)?;
-    if let Some(why) = attempts::note_problem(a.steer, attempts::MAX_STEER_NOTE_BYTES, true) {
-        return Err(Refusal::refused(format!("the steer note {why}")));
+    if let Some(why) = steer_shape(a.steer, a.speed, a.from) {
+        return Err(Refusal::refused(why));
+    }
+    if let Some(from) = a.from {
+        clean("from", from)?;
+    }
+    if let Some(note) = a.steer {
+        if let Some(why) = attempts::note_problem(note, attempts::MAX_STEER_NOTE_BYTES, true) {
+            return Err(Refusal::refused(format!("the steer note {why}")));
+        }
     }
     let mut rest = vec![
         os("migrate"),
@@ -132,8 +162,13 @@ pub fn steer_argv(cfg: &Config, target: &Path, a: &SteerArgs) -> Result<Vec<OsSt
     if let Some(model) = a.model {
         rest.push(attached("--model", model));
     }
-    rest.push(attached("--from", a.from));
-    rest.push(attached("--steer", a.steer));
+    if let Some(from) = a.from {
+        rest.push(attached("--from", from));
+    }
+    match a.steer {
+        Some(note) => rest.push(attached("--steer", note)),
+        None => rest.push(os("--steer-speed")),
+    }
     harness_argv(cfg, rest)
 }
 
@@ -677,8 +712,9 @@ mod tests {
         tool.tool = Some("t-lzg".into());
         let a = SteerArgs {
             unit: "u1",
-            from: "a-000000000001",
-            steer: "- keep it",
+            from: Some("a-000000000001"),
+            steer: Some("- keep it"),
+            speed: false,
             provider: "external",
             model: None,
         };
@@ -702,8 +738,9 @@ mod tests {
     fn a_steer_attempt_is_attached_and_never_promotes() {
         let a = SteerArgs {
             unit: "u1",
-            from: "a-000000000001",
-            steer: "- keep the wrapping add",
+            from: Some("a-000000000001"),
+            steer: Some("- keep the wrapping add"),
+            speed: false,
             provider: "external",
             model: Some("claude-opus-5-5"),
         };
@@ -735,7 +772,7 @@ mod tests {
             ("a\u{1b}[31m", "control character"),
         ] {
             let bad = SteerArgs {
-                steer: note,
+                steer: Some(note),
                 ..a.clone()
             };
             let err = steer_argv(&cfg(), Path::new("/t"), &bad).unwrap_err();
@@ -744,8 +781,16 @@ mod tests {
         // Exactly the CLI's cap: 2000 bytes pass, 2001 do not.
         let max = "x".repeat(attempts::MAX_STEER_NOTE_BYTES);
         let long = "x".repeat(attempts::MAX_STEER_NOTE_BYTES + 1);
-        let with =
-            |steer: &str| steer_argv(&cfg(), Path::new("/t"), &SteerArgs { steer, ..a.clone() });
+        let with = |steer: &str| {
+            steer_argv(
+                &cfg(),
+                Path::new("/t"),
+                &SteerArgs {
+                    steer: Some(steer),
+                    ..a.clone()
+                },
+            )
+        };
         assert!(with(&max).is_ok());
         assert!(with(&long).is_err());
         // A multi-line note with tabs is fine.
@@ -753,7 +798,7 @@ mod tests {
         let long_id = "a".repeat(129);
         for bad in ["../x", "-x", "a/b", "", long_id.as_str()] {
             let from = SteerArgs {
-                from: bad,
+                from: Some(bad),
                 ..a.clone()
             };
             let unit = SteerArgs {
@@ -769,6 +814,72 @@ mod tests {
             steer_argv(&none, Path::new("/t"), &a).unwrap_err().kind,
             "no-harness"
         );
+    }
+
+    /// `speed: true`: the harness writes the note (`--steer-speed`), so the
+    /// chat gives none; `from` is optional. Exactly one of a note and
+    /// `speed`; a note needs `from`.
+    #[test]
+    fn a_speed_steer_takes_no_note() {
+        let a = SteerArgs {
+            unit: "u-lz4hc",
+            from: None,
+            steer: None,
+            speed: true,
+            provider: "external",
+            model: Some("claude-opus-5-5"),
+        };
+        let argv = strs(&steer_argv(&cfg(), Path::new("/t"), &a).unwrap());
+        assert_eq!(
+            argv,
+            [
+                "/bin/harness",
+                "--json",
+                "migrate",
+                "u-lz4hc",
+                "--target=/t",
+                "--no-promote",
+                "--provider=external",
+                "--requester=chat",
+                "--model=claude-opus-5-5",
+                "--steer-speed",
+            ]
+        );
+        let from = SteerArgs {
+            from: Some("a-274306a5d083"),
+            ..a.clone()
+        };
+        let argv = strs(&steer_argv(&cfg(), Path::new("/t"), &from).unwrap());
+        assert_eq!(
+            argv[argv.len() - 2..],
+            ["--from=a-274306a5d083", "--steer-speed"]
+        );
+        // Both, neither, and a note without `from`: refused, each saying
+        // what to give.
+        let both = SteerArgs {
+            steer: Some("faster please"),
+            ..from.clone()
+        };
+        let err = steer_argv(&cfg(), Path::new("/t"), &both).unwrap_err();
+        assert!(err.message.contains("not both"), "{err:?}");
+        let neither = SteerArgs {
+            speed: false,
+            ..from.clone()
+        };
+        let err = steer_argv(&cfg(), Path::new("/t"), &neither).unwrap_err();
+        assert!(err.message.contains("or `speed: true`"), "{err:?}");
+        let no_from = SteerArgs {
+            steer: Some("a note"),
+            speed: false,
+            ..a.clone()
+        };
+        let err = steer_argv(&cfg(), Path::new("/t"), &no_from).unwrap_err();
+        assert!(err.message.contains("`from` is required"), "{err:?}");
+        let bad_from = SteerArgs {
+            from: Some("../x"),
+            ..a.clone()
+        };
+        assert!(steer_argv(&cfg(), Path::new("/t"), &bad_from).is_err());
     }
 
     #[test]

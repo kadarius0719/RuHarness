@@ -90,7 +90,8 @@ Speed. It measures only the Rust a piece uses now, so a new try is accepted firs
 after: never tell the person to measure a try before accepting it. The Speed read's budget
 fields (speed.budget) are what the cockpit's screen shows: report the reading in the same
 words (within, over, not sure, not judged; who costs it; accepted), never a judgement of your
-own.
+own. When the person asks to make a piece faster after a Speed measurement, call harness_steer
+with speed: true: the harness writes the note from the measurement, so do not write one.
 
 Proposing the person's features or workloads (a question typed from the Features or Speed row:
 "Propose features for t-x: ..." or "Propose a workload for t-x: ..."). You PROPOSE, the person

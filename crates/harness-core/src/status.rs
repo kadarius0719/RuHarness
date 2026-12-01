@@ -117,7 +117,15 @@ pub struct AttemptSummary {
     pub outcome: String,
     /// Bound to the CURRENT unit source (the R-5 provenance rule).
     pub bound: bool,
+    /// `speed` when its note was written by the harness from the Speed
+    /// measurement (`harness migrate --steer-speed`); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_by: Option<String>,
 }
+
+/// How a try whose note the harness wrote from the Speed measurement is
+/// described where its note is (`state status`, the chat's read).
+pub const SPEED_NOTE_WORDS: &str = "note written from the Speed measurement";
 
 /// Everything `harness state status` knows about one unit.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -423,7 +431,13 @@ impl UnitReport {
         let summary: Vec<String> = self
             .attempts
             .iter()
-            .map(|a| format!("{}:{}:{}", a.id, a.provider_kind, a.outcome))
+            .map(|a| match a.note_by.as_deref() {
+                Some(attempts::NOTE_BY_SPEED) => format!(
+                    "{}:{}:{} ({SPEED_NOTE_WORDS})",
+                    a.id, a.provider_kind, a.outcome
+                ),
+                _ => format!("{}:{}:{}", a.id, a.provider_kind, a.outcome),
+            })
             .collect();
         Some(format!(
             "status:   attempts: {} ({} bound to current source) [{}]",
@@ -636,6 +650,7 @@ fn compute(
     let attempts = attempts::load_unit_attempts(ledger, &unit.id)?
         .into_iter()
         .map(|a| AttemptSummary {
+            note_by: attempts::speed_note_by(&a).then(|| attempts::NOTE_BY_SPEED.to_string()),
             bound: a.unit_source == source_now,
             id: a.id,
             provider_kind: a.provider_kind,
@@ -1100,6 +1115,7 @@ mod tests {
             provider_kind: "external".into(),
             outcome: "green".into(),
             bound: false,
+            note_by: None,
         });
         let json = serde_json::to_string(&r).unwrap();
         assert_eq!(
@@ -1200,6 +1216,7 @@ mod tests {
             seeded_from: None,
             steer_note: None,
             seed_verdict: None,
+            note_by: None,
             note: None,
             requester: Some(attempts::REQUESTER_CHAT.into()),
         };

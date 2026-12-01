@@ -637,12 +637,18 @@ impl<W: Write> Server<W> {
                             .into(),
                     ));
                 }
+                let speed = args.get("speed").and_then(Value::as_bool).unwrap_or(false);
+                let (from, note) = (arg(args, "from"), arg(args, "steer"));
+                if let Some(why) = acts::steer_shape(note, speed, from) {
+                    return Err(ActError::Params(why.into()));
+                }
                 let target = self.target(args)?;
                 self.preflight(&target)?;
                 let steer = SteerArgs {
                     unit,
-                    from: arg(args, "from").unwrap_or_default(),
-                    steer: arg(args, "steer").unwrap_or_default(),
+                    from,
+                    steer: note,
+                    speed,
                     provider,
                     model,
                 };
@@ -1151,7 +1157,7 @@ mod tests {
         };
         assert_eq!(params("harness_migrate"), ["unit"]);
         assert_eq!(params("harness_gen_driver"), ["unit"]);
-        assert_eq!(params("harness_steer"), ["from", "steer", "unit"]);
+        assert_eq!(params("harness_steer"), ["from", "speed", "steer", "unit"]);
         assert_eq!(params("harness_retry"), ["attempt", "unit"]);
         assert_eq!(
             params("harness_answer"),
@@ -1500,6 +1506,40 @@ mod tests {
         tools::conforms(&schema("harness_unit"), structured(&r)).unwrap();
     }
 
+    /// `speed: true` poses `--steer-speed`, with no note and no `from`:
+    /// the harness finds the try in use and writes the note itself.
+    #[test]
+    fn a_speed_steer_is_posed_without_a_note() {
+        let mut s = server(&["external"]);
+        let case =
+            repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib");
+        let line = call_line(
+            1,
+            "harness_steer",
+            json!({"unit": "u-lib", "speed": true, "model": "claude-opus-5-5",
+                   "target": case.to_string_lossy()}),
+            None,
+        );
+        let out = say(&mut s, &line);
+        assert!(out.is_empty(), "spawned, no answer yet: {out:?}");
+        let f = s.in_flight.as_ref().expect("spawned");
+        let argv: Vec<String> = f
+            .running
+            .argv()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(argv.contains(&"--steer-speed".to_string()), "{argv:?}");
+        assert!(
+            !argv
+                .iter()
+                .any(|a| a.starts_with("--steer=") || a.starts_with("--from")),
+            "{argv:?}"
+        );
+        assert!(argv.contains(&"--requester=chat".to_string()), "{argv:?}");
+        let _ = s.in_flight.as_mut().unwrap().running.interrupt();
+    }
+
     /// §R2 TESTS-1: every act resolves its target through the server's
     /// policy — a target outside the roots is refused before anything is
     /// spawned, and a target inside one is spawned by its canonical path.
@@ -1627,6 +1667,29 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("no such attempt"));
+        // A note or `speed: true`, exactly one; a note needs `from`.
+        for (args, why) in [
+            (
+                json!({"unit": "u", "from": "a-1", "steer": "x", "speed": true, "model": "m"}),
+                "not both",
+            ),
+            (
+                json!({"unit": "u", "from": "a-1", "model": "m"}),
+                "or `speed: true`",
+            ),
+            (
+                json!({"unit": "u", "from": "a-1", "speed": false, "model": "m"}),
+                "or `speed: true`",
+            ),
+            (
+                json!({"unit": "u", "steer": "x", "model": "m"}),
+                "`from` is required",
+            ),
+        ] {
+            let r = call(&mut s, 11, "harness_steer", args.clone());
+            assert_eq!(code(&r), Some(-32602), "{args}: {r}");
+            assert!(r["error"]["message"].as_str().unwrap().contains(why), "{r}");
+        }
         assert!(s.in_flight.is_none(), "nothing was spawned");
         // A live-only server: model must be omitted, and the provider named.
         let mut live = server(&["local"]);

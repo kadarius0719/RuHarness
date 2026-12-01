@@ -673,6 +673,13 @@ impl<'a> UnitNow<'a> {
 
 /// The estimate of `row` when its words answer "slower".
 fn slower_estimate(unit: &str, row: &Row) -> Option<f64> {
+    slower_shift(unit, row).map(|s| s.0)
+}
+
+/// The shift `(estimate, low, high)` of `row`, in percent, when its words
+/// answer "slower" (surely past the 2 % line): the rule that raises a
+/// piece, which the speed note (`super::note`) lists workloads by.
+pub(crate) fn slower_shift(unit: &str, row: &Row) -> Option<(f64, f64, f64)> {
     let w = words::words(
         row,
         &words::Context {
@@ -683,7 +690,7 @@ fn slower_estimate(unit: &str, row: &Row) -> Option<f64> {
         },
     );
     if w.answer == "slower" {
-        w.shift.map(|s| s.0)
+        w.shift
     } else {
         None
     }
@@ -1454,7 +1461,8 @@ pub fn accepted_highs(a: &Accepted) -> String {
 }
 
 /// The next command when something is raised: `next: harness perf accept
-/// u-lz4hc, or make it faster`; `None` when nothing is.
+/// u-lz4hc, or make it faster: harness migrate u-lz4hc --steer-speed`;
+/// `None` when nothing is.
 pub fn next_line(a: &Assessment, tool: Option<&str>) -> Option<String> {
     let u = a.raised().into_iter().next()?;
     let id = &u.unit;
@@ -1462,8 +1470,9 @@ pub fn next_line(a: &Assessment, tool: Option<&str>) -> Option<String> {
     let mut line = match u.standing {
         Standing::Lapsed => format!("next: {}", cmd(&format!("perf run --unit {id}"))),
         _ => format!(
-            "next: {}, or make it faster",
-            cmd(&format!("perf accept {id}"))
+            "next: {}, or make it faster: {}",
+            cmd(&format!("perf accept {id}")),
+            cmd(&format!("migrate {id} --steer-speed"))
         ),
     };
     if a.percent.is_none() {

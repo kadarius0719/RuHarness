@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub mod budget;
 pub mod currency;
 pub mod estimate;
+pub mod note;
 pub mod results;
 pub mod stats;
 pub mod words;

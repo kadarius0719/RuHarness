@@ -353,3 +353,69 @@ Where it differs from the cockpit's brief, or settles what it left open:
   accepted speed`.
 - **Not done:** Make it faster (step 2), which the raised lines and the Accept card name only as
   "change it as said below"; the earlier figure (step 3).
+
+## As built: step 2, the command line and the chat's tool (2026-12-01)
+
+Built: the note (`harness_core::perf::note::speed_note`, with `NoteRefusal` and `FailedTry`);
+the try in use (`harness_core::attempts::try_in_use`, `TryInUse`, `NoTryInUse`); the record's
+`note_by` (`attempts::NOTE_BY_SPEED`, `speed_note_by`); `harness migrate <piece> --steer-speed
+[--from <try>]`; the answer-size check for every steer through a direct model connection; the
+`next:` line of `perf show` and `perf budget` naming the command; `state status`'s mark on such a
+try; `harness_steer`'s `speed` in harness-mcp (both servers' schemas) and `note_by` in its unit
+read; one sentence in the chat's brief. Not built: the cockpit's handling of `speed` (its
+`harness_steer` ask still needs `from` and `steer` and refuses a speed call as "`from` is
+missing"), the five Next lines, the red and blocked speed try's words, going back.
+
+Where it differs from section 4 or the brief, or settles what they left open:
+
+- **The Rust compiler's line is the first line as stored** (`rustc 1.94.1 (e408947bf
+  2026-03-25)`), where the proven note said `rustc 1.94.1`. The brief asked for the first line
+  as the rows record it; the hash and date cost 22 bytes.
+- **Numbers.** Instructions and cycles in billions with one decimal, millions with one decimal
+  under a billion, whole under a million; the ratio of the instruction medians at two decimals;
+  memory as the row words give it (`6.85 MB`); the input's size whole from 10 MB, one decimal
+  under, `under 0.1 MB` below that. From 100 % slower the answer reads `2.4 times as slow (2.3
+  to 2.5 times)`. The interval's low end never shows on the 2 % line (`words::end`).
+- **The instruction sentence** of the fixed paragraph ("The instruction counts say …") is said
+  only when a listed line has instruction counts: without them it would point at nothing.
+- **Trimming** never happened on a real row: it needs three workloads with very long arguments.
+  The order is the brief's, with one addition: the earlier tries are counted (`… a-1, and 7
+  more`, then `8 in all`), never dropped, since that line is what makes the request a new one;
+  only then the usual causes, then workloads past the first. The tests drive generated extremes
+  (eight 256-byte arguments, 160-byte names, 40 earlier tries with long ids) through every level.
+- **A hostile argument** is made safe by the code base's one rule (`text::safe_line`: a control,
+  bidi or invisible character becomes `?`); every line of the note starts with `Speed.`, `- `,
+  `Earlier` or `Make`, so none can look like a prompt section header.
+- **Refusal order:** no Rust in use; the try in use (hand edit, no try, an older test program or
+  C, files gone, `--from` not sharing the crate); then a waiting speed try is resumed; then the
+  rows (measure it first; not slower). The try comes before the rows so a hand-edited piece is
+  told so before being sent to measure; the resume comes before the rows so a measurement taken
+  meanwhile never changes the request.
+- **Resume** picks, among the in-progress speed tries seeded from the try in use, one asked the
+  same way (provider, model, requester), else the lowest id. Its stored note is reused; the
+  request (and so the try) is the same only when everything else is: `max_tokens` is part of the
+  request, so changing it in between poses a new try with the stored note.
+- **A piece that stays in C** (`u-bench`, `u-lz4cli` on lz4) is refused earlier by `migrate`'s
+  own preconditions, in their words, before `--steer-speed` is looked at.
+- **`note_by` is closed** like `requester`, but a reader treats an unknown value as absent rather
+  than refusing the record: refusing would make the whole piece's tries unreadable for a label
+  that only says who wrote a note. A hand-given `--steer` note identical to a speed try's of the
+  same seed keeps the mark (harness-mcp's `harness_retry` of a speed try passes the note by
+  hand).
+- **The answer-size check** compares the seed's two files' bytes ÷ 3 with the effective
+  `max_tokens` (the `[llm.migrate]` key when it is set, else `[llm]`), by the provider's name
+  (anything but `external` and `replay`), before the provider is resolved, so no key or network
+  is touched; it applies to a hand-given `--steer` too. On lz4 today: 82 941 bytes, about 27 647
+  tokens, against 16 384 — refused, naming `max_tokens = 27648`.
+- **The cockpit's tool schema** gained `speed` too (both servers share the tool list's shape and
+  the brief's sentence names it), so the chat's call reaches the cockpit, which refuses it until
+  the cockpit step handles it.
+- **`--steer-speed` with `--provider replay`** is refused: replay verifies a recorded try by
+  `--attempt`, from its record.
+
+The run on the scratch copy of lz4 (u-lz4hc measuring 14 % and 36 % slower, current rows): the
+command found `a-274306a5d083` itself and stopped awaiting the hand-off with a note of 1 363
+bytes (the two workloads, the worst first, and the fixed paragraph); run again, it resumed the
+same try with the same request key; `u-lz4` and `u-timefn` were refused as not slower; `u-bench`
+and `u-lz4cli` by their stays-in-C preconditions; `--provider anthropic` by the answer-size
+check.

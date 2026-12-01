@@ -52,6 +52,18 @@ pub const HUMAN_EDIT_DIR: &str = "edit";
 pub const MAX_STEER_NOTE_BYTES: usize = 2000;
 /// Longest human-attempt note (docs/TUI-DESIGN.md §5.2).
 pub const MAX_HUMAN_NOTE_BYTES: usize = 400;
+/// `note_by` of a steer attempt whose note the harness wrote from the Speed
+/// measurement (`harness migrate --steer-speed`,
+/// docs/SPEED-BUDGET-DESIGN.md §4).
+pub const NOTE_BY_SPEED: &str = "speed";
+/// Every `note_by` value (closed).
+pub const NOTE_BY: &[&str] = &[NOTE_BY_SPEED];
+
+/// Whether `r` is a steer attempt whose note the harness wrote from the
+/// Speed measurement.
+pub fn speed_note_by(r: &AttemptRecord) -> bool {
+    r.seeded_from.is_some() && r.note_by.as_deref() == Some(NOTE_BY_SPEED)
+}
 
 /// Why a note cannot travel into a prompt or a record, or `None`: empty
 /// (or only whitespace), over `max` bytes, a control character other than
@@ -165,6 +177,13 @@ pub struct AttemptRecord {
     /// A human attempt's note (printable, bounded; additive, optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Who wrote a steer attempt's note when it was not the person: closed,
+    /// [`NOTE_BY_SPEED`] (the harness wrote it from the Speed measurement,
+    /// `harness migrate --steer-speed`). Additive and optional: omitted
+    /// otherwise, so every other record stays byte-identical. Not an input
+    /// of the attempt's id (the note itself is, through its request).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_by: Option<String>,
     /// Who asked for the attempt, when not the pipeline itself — closed:
     /// [`REQUESTER_CHAT`] (docs/CHAT-PANE-DESIGN.md §4.1). A labelled record
     /// is schema version 2, its id mixes the label in ([`attempt_id_with`]),
@@ -373,6 +392,13 @@ impl AttemptRecord {
         if let Some(other) = self.requester.as_deref().filter(|r| *r != REQUESTER_CHAT) {
             return Err(Error::Invariant(format!(
                 "attempt {}: an unknown requester {:?}",
+                printable(&self.id, 64),
+                printable(other, 32)
+            )));
+        }
+        if let Some(other) = self.note_by.as_deref().filter(|n| !NOTE_BY.contains(n)) {
+            return Err(Error::Invariant(format!(
+                "attempt {}: an unknown note_by {:?}",
                 printable(&self.id, 64),
                 printable(other, 32)
             )));
@@ -674,6 +700,94 @@ pub fn provenance<'a>(
     }
 }
 
+/// The try behind a unit's Rust in use, found by [`try_in_use`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TryInUse<'a> {
+    /// The try a new steer try is seeded from: [`provenance`]'s match (the
+    /// lowest id when several share the crate).
+    pub found: &'a AttemptRecord,
+    /// Every model try (not of human lineage) whose candidate is the crate,
+    /// bound to today's inputs, in id order — `found` among them.
+    pub sharing: Vec<&'a AttemptRecord>,
+}
+
+/// Why no try behind a unit's Rust in use can be continued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoTryInUse<'a> {
+    /// The Rust in use is a hand edit (`harness override`, or a try seeded
+    /// from one): the matched attempt.
+    HandEdited(&'a AttemptRecord),
+    /// A finished try made the Rust in use, but it is bound to older
+    /// inputs: `source_changed` when the piece's C changed since, else its
+    /// test program did.
+    Unbound {
+        /// The try (lowest id).
+        id: &'a str,
+        /// The C changed (else: the test program).
+        source_changed: bool,
+    },
+    /// No try's candidate is the Rust in use (edited outside the harness).
+    NoMatch,
+}
+
+/// The try behind the unit's crate `crate_digest` ([`unit_crate_digest`]),
+/// by the same matching as [`provenance`] (the cockpit's): a model try —
+/// unassisted, steered or asked in chat — whose green candidate is the
+/// crate, bound to today's `unit_source` and `driver`; several sharing it:
+/// the lowest id of the bucket provenance picks. Refused, with the reason,
+/// when the crate is a hand edit, when only tries bound to older inputs
+/// made it, or when no try did.
+pub fn try_in_use<'a>(
+    records: &'a [AttemptRecord],
+    unit_source: &str,
+    driver: &str,
+    crate_digest: &str,
+) -> Result<TryInUse<'a>, NoTryInUse<'a>> {
+    let found = match provenance(records, unit_source, driver, Some(crate_digest)) {
+        Provenance::Pipeline(r) | Provenance::Steered(r) | Provenance::Chat(r) => r,
+        Provenance::Ambiguous(v) => match v.first() {
+            Some(r) => *r,
+            None => return Err(NoTryInUse::NoMatch),
+        },
+        Provenance::Human(r) => return Err(NoTryInUse::HandEdited(r)),
+        Provenance::None => {
+            let mut old: Vec<&AttemptRecord> = records
+                .iter()
+                .filter(|r| {
+                    r.stage.is_none()
+                        && r.outcome == "green"
+                        && !r.candidate_digest.is_empty()
+                        && r.candidate_digest == crate_digest
+                })
+                .collect();
+            old.sort_by(|a, b| a.id.cmp(&b.id));
+            return Err(match old.first() {
+                Some(r) if matches!(authorship(records, r), Authorship::Human(_)) => {
+                    NoTryInUse::HandEdited(r)
+                }
+                Some(r) => NoTryInUse::Unbound {
+                    id: &r.id,
+                    source_changed: r.unit_source != unit_source,
+                },
+                None => NoTryInUse::NoMatch,
+            });
+        }
+    };
+    let mut sharing: Vec<&AttemptRecord> = records
+        .iter()
+        .filter(|r| {
+            r.stage.is_none()
+                && r.outcome == "green"
+                && r.unit_source == unit_source
+                && r.driver == driver
+                && r.candidate_digest == crate_digest
+                && !matches!(authorship(records, r), Authorship::Human(_))
+        })
+        .collect();
+    sharing.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(TryInUse { found, sharing })
+}
+
 /// `text` reduced to printable ASCII and cut to `max_bytes`.
 fn printable(text: &str, max_bytes: usize) -> String {
     text.chars()
@@ -927,6 +1041,7 @@ mod tests {
             seeded_from: None,
             steer_note: None,
             seed_verdict: None,
+            note_by: None,
             note: None,
             requester: Some(REQUESTER_CHAT.into()),
         };
@@ -996,6 +1111,7 @@ mod tests {
             seeded_from: None,
             steer_note: None,
             seed_verdict: None,
+            note_by: None,
             note: None,
         };
         let json = serde_json::to_string(&rec).unwrap();
@@ -1049,6 +1165,7 @@ mod tests {
             seeded_from: None,
             steer_note: None,
             seed_verdict: None,
+            note_by: None,
             note: None,
         }
     }
@@ -1236,6 +1353,88 @@ mod tests {
             ..prov_rec("a-h", HUMAN_KIND, "green", "")
         };
         assert_eq!(authorship(&[driver, s.clone()], &s), Authorship::Steered);
+    }
+
+    /// The try behind the Rust in use: the one, the lowest of several
+    /// sharing the crate, none, a hand edit, and one bound to older inputs.
+    #[test]
+    fn the_try_in_use() {
+        let d = "blake3:c";
+        let id = |r: Result<TryInUse, NoTryInUse>| match r {
+            Ok(t) => format!(
+                "{} [{}]",
+                t.found.id,
+                t.sharing
+                    .iter()
+                    .map(|r| r.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+            Err(NoTryInUse::HandEdited(r)) => format!("hand:{}", r.id),
+            Err(NoTryInUse::Unbound { id, source_changed }) => {
+                format!("unbound:{id}:{source_changed}")
+            }
+            Err(NoTryInUse::NoMatch) => "none".into(),
+        };
+        let find = |recs: &[AttemptRecord]| id(try_in_use(recs, "blake3:src", "blake3:drv", d));
+        let one = [
+            prov_rec("a-2", "external", "green", d),
+            prov_rec("a-1", "external", "red", d),
+            prov_rec("a-3", "external", "green", "blake3:other"),
+        ];
+        assert_eq!(find(&one), "a-2 [a-2]");
+        // Several unassisted tries share the crate: the lowest id.
+        let several = [
+            prov_rec("a-5", "external", "green", d),
+            prov_rec("a-4", "external", "green", d),
+        ];
+        assert_eq!(find(&several), "a-4 [a-4 a-5]");
+        // A steer try that made the crate.
+        let mut steer = prov_rec("a-7", "external", "green", d);
+        steer.seeded_from = Some("a-6".into());
+        steer.steer_note = Some("n".into());
+        let steered = [prov_rec("a-6", "external", "green", "blake3:x"), steer];
+        assert_eq!(find(&steered), "a-7 [a-7]");
+        // None made it.
+        assert_eq!(
+            find(&[prov_rec("a-1", "external", "green", "blake3:x")]),
+            "none"
+        );
+        assert_eq!(find(&[]), "none");
+        // A hand edit.
+        assert_eq!(find(&[prov_rec("a-8", HUMAN_KIND, "green", d)]), "hand:a-8");
+        // Made by a try bound to an older test program, or older C.
+        let mut old = prov_rec("a-9", "external", "green", d);
+        old.driver = "blake3:old".into();
+        assert_eq!(find(std::slice::from_ref(&old)), "unbound:a-9:false");
+        old.unit_source = "blake3:old".into();
+        assert_eq!(find(std::slice::from_ref(&old)), "unbound:a-9:true");
+    }
+
+    /// `note_by` is additive: absent, the record is byte-identical; present,
+    /// it round-trips; a value outside the closed set is never written.
+    #[test]
+    fn the_note_by_field() {
+        let rec = prov_rec("a-1", "external", "green", "blake3:c");
+        assert!(!serde_json::to_string(&rec).unwrap().contains("note_by"));
+        let mut speed = rec.clone();
+        speed.seeded_from = Some("a-0".into());
+        speed.steer_note = Some("Speed.".into());
+        speed.note_by = Some(NOTE_BY_SPEED.into());
+        let text = serde_json::to_string(&speed).unwrap();
+        assert!(text.contains("\"note_by\":\"speed\""), "{text}");
+        let back: AttemptRecord = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, speed);
+        assert!(speed_note_by(&back) && !speed_note_by(&rec));
+        let root = std::env::temp_dir().join(format!("ruharness-note-by-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        speed.store(&root).unwrap();
+        assert_eq!(AttemptRecord::load(&root).unwrap(), speed);
+        speed.note_by = Some("someone".into());
+        let err = speed.store(&root).unwrap_err().to_string();
+        assert!(err.contains("an unknown note_by"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -328,6 +328,7 @@ mod tests {
             seeded_from: None,
             steer_note: None,
             seed_verdict: None,
+            note_by: None,
             note: None,
             requester: None,
             features: String::new(),

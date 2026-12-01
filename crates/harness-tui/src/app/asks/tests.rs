@@ -73,6 +73,7 @@ pub(crate) fn test_program_blocked(a: &mut App, unit: &str, source: Option<&str>
         seeded_from: None,
         steer_note: None,
         seed_verdict: None,
+        note_by: None,
         note: None,
         requester: Some(attempts::REQUESTER_CHAT.into()),
     };
@@ -2205,6 +2206,7 @@ fn a_finished_test_program_try_makes_the_run_a_retry() {
         seeded_from: None,
         steer_note: None,
         seed_verdict: None,
+        note_by: None,
         note: None,
         requester: Some(attempts::REQUESTER_CHAT.into()),
         features: String::new(),

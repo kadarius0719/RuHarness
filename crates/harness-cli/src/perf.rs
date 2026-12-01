@@ -1106,6 +1106,45 @@ pub(crate) fn cmd_accept(target: TargetArg, unit: String, undo: bool) -> Result<
     Ok(0)
 }
 
+/// The speed note of `unit` (docs/SPEED-BUDGET-DESIGN.md §4), written from
+/// the stored rows without starting anything — the computer and the
+/// compilers not checked, as `perf accept` judges currency — or the
+/// refusal in words, with its way out. A results file that cannot be read
+/// is an error.
+pub(crate) fn speed_note(
+    ctx: &TargetContext,
+    unit: &str,
+    earlier: &[harness_core::perf::note::FailedTry],
+) -> Result<std::result::Result<String, String>> {
+    use harness_core::perf::note;
+    let mut stored = read_stored(ctx, false, false)?;
+    if let Some(e) = stored.errors() {
+        return Err(e.context(format!(
+            "no speed note for {unit} while a results file cannot be read"
+        )));
+    }
+    let program = stored.program_now();
+    let empty = budget::UnitNow {
+        id: unit,
+        rows: Vec::new(),
+        crate_now: None,
+    };
+    let u = program
+        .units
+        .iter()
+        .find(|u| u.id == unit)
+        .unwrap_or(&empty);
+    // An input's size, read from its metadata alone (never through a link).
+    let input_bytes = |rel: &str| -> Option<u64> {
+        let meta = std::fs::symlink_metadata(ctx.root.join(rel)).ok()?;
+        meta.file_type().is_file().then_some(meta.len())
+    };
+    Ok(
+        note::speed_note(u, stored.workloads.as_ref(), &input_bytes, earlier)
+            .map_err(|why| why.words(unit, ctx.tool.as_deref())),
+    )
+}
+
 /// `state status`'s speed line (after "status: "): read from the stored
 /// results without starting any process and without the computer or
 /// compiler checks. `None` when there is nothing to say (no perf folder; no

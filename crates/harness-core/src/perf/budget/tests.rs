@@ -515,7 +515,7 @@ fn over_the_budget_names_who_costs_it_and_raises_it() {
     );
     assert_eq!(
         next_line(&got, None).unwrap(),
-        "next: harness perf accept u-a, or make it faster"
+        "next: harness perf accept u-a, or make it faster: harness migrate u-a --steer-speed"
     );
     assert_eq!(
         status_line(&got, None).unwrap(),
@@ -814,8 +814,8 @@ fn with_no_budget_every_surely_slower_piece_not_accepted_is_raised() {
             "u-a: slower than the C (13 % on w) and not accepted — make it faster, or accept it \
              as it is"
                 .to_string(),
-            "next: harness perf accept u-a, or make it faster — or say how much slower is \
-             acceptable: harness perf budget <percent>"
+            "next: harness perf accept u-a, or make it faster: harness migrate u-a \
+             --steer-speed — or say how much slower is acceptable: harness perf budget <percent>"
                 .to_string(),
         ]
     );

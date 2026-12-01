@@ -16,6 +16,7 @@ mod project_accept;
 mod project_ask;
 mod promote;
 mod report;
+mod speed;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -331,6 +332,13 @@ enum Cmd {
         /// The finished attempt a --steer attempt is seeded from
         #[arg(long)]
         from: Option<String>,
+        /// Make the piece faster: a steer attempt over the try its Rust in
+        /// use came from (found by the harness; --from may name it or a try
+        /// sharing its Rust), with a note the harness writes from the
+        /// stored Speed measurement. A waiting one resumes with its stored
+        /// note
+        #[arg(long, conflicts_with = "steer")]
+        steer_speed: bool,
         /// Who asked for the attempt, when not the pipeline: `chat` (a chat
         /// agent). Recorded, mixed into the attempt id; its hand-offs live
         /// in the unit's `traces/chat/`; never scored as pipeline output
@@ -931,6 +939,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             attempt,
             steer,
             from,
+            steer_speed,
             requester,
             answer,
             answer_key,
@@ -947,6 +956,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             attempt,
             steer,
             from,
+            steer_speed,
             requester,
             answer,
             answer_key,
@@ -2024,6 +2034,7 @@ struct MigrateArgs {
     attempt: Option<String>,
     steer: Option<String>,
     from: Option<String>,
+    steer_speed: bool,
     requester: Option<String>,
     answer: Option<PathBuf>,
     answer_key: Option<String>,
@@ -2069,6 +2080,10 @@ impl MigrateArgs {
         }
         if let Some(note) = &self.steer {
             cmd.push_str(&format!(" --steer={}", q(note)));
+        }
+        // The flag, never the note: the waiting try keeps its note.
+        if self.steer_speed {
+            cmd.push_str(" --steer-speed");
         }
         if let Some(requester) = &self.requester {
             cmd.push_str(&format!(" --requester={}", q(requester)));
@@ -2197,6 +2212,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         attempt,
         steer,
         from,
+        steer_speed,
         requester,
         answer,
         answer_key,
@@ -2227,8 +2243,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     // FRESH green validation) — shared with `harness promote`.
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "migrate")?;
     // A steer attempt names its seed explicitly: the ledger defines no order
-    // over a unit's attempts, so there is no "latest" to default to.
-    if steer.is_some() != from.is_some() {
+    // over a unit's attempts, so there is no "latest" to default to. A
+    // speed steer finds its seed itself: the try its Rust in use came from.
+    if !steer_speed && steer.is_some() != from.is_some() {
         let (unit_source, driver) = harness_core::attempts::current_binding(&ctx, &facts, unit)?;
         let mut finished: Vec<String> =
             harness_core::attempts::load_unit_attempts(&ledger, &unit_id)?
@@ -2265,6 +2282,57 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let max_tokens = stage.and_then(|m| m.max_tokens).unwrap_or(llm.max_tokens);
     let max_repairs = stage.and_then(|m| m.max_repairs).unwrap_or(3);
     let promote_on_green = stage.and_then(|m| m.promote_on_green).unwrap_or(true);
+
+    // Make it faster (docs/SPEED-BUDGET-DESIGN.md §4): the seed is the try
+    // the Rust in use came from, the note the harness's, written from the
+    // stored rows — or the one a waiting speed try already holds.
+    let (from, steer, note_by) = if steer_speed {
+        if provider_name == "replay" {
+            bail!(
+                "--steer-speed poses a new try; replay only verifies a recorded one — pass \
+                 --attempt <try> without --steer-speed"
+            );
+        }
+        let posed = speed::seed_and_note(
+            &ctx,
+            &ledger,
+            &facts,
+            unit,
+            from.as_deref(),
+            speed::Asker {
+                provider: &provider_name,
+                model: &model,
+                requester: requester.as_deref(),
+            },
+        )?;
+        out(posed.said);
+        (
+            Some(posed.from),
+            Some(posed.note),
+            Some(attempts::NOTE_BY_SPEED),
+        )
+    } else {
+        // A hand-given note the harness wrote (a retry of a speed try in its
+        // own run shape) stays marked as the harness's.
+        let note_by = match (&from, &steer) {
+            (Some(f), Some(n)) => speed::wrote_it(&ledger, &unit_id, f, n)?,
+            _ => None,
+        };
+        (from, steer, note_by)
+    };
+    // A steer reply carries the piece's two Rust files whole: through a
+    // direct model connection, a reply cut at `max_tokens` is lost.
+    if let Some(seed) = &from {
+        speed::answer_fits(
+            &ctx,
+            &ledger,
+            &unit_id,
+            seed,
+            &provider_name,
+            max_tokens,
+            stage,
+        )?;
+    }
 
     // A chat-requested attempt's hand-offs live apart from the blind
     // protocol's: files keyed by the request alone would be shared with a
@@ -2328,7 +2396,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         retry,
         attempt: attempt.as_deref(),
         steer: match (&from, &steer) {
-            (Some(from), Some(note)) => Some(harness_llm::SteerArgs { from, note }),
+            (Some(from), Some(note)) => Some(harness_llm::SteerArgs {
+                from,
+                note,
+                note_by,
+            }),
             _ => None,
         },
     };
@@ -2584,6 +2656,7 @@ mod tests {
                 attempt: None,
                 steer: Some(note.into()),
                 from: Some("a-0123456789ab".into()),
+                steer_speed: false,
             };
             let hint = args.resume_command();
             let cli =

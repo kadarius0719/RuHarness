@@ -773,6 +773,11 @@ pub fn unit(
         summary["note"] = r.note.as_deref().map_or(Value::Null, |n| {
             untrusted("human note", n, fence::HUMAN_NOTE_CAP)
         });
+        // Who wrote the steer note when the person did not: `speed`, the
+        // harness from the Speed measurement (closed; anything else fenced).
+        summary["note_by"] = r.note_by.as_deref().map_or(Value::Null, |n| {
+            closed("note by", n, harness_core::attempts::NOTE_BY)
+        });
         let first = r.turns.len().saturating_sub(MAX_TURNS_SHOWN);
         if first > 0 {
             omitted.insert("turns".into(), json!(first));

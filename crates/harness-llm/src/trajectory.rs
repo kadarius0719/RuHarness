@@ -279,6 +279,8 @@ pub(crate) struct SteerSeed {
     /// blake3 of the seed's `attempt-verdict.json` bytes the turn was
     /// rendered from (the record's `seed_verdict`).
     pub(crate) verdict_hash: String,
+    /// Who wrote the note when not the person (the record's `note_by`).
+    pub(crate) note_by: Option<String>,
 }
 
 /// What one stage run produced (see [`crate::migrate::MigrationOutcome`]).
@@ -478,6 +480,7 @@ impl<'a> Job<'a> {
             seeded_from: self.steer().map(|seed| seed.seed_id.clone()),
             steer_note: self.steer().map(|seed| seed.note.clone()),
             seed_verdict: self.steer().map(|seed| seed.verdict_hash.clone()),
+            note_by: self.steer().and_then(|seed| seed.note_by.clone()),
             note: None,
             requester: params.requester.map(str::to_string),
         };
