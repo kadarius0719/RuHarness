@@ -242,6 +242,9 @@ pub enum Act {
     /// `perf run --runs 31` on the workloads whose rows ask for it — a
     /// unit's, or (without one) the program as it stands's.
     MeasureMore,
+    /// `perf run --c-only` on the workloads whose C-alone row was measured
+    /// on a busy computer: the C alone again, no Rust built.
+    MeasureC,
     /// `project map` (the Project view, docs/PROJECT-MAP-DESIGN.md §3.7).
     ProjectMap,
     /// `project ask`.
@@ -277,6 +280,7 @@ impl Act {
             Act::Measure => "Measure speed",
             Act::MeasureProgram => "Measure the program as it stands",
             Act::MeasureMore => "Measure again with 31 runs",
+            Act::MeasureC => "Measure the C again",
             Act::ProjectMap => "Map the project",
             Act::ProjectAsk => "Ask a model",
             Act::ProjectAccept => "Accept a program",
@@ -306,6 +310,7 @@ impl Act {
             | Act::Measure
             | Act::MeasureProgram
             | Act::MeasureMore
+            | Act::MeasureC
             | Act::ProjectMap
             | Act::ProjectAsk
             | Act::ProjectAccept
@@ -2616,7 +2621,7 @@ impl App {
             }
             Act::SaveFeatures => Err("saved from the features Edit only".into()),
             Act::SaveWorkloads => Err("saved from the workloads Edit only".into()),
-            Act::Measure | Act::MeasureProgram | Act::MeasureMore => {
+            Act::Measure | Act::MeasureProgram | Act::MeasureMore | Act::MeasureC => {
                 let (argv, label) = self.measure_argv(act, unit)?;
                 Ok(pending(argv, label, unit, None))
             }
@@ -3059,7 +3064,7 @@ impl App {
                 v.push(full.last().cloned().unwrap_or_default());
                 v
             }
-            Act::Measure | Act::MeasureProgram | Act::MeasureMore => {
+            Act::Measure | Act::MeasureProgram | Act::MeasureMore | Act::MeasureC => {
                 // A busy computer's warning opens the card; the dialog keeps
                 // it first, then what runs and how long — unless perf will
                 // refuse anyway, which then says so instead.
@@ -3264,12 +3269,13 @@ impl App {
             Act::SaveFeatures => self.save_features_words(p),
             Act::SaveWorkloads => self.save_workloads_words(p),
             Act::DropTry => self.drop_try_words(p),
-            Act::Measure | Act::MeasureProgram | Act::MeasureMore => self.measure_words(
-                p,
-                harness_oracle::perf_launcher_cache,
-                self.busy_probe,
-                speed_acts::LAUNCHER_WAIT,
-            ),
+            Act::Measure | Act::MeasureProgram | Act::MeasureMore | Act::MeasureC => self
+                .measure_words(
+                    p,
+                    harness_oracle::perf_launcher_cache,
+                    self.busy_probe,
+                    speed_acts::LAUNCHER_WAIT,
+                ),
             Act::Scan => {
                 (
                     "Scan the project?".to_string(),
@@ -7276,6 +7282,7 @@ pub(crate) mod tests {
             Act::Measure,
             Act::MeasureProgram,
             Act::MeasureMore,
+            Act::MeasureC,
             Act::ProjectMap,
             Act::ProjectAsk,
             Act::ProjectAccept,
@@ -7303,6 +7310,7 @@ pub(crate) mod tests {
                 | Act::Measure
                 | Act::MeasureProgram
                 | Act::MeasureMore
+                | Act::MeasureC
                 | Act::ProjectMap
                 | Act::ProjectAsk
                 | Act::ProjectAccept

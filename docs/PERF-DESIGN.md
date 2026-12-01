@@ -713,6 +713,14 @@ c79]. Stale facts: `perf run` refuses ("scan first").
   waits. Evidence for the line: at load 5.5–7.9 on the M3, 99.5 % of the work stayed on the fast
   cores; at 15–21 it did not. The cockpit's Measure dialogs open with the same warning (ending
   "Wait until it is quiet, or measure anyway.").
+- *As built 2026-11-30.* `harness perf run --c-only [--workload ID]…`: the C alone only (about two
+  minutes, not the full run) — no crate built, no unit or program-as-it-stands program linked, no
+  other row run or written (the store replaces only the C alone's rows it measures). Refused with
+  `--unit` or `--as-it-stands-only`. A comparison row's currency reads its own inputs only (the
+  workload, the C, the program's name, the recipe, the launcher, its units' Rust, the computer, the
+  compilers: `currency.rs`), never the C alone's row, so replacing that row leaves every other row
+  as current as it was. The cockpit offers it as "Measure the C again (hc12-big)" when a C row
+  carries the busy mark, and Speed's Next step points at it.
 
 ### 3.11 The cockpit [c85–c92]
 

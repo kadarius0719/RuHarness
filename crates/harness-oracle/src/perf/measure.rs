@@ -77,16 +77,29 @@ pub struct PerfRequest {
     /// all the cores, the run says once, before it builds or measures, that
     /// times measured now will read high — it never refuses or waits.
     pub load_now: Option<f64>,
+    /// Only the C alone, on the chosen workloads: no crate is built and no
+    /// unit or program-as-it-stands row is measured or touched — the cheap
+    /// way to measure the C again after a busy computer marked its row.
+    /// Never with `units` or `as_it_stands_only`.
+    pub c_only: bool,
 }
 
 impl PerfRequest {
     /// Whether this run builds unit `id`'s crate and program (§3.10, §6
-    /// *Cost*): with `--unit` alone, only the units asked for; otherwise
-    /// every measurable unit, as the program as it stands holds them all.
+    /// *Cost*): with `--unit` alone, only the units asked for; with
+    /// `--c-only`, none; otherwise every measurable unit, as the program as
+    /// it stands holds them all.
     fn builds(&self, id: &str) -> bool {
-        self.units.is_empty() || self.as_it_stands_only || self.units.iter().any(|u| u == id)
+        !self.c_only
+            && (self.units.is_empty()
+                || self.as_it_stands_only
+                || self.units.iter().any(|u| u == id))
     }
 }
+
+/// Why `--c-only` is refused beside `--unit` or `--as-it-stands-only`.
+pub const C_ONLY_ALONE: &str =
+    "--c-only measures the C alone: it cannot be given with --unit or --as-it-stands-only";
 
 /// What a perf run did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -766,6 +779,9 @@ pub fn perf_run(
     // The plan's size first: more than 999 units is refused by name before
     // anything is selected, built or written (§3.2).
     build::check_plan_size(plan.units.len())?;
+    if req.c_only && (!req.units.is_empty() || req.as_it_stands_only) {
+        return Err(Error::Invariant(C_ONLY_ALONE.into()));
+    }
     if !cfg!(target_os = "macos") || sandbox::sandbox_mode() != "sandbox-exec" {
         return Err(Error::Invariant(
             "perf runs on macOS only for now — the Linux launcher is not built yet".into(),
@@ -899,7 +915,7 @@ pub fn perf_run(
 
     // The units: each crate built, checked against its verdict, linked —
     // with --unit alone, only the units asked for (§3.10).
-    let measure_units = !req.as_it_stands_only;
+    let measure_units = !req.as_it_stands_only && !req.c_only;
     let mut sides: Vec<UnitSide> = Vec::new();
     for s in &selected {
         let Selected::Ready(c) = s else { continue };
@@ -1115,7 +1131,11 @@ pub fn perf_run(
             &mut log,
         )?
     };
-    if matches!(program, Program::None) && req.units.is_empty() && !req.as_it_stands_only {
+    if matches!(program, Program::None)
+        && req.units.is_empty()
+        && !req.as_it_stands_only
+        && !req.c_only
+    {
         let tail = if left.is_empty() {
             String::new()
         } else {
@@ -3542,6 +3562,11 @@ mod tests {
             ..PerfRequest::default()
         };
         assert!(together.builds("u002"));
+        let c_only = PerfRequest {
+            c_only: true,
+            ..PerfRequest::default()
+        };
+        assert!(!c_only.builds("u001") && !c_only.builds("u002"));
     }
 
     /// A run's summary and its progress tell what this run found (§3.10):
@@ -4792,6 +4817,93 @@ mod tests {
         assert_eq!(
             std::fs::read(res::unit_path(&perf_dir, "ub")).expect("ub"),
             ub_before
+        );
+
+        // --c-only on "tiny": only the C alone is measured again — no crate
+        // built, no unit or program row run, every other stored row left
+        // byte for byte; asked beside --unit or --as-it-stands-only, it is
+        // refused before anything is built.
+        for bad in [
+            PerfRequest {
+                c_only: true,
+                units: vec!["ua".into()],
+                ..PerfRequest::default()
+            },
+            PerfRequest {
+                c_only: true,
+                as_it_stands_only: true,
+                ..PerfRequest::default()
+            },
+        ] {
+            let refused = run(bad, &mut seen());
+            assert!(
+                matches!(&refused, Err(Error::Invariant(w)) if w == C_ONLY_ALONE),
+                "{refused:?}"
+            );
+        }
+        let units_before: Vec<Vec<u8>> = ids
+            .iter()
+            .map(|id| std::fs::read(res::unit_path(&perf_dir, id)).expect("unit file"))
+            .collect();
+        let before = res::read_program(&res::program_path(&perf_dir))
+            .expect("reads")
+            .expect("written");
+        std::fs::remove_dir_all(&bins).expect("bins");
+        let mut third = seen();
+        run(
+            PerfRequest {
+                c_only: true,
+                workloads: vec!["tiny".into()],
+                ..PerfRequest::default()
+            },
+            &mut third,
+        )
+        .expect("perf runs");
+        assert!(
+            !third
+                .messages
+                .iter()
+                .any(|m| m.contains("building its Rust") || m.contains("as it stands")),
+            "{:#?}",
+            third.messages
+        );
+        assert!(bins.join("p000").is_dir(), "the C is linked");
+        assert!(
+            !bins.join("p001").exists() && !bins.join("pall").exists(),
+            "no unit or program-as-it-stands program is linked"
+        );
+        assert_eq!(rows_on(&third, "tiny"), pairs(&[("c", "too-short")]));
+        assert_eq!(third.rows.len(), 1, "{:?}", third.rows);
+        let units_after: Vec<Vec<u8>> = ids
+            .iter()
+            .map(|id| std::fs::read(res::unit_path(&perf_dir, id)).expect("unit file"))
+            .collect();
+        assert_eq!(
+            units_after, units_before,
+            "the units' rows are left as they are"
+        );
+        let after = res::read_program(&res::program_path(&perf_dir))
+            .expect("reads")
+            .expect("written");
+        assert_eq!(after.as_it_stands, before.as_it_stands);
+        let others = |p: &res::ProgramResults| -> Vec<Row> {
+            p.c_alone
+                .iter()
+                .filter(|r| r.workload != "tiny")
+                .cloned()
+                .collect()
+        };
+        assert_eq!(others(&after), others(&before), "the C's other workloads");
+        // The program's rows on tiny judge as current as before: their
+        // currency does not read the C alone's row.
+        let all = after
+            .as_it_stands
+            .iter()
+            .find(|r| r.workload == "tiny")
+            .expect("row");
+        assert!(
+            reasons(all, RowKind::AsItStands, Some(&tiny), None).is_empty(),
+            "{all:?}"
         );
     }
 

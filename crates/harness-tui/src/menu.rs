@@ -502,6 +502,16 @@ impl App {
                 None,
             )));
         }
+        // The C's rows measured on a busy computer: the cheap way out.
+        let busy = self.speed.busy_c();
+        if !busy.is_empty() {
+            items.push(scanned(self.act_item(
+                format!("Measure the C again ({})", busy.join(", ")),
+                Act::MeasureC,
+                None,
+                None,
+            )));
+        }
         for w in self.speed.comparable(&SideKey::AsItStands) {
             items.push(item(
                 format!("Compare the outputs of the program as it stands ({w})"),

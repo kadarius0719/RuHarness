@@ -376,6 +376,28 @@ fn run_refuses_by_name() {
         assert_eq!(r.code, 1, "{}", r.stderr);
         assert!(r.stderr.contains("u001-katajainen"), "{}", r.stderr);
     }
+    // --c-only asks for the C alone: beside --unit or --as-it-stands-only it
+    // is refused in a plain sentence, before anything is built or written.
+    for extra in [
+        &["--unit", "u001-katajainen"][..],
+        &["--as-it-stands-only"][..],
+    ] {
+        let mut args = vec!["perf", "run", "--target", target, "--c-only"];
+        args.extend_from_slice(extra);
+        let r = harness(&args, None);
+        assert_eq!(r.code, 1, "{extra:?}: {}", r.stderr);
+        assert!(
+            r.stderr.contains(
+                "--c-only measures the C alone: it cannot be given with --unit or \
+                 --as-it-stands-only"
+            ),
+            "{extra:?}: {}",
+            r.stderr
+        );
+        assert!(!r.stdout.contains("building"), "{}", r.stdout);
+        assert!(!t.join("migration/build/.perf").exists());
+        assert!(!t.join("migration/perf/program.json").exists());
+    }
 }
 
 /// `perf run` refuses stale facts before anything is built ("scan first",
@@ -565,6 +587,43 @@ fn zopfli_measured_end_to_end() {
     .unwrap()
     .unwrap();
     assert_eq!(unit_file.rows.len(), 2);
+    // --c-only on tiny: the C alone's row only, no Rust built, the unit's
+    // file and the program's other rows left byte for byte.
+    let unit_path = t.join("migration/perf/units/u001-katajainen.json");
+    let unit_before = std::fs::read(&unit_path).unwrap();
+    let r = harness(
+        &[
+            "perf",
+            "run",
+            "--target",
+            target,
+            "--c-only",
+            "--workload",
+            "tiny",
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(!r.stdout.contains("building its Rust"), "{}", r.stdout);
+    let only: Vec<(String, String)> = perf_rows(&r.stdout)
+        .iter()
+        .map(|e| {
+            (
+                e["side"].as_str().unwrap().to_string(),
+                e["workload"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(only, [("c".to_string(), "tiny".to_string())]);
+    assert_eq!(std::fs::read(&unit_path).unwrap(), unit_before);
+    let again = harness_core::perf::results::read_program(&t.join("migration/perf/program.json"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again.c_alone.iter().find(|r| r.workload == "text"),
+        program.c_alone.iter().find(|r| r.workload == "text")
+    );
     // `perf show` rebuilds the words; the computer is checked through the
     // current launcher cache; --no-check says nothing of either.
     let show = harness(&["perf", "show", "--target", target], None);

@@ -581,10 +581,9 @@ fn busy_c(model: &crate::speed::SpeedModel) -> Option<Advice> {
     }
     Some(advice(
         format!(
-            "the C's time on {} was measured on a busy computer — Measure speed again when it is \
-             quiet",
+            "the C's time on {} was measured on a busy computer — Measure the C again",
             busy.join(", ")
         ),
-        Some(Action::Act(Act::Measure)),
+        Some(Action::Act(Act::MeasureC)),
     ))
 }

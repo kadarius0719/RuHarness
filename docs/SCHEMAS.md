@@ -1576,7 +1576,10 @@ plan-order | computer | compilers`, and the cockpit's own `measuring | too-large
   bytes, ≤ 64 KiB), saved only when it validates and the file is still the one `--expect` names.
   Exit 0/1.
 - `harness perf run [--target] [--unit ID]… [--workload ID]… [--runs 5–31] [--as-it-stands-only]
-  [--allow-unsandboxed]` — the writer lock (`perf run …` is the holder's command); refuses without
+  [--c-only] [--allow-unsandboxed]` — `--c-only` measures only the C alone on the chosen workloads
+  (all when none is named), builds no crate and leaves every other stored row as it is; with
+  `--unit` or `--as-it-stands-only` it is refused before anything else ("--c-only measures the C
+  alone: it cannot be given with --unit or --as-it-stands-only", exit 1); the writer lock (`perf run …` is the holder's command); refuses without
   workloads, with stale facts ("scan the project first"), unknown ids (naming the known ones), a
   plan of more than 999 units (by name, before anything is built or written; with
   `--as-it-stands-only` the early check below refuses it by name too, in the same words), and a

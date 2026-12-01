@@ -10968,8 +10968,38 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let next = app.advice(&Selection::Speed).unwrap();
         assert_eq!(
             next.line(),
-            "Next: The C's time on big-text was measured on a busy computer — Measure speed \
-             again when it is quiet"
+            "Next: The C's time on big-text was measured on a busy computer — Measure the C again"
+        );
+        assert_eq!(next.action, Some(crate::menu::Action::Act(Act::MeasureC)));
+        // The menu offers it, naming the workload; its command measures
+        // only the C, only there; a quiet project offers no such item.
+        let items = app.menu_items();
+        let item = items
+            .iter()
+            .find(|i| i.label == "Measure the C again (big-text)")
+            .unwrap_or_else(|| panic!("{items:?}"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(item.greyed, None, "{item:?}");
+            let p = item.pending.clone().unwrap();
+            let argv = crate::app::tests::strs(&p.argv);
+            assert_eq!(argv[argv.len() - 2..], ["--c-only", "--workload=big-text"]);
+            let (title, body) = app.dialog_words(&p);
+            assert_eq!(title, "Measure the C again?");
+            assert_eq!(
+                body[0],
+                "Runs the C alone again on 1 workload (big-text) — the rows measured on a busy \
+                 computer — 15 runs. No piece's Rust is built, and no other row changes."
+            );
+            assert!(body[1].starts_with("Takes about "), "{body:?}");
+        }
+        let mut quiet = quiet;
+        quiet.select(Selection::Speed);
+        assert!(
+            !quiet
+                .menu_items()
+                .iter()
+                .any(|i| i.label.starts_with("Measure the C again")),
+            "quiet: not offered"
         );
         // The focused row's full words give the sentence.
         app.focus = Focus::View;

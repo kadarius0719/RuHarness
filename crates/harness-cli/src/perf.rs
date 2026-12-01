@@ -163,7 +163,12 @@ pub(crate) fn cmd_run(
     workload_ids: Vec<String>,
     runs: Option<u32>,
     as_it_stands_only: bool,
+    c_only: bool,
 ) -> Result<u8> {
+    // Refused before anything else: the flags ask for two different runs.
+    if c_only && (!units.is_empty() || as_it_stands_only) {
+        bail!("{}", harness_oracle::PERF_C_ONLY_ALONE);
+    }
     if !cfg!(target_os = "macos") {
         bail!("perf runs on macOS only for now — the Linux launcher is not built yet");
     }
@@ -182,6 +187,7 @@ pub(crate) fn cmd_run(
         workloads: workload_ids,
         runs,
         as_it_stands_only,
+        c_only,
         // Read before anything is built: the run warns once when the
         // computer is busy now, and measures all the same.
         load_now: harness_oracle::load_now(),

@@ -201,6 +201,17 @@ impl App {
                     unit.unwrap_or("the program as it stands")
                 )
             }
+            Act::MeasureC => {
+                let workloads = self.speed.busy_c();
+                if workloads.is_empty() {
+                    return Err("no C row was measured on a busy computer".into());
+                }
+                rest.push(os("--c-only"));
+                for w in &workloads {
+                    rest.push(os(format!("--workload={w}")));
+                }
+                act.label().to_string()
+            }
             _ => return Err("not a Measure act".into()),
         };
         Ok((self.with_sandbox_flag(self.harness_argv(&rest)?), label))
@@ -246,6 +257,7 @@ impl App {
                 let only = m.more_runs(&side);
                 (vec![side], Some(only))
             }
+            (Act::MeasureC, _) => (vec![SideKey::C], Some(m.busy_c())),
             _ => return None,
         };
         Some(crate::speed::Rerun::new(m, &sides, only.as_deref()))
@@ -308,9 +320,10 @@ impl App {
             Act::MeasureMore => {
                 m.more_runs(&unit.map_or(SideKey::AsItStands, |u| SideKey::Unit(u.into())))
             }
+            Act::MeasureC => m.busy_c(),
             _ => Vec::new(),
         };
-        let measured = if p.act == Act::MeasureMore {
+        let measured = if matches!(p.act, Act::MeasureMore | Act::MeasureC) {
             &more
         } else {
             &all
@@ -369,6 +382,16 @@ impl App {
                 ),
                 m.job(None, None, false, 1, 1, 1),
                 vec![id.to_string()],
+            ),
+            (Act::MeasureC, _) => (
+                "Measure the C again?".into(),
+                format!(
+                    "Runs the C alone again on {on} — the rows measured on a busy computer — {}. \
+                     No piece's Rust is built, and no other row changes.",
+                    n_runs(measured).replace(" a side", "")
+                ),
+                m.job(Some(&more), None, true, 0, 0, 0),
+                Vec::new(),
             ),
             (Act::MeasureProgram, _) => (
                 "Measure the program as it stands?".into(),

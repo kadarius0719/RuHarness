@@ -103,6 +103,7 @@ pub use boundary::{BoundaryReport, ParamFigures};
 pub use exec::{cancelled, kill_live_process_groups};
 pub use featuremap::{map_features, remove_live_scratch_dirs, MapProgress, FEATURES_BUILD_DIR};
 pub use perf::load::{cores_now, load_now, perf_busy_now_words};
+pub use perf::measure::C_ONLY_ALONE as PERF_C_ONLY_ALONE;
 pub use perf::measure::{
     perf_computer_if_cached, perf_launcher_cache, perf_measurable, perf_measurable_for_currency,
     perf_run, perf_selection, LauncherCache, PerfProgress, PerfRequest, PerfSelection, PerfSummary,

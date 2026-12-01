@@ -583,6 +583,9 @@ enum PerfCmd {
         /// Only the program as it stands
         #[arg(long)]
         as_it_stands_only: bool,
+        /// Only the C alone (no crate is built; every other row is kept)
+        #[arg(long)]
+        c_only: bool,
         /// Accepted for symmetry; perf always runs the program in its own
         /// sandbox (macOS)
         #[arg(long)]
@@ -864,8 +867,9 @@ fn run(cmd: Cmd) -> Result<u8> {
                 workloads,
                 runs,
                 as_it_stands_only,
+                c_only,
                 allow_unsandboxed: _,
-            } => perf::cmd_run(target, units, workloads, runs, as_it_stands_only),
+            } => perf::cmd_run(target, units, workloads, runs, as_it_stands_only, c_only),
             PerfCmd::Init { target } => perf::cmd_init(target),
             PerfCmd::Save {
                 expect,
