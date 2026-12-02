@@ -1302,6 +1302,66 @@ terminal` for the old look; what the bands mean), README's flag line, TUTORIAL's
 paragraph, SCHEMAS's mirror; §9.2's "terminal is the default" sentence gets a status line
 pointing here.
 
+### 9.8 Getting around: one key for the next step, a map behind `?`, one word per thing (2026-12-02)
+
+**Status: designed, not built.**
+
+**Seen.** In the person's first live run of the speed budget and Make it faster (2026-12-01
+and 02) every screen read as designed, and they still had to ask at nearly every step which
+row to select and which menu item to choose. Their words: "it's still a little confusing on
+what and how to navigate it"; they want clear documentation of what things do, "simply
+stated and not overly verbose", guidance in the tool, or both. An inventory taken from the
+code the same day says why: the Next line says what to do, but 44 of its sentences carry
+no act, and many name an act that lives on another row's menu (Measure the C again on the
+Speed row, Make it faster on the piece, the re-check on the tool row, Resume on the try);
+one act goes by several names (Accept, "Replace …'s verified crate", "Go back to"; "Rust"
+on the tree and "crate" in the menus; "piece" on screen and "unit" in the Help); words
+such as "verdict", "hand-off", "facts" and "ledger" appear with no card that explains
+them; two cards say Enter does something it does not; the Help's first page lists keys
+and three marks, and the map of what the rows are is nowhere.
+
+**The rule this pass adds: the person never has to know where an act lives.**
+
+1. **`n` does the next step, from anywhere on a tool's screen.** The tool has one next
+   step at any moment (the one its top row shows). `n` goes to the row that step belongs to
+   and opens that act's own dialog; when the step is a choice between acts, it opens that
+   row's menu on the recommended item. Nothing runs without the dialog the act already has.
+   With nothing left to do, `n` says so. The Next line ends with `— press n`, and `n next
+   step` is the first entry of the hint bar. On the Project view `n` does the project's
+   next step the same way.
+   - **Every Next sentence carries its act or its destination.** No sentence may say "open
+     it under Pieces" or "Enter on the Speed row" without `n` and Enter taking the person
+     there. A test walks every row kind and state and fails on a Next line with neither,
+     except those that say there is nothing to do.
+   - **The tool's next step covers the whole journey**, the steps after a faster try
+     included (accept it, re-check, measure the piece, measure the program): today the top
+     row does not show the two measure steps.
+   - A row's own Next line and its menu's recommended item stay as they are: `n` is the
+     guided path, Enter the free one.
+2. **`?` opens a map, one screen.** What the left pane lists and what each kind of row is,
+   one line each, with what can be done there; then the six keys that matter (`↑↓`, Enter,
+   `n`, Tab, `i`, `q`). Everything else stays behind "more".
+3. **One word per thing, one label per act.** A table fixes them (Accept, Re-check, Measure,
+   Rust, piece, try, the judge's check) and the menus, Next lines, cards and Help follow
+   it. "Replace …'s verified crate with" becomes "Accept a-… in its place"; "unit" and
+   "crate" leave the screen; "verdict", "hand-off" and "facts" are either replaced by the
+   screen's words or explained on the card of the row that shows them. The two cards that
+   misstate Enter are corrected.
+4. **A menu says what its highlighted item does**, in one plain line under the menu, for
+   every item.
+5. **One page of documentation** (`docs/topics/cockpit.md`, rewritten to a page): the same
+   map as `?`, then the journey in its eight steps, each with what the screen shows and the
+   one key. No more.
+
+**Proof.** After the build, a newcomer walk on a copy of lz4 with the headless driver
+(`devtools/cockpit-drive`): an Opus agent that has read only the new page takes a tool from
+its state to "nothing to do" by pressing `n` and answering dialogs, and reports every
+moment it did not know what to do. Then the person's own look.
+
+**Order.** (a) `n`, the acts on every Next sentence, the tool's full next step, the hint
+bar. (b) The map behind `?`, the vocabulary table applied, the menu's line, the two cards,
+the page. (c) The newcomer walk and its fixes.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on
