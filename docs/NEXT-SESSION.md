@@ -785,6 +785,23 @@ other users. **Offered and not yet taken up:** read PHP's source layout on GitHu
 only) and name two or three candidate pieces with their cost. Nothing is to be downloaded
 without asking.
 
+**The person's answer (2026-12-02), and the view revised:** "people want to switch to Rust
+too", as rust-anything's growth shows; they see the point of the engine's C but want
+programs converted. Taken: demand is a reason in its own right (speed, one binary, a
+compiler that catches mistakes, a runtime that keeps forcing upgrades), and rust-anything
+does PHP only as single functions through a text bridge (0.09 times the speed), no whole
+PHP application, so the ground is open. The target the session now recommends is how
+Python got its Rust: **PHP libraries and hot paths moved to Rust behind the same PHP
+function names** (template engines, Markdown, validators, parsers), then PHP developer
+tools, whole applications route by route last. Our pieces are already Rust behind a
+C-style boundary, and PHP can call such code directly (its built-in FFI), with no text
+bridge; the judge is what we would bring. Cost: a PHP front end, a PHP-side test program
+and its checks, a way to swap one function for its Rust: a second product line.
+**Proposed, the person's to decide:** a one-week trial right after the navigation work,
+ahead of a second C scale run: one small pure-computation PHP library, moved piece by
+piece behind the same names, judged our way, measured. PHP itself and the library would be
+downloads: ask first, test-downloads folder only.
+
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
 The person's shape, kept as stated: three steps. **Load the program** (Map, Configure, Accept
