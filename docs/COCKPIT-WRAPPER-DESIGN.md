@@ -1464,6 +1464,32 @@ the page. (c) The newcomer walk and its fixes.
   u (or run harness verify u)` keeps its command; the map's key line takes two rows at 80
   columns; `Ask in chat…` became `Ask a question — ask in chat` so all three end alike.
 
+**As built (c): a frame only when something changed (2026-12-02).** An idle cockpit drew the
+whole screen about 16 times a second (the loop drew on every pass, then waited 60 ms for input):
+on a person's 219 × 72 screen with the tree unfolded, 30 to 39 % of a core for hours, and a noisy
+neighbour on the machine its Speed measurements time. The loop now draws only when the frame
+could differ (`crates/harness-tui/src/frames.rs`): the first frame; any input read (a key, a
+paste, the mouse, a resize); a finished load handed to the screen; the chat's output or a change
+of its state; a child's message or its end; a command carried out, or the chat's waiting Continue
+taken; a frame that rebuilt the tree's rows (drawn again from them, as the next frame always
+did). Besides those reported changes, each pass compares the screen's *face*, the values that
+move without one: the notice (posted or expired), a read under way, a running command's spinner
+step (every 100 ms; its seconds change with every tenth), the chat's "thinking N s" and the
+heartbeat's seconds, the `Last:` line's five seconds, the Log view's row count and its live row's
+wall clock (once a second), an open dialog's state line and buttons (armed, seen, too small,
+"Too soon", shown armed, "· or click" after the one-second settle), a chat request's settle.
+The arming rules are unchanged: `arm` still runs on every pass after the frame check, so a
+dialog arms 300 ms after the frame that showed it whole and the next pass draws "ready". The
+input wait stays 60 ms while anything may come without a key, and is 250 ms when no command,
+chat process, read, dialog or waiting Continue exists (a key still ends it at once). The
+tree pane's width keeps its widest row on the app for frames due only to a clock; every other
+frame measures the rows as before, and only the rows shown are drawn. Measured on a copy of
+lz4-map, tool t-lz4cli, tree unfolded, Speed row selected, 219 × 72, `--no-chat`, debug build:
+before, 4.18 s of processor time in 20 s (21 %; `top` read 18–24 %); after, none measurable in
+20 s (`top` 0.0 %), 0.01 s in 10 s with a dialog open and armed. Not proven here: the person's
+long chat transcript (`--no-chat`); a running command now draws 10 frames a second for its
+spinner, where it drew about 16.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

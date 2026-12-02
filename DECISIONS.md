@@ -117,6 +117,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-29 — **A test program runs in an empty folder of its own, and a file piece's may use files** — every run of a test program starts in a fresh empty folder, never the project; a file piece's request lifts the ban on files in a section of its own and its test program may use C's stdio file functions there; the files a run leaves are compared between runs, against mutants and between C and Rust; older test programs stay valid; on lz4 the new one caught 17 of 18 planted bugs for 11
 - 2026-11-30 — **Speed on lz4: a slower piece is the person's decision, shown with its numbers** — lz4's first Speed run found one piece, u-lz4hc, 35 % and 63 % slower than the C and the other seven as fast; two notes to the model, each guarded by the judge, brought it to 10 % and 19 % with no `unsafe`; the rule the person set: the harness shows the finding and the choices and the person decides; rows show their own numbers, a re-measure shows what each row was, busy lines name no command
 - 2026-11-30 — **The speed budget: one number per program, three readings, a piece accepted as it is** — an optional budget (2 % at the least) judged on the program as it stands, read as within, over or not sure and never "within" from a stale or noisy row; a slower piece is raised until it is made faster or accepted with the day's figures; a note written by the harness from the measurement alone proven twice on lz4; `unsafe` is not offered and "put it back in C" waits for its own design
+- 2026-12-02 — **An idle cockpit draws nothing: a frame only when something changed** — the loop drew the whole screen on every pass (about 16 a second: 30 to 39 % of a core idle on the person's screen, 21 % measured here); it now draws on a reported change (input, a load, the chat, a child, a command) or when a clock or state on screen moved, at the step it is shown; the input wait is 250 ms when nothing is under way; the tree's widest row is kept for clock-only frames; idle use from 21 % to none measurable
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5326,3 +5327,47 @@ cockpit's own chat with a harness-written note; anything of these screens on a l
 terminal. **Left:** two greyed reasons still name a command where no act exists (a try
 judged against an older test program; the chat switched off); the tool row does not show
 the two "measure again" lines; the earlier figure is not stored (step 3).
+
+## 2026-12-02 — An idle cockpit draws nothing: a frame only when something changed
+
+**Seen.** A person's cockpit, idle for hours on a 219 × 72 terminal with the tree unfolded and a
+chat transcript open, used 30 to 39 % of a core. A two-second profile split the main thread
+between waiting for input and drawing (`view::draw`: the tree rows' widths, the pane width over
+every row, the layout, the View, the chat). The loop in `main.rs` drew a whole frame on every
+pass and then waited at most 60 ms: about 16 frames a second with nothing changing. It matters
+beyond the battery: the cockpit is open while it times the person's programs.
+
+**Decided.** A frame is drawn only when it could differ from the last one
+(docs/COCKPIT-WRAPPER-DESIGN.md §9.8, as built (c)). The loop reports changes to a small
+`Pacer` (`crates/harness-tui/src/frames.rs`): the first frame, any input read, a finished load
+handed to the screen, the chat's output or state change (`Chat::take_stirred`), a child's
+message or end, a command carried out, the chat's waiting Continue taken, a frame that rebuilt
+the tree's rows. The rest is a `Face` read each pass and compared with the last frame's: the
+notice, a read under way, a running command's spinner step, the chat's and the heartbeat's
+seconds, the `Last:` line's window, the Log view's rows and live clock, an open dialog's state
+and buttons, a chat request's settle. Every pumping step still runs every pass; the dialog's
+arming is untouched. The input wait is 250 ms when nothing at all is under way, 60 ms
+otherwise. The tree pane's widest row is kept on the app for frames due only to a clock.
+
+**Rejected.** Guessing from outside which state changed (comparing large parts of the app each
+pass): as costly as drawing, and a missed field shows a stale screen. A redraw every two seconds
+as a safety net: it costs on every idle cockpit and hides a missed report rather than finding
+it. A cache of the widest row invalidated at every place a row's words can change: those words
+read the snapshot, the files, the features, the speed, the project, the hand-offs and the chat,
+changed in many places and by tests directly; keyed on "nothing but a clock moved" it is safe
+by construction. Slowing the running command's spinner to once a second: it would change how
+the screen looks; it stays at 10 frames a second while a command runs (16 before).
+
+**As built and proven.** Unit tests of the decision on a real app and the real view: idle draws
+nothing over a thousand passes and an hour of clock; a reported change, a key, a read starting
+and ending each draw one frame; a notice draws when it comes and when it expires; a running
+command draws once per 100 ms spinner step and never more; a dialog draws when it opens, when
+it arms ("ready") and when a click would answer, nothing between; the Log view draws its new
+rows and its clock once a second; the cached pane width equals the measured one on the two
+fixtures the view tests use, as opened, unfolded, folded and reloaded, and on clock-only frames.
+All existing tests pass unchanged (no golden changed). On a live screen (cockpit-drive, a copy
+of lz4-map, tool t-lz4cli, tree unfolded, Speed selected, 219 × 72, `--no-chat`, debug builds):
+before, 4.18 s of processor time in 20 s (21 %); after, 0.00 s in 20 s, 0.01 s in 10 s with a
+dialog open; a key showed at once, a dialog armed by itself and showed "· or click", Esc closed
+it. **Not proven:** the person's own screen with a long chat transcript (`--no-chat` here); a
+live chat's pumping.

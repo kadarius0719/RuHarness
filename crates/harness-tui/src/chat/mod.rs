@@ -485,6 +485,9 @@ pub struct Chat {
     /// Proposal calls allowed, by call id (`true`: the workloads file's):
     /// their result tells the app the proposal is written.
     proposals: BTreeMap<String, bool>,
+    /// A pump read something from the process or changed its state (the
+    /// loop draws a frame then; [`Chat::take_stirred`]).
+    stirred: bool,
 }
 
 /// The transcript's line between two chats.
@@ -612,7 +615,15 @@ impl Chat {
             map_answers: BTreeSet::new(),
             drafts_kept: [false; 2],
             proposals: BTreeMap::new(),
+            stirred: false,
         }
+    }
+
+    /// Whether a pump since the last call read anything or changed the
+    /// chat's state (an ending reaped, a line read, the end, a watchdog's
+    /// warning): the screen may differ. Reset by the call.
+    pub fn take_stirred(&mut self) -> bool {
+        std::mem::take(&mut self.stirred)
     }
 
     /// The connection check before the chat starts (docs/CHAT-PANE-DESIGN.md
@@ -940,11 +951,14 @@ impl Chat {
     /// stepped, the watchdogs. Events for the app, in order.
     pub fn pump(&mut self, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
+        let ending = self.ending.len();
         self.ending.retain_mut(|e| !e.step(now));
+        self.stirred |= self.ending.len() != ending;
         let Some(rt) = self.live.as_mut() else {
             return events;
         };
         let msgs = rt.drain();
+        self.stirred |= !msgs.is_empty();
         // A leader that died while something of its group still holds its
         // pipes never brings EOF: every 2 s its state is looked at — it is
         // a zombie until reaped, so its group is still ours to end
@@ -953,6 +967,7 @@ impl Chat {
             self.probed = now;
             if runtime::leader_exited(rt.pid) {
                 self.exited_at = Some(now);
+                self.stirred = true;
             }
         }
         // The lines it printed before it exited are read first: the end
@@ -998,6 +1013,7 @@ impl Chat {
             }
         }
         if eof {
+            self.stirred = true;
             // Why: the last turn's error, else stderr's last line (§1.4).
             let why = self.last_error.take().or_else(|| {
                 self.live
@@ -1034,6 +1050,7 @@ impl Chat {
                 .is_some_and(|s| now.saturating_duration_since(s) >= START_WAIT)
         {
             self.start_warned = true;
+            self.stirred = true;
             self.say(
                 Tone::Warn,
                 "the chat has not started — a sign-in or keychain prompt may be waiting; run \
@@ -1046,6 +1063,7 @@ impl Chat {
             && now.saturating_duration_since(self.last_out) >= QUIET
         {
             self.quiet_warned = true;
+            self.stirred = true;
             self.say(
                 Tone::Warn,
                 "nothing from the model for a minute — Stop (Esc) or New chat (Ctrl-N)",

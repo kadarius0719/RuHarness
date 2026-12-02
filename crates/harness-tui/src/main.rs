@@ -25,6 +25,7 @@
 
 use harness_tui::app::{Act, App, Command, Config, LayoutMode, LoadWhy};
 use harness_tui::chat::{self, runtime::Procs};
+use harness_tui::frames::Pacer;
 use harness_tui::handedit;
 use harness_tui::load::{self, Loader};
 use harness_tui::spawn::{self, ChildSlot, Running};
@@ -740,17 +741,22 @@ fn finish_edit(
 /// finished load carries the strongest reason asked for up to it — and one
 /// that a later reaped or asked-for read supersedes is dropped
 /// (`app::fold_loaded`).
-fn pump_loads(app: &mut App, loader: &mut Loader, whys: &mut Vec<(u64, LoadWhy)>) {
+/// Whether a finished load was handed to the app (the screen may differ;
+/// a read starting or ending shows in `app.loading`, the frame's face).
+fn pump_loads(app: &mut App, loader: &mut Loader, whys: &mut Vec<(u64, LoadWhy)>) -> bool {
     if let Some(why) = app.load_request.take() {
         let seq = loader.request(&app.config.target);
         whys.push((seq, why));
     }
+    let mut applied = false;
     if let Some(loaded) = loader.poll() {
         if let Some(why) = harness_tui::app::fold_loaded(whys, loaded.seq) {
             app.on_loaded(loaded.result, why);
+            applied = true;
         }
     }
     app.loading = loader.loading();
+    applied
 }
 
 /// Quit (docs/CHAT-PANE-DESIGN.md §1.4): the chat's turn interrupted and
@@ -848,6 +854,9 @@ fn run(
     // Double clicks are timed by the cockpit (§7): how long each event may
     // have waited in the queue (review PROC-B-5).
     let mut queue = harness_tui::app::QueueClock::new(Instant::now());
+    // A frame only when it could differ from the last one
+    // (docs/COCKPIT-WRAPPER-DESIGN.md §9.8, as built (c)).
+    let mut pacer = Pacer::new();
     loop {
         if GUARD.dying() {
             // The signal path owns the terminal now.
@@ -855,17 +864,33 @@ fn run(
         }
         // The frame's clock: the heartbeat and the Log view's live row
         // tick with the screen, not with the last key.
-        app.set_frame_clock(Instant::now());
-        pump_loads(app, loader, &mut whys);
-        app.chat_pump(Instant::now());
+        let clock = Instant::now();
+        app.set_frame_clock(clock);
+        if pump_loads(app, loader, &mut whys) {
+            pacer.changed();
+        }
+        if app.chat_pump(Instant::now()) {
+            pacer.changed();
+        }
         app.expire_notice(Instant::now());
         app.log_waits(Instant::now());
         app.log_pass();
-        // Under the guard: a frame in flight when a signal restores the
-        // terminal finishes before the second restore (PROC-5).
-        match GUARD.enable(|| terminal.draw(|f| view::draw(f, app)).map(|_| ())) {
-            Some(drawn) => drawn?,
-            None => park(),
+        if pacer.due(&app.face(clock)) {
+            // A frame due only to a clock keeps the tree's widest row.
+            app.labels_steady = pacer.clock_only();
+            let rows = app.rows_gen;
+            // Under the guard: a frame in flight when a signal restores the
+            // terminal finishes before the second restore (PROC-5).
+            match GUARD.enable(|| terminal.draw(|f| view::draw(f, app)).map(|_| ())) {
+                Some(drawn) => drawn?,
+                None => park(),
+            }
+            pacer.drawn(app.face(clock));
+            // The frame rebuilt the tree's rows (its height changed): drawn
+            // again from them, as the next frame always did.
+            if app.rows_gen != rows {
+                pacer.changed();
+            }
         }
         // A dialog drawn whole, quiet for 300 ms, with no input pending,
         // arms: typed-ahead, pasted or auto-repeated input never answers it.
@@ -878,17 +903,20 @@ fn run(
         // count as having come during it (review N2-3).
         let empty = !event::poll(Duration::ZERO)?;
         let began = Instant::now();
-        let ready = event::poll(Duration::from_millis(60))?;
+        let ready = event::poll(app.input_wait(running.is_some()))?;
         queue.polled(began, empty, ready, Instant::now());
         if ready {
             command = drain_input(app, &queue, &mut TermQueue)?;
+            pacer.changed();
         }
         if let Some(r) = running.as_mut() {
             for msg in r.drain() {
                 app.on_child_msg(msg);
+                pacer.changed();
             }
             r.poll_exit()?;
             if let Some(status) = r.finished() {
+                pacer.changed();
                 running = None;
                 if let Some(tmp) = app.on_child_exit(status) {
                     // The mirror first: a signal never names a removed edit.
@@ -904,7 +932,16 @@ fn run(
         // A Continue under the continuation permission, once nothing holds it
         // — never once the cockpit is dying (review SAF-9).
         if matches!(command, Command::None) && running.is_none() && !GUARD.dying() {
+            // A Continue that waited is taken now (run, refused or asked
+            // about): the screen changes.
+            let waited = app.asks.waiting.is_some();
             command = app.chat_step(Instant::now());
+            if waited && app.asks.waiting.is_none() {
+                pacer.changed();
+            }
+        }
+        if !matches!(command, Command::None) {
+            pacer.changed();
         }
         match command {
             Command::None => {}

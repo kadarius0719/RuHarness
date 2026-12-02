@@ -402,15 +402,19 @@ impl App {
     // ----- the chat's events -------------------------------------------------
 
     /// One pass of the loop for the chat: what its runtime printed, and the
-    /// requests that come of it.
-    pub fn chat_pump(&mut self, now: Instant) {
+    /// requests that come of it. Whether anything was read or changed (the
+    /// loop draws a frame then).
+    pub fn chat_pump(&mut self, now: Instant) -> bool {
         if !self.chat_on {
-            return;
+            return false;
         }
         self.sync_drafts_kept();
-        for event in self.chat.pump(now) {
+        let events = self.chat.pump(now);
+        let any = !events.is_empty();
+        for event in events {
             self.on_chat_event(event, now);
         }
+        self.chat.take_stirred() || any
     }
 
     fn on_chat_event(&mut self, event: ChatEvent, now: Instant) {

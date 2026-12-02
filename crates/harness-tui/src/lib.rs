@@ -41,6 +41,8 @@ pub mod dialog;
 #[cfg(feature = "tui")]
 pub mod explain;
 #[cfg(feature = "tui")]
+pub mod frames;
+#[cfg(feature = "tui")]
 pub mod handedit;
 #[cfg(feature = "tui")]
 pub mod highlight;

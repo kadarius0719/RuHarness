@@ -1084,6 +1084,29 @@ fn row_need(app: &App, row: &Row) -> usize {
     }
 }
 
+/// The columns the widest tree row needs ([`row_need`] over every row).
+pub fn rows_need(app: &App) -> usize {
+    app.rows.iter().map(|r| row_need(app, r)).max().unwrap_or(0)
+}
+
+/// The widest row's need, kept on the app for the frames that follow
+/// while nothing a row says changes (`App::labels_steady`, set by the event
+/// loop for a frame due only to a clock on screen): every other frame
+/// measures the rows again, as before the cache. The fill does not
+/// measure when the pane's width is fixed in cockpit.toml.
+fn cache_rows_need(app: &mut App) {
+    let key = (app.rows_gen, app.in_project_view());
+    let kept = app
+        .rows_need
+        .filter(|&(gen, project, _)| app.labels_steady && (gen, project) == key);
+    app.rows_need = match kept {
+        Some(k) => Some(k),
+        None if app.files_width.is_none() => Some((key.0, key.1, rows_need(app))),
+        None => None,
+    };
+    app.labels_steady = false;
+}
+
 /// The Files / Project pane's width on a screen `screen` columns wide
 /// (§9.4): `files_width` from cockpit.toml when set (within
 /// [`FILES_FLOOR`] and half the screen); else as wide as its longest row
@@ -1093,7 +1116,12 @@ pub fn files_width(app: &App, screen: u16) -> u16 {
     if let Some(n) = app.files_width {
         return n.clamp(FILES_FLOOR, (screen / 2).max(FILES_FLOOR));
     }
-    let need = app.rows.iter().map(|r| row_need(app, r)).max().unwrap_or(0);
+    let need = match app.rows_need {
+        Some((gen, project, need)) if gen == app.rows_gen && project == app.in_project_view() => {
+            need
+        }
+        _ => rows_need(app),
+    };
     let need = u16::try_from(need).unwrap_or(u16::MAX).saturating_add(2);
     // It grows to a third of the screen while the View keeps its 80; it
     // never shrinks under 30 from 100 columns (24 under them).
@@ -4630,7 +4658,7 @@ fn chat_wait(app: &App) -> Option<ChatWait> {
 /// the cockpit waits for right now — a command running, the chat's answer,
 /// the person — from the facts the status row says; drawn, never logged.
 /// `None` when nothing is in progress.
-fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
+pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
     if let (Some(run), true) = (&app.run, app.running) {
         return Some((
             run.pending.unit.clone(),
@@ -6679,7 +6707,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     theme::set(app.palette);
     // The chat's turn moves without a read: every place that names a
     // waiting piece says the chat answers it, from this frame on.
-    app.sync_chat_answering();
+    if app.sync_chat_answering() {
+        app.labels_steady = false;
+    }
+    cache_rows_need(app);
     app.hits.clear();
     let area = frame.area();
     app.layout.frame = area;

@@ -1204,6 +1204,18 @@ pub struct App {
     /// (`Ready — ↑↓ …`) gives way to the selected row's sentence
     /// (docs/COCKPIT-WRAPPER-DESIGN.md §9.5).
     pub moved: bool,
+    /// Counts every rebuild of [`App::rows`] (the tree's widest row is
+    /// cached against it; a frame that rebuilt the rows is drawn again).
+    pub rows_gen: u64,
+    /// The widest tree row's need in columns, as last computed: for
+    /// [`App::rows_gen`] and whether the Project view was shown
+    /// (`crate::view::files_width`).
+    pub rows_need: Option<(u64, bool, usize)>,
+    /// The next frame is due only because a clock on screen moved (set by
+    /// the event loop): nothing a row's words depend on changed since the
+    /// last frame, so the cached widest row stands. False everywhere else —
+    /// every other frame measures the rows again.
+    pub labels_steady: bool,
 }
 
 fn os(s: impl Into<OsString>) -> OsString {
@@ -1450,6 +1462,9 @@ impl App {
             down: None,
             last_mouse: None,
             moved: false,
+            rows_gen: 0,
+            rows_need: None,
+            labels_steady: false,
         };
         app.rebuild_rows();
         app.refresh_view(true);
@@ -1508,6 +1523,7 @@ impl App {
     /// Flatten the tree again, its default folds taken from the snapshot
     /// and the tree's height as last drawn.
     pub(crate) fn rebuild_rows(&mut self) {
+        self.rows_gen = self.rows_gen.wrapping_add(1);
         if self.in_project_view() {
             self.rows = self.project_rows();
             return;
@@ -7322,8 +7338,9 @@ impl App {
     /// Set each waiting piece's state from [`App::chat_answering`]:
     /// `Waiting` becomes `ChatAnswering` while the chat answers it, and
     /// back once it does not (the ledger's read only ever says `Waiting`).
-    /// Run after every read and before every frame.
-    pub fn sync_chat_answering(&mut self) {
+    /// Run after every read and before every frame. Whether a state changed.
+    pub fn sync_chat_answering(&mut self) -> bool {
+        let mut changed = false;
         for (u, unit) in self.snapshot.units.iter().enumerate() {
             let answering = self.chat_answering(&unit.unit.id);
             let Some(info) = self.files.units.get_mut(u) else {
@@ -7332,9 +7349,11 @@ impl App {
             match info.state {
                 UnitState::Waiting if answering => info.state = UnitState::ChatAnswering,
                 UnitState::ChatAnswering if !answering => info.state = UnitState::Waiting,
-                _ => {}
+                _ => continue,
             }
+            changed = true;
         }
+        changed
     }
 
     /// The project is in a git checkout (its folder or one above holds
