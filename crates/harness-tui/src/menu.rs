@@ -148,17 +148,132 @@ pub struct Item {
     pub model: bool,
     /// The command it spawns (acts only; shown whole in its dialog).
     pub pending: Option<Pending>,
+    /// What it does, in one plain line: under the menu while it is
+    /// highlighted (§9.8, point 4).
+    pub about: String,
 }
 
 pub(crate) fn item(label: impl Into<String>, action: Action, accel: Option<&'static str>) -> Item {
+    let label = label.into();
     Item {
-        label: label.into(),
+        about: about(&action, &label),
+        label,
         action,
         accel,
         greyed: None,
         model: false,
         pending: None,
     }
+}
+
+/// What an item does, in one plain line of at most 76 characters, no
+/// command names (§9.8, point 4): an act's own line ([`Act::about`]), or
+/// the item's. The label tells apart the few items one action serves
+/// under two names (Accept and Go back, Fold and Unfold, a draft and the
+/// file).
+pub fn about(action: &Action, label: &str) -> String {
+    let has = |w: &str| label.contains(w);
+    match action {
+        Action::Act(Act::Accept) if label.starts_with("Go back") => {
+            "Makes this earlier Rust the piece's Rust again; the judge checks it first."
+        }
+        Action::Act(Act::Accept) if has("in place of") => {
+            "Puts this try in place of the Rust in use; the judge checks it first."
+        }
+        Action::Act(Act::Measure) if has("this piece") => {
+            "Times this piece's Rust against the C on your workloads; changes no code."
+        }
+        Action::Act(act) => act.about(),
+        Action::Open => "Shows this row in the middle pane.",
+        Action::Fold if label == "Fold" => "Hides the rows under this one.",
+        Action::Fold => "Shows the rows under this one.",
+        Action::Reread => "Reads the project again, after a change made outside the cockpit.",
+        Action::OpenUnit(_) => "Goes to that piece's row; Esc comes back here.",
+        Action::ChooseAttempt(_) if label.starts_with("Go back") => {
+            "Opens that earlier Rust's try; go back to it from there."
+        }
+        Action::ChooseAttempt(_) if label.starts_with("Choose") => {
+            "Goes to the tries that passed every check, to pick one to accept."
+        }
+        Action::ChooseAttempt(_) => {
+            "Opens the try that passed every check: look it over, then accept."
+        }
+        Action::ShowChecks => "Lists each check the judge ran and whether it passed.",
+        Action::Compare => "Shows how this try's Rust differs from the Rust in use.",
+        Action::HandEdit => Act::HandEdit.about(),
+        Action::Modify => Act::Modify.about(),
+        Action::ContinueKept => "Opens your kept hand edit again, to finish and record it.",
+        Action::DiscardKept => "Throws your kept hand edit away; it asks first.",
+        Action::Cancel => "Stops the running command; it asks first.",
+        Action::Migrate => "Puts the request in the chat: a model writes this piece's Rust.",
+        Action::GenDriver => "Puts the request in the chat: a model writes a small C test program.",
+        Action::AskChat => "Moves to the chat, where you ask anything in plain words.",
+        Action::AskInChat { build: true } => {
+            "Puts the question in the chat: a model proposes the build configuration."
+        }
+        Action::AskInChat { build: false } => {
+            "Puts the question in the chat: a model advises which file to keep."
+        }
+        Action::CheckChat => "Shows why the chat cannot be used, and the steps to fix it.",
+        Action::EditFeatures if has("draft") => "Opens your kept draft of the features file again.",
+        Action::EditFeatures => {
+            "Opens the features file in your editor; it is checked when you save."
+        }
+        Action::DiscardFeaturesDraft => "Throws your kept draft of the features file away.",
+        Action::EditWorkloads if has("draft") => {
+            "Opens your kept draft of the workloads file again."
+        }
+        Action::EditWorkloads => {
+            "Opens the workloads file in your editor; it is checked when you save."
+        }
+        Action::DiscardWorkloadsDraft => "Throws your kept draft of the workloads file away.",
+        Action::CompareOutputs(..) => {
+            "Shows what the C and the Rust printed, around their first difference."
+        }
+        Action::Project(crate::project::Act::Map) => Act::ProjectMap.about(),
+        Action::Project(crate::project::Act::Ask) => Act::ProjectAsk.about(),
+        Action::Project(crate::project::Act::Accept) => Act::ProjectAccept.about(),
+        Action::AcceptProgram {
+            run_name: false, ..
+        } => Act::ProjectAccept.about(),
+        Action::AcceptProgram { run_name: true, .. } => {
+            "Accepts it under a name you type, to keep two runs of it apart."
+        }
+        Action::Keep(_) => {
+            "Keeps this file's copy of the functions; the other copies are left out."
+        }
+        Action::OpenTool(_) => "Opens this tool's screen: its pieces, its features and its speed.",
+        Action::BackToProject => "Goes back to the project's list of programs.",
+        Action::WriteBuildConfig if has("draft") => {
+            "Opens your kept draft of the build configuration again."
+        }
+        Action::WriteBuildConfig => {
+            "Opens the build configuration in your editor: how the project builds."
+        }
+        Action::DiscardBuildConfigDraft => {
+            "Throws your kept draft of the build configuration away."
+        }
+        Action::Adopt => "Trusts results made on another computer; it asks first.",
+        Action::Explain => "Opens a card that says what this row is and what to do next.",
+        Action::Propose { workloads: false } => {
+            "Puts the question in the chat: a model proposes your features."
+        }
+        Action::Propose { workloads: true } => {
+            "Puts the question in the chat: a model proposes a workload."
+        }
+        Action::EditFromProposal { .. } => {
+            "Opens the chat's proposal in your editor as your draft."
+        }
+        Action::FixFile { .. } => "Puts the question in the chat: a model fixes what cannot run.",
+        Action::BudgetPicker => "Chooses how much slower than the C the Rust may be.",
+        Action::Budget(Some(_)) => "Sets this budget: a slower piece over it asks for a decision.",
+        Action::Budget(None) => "Removes the budget: every slower piece asks for a decision.",
+        Action::ExplainBudget => "Opens a card that says what the budget is.",
+        Action::MakeFaster => {
+            "Puts the request in the chat: a model makes a faster try from the numbers."
+        }
+    }
+    .to_string()
 }
 
 /// The menu's separator text for model-backed items.

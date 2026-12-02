@@ -935,6 +935,10 @@ fn the_help_says_what_the_states_mean() {
     // Its own first page: never a tool's marks ("✓ in Rust").
     assert!(!screen.contains("in Rust"), "{screen}");
     assert!(!screen.contains("planned"), "{screen}");
+    // Its states, and what mapping does, are on the long page (the map is
+    // the first, §9.8).
+    code(&mut app, KeyCode::Char('j'));
+    let screen = text(&render(&mut app, 120, 60));
     for words in [
         "Mapping finds its programs and libraries",
         "What the states mean",
@@ -946,7 +950,8 @@ fn the_help_says_what_the_states_mean() {
         assert!(screen.contains(words), "{words}\n{screen}");
     }
     // Not on a tool's screen.
-    let help: String = super::super::help_first_page(1000, true, "")
+    let help: String = super::super::help_rows(1000, true, None, "", false)
+        .0
         .iter()
         .map(|l| l.to_string() + "\n")
         .collect();

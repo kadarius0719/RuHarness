@@ -69,6 +69,7 @@ pub(super) fn row_words(app: &mut App, sel: &Selection) -> Vec<String> {
     };
     for it in items {
         words.push(it.label.clone());
+        words.push(it.about.clone());
         words.extend(it.greyed.clone());
     }
     let e = crate::explain::explain(app, sel);
@@ -93,6 +94,9 @@ fn no_screen_says_the_harnesss_own_names() {
     };
     let mut rows = 0;
     each_fixture("words-walk", |app, label| {
+        for l in help_map_page(app, 76) {
+            check(label, "the map", &line_text(&l));
+        }
         for sel in rows_of(app) {
             rows += 1;
             for text in row_words(app, &sel) {
@@ -101,6 +105,9 @@ fn no_screen_says_the_harnesss_own_names() {
         }
     });
     each_project_screen("words-walk", |app, label| {
+        for l in help_map_page(app, 76) {
+            check(label, "the map", &line_text(&l));
+        }
         for sel in project_rows(app) {
             rows += 1;
             for text in row_words(app, &sel) {
@@ -109,18 +116,13 @@ fn no_screen_says_the_harnesss_own_names() {
         }
     });
     assert!(rows > 500, "the walk reads every row: {rows}");
-    // Both Help pages, each screen's first page, with and without the chat.
-    for chat in [false, true] {
-        for l in help_first_page(80, chat, "theme: dark")
-            .iter()
-            .chain(help_project_page(80, chat, "theme: dark").iter())
-        {
-            check("help", "first page", &line_text(l));
-        }
-    }
+    // The long page, on both screens, with and without the chat (the map,
+    // the first page, is read on every fixture above).
     for chat in [None, Some(None), Some(Some("it is off"))] {
-        for l in help_rows(200, true, chat).0 {
-            check("help", "more", &line_text(&l));
+        for project in [false, true] {
+            for l in help_rows(200, true, chat, "theme: dark", project).0 {
+                check("help", "more", &line_text(&l));
+            }
         }
     }
     assert!(
@@ -138,6 +140,8 @@ fn no_screen_says_the_harnesss_own_names() {
         "Map the project",
         "Set the speed budget…",
         "Keys",
+        "Where things are",
+        "What the states mean",
     ] {
         assert!(seen.contains(want), "never read: {want}");
     }

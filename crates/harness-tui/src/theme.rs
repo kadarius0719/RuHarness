@@ -880,19 +880,19 @@ mod tests {
         );
     }
 
-    /// The example file in docs/topics/cockpit.md is one the cockpit takes
+    /// The example file in docs/topics/cockpit-reference.md is one the cockpit takes
     /// whole.
     #[test]
     fn the_documented_example_is_accepted() {
         let doc = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/topics/cockpit.md"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/topics/cockpit-reference.md"),
         )
         .unwrap();
         let example = doc
             .split("```toml\n")
             .nth(1)
             .and_then(|rest| rest.split("```").next())
-            .expect("a toml example in docs/topics/cockpit.md");
+            .expect("a toml example in docs/topics/cockpit-reference.md");
         let s = parse_settings(example, "the example");
         assert!(s.refused.is_empty(), "{:?}", s.refused);
         assert_eq!(s.theme, Some(Theme::Terminal));

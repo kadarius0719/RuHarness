@@ -272,6 +272,38 @@ pub enum Act {
 }
 
 impl Act {
+    /// Every act, for the checks that each has its words.
+    pub const ALL: [Act; 28] = [
+        Act::Scan,
+        Act::Plan,
+        Act::Detect,
+        Act::Verify,
+        Act::RecheckBehind,
+        Act::Accept,
+        Act::Modify,
+        Act::HandEdit,
+        Act::Retry,
+        Act::Resume,
+        Act::Migrate,
+        Act::GenDriver,
+        Act::Continue,
+        Act::MapFeatures,
+        Act::SaveFeatures,
+        Act::SaveWorkloads,
+        Act::Measure,
+        Act::MeasureProgram,
+        Act::MeasureMore,
+        Act::MeasureC,
+        Act::ProjectMap,
+        Act::ProjectAsk,
+        Act::ProjectAccept,
+        Act::DropTry,
+        Act::SetBudget,
+        Act::AcceptSpeed,
+        Act::UnacceptSpeed,
+        Act::MakeFaster,
+    ];
+
     /// Its name in the activity panel.
     pub fn label(self) -> &'static str {
         match self {
@@ -303,6 +335,58 @@ impl Act {
             Act::AcceptSpeed => "Accept its speed as it is",
             Act::UnacceptSpeed => "Stop accepting its speed",
             Act::MakeFaster => "Make it faster",
+        }
+    }
+
+    /// What it does, in one plain line of at most 76 characters: the line
+    /// under an open menu while its item is highlighted (§9.8, point 4).
+    /// No command names.
+    pub fn about(self) -> &'static str {
+        match self {
+            Act::Scan => "Reads the program's C files again and records what it finds.",
+            Act::Plan => "Cuts the C into pieces that move to Rust one at a time; changes no code.",
+            Act::Detect => "Looks for risky patterns in the C and lists them; changes no code.",
+            Act::Verify => {
+                "Runs the judge again: builds this piece's Rust and compares it with the C."
+            }
+            Act::RecheckBehind => {
+                "Runs the judge on each piece in Rust not yet checked with the others."
+            }
+            Act::Accept => "Makes this try the piece's Rust; the judge checks it once more first.",
+            Act::Modify => "Asks a model for a new try from this one, with a note you write.",
+            Act::HandEdit => {
+                "Opens this Rust in your editor; your edit becomes a new try to check."
+            }
+            Act::Retry => "Asks a model for a new try, the same way this one was asked.",
+            Act::Resume => "Continues this try with the answer you wrote to its question.",
+            Act::Migrate => {
+                "Asks a model to write this piece's Rust; you accept it after the checks."
+            }
+            Act::GenDriver => "Asks a model for a small C program that tests this piece.",
+            Act::Continue => "Continues the try with the chat's answer to its question.",
+            Act::MapFeatures => "Finds which pieces each of your features runs; changes no code.",
+            Act::SaveFeatures => "Saves your features file; it is checked first.",
+            Act::SaveWorkloads => "Saves your workloads file; it is checked first.",
+            Act::Measure => "Times the C against the Rust on your workloads; changes no code.",
+            Act::MeasureProgram => {
+                "Times the program with every accepted piece in Rust against the C."
+            }
+            Act::MeasureMore => "Measures again with 31 runs where the last runs could not tell.",
+            Act::MeasureC => "Times the C alone again, where it was measured on a busy computer.",
+            Act::ProjectMap => "Finds the programs your project builds and the files each needs.",
+            Act::ProjectAsk => "Asks a model; its answer is advice, and you still decide.",
+            Act::ProjectAccept => "Makes this program a tool you can scan, plan and move to Rust.",
+            Act::DropTry => {
+                "Sets the waiting try aside, so the piece no longer waits for an answer."
+            }
+            Act::SetBudget => "Sets how much slower than the C the Rust may be.",
+            Act::AcceptSpeed => {
+                "Records today's figures; it is not asked about again unless it gets worse."
+            }
+            Act::UnacceptSpeed => {
+                "Removes that acceptance: a slower piece asks for a decision again."
+            }
+            Act::MakeFaster => "Asks a model for a faster try, from the numbers Speed measured.",
         }
     }
 

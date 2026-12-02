@@ -4350,14 +4350,20 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 /// sentence that fits `width` columns.
 pub fn hint_words(app: &App, width: usize) -> Option<String> {
     match &app.mode {
-        Mode::Menu(m) => m
-            .items
-            .get(m.focus)
-            .and_then(|it| it.greyed.as_ref().map(|why| format!("{}: {why}", it.label))),
+        Mode::Menu(m) => m.items.get(m.focus).and_then(menu_line),
         Mode::Normal if app.moved || !first_screen(app) => {
             Some(crate::explain::hint_in(app, &app.selection, width))
         }
         _ => None,
+    }
+}
+
+/// A menu's highlighted item in one line (§9.8, point 4): a greyed one's
+/// reason, `label: why`; else what it does.
+pub fn menu_line(it: &crate::menu::Item) -> Option<String> {
+    match &it.greyed {
+        Some(why) => Some(format!("{}: {why}", it.label)),
+        None => (!it.about.is_empty()).then(|| it.about.clone()),
     }
 }
 
@@ -4393,8 +4399,8 @@ fn idle_buttons(app: &App) -> Vec<(&'static str, &'static str)> {
     buttons
 }
 
-/// A menu's focused greyed item's reason, said whole over the two status
-/// rows: the part that fits `first` columns (row 1), and the rest, when
+/// A menu's highlighted item's line (its greyed reason, or what it does),
+/// said whole over the two status rows: the part that fits `first` columns (row 1), and the rest, when
 /// there is any, for row 2. `None` without a menu on a greyed item, or
 /// while a command runs (row 1 is its own then).
 fn menu_reason_rows(app: &App, first: usize) -> Option<(String, Option<String>)> {
@@ -4404,9 +4410,7 @@ fn menu_reason_rows(app: &App, first: usize) -> Option<(String, Option<String>)>
     let Mode::Menu(m) = &app.mode else {
         return None;
     };
-    let it = m.items.get(m.focus)?;
-    let why = it.greyed.as_ref()?;
-    let text = display::line(&format!("{}: {why}", it.label));
+    let text = display::line(&menu_line(m.items.get(m.focus)?)?);
     if width_of(&text) <= first {
         return Some((text, None));
     }
@@ -5476,65 +5480,13 @@ const HELP_ROUTES: &[&str] = &[
     "Every act shows its exact command and waits until it is ready: keys typed or pasted ahead never answer it, and a held Enter never runs anything.",
 ];
 
-/// Help's first page: the six keys and the three marks a newcomer meets,
-/// under twelve lines (pass 1 of the 2026-10-18 critique); `↓` opens the
-/// rest ([`help_rows`]).
-pub const HELP_FIRST_KEYS: &[(&str, &str)] = &[
-    ("Space", "the next step, whatever it is"),
-    ("↑ ↓", "choose a row"),
-    (
-        "Enter",
-        "what you can do with it — the first item is the next step",
-    ),
-    ("Tab", "the next pane: Files, View, Chat"),
-    ("Esc", "close, or step back"),
-    ("i", "what the selected row is"),
-    ("?", "this help"),
-    ("q", "quit"),
-];
-
-/// The three marks of the first page.
-pub const HELP_FIRST_MARKS: &[(&str, &str)] = &[
-    ("◇", "no test program yet: make it first (◈: it is ready)"),
-    ("✓", "done: in Rust, and the judge's checks pass"),
-    ("⚠", "needs attention: the View says why and what to do"),
-];
-
-/// The first page's last line.
-pub const HELP_MORE: &str = "↓ more: every key, the mouse, every mark, features, speed, the chat";
-
-/// The Project view's first help page: its panes and keys, its marks,
-/// what each state means and what mapping does (§9.3; a tool's page would
-/// say ✓ is "in Rust").
-fn help_project_page(width: usize, chat: bool, theme: &str) -> Vec<Line<'static>> {
-    let mut rows = Vec::new();
-    let tab = if chat {
-        "the next pane: Project, the card, Chat"
-    } else {
-        "the other pane: Project, the card"
-    };
-    for (k, v) in [
-        ("Space", "the next step, whatever it is"),
-        ("↑ ↓", "choose a program"),
-        (
-            "Enter",
-            "what you can do with it — the first item is the next step",
-        ),
-        ("Tab", tab),
-        ("Esc", "close, or step back"),
-        ("i", "what the selected row is"),
-        ("?", "this help"),
-        ("q", "quit"),
-    ] {
-        rows.extend(wrapped(&format!("{k:<7} {v}"), width, Style::default()));
-    }
-    // The marks, each with what it means, one line each, so the page fits
-    // a 30-row terminal.
-    rows.push(Line::from(""));
-    rows.push(Line::from(Span::styled(
+/// The Project view's states and what mapping does: its part of the long
+/// page (the map is its first page, §9.8).
+fn help_project_states(width: usize) -> Vec<Line<'static>> {
+    let mut rows = vec![Line::from(Span::styled(
         "What the states mean",
         section_role(),
-    )));
+    ))];
     for (state, gloss) in project_pane::STATE_GLOSSES {
         rows.extend(wrapped(
             &format!("{state}: {gloss}"),
@@ -5542,40 +5494,232 @@ fn help_project_page(width: usize, chat: bool, theme: &str) -> Vec<Line<'static>
             Style::default(),
         ));
     }
-    rows.push(Line::from(""));
     rows.extend(wrapped(
         project_pane::MAPPING_WORDS,
         width,
         Style::default(),
     ));
-    rows.extend(wrapped(HELP_FILES_WIDTH, width, label_role()));
-    rows.extend(wrapped(theme, width, label_role()));
     rows.push(Line::from(""));
-    rows.extend(wrapped(
-        "↓ more: every key, the mouse, the chat",
-        width,
-        bold(),
-    ));
     rows
 }
 
-fn help_first_page(width: usize, chat: bool, theme: &str) -> Vec<Line<'static>> {
-    let mut rows = Vec::new();
-    for (k, v) in HELP_FIRST_KEYS {
-        let v = if *k == "Tab" && !chat {
-            "the other pane: Files, View"
-        } else {
-            v
-        };
-        rows.extend(wrapped(&format!("{k:<7} {v}"), width, Style::default()));
+/// The keys that matter, the map's last line (§9.8, point 2).
+pub const MAP_KEYS: &[&str] = &[
+    "↑↓ move",
+    "Tab other pane",
+    "i what is this row",
+    "L what happened",
+    "Esc back",
+    "q quit",
+];
+
+/// The map's two keys before its rows.
+pub const MAP_SPACE_ENTER: &[(&str, &str)] = &[
+    ("Space", "does the next step, whatever it is"),
+    (
+        "Enter",
+        "shows everything you can do with the row you are on",
+    ),
+];
+
+/// The map behind `?` (§9.8, point 2), one screen: where things are, one
+/// line per kind of row in the left pane with the project's own names, the
+/// marks the tree uses and the keys that matter. `↓` opens the long page.
+pub fn help_map_page(app: &App, width: usize) -> Vec<Line<'static>> {
+    let project = app.in_project_view();
+    let mut rows = vec![Line::from(Span::styled("Where things are", section_role()))];
+    let intro = if project {
+        "The left pane lists what your project builds; the right pane shows the row you are on."
+    } else {
+        "The left pane lists your project; the middle pane shows the row you are on."
+    };
+    rows.extend(wrapped(intro, width, Style::default()));
+    for (k, v) in MAP_SPACE_ENTER {
+        rows.extend(hanging(k, v, 8, width));
     }
-    for (g, v) in HELP_FIRST_MARKS {
-        rows.extend(wrapped(&format!("{g:<7} {v}"), width, Style::default()));
-    }
-    rows.extend(wrapped(HELP_FILES_WIDTH, width, label_role()));
-    rows.extend(wrapped(theme, width, label_role()));
     rows.push(Line::from(""));
-    rows.extend(wrapped(HELP_MORE, width, bold()));
+    let kinds = if project {
+        project_map_rows(app)
+    } else {
+        tool_map_rows(app)
+    };
+    // The words' column after the longest name up to 22 columns; a longer
+    // name (a long folder) sits on its own row, its words under it.
+    let col = kinds
+        .iter()
+        .map(|(l, _)| width_of(l))
+        .filter(|w| *w <= 22)
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for (label, what) in &kinds {
+        rows.extend(hanging(label, what, col, width));
+    }
+    rows.push(Line::from(""));
+    let marks: &[&str] = if project {
+        &[
+            "✓ links",
+            "⚠ needs a decision",
+            "✗ did not build",
+            "· not a tool",
+        ]
+    } else {
+        &[
+            "✓ done",
+            "◇ no test program yet",
+            "⚠ needs attention",
+            "· stays in C",
+        ]
+    };
+    rows.extend(packed(marks, "   ", width, Style::default()));
+    rows.extend(packed(MAP_KEYS, " · ", width, label_role()));
+    rows
+}
+
+/// The tool screen's kinds of row, with its own names where it has them.
+fn tool_map_rows(app: &App) -> Vec<(String, &'static str)> {
+    let piece = app
+        .snapshot
+        .units
+        .first()
+        .map_or_else(|| "u-…".to_string(), |u| u.unit.id.clone());
+    let attempt = app
+        .snapshot
+        .units
+        .iter()
+        .find_map(|u| u.attempts.first())
+        .map_or_else(|| "a-…".to_string(), |a| short_id(&a.record.id));
+    vec![
+        (
+            display::line(&node_name(app, &Selection::Project)),
+            "the program you move to Rust: scan, plan, re-check",
+        ),
+        (
+            "Pieces".into(),
+            "the parts of its C; each moves to Rust by itself",
+        ),
+        (
+            format!("  {}", display::line(&piece)),
+            "a piece: its test program, its Rust, its speed",
+        ),
+        (
+            "    Rust".into(),
+            "the Rust it uses now, beside the C it replaces",
+        ),
+        (
+            format!("    {attempt}"),
+            "one try at its Rust: accept, compare or go back to it",
+        ),
+        (
+            "Features".into(),
+            "what your program does, checked on the real program",
+        ),
+        (
+            "Speed".into(),
+            "the C against the Rust on your workloads; your budget",
+        ),
+        (
+            "folders and files".into(),
+            "the C source; a function beside its Rust",
+        ),
+    ]
+}
+
+/// The Project view's kinds of row, with the map's own names where it has
+/// them.
+fn project_map_rows(app: &App) -> Vec<(String, &'static str)> {
+    let tools: Vec<String> = app
+        .project
+        .as_ref()
+        .map(|p| p.tools.to_vec())
+        .unwrap_or_default();
+    let program = app
+        .project_map()
+        .and_then(|m| {
+            m.offered
+                .iter()
+                .find(|o| o.kind != "library" && !tools.contains(&o.id))
+                .map(|o| display::line(&o.id))
+        })
+        .unwrap_or_else(|| "a program".to_string());
+    let tool = tools
+        .first()
+        .map_or_else(|| "a tool".to_string(), |t| display::line(t));
+    vec![
+        (
+            "Map the project".into(),
+            "finds the programs your project builds",
+        ),
+        (
+            "Programs".into(),
+            "each program the map found; accept one to start",
+        ),
+        (
+            format!("  {program}"),
+            "a program not accepted yet; whether it links",
+        ),
+        (
+            format!("  {tool}"),
+            "an accepted tool: open it to move it to Rust",
+        ),
+        (
+            "Libraries".into(),
+            "code the programs share; accepted like a program",
+        ),
+        (
+            "⚠ needs a decision".into(),
+            "two files define the same functions; Accept picks",
+        ),
+    ]
+}
+
+/// `label` then `text` from column `col`, the text wrapped under itself;
+/// too narrow for that (under 60 columns, or the label past half the
+/// width), the label on its own row and the text under it, indented two.
+fn hanging(label: &str, text: &str, col: usize, width: usize) -> Vec<Line<'static>> {
+    let label_w = width_of(label);
+    if (width < 60 && col > 10) || col * 2 > width || label_w + 1 > col {
+        let mut rows = vec![Line::from(label.to_string())];
+        for row in word_wrap(text, width.saturating_sub(2).max(1)) {
+            rows.push(Line::from(format!("  {row}")));
+        }
+        return rows;
+    }
+    word_wrap(text, width - col)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let head = if i == 0 {
+                format!("{label}{}", " ".repeat(col - label_w))
+            } else {
+                " ".repeat(col)
+            };
+            Line::from(format!("{head}{row}"))
+        })
+        .collect()
+}
+
+/// `items` joined by `sep`, as many to a row as fit `width`, never one
+/// cut between two rows.
+fn packed(items: &[&str], sep: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    for it in items {
+        let next = if row.is_empty() {
+            (*it).to_string()
+        } else {
+            format!("{row}{sep}{it}")
+        };
+        if width_of(&next) > width && !row.is_empty() {
+            rows.push(Line::from(Span::styled(std::mem::take(&mut row), style)));
+            row = (*it).to_string();
+        } else {
+            row = next;
+        }
+    }
+    if !row.is_empty() {
+        rows.push(Line::from(Span::styled(row, style)));
+    }
     rows
 }
 
@@ -5586,12 +5730,23 @@ pub const HELP_FILES_WIDTH: &str =
 /// Help's rows, and which of them are the mouse on/off line (a click there
 /// is `m`).
 /// `chat`: the chat pane exists — `Some(why)` when it cannot be used.
+/// `theme`: the theme line (which theme, and why); `project`: the Project
+/// view's long page, with its states.
 fn help_rows(
     width: usize,
     mouse: bool,
     chat: Option<Option<&str>>,
+    theme: &str,
+    project: bool,
 ) -> (Vec<Line<'static>>, std::ops::Range<usize>) {
     let mut rows = Vec::new();
+    // The two settings lines the first page held before the map (§9.8).
+    rows.extend(wrapped(HELP_FILES_WIDTH, width, label_role()));
+    rows.extend(wrapped(theme, width, label_role()));
+    rows.push(Line::from(""));
+    if project {
+        rows.extend(help_project_states(width));
+    }
     for l in HELP_INTRO {
         rows.extend(wrapped(l, width, bold()));
     }
@@ -6222,18 +6377,14 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
         // Scroll 0 is the first page alone; ↓ opens the rest, its scroll
         // one less (↑ at its top goes back to the first page).
         Mode::Help { scroll: 0 } => {
-            let theme_words = app.theme_chosen.words();
-            // A short page: no wider than its longest line needs.
-            let width = pct(area.width, 86).clamp(40, 78).min(area.width);
-            let rows = if app.in_project_view() {
-                help_project_page(width.saturating_sub(2) as usize, app.chat_on, &theme_words)
-            } else {
-                help_first_page(width.saturating_sub(2) as usize, app.chat_on, &theme_words)
-            };
+            // The map (§9.8): as wide as the screen allows, up to 80
+            // columns; as tall as it needs, the screen less two rows.
+            let width = area.width.saturating_sub(2).clamp(40, 80).min(area.width);
+            let rows = help_map_page(app, width.saturating_sub(2) as usize);
             let rect = centered(
                 area,
                 width,
-                (rows.len() as u16 + 2).min(pct(area.height, 86).max(10)),
+                (rows.len() as u16 + 2).min(area.height.saturating_sub(2).max(10)),
             );
             overlay(
                 frame,
@@ -6293,6 +6444,8 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 app.mouse,
                 app.chat_on
                     .then(|| app.chat.bins.as_ref().err().map(String::as_str)),
+                &app.theme_chosen.words(),
+                app.in_project_view(),
             );
             let shown = overlay(
                 frame,
@@ -6650,6 +6803,8 @@ pub(crate) mod tests {
     mod log_waits;
     /// Make it faster in the cockpit (2026-12-01).
     mod make_faster;
+    /// The map behind `?` and the menu's line (§9.8, 2026-12-02).
+    mod map;
     /// The Project view (pass 3 of the 2026-10-18 critique).
     mod project;
     /// The guards while a question is open (2026-11-27).
@@ -9288,52 +9443,25 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_ne!(said(&app).as_deref(), Some(DRAG_HINT));
     }
 
-    /// Pass 1 of the 2026-10-18 critique: Help opens on a first page of
-    /// seven keys (`i` since §9.5) and three marks, under fourteen lines; ↓
-    /// opens the rest, ↑ at its top goes back.
+    /// Pass 1 of the 2026-10-18 critique, then §9.8: Help opens on one
+    /// screen, the map; ↓ opens the rest, ↑ at its top goes back.
     #[test]
     fn help_opens_on_a_short_first_page() {
-        let page = help_first_page(100, true, "theme: dark (from --theme)");
-        assert!(page.len() < 16, "{} lines", page.len());
-        let words: Vec<String> = page
-            .iter()
-            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
-            .collect();
-        assert_eq!(
-            words,
-            [
-                "Space   the next step, whatever it is",
-                "↑ ↓     choose a row",
-                "Enter   what you can do with it — the first item is the next step",
-                "Tab     the next pane: Files, View, Chat",
-                "Esc     close, or step back",
-                "i       what the selected row is",
-                "?       this help",
-                "q       quit",
-                "◇       no test program yet: make it first (◈: it is ready)",
-                "✓       done: in Rust, and the judge's checks pass",
-                "⚠       needs attention: the View says why and what to do",
-                HELP_FILES_WIDTH,
-                "theme: dark (from --theme)",
-                "",
-                "↓ more: every key, the mouse, every mark, features, speed, the chat",
-            ]
-        );
         let mut app = app("helppage");
         key(&mut app, '?');
         let screen = text(&render(&mut app, 120, 40));
-        assert!(screen.contains("↑ ↓     choose a row"), "{screen}");
-        assert!(screen.contains(HELP_MORE), "{screen}");
+        assert!(screen.contains("Where things are"), "{screen}");
+        assert!(screen.contains("↓ more"), "{screen}");
         assert!(!screen.contains("Mouse:"), "the manual waits: {screen}");
         assert!(!screen.contains("a m e E r R x d v"), "{screen}");
         key(&mut app, 'j');
-        let screen = text(&render(&mut app, 120, 40));
+        let screen = text(&render(&mut app, 120, 60));
         assert!(screen.contains("Mouse: on"), "{screen}");
         assert!(screen.contains("a m e E r R x d v"), "{screen}");
         key(&mut app, 'k');
         let screen = text(&render(&mut app, 120, 40));
         assert!(
-            screen.contains(HELP_MORE),
+            screen.contains("Where things are"),
             "back on the first page: {screen}"
         );
     }
@@ -9542,8 +9670,14 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(row_with(&screen, "Ready").starts_with(&format!(" {READY_FIRST}")));
         app.open_menu();
         let screen = text(&render(&mut app, 120, 30));
+        // A menu open: the line says what its highlighted item does (§9.8).
+        let Mode::Menu(m) = &app.mode else {
+            panic!("{:?}", app.mode)
+        };
+        let line = menu_line(&m.items[m.focus]).expect("every item has a line");
+        assert!(!screen.contains(READY_FIRST), "{screen}");
         assert!(
-            row_with(&screen, "Ready").starts_with(" Ready."),
+            row_with(&screen, &line).starts_with(&format!(" {line}")),
             "{screen}"
         );
         // With the View focused, the line says what the selected row is
@@ -9583,7 +9717,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(screen.contains(" i what is this? "), "{screen}");
         app.mode = Mode::Help { scroll: 0 };
         let help = text(&render(&mut app, 160, 40));
-        assert!(help.contains("i       what the selected row is"), "{help}");
+        assert!(help.contains("i what is this row"), "{help}");
         app.mode = Mode::Normal;
         // A narrow line takes a shorter form of the sentence, whole.
         app.select(Selection::Unit("u-lib".into()));
@@ -11906,7 +12040,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "{screen}"
         );
         // The help says what perf compares.
-        let (rows, _) = help_rows(1000, true, None);
+        let (rows, _) = help_rows(1000, true, None, "", false);
         let help: String = rows
             .iter()
             .map(|l| {
@@ -12484,7 +12618,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
     /// with its own next step (more runs only where they can settle it).
     #[test]
     fn the_glossary_names_each_kind_of_cant_tell() {
-        let (rows, _) = help_rows(1000, true, None);
+        let (rows, _) = help_rows(1000, true, None, "", false);
         let help: String = rows
             .iter()
             .map(|l| {
@@ -13033,7 +13167,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         ));
         let screen = text(&render(&mut app, 160, 40));
         assert!(!screen.contains("Run by none"), "{screen}");
-        let (help, _) = help_rows(160, false, None);
+        let (help, _) = help_rows(160, false, None, "", false);
         // Wrapped lines, read as one text.
         let help: String = help
             .iter()

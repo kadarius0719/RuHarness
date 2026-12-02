@@ -9,7 +9,7 @@ built and where the truth lives now. A new document gets a row here, or it is no
 | **People using RuHarness** | | |
 | [../README.md](../README.md) | current | The front door: where to go, then the command reference for developers |
 | [FIRST-HOUR.md](FIRST-HOUR.md) | current | From nothing to one piece of liblzg in Rust, proven by the judge, then broken on purpose |
-| [topics/](topics/) | current | Seven short pages, one per part: [cockpit](topics/cockpit.md), [drivers](topics/drivers.md), [features](topics/features.md), [judge](topics/judge.md), [map](topics/map.md), [models](topics/models.md), [speed](topics/speed.md) |
+| [topics/](topics/) | current | Short pages, one per part: [cockpit](topics/cockpit.md) (one page; the rest in [cockpit-reference](topics/cockpit-reference.md)), [drivers](topics/drivers.md), [features](topics/features.md), [judge](topics/judge.md), [map](topics/map.md), [models](topics/models.md), [speed](topics/speed.md) |
 | [TUTORIAL.md](TUTORIAL.md) | current | The ideas, in order, with a friendly reference appendix |
 | [TESTING-GUIDE.md](TESTING-GUIDE.md) | current | Every feature tried by hand on liblzg, step by step (13 parts) |
 | [SCALE-RUN-LZ4.md](SCALE-RUN-LZ4.md) | current | The person's testing script for the first larger project: what to do, what to see, what it means, where to stop |

@@ -1741,6 +1741,7 @@ fn decline_provider_reason_hints_and_quit_rules() {
         greyed: None,
         model: true,
         pending: None,
+        about: String::new(),
     });
     assert_eq!(a.focus, Focus::Chat);
     assert!(a.chat_column);

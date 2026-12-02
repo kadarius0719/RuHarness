@@ -23,7 +23,8 @@ right.
 - **Understand one part** → [docs/topics/](docs/topics/), seven short pages:
   - [judge.md](docs/topics/judge.md): how the judge decides GREEN or RED
   - [drivers.md](docs/topics/drivers.md): the small test programs the judge runs
-  - [cockpit.md](docs/topics/cockpit.md): the full-screen view and its chat
+  - [cockpit.md](docs/topics/cockpit.md): the full-screen view on one page: the map, the journey, the keys
+  - [cockpit-reference.md](docs/topics/cockpit-reference.md): the rest of the cockpit: themes, `cockpit.toml`, the menus and dialogs, the chat, the log
   - [features.md](docs/topics/features.md): named runs of the whole program, checked every time
   - [speed.md](docs/topics/speed.md): timing the Rust against the C
   - [map.md](docs/topics/map.md): mapping your own C project
@@ -121,7 +122,7 @@ never chooses it), `--allow-unsandboxed`, `--layout split|stacked`, `--no-mouse`
 NAME` (`dark` or `light`, designed palettes, the default being the one that fits your terminal's
 background, which the cockpit asks for (else `COLORFGBG`); `terminal` uses your terminal's own
 colours, the earlier look and the default when the background is unknown; `mono` has none; also `RUHARNESS_THEME`; `NO_COLOR` picks `mono`; a settings file
-`cockpit.toml` can keep the theme, change any colour and fix the Files pane's width with `files_width`: [docs/topics/cockpit.md](docs/topics/cockpit.md)), `--no-chat`,
+`cockpit.toml` can keep the theme, change any colour and fix the Files pane's width with `files_width`: [docs/topics/cockpit-reference.md](docs/topics/cockpit-reference.md)), `--no-chat`,
 `--chat-runtime PATH` (the `claude` to run), `--harness-mcp PATH` (default next to the cockpit,
 else on PATH), `--chat-model NAME`. `cargo build` at the root skips it. Without installing,
 build the three programs together and run the cockpit from the build folder:

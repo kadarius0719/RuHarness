@@ -1422,6 +1422,48 @@ the page. (c) The newcomer walk and its fixes.
   budget… recommended); `measure again when the computer is quiet` carries Measure speed. The
   Help's long key list is unchanged: it never described Space.
 
+**As built (b): the words and the map (2026-12-02).** Points 2–5 are built.
+- **The vocabulary, as applied** (menus, Next lines, greyed reasons, dialogs, cards, the Help,
+  the hint line, notices, the tree; internal names, `--json`, the chat's tool results and the
+  Log's raw lines unchanged):
+
+  | Was | Now |
+  |---|---|
+  | `Replace u's verified crate with a-x` | `Accept a-x in place of the Rust in use` (dialog: `Accept a-x in place of the Rust in use?`) |
+  | `Accept a-x into u` | `Accept a-x` on the try's row; `Accept its try a-x (opens it first)` on the piece and its Rust, `Accept its try a-x in u (opens it first)` on a file or function; dialog `Accept a-x as u's Rust?`; activity `Accept a-x as u's Rust` |
+  | crate (`Hand edit its crate`, `verified crate`, `… crate holds code …`, `the crate changed …`) | Rust (`Hand edit its Rust`, `the Rust in use`, `its Rust changed outside the harness`) |
+  | unit (the Help) | piece (`Measure this piece's speed`, `harness migrate <piece>`, `harness override <piece> <folder>`, the skip reason `this piece's files are not part of the program`) |
+  | verdict | check: `its last check is out of date`, `its record and its last check disagree`, `its last check was not made on this computer`, `its last check's record is missing`, `never changes a check's result`, `no check for what is shown` |
+  | hand-off | `waits for an answer`; the Help and the map's dialogs: `a question the harness poses for a model to answer`; dialogs: `the chat's — it answers the model's questions` |
+  | facts | scan: `the scan is missing or out of date — Scan the project first`, `not scanned`, `the scan predates <file>`, `not in the scan` |
+  | ledger | `the project's records (the `migration` folder)` once in the Help, then `the records` |
+  | `oracle-latest.json` in sentences | `its last check's record` (Next line, greyed reason, the Re-check dialog) |
+  | steered, `steer ← a-x`, `done (steered)` | `note ← a-x`, `in use (with a note)`, `done (changed with a note)` (short form `done`), `from try a-x (changed with a note)` |
+  | `Turns: 1 translate → green · …` | `Answers from the model: N` (`(k of them repairs)` when any) |
+  | raised (the budget) | `asks for a decision` / `needs a decision` / `shown as needing a decision` |
+  | executor layout | `its Rust is not in the two files a hand edit changes (src/logic.rs and src/ffi.rs)` |
+  | the program as it stands | kept; the Speed card says `the program with every accepted piece in Rust` |
+  | Measure labels | `Measure speed`, `Measure this piece's speed`, `Measure the program as it stands`, `Measure the C again`, each `… again with 31 runs` (`Measure u's speed again with 31 runs` on the Speed row) |
+  | Re-check | `Re-check with the judge` (act name too); `Re-check the N pieces not yet checked` (menu, Next line, dialog, one function) |
+  | `Ask in chat…`, act `Ask a model` | `Ask a question — ask in chat`; act and dialogs `Ask in chat` |
+  | `Write your features`, `Name a workload for Speed` (Next) | `Write your features file`, `Write your workloads file` |
+  | `kept edit` (Help) | `kept hand edit` |
+  | map, two things | each card says which it is and names the other |
+  | `harness override` | kept only in the sentences that send the person outside the cockpit; the card of a piece or its Rust needing it says what it is for in two sentences |
+
+- **Words beyond the table**, same spirit: `Promoted …`/`Promoting … rolled back` → `Accepted a-x as u's Rust`/`Accepting a-x rolled back`; `never promotes it` → `never accepts it`; `bound to superseded inputs — re-run migrate / it cannot seed` → `made for an older version of its C or plan — a new try is needed / it cannot be changed with a note`; `perf measures a plan of at most N units` → `pieces`; preflight's refusals (`ledger`, `crate`, `unit-and-file pairs`) → records, Rust, piece-and-file pairs; the folder and function cards no longer misstate Enter.
+- **Exempt sentence**: the Help's `Words: a piece is a unit in the commands and files; a try is an attempt.` (it maps the screen's words to the commands'). The `harness override` sentences hold no banned word.
+- **Point 2, the map.** `?` opens `Where things are`: two lines on the panes, Space and Enter, one line per kind of row with the project's own names (the tool row, Pieces, the first piece, its Rust, its first try, Features, Speed, folders and files; on the Project view: Map the project, Programs, a program, a tool, Libraries, a decision), the four marks and the keys that matter. `↓ more` opens the long page, which now starts with the theme and `files_width` lines (and on the Project view the state glosses and what mapping does).
+- **Point 4, the menu's line.** Each act's line sits beside its label (`Act::about`); every other item's in `menu::about`, beside the `Action` enum. The status row under the panes shows the highlighted item's line (a greyed one keeps `label: why`; `Why not:` on Enter stays).
+- **Point 5, the page.** `docs/topics/cockpit.md` is one page; the rest moved to `docs/topics/cockpit-reference.md`.
+- Deviations: the chat's tool results share two sentences with the screen, so they keep their
+  words (`no facts — run …` as a snapshot's note, `perf measures a plan of at most N units`); the
+  dialogs' `Writes:` lines keep their file paths; `done (changed with a note)` shortens to `done`
+  in a narrow tree (its mark says the rest); there is no plain-ASCII glyph set, so the map's
+  marks are the one set every theme draws; harness-core's `an Accept … was interrupted — Re-check
+  u (or run harness verify u)` keeps its command; the map's key line takes two rows at 80
+  columns; `Ask in chat…` became `Ask a question — ask in chat` so all three end alike.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

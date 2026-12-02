@@ -29,6 +29,6 @@
 │                                 ││                                                                                   │
 │                                 ││                                                                                   │
 └─────────────────────────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- Ready.
+ Keeps this file's copy of the functions; the other copies are left out.
 
  ↑↓ move   Enter choose   Esc close
