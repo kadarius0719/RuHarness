@@ -368,13 +368,26 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    --steer-speed`, the chat tool's speed mode, and in the cockpit "Make it faster — ask in
    chat" with the Next lines after it; two rounds by the harness's notes alone took a
    copy's u-lz4hc from 35 % and 64 % to 4.9 % and 17 % (DECISIONS 2026-11-30, the added
-   paragraph). **Waiting on the person:** pull, rebuild all three programs (the chat's tool
-   list changed), run the full Speed measurement, set a budget, then either Accept
-   u-lz4hc's speed or press Make it faster: their press is the first test of the chat
-   answering a harness-written note, and of every new screen. Then: the earlier figure
-   stored in the row (step 3), "put it back in C" (its own design), measuring a try before
-   it is accepted. Also found: a request's 16 384-token answer
-   limit is too small for a large piece's whole files (harmless through the hand-off).
+   paragraph). **Seen live by the person (2026-12-01 and 02, the build of 2bdd909):** rows with their own
+   numbers; "earlier" and "was …" during a re-measure; the C's row marked "measured on a
+   busy computer" and fixed by Measure the C again (48 s); the budget line, "over your
+   budget" and "not sure" on the program's rows at 10 %; the Next line naming u-lz4hc as
+   the piece that costs it; **Make it faster — ask in chat: the chat answered the harness's
+   note without a word typed (try a-f021aee802f5, green on turn 1, 36 of 36, 7 min 47 s,
+   $3.60)**; "Accept the faster try", "Measure this piece's speed — its Rust changed".
+   The round took u-lz4hc from 19 % to 13 % at level 9 and left level 12 at 10 %; the
+   program stands at 11 % (10–11 %) and 14 % (13–15 %), over the 10 % budget on both
+   (measured twice a day apart: 10 % and 13 %, then 11 % and 14 %). The chat's advice was
+   right this time (accept, then measure). **Open with the person:** accept u-lz4hc's
+   speed, another round, or a wider budget. **Being fixed from that run:** a row's shown
+   interval sitting on the budget ("(10–11 %) · over your budget"); the piece's View still
+   telling the person to choose Make it faster while a faster try waits; the Next line
+   after an accept offering the tool row's re-check, which is the one the person used;
+   "rows appear as each finishes" said twice; the workloads listed in a different order
+   from group to group; "(steered)" where a try was made faster. **Then:** the earlier
+   figure stored in the row (step 3: "was" survives the next measurement and a restart;
+   "no clear gain"), "put it back in C" (its own design), measuring a try before it is
+   accepted, the C's row showing the quietest of the measurements of that C.
 6. **Then the briefing's next milestone (M5, the extension proof)**, or what the scale run shows,
    as the person decides.
 
