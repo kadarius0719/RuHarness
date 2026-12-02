@@ -819,6 +819,39 @@ faster? Its outputs: the numbers, and the list of what the product would need (a
 front end, the seam, the checks). It is a trial outside the product, by hand and with
 agents: no PHP support is built into the harness during it.
 
+**Read before the trial (2026-12-02, an Opus agent, public pages only, nothing downloaded):**
+- *How PHP comes onto the machine.* Docker is the one route that installs nothing on the
+  Mac: the official `php` image has arm64 builds (8.5-cli is 182 MB) but **no FFI**; it is
+  added in a two-line image build (`libffi-dev`, `docker-php-ext-install ffi`), as bcmath
+  is. The Rust is then built inside the container as a Linux library (the first time any
+  of this runs on Linux). The ready-made single-file PHP builds for macOS (static-php-cli)
+  include no FFI; Homebrew's PHP does, but installs on the path.
+- *The seam has a known risk.* PHP's own manual says of FFI "it makes no sense to use the
+  FFI extension for speed" (data access about twice as slow as native) and gives no cost
+  per call; a string goes in without a copy, bytes come back by one copy; arrays and
+  callbacks do not cross. Under a web server FFI needs preloading. **The Python libraries
+  held up as the model (pydantic-core, orjson) did not use a C-style call from Python:
+  they are native extension modules**, whose PHP equivalent is a Rust-written PHP extension
+  (the `ext-php-rs` crate: active, MIT or Apache-2.0, PHP 8.1+; to be vetted before any
+  use). So day one of the trial measures an empty FFI call, and the extension route is the
+  fallback if that cost swamps the work. The one published "PHP library redone in Rust
+  behind the same interface" found (an event loop) is such an extension.
+- *Which library.* **First, hashids** (reversible short ids): one 308-line class, 18
+  table-driven test groups, settings held in the object, an array coming back, exceptions
+  with fixed messages: everything the seam must carry, small enough for a day or two.
+  **Second, parsedown** (Markdown to HTML): one 1,995-line file, 64 input/output fixture
+  pairs that are a ready-made byte-for-byte check, whole documents per call so the crossing
+  cost disappears, and a result a PHP developer cares about; its risks are about thirty
+  PCRE regular expressions to match exactly and callers that subclass it (fallback:
+  voku/portable-ascii, behind every Laravel slug). Ruled out with reasons: the constant-time
+  encoders (they hand the work to libsodium's C when it is loaded, and constant time cannot
+  be judged byte for byte), the mbstring polyfill (only runs where the C extension is
+  missing), the inflector (cached to nothing), the router (its hot path is already C),
+  commonmark and uuid (too big, too stateful).
+- *The three risks to watch:* the cost of crossing into Rust; exact behaviour inherited
+  from PHP's C extensions (PCRE, mbstring); the parts of an interface that are not strings
+  and numbers (exception classes and messages, subclassing, callbacks, arrays).
+
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
 The person's shape, kept as stated: three steps. **Load the program** (Map, Configure, Accept
