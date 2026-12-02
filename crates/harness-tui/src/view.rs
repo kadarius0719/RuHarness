@@ -10978,6 +10978,12 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         render(&mut app, 120, 30);
         app.arm(t, false);
         app.arm(t + ms(400), false);
+        // Not settled yet, however slowly this test runs: on a loaded
+        // machine the renders above alone could outlast the settle time,
+        // and the line would already invite a click.
+        if let Mode::Dialog(c) = &mut app.mode {
+            c.dialog.opened = Instant::now() + CLICK_SETTLE * 60;
+        }
         let (line, fg) = state(&mut app);
         assert!(
             line.contains("ready") && !line.contains("or click"),
