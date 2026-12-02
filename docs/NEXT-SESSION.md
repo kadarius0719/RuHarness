@@ -763,6 +763,28 @@ Not taken: shadowing live traffic, privacy-shaped records and the fleet of agent
 coordinator. They answer a service with millions of requests a day and a team; here the program
 is a file on one machine and the reader is one person.
 
+## PHP as a next target (the person, 2026-12-02): an idea, not yet work
+
+The person: PHP "still runs everywhere" and "is constantly having issues", so it could be a
+good target, for memory and safety as well as speed. The session's view, given the same day
+and not yet answered: "PHP" hides two targets. **(1) The C that PHP is written in** (the
+engine's extensions and the libraries they bundle): this is where PHP's memory-safety bugs
+live, it needs no new language support, PHP's own test suite could serve as feature
+scenarios, and some extensions wrap self-contained C libraries shaped like lz4 (the
+arbitrary-precision maths library was named from memory as a first candidate; its layout
+has not been read). Recommended as the scale run after lz4. **(2) Programs written in
+PHP:** already memory-safe as a language, so a port buys no memory safety, and a faithful
+port keeps the application's logic flaws because the judge demands the same behaviour; no
+linker seam, dynamic values, a very large built-in library to match, most web time spent
+waiting on a database, and checking that needs recorded requests against a fixed database
+(rust-anything's own PHP unit ran at 0.09 times the original's speed). At most a one-week
+trial later: one small pure-computation library, replaced through a Rust-written PHP
+extension, checked by recorded calls and its own tests. It is the brief's M6 ("second
+language frontend … oracle = golden tests at an API boundary"), not before the C path has
+other users. **Offered and not yet taken up:** read PHP's source layout on GitHub (reading
+only) and name two or three candidate pieces with their cost. Nothing is to be downloaded
+without asking.
+
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
 The person's shape, kept as stated: three steps. **Load the program** (Map, Configure, Accept
