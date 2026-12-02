@@ -1487,8 +1487,9 @@ frame measures the rows as before, and only the rows shown are drawn. Measured o
 lz4-map, tool t-lz4cli, tree unfolded, Speed row selected, 219 × 72, `--no-chat`, debug build:
 before, 4.18 s of processor time in 20 s (21 %; `top` read 18–24 %); after, none measurable in
 20 s (`top` 0.0 %), 0.01 s in 10 s with a dialog open and armed. Not proven here: the person's
-long chat transcript (`--no-chat`); a running command now draws 10 frames a second for its
-spinner, where it drew about 16.
+long chat transcript (`--no-chat`). A running command draws one frame a second (its spinner
+steps with its seconds counter), where it drew about 16: the cockpit is open while it times
+the person's programs.
 
 ## 10. The chat pane
 

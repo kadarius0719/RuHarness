@@ -4469,7 +4469,8 @@ fn activity_row(app: &mut App, area: Rect) -> Line<'static> {
     let (lead, lead_style) = match (&app.run, app.running) {
         (Some(run), true) => {
             let elapsed = run.started.elapsed();
-            let frame = SPINNER[(elapsed.as_millis() / 100) as usize % SPINNER.len()];
+            let frame = SPINNER
+                [(elapsed.as_millis() / crate::frames::SPINNER_STEP_MS) as usize % SPINNER.len()];
             // In the chat letters are text: the keys that work there.
             buttons.push((
                 if in_chat {

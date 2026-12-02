@@ -5355,13 +5355,15 @@ as a safety net: it costs on every idle cockpit and hides a missed report rather
 it. A cache of the widest row invalidated at every place a row's words can change: those words
 read the snapshot, the files, the features, the speed, the project, the hand-offs and the chat,
 changed in many places and by tests directly; keyed on "nothing but a clock moved" it is safe
-by construction. Slowing the running command's spinner to once a second: it would change how
-the screen looks; it stays at 10 frames a second while a command runs (16 before).
+by construction. Keeping the running command's spinner at ten steps a second (the agent's
+first build, so the frame would look as before): the cockpit is open while it times the
+person's programs, so it now steps once a second with the seconds counter, one frame a second
+while a command runs (16 before).
 
 **As built and proven.** Unit tests of the decision on a real app and the real view: idle draws
 nothing over a thousand passes and an hour of clock; a reported change, a key, a read starting
 and ending each draw one frame; a notice draws when it comes and when it expires; a running
-command draws once per 100 ms spinner step and never more; a dialog draws when it opens, when
+command draws once a second and never more; a dialog draws when it opens, when
 it arms ("ready") and when a click would answer, nothing between; the Log view draws its new
 rows and its clock once a second; the cached pane width equals the measured one on the two
 fixtures the view tests use, as opened, unfolded, folded and reloaded, and on clock-only frames.

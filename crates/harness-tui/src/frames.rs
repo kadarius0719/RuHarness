@@ -18,6 +18,11 @@ pub const BUSY_WAIT: Duration = Duration::from_millis(60);
 /// once (`event::poll` returns as soon as input arrives).
 pub const IDLE_WAIT: Duration = Duration::from_millis(250);
 
+/// How long a running command's spinner keeps one frame, in milliseconds:
+/// a second, so the cockpit draws once a second while it waits (it is open
+/// while it times the person's programs, and must not be a noisy neighbour).
+pub const SPINNER_STEP_MS: u128 = 1000;
+
 /// An open dialog's state as the screen shows it: armed, seen to the end,
 /// usable, "Too soon", a click refused, shown armed, "use the buttons", the
 /// focused button, the first row shown, and "· or click" (armed, settled,
@@ -34,8 +39,9 @@ pub struct Face {
     notice: Option<Instant>,
     /// A read is under way ("Files · reading…").
     loading: bool,
-    /// A command runs: its spinner's step (one each 100 ms; its elapsed
-    /// seconds change with every tenth).
+    /// A command runs: its spinner's step, one each second, as its elapsed
+    /// seconds are shown: a running command (a speed measurement above all)
+    /// gets one frame a second from the cockpit, not ten.
     spinner: Option<u128>,
     /// The chat pane's "thinking N s", in whole seconds.
     chat_thinking: Option<u64>,
@@ -107,7 +113,9 @@ impl App {
         let t = now.max(self.now);
         let secs = |d: Duration| d.as_secs();
         let spinner = match (&self.run, self.running) {
-            (Some(run), true) => Some(now.saturating_duration_since(run.started).as_millis() / 100),
+            (Some(run), true) => {
+                Some(now.saturating_duration_since(run.started).as_millis() / SPINNER_STEP_MS)
+            }
             _ => None,
         };
         let chat_thinking = self
@@ -317,9 +325,9 @@ mod tests {
         assert_eq!(frames(&mut app, &mut pacer, t + NOTICE_TTL, ms(60), 100), 0);
     }
 
-    /// A running command: a frame each spinner step (100 ms, the elapsed
-    /// seconds change with every tenth), never more often however fast the
-    /// loop passes; none once it ended and the end was drawn.
+    /// A running command: a frame each spinner step (one a second, with its
+    /// elapsed seconds), never more often however fast the loop passes; none
+    /// once it ended and the end was drawn.
     #[test]
     fn a_running_command_draws_at_its_spinner_step() {
         let mut app = app("frames-run");
@@ -330,10 +338,13 @@ mod tests {
         app.run.as_mut().unwrap().started = t;
         pacer.changed();
         assert!(pass(&mut app, &mut pacer, t));
-        // Ten seconds of passes every 10 ms: one frame per 100 ms step.
-        assert_eq!(frames(&mut app, &mut pacer, t, ms(10), 1000), 100);
+        // Ten seconds of passes every 10 ms: one frame per second.
+        assert_eq!(frames(&mut app, &mut pacer, t, ms(10), 1000), 10);
         // Passes slower than the step: one frame each.
-        assert_eq!(frames(&mut app, &mut pacer, t + ms(10_000), ms(250), 8), 8);
+        assert_eq!(
+            frames(&mut app, &mut pacer, t + ms(10_000), ms(1_500), 8),
+            8
+        );
         assert_eq!(app.input_wait(true), BUSY_WAIT);
         app.running = false;
         pacer.changed();
