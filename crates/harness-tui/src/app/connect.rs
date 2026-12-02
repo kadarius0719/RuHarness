@@ -246,6 +246,7 @@ impl App {
                         ),
                         action: None,
                         reason: None,
+                        ..Advice::default()
                     };
                 }
             }
@@ -268,6 +269,7 @@ impl App {
                     ),
                     action: None,
                     reason: None,
+                    ..Advice::default()
                 };
             }
             return a;
@@ -291,6 +293,7 @@ impl App {
                 ),
                 action: self.chat.problem.is_some().then_some(Action::CheckChat),
                 reason: None,
+                ..Advice::default()
             },
             _ => a,
         }

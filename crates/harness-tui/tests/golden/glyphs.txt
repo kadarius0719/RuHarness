@@ -1,41 +1,41 @@
 ┌ Files ───────────────────────────────┐┌ src/zopfli · 1 failing · 1 needs attention · 1 changed since the scan · 1 not┐
 │▾ harness…0000000 ✗1 ⚠1 !1 +1 ?1 ✓3/10││Map ✓ · Configure ✓ · Accept program ✓ · Scan ○ · Plan                        │
-│  ▾ Pieces (11)                       ││1 failing · 1 needs attention · 1 changed since the scan · 1 not scanned yet ·│
-│    ▸ ⊘ u001-katajainen        blocked││1 missing · 2 of 14 C files in Rust · 3 more verified, origin not recorded    │
-│      ⚠ u-cache        needs attention││✓  blocksplitter.c  done                                                      │
-│      ✗ u-hash                 failing││·  blocksplitter.h  header                                                    │
-│      ✓ u-lz77                    done││⚠  cache.c  needs attention                                                   │
-│      ✓ u-tree          done (steered)││·  cache.h  header                                                            │
-│      ✓ u-blocksplit…late-squeeze done││✓  deflate.c  done                                                            │
-│      ✓? u-g…er Rust green — accept it││·  deflate.h  header                                                          │
-│      ◐ u-util              Rust tried││!  edited.c  changed since scan                                               │
-│      ◈ u-zli…ainer test program ready││+  fresh.c  not scanned yet                                                   │
-│      ◇ u-zopfli_lib   no test program││?  gone.c  missing                                                            │
-│      u-zopfli_bin         in progress││✓? gzip_container.c  Rust green — accept it                                   │
-│  ▾ Features (7)                      ││·  gzip_container.h  header                                                   │
-│      ◉ Compress to gzip         holds││✗  hash.c  failing                                                            │
-│      ◉ Compress to zlib         holds││·  hash.h  header                                                             │
-│      ◉ Compress to raw deflate  holds││○  katajainen.c  not in the plan                                              │
-│      ◉ Say what it does         holds││·  katajainen.h  header                                                       │
-│      ◉ Compress quickly         holds││○  loose.c  not in the plan                                                   │
-│      ◌ Show the help      still all C││✓  lz77.c  done                                                               │
-│      ◌ Report a …ing file still all C││·  lz77.h  header                                                             │
-│    Speed — not set up                ││✓  squeeze.c  done                                                            │
-│  ▾ src/  ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+3 ✓?)││·  squeeze.h  header                                                          │
-│    ▾ zopfli/ ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+…││–  statics.c  no exported functions                                           │
-│      ▸ ✓ blocksplitter.c         done││·  symbols.h  header                                                          │
-│        · blocksplitter.h       header││✓  tree.c  done (steered)                                                     │
-│      ▸ ⚠ cache.c      needs attention││·  tree.h  header                                                             │
-│        · cache.h               header││◐  util.c  Rust tried                                                         │
-│      ▸ ✓ deflate.c               done││·  util.h  header                                                             │
-│        · deflate.h             header││◈  zlib_container.c  test program ready                                       │
-│      ▸ ! edited.c  changed since scan││·  zlib_container.h  header                                                   │
-│      ▸ + fresh.c      not scanned yet││·  zopfli.h  header                                                           │
-│      ▸ ? gone.c               missing││   zopfli_bin.c  in progress                                                  │
-│      ▸ ✓? gzip_container.c    accept?││◇  zopfli_lib.c  no test program                                              │
-│        · gzip_container.h      header││                                                                              │
-│      ▸ ✗ hash.c               failing││                                                                              │
-│        · hash.h                header││                                                                              │
+│  ▾ Pieces (11)                       ││Next: Nothing to do here — next: 1 file changed since the scan — Scan the     │
+│    ▸ ⊘ u001-katajainen        blocked││project again — press Space                                                   │
+│      ⚠ u-cache        needs attention││                                                                              │
+│      ✗ u-hash                 failing││1 failing · 1 needs attention · 1 changed since the scan · 1 not scanned yet ·│
+│      ✓ u-lz77                    done││1 missing · 2 of 14 C files in Rust · 3 more verified, origin not recorded    │
+│      ✓ u-tree          done (steered)││✓  blocksplitter.c  done                                                      │
+│      ✓ u-blocksplit…late-squeeze done││·  blocksplitter.h  header                                                    │
+│      ✓? u-g…er Rust green — accept it││⚠  cache.c  needs attention                                                   │
+│      ◐ u-util              Rust tried││·  cache.h  header                                                            │
+│      ◈ u-zli…ainer test program ready││✓  deflate.c  done                                                            │
+│      ◇ u-zopfli_lib   no test program││·  deflate.h  header                                                          │
+│      u-zopfli_bin         in progress││!  edited.c  changed since scan                                               │
+│  ▾ Features (7)                      ││+  fresh.c  not scanned yet                                                   │
+│      ◉ Compress to gzip         holds││?  gone.c  missing                                                            │
+│      ◉ Compress to zlib         holds││✓? gzip_container.c  Rust green — accept it                                   │
+│      ◉ Compress to raw deflate  holds││·  gzip_container.h  header                                                   │
+│      ◉ Say what it does         holds││✗  hash.c  failing                                                            │
+│      ◉ Compress quickly         holds││·  hash.h  header                                                             │
+│      ◌ Show the help      still all C││○  katajainen.c  not in the plan                                              │
+│      ◌ Report a …ing file still all C││·  katajainen.h  header                                                       │
+│    Speed — not set up                ││○  loose.c  not in the plan                                                   │
+│  ▾ src/  ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+3 ✓?)││✓  lz77.c  done                                                               │
+│    ▾ zopfli/ ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+…││·  lz77.h  header                                                             │
+│      ▸ ✓ blocksplitter.c         done││✓  squeeze.c  done                                                            │
+│        · blocksplitter.h       header││·  squeeze.h  header                                                          │
+│      ▸ ⚠ cache.c      needs attention││–  statics.c  no exported functions                                           │
+│        · cache.h               header││·  symbols.h  header                                                          │
+│      ▸ ✓ deflate.c               done││✓  tree.c  done (steered)                                                     │
+│        · deflate.h             header││·  tree.h  header                                                             │
+│      ▸ ! edited.c  changed since scan││◐  util.c  Rust tried                                                         │
+│      ▸ + fresh.c      not scanned yet││·  util.h  header                                                             │
+│      ▸ ? gone.c               missing││◈  zlib_container.c  test program ready                                       │
+│      ▸ ✓? gzip_container.c    accept?││·  zlib_container.h  header                                                   │
+│        · gzip_container.h      header││·  zopfli.h  header                                                           │
+│      ▸ ✗ hash.c               failing││   zopfli_bin.c  in progress                                                  │
+│        · hash.h                header││◇  zopfli_lib.c  no test program                                              │
 │      ▸ ○ katajainen.c not in the plan││                                                                              │
 │        · katajainen.h          header││                                                                              │
 │      ▸ ○ loose.c      not in the plan││                                                                              │
@@ -47,4 +47,4 @@
 └──────────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────┘
  src/zopfli/: a folder of 31 files; 12 of them hold the C of a piece.
 
- ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   c details   i what is this?   ? help   q quit
+ Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   i what is this?   ? help   q quit

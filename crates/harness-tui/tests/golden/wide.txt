@@ -1,7 +1,7 @@
 ┌ Files ────────────────────────────┐┌ test_case/src/lib.c · done (u-lib) ─────────────────────────────────────────────┐
 │▾ harness-tui-g000-0000000000  ✓1/1││All 8 steps done ✓                                                               │
 │  ▾ Pieces (1)                     ││✓ u-lib done                                                                     │
-│    ▸ ✓ u-lib                  done││Next: In Rust and checked — nothing to do                                        │
+│    ▸ ✓ u-lib                  done││Next: Nothing to do here — next: name a workload for Speed — press Space         │
 │    Features (none yet)            ││Its Rust: from try a-13c9 · the judge says green, up to date                     │
 │    Speed — not set up             ││Internal: get_bits() (compared through the piece's exported functions)           │
 │  ▾ test_case/                 ✓1/1││C  read_scalefactors (lib.c:17)         ⇄ Rust  read_scalefactors (src/ffi.rs:11)│
@@ -37,4 +37,4 @@
 └───────────────────────────────────┘└─────────────────────────────────────────────────────────────────────────────────┘
  lib.c is the C of the piece u-lib; its Rust is done and passed the judge's check.
 
- ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   c details   i what is this?   ? help   q quit
+ Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   i what is this?   ? help   q quit

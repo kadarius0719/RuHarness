@@ -4,14 +4,14 @@
   @0-99 fg DarkGray NONE "│▾ harness-tu…0000000000 ✓1/1││All 8 steps done ✓                                                  │"
 │  ▾ Pieces (1)              ││✓ u-lib done                                                        │
   @0-99 fg DarkGray NONE "│  ▾ Pieces (1)              ││✓ u-lib done                                                        │"
-│    ▸ ✓ u-lib           done││Next: In Rust and checked — nothing to do                           │
-  @0-99 fg DarkGray NONE "│    ▸ ✓ u-lib           done││Next: In Rust and checked — nothing to do                           │"
-│    Features (none yet)     ││                                                                    │
-  @0-99 fg DarkGray NONE "│    Features (none yet)     ││                                                                    │"
-│    Speed — not set up      ││This piece                                                          │
-  @0-99 fg DarkGray NONE "│    Speed — not set up      ││This piece                                                          │"
-│  ▸ test_case/          ✓1/1││  1 exported function in 1 file — test_case/src/lib.c               │
-  @0-99 fg DarkGray NONE "│  ▸ test_case/          ✓1/1││  1 exported function in 1 file — test_case/src/lib.c               │"
+│    ▸ ✓ u-lib           done││Next: Nothing to do here — next: name a workload for Speed — press  │
+  @0-99 fg DarkGray NONE "│    ▸ ✓ u-lib           done││Next: Nothing to do here — next: name a workload for Speed — press  │"
+│    Features (none yet)     ││Space                                                               │
+  @0-99 fg DarkGray NONE "│    Features (none yet)     ││Space                                                               │"
+│    Speed — not set up      ││                                                                    │
+  @0-99 fg DarkGray NONE "│    Speed — not set up      ││                                                                    │"
+│  ▸ test_case/          ✓1/1││This piece                                                          │
+  @0-99 fg DarkGray NONE "│  ▸ test_case/          ✓1/1││This piece                                                          │"
 │           ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
   @0-11 fg DarkGray NONE "│"
   @12-87 fg LightBlue BOLD "┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐"
@@ -21,21 +21,21 @@
   @12-12 fg LightBlue BOLD "│"
   @87-87 fg LightBlue BOLD "│"
   @88-99 fg DarkGray NONE "│"
-│           │Writes: the judge's check of u-lib and its status in the plan; changes no │ date      │
-  @0-11 fg DarkGray NONE "│"
-  @12-12 fg LightBlue BOLD "│"
-  @87-87 fg LightBlue BOLD "│"
-  @88-99 fg DarkGray NONE "date      │"
-│           │code.                                                                     │tree)      │
-  @0-11 fg DarkGray NONE "│"
-  @12-12 fg LightBlue BOLD "│"
-  @87-87 fg LightBlue BOLD "│"
-  @88-99 fg DarkGray NONE "tree)      │"
-│           │                                                                          │           │
+│           │Writes: the judge's check of u-lib and its status in the plan; changes no │           │
   @0-11 fg DarkGray NONE "│"
   @12-12 fg LightBlue BOLD "│"
   @87-87 fg LightBlue BOLD "│"
   @88-99 fg DarkGray NONE "│"
+│           │code.                                                                     │ date      │
+  @0-11 fg DarkGray NONE "│"
+  @12-12 fg LightBlue BOLD "│"
+  @87-87 fg LightBlue BOLD "│"
+  @88-99 fg DarkGray NONE "date      │"
+│           │                                                                          │tree)      │
+  @0-11 fg DarkGray NONE "│"
+  @12-12 fg LightBlue BOLD "│"
+  @87-87 fg LightBlue BOLD "│"
+  @88-99 fg DarkGray NONE "tree)      │"
 │           │Command: /opt/ruharness/bin/harness --json verify u-lib --target=/work/rea│           │
   @0-11 fg DarkGray NONE "│"
   @12-12 fg LightBlue BOLD "│"
@@ -62,12 +62,12 @@
   @0-11 fg DarkGray NONE "│"
   @12-87 fg LightBlue BOLD "└──────────────────────────────────────────────────────────────────────────┘"
   @88-99 fg DarkGray NONE "│"
+│                            ││  read_scalefactors 44                                              │
+  @0-99 fg DarkGray NONE "│                            ││  read_scalefactors 44                                              │"
 │                            ││                                                                    │
   @0-99 fg DarkGray NONE "│                            ││                                                                    │"
 │                            ││▸ C source (Tab to the View, then Enter)                            │
   @0-99 fg DarkGray NONE "│                            ││▸ C source (Tab to the View, then Enter)                            │"
-│                            ││                                                                    │
-  @0-99 fg DarkGray NONE "│                            ││                                                                    │"
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────┘
   @0-99 fg DarkGray NONE "└────────────────────────────┘└────────────────────────────────────────────────────────────────────┘"
  Ready.

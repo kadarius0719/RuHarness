@@ -184,6 +184,56 @@ fn next_step(line: &str, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
+/// The Next line of `next` wrapped to `width`: `Next:` in the accent, the
+/// sentence bold, and — when Space does its step — ` — press Space` in the
+/// hint's own style, never bold (docs/COCKPIT-WRAPPER-DESIGN.md §9.8).
+pub(crate) fn next_rows(app: &App, next: &crate::next::Advice, width: usize) -> Vec<Line<'static>> {
+    let line = next.line();
+    if !app.space_does(next) {
+        return next_step(&line, width);
+    }
+    let rows = word_wrap(&format!("{line}{}", crate::next::SPACE_SUFFIX), width);
+    // The suffix's words end the last rows: each row split where they begin.
+    let mut rest = crate::next::SPACE_SUFFIX.trim_start().to_string();
+    let mut split = vec![None; rows.len()];
+    for (i, row) in rows.iter().enumerate().rev() {
+        if rest.is_empty() {
+            break;
+        }
+        if let Some(head) = row.strip_suffix(rest.as_str()) {
+            split[i] = Some(head.len());
+            rest.clear();
+        } else if rest.ends_with(row.as_str()) {
+            split[i] = Some(0);
+            rest.truncate(rest.len() - row.len());
+            rest = rest.trim_end().to_string();
+        } else {
+            break;
+        }
+    }
+    rows.into_iter()
+        .zip(split)
+        .enumerate()
+        .map(|(i, (row, at))| {
+            let at = at.unwrap_or(row.len());
+            let (head, tail) = row.split_at(at);
+            let mut spans = Vec::new();
+            match head.strip_prefix("Next:").filter(|_| i == 0) {
+                Some(rest) => {
+                    spans.push(Span::styled("Next:", accent()));
+                    spans.push(Span::styled(rest.to_string(), bold()));
+                }
+                None if !head.is_empty() => spans.push(Span::styled(head.to_string(), bold())),
+                None => {}
+            }
+            if !tail.is_empty() {
+                spans.push(Span::styled(tail.to_string(), label_role()));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
 /// A "Heading: …" line wrapped to `width`: its words up to the first `:` in
 /// the section role, the rest plain.
 fn headed(line: &str, width: usize) -> Vec<Line<'static>> {
@@ -1395,7 +1445,7 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     // The Next step: the unit's (or the attempt's) one action, the cause
     // first when it needs attention.
     if let Some(next) = app.pane_next(&app.selection) {
-        lines.extend(next_step(&next.line(), width));
+        lines.extend(next_rows(app, &next, width));
     }
     lines
 }
@@ -2474,7 +2524,7 @@ fn next_lines(app: &App, sel: &Selection, width: usize) -> Vec<Line<'static>> {
     let Some(next) = app.pane_next(sel) else {
         return Vec::new();
     };
-    let mut lines = next_step(&next.line(), width);
+    let mut lines = next_rows(app, &next, width);
     lines.push(Line::from(""));
     lines
 }
@@ -2509,7 +2559,7 @@ fn feature_mark_words(state: &featmap::FeatureState) -> String {
 fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     if let Some(next) = app.pane_next(&Selection::Project) {
-        lines.extend(next_step(&next.line(), width));
+        lines.extend(next_rows(app, &next, width));
         lines.push(Line::from(""));
     }
     // A mapped tool's "project changed" notice (docs/PROJECT-MAP-DESIGN.md
@@ -3322,7 +3372,8 @@ fn dir_view(
     width: usize,
     links: &mut Vec<(usize, Selection)>,
 ) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
+    // Nothing to do on a folder: its Next line names the tool's step (§9.8).
+    let mut lines = next_lines(app, &Selection::Dir(dir.to_string()), width);
     let rollup = app.files.rollup(dir).words();
     if !rollup.is_empty() {
         lines.extend(wrapped(&rollup, width, label_role()));
@@ -3756,7 +3807,7 @@ fn feature_view(
         lines.extend(wrapped(&feature_mark_words(&f.state), width, label_role()));
     }
     if let Some(next) = app.pane_next(&Selection::Feature(f.id.clone())) {
-        lines.extend(next_step(&next.line(), width));
+        lines.extend(next_rows(app, &next, width));
     }
     if !matches!(
         f.state,
@@ -3952,6 +4003,47 @@ fn feature_view(
     lines
 }
 
+/// Record the Next line among `shown` (the rows drawn from `area`'s top)
+/// as clickable: a click on it is Space (§9.8) — only a line that ends in
+/// " — press Space", from its `Next:` row to that end.
+fn next_hits(app: &mut App, area: Rect, shown: &[Line<'static>]) {
+    let text = |l: &Line<'static>| {
+        l.spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect::<String>()
+    };
+    let end = crate::next::SPACE_SUFFIX.trim_start();
+    let Some(start) = shown
+        .iter()
+        .position(|l| l.spans.first().is_some_and(|s| s.content == "Next:"))
+    else {
+        return;
+    };
+    let Some(last) = shown[start..]
+        .iter()
+        .take(8)
+        .position(|l| text(l).trim_end().ends_with("Space"))
+        .map(|i| start + i)
+        .filter(|i| {
+            shown[start..=*i]
+                .iter()
+                .map(|l| text(l).trim_end().to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .ends_with(end)
+        })
+    else {
+        return;
+    };
+    for i in (start..=last).take_while(|i| *i < area.height as usize) {
+        app.hits.push((
+            Rect::new(area.x, area.y + i as u16, area.width, 1),
+            Hit::Next,
+        ));
+    }
+}
+
 /// Draw `lines` (a list with links) scrolled, the link cursor shown.
 fn draw_list(
     frame: &mut Frame,
@@ -3996,6 +4088,7 @@ fn draw_list(
         }
     }
     app.links = links.into_iter().map(|(_, s)| s).collect();
+    next_hits(app, area, &shown);
     frame.render_widget(Paragraph::new(shown), area);
 }
 
@@ -4074,6 +4167,11 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
     // C source: a file no unit owns, a header, an internal function.
     if let Some(source) = app.source.clone() {
         let mut head: Vec<Line<'static>> = Vec::new();
+        // Every row's Next line (§9.8): a header's or a file no piece owns
+        // too — nothing to do here, and the tool's next step.
+        if let Some(next) = app.pane_next(&sel) {
+            head.extend(next_rows(app, &next, width));
+        }
         if let Selection::Function(_, name) = &sel {
             if app.unit_view().is_some() {
                 head.extend(wrapped(
@@ -4104,6 +4202,7 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
         for l in source.lines.iter().skip(app.scroll).take(body_h) {
             lines.push(Line::from(cell(Some(l), gutter, width, app.hscroll)));
         }
+        next_hits(app, inner, &lines);
         frame.render_widget(Paragraph::new(lines), inner);
         return;
     }
@@ -4158,6 +4257,7 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
             Constraint::Length(checks_rows),
         ])
         .areas(inner);
+    next_hits(app, head_area, &head);
     frame.render_widget(Paragraph::new(head), head_area);
     let sides = Sides::of(is_wide(app, pairs_area.width));
     let (pw, ph) = (pairs_area.width as usize, pairs_area.height as usize);
@@ -4231,6 +4331,7 @@ fn draw_unit(frame: &mut Frame, app: &mut App, area: Rect, unit: &UnitView) {
         app.hits
             .push((Rect::new(area.x, y, area.width, 1), Hit::Code));
     }
+    next_hits(app, area, &shown);
     frame.render_widget(Paragraph::new(shown), area);
 }
 
@@ -4935,6 +5036,9 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
             }
         }
     }
+    // The guided path first (§9.8): the step of the Next line, from here —
+    // after `x cancel` while a command runs (Space then only says so).
+    h.insert(0, ("Space", "next step"));
     if app.running {
         h.insert(0, ("x", "cancel"));
     }
@@ -5377,6 +5481,7 @@ const HELP_ROUTES: &[&str] = &[
 /// under twelve lines (pass 1 of the 2026-10-18 critique); `↓` opens the
 /// rest ([`help_rows`]).
 pub const HELP_FIRST_KEYS: &[(&str, &str)] = &[
+    ("Space", "the next step, whatever it is"),
     ("↑ ↓", "choose a row"),
     (
         "Enter",
@@ -5410,6 +5515,7 @@ fn help_project_page(width: usize, chat: bool, theme: &str) -> Vec<Line<'static>
         "the other pane: Project, the card"
     };
     for (k, v) in [
+        ("Space", "the next step, whatever it is"),
         ("↑ ↓", "choose a program"),
         (
             "Enter",
@@ -6549,6 +6655,8 @@ pub(crate) mod tests {
     mod project;
     /// The guards while a question is open (2026-11-27).
     mod question_guards;
+    /// Space does the next step, from anywhere (§9.8, 2026-12-02).
+    mod space;
     /// The speed budget in the cockpit (2026-12-01).
     mod speed_budget;
     /// A measurement again, read as a comparison (2026-11-29).
@@ -7260,11 +7368,7 @@ pub(crate) mod tests {
         app.files.units.insert(0, info);
         assert_eq!(app.snapshot.units[0].unit.id, "u-lz77");
         let next = app.next_step().expect("a Next step");
-        assert!(
-            next.text.ends_with("— open u-cache: Enter"),
-            "{}",
-            next.text
-        );
+        assert!(next.text.ends_with("— open u-cache"), "{}", next.text);
         let order: Vec<&str> = app
             .snapshot
             .execution_order()
@@ -9188,7 +9292,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
     #[test]
     fn help_opens_on_a_short_first_page() {
         let page = help_first_page(100, true, "theme: dark (from --theme)");
-        assert!(page.len() < 15, "{} lines", page.len());
+        assert!(page.len() < 16, "{} lines", page.len());
         let words: Vec<String> = page
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -9196,6 +9300,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(
             words,
             [
+                "Space   the next step, whatever it is",
                 "↑ ↓     choose a row",
                 "Enter   what you can do with it — the first item is the next step",
                 "Tab     the next pane: Files, View, Chat",
@@ -9252,7 +9357,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(
             screen.contains(
                 "Next: u-lib needs attention: status and verdict disagree — Re-check with \
-                 the judge — open it"
+                 the judge — press Space"
             ),
             "{screen}"
         );
@@ -10002,8 +10107,10 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             screen.contains("· u-cache stays C (no test found)"),
             "{screen}"
         );
+        // Nothing to do on it: the line names the tool's step (§9.8); why
+        // it stays C is the line above.
         assert!(
-            screen.contains("Next: Nothing to do here — it stays in C; nothing else is affected"),
+            screen.contains("Next: Nothing to do here — next: "),
             "{screen}"
         );
         let card = crate::explain::explain(&app, &sel).card;
@@ -10074,7 +10181,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(!next.text.contains("u-cache"), "{}", next.text);
         assert!(
             next.text == "Done as far as this version goes — 2 pieces stay C"
-                || next.text.starts_with("Write your features"),
+                || next.text.starts_with("Write your features")
+                || next.text.starts_with("Speed: "),
             "{}",
             next.text
         );
@@ -10104,7 +10212,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(screen.contains("◇ u-cache no test program "), "{screen}");
         assert!(screen.contains("No Rust yet"), "{screen}");
         assert!(
-            screen.contains("Next: Make the test program — Enter, then ask in chat"),
+            screen.contains("Next: Make the test program — ask in chat — press Space"),
             "{screen}"
         );
         app.open_menu();
@@ -10126,7 +10234,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let next = app.next_step().expect("a Next step");
         assert!(
             next.text
-                .ends_with("1 of the 10 that can move is in Rust — open u-cache: Enter"),
+                .ends_with("1 of the 10 that can move is in Rust — open u-cache"),
             "{}",
             next.text
         );
@@ -10157,7 +10265,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let next = app.next_step().expect("a Next step");
         assert!(
             next.text
-                .ends_with("1 of the 10 that can move is in Rust — Migrate u-cache: Enter"),
+                .ends_with("1 of the 10 that can move is in Rust — Migrate u-cache"),
             "{}",
             next.text
         );
@@ -10476,8 +10584,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(app.scroll, 6);
         crate::app::tests::code(&mut app, KeyCode::Home);
         render(&mut app, 120, 16);
-        // The first link is the list's second row (under the roll-up).
-        assert_eq!(app.scroll, 1, "a key in the View follows the link");
+        // The first link is the list's fifth row (under the Next line, a
+        // blank row and the roll-up).
+        assert_eq!(app.scroll, 4, "a key in the View follows the link");
     }
 
     /// Checks N-C1-5 / N-C2-4 / N-C3-4, N-C2-3 / N-C3-6: a double click on
@@ -12973,10 +13082,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(app.features.map.current());
         // The tool's Next step: every piece behind, in one Re-check.
         let next = app.next_step().expect("a next step");
-        assert_eq!(
-            next.text,
-            "Re-check 1 piece on the program as it stands — Enter"
-        );
+        assert_eq!(next.text, "Re-check 1 piece on the program as it stands");
         let behind = Some(crate::menu::Action::Act(crate::app::Act::RecheckBehind));
         assert_eq!(next.action, behind);
         assert_eq!(app.behind_pieces(), ["u001-katajainen"]);
@@ -13578,7 +13684,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let mut app = crate::app::tests::app_of_path(&app.config.target);
         app.select(Selection::Project);
         let next = app.next_step().unwrap().text;
-        assert_eq!(next, "Re-check 1 piece on the program as it stands — Enter");
+        assert_eq!(next, "Re-check 1 piece on the program as it stands");
         assert!(
             app.journey()
                 .short()

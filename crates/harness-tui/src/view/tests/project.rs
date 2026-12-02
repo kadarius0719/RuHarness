@@ -96,7 +96,7 @@ fn the_project_view_before_a_map() {
     assert!(screen.contains("┌ Project "), "{screen}");
     assert!(screen.contains(" liblzg · not mapped yet "), "{screen}");
     assert!(
-        screen.contains("│Next: Map the project — Enter "),
+        screen.contains("│Next: Map the project — press Space "),
         "{screen}"
     );
     assert!(
@@ -253,7 +253,7 @@ fn a_failed_run_says_so_and_offers_the_adoption_question() {
     let next = app.project_next().unwrap();
     assert!(
         next.text
-            .starts_with("Adopt this folder — Enter; its results were made elsewhere"),
+            .starts_with("Adopt this folder — its results were made elsewhere"),
         "{}",
         next.text
     );
@@ -305,7 +305,7 @@ fn a_failed_run_says_so_and_offers_the_adoption_question() {
 
 /// A guessed map whose build files hold a Makefile (its example says
 /// `make`).
-fn guessed_map(root: &Path) {
+pub(super) fn guessed_map(root: &Path) {
     write_map(
         root,
         &map_text("guessed", false).replacen(
@@ -342,7 +342,7 @@ fn a_guessed_configuration_asks_for_the_build() {
     let screen = text(&render(&mut app, 220, 40));
     // The chat is off here: its item is not named.
     assert!(
-        screen.contains("│Next: Write the build configuration — Enter, it is the first item "),
+        screen.contains("│Next: Write the build configuration — press Space "),
         "{screen}"
     );
     // The guess is the Next step, not a line of its own (§9.3).
@@ -351,7 +351,7 @@ fn a_guessed_configuration_asks_for_the_build() {
     let screen = text(&render(&mut app, 220, 40));
     assert!(
         screen.contains(
-            "│Next: Write the build configuration — Enter, or Ask for a proposal in the chat "
+            "│Next: Write the build configuration, or Ask for a proposal in the chat — press Space "
         ),
         "{screen}"
     );
@@ -539,7 +539,7 @@ fn the_status_line_shortens_paths_and_keeps_its_end() {
 /// Write the build configuration: the dialog says what opens and what
 /// follows; the editor gets the map's example; on return the file is
 /// checked and written to migration/map/config.toml, the map read again,
-/// and the Next step is Map the project again — Enter's menu leads with it.
+/// and the Next step is Map the project again's menu leads with it.
 /// A draft that does not parse is offered again at its line; nothing is
 /// written.
 #[test]
@@ -611,7 +611,7 @@ fn the_build_configuration_is_written_from_the_cockpit() {
     );
     let screen = text(&render(&mut app, 220, 40));
     assert!(
-        screen.contains("│Next: Map the project again — Enter "),
+        screen.contains("│Next: Map the project again — press Space "),
         "{screen}"
     );
     // The card does not say again what the Next step says.
@@ -629,7 +629,7 @@ fn the_build_configuration_is_written_from_the_cockpit() {
     app.reload_project();
     // A program that links comes before one that needs a decision.
     let next = app.project_next().unwrap();
-    assert_eq!(next.text, "Accept t-lzg — Enter on its row");
+    assert_eq!(next.text, "Accept t-lzg");
 }
 
 /// The example the map suggests, left as it is where there was no file,
@@ -693,7 +693,7 @@ fn the_project_view_after_a_map_with_a_held_choice() {
         "needs a decision",
         "✗ tools/broken.c",
         "Libraries (2)",
-        "│Next: Accept t-lzg — Enter on its row ",
+        "│Next: Accept t-lzg — press Space ",
         // The card: what it is, its decisions, the advice, what Enter does.
         "│tools/unlzg.c · looks like a tool (it is not in a test, example or benchmark folder)",
         "│Decision: two files define the same functions. Keep which? ",
@@ -981,7 +981,7 @@ fn the_card_of_each_selection() {
     assert_eq!(
         [&lines[..2], &lines[3..4]].concat(),
         [
-            "Next: Accept t-lzg — Enter on its row",
+            "Next: Accept t-lzg — press Space",
             "",
             "tools/lzg.c · looks like a tool (it is not in a test, example or benchmark folder)",
         ],
@@ -1061,15 +1061,15 @@ fn the_next_step_is_one_line_for_each_rule() {
     assert_eq!(
         said,
         [
-            "Map the project — Enter".to_string(),
-            "Write the build configuration — Enter, it is the first item".into(),
-            "Write the build configuration — Enter, or Ask for a proposal in the chat".into(),
-            "Write the build configuration — Enter (or harness project map --adopt)".into(),
-            "Accept t-lzg — Enter on its row".into(),
-            "Open tool t-unlzg — Enter on its row (not scanned yet)".into(),
-            "Open tool l-checksum — Enter on its row (not scanned yet)".into(),
-            "Open tool t-lzg — Enter on its row".into(),
-            "Map the project again — Enter".into(),
+            "Map the project".to_string(),
+            "Write the build configuration".into(),
+            "Write the build configuration, or Ask for a proposal in the chat".into(),
+            "Write the build configuration (or harness project map --adopt)".into(),
+            "Accept t-lzg".into(),
+            "Open tool t-unlzg (not scanned yet)".into(),
+            "Open tool l-checksum (not scanned yet)".into(),
+            "Open tool t-lzg".into(),
+            "Map the project again".into(),
         ]
     );
 }
@@ -1094,7 +1094,7 @@ fn every_program_a_tool_leaves_nothing_here() {
     let mut app = cockpit(&root);
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg — Enter on its row (not scanned yet)"
+        "Open tool t-lzg (not scanned yet)"
     );
     let screen = text_of_render(&mut app);
     assert!(screen.contains("│Programs (4) "), "{screen}");
@@ -1123,7 +1123,7 @@ fn every_program_a_tool_leaves_nothing_here() {
     app.reload_project();
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-unlzg — Enter on its row (1 piece to move)"
+        "Open tool t-unlzg (1 piece to move)"
     );
     let screen = text_of_render(&mut app);
     assert!(
@@ -1135,7 +1135,7 @@ fn every_program_a_tool_leaves_nothing_here() {
     app.reload_project();
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg — Enter on its row (its features are not written)"
+        "Open tool t-lzg (its features are not written)"
     );
     for id in ["t-lzg", "t-unlzg"] {
         let dir = harness_core::config::tool_dir(&root, id).join("features");
@@ -1196,17 +1196,14 @@ fn the_tool_just_accepted_is_the_next_step_only_until_the_selection_moves() {
     let mut app = cockpit(&root);
     app.project.as_mut().unwrap().just_accepted = Some("t-lzg".into());
     app.selection = Selection::Program("t-lzg".into());
-    assert_eq!(
-        app.project_next().unwrap().text,
-        "Open tool t-lzg — Enter on its row"
-    );
+    assert_eq!(app.project_next().unwrap().text, "Open tool t-lzg");
     app.select(Selection::Program("t-unlzg".into()));
     app.select(Selection::Program("t-lzg".into()));
     // A tool with work ready comes before a program that links (the
     // whole-journey check, item 10).
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg — Enter on its row (not scanned yet)"
+        "Open tool t-lzg (not scanned yet)"
     );
 }
 
@@ -1289,7 +1286,7 @@ fn after_an_accept_the_next_step_is_the_new_tool() {
     // An accepted program's row is its tool's row.
     assert_eq!(app.selection, Selection::Program("t-lzg".into()));
     let next = app.project_next().unwrap();
-    assert_eq!(next.text, "Open tool t-lzg — Enter on its row");
+    assert_eq!(next.text, "Open tool t-lzg");
     code(&mut app, KeyCode::Enter);
     assert_eq!(menu_labels(&app)[0], "Open tool t-lzg");
     assert_eq!(menu(&app).reason.as_deref(), Some("it is accepted"));
@@ -1307,7 +1304,7 @@ fn after_an_accept_the_next_step_is_the_new_tool() {
         assert_eq!(app.palette, dark, "and back");
         assert_eq!(
             app.project_next().unwrap().text,
-            "Accept t-unlzg — Enter on its row, it asks for the file"
+            "Accept t-unlzg — it asks for the file"
         );
     }
 }
@@ -1431,7 +1428,7 @@ fn the_project_view_after_an_accept() {
         "│Its build configuration: migration/tools/t-lzg/harness.toml ",
         // Its work ready comes first (the whole-journey check, item 10):
         // the Next step says what Enter does.
-        "│Next: Open tool t-lzg — Enter on its row (not scanned yet) ",
+        "│Next: Open tool t-lzg (not scanned yet) — press Space ",
     ] {
         assert!(screen.contains(words), "{words}\n{screen}");
     }
@@ -1604,7 +1601,7 @@ fn a_tool_with_work_waiting_comes_first_and_its_card_says_so() {
     );
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg — Enter on its row; Rust waits for your Accept"
+        "Open tool t-lzg — Rust waits for your Accept"
     );
     app.select(Selection::Program("t-lzg".into()));
     let screen = text(&render(&mut app, 160, 40));

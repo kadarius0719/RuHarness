@@ -1365,6 +1365,63 @@ moment it did not know what to do. Then the person's own look.
 bar. (b) The map behind `?`, the vocabulary table applied, the menu's line, the two cards,
 the page. (c) The newcomer walk and its fixes.
 
+**As built (a): Space (2026-12-02).** Point 1 is built; points 2–5 are not.
+- `Space` in the Files and View panes, of a tool's screen and of the Project view, and a click
+  on the `Next:` line, do the line's step (`App::space`). Each `Next` sentence carries its step:
+  the act (`Advice.action`), the row it lives on when that is another row (`Advice.at`), or that
+  it is a choice between the row's acts (`Advice.choice`: the row's menu, recommended item
+  first). An act not on the row's own menu is looked for on the piece's row, then the tool
+  row's. A jump is the ordinary jump (Esc comes back) and moves the keys to Files, as a followed
+  link does; at most three rows away, then it stops on the row reached. A greyed act says its
+  reason, as choosing it does. While a command runs, `Space` says `a command is running (one at a
+  time)`. In the chat it is typed; in a dialog, menu or overlay it keeps what it did; `PgDn`
+  pages the View.
+- A row with nothing to do says `Nothing to do here — next: <the tool's step>` and `Space` takes
+  that step from the row it lives on; the whole tool done, `Nothing to do — this tool is done as
+  far as this version goes`, also as `Space`'s notice. The line ends ` — press Space` (the hint's
+  style) whenever `Space` has a step and nothing runs; `Space next step` leads the hint bar
+  (after `x cancel` while a command runs); the first Help page of both screens says `Space   the
+  next step, whatever it is`; a card's last line is the Next line with its suffix.
+- **The tool row's order**, every step a row below shows: nothing scanned → Scan; files changed →
+  Scan; no plan → Make the plan; a piece's records being written (says so); a piece's C changed →
+  Refresh the plan; a piece needs attention → that piece's step; a piece failing → that piece;
+  features not mapped → Map the features; pieces behind the program as it stands → re-check them
+  together; a piece whose features are not checked → Re-check it; a green try on a piece with no
+  Rust → Accept it; a faster or changed try over the Rust in use → Accept it; **a piece whose Rust
+  changed since its speed was measured → Measure that piece** (new; here, so the Make it faster
+  round finishes before a new piece moves); a piece waiting for an answer → that piece; the chat
+  answering a piece (says so); the next piece to move → its test program or its Rust; no features
+  file → Write your features; no workloads file → Name a workload (on the Speed row); **the
+  Speed row's own step, any of them** (new: the program behaving differently, over the budget →
+  the piece that costs it, more runs, not sure, not judged, the program as it stands out of date
+  → Measure the program, the C measured on a busy computer, a piece raised → that piece: accept
+  its speed or make it faster, no budget set), said `Speed: …`; **any piece in Rust whose own
+  line still asks a step** (new: behaves differently, a faster try that failed, its accepted speed
+  lapsed, never measured), named `<piece>: …`; then done.
+- Sentences exempt from the rule (they only report; `Space` says `nothing to do now — the Next
+  line says why`): a harness command writing a piece's records (`… is being accepted — nothing to
+  do`, `… is being re-checked …`, `… records — nothing to do`, `nothing to do — wait a few seconds
+  for it to finish`); `measuring speed — …`; the chat answering a piece; `waiting for your answer:
+  <file> — write the reply there, then …` when the answer is written in a file first (the command
+  line's try, a test program's hand-off; this session's own try goes to the try's Resume); `a try
+  has not finished — it may still be running elsewhere`; the command-line way while the chat is
+  off (`… (the chat is off)`) or the chat unavailable with no connection problem to check; a crate
+  changed outside the harness or a missing verdict (`… harness override …`: restore or record it
+  outside the cockpit); `… change its Rust as said below` (no outputs to compare; the change is
+  the person's, in the words below).
+- Wording: the *where* left the sentences that `Space` now reaches — `press Enter and choose X` →
+  `X`; `— Enter on the tool row`, `— Enter on the Speed row`, `(on the Speed row)`, `(Enter on its
+  top row)`, `— Enter on its row`, `— Enter`, `: Enter`, `— open it under Pieces`, `— open it`,
+  `open it, ` and `— open {first}, then Re-check with the judge` dropped; `open its try and choose
+  Resume` → `choose Resume`; `press Enter to go back to it` → `go back to it`.
+- Deviations: a row's own nothing-to-do sentence is replaced, not kept beside the tool's step (an
+  earlier Rust's `Go back to …`, `over your budget … by a piece you accepted`, `it stays in C`):
+  the View and the card still say those. Rows that had no Next line now have the nothing-to-do
+  one (a folder, a header, a file no piece owns, a Features row of a program without one main).
+  Over the budget with no piece slower alone is now a choice on the Speed row (Set the speed
+  budget… recommended); `measure again when the computer is quiet` carries Measure speed. The
+  Help's long key list is unchanged: it never described Space.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

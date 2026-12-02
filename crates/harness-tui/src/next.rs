@@ -19,7 +19,7 @@ pub const CHAT_ANSWERING_NEXT: &str = "the chat is answering — nothing to do; 
                                        stops it";
 
 /// What to do now, in words, and the menu item that does it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Advice {
     /// The Next step, a sentence (the View's "Next: …" line).
     pub text: String,
@@ -28,9 +28,52 @@ pub struct Advice {
     /// Why that item, for the menu's "recommended:" line, when the text's
     /// lead would only repeat the item (the Project view's).
     pub reason: Option<String>,
+    /// The row the step lives on, when it is not the row that shows the
+    /// line: Space goes there first, then does that row's own step
+    /// (docs/COCKPIT-WRAPPER-DESIGN.md §9.8).
+    pub at: Option<Selection>,
+    /// The step is a choice between acts of its row ("accept it as it is,
+    /// or Make it faster"): Space opens the row's menu on the recommended
+    /// item.
+    pub choice: bool,
+    /// Nothing to do on this row: [`App::advice`] says so and names the
+    /// tool's next step instead.
+    pub idle: bool,
 }
 
+/// The words Space and a finished tool's rows say when the whole tool has
+/// nothing left.
+pub const TOOL_DONE: &str = "Nothing to do — this tool is done as far as this version goes";
+
+/// The lead of the tool row's line once everything that can move is done.
+pub const DONE_LEAD: &str = "Done as far as this version goes";
+
+/// What the Next line ends with when Space does its step.
+pub const SPACE_SUFFIX: &str = " — press Space";
+
 impl Advice {
+    /// The step lives on `sel`.
+    pub fn at(mut self, sel: Selection) -> Self {
+        self.at = Some(sel);
+        self
+    }
+
+    /// The step is a choice between the row's acts: its menu.
+    pub fn choice(mut self) -> Self {
+        self.choice = true;
+        self
+    }
+
+    /// Space has a step to do for it: an act, a menu or a row to go to.
+    pub fn has_step(&self) -> bool {
+        self.action.is_some() || self.at.is_some() || self.choice
+    }
+
+    /// The tool row's line once nothing is left.
+    pub fn is_done(&self) -> bool {
+        self.text.starts_with(DONE_LEAD) || self.text == TOOL_DONE
+    }
+
     /// The View's line: "Next: " and the sentence, capitalised — not
     /// when it starts with a name ("u-lib's Rust…").
     pub fn line(&self) -> String {
@@ -49,7 +92,33 @@ fn advice(text: impl Into<String>, action: Option<Action>) -> Advice {
     Advice {
         text: text.into(),
         action,
-        reason: None,
+        ..Advice::default()
+    }
+}
+
+/// A row with nothing to do: [`App::advice`] names the tool's step.
+fn idle(text: impl Into<String>) -> Advice {
+    Advice {
+        text: text.into(),
+        idle: true,
+        ..Advice::default()
+    }
+}
+
+/// `text` with its first word lowercased when it is an ordinary word
+/// ("Accept …" → "accept …"; a name such as "u-lib" stays).
+fn lower_first(text: &str) -> String {
+    let first = text.split(' ').next().unwrap_or_default();
+    let mut chars = first.chars();
+    let ordinary = chars.next().is_some_and(|c| c.is_ascii_uppercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c == '-' || c == '\'');
+    if !ordinary {
+        return text.to_string();
+    }
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c.to_ascii_lowercase().to_string() + chars.as_str(),
+        None => String::new(),
     }
 }
 
@@ -72,7 +141,42 @@ impl App {
     /// The Next step of a node (the selection, usually): never a chat item
     /// while the chat is unavailable (docs/CHAT-PANE-DESIGN.md §1.6).
     pub fn advice(&self, sel: &Selection) -> Option<Advice> {
-        self.advice_of(sel).map(|a| self.unless_chat_down(a))
+        let a = self.advice_of(sel).map(|a| self.unless_chat_down(a))?;
+        Some(if a.idle { self.idle_advice() } else { a })
+    }
+
+    /// Space does the step of the Next line `a` (its line then ends with
+    /// " — press Space"): it has one, nothing runs (Space would only say
+    /// a command is running), and the tool is not done.
+    pub fn space_does(&self, a: &Advice) -> bool {
+        a.has_step() && !self.running && !a.is_done()
+    }
+
+    /// A row with nothing to do (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): it
+    /// says so and names the tool's next step, which Space takes — from the
+    /// row that step lives on; the tool done, it says that.
+    pub fn idle_advice(&self) -> Advice {
+        let tool = self
+            .next_step()
+            .map(|t| self.unless_chat_down(t))
+            .filter(|t| !t.is_done());
+        let Some(tool) = tool else {
+            return advice(TOOL_DONE, None);
+        };
+        if !tool.has_step() {
+            // The tool's line only reports (a command writing a piece's
+            // records): said as it is.
+            return advice(format!("Nothing to do here — {}", tool.text), None);
+        }
+        let at = tool.at.clone().or_else(|| match &tool.action {
+            Some(Action::OpenUnit(id)) => Some(Selection::Unit(id.clone())),
+            _ => Some(Selection::Project),
+        });
+        Advice {
+            text: format!("Nothing to do here — next: {}", lower_first(&tool.text)),
+            at,
+            ..Advice::default()
+        }
     }
 
     /// The Next step the View pane shows while `sel` is selected — the
@@ -93,10 +197,10 @@ impl App {
     fn advice_of(&self, sel: &Selection) -> Option<Advice> {
         match sel {
             Selection::Project | Selection::Units => self.next_step(),
-            Selection::Dir(_) => None,
-            Selection::Unit(_) | Selection::Crate(_) => {
-                self.owning_unit(sel).and_then(|u| self.unit_advice(u))
-            }
+            Selection::Dir(_) => Some(idle("nothing to do on a folder")),
+            Selection::Unit(_) | Selection::Crate(_) => self
+                .owning_unit(sel)
+                .map(|u| self.unit_advice(u).unwrap_or_else(|| idle(""))),
             Selection::Attempt(_, id) => self
                 .owning_unit(sel)
                 .and_then(|u| self.attempt_advice(u, id)),
@@ -110,10 +214,11 @@ impl App {
                         "this file is in no piece yet — Refresh the plan",
                         Some(Action::Act(Act::Plan)),
                     )),
-                    Some(FileState::Owned(_)) => {
-                        self.owning_unit(sel).and_then(|u| self.unit_advice(u))
-                    }
-                    _ => None,
+                    Some(FileState::Owned(_)) => self
+                        .owning_unit(sel)
+                        .map(|u| self.unit_advice(u).unwrap_or_else(|| idle(""))),
+                    Some(_) => Some(idle("")),
+                    None => None,
                 }
             }
             Selection::Features => self.features_advice(),
@@ -134,10 +239,10 @@ impl App {
         // Its C uses what the rules cannot grant: no model act runs on it
         // (DECISIONS 2026-11-28). Why is the line above it on the card.
         if unit.cannot_move.is_some() && (state.before_rust() || *state == UnitState::Failing) {
-            return Some(advice("nothing to do on it in this version", None));
+            return Some(idle("nothing to do on it in this version"));
         }
         Some(match state {
-            UnitState::Blocked => advice("blocked in the plan — nothing to run on it", None),
+            UnitState::Blocked => idle("blocked in the plan — nothing to run on it"),
             // A harness command is writing it: nowhere to go meanwhile.
             UnitState::Busy(_) => {
                 advice("nothing to do — wait a few seconds for it to finish", None)
@@ -152,13 +257,12 @@ impl App {
                 Some(Action::Migrate),
             ),
             // Why is the line above it on the card.
-            UnitState::HoldsMain => advice("nothing to do on it in this version", None),
+            UnitState::HoldsMain => idle("nothing to do on it in this version"),
             // Asked for its test program, the model answered that none can
             // check it; asking again is in its menu, never the Next step.
-            UnitState::NoTestPossible => advice(
-                "nothing to do here — it stays in C; nothing else is affected",
-                None,
-            ),
+            UnitState::NoTestPossible => {
+                idle("nothing to do here — it stays in C; nothing else is affected")
+            }
             UnitState::Waiting | UnitState::ChatAnswering => self.waiting_advice(unit),
             UnitState::RustGreen
             | UnitState::RustTried
@@ -168,8 +272,7 @@ impl App {
                 if let Some(a) = acceptable(unit) {
                     advice(
                         format!(
-                            "try {} passed every check — open it, look over its code, then \
-                             Accept it",
+                            "try {} passed every check — look over its code, then Accept it",
                             crate::app::short_id(a)
                         ),
                         Some(Action::ChooseAttempt(id.to_string())),
@@ -179,25 +282,23 @@ impl App {
                         .iter()
                         .any(|a| aw.attempt.as_ref() == Some(&a.record.id))
                 }) {
+                    let a = aw.attempt.clone().unwrap_or_default();
                     advice(
                         format!(
-                            "try {} waits for an answer to its hand-off — open it, then \
-                             Resume",
-                            aw.attempt
-                                .as_deref()
-                                .map(crate::app::short_id)
-                                .unwrap_or_default()
+                            "try {} waits for an answer to its hand-off — Resume",
+                            crate::app::short_id(&a)
                         ),
                         None,
                     )
+                    .at(Selection::Attempt(id.to_string(), a))
                 } else if state.needs_test_program() {
                     // The stage before its Rust (§9.4): never Migrate, which
                     // the CLI would refuse.
                     advice(
                         if *state == UnitState::TestProgramStale {
-                            "Make the test program again — Enter, then ask in chat"
+                            "Make the test program again — ask in chat"
                         } else {
-                            "Make the test program — Enter, then ask in chat"
+                            "Make the test program — ask in chat"
                         },
                         Some(Action::GenDriver),
                     )
@@ -244,10 +345,10 @@ impl App {
                         Some(Action::Act(Act::RecheckBehind)),
                     )
                 } else if let Some(first) = callers.first() {
+                    // Space goes to the first of them, and re-checks it.
                     advice(
                         format!(
-                            "Re-check the {} that call{} it — open {first}, then Re-check with \
-                             the judge",
+                            "Re-check the {} that call{} it",
                             crate::app::pieces_words(callers.len()),
                             if callers.len() == 1 { "s" } else { "" }
                         ),
@@ -295,6 +396,7 @@ impl App {
                         ),
                         Some(Action::MakeFaster),
                     )
+                    .choice()
                 } else if let Some(a) = self.standing_advice(id) {
                     a
                 } else if self.speed_rust_changed(id) {
@@ -310,10 +412,10 @@ impl App {
                         Some(Action::Act(Act::Measure)),
                     )
                 } else {
-                    advice("in Rust and checked — nothing to do", None)
+                    idle("in Rust and checked — nothing to do")
                 }
             }
-            UnitState::Other(_) => return None,
+            UnitState::Other(_) => idle(""),
         })
     }
 
@@ -357,20 +459,21 @@ impl App {
                 .driver_attempts
                 .iter()
                 .any(|a| aw.attempt.as_ref() == Some(&a.id));
-            return advice(
-                crate::app::waiting_words(
-                    &crate::app::short_file(&aw.path),
-                    if driver {
-                        "choose Make the test program again"
-                    } else {
-                        "open its try and choose Resume"
-                    },
-                ),
-                aw.attempt
-                    .clone()
-                    .filter(|_| !driver)
-                    .map(Action::ChooseAttempt),
+            let words = crate::app::waiting_words(
+                &crate::app::short_file(&aw.path),
+                if driver {
+                    "choose Make the test program again"
+                } else {
+                    "choose Resume"
+                },
             );
+            // Its try's Resume: Space goes to the try (a test program's
+            // hand-off is answered in the file, then asked again).
+            return match aw.attempt.clone().filter(|_| !driver) {
+                Some(a) => advice(words, Some(Action::ChooseAttempt(a.clone())))
+                    .at(Selection::Attempt(unit.unit.id.clone(), a)),
+                None => advice(words, None),
+            };
         }
         match self.pending_answer(unit) {
             // The command line's try: its answer is the person's (the chat
@@ -413,31 +516,28 @@ impl App {
             ));
         }
         if r.promoted && unit.earlier_rust(a) {
-            return Some(advice(
-                format!(
-                    "an earlier Rust of this piece — nothing to do; Go back to {} puts it in use \
-                     again",
-                    crate::app::short_id(id)
-                ),
-                None,
-            ));
+            return Some(idle(format!(
+                "an earlier Rust of this piece — nothing to do; Go back to {} puts it in use \
+                 again",
+                crate::app::short_id(id)
+            )));
         }
         if r.promoted {
-            return Some(advice(
-                "this is the Rust the piece uses — nothing to do",
-                None,
-            ));
+            return Some(idle("this is the Rust the piece uses — nothing to do"));
         }
         // A speed try that did not keep the behaviour: the Rust in use is
         // unchanged (docs/SPEED-BUDGET-DESIGN.md §4).
         if unit.failed_speed_try().is_some_and(|f| f.record.id == id) {
-            return Some(advice(
-                format!(
-                    "{} — Make it faster again, or accept its speed as it is",
-                    crate::app::faster::FASTER_FAILED
-                ),
-                Some(Action::MakeFaster),
-            ));
+            return Some(
+                advice(
+                    format!(
+                        "{} — Make it faster again, or accept its speed as it is",
+                        crate::app::faster::FASTER_FAILED
+                    ),
+                    Some(Action::MakeFaster),
+                )
+                .choice(),
+            );
         }
         if r.outcome == "green" && unit.changed_try().is_some_and(|c| c.record.id == id) {
             return Some(advice(
@@ -477,29 +577,32 @@ impl App {
     fn features_advice(&self) -> Option<Advice> {
         let model = &self.features;
         if self.snapshot.facts.is_none() {
-            return Some(advice(
-                "nothing is scanned yet — Scan the project first (Enter on its top row)",
-                None,
-            ));
+            return Some(
+                advice(
+                    "nothing is scanned yet — Scan the project first",
+                    Some(Action::Act(Act::Scan)),
+                )
+                .at(Selection::Project),
+            );
         }
         if model.no_single_main {
-            return None;
+            return Some(idle(""));
         }
         Some(match &model.group {
             featmap::Group::NoFile => self
                 .proposal_advice(crate::app::features_edit::DraftKind::Features)
                 .unwrap_or_else(|| {
                     advice(
-                        "no features yet — press Enter and choose Write your features file",
+                        "no features yet — Write your features file",
                         Some(Action::EditFeatures),
                     )
                 }),
             featmap::Group::Invalid(_) => advice(
-                "the features file has an error — press Enter and choose Edit the features file",
+                "the features file has an error — Edit the features file",
                 Some(Action::EditFeatures),
             ),
             featmap::Group::Valid if model.features.is_empty() => advice(
-                "no features in the file yet — press Enter and choose Edit the features file",
+                "no features in the file yet — Edit the features file",
                 Some(Action::EditFeatures),
             ),
             featmap::Group::Valid if !model.map.current() => advice(
@@ -519,12 +622,10 @@ impl App {
             featmap::Group::Valid => match model.recheck.first() {
                 Some(u) => advice(
                     format!("Re-check {u} — your features are not checked on it"),
-                    None,
-                ),
-                None => advice(
-                    "nothing to do — choose a feature to see which pieces it runs",
-                    None,
-                ),
+                    Some(Action::Act(Act::Verify)),
+                )
+                .at(Selection::Unit(u.clone())),
+                None => idle("nothing to do — choose a feature to see which pieces it runs"),
             },
         })
     }
@@ -533,19 +634,40 @@ impl App {
     fn feature_advice(&self, id: &str) -> Option<Advice> {
         use featmap::FeatureState as S;
         let f = self.features.feature(id)?;
+        // The piece a sentence about "the pieces below" leads to.
+        let failing = f
+            .units
+            .iter()
+            .find(|r| matches!(r.result, featmap::UnitResult::Failed(_)))
+            .map(|r| r.unit.clone())
+            .or_else(|| f.also_fails.first().cloned());
+        let in_c = f.units.iter().find(|r| !r.has_rust).map(|r| r.unit.clone());
+        let to = |a: Advice, unit: Option<String>| match unit {
+            Some(u) => a.at(Selection::Unit(u)),
+            None => a,
+        };
         Some(match &f.state {
-            S::Failing => advice("open the failing piece below and Show its checks", None),
+            S::Failing => to(
+                advice(
+                    "open the failing piece below and Show its checks",
+                    failing.is_some().then_some(Action::ShowChecks),
+                ),
+                failing,
+            ),
             S::ScenarioCannotRun => advice(
                 "change or remove the scenario that cannot run (Edit the features file)",
                 Some(Action::EditFeatures),
             ),
-            S::NeedsRecheck => advice(
-                format!(
-                    "open {} below, then Re-check — your features are not checked on {} yet",
-                    f.recheck.join(", "),
-                    if f.recheck.len() == 1 { "it" } else { "them" }
+            S::NeedsRecheck => to(
+                advice(
+                    format!(
+                        "open {} below, then Re-check — your features are not checked on {} yet",
+                        f.recheck.join(", "),
+                        if f.recheck.len() == 1 { "it" } else { "them" }
+                    ),
+                    Some(Action::Act(Act::Verify)),
                 ),
-                None,
+                f.recheck.first().cloned(),
             ),
             S::NotMapped => advice(
                 "not mapped yet — Map the features",
@@ -555,20 +677,21 @@ impl App {
                 "the map is out of date — Map the features again",
                 Some(Action::Act(Act::MapFeatures)),
             ),
-            S::MapIncomplete => advice("see the scenario flagged below", None),
-            S::ReachesNoUnit => advice(
-                "nothing to do — or add a scenario that reaches a piece",
-                None,
-            ),
-            S::AllMigrated | S::HoldsSoFar { .. } => advice(
-                "nothing to do — it keeps being checked as more pieces move to Rust",
-                None,
-            ),
-            S::AllC => advice(
-                "migrate one of its pieces below; every Re-check then checks this feature",
-                None,
-            ),
-            S::SeeUnits => advice("see its pieces below", None),
+            S::MapIncomplete => idle("see the scenario flagged below"),
+            S::ReachesNoUnit => idle("nothing to do — or add a scenario that reaches a piece"),
+            S::AllMigrated | S::HoldsSoFar { .. } => {
+                idle("nothing to do — it keeps being checked as more pieces move to Rust")
+            }
+            // Space goes to the first of them still in C, and does its step.
+            S::AllC => match in_c {
+                Some(u) => advice(
+                    "migrate one of its pieces below; every Re-check then checks this feature",
+                    None,
+                )
+                .at(Selection::Unit(u)),
+                None => idle(""),
+            },
+            S::SeeUnits => idle("see its pieces below"),
         })
     }
 
@@ -601,28 +724,27 @@ impl App {
                 .proposal_advice(crate::app::features_edit::DraftKind::Workloads)
                 .unwrap_or_else(|| {
                     advice(
-                        "no workloads file yet — press Enter and choose Write your workloads file",
+                        "no workloads file yet — Write your workloads file",
                         Some(Action::EditWorkloads),
                     )
                 }),
             Group::NoWorkload => advice(
-                "no workload yet — press Enter and choose Edit the workloads file",
+                "no workload yet — Edit the workloads file",
                 Some(Action::EditWorkloads),
             ),
             Group::FileError(_) => advice(
-                "the workloads file has an error — press Enter and choose Edit the workloads file",
+                "the workloads file has an error — Edit the workloads file",
                 Some(Action::EditWorkloads),
             ),
             Group::NotYetRun => advice(
-                "nothing measured yet — press Enter and choose Measure speed",
+                "nothing measured yet — Measure speed",
                 Some(Action::Act(Act::Measure)),
             ),
             Group::COnly => match busy_c(model) {
                 Some(a) => a,
-                None => advice(
-                    "only the C is measured: a piece is measured once its Rust is verified",
-                    None,
-                ),
+                None => {
+                    idle("only the C is measured: a piece is measured once its Rust is verified")
+                }
             },
             Group::Units { .. } => {
                 if let Some(w) = model.comparable(&SideKey::AsItStands).into_iter().next() {
@@ -651,8 +773,8 @@ impl App {
                     a
                 } else {
                     match self.over_by_accepted() {
-                        Some(words) => advice(format!("{words} — nothing to do"), None),
-                        None => advice("nothing to do — Measure speed again after a change", None),
+                        Some(words) => idle(format!("{words} — nothing to do")),
+                        None => idle("nothing to do — Measure speed again after a change"),
                     }
                 }
             }
@@ -670,12 +792,13 @@ fn worst_over(a: &Assessment) -> Option<(&WorkloadReading, f64)> {
         .max_by(|x, y| x.1.total_cmp(&y.1))
 }
 
-/// The tool row's form of a Speed row's Next step: said as Speed's, with
-/// where to go; only a jump to a piece stays an item of its own menu.
+/// The tool row's form of a Speed row's Next step: said as Speed's, and
+/// Space goes to the Speed row to do it; a jump to a piece stays an item
+/// of the tool row's own menu.
 fn on_speed_row(mut a: Advice, tool_row: bool) -> Advice {
     if tool_row && !matches!(a.action, Some(Action::OpenUnit(_))) {
-        a.text = format!("Speed: {} (on the Speed row)", a.text);
-        a.action = None;
+        a.text = format!("Speed: {}", a.text);
+        a.at = Some(Selection::Speed);
     }
     a
 }
@@ -718,22 +841,22 @@ impl App {
             .map(|c| c.unit.as_str())
             .collect();
         Some(match not.as_slice() {
+            // No piece to open: the budget is the one thing to change, among
+            // Speed's acts.
             [] => on_speed_row(
                 advice(
                     format!("{head}; no piece is slower alone — {}", budget::TOGETHER),
-                    None,
-                ),
+                    Some(Action::BudgetPicker),
+                )
+                .choice(),
                 tool_row,
             ),
             [one] => advice(
-                format!("{head}; {one} costs it: open it under Pieces"),
+                format!("{head}; {one} costs it"),
                 Some(Action::OpenUnit(one.to_string())),
             ),
             [first, ..] => advice(
-                format!(
-                    "{head}; {} cost it: open {first} under Pieces",
-                    and_words(&not)
-                ),
+                format!("{head}; {} cost it", and_words(&not)),
                 Some(Action::OpenUnit(first.to_string())),
             ),
         })
@@ -783,7 +906,7 @@ impl App {
             ),
             None => advice(
                 format!("{head} — measure again when the computer is quiet"),
-                None,
+                Some(Action::Act(Act::Measure)),
             ),
         };
         Some(on_speed_row(next, tool_row))
@@ -821,22 +944,18 @@ impl App {
         let u = a.raised().into_iter().next()?;
         let id = &u.unit;
         let text = match u.standing {
-            budget::Standing::Lapsed => format!(
-                "{id}'s Rust changed since you accepted it — open it under Pieces to measure it"
-            ),
+            budget::Standing::Lapsed => {
+                format!("{id}'s Rust changed since you accepted it — measure it")
+            }
             budget::Standing::SlowerThanAccepted => {
-                format!("{id} is slower than when you accepted it — open it under Pieces")
+                format!("{id} is slower than when you accepted it")
             }
             _ => match (u.raised_for, a.percent) {
                 (Some(budget::RaisedFor::OverAlone), Some(p)) => format!(
-                    "{id} is over your budget of {} on its own — open it under Pieces to make \
-                     it faster or accept it",
+                    "{id} is over your budget of {} on its own — make it faster or accept it",
                     budget::amount(p)
                 ),
-                _ => format!(
-                    "{id}'s Rust is slower than the C — open it under Pieces to make it faster \
-                     or accept it"
-                ),
+                _ => format!("{id}'s Rust is slower than the C — make it faster or accept it"),
             },
         };
         Some(advice(text, Some(Action::OpenUnit(id.clone()))))
@@ -879,6 +998,7 @@ impl App {
                     format!("{what} — accept it as it is, or {}", self.change_way(id)),
                     Some(Action::Act(Act::AcceptSpeed)),
                 )
+                .choice()
             }
             budget::Standing::SlowerThanAccepted => advice(
                 format!(
@@ -886,7 +1006,8 @@ impl App {
                     self.change_way(id)
                 ),
                 Some(Action::Act(Act::AcceptSpeed)),
-            ),
+            )
+            .choice(),
             budget::Standing::Lapsed => advice(
                 format!("{words} — Measure this piece's speed, then accept it again or change it"),
                 Some(Action::Act(Act::Measure)),
@@ -979,14 +1100,55 @@ impl App {
     }
 
     /// The tool row's Speed line, once everything that can move is in
-    /// Rust: the budget's lines in the Speed row's order of urgency; none
-    /// when nothing is asked.
+    /// Rust (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): the Speed row's own step,
+    /// in its order of urgency, said as Speed's; none when the Speed row has
+    /// nothing to do or only reports (a measurement running).
     pub fn speed_tool_advice(&self) -> Option<Advice> {
-        self.over_budget_advice(true)
-            .or_else(|| self.not_sure_advice(true))
-            .or_else(|| self.not_judged_advice(true))
-            .or_else(|| self.raised_advice())
-            .or_else(|| self.set_budget_advice(true))
+        let a = self.speed_advice()?;
+        if a.idle || !a.has_step() {
+            return None;
+        }
+        Some(on_speed_row(a, true))
+    }
+
+    /// The tool row's line for a piece in Rust whose own line asks
+    /// something (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): its Rust changed
+    /// since its speed was measured first, when `changed`; else any step of
+    /// its own (behaves differently, a failed faster try, its speed to
+    /// accept or measure). The first such piece in plan order, its line
+    /// named for it; Space goes to it.
+    pub fn piece_tool_advice(&self, changed: bool) -> Option<Advice> {
+        self.snapshot
+            .execution_order()
+            .into_iter()
+            .filter_map(|i| Some((i, self.snapshot.units.get(i)?, self.files.units.get(i)?)))
+            .filter(|(_, _, info)| {
+                matches!(
+                    info.state,
+                    UnitState::Migrated(_) | UnitState::OriginUnknown
+                )
+            })
+            .find_map(|(i, u, _)| {
+                let id = u.unit.id.as_str();
+                if changed {
+                    return self.speed_rust_changed(id).then(|| {
+                        advice(
+                            format!("Measure {id}'s speed — its Rust changed"),
+                            Some(Action::Act(Act::Measure)),
+                        )
+                        .at(Selection::Unit(id.to_string()))
+                    });
+                }
+                let a = self.unit_advice(i).filter(|a| !a.idle && a.has_step())?;
+                let mut a = Advice {
+                    text: format!("{id}: {}", a.text),
+                    ..a
+                };
+                if a.at.is_none() && !matches!(a.action, Some(Action::OpenUnit(_))) {
+                    a.at = Some(Selection::Unit(id.to_string()));
+                }
+                Some(a)
+            })
     }
 }
 

@@ -1,7 +1,7 @@
 ┌ Files ───────────────────────────────┐┌ u-lib · done ────────────────────────────────────────────────────────────────┐
 │▾ harness-tui-gdialog-0000000000  ✓1/1││All 8 steps done ✓                                                            │
 │  ▾ Pieces (1)                        ││✓ u-lib done                                                                  │
-│    ▸ ✓ u-lib                     done││Next: In Rust and checked — nothing to do                                     │
+│    ▸ ✓ u-lib                     done││Next: Nothing to do here — next: name a workload for Speed — press Space      │
 │    Features (none yet)               ││                                                                              │
 │    Speed — not set up                ││This piece                                                                    │
 │  ▸ test_case/                    ✓1/1││  1 exported function in 1 file — test_case/src/lib.c                         │

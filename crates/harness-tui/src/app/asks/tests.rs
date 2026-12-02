@@ -2414,7 +2414,16 @@ fn a_piece_that_stays_c_is_refused_in_chat_and_greyed_in_the_menu() {
     }
     let next = a.advice(&a.selection).expect("a Next step");
     assert_eq!(next.action, None, "{}", next.text);
-    assert_eq!(next.text, "nothing to do on it in this version");
+    // Nothing to do on it: the line names the tool's step (§9.8).
+    let unit = a.owning_unit(&a.selection).unwrap();
+    let own = a.unit_advice(unit).unwrap();
+    assert_eq!(own.text, "nothing to do on it in this version");
+    assert!(own.idle);
+    assert!(
+        next.text.starts_with("Nothing to do here — next: "),
+        "{}",
+        next.text
+    );
 }
 
 /// A piece whose test program the model, asked, answered none can check

@@ -326,12 +326,13 @@ impl App {
         let noun = kind.noun();
         if self.has_proposal(kind) {
             return Some(Advice {
-                text: format!("read the chat's proposal — Enter, then Write your {noun} file"),
+                text: format!("read the chat's proposal, then Write your {noun} file"),
                 action: Some(match kind {
                     DraftKind::Workloads => Action::EditWorkloads,
                     _ => Action::EditFeatures,
                 }),
                 reason: None,
+                ..Advice::default()
             });
         }
         if self.propose_greyed(kind).is_some() {
@@ -339,18 +340,19 @@ impl App {
         }
         Some(match kind {
             DraftKind::Workloads => Advice {
-                text: "no workloads file yet — press Enter and choose Propose a workload, or \
-                       Write your workloads file yourself"
+                text: "no workloads file yet — Propose a workload, or Write your workloads file \
+                       yourself"
                     .into(),
                 action: Some(Action::Propose { workloads: true }),
-                reason: None,
+                choice: true,
+                ..Advice::default()
             },
             _ => Advice {
-                text: "no features yet — press Enter and choose Propose features, or Write your \
-                       features file yourself"
+                text: "no features yet — Propose features, or Write your features file yourself"
                     .into(),
                 action: Some(Action::Propose { workloads: false }),
-                reason: None,
+                choice: true,
+                ..Advice::default()
             },
         })
     }
@@ -508,13 +510,13 @@ pub(crate) mod tests {
         let a = app.advice(&Selection::Features).unwrap();
         assert_eq!(
             a.line(),
-            "Next: Read the chat's proposal — Enter, then Write your features file"
+            "Next: Read the chat's proposal, then Write your features file"
         );
         assert_eq!(a.action, Some(Action::EditFeatures));
         let a = app.advice(&Selection::Speed).unwrap();
         assert_eq!(
             a.line(),
-            "Next: Read the chat's proposal — Enter, then Write your workloads file"
+            "Next: Read the chat's proposal, then Write your workloads file"
         );
         assert_eq!(a.action, Some(Action::EditWorkloads));
         // The chat's written proposal is said, with what opens it.

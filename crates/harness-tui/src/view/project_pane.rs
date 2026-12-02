@@ -127,18 +127,11 @@ pub fn project_view(
     }
     let width = width.min(CARD_MAX);
     if let Some(next) = app.pane_next(&app.selection) {
-        lines.extend(next_line(&next, width));
+        lines.extend(next_rows(app, &next, width));
         lines.push(Line::from(""));
     }
     card(app, width, &mut lines);
     lines
-}
-
-/// The Next step, one line: `Next:` in the accent, the phrase bold.
-pub fn next_line(next: &crate::next::Advice, width: usize) -> Vec<Line<'static>> {
-    let line = next.line();
-    let phrase = line.strip_prefix("Next: ").unwrap_or(&line);
-    next_step(&format!("Next: {phrase}"), width)
 }
 
 /// The card of the selected row.
@@ -177,9 +170,9 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
         }
     }
     // What Enter does, unless the Next step above already says it.
-    let next = app.project_next().map(|n| crate::menu::reason_of(&n.text));
-    if let Some(enter) = enter_line(app, &sel)
-        .filter(|e| next.as_deref() != Some(crate::menu::reason_of(e).as_str()))
+    let next = app.project_next().map(|n| verb_phrase(&n.text));
+    if let Some(enter) =
+        enter_line(app, &sel).filter(|e| next.as_deref() != Some(verb_phrase(e).as_str()))
     {
         lines.push(Line::from(""));
         lines.extend(wrapped(&format!("Enter: {enter}"), width, Style::default()));
@@ -378,13 +371,26 @@ fn definer_path(o: &Offered, index: &str) -> String {
         .map_or_else(|| index.to_string(), |(_, path)| path.clone())
 }
 
+/// A Next sentence's verb phrase alone ("Open tool t-lzg (not scanned
+/// yet)" → "Open tool t-lzg"): what follows it (" — why", ", then Map the
+/// project again", ", or Ask for a proposal…", "(or harness …)") is said
+/// on the card as it applies to the row.
+fn verb_phrase(text: &str) -> String {
+    let lead = crate::menu::reason_of(text);
+    lead.split(", ")
+        .next()
+        .and_then(|p| p.split(" (").next())
+        .unwrap_or(&lead)
+        .to_string()
+}
+
 /// What Enter does on the selected row, as the card's last line says it:
 /// the row's Next step as a verb phrase ("Accept t-lzg"), with what
 /// follows when something does.
 pub fn enter_line(app: &App, sel: &Selection) -> Option<String> {
     let advice = app.project_row_advice(sel)?;
     let action = advice.action.as_ref()?;
-    let phrase = crate::menu::reason_of(&advice.text);
+    let phrase = verb_phrase(&advice.text);
     Some(match action {
         Action::AcceptProgram { id, .. }
             if app.project_offered(id).is_some_and(|o| !o.held.is_empty()) =>
@@ -409,7 +415,7 @@ pub fn enter_line(app: &App, sel: &Selection) -> Option<String> {
 pub fn home_view(app: &App, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(next) = app.pane_next(&Selection::ProjectHome) {
-        lines.extend(next_step(&next.line(), width));
+        lines.extend(next_rows(app, &next, width));
         lines.push(Line::from(""));
     }
     let tool = app.config.tool.as_deref().unwrap_or("this tool");

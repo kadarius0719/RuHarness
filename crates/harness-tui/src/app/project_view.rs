@@ -500,13 +500,22 @@ impl App {
                 text,
                 action,
                 reason: Some(why.to_string()),
+                ..Advice::default()
             })
+        };
+        // The step lives on a program's (or a tool's) row: Space goes there.
+        let row = |id: &str| {
+            if self.project_map().is_some_and(|m| m.get(id).is_some()) {
+                Selection::Program(id.to_string())
+            } else {
+                Selection::Tool(id.to_string())
+            }
         };
         // A command was refused because the results were made elsewhere:
         // nothing else runs until the folder is adopted.
         if self.not_adopted.is_some() {
             return say(
-                "Adopt this folder — Enter; its results were made elsewhere".into(),
+                "Adopt this folder — its results were made elsewhere".into(),
                 "its results were made elsewhere",
                 Some(Action::Adopt),
             );
@@ -522,14 +531,14 @@ impl App {
         let m = match &p.map {
             Err(_) => {
                 return say(
-                    "Map the project again — Enter; the map could not be read".into(),
+                    "Map the project again — the map could not be read".into(),
                     "the map could not be read",
                     Some(Action::Project(project::Act::Map)),
                 )
             }
             Ok(None) => {
                 return say(
-                    "Map the project — Enter".into(),
+                    "Map the project".into(),
                     "nothing is mapped yet",
                     Some(Action::Project(project::Act::Map)),
                 )
@@ -540,10 +549,11 @@ impl App {
         // program's held choice.
         if let Some(id) = &p.just_accepted {
             return say(
-                format!("Open tool {} — Enter on its row", safe_line(id)),
+                format!("Open tool {}", safe_line(id)),
                 "it was just accepted",
                 Some(Action::OpenTool(id.clone())),
-            );
+            )
+            .map(|a| a.at(row(id)));
         }
         // Work waiting in a tool comes before a new program (fix pass,
         // item 4).
@@ -554,16 +564,17 @@ impl App {
                 "a try waits for your answer"
             };
             return say(
-                format!("Open tool {} — Enter on its row; {what}", safe_line(id)),
+                format!("Open tool {} — {what}", safe_line(id)),
                 what,
                 Some(Action::OpenTool(id.clone())),
-            );
+            )
+            .map(|a| a.at(row(id)));
         }
         // A configuration written since the map: the map does not use it
         // until it is made again.
         if p.config_newer {
             return say(
-                "Map the project again — Enter".into(),
+                "Map the project again".into(),
                 "the build configuration is newer than the map",
                 Some(Action::Project(project::Act::Map)),
             );
@@ -573,7 +584,7 @@ impl App {
             // The project's own configuration is only proposed: the person
             // writes theirs (or adopts the project's on the command line).
             return say(
-                format!("{write} — Enter (or harness project map --adopt)"),
+                format!("{write} (or harness project map --adopt)"),
                 "the configuration came with the project",
                 Some(Action::WriteBuildConfig),
             );
@@ -581,13 +592,16 @@ impl App {
         if m.guessed {
             // The chat's item is named only while the chat can be used
             // (the line stays under 80 characters).
-            let key = if self.chat_unavailable().is_none() {
-                "Enter, or Ask for a proposal in the chat"
-            } else {
-                "Enter, it is the first item"
-            };
+            if self.chat_unavailable().is_none() {
+                return say(
+                    format!("{write}, or Ask for a proposal in the chat"),
+                    "the configuration is a guess",
+                    Some(Action::WriteBuildConfig),
+                )
+                .map(Advice::choice);
+            }
             return say(
-                format!("{write} — {key}"),
+                write,
                 "the configuration is a guess",
                 Some(Action::WriteBuildConfig),
             );
@@ -607,10 +621,11 @@ impl App {
             .min_by_key(|(rank, _, _)| *rank);
         let open_tool = |id: &String, why: &str| {
             say(
-                format!("Open tool {} — Enter on its row ({why})", safe_line(id)),
+                format!("Open tool {} ({why})", safe_line(id)),
                 why,
                 Some(Action::OpenTool(id.clone())),
             )
+            .map(|a| a.at(row(id)))
         };
         // A tool with a piece ready to start comes first, then a program
         // that links, then one that needs a decision (the whole-journey
@@ -626,7 +641,7 @@ impl App {
             .find(|o| matches!(o.state, State::Linked | State::Compiles))
         {
             return say(
-                format!("Accept {} — Enter on its row", safe_line(&o.id)),
+                format!("Accept {}", safe_line(&o.id)),
                 if o.state == State::Linked {
                     "it links"
                 } else {
@@ -636,7 +651,8 @@ impl App {
                     id: o.id.clone(),
                     run_name: false,
                 }),
-            );
+            )
+            .map(|a| a.at(Selection::Program(o.id.clone())));
         }
         if let Some(o) = m
             .offered
@@ -645,16 +661,14 @@ impl App {
             .find(|o| o.state == State::Held)
         {
             return say(
-                format!(
-                    "Accept {} — Enter on its row, it asks for the file",
-                    safe_line(&o.id)
-                ),
+                format!("Accept {} — it asks for the file", safe_line(&o.id)),
                 "it needs a decision",
                 Some(Action::AcceptProgram {
                     id: o.id.clone(),
                     run_name: false,
                 }),
-            );
+            )
+            .map(|a| a.at(Selection::Program(o.id.clone())));
         }
         if let Some(first) = p.tools.first() {
             return match most {
@@ -665,11 +679,12 @@ impl App {
                         .into(),
                     "every tool is done",
                     Some(Action::OpenTool(first.clone())),
-                ),
+                )
+                .map(|a| a.at(row(first))),
             };
         }
         say(
-            format!("{write} — Enter, then Map the project again"),
+            format!("{write}, then Map the project again"),
             "no program links yet",
             Some(Action::WriteBuildConfig),
         )
@@ -702,19 +717,20 @@ impl App {
                 text,
                 action,
                 reason: Some(why.to_string()),
+                ..Advice::default()
             })
         };
         let open = |id: &str| {
             say(
-                format!("Open tool {} — Enter on its row", safe_line(id)),
+                format!("Open tool {}", safe_line(id)),
                 "it is accepted",
                 Some(Action::OpenTool(id.to_string())),
             )
         };
         match sel {
             Selection::ProjectHome => say(
-                "the project's programs, Map, Ask and Accept are on the project view — press \
-                 Enter to go back to it"
+                "the project's programs, Map, Ask and Accept are on the project view — go back \
+                 to it"
                     .into(),
                 "the project's acts are there",
                 Some(Action::BackToProject),
@@ -737,28 +753,16 @@ impl App {
                 });
                 match o.state {
                     State::Held => say(
-                        format!(
-                            "Accept {} — Enter on its row, it asks for the file",
-                            safe_line(id)
-                        ),
+                        format!("Accept {} — it asks for the file", safe_line(id)),
                         "it needs a decision",
                         accept,
                     ),
-                    State::Linked => say(
-                        format!("Accept {} — Enter on its row", safe_line(id)),
-                        "it links",
-                        accept,
-                    ),
-                    State::Compiles => say(
-                        format!("Accept {} — Enter on its row", safe_line(id)),
-                        "it compiles",
-                        accept,
-                    ),
+                    State::Linked => say(format!("Accept {}", safe_line(id)), "it links", accept),
+                    State::Compiles => {
+                        say(format!("Accept {}", safe_line(id)), "it compiles", accept)
+                    }
                     State::DidNotCompile | State::DidNotLink | State::Incomplete => say(
-                        format!(
-                            "{} — Enter, then Map the project again",
-                            self.build_config_label()
-                        ),
+                        format!("{}, then Map the project again", self.build_config_label()),
                         o.state.words(),
                         Some(Action::WriteBuildConfig),
                     ),

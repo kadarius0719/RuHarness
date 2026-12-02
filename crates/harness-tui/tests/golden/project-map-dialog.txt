@@ -1,6 +1,6 @@
 ┌ Project ───────────────────┐┌ liblzg · not mapped yet ───────────────────────────────────────────────────────────────┐
 │Map the project             ││Map ○ · Configure · Accept program · then: scan, plan, and each piece                   │
-│                            ││Next: Map the project — Enter                                                           │
+│                            ││Next: Map the project — press Space                                                     │
 │                            ││                                                                                        │
 │                            ││Nothing is mapped yet.                                                                  │
 │                            ││Mapping finds its programs and libraries, the files each one needs, what they share, and│

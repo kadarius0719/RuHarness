@@ -1,6 +1,6 @@
 ┌ Files ───────────────────────────────┐┌ Features (none yet) ─────────────────────────────────────────────────────────┐
 │▾ harness-tui-pro…sed-0000000000 ✓1/10││Step 6 of 8: Test program 1/10                                                │
-│  ▾ Pieces (11)                       ││Next: Read the chat's proposal — Enter, then Write your features file         │
+│  ▾ Pieces (11)                       ││Next: Read the chat's proposal, then Write your features file — press Space   │
 │    ▸ ✓ u001-katajainen           done││                                                                              │
 │      ◇ u-cache        no test program││The chat's proposal (2 features, 3 scenarios) — …atures/features.proposed.toml│
 │      ◇ u-hash         no test program││  gzip/text: Compresses English text to gzip.                                 │
@@ -37,4 +37,4 @@
 └──────────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────┘
  The chat proposed 2 features; Write your features file opens them as your draft.
 
- ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   c details   i what is this?   ? help   q quit
+ Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   i what is this?   ? help   q quit

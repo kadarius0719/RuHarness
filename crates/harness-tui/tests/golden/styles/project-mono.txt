@@ -8,11 +8,11 @@
   @1-15 fg - BOLD | REVERSED "Map the project"
   @29-29 fg - BOLD "│"
   @31-35 fg - BOLD | UNDERLINED "Map ○"
-│                            ││Next: Map the project — Enter                                                           │
+│                            ││Next: Map the project — press Space                                                     │
   @0-0 fg - BOLD "│"
   @29-29 fg - BOLD "│"
   @31-35 fg - BOLD | UNDERLINED "Next:"
-  @36-59 fg - BOLD "Map the project — Enter"
+  @36-52 fg - BOLD "Map the project"
 │                            ││                                                                                        │
   @0-0 fg - BOLD "│"
   @29-29 fg - BOLD "│"
@@ -86,14 +86,13 @@
   @0-29 fg - BOLD "└────────────────────────────┘"
  Ready — ↑↓ to choose a row, Enter for what you can do
 
- ↑↓ move   Enter actions   Tab pane   Esc back   c details   L log   i what is this?   g re-read   ? help   q quit
-  @0-2 fg - BOLD "↑↓"
-  @10-15 fg - BOLD "Enter"
-  @26-29 fg - BOLD "Tab"
-  @37-40 fg - BOLD "Esc"
-  @48-49 fg - BOLD "c"
-  @60-61 fg - BOLD "L"
-  @68-69 fg - BOLD "i"
-  @86-87 fg - BOLD "g"
-  @98-99 fg - BOLD "?"
-  @107-108 fg - BOLD "q"
+ Space next step   ↑↓ move   Enter actions   Tab pane   Esc back   c details   i what is this?   ? help   q quit
+  @0-5 fg - BOLD "Space"
+  @18-20 fg - BOLD "↑↓"
+  @28-33 fg - BOLD "Enter"
+  @44-47 fg - BOLD "Tab"
+  @55-58 fg - BOLD "Esc"
+  @66-67 fg - BOLD "c"
+  @78-79 fg - BOLD "i"
+  @96-97 fg - BOLD "?"
+  @105-106 fg - BOLD "q"

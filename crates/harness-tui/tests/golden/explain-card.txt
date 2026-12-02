@@ -1,7 +1,7 @@
 ┌ Files ───────────────────────────────┐┌ u-lib's Rust · from try a-13c9 ──────────────────────────────────────────────┐
 │▾ harness-tui-hin…line-0000000000 ✓1/1││All 8 steps done ✓                                                            │
 │  ▾ Pieces (1)                        ││✓ u-lib done                                                                  │
-│    ▾ ✓ u-lib                     done││Next: In Rust and checked — nothing to do                                     │
+│    ▾ ✓ u-lib                     done││Next: Nothing to do here — next: name a workload for Speed — press Space      │
 │        Rust           from try a-13c9││Its Rust: from try a-13c9 · the judge says green, up to date                  │
 │        ✓ a-13c9          green in use││This is the piece's Rust in use now: what an Accept (or a hand edit) put      │
 │        ✓ a-28d8      green superseded││there, built in place of its C.                                               │
@@ -16,7 +16,7 @@
 │                     │The program itself keeps its C: the Rust is linked in its place only in   │_n: usize = if bands›│
 │                     │the judge's, the features' and Speed's own builds.                        │                     │
 │                     │Now: its Rust is done and passed the judge's check.                       │lice: &[u8] = if pba›│
-│                     │Next: In Rust and checked — nothing to do                                 │                     │
+│                     │Next: Nothing to do here — next: name a workload for Speed — press Space  │                     │
 │                     └ Esc or i closes ─────────────────────────────────────────────────────────┘                     │
 │                                      ││29         9.53674316e-07f / 255,   › │  23         core::slice::from_raw_par›│
 │                                      ││30         6.00777173e-07f / 255,   › │  24     };                            │

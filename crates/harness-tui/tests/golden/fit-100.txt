@@ -27,4 +27,4 @@
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────┘
  u-cache: one piece of the program; it has no test program yet.
 
- ↑↓ move   ←→ fold/open   Enter actions   Tab pane   Esc back   i what is this?   ? help   q quit
+ Space next step   ↑↓ move   ←→ fold/open   Enter actions   i what is this?   ? help   q quit

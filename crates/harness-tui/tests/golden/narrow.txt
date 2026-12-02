@@ -1,10 +1,11 @@
 ┌ Files ───────────────┐┌ u-lib · done ────────────────────────────────────────┐
 │▾ harness…0000000 ✓1/1││All 8 steps done ✓                                    │
 │  ▾ Pieces (1)        ││✓ u-lib done                                          │
-│    ▸ ✓ u-lib     done││Next: In Rust and checked — nothing to do             │
-│    Features …one yet)││                                                      │
-│    Speed — not set up││This piece                                            │
-│  ▸ test_case/    ✓1/1││  1 exported function in 1 file — test_case/src/lib.c │
+│    ▸ ✓ u-lib     done││Next: Nothing to do here — next: name a workload for  │
+│    Features …one yet)││Speed — press Space                                   │
+│    Speed — not set up││                                                      │
+│  ▸ test_case/    ✓1/1││This piece                                            │
+│                      ││  1 exported function in 1 file — test_case/src/lib.c │
 │                      ││                                                      │
 │                      ││Where it stands                                       │
 │                      ││  Its Rust: from try a-13c9 · the judge says green, up│
@@ -23,8 +24,7 @@
 │                      ││17 void read_scalefactors(bs_t *bs, uint8_t *pba, uin›│
 │                      ││18                                   int bands, float›│
 │                      ││19     static const float g_deq_L12[18 * 3] = {       │
-│                      ││20         9.53674316e-07f / 3,     7.56931807e-07f /›│
 └──────────────────────┘└──────────────────────────────────────────────────────┘
  u-lib: one piece of the program; its Rust is done and passed the judge's check.
 
- ↑↓ move   ←→ fold/open   Enter actions   i what is this?   ? help   q quit
+ Space next step   ↑↓ move   Enter actions   i what is this?   ? help   q quit

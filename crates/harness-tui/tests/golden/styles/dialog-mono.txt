@@ -4,14 +4,14 @@
   @0-99 fg - DIM "│▾ harness-tu…0000000000 ✓1/1││All 8 steps done ✓                                                  │"
 │  ▾ Pieces (1)              ││✓ u-lib done                                                        │
   @0-99 fg - DIM "│  ▾ Pieces (1)              ││✓ u-lib done                                                        │"
-│    ▸ ✓ u-lib           done││Next: In Rust and checked — nothing to do                           │
-  @0-99 fg - DIM "│    ▸ ✓ u-lib           done││Next: In Rust and checked — nothing to do                           │"
-│    Features (none yet)     ││                                                                    │
-  @0-99 fg - DIM "│    Features (none yet)     ││                                                                    │"
-│    Speed — not set up      ││This piece                                                          │
-  @0-99 fg - DIM "│    Speed — not set up      ││This piece                                                          │"
-│  ▸ test_case/          ✓1/1││  1 exported function in 1 file — test_case/src/lib.c               │
-  @0-99 fg - DIM "│  ▸ test_case/          ✓1/1││  1 exported function in 1 file — test_case/src/lib.c               │"
+│    ▸ ✓ u-lib           done││Next: Nothing to do here — next: name a workload for Speed — press  │
+  @0-99 fg - DIM "│    ▸ ✓ u-lib           done││Next: Nothing to do here — next: name a workload for Speed — press  │"
+│    Features (none yet)     ││Space                                                               │
+  @0-99 fg - DIM "│    Features (none yet)     ││Space                                                               │"
+│    Speed — not set up      ││                                                                    │
+  @0-99 fg - DIM "│    Speed — not set up      ││                                                                    │"
+│  ▸ test_case/          ✓1/1││This piece                                                          │
+  @0-99 fg - DIM "│  ▸ test_case/          ✓1/1││This piece                                                          │"
 │           ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
   @0-11 fg - DIM "│"
   @12-87 fg - BOLD "┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐"
@@ -21,21 +21,21 @@
   @12-12 fg - BOLD "│"
   @87-87 fg - BOLD "│"
   @88-99 fg - DIM "│"
-│           │Writes: the judge's check of u-lib and its status in the plan; changes no │ date      │
-  @0-11 fg - DIM "│"
-  @12-12 fg - BOLD "│"
-  @87-87 fg - BOLD "│"
-  @88-99 fg - DIM "date      │"
-│           │code.                                                                     │tree)      │
-  @0-11 fg - DIM "│"
-  @12-12 fg - BOLD "│"
-  @87-87 fg - BOLD "│"
-  @88-99 fg - DIM "tree)      │"
-│           │                                                                          │           │
+│           │Writes: the judge's check of u-lib and its status in the plan; changes no │           │
   @0-11 fg - DIM "│"
   @12-12 fg - BOLD "│"
   @87-87 fg - BOLD "│"
   @88-99 fg - DIM "│"
+│           │code.                                                                     │ date      │
+  @0-11 fg - DIM "│"
+  @12-12 fg - BOLD "│"
+  @87-87 fg - BOLD "│"
+  @88-99 fg - DIM "date      │"
+│           │                                                                          │tree)      │
+  @0-11 fg - DIM "│"
+  @12-12 fg - BOLD "│"
+  @87-87 fg - BOLD "│"
+  @88-99 fg - DIM "tree)      │"
 │           │Command: /opt/ruharness/bin/harness --json verify u-lib --target=/work/rea│           │
   @0-11 fg - DIM "│"
   @12-12 fg - BOLD "│"
@@ -61,12 +61,12 @@
   @0-11 fg - DIM "│"
   @12-87 fg - BOLD "└──────────────────────────────────────────────────────────────────────────┘"
   @88-99 fg - DIM "│"
+│                            ││  read_scalefactors 44                                              │
+  @0-99 fg - DIM "│                            ││  read_scalefactors 44                                              │"
 │                            ││                                                                    │
   @0-99 fg - DIM "│                            ││                                                                    │"
 │                            ││▸ C source (Tab to the View, then Enter)                            │
   @0-99 fg - DIM "│                            ││▸ C source (Tab to the View, then Enter)                            │"
-│                            ││                                                                    │
-  @0-99 fg - DIM "│                            ││                                                                    │"
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────┘
   @0-99 fg - DIM "└────────────────────────────┘└────────────────────────────────────────────────────────────────────┘"
  Ready.

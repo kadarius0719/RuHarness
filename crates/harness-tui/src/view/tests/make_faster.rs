@@ -17,11 +17,11 @@ use crate::model::{InUse, NoInUse, ProvenanceView};
 use harness_core::attempts::{self, AttemptRecord};
 use serde_json::json;
 
-const U: &str = "u001-katajainen";
+pub(super) const U: &str = "u001-katajainen";
 /// The try its Rust came from (in the read model).
 const IN_USE: &str = "a-ef81857896e5";
 /// A speed try over it.
-const FASTER: &str = "a-26dc00000001";
+pub(super) const FASTER: &str = "a-26dc00000001";
 /// The chat's model.
 const MODEL: &str = "claude-opus-5-5";
 
@@ -47,7 +47,7 @@ fn model_made(app: &mut App) {
 }
 
 /// The zopfli copy, u001 slower, its Rust a model's, the chat ready.
-fn slower(tag: &str) -> App {
+pub(super) fn slower(tag: &str) -> App {
     let mut app = write_speed_results(&app_of("targets/zopfli", tag), false);
     ready(&mut app);
     app
@@ -55,7 +55,7 @@ fn slower(tag: &str) -> App {
 
 /// The read model made again from disk, then [`model_made`] and the chat
 /// ready.
-fn reread(app: &App) -> App {
+pub(super) fn reread(app: &App) -> App {
     let mut app = crate::app::tests::app_of_path(&app.config.target);
     ready(&mut app);
     app
@@ -74,7 +74,7 @@ fn ready(app: &mut App) {
 /// A try of u001 over `IN_USE` written to disk (a copy of it): `id`,
 /// `outcome`, a speed try or a hand-noted one, accepted or not, bound to
 /// today's inputs. The app is read again.
-fn add_try(app: &App, id: &str, outcome: &str, speed: bool, promoted: bool) -> App {
+pub(super) fn add_try(app: &App, id: &str, outcome: &str, speed: bool, promoted: bool) -> App {
     let ledger = harness_core::ledger::Ledger::new(&app.config.target);
     let from = attempts::attempt_dir(&ledger, U, IN_USE);
     let to = attempts::attempt_dir(&ledger, U, id);
@@ -122,7 +122,7 @@ fn add_try(app: &App, id: &str, outcome: &str, speed: bool, promoted: bool) -> A
 }
 
 /// The try `id` removed from disk; the app read again.
-fn drop_try(app: &App, id: &str) -> App {
+pub(super) fn drop_try(app: &App, id: &str) -> App {
     let ledger = harness_core::ledger::Ledger::new(&app.config.target);
     std::fs::remove_dir_all(attempts::attempt_dir(&ledger, U, id)).unwrap();
     reread(app)
@@ -526,10 +526,7 @@ fn the_next_lines_after_it_in_their_order() {
         .unwrap();
     app.files.units[tree].state = UnitState::Attention(Cause::CalleeChanged(vec![U.into()]));
     let next = piece_next(&app);
-    assert_eq!(
-        next.line(),
-        "Next: Re-check the 1 piece that calls it — open u-tree, then Re-check with the judge"
-    );
+    assert_eq!(next.line(), "Next: Re-check the 1 piece that calls it");
     assert_eq!(next.action, Some(Action::OpenUnit("u-tree".into())));
     app.select(Selection::Unit(U.into()));
     let mut items = app.menu_items();
@@ -545,7 +542,7 @@ fn the_next_lines_after_it_in_their_order() {
         UnitState::Attention(Cause::CalleeChanged(vec!["u-hash".into(), U.into()]));
     assert_eq!(
         piece_next(&app).line(),
-        "Next: Re-check the 2 pieces that call it — open u-lz77, then Re-check with the judge"
+        "Next: Re-check the 2 pieces that call it"
     );
     // 3. Then its rows out of date because its Rust changed (on disk: the
     // digest its rows and the program's recorded is not its crate's now).
@@ -596,7 +593,7 @@ fn the_next_lines_after_it_in_their_order() {
 
 /// u001's rows (its own and the program as it stands's) recorded another
 /// digest of its Rust than its crate's now.
-fn changed_rust(app: &App) -> App {
+pub(super) fn changed_rust(app: &App) -> App {
     use harness_core::perf::results as res;
     let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&app.config.target));
     let other = format!("blake3:{}", "2".repeat(64));
@@ -762,10 +759,11 @@ fn an_earlier_rust_and_go_back() {
     let mut app = add_try(&slower("faster-earlier"), EARLIER, "green", true, true);
     app.select(Selection::Attempt(U.into(), EARLIER.into()));
     let next = app.advice(&app.selection.clone()).unwrap();
-    assert_eq!(
-        next.line(),
-        "Next: An earlier Rust of this piece — nothing to do; Go back to a-94c9 puts it in use \
-         again"
+    // Nothing to do on it: its line names the tool's step (§9.8).
+    assert!(
+        next.line().starts_with("Next: Nothing to do here — next: "),
+        "{}",
+        next.line()
     );
     let item = app
         .menu_items()
@@ -857,7 +855,7 @@ fn the_cards_of_a_speed_try_and_its_piece() {
     );
     assert_eq!(
         card.last().unwrap(),
-        "Next: Accept the faster try a-26dc — the judge found the same behaviour"
+        "Next: Accept the faster try a-26dc — the judge found the same behaviour — press Space"
     );
     let app = add_try(&base, FASTER, "red", true, false);
     let card = crate::explain::explain(&app, &Selection::Unit(U.into())).card;
@@ -966,7 +964,7 @@ fn once_a_choice_is_made_the_piece_says_only_that() {
 /// changed; with `behind`, both are among the pieces the one Re-check of
 /// every piece behind takes (their Rust in use, their features behind on
 /// the program as it stands).
-fn callers_out_of_date(app: &mut App, behind: bool) {
+pub(super) fn callers_out_of_date(app: &mut App, behind: bool) {
     let ledger = harness_core::ledger::Ledger::new(&app.config.target);
     for id in ["u-tree", "u-lz77"] {
         let i = app
@@ -1043,14 +1041,12 @@ fn the_callers_are_re_checked_together_from_the_piece() {
         assert!(!flat.contains("then Re-check with the judge"), "{flat}");
     }
     // Without the act taking them (no features file to re-check): each
-    // caller opened, as before.
+    // caller opened, as before — Space goes to the first of them.
     let mut app = slower("faster-callers-alone");
     callers_out_of_date(&mut app, false);
     let next = piece_next(&app);
-    assert_eq!(
-        next.line(),
-        "Next: Re-check the 2 pieces that call it — open u-lz77, then Re-check with the judge"
-    );
+    assert_eq!(next.line(), "Next: Re-check the 2 pieces that call it");
+    assert_eq!(next.action, Some(Action::OpenUnit("u-lz77".into())));
 }
 
 /// A piece whose Rust came from a faster try reads "(made faster)" — in

@@ -18,7 +18,7 @@ fn perf_dir(app: &App) -> std::path::PathBuf {
 }
 
 /// `app` re-read with the budget file `file`.
-fn with_budget(app: &App, file: &Budget) -> App {
+pub(super) fn with_budget(app: &App, file: &Budget) -> App {
     b::write_budget(&b::budget_path(&perf_dir(app)), file).unwrap();
     crate::app::tests::app_of_path(&app.config.target)
 }
@@ -265,10 +265,7 @@ fn the_speed_rows_next_lines_in_their_order() {
     let next = app.advice(&Selection::Speed).unwrap();
     assert_eq!(
         next.line(),
-        format!(
-            "Next: {U}'s Rust is slower than the C — open it under Pieces to make it faster or \
-             accept it"
-        )
+        format!("Next: {U}'s Rust is slower than the C — make it faster or accept it")
     );
     assert_eq!(next.action, Some(Action::OpenUnit(U.into())));
     assert_eq!(
@@ -283,7 +280,7 @@ fn the_speed_rows_next_lines_in_their_order() {
         next.line(),
         format!(
             "Next: The program is 6.2 % slower than the C on big-text — over your budget of 2 %; \
-             {U} costs it: open it under Pieces"
+             {U} costs it"
         )
     );
     assert_eq!(next.action, Some(Action::OpenUnit(U.into())));
@@ -341,9 +338,11 @@ fn the_speed_rows_next_lines_in_their_order() {
     assert_eq!(next.action, Some(Action::Act(Act::Measure)));
     // Within: nothing is raised, on the Speed row or the tool row.
     let app = with_budget(&app_of_slower_again("budget-within"), &percent(Some(10)));
-    assert_eq!(
-        speed_next(&app),
-        "Next: Nothing to do — Measure speed again after a change"
+    // Nothing to do on the Speed row: its line names the tool's step (§9.8).
+    assert!(
+        speed_next(&app).starts_with("Next: Nothing to do"),
+        "{}",
+        speed_next(&app)
     );
     assert_eq!(app.speed_tool_advice(), None, "within: nothing raised");
     let unit = app
@@ -383,11 +382,7 @@ fn an_accepted_piece_is_no_longer_raised() {
     assert_eq!(next.action, Some(Action::BudgetPicker));
     assert_eq!(
         app.speed_tool_advice().map(|a| a.line()),
-        Some(
-            "Next: Speed: Say how much slower is acceptable — Set the speed budget (on the Speed \
-             row)"
-                .to_string()
-        ),
+        Some("Next: Speed: Say how much slower is acceptable — Set the speed budget".to_string()),
         "the tool row no longer raises the piece"
     );
     let unit = app
@@ -408,9 +403,16 @@ fn an_accepted_piece_is_no_longer_raised() {
     assert_eq!(items[0].label, "Set the speed budget…");
     // Over the budget only by it: ordinary words, no call to act.
     let app = with_budget(&app, &file(Some(2)));
+    // Nothing to do on the Speed row: its line names the tool's step
+    // (docs/COCKPIT-WRAPPER-DESIGN.md §9.8); the budget's line says why.
     assert_eq!(
-        speed_next(&app),
-        format!("Next: Over your budget of 2 % by a piece you accepted ({U}) — nothing to do")
+        app.over_by_accepted().as_deref(),
+        Some(format!("over your budget of 2 % by a piece you accepted ({U})").as_str())
+    );
+    assert!(
+        speed_next(&app).starts_with("Next: Nothing to do"),
+        "{}",
+        speed_next(&app)
     );
     assert_eq!(app.speed_tool_advice(), None);
     let mut app = app;

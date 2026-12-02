@@ -2641,7 +2641,7 @@ harness-tui --target targets/lzg
 - the **Files** pane on the left, with the project row `lzg` (`✓0/4` at its right edge: none of the 4 pieces that can move is in Rust yet), then `Pieces (5)` with its five pieces under it (the cockpit says **piece** for a unit), then `Features (none yet)`, `Speed — not set up`, and last the folder `src/`, folded (`▸`), its marks summed up at its right edge;
 - the **View** on the right, starting with a line that says where you are among the eight steps a program goes through: on a wide window `Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 1/4 ○ · Rust 0/4 · Accept Rust 0/4` (four of the five pieces can move to Rust, the fifth, `u-lzg`, holds `main`; one has its test program, from Part 3; the program as a whole is at its earliest step not done for all four, so the `○` sits on the test program), on a narrower one `Step 6 of 8: Test program 1/4`; then a line `Next: None of the 4 that can move is in Rust yet — Migrate u-checksum: Enter` (the piece whose test program is ready goes first), then a summary such as `7 files scanned`, `Pieces (5): 1 ◈ test program ready · 3 ◇ no test program · 1 · holds main` and `Features: none yet — see Features`; its title says the same count in words (`none of the 4 that can move is in Rust yet`);
 - the line `Ready — ↑↓ to choose a row, Enter for what you can do` under the panes; once you move, that line says what the selected row is, in one sentence (press `i` for a card that says more, `Esc` to close it);
-- a key bar at the bottom, like `↑↓ move   ←→ fold/open   Enter actions   Tab pane   …   q quit`.
+- a key bar at the bottom, like `Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   …   q quit`.
 
 **What it means.** The cockpit read the ledger. It changes nothing until you confirm an action.
 
@@ -2670,7 +2670,7 @@ The cockpit acts on whatever is selected, so you select the unit first.
 
 - the step line, now `u-checksum`'s own: `… Test program ✓ · Rust ○ · Accept Rust` (on a narrower window `Step 7 of 8: Rust`);
 - `◈ u-checksum test program ready`;
-- `Next: No Rust yet — ask the chat to migrate it (a model writes the Rust, the judge checks it, you accept it)`;
+- `Next: No Rust yet — ask the chat to migrate it (a model writes the Rust, the judge checks it, you accept it) — press Space`;
 - `1 exported function: _LZG_CalcChecksum (… lines)` and `Its C: 1 file — …checksum.c`;
 - `No Rust yet` and `Tries: none yet`;
 - last, `▸ C source (Tab to the View, then Enter)`: the code, folded.
@@ -5340,7 +5340,7 @@ harness-tui --target targets/lzg
 **You should see** in the View, in words first:
 
 - `✓ u-checksum done (asked in chat)`;
-- a `Next:` line, such as `Next: In Rust and checked — nothing to do`;
+- a `Next:` line: nothing to do on this piece, so it names the tool's next step, such as `Next: Nothing to do here — next: … — press Space`;
 - `1 exported function: _LZG_CalcChecksum (… lines)` and `Its C: 1 file — …checksum.c`;
 - a line about its Rust that ends `the judge says green, up to date`;
 - a cyan line saying how many of your features run this unit (the colour depends on your Terminal's theme);
@@ -7194,7 +7194,7 @@ harness-tui --target ~/lzg-cockpit
 ```text
 lzg-cockpit · not mapped yet
 Map ○ · Configure · Accept program · then: scan, plan, and each piece
-Next: Map the project — Enter
+Next: Map the project — press Space
 
 Nothing is mapped yet.
 Mapping finds its programs and libraries, the files each one needs, what they share, and whether each program links. It compiles in the sandbox, runs nothing, and writes only under migration/.
@@ -7233,7 +7233,7 @@ and the right pane, for the selected row (`t-benchmark`):
 
 ```text
 Map ✓ · Configure ○ · Accept program · then: scan, plan, and each piece
-Next: Write the build configuration — Enter, or Ask for a proposal in the chat
+Next: Write the build configuration, or Ask for a proposal in the chat — press Space
 
 t-benchmark                                                     ⚠ needs a decision
 src/tools/benchmark.c · looks like a tool (it is not in a test, example or benchmark folder)
@@ -7244,7 +7244,7 @@ Decision: two files define the same functions. Keep which?
 Advice comes once the build configuration is written and the project mapped again
 ```
 
-(Without Claude Code on this computer the `Next:` line ends `Enter, it is the first item` instead.) The first line says where you are among the steps, the `Next:` line the one thing to do now; the rest is the selected program: its file, what the map guesses it is and why, and the decision linking could not make for you. The heading counts the programs by state (`Programs (3) · 1 accepted`) when that fits the pane on one line. `?` says what each state word means.
+(Without Claude Code on this computer the `Next:` line reads `Next: Write the build configuration — press Space` instead.) The first line says where you are among the steps, the `Next:` line the one thing to do now; the rest is the selected program: its file, what the map guesses it is and why, and the decision linking could not make for you. The heading counts the programs by state (`Programs (3) · 1 accepted`) when that fits the pane on one line. `?` says what each state word means.
 
 **Do.** Press `c`. **You should see** the activity details: the map's own screen of Step 12.2 (without the `.git` line: this copy has no git), ending `exit 0`. Press `c` again to close them.
 
@@ -7305,7 +7305,7 @@ Advice comes once the build configuration is written and the project mapped agai
 5. Press `Ctrl-O`, then `Enter` (it saves), then `Ctrl-X` (it leaves). **You should see** the cockpit again, with the line `migration/map/config.toml is written — choose Map the project again to map with it` under the activity line, and the right pane begin:
 
    ```text
-   Next: Map the project again — Enter
+   Next: Map the project again — press Space
    ```
 
 **What it means.** The second copy now states how it is built, like the first, and the cockpit says the map does not use it yet: the map was made before the file. The cockpit checked the file before writing it; a line it cannot read would have brought back a dialog naming that line, with `Edit again`.
@@ -7324,7 +7324,7 @@ Advice comes once the build configuration is written and the project mapped agai
 
 ```text
 Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each piece
-Next: Accept t-lzg — Enter on its row
+Next: Accept t-lzg — press Space
 ```
 
 and the card's last line says how advice comes: `No advice yet — Enter, then Ask for advice (the chat answers)` (with `--no-chat`: `No advice yet — run harness project ask (the models topic), or start the cockpit without --no-chat`; without Claude Code on this computer: `… or choose Check the chat's connection`).
@@ -7372,7 +7372,7 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
    with `t-unlzg` still selected: an accepted program's row is its tool's row. The right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Open tool t-unlzg — Enter on its row` (the tool you just accepted comes first, until you move to another row), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`.
 
 6. Press `Enter`. **You should see** a menu whose first item is `Open tool t-unlzg`, with `↳ recommended: it is accepted`.
-7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — press Enter and choose Scan the project`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features` and `Speed`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
+7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features` and `Speed`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
 8. Press `↑` (to `◂ Back to the project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected (the back row has only one thing to do, so `Enter` does it).
 
 **Do.** Press `q`.
@@ -7405,7 +7405,7 @@ harness-tui --target ~/lzg-cockpit --no-chat
 
 ```text
 Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece
-Next: Open tool t-lzg — Enter on its row
+Next: Open tool t-lzg — press Space
 ```
 
 with the card saying `not scanned and planned yet` under `Its build configuration: migration/tools/t-lzg/harness.toml`.
@@ -7422,7 +7422,7 @@ with the card saying `not scanned and planned yet` under `Its build configuratio
 
 ```text
 Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 0/3 ○ · Rust 0/3 · Accept Rust 0/3
-Next: None of the 3 that can move is in Rust yet — open u-checksum: Enter
+Next: None of the 3 that can move is in Rust yet — open u-checksum — press Space
 ```
 
 and under `Pieces (4)`: `◇ u-checksum no test program`, `◇ u-encode no test program`, `◇ u-version no test program`, `· u-lzg holds main`.
@@ -7531,7 +7531,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 - [ ] Step 12.14 showed `[SKIP] whole-program` first, and eight checks after you added `[oracle.whole_program]`.
 - [ ] After changing `version.c`, the map named `t-lzg` as changed, and `state status` began with the note (Steps 12.16–12.17).
 - [ ] Step 12.21 ended `verify: u-version GREEN — status set to verified`.
-- [ ] Step 12.26 wrote `migration/map/config.toml` from the cockpit, and after Step 12.27's map the Next step said `Next: Accept t-lzg — Enter on its row` (a program that links comes before one that needs a decision).
+- [ ] Step 12.26 wrote `migration/map/config.toml` from the cockpit, and after Step 12.27's map the Next step said `Next: Accept t-lzg — press Space` (a program that links comes before one that needs a decision).
 - [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=d1.2`.
 - [ ] Step 12.30's step line showed `Test program 0/3 ○`, with `u-lzg` as `holds main`.
 - [ ] Step 12.33 showed `⚑ u-version waiting for your answer` before the answer.

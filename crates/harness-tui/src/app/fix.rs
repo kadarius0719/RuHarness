@@ -10,8 +10,8 @@
 //!
 //! How the cockpit knows a proposal is a fix: a proposal that exists while
 //! the person's own file exists — and something still cannot run — is read
-//! as the chat's fix; the Next step then reads "Read the chat's fix — Enter,
-//! then Edit from the chat's proposal".
+//! as the chat's fix; the Next step then reads "Read the chat's fix, then
+//! Edit from the chat's proposal".
 
 use super::features_edit::DraftKind;
 use super::{notice, App, Focus};
@@ -26,7 +26,7 @@ pub const FIX_FEATURES: &str = "Fix the features file — ask in chat";
 /// The workloads item's words.
 pub const FIX_WORKLOADS: &str = "Fix the workloads file — ask in chat";
 /// The Next step once the chat's fix is written.
-pub const READ_THE_FIX: &str = "Read the chat's fix — Enter, then Edit from the chat's proposal";
+pub const READ_THE_FIX: &str = "Read the chat's fix, then Edit from the chat's proposal";
 
 /// Why a scenario cannot be a check, in §6.1's words, or `None` when it
 /// can (or only its unit is outside the program). The input's own path is
@@ -233,6 +233,7 @@ impl App {
                 text: READ_THE_FIX.into(),
                 action: Some(Action::EditFromProposal { workloads }),
                 reason: None,
+                ..Advice::default()
             });
         }
         if self.propose_greyed(kind).is_some() {
@@ -240,19 +241,21 @@ impl App {
         }
         Some(if workloads {
             Advice {
-                text: "a workload cannot be measured — press Enter and choose Fix the workloads \
-                       file, or Edit the workloads file yourself"
+                text: "a workload cannot be measured — Fix the workloads file, or Edit the \
+                       workloads file yourself"
                     .into(),
                 action: Some(Action::FixFile { workloads }),
-                reason: None,
+                choice: true,
+                ..Advice::default()
             }
         } else {
             Advice {
-                text: "a scenario cannot run — press Enter and choose Fix the features file, or \
-                       Edit the features file yourself"
+                text: "a scenario cannot run — Fix the features file, or Edit the features file \
+                       yourself"
                     .into(),
                 action: Some(Action::FixFile { workloads }),
-                reason: None,
+                choice: true,
+                ..Advice::default()
             }
         })
     }

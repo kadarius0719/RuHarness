@@ -1497,7 +1497,7 @@ mod tests {
         );
         assert_eq!(
             crate::app::recheck_behind_next(3),
-            "Re-check 3 pieces on the program as it stands — Enter"
+            "Re-check 3 pieces on the program as it stands"
         );
     }
 

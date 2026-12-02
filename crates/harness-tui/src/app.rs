@@ -768,10 +768,32 @@ pub struct Layout {
     pub frame: Rect,
 }
 
+/// How many rows away Space goes at most in one press (a guard against a
+/// loop between rows that point at each other).
+pub const SPACE_HOPS: usize = 3;
+
+/// What Space does for a Next line on the selected row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceStep {
+    /// Go to this row (a jump), then do its own step.
+    Go(Selection),
+    /// Open the row's menu on the recommended item: a choice between acts.
+    Menu,
+    /// The row's menu item that does it: what choosing it does.
+    Item(Box<Item>),
+    /// The whole tool has nothing left.
+    Done,
+    /// The line only reports (a command running, an answer awaited).
+    Nothing,
+}
+
 /// What a click at a spot means (§7): the view records each clickable
 /// region as it draws; the last one recorded at a spot is on top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hit {
+    /// The View's "Next: …" line: a click there is Space
+    /// (docs/COCKPIT-WRAPPER-DESIGN.md §9.8).
+    Next,
     /// A tree row's node.
     Row(Selection),
     /// A tree row's ▸/▾ marker: a click folds or opens it (review USE-B-1).
@@ -4884,6 +4906,143 @@ impl App {
         }
     }
 
+    // ----- Space: the next step -----------------------------------------------
+
+    /// Space, or a click on the Next line (docs/COCKPIT-WRAPPER-DESIGN.md
+    /// §9.8): the step of the Next line on screen, so the person never has
+    /// to know where an act lives. An act of the selected row opens its own
+    /// dialog (what its menu item does); a choice between the row's acts
+    /// opens its menu on the recommended item; a step that lives on another
+    /// row selects that row as a jump (Esc comes back) and does that row's
+    /// own step, in the same press — at most [`SPACE_HOPS`] rows away, then
+    /// it stops on the row reached. Nothing runs without its dialog.
+    pub fn space(&mut self) -> Command {
+        if self.running {
+            self.notice = notice("a command is running (one at a time)");
+            return Command::None;
+        }
+        self.refresh_holder();
+        let mut next = self.pane_next(&self.selection.clone());
+        let mut hops = 0;
+        loop {
+            let Some(a) = next else {
+                self.notice = notice(crate::next::TOOL_DONE);
+                return Command::None;
+            };
+            match self.space_step(&a) {
+                SpaceStep::Go(sel) => {
+                    if hops == SPACE_HOPS
+                        || !tree::exists(&self.snapshot, &self.files, &self.features, &sel)
+                    {
+                        return Command::None;
+                    }
+                    hops += 1;
+                    self.jump(sel);
+                    // As a followed link: the row reached is shown selected,
+                    // and Esc there comes back along the jump.
+                    if self.focus == Focus::View {
+                        self.focus = Focus::Files;
+                    }
+                    self.tree_follow = true;
+                    // The row reached: its own step.
+                    let here = self.selection.clone();
+                    next = if self.in_project_view() {
+                        self.project_row_advice(&here)
+                    } else {
+                        self.pane_next(&here)
+                    };
+                }
+                SpaceStep::Menu => return self.open_menu(),
+                SpaceStep::Item(it) => return self.choose(&it),
+                SpaceStep::Done => {
+                    self.notice = notice(crate::next::TOOL_DONE);
+                    return Command::None;
+                }
+                SpaceStep::Nothing => {
+                    self.notice = notice("nothing to do now — the Next line says why");
+                    return Command::None;
+                }
+            }
+        }
+    }
+
+    /// What Space does for the Next line `a` on the selected row.
+    pub fn space_step(&self, a: &crate::next::Advice) -> SpaceStep {
+        let sel = &self.selection;
+        if let Some(at) = a.at.as_ref().filter(|at| *at != sel) {
+            return SpaceStep::Go(at.clone());
+        }
+        if a.is_done() {
+            return SpaceStep::Done;
+        }
+        match &a.action {
+            Some(Action::OpenUnit(id)) if *sel != Selection::Unit(id.clone()) => {
+                return SpaceStep::Go(Selection::Unit(id.clone()));
+            }
+            // The try to accept, as the menu item opens it: the faster or
+            // changed try waiting first.
+            Some(Action::ChooseAttempt(id)) => {
+                if let Some(u) = self.snapshot.unit(id) {
+                    return SpaceStep::Go(match crate::menu::accept_order(u).first() {
+                        Some(a) => Selection::Attempt(id.clone(), a.to_string()),
+                        None => Selection::Unit(id.clone()),
+                    });
+                }
+            }
+            _ => {}
+        }
+        let Some(want) = &a.action else {
+            return if a.choice {
+                SpaceStep::Menu
+            } else {
+                SpaceStep::Nothing
+            };
+        };
+        let items = if self.in_project_view() || *sel == Selection::ProjectHome {
+            self.project_menu_items()
+        } else {
+            self.menu_items()
+        };
+        match items.into_iter().find(|i| &i.action == want) {
+            Some(it) if a.choice && it.greyed.is_none() => SpaceStep::Menu,
+            Some(it) => SpaceStep::Item(Box::new(it)),
+            // The act is not this row's: the row it belongs to (a piece's
+            // for its Rust, file or function; the tool row's for the rest).
+            None => match self.home_row(sel) {
+                Some(home) => SpaceStep::Go(home),
+                None if a.choice => SpaceStep::Menu,
+                None => SpaceStep::Nothing,
+            },
+        }
+    }
+
+    /// The row whose menu holds the acts a row only shows: its piece's,
+    /// else the tool row's (a piece's own row leads there too: Scan and the
+    /// plan are the tool row's).
+    fn home_row(&self, sel: &Selection) -> Option<Selection> {
+        match sel {
+            Selection::Unit(_) => Some(Selection::Project),
+            Selection::Project
+            | Selection::MapProject
+            | Selection::Program(_)
+            | Selection::Tool(_)
+            | Selection::ProjectHome => None,
+            Selection::Crate(_)
+            | Selection::Attempt(..)
+            | Selection::File(_)
+            | Selection::Function(..) => Some(
+                self.owning_unit(sel)
+                    .and_then(|u| self.snapshot.units.get(u))
+                    .map_or(Selection::Project, |u| Selection::Unit(u.unit.id.clone())),
+            ),
+            Selection::Dir(_)
+            | Selection::Units
+            | Selection::Features
+            | Selection::Feature(_)
+            | Selection::Speed => Some(Selection::Project),
+        }
+    }
+
     // ----- the project summary --------------------------------------------
 
     /// The project's Next step, stated as a fact (§3), and the menu item it
@@ -4894,12 +5053,12 @@ impl App {
             Some(Advice {
                 text,
                 action,
-                reason: None,
+                ..Advice::default()
             })
         };
         let Some(state) = &self.snapshot.facts_state else {
             return say(
-                "Nothing is scanned yet — press Enter and choose Scan the project".into(),
+                "Nothing is scanned yet — Scan the project".into(),
                 Some(Action::Act(Act::Scan)),
             );
         };
@@ -4923,10 +5082,11 @@ impl App {
         // Only a missing plan: a plan with no units is a plan (review ENG-3).
         if !self.plan_made() {
             return Some(Advice {
-                text: "Make the plan — Enter on the tool row".into(),
+                text: "Make the plan".into(),
                 action: Some(Action::Act(Act::Plan)),
                 // The menu's "recommended:" line says why, not the item again.
                 reason: Some("no plan yet".into()),
+                ..Advice::default()
             });
         }
         // A harness command is writing a piece's records right now: said,
@@ -4971,14 +5131,14 @@ impl App {
         for (id, s) in &states {
             if let UnitState::Attention(cause) = s {
                 return say(
-                    format!("{id} needs attention: {} — open it", cause.short()),
+                    format!("{id} needs attention: {}", cause.short()),
                     Some(Action::OpenUnit(id.to_string())),
                 );
             }
         }
         if let Some((id, _)) = states.iter().find(|(_, s)| **s == UnitState::Failing) {
             return say(
-                format!("{id} is failing: its last check was red — open it"),
+                format!("{id} is failing: its last check was red"),
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
@@ -4991,7 +5151,7 @@ impl App {
         };
         if scenarios > 0 && !self.features.map.current() && !self.features.no_single_main {
             return say(
-                "Map the features — press Enter and choose Map the features".into(),
+                "Map the features".into(),
                 Some(Action::Act(Act::MapFeatures)),
             );
         }
@@ -5008,9 +5168,7 @@ impl App {
         }
         if let Some(u) = self.features.recheck.first() {
             return say(
-                format!(
-                    "open {u} (under Pieces), then Re-check — your features are not checked on it"
-                ),
+                format!("Re-check {u} — your features are not checked on it"),
                 Some(Action::OpenUnit(u.clone())),
             );
         }
@@ -5026,10 +5184,7 @@ impl App {
             .map(|(u, _)| u)
         {
             return say(
-                format!(
-                    "{} has a GREEN try waiting for you — open it and Accept it",
-                    u.unit.id
-                ),
+                format!("{} has a GREEN try waiting for you — Accept it", u.unit.id),
                 Some(Action::OpenUnit(u.unit.id.clone())),
             );
         }
@@ -5057,6 +5212,12 @@ impl App {
                 Some(Action::OpenUnit(u.unit.id.clone())),
             );
         }
+        // The round after Make it faster goes on (docs/COCKPIT-WRAPPER-DESIGN.md
+        // §9.8): accepted and re-checked, the piece whose Rust changed since
+        // its speed was measured is measured again, before a new piece moves.
+        if let Some(a) = self.piece_tool_advice(true) {
+            return Some(a);
+        }
         // Units with no Rust yet that can move: the first, in the plan's
         // execution order (leaves first), so the program gains its Rust
         // bottom-up; the piece holding main stays C in this version
@@ -5072,7 +5233,7 @@ impl App {
         // new attempt (fix pass, item 3).
         if let Some((id, _)) = states.iter().find(|(_, s)| **s == UnitState::Waiting) {
             return say(
-                format!("{id} waits for your answer — open {id}: Enter"),
+                format!("{id} waits for your answer"),
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
@@ -5097,14 +5258,11 @@ impl App {
             .filter(movable)
             .find(|(_, s)| !s.needs_test_program())
         {
-            return say(
-                format!("{how_many} — Migrate {id}: Enter"),
-                Some(Action::Migrate),
-            );
+            return say(format!("{how_many} — Migrate {id}"), Some(Action::Migrate));
         }
         if let Some((id, _)) = in_order.iter().find(movable) {
             return say(
-                format!("{how_many} — open {id}: Enter"),
+                format!("{how_many} — open {id}"),
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
@@ -5129,21 +5287,27 @@ impl App {
             && !self.features.no_single_main
             && self.snapshot.facts.is_some()
         {
-            return say(
-                "Write your features — Enter on the Features row".into(),
-                Some(Action::EditFeatures),
-            );
+            return say("Write your features".into(), Some(Action::EditFeatures));
         }
         if matches!(self.speed.group, crate::speed::Group::NoFile) {
-            return say(
-                "Name a workload for Speed — Enter on the Speed row".into(),
-                None,
+            return Some(
+                Advice {
+                    text: "Name a workload for Speed".into(),
+                    ..Advice::default()
+                }
+                .at(Selection::Speed),
             );
         }
-        // The speed budget's ask (docs/SPEED-BUDGET-DESIGN.md §2): a piece
-        // over it (or, with none, slower) and not accepted. A piece accepted,
-        // or the program within its budget, asks nothing here.
+        // The rest of the journey (docs/COCKPIT-WRAPPER-DESIGN.md §9.8),
+        // every step a row below would show, in its order: the Speed row's
+        // own step (the program measured again, the budget's reading: a piece
+        // over it, or slower, opened to make it faster or accept its speed);
+        // then any piece's own speed step. A piece accepted, or the program
+        // within its budget, asks nothing here.
         if let Some(a) = self.speed_tool_advice() {
+            return Some(a);
+        }
+        if let Some(a) = self.piece_tool_advice(false) {
             return Some(a);
         }
         say(
@@ -5552,9 +5716,10 @@ impl App {
             // answer as they do without them.
             Mode::Details { .. } if matches!(found, Some((_, Hit::Overlay))) => Command::None,
             Mode::Details { .. } | Mode::Normal => match found {
-                Some((rect, hit @ (Hit::Hint(_) | Hit::Activity(_) | Hit::Chat(_)))) => {
-                    hold(self, rect, hit, true)
-                }
+                Some((
+                    rect,
+                    hit @ (Hit::Hint(_) | Hit::Activity(_) | Hit::Chat(_) | Hit::Next),
+                )) => hold(self, rect, hit, true),
                 Some((_, Hit::Fold(sel))) => {
                     self.focus = Focus::Files;
                     self.select(sel.clone());
@@ -5642,6 +5807,9 @@ impl App {
             }
             Hit::Hint(k) | Hit::Activity(k) => self.press_hint(k, now),
             Hit::Chat(k) => self.press_chat(k, now),
+            // The Next line, clicked: Space, from whichever pane has the
+            // keys.
+            Hit::Next if matches!(self.mode, Mode::Normal) => self.space(),
             _ => Command::None,
         };
         self.note_mode_change(kind, now);
@@ -5760,6 +5928,7 @@ impl App {
                 return Command::None;
             }
             "Enter" => &[KeyCode::Enter],
+            "Space" => &[KeyCode::Char(' ')],
             "Esc" | "c/Esc" | "any other key" | "i/Esc" => &[KeyCode::Esc],
             "i" => &[KeyCode::Char('i')],
             "Tab" => &[KeyCode::Tab],
@@ -6380,6 +6549,8 @@ impl App {
             KeyCode::Char('[') => self.pending_bracket = Some('['),
             KeyCode::Char('J') => self.next_unit(true),
             KeyCode::Char('K') => self.next_unit(false),
+            // The next step, whatever it is (§9.8); the chat types it.
+            KeyCode::Char(' ') if self.focus != Focus::Chat => return self.space(),
             KeyCode::Enter
                 if self.focus == Focus::View
                     && self.link.and_then(|l| self.links.get(l)).is_some() =>
@@ -6512,9 +6683,8 @@ impl App {
                 self.scroll = (self.scroll + 1).min(self.max_scroll())
             }
             KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(page),
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.scroll = (self.scroll + page).min(self.max_scroll())
-            }
+            // Space is the next step (§9.8): PgDn pages.
+            KeyCode::PageDown => self.scroll = (self.scroll + page).min(self.max_scroll()),
             KeyCode::Home => self.scroll = 0,
             KeyCode::End => self.scroll = self.max_scroll(),
             KeyCode::Left => {
@@ -7291,10 +7461,7 @@ pub(crate) fn age_words(age: Duration) -> String {
 
 /// The Next step when `n` pieces are behind the program as it stands.
 pub(crate) fn recheck_behind_next(n: usize) -> String {
-    format!(
-        "Re-check {} on the program as it stands — Enter",
-        pieces_words(n)
-    )
+    format!("Re-check {} on the program as it stands", pieces_words(n))
 }
 
 #[cfg(test)]
@@ -8584,19 +8751,17 @@ pub(crate) mod tests {
         let mut app = app("next");
         // Every unit in Rust and green: speed is what is left.
         let all_green = app.next_step().unwrap();
-        assert_eq!(
-            all_green.text,
-            "Name a workload for Speed — Enter on the Speed row"
-        );
-        // Speed set up too: one line, nothing left in this version.
+        assert_eq!(all_green.text, "Name a workload for Speed");
+        // Speed set up too, nothing measured yet: the Speed row's own step
+        // (docs/COCKPIT-WRAPPER-DESIGN.md §9.8), which Space does there.
         let speed = app.speed.group.clone();
         app.speed.group = crate::speed::Group::NotYetRun;
-        assert_eq!(
-            app.next_step().unwrap().text,
-            "Done as far as this version goes — every piece is in Rust"
-        );
+        let measure = app.next_step().unwrap();
+        assert_eq!(measure.text, "Speed: nothing measured yet — Measure speed");
+        assert_eq!(measure.at, Some(Selection::Speed));
         app.speed.group = speed;
         assert_eq!(all_green.action, None);
+        assert_eq!(all_green.at, Some(Selection::Speed));
         let lib = app.config.target.join(LIB_C);
         let c = std::fs::read_to_string(&lib).unwrap();
         std::fs::write(&lib, format!("{c}\n")).unwrap();

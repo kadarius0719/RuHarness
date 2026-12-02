@@ -61,7 +61,12 @@ pub fn explain(app: &App, sel: &Selection) -> Explained {
     let mut e = explained(app, sel);
     if let Some(next) = app.pane_next(sel) {
         e.card.truncate(7);
-        e.card.push(next.line());
+        let suffix = if app.space_does(&next) {
+            crate::next::SPACE_SUFFIX
+        } else {
+            ""
+        };
+        e.card.push(format!("{}{suffix}", next.line()));
     }
     e
 }

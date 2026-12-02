@@ -14,10 +14,10 @@
   @23-23 fg - BOLD "│"
   @25-29 fg - BOLD | UNDERLINED "Next:"
   @30-73 fg - BOLD "1 of the 10 that can move is in Rust — open"
-│    ▸ ✓ u001…inen done││u-cache: Enter                                        │
+│    ▸ ✓ u001…inen done││u-cache — press Space                                 │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-  @25-38 fg - BOLD "u-cache: Enter"
+  @25-32 fg - BOLD "u-cache"
 │      ◇ u-c…he no test││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
@@ -91,10 +91,10 @@
   @0-23 fg - BOLD "└──────────────────────┘"
  Ready — ↑↓ to choose a row, Enter for what you can do
 
- ↑↓ move   ←→ fold/open   Enter actions   i what is this?   ? help   q quit
-  @0-2 fg - BOLD "↑↓"
-  @10-12 fg - BOLD "←→"
-  @25-30 fg - BOLD "Enter"
-  @41-42 fg - BOLD "i"
-  @59-60 fg - BOLD "?"
-  @68-69 fg - BOLD "q"
+ Space next step   ↑↓ move   Enter actions   i what is this?   ? help   q quit
+  @0-5 fg - BOLD "Space"
+  @18-20 fg - BOLD "↑↓"
+  @28-33 fg - BOLD "Enter"
+  @44-45 fg - BOLD "i"
+  @62-63 fg - BOLD "?"
+  @71-72 fg - BOLD "q"

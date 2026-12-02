@@ -95,10 +95,10 @@
   @0-23 fg - BOLD "└──────────────────────┘"
  u-cache: one piece of the program; it has no test program yet.
 
- ↑↓ move   ←→ fold/open   Enter actions   i what is this?   ? help   q quit
-  @0-2 fg - BOLD "↑↓"
-  @10-12 fg - BOLD "←→"
-  @25-30 fg - BOLD "Enter"
-  @41-42 fg - BOLD "i"
-  @59-60 fg - BOLD "?"
-  @68-69 fg - BOLD "q"
+ Space next step   ↑↓ move   Enter actions   i what is this?   ? help   q quit
+  @0-5 fg - BOLD "Space"
+  @18-20 fg - BOLD "↑↓"
+  @28-33 fg - BOLD "Enter"
+  @44-45 fg - BOLD "i"
+  @62-63 fg - BOLD "?"
+  @71-72 fg - BOLD "q"
