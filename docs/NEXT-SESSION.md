@@ -802,6 +802,23 @@ ahead of a second C scale run: one small pure-computation PHP library, moved pie
 piece behind the same names, judged our way, measured. PHP itself and the library would be
 downloads: ask first, test-downloads folder only.
 
+**Decided by the person (2026-12-02): "lets do the PHP trial after the navigation work."**
+So the order is: finish the navigation pass (the newcomer walk and its fixes, the idle
+redraw fix), then the one-week PHP trial, ahead of a second C scale run. Found on this
+machine without changing anything: PHP is not installed and Composer is not; Docker is
+(28.1.1). **The first thing to bring the person, as one question with a recommendation:**
+how PHP comes onto the machine (a container, a single program kept in the test-downloads
+folder, or an install), since their rule is that test downloads are never installed or put
+on PATH; and which library (candidates to read first, on GitHub only: a small encoder or
+id library with plain string functions for the seam and the judge, then a Markdown parser
+for a result that matters). Nothing is downloaded before they answer. The trial's one
+question: can a small pure-computation PHP library be moved piece by piece behind the same
+function names, judged our way (a PHP test program run against both, planted bugs in the
+PHP to test the test, the library's own tests on the Rust-backed version), and come out
+faster? Its outputs: the numbers, and the list of what the product would need (a PHP
+front end, the seam, the checks). It is a trial outside the product, by hand and with
+agents: no PHP support is built into the harness during it.
+
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
 The person's shape, kept as stated: three steps. **Load the program** (Map, Configure, Accept
