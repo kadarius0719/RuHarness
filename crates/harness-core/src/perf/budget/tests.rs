@@ -437,6 +437,47 @@ fn a_shown_end_never_sits_on_the_budget_from_the_wrong_side() {
         figure_words(&f(0.5, -3.0, 4.0), 10.0),
         "0.5 %, -3.0 to 4.0 %"
     );
+    // A row's own answer against the same boundary (the cockpit's Speed
+    // rows): the low end just above the budget never shows on it.
+    assert_eq!(
+        slower_row_words(10.8, 10.04, 11.4, 10.0),
+        "slower 11 % (10.04–11 %)"
+    );
+    // The high end exactly at the budget is within it: shown on it.
+    assert_eq!(
+        slower_row_words(9.0, 8.0, 10.0, 10.0),
+        "slower 9.0 % (8.0–10 %)"
+    );
+    // The high end just under it never shows on it either.
+    assert_eq!(
+        slower_row_words(9.0, 8.0, 9.996, 10.0),
+        "slower 9.0 % (8.0–9.99 %)"
+    );
+    // Both ends straddling it, each a hair away: each on its own side.
+    assert_eq!(
+        slower_row_words(10.0, 9.97, 10.02, 10.0),
+        "slower 10 % (9.97–10.02 %)"
+    );
+    // The estimate a hair past it: on its own side too.
+    assert_eq!(
+        slower_row_words(10.3, 10.04, 10.45, 10.0),
+        "slower 10.30 % (10.04–10.45 %)"
+    );
+    // Far from the budget: the row's own words, the 2 % line still kept.
+    assert_eq!(
+        slower_row_words(6.2, 5.6, 6.8, 10.0),
+        "slower 6.2 % (5.6–6.8 %)"
+    );
+    assert_eq!(
+        slower_row_words(3.0, 2.04, 4.0, 10.0),
+        "slower 3.0 % (2.04–4.0 %)"
+    );
+    // From 100 % slower: the ratio, never on the budget from the wrong side.
+    assert_eq!(slower_row_words(140.0, 130.0, 150.0, 10.0), "2.4× as slow");
+    assert_eq!(
+        slower_row_words(200.3, 190.0, 210.0, 200.0),
+        "3.01× as slow"
+    );
     // Over 100 %, the budget too reads "N× as slow".
     assert_eq!(amount(200), "3× as slow");
     assert_eq!(amount(250), "3.5× as slow");

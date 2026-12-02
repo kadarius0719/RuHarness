@@ -297,6 +297,19 @@ impl UnitView {
         self.report.no_test_possible && self.driver == DriverState::None
     }
 
+    /// Its Rust came from a steered try whose note the harness wrote from
+    /// the Speed measurement ([`harness_core::attempts::speed_note_by`]):
+    /// its words read "(made faster)" where a hand-noted try's read
+    /// "(steered)".
+    pub fn made_faster(&self) -> bool {
+        match &self.provenance {
+            ProvenanceView::Steered(id) => self
+                .attempt(id)
+                .is_some_and(|a| harness_core::attempts::speed_note_by(&a.record)),
+            _ => false,
+        }
+    }
+
     /// The attempt with `id`.
     pub fn attempt(&self, id: &str) -> Option<&AttemptView> {
         self.attempts.iter().find(|a| a.record.id == id)

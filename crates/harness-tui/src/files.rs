@@ -314,6 +314,9 @@ pub enum Origin {
     Pipeline,
     /// A steer attempt (a reviewer's note guided it).
     Steered,
+    /// A steer attempt whose note the harness wrote from the Speed
+    /// measurement (Make it faster).
+    Faster,
     /// A chat-requested attempt (docs/CHAT-PANE-DESIGN.md §4.2).
     Chat,
     /// A hand edit.
@@ -569,6 +572,7 @@ impl UnitState {
             UnitState::Failing => "failing".into(),
             UnitState::Migrated(Origin::Pipeline) => "done".into(),
             UnitState::Migrated(Origin::Steered) => "done (steered)".into(),
+            UnitState::Migrated(Origin::Faster) => "done (made faster)".into(),
             UnitState::Migrated(Origin::Chat) => "done (asked in chat)".into(),
             UnitState::Migrated(Origin::Human) => "done (by hand)".into(),
             UnitState::OriginUnknown => "done".into(),
@@ -932,6 +936,7 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     if done && r.fresh_green() {
         return match &unit.provenance {
             ProvenanceView::Pipeline(_) => UnitState::Migrated(Origin::Pipeline),
+            ProvenanceView::Steered(_) if unit.made_faster() => UnitState::Migrated(Origin::Faster),
             ProvenanceView::Steered(_) => UnitState::Migrated(Origin::Steered),
             ProvenanceView::Chat(_) => UnitState::Migrated(Origin::Chat),
             ProvenanceView::Human { .. } => UnitState::Migrated(Origin::Human),

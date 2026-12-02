@@ -6793,6 +6793,9 @@ pub fn provenance_words(unit: &UnitView) -> String {
         ProvenanceView::None => "no try produced it".into(),
         ProvenanceView::Pipeline(id) => format!("from try {}", short_id(id)),
         ProvenanceView::Ambiguous(ids) => format!("from one of {} tries alike", ids.len()),
+        ProvenanceView::Steered(id) if unit.made_faster() => {
+            format!("from try {} (made faster)", short_id(id))
+        }
         ProvenanceView::Steered(id) => format!("from try {} (steered)", short_id(id)),
         ProvenanceView::Chat(id) => format!("from try {} (asked in chat)", short_id(id)),
         ProvenanceView::Human { attempt, origin } if attempt == origin => {
@@ -7226,6 +7229,8 @@ pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
     match &unit.provenance {
         // In words (fix pass, item 10): the try the unit's Rust came from.
         ProvenanceView::Pipeline(p) if p == id => tags.push("in use".into()),
+        // A speed try: its "faster try ← …" below says how it was made.
+        ProvenanceView::Steered(p) if p == id && unit.made_faster() => tags.push("in use".into()),
         ProvenanceView::Steered(p) if p == id => tags.push("in use (steered)".into()),
         ProvenanceView::Chat(p) if p == id => tags.push("in use".into()),
         ProvenanceView::Human { attempt, .. } if attempt == id => {

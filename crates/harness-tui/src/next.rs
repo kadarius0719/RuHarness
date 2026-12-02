@@ -232,6 +232,17 @@ impl App {
                         ),
                         Some(Action::ChooseAttempt(id.to_string())),
                     )
+                } else if self.callers_recheck_together(id) {
+                    // The tool row's one Re-check of every piece behind
+                    // takes them (and the features): named from here.
+                    advice(
+                        format!(
+                            "Re-check the {} that call{} it",
+                            crate::app::pieces_words(callers.len()),
+                            if callers.len() == 1 { "s" } else { "" }
+                        ),
+                        Some(Action::Act(Act::RecheckBehind)),
+                    )
                 } else if let Some(first) = callers.first() {
                     advice(
                         format!(
@@ -913,6 +924,17 @@ impl App {
             })
             .map(|(u, _)| u.unit.id.clone())
             .collect()
+    }
+
+    /// The pieces that call piece `id` and need a re-check because of it
+    /// are all among those the one Re-check of every piece behind takes
+    /// (`harness verify --behind`, the tool row's): then that act is the
+    /// piece's way to them. Without a features file it takes none, and each
+    /// caller is opened and re-checked on its own.
+    pub fn callers_recheck_together(&self, id: &str) -> bool {
+        let callers = self.callers_to_recheck(id);
+        let behind = self.behind_pieces();
+        !callers.is_empty() && callers.iter().all(|c| behind.contains(c))
     }
 
     /// Piece `id`'s Speed rows are out of date because its own Rust changed.

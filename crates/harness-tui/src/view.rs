@@ -1563,10 +1563,20 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             width,
         )));
     }
-    // Its speed against the budget: accepted as it is, or raised.
+    // Its speed against the budget, and what to do about it: once a choice
+    // is made, only the line that says so (docs/SPEED-BUDGET-DESIGN.md, "As
+    // built: after the first live run").
+    use harness_core::perf::budget::{self, Standing};
     let standing = app.speed.standing(&unit.unit.id);
-    if let Some(s) = standing {
-        use harness_core::perf::budget::{self, Standing};
+    // A faster (or changed) try waiting for its Accept.
+    let waiting = app.shown_attempt().is_none() && unit.changed_try().is_some();
+    // Its rows out of date: the Next line says what to do, nothing else.
+    let stale = app
+        .speed
+        .unit(&unit.unit.id)
+        .is_some_and(|u| u.rows.iter().any(|r| !r.out_of_date.is_empty()));
+    let accepted = standing.is_some_and(|s| s.standing == Standing::Accepted);
+    if let Some(s) = standing.filter(|s| s.standing == Standing::Accepted || !(waiting || stale)) {
         let percent = app.speed.assessment.as_ref().and_then(|a| a.percent);
         let words = budget::standing_words(s, percent, true);
         let (text, style) = match s.standing {
@@ -1616,18 +1626,19 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         }
     }
     let mut advice = app.speed.advice(unit, !app.config.providers.is_empty());
-    // Accepted as it is: nothing asks to change it.
-    if standing.is_some_and(|s| s.standing == harness_core::perf::budget::Standing::Accepted)
-        && advice.differences.is_empty()
-    {
+    // A slower piece's way to change it is said only while it is raised and
+    // nothing waits: accepted, a try waiting, its rows out of date or not
+    // raised at all (within the budget), nothing asks to change it.
+    let raised = standing.is_some_and(|s| s.standing.raised());
+    if advice.differences.is_empty() && (accepted || waiting || stale || !raised) {
         advice.next = None;
         advice.change = None;
     }
     for d in &advice.differences {
         lines.extend(wrapped(d, width, bad()));
     }
-    // Speed's own lead-in to how to change the Rust (the unit's Next step
-    // above points here): no "Next:" of its own beside "Next step:".
+    // A difference's lead-in to how to change the Rust (the unit's Next
+    // step above points here): no "Next:" of its own beside "Next step:".
     if let Some(next) = &advice.next {
         lines.extend(wrapped(next, width, bold()));
     }
@@ -2983,10 +2994,59 @@ impl<'r> SpeedSection<'_, 'r> {
                 }
                 _ => Vec::new(),
             };
-            self.lines
-                .extend(speed_row_lines(row, &mark, self.column, self.width, &tail));
+            // Its numbers in the budget's rounding when a reading follows
+            // them, so the two never seem to disagree.
+            let shown = if tail.is_empty() {
+                None
+            } else {
+                budget_rounded(self.model, &side, row)
+            };
+            self.lines.extend(speed_row_lines(
+                shown.as_ref().unwrap_or(row),
+                &mark,
+                self.column,
+                self.width,
+                &tail,
+            ));
         }
     }
+}
+
+/// `row` with its "slower" answer in the budget's rounding
+/// ([`harness_core::perf::budget::slower_row_words`]) when a budget is set
+/// and the program's reading against it is said at the row's end: `slower
+/// 11 % (10.04–11 %) · over your budget`, never `(10–11 %)` against a
+/// budget of 10 %. `None` (the row's own words) on every other row.
+fn budget_rounded(
+    model: &speed::SpeedModel,
+    side: &speed::SideKey,
+    row: &speed::SpeedRow,
+) -> Option<speed::SpeedRow> {
+    use harness_core::perf::{budget, words::SHORT_WIDTH};
+    if !row.out_of_date.is_empty() || row.words.answer != "slower" {
+        return None;
+    }
+    let percent = model.assessment.as_ref()?.percent?;
+    model.reading_of(side, &row.workload)?.reading.short()?;
+    let (x, low, high) = row.words.shift?;
+    let answer = budget::slower_row_words(x, low, high, percent as f64);
+    // A row on several cores keeps its mark in place of the interval, as
+    // its own short form does.
+    let answer = if speed::is_parallel(&row.words) {
+        let head = speed::split_interval(&answer).0.to_string();
+        let marked = format!("{head} · parallel");
+        if width_of(&marked) <= SHORT_WIDTH {
+            marked
+        } else {
+            head
+        }
+    } else {
+        answer
+    };
+    let mut shown = row.clone();
+    shown.words.short = answer.clone();
+    shown.words.wide = answer;
+    Some(shown)
 }
 
 /// The Speed View (docs/PERF-DESIGN.md §3.11): the header the rows record,
@@ -3059,13 +3119,8 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
     for h in &model.header {
         lines.extend(wrapped(h, width, label_role()));
     }
-    if model.measuring {
-        lines.extend(wrapped(
-            "The harness is measuring speed now — rows appear as each finishes.",
-            width,
-            notice(),
-        ));
-    }
+    // While a measurement runs, the Next line above says so (and that rows
+    // appear as each finishes): not said twice.
     for e in &model.errors {
         lines.extend(wrapped(e, width, bold()));
     }
@@ -11152,6 +11207,76 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(screen.contains("· 1 out of date — see Speed"), "{screen}");
     }
 
+    /// Every group lists its workloads in the workloads file's order (the
+    /// first live run: one piece read `hc9-big` then `hc12-big`, the next
+    /// the reverse), at 54 columns and wide; the pieces stay worst first
+    /// and a piece's header still names its worst row.
+    #[test]
+    fn every_group_lists_its_workloads_in_the_files_order() {
+        let app = app_of("targets/zopfli", "speed-order");
+        let mut app = write_speed_golden(&app);
+        let file_order = ["big-text", "many-small", LONG_WORKLOAD];
+        for width in [80u16, 160] {
+            app.select(Selection::Speed);
+            let screen = text(&render(&mut app, width, 40));
+            let view: Vec<&str> = screen.lines().filter_map(|l| l.split('│').nth(3)).collect();
+            // Each group's rows, under its heading, in the order shown.
+            let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+            for l in &view {
+                if let Some(w) = l
+                    .strip_prefix("  ")
+                    .and_then(|r| r.split_whitespace().next())
+                {
+                    if !l.starts_with("    ") && file_order.contains(&w) {
+                        if let Some(g) = groups.last_mut() {
+                            g.1.push(w.to_string());
+                        }
+                        continue;
+                    }
+                }
+                if !l.starts_with(' ') && !l.trim().is_empty() {
+                    groups.push((l.trim().to_string(), Vec::new()));
+                }
+            }
+            let mut seen = 0;
+            for (heading, rows) in &groups {
+                if rows.is_empty() {
+                    continue;
+                }
+                seen += 1;
+                let want: Vec<&str> = file_order
+                    .iter()
+                    .copied()
+                    .filter(|w| rows.iter().any(|r| r == w))
+                    .collect();
+                assert_eq!(rows, &want, "{width}: {heading}\n{screen}");
+            }
+            assert_eq!(seen, 3, "the C, as it stands, u001: {screen}");
+            let u001: Vec<&String> = groups
+                .iter()
+                .find(|(h, _)| h == "u001-katajainen")
+                .map(|(_, r)| r.iter().collect())
+                .unwrap_or_else(|| panic!("{screen}"));
+            assert_eq!(u001, ["big-text", "many-small", LONG_WORKLOAD], "{screen}");
+        }
+        // The piece's header names its worst row, as before.
+        assert_eq!(
+            app.speed
+                .unit("u001-katajainen")
+                .unwrap()
+                .worst()
+                .unwrap()
+                .workload,
+            "big-text"
+        );
+        app.select(Selection::Unit("u001-katajainen".into()));
+        let screen = text(&render(&mut app, 160, 40));
+        assert!(
+            screen.contains("Speed: slower 6.2 % on big-text"),
+            "{screen}"
+        );
+    }
+
     /// [`write_speed_results`] with the C's row on big-text measured on a
     /// busy computer: a fifth of each run's work on the slower cores, at
     /// load 18.
@@ -11387,8 +11512,10 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // records no attempt: commit, edit, verify).
         app.select(Selection::Unit("u001-katajainen".into()));
         let screen = text(&render(&mut app, 200, 50));
+        // No lead-in naming a folder to commit: the way to change it alone.
         assert!(
-            screen.contains("The harness times the Rust in use."),
+            !screen.contains("The harness times the Rust in use")
+                && !screen.contains("note these numbers"),
             "{screen}"
         );
         assert!(
@@ -12340,9 +12467,13 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(big(&app).out_of_date, ["can't check while measuring"]);
         assert_eq!(big(&app).out_of_date_tokens, ["measuring"]);
         app.select(Selection::Speed);
+        // Said once, on the Next line.
+        let wide = text(&render(&mut app, 200, 40));
+        assert!(wide.contains("Next: Measuring speed — "), "{wide}");
+        assert_eq!(wide.matches("rows appear as each").count(), 1, "{wide}");
         let screen = text(&render(&mut app, 80, 40));
         assert!(
-            screen.contains("The harness is measuring speed now"),
+            !screen.contains("The harness is measuring speed now"),
             "{screen}"
         );
         // The summary says what runs in the screen's words, never the

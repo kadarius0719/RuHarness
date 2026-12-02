@@ -20,8 +20,8 @@
 │      ◉ Comp…kly holds││  many-small                too short to time         │
 │      ◌ Show…elp all C││u001-katajainen                                       │
 │      ◌ Repo…ile all C││  big-text                  slower 6.2 % (5.6–6.8 %)  │
-│    Speed (1 of 1)    ││  compress-a-big-text-file  slower 6.2 % · parallel   │
-│  ▸ src/ ✓0/13 (+1 ✓?)││  many-small                too short to time         │
+│    Speed (1 of 1)    ││  many-small                too short to time         │
+│  ▸ src/ ✓0/13 (+1 ✓?)││  compress-a-big-text-file  slower 6.2 % · parallel   │
 │                      ││                                                      │
 │                      ││Move to a row (Tab, then ↓) to read its full words.   │
 │                      ││                                                      │

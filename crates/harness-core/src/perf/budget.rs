@@ -1168,6 +1168,30 @@ pub fn figure_words(f: &Figure, budget: f64) -> String {
     )
 }
 
+/// A "slower" row's answer as the cockpit's Speed rows give it when the
+/// program's reading against a budget of `budget` percent follows it, with
+/// the budget as the rounding boundary as [`figure_words`] has it:
+/// `slower 11 % (10.04–11 %)` where the row's own words say `slower 11 %
+/// (10–11 %)`, so no number on the row sits on the budget from the wrong
+/// side of the reading after it. The estimate keeps that rule too (a narrow
+/// row shows it without its interval: `slower 10.30 %`), and the row's own
+/// 2 % line stays a boundary of the ends. From 100 % slower, `2.4× as slow`
+/// (its ends are the reading's to give). `estimate`, `low` and `high` are
+/// in percent.
+pub fn slower_row_words(estimate: f64, low: f64, high: f64, budget: f64) -> String {
+    if estimate >= 99.95 {
+        return format!("{}× as slow", ratio_end(estimate, budget));
+    }
+    let ends = [budget, TIME_MARGIN];
+    let (a, b) = (words::end(low, &ends), words::end(high, &ends));
+    let interval = if a == b {
+        format!("({a} %)")
+    } else {
+        format!("({a}–{b} %)")
+    };
+    format!("slower {} % {interval}", words::end(estimate, &[budget]))
+}
+
 /// An estimate alone: `13 %`, or `3.7× as slow`.
 pub fn estimate_words(x: f64) -> String {
     if x >= 99.95 {

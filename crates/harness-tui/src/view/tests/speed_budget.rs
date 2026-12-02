@@ -804,6 +804,107 @@ fn the_chat_brief_knows_the_budget() {
     }
 }
 
+/// `app`'s big-text rows with the Rust's runs scaled so the interval's low
+/// end lies just above 10 % (as the first live run's `hc12-big`, shown
+/// `slower 11 % (10–11 %)` against a budget of 10 %): the program as it
+/// stands's row, and u001's own. The app read again.
+fn just_past_ten(app: &App) -> App {
+    let perf = perf_dir(app);
+    let unit_path = res::unit_path(&perf, U);
+    let mut unit = res::read_unit(&unit_path, U).unwrap().unwrap();
+    let row = unit
+        .rows
+        .iter_mut()
+        .find(|r| r.workload == "big-text")
+        .unwrap();
+    let base = row.c.clone().unwrap();
+    let scaled = |s: f64| -> Vec<res::Run> {
+        base.iter()
+            .map(|r| {
+                let cycles = (r.cycles.unwrap() as f64 * (1.0 + s)) as u64;
+                res::Run {
+                    cycles: Some(cycles),
+                    p_cycles: Some(cycles),
+                    cpu_us: Some(cycles / 3_200),
+                    wall_us: Some(cycles / 3_200 + 5_000),
+                    ..r.clone()
+                }
+            })
+            .collect()
+    };
+    let values = |runs: &[res::Run]| -> Vec<Option<f64>> {
+        runs.iter().map(|r| r.cycles.map(|v| v as f64)).collect()
+    };
+    let low = |runs: &[res::Run]| {
+        harness_core::perf::stats::hodges_lehmann(&values(&base), &values(runs))
+            .unwrap()
+            .percent_interval()
+            .0
+    };
+    let other = (0..5_000)
+        .map(|i| scaled(0.09 + i as f64 * 0.00001))
+        .find(|runs| (10.001..10.04).contains(&low(runs)))
+        .expect("a factor with its low end just past 10 %");
+    row.other = Some(other.clone());
+    res::write_unit(&unit_path, &unit).unwrap();
+    let path = res::program_path(&perf);
+    let mut program = res::read_program(&path).unwrap().unwrap();
+    for r in program
+        .as_it_stands
+        .iter_mut()
+        .filter(|r| r.workload == "big-text")
+    {
+        // The same C runs (the helper writes both alike).
+        assert_eq!(values(r.c.as_deref().unwrap()), values(&base));
+        r.other = Some(other.clone());
+    }
+    res::write_program(&path, &program).unwrap();
+    crate::app::tests::app_of_path(&app.config.target)
+}
+
+/// A row's numbers never seem to contradict the reading after them (the
+/// first live run): with a budget of 10 % and a low end of 10.0x, the row
+/// shows `10.0x`, never `(10–11 %) · over your budget` — the program as it
+/// stands's row, and one piece's row where it stands for the program — at
+/// 54 columns and wide. Rows with no reading keep their own words.
+#[test]
+fn a_rows_interval_agrees_with_the_reading_after_it() {
+    for (tag, heading) in [
+        (
+            "budget-rounding",
+            "As it stands (1 of 2 pieces — 1 left out)",
+        ),
+        ("budget-rounding-one", U),
+    ] {
+        let app = if heading == U {
+            one_piece(tag)
+        } else {
+            slower(tag)
+        };
+        let app = just_past_ten(&app);
+        let mut app = with_budget(&app, &percent(Some(10)));
+        for width in [54, 120] {
+            let (lines, _) = speed_lines(&mut app, width);
+            let row = row_after(&lines, heading, "big-text");
+            assert!(row.ends_with("· over your budget"), "{width}: {row}");
+            assert!(!row.contains("(10–"), "{width}: {row}");
+            assert!(!row.contains("slower 10 %"), "{width}: {row}");
+            if width == 120 {
+                assert!(row.contains("slower 11 % (10.0"), "{width}: {row}");
+            }
+        }
+        if heading == U {
+            continue;
+        }
+        // u001's own row here has no reading (the program's row has it):
+        // its own words, as before.
+        let (lines, _) = speed_lines(&mut app, 120);
+        let own = row_after(&lines, U, "big-text");
+        assert!(own.contains("slower 11 % (10–11 %)"), "{own}");
+        assert!(!own.contains("budget"), "{own}");
+    }
+}
+
 /// A real project's Speed pane, as text, at 54 columns and wide: read-only,
 /// for a person's check (`RUHARNESS_SPEED_TARGET=<project>
 /// RUHARNESS_SPEED_TOOL=<tool> cargo test -p harness-tui --lib

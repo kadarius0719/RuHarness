@@ -110,8 +110,7 @@ impl SpeedRow {
 pub struct Advice {
     /// Each difference, a fact in words.
     pub differences: Vec<String>,
-    /// The next step: after a difference, "Compare the outputs; then …";
-    /// on a slower row, "perf times the Rust in use. …".
+    /// The next step after a difference: "Compare the outputs; then …".
     pub next: Option<String>,
     /// How to change the unit's Rust, from where it came from.
     pub change: Option<String>,
@@ -172,28 +171,20 @@ pub fn change_words(unit: &UnitView, has_provider: bool, ledger_rel: &str) -> St
     )
 }
 
-/// How a slower piece's Rust is made faster when a model made it
-/// (docs/SPEED-BUDGET-DESIGN.md §4): the act on its menu, and the path after
-/// it. `None` for a hand edit or code no recorded try made: [`change_words`]
-/// says their way. Without a provider the act is greyed, in the cockpit's
-/// own words.
-pub fn faster_words(unit: &UnitView, has_provider: bool) -> Option<String> {
+/// What a raised slower piece's View says when a model made its Rust
+/// (docs/SPEED-BUDGET-DESIGN.md §4): its two choices, in one sentence. The
+/// act's own card says what Make it faster does.
+pub const FASTER_GUIDANCE: &str =
+    "Make it faster — ask in chat, or Accept its speed as it is: both are on this piece's menu.";
+
+/// How a slower piece's Rust is made faster when a model made it: the one
+/// sentence [`FASTER_GUIDANCE`]. `None` for a hand edit or code no recorded
+/// try made: [`change_words`] says their way. (Without a provider the act
+/// is greyed on the menu, which says why.)
+pub fn faster_words(unit: &UnitView) -> Option<String> {
     // A model's try made the Rust in use (harness-core's rule): the act
     // continues it.
-    if !matches!(unit.in_use, Some(Ok(_))) {
-        return None;
-    }
-    let way = "choose Make it faster — ask in chat, on this piece's menu: a model changes its \
-                Rust from these numbers and the judge checks it behaves the same; then accept the \
-                faster try and measure this piece again";
-    Some(if has_provider {
-        way.to_string()
-    } else {
-        format!(
-            "Make it faster is greyed: {} — with one, {way}",
-            crate::model::NO_PROVIDER
-        )
-    })
+    matches!(unit.in_use, Some(Ok(_))).then(|| FASTER_GUIDANCE.to_string())
 }
 
 /// A unit's rows.
@@ -201,8 +192,24 @@ pub fn faster_words(unit: &UnitView, has_provider: bool) -> Option<String> {
 pub struct UnitSpeed {
     /// The unit.
     pub id: String,
-    /// Its rows, worst first, out-of-date rows last.
+    /// Its rows, in the workloads file's order (as the C's and the program
+    /// as it stands's).
     pub rows: Vec<SpeedRow>,
+}
+
+impl UnitSpeed {
+    /// Its worst row: the worst of its current rows, else the worst of
+    /// its out-of-date ones — what its header and the summary name, and
+    /// what orders the pieces worst first.
+    pub fn worst(&self) -> Option<&SpeedRow> {
+        self.rows.iter().min_by(|a, b| {
+            a.out_of_date
+                .is_empty()
+                .cmp(&b.out_of_date.is_empty())
+                .reverse()
+                .then(words::worst_first(&a.words, &b.words))
+        })
+    }
 }
 
 /// Speed, built from a snapshot.
@@ -492,22 +499,17 @@ impl SpeedModel {
                  again"
                     .into(),
             );
-        } else if u.rows.iter().any(|r| {
-            r.out_of_date.is_empty() && matches!(r.words.answer, "slower" | "probably-slower")
-        }) {
-            advice.next = Some(format!(
-                "The harness times the Rust in use. If speed matters here — note these numbers first (or \
-                 commit {}/perf/): measuring again replaces them —",
-                self.ledger_rel
-            ));
-        }
-        if !advice.differences.is_empty() {
             advice.change = Some(change_words(unit, has_provider, &self.ledger_rel));
-        } else if advice.next.is_some() {
+        } else if u
+            .rows
+            .iter()
+            .any(|r| r.out_of_date.is_empty() && r.words.answer == "slower")
+        {
             // A slower row: a model's Rust is made faster by the act
-            // (docs/SPEED-BUDGET-DESIGN.md §4); a hand edit's as before.
+            // (docs/SPEED-BUDGET-DESIGN.md §4); a hand edit's as before. The
+            // View says it only while the piece is raised and nothing waits.
             advice.change = Some(
-                faster_words(unit, has_provider)
+                faster_words(unit)
                     .unwrap_or_else(|| change_words(unit, has_provider, &self.ledger_rel)),
             );
         }
@@ -602,7 +604,7 @@ impl SpeedModel {
     /// cores, "k of n workloads" and "out of date" — each within 54 columns.
     pub fn unit_header(&self, id: &str) -> Option<(String, String)> {
         let u = self.unit(id)?;
-        let worst = u.rows.first()?;
+        let worst = u.worst()?;
         let short = worst.words.short.as_str();
         let short = short.strip_suffix(" · parallel").unwrap_or(short);
         let (head, _) = split_interval(short);
@@ -650,7 +652,7 @@ impl SpeedModel {
                 };
                 let mut stale = 0;
                 for u in &self.units {
-                    let Some(worst) = u.rows.first() else {
+                    let Some(worst) = u.worst() else {
                         continue;
                     };
                     bump(summary_kind(worst.words.answer));
@@ -1222,13 +1224,9 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
                         word(r, Side::Unit(id), RowKind::Unit, replaces.clone())
                     })
                     .collect();
-                rows.sort_by(|a, b| {
-                    a.out_of_date
-                        .is_empty()
-                        .cmp(&b.out_of_date.is_empty())
-                        .reverse()
-                        .then(words::worst_first(&a.words, &b.words))
-                });
+                // In the workloads file's order, as every other group: a
+                // person reads down a column.
+                rows.sort_by_key(|r| order(&r.workload));
                 if !rows.is_empty() {
                     model.units.push(UnitSpeed {
                         id: id.clone(),
@@ -1259,12 +1257,10 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
             .chain(model.units.iter().flat_map(|u| &u.rows))
             .map(|r| &r.row),
     );
-    model
-        .units
-        .sort_by(|a, b| match (a.rows.first(), b.rows.first()) {
-            (Some(x), Some(y)) => words::worst_first(&x.words, &y.words),
-            _ => std::cmp::Ordering::Equal,
-        });
+    model.units.sort_by(|a, b| match (a.worst(), b.worst()) {
+        (Some(x), Some(y)) => words::worst_first(&x.words, &y.words),
+        _ => std::cmp::Ordering::Equal,
+    });
     model.group = if model.units.is_empty() && model.program_rows.is_empty() {
         if model.c_rows.is_empty() {
             Group::NotYetRun

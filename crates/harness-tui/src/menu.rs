@@ -927,14 +927,27 @@ impl App {
             Selection::Unit(_) | Selection::Crate(_) => {
                 if let Some(u) = owner {
                     // The pieces that call it, out of date because its Rust
-                    // changed: the way to each one's Re-check.
+                    // changed: the tool row's one Re-check of every piece
+                    // behind when it takes them all, else the way to each
+                    // one's own Re-check.
                     if matches!(sel, Selection::Unit(_)) {
-                        for id in self.callers_to_recheck(&self.snapshot.units[u].unit.id) {
-                            items.push(item(
-                                format!("Open piece {id}"),
-                                Action::OpenUnit(id),
+                        let id = self.snapshot.units[u].unit.id.clone();
+                        if self.callers_recheck_together(&id) {
+                            let n = self.behind_pieces().len();
+                            items.push(self.act_item(
+                                recheck_behind_label(n),
+                                Act::RecheckBehind,
+                                None,
                                 None,
                             ));
+                        } else {
+                            for id in self.callers_to_recheck(&id) {
+                                items.push(item(
+                                    format!("Open piece {id}"),
+                                    Action::OpenUnit(id),
+                                    None,
+                                ));
+                            }
                         }
                     }
                     self.unit_items(u, false, &mut items);

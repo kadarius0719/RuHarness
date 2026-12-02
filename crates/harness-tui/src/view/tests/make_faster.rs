@@ -206,15 +206,23 @@ fn the_act_is_offered_and_asks_in_a_plain_sentence() {
     for width in [54, 120] {
         let flat = view_lines(&mut app, width).join(" ");
         let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Raised, nothing waiting: its two choices, in one sentence.
         assert!(
             flat.contains(
-                "choose Make it faster — ask in chat, on this piece's menu: a model changes its \
-                 Rust from these numbers and the judge checks it behaves the same; then accept \
-                 the faster try and measure this piece again"
+                "Make it faster — ask in chat, or Accept its speed as it is: both are on this \
+                 piece's menu."
             ),
             "{width}: {flat}"
         );
-        assert!(!flat.contains("note about speed"), "{flat}");
+        for gone in [
+            "note about speed",
+            "The harness times the Rust in use",
+            "note these numbers",
+            "/perf/",
+            "a model changes its Rust from these numbers",
+        ] {
+            assert!(!flat.contains(gone), "{width}: {gone}: {flat}");
+        }
     }
     // A piece that is not slower: not offered.
     let mut fast = slower("faster-not-offered");
@@ -858,6 +866,241 @@ fn the_cards_of_a_speed_try_and_its_piece() {
             .any(|l| l == &format!("Its faster try a-26dc: {FASTER_FAILED}.")),
         "{card:#?}"
     );
+}
+
+/// The piece's View in one flat line at `width` columns of View.
+fn flat_view(app: &mut App, width: u16) -> String {
+    app.focus = crate::app::Focus::View;
+    app.select(Selection::Unit(U.into()));
+    view_lines(app, width)
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Once a choice is made the piece says only that (the first live run):
+/// a faster try waiting — only its line, in the View and on the card; its
+/// speed accepted — only the accepted line; its rows out of date — only
+/// the Next line. Raised with nothing waiting: one sentence. Never the
+/// folder to commit. At 54 columns and wide.
+#[test]
+fn once_a_choice_is_made_the_piece_says_only_that() {
+    let base = slower("faster-said-once");
+    let guidance = crate::speed::FASTER_GUIDANCE;
+    let gone = [
+        "The harness times the Rust in use",
+        "note these numbers",
+        "measuring again replaces them",
+        "a model changes its Rust from these numbers",
+    ];
+    // A faster try waiting: its line alone.
+    let mut app = add_try(&base, FASTER, "green", true, false);
+    for width in [54, 120] {
+        let flat = flat_view(&mut app, width);
+        assert!(
+            flat.contains("Its faster try a-26dc passed every check — it waits for your Accept"),
+            "{width}: {flat}"
+        );
+        assert!(!flat.contains("Its speed:"), "{width}: {flat}");
+        assert!(!flat.contains(guidance), "{width}: {flat}");
+        for g in gone {
+            assert!(!flat.contains(g), "{width}: {g}: {flat}");
+        }
+    }
+    let card = crate::explain::explain(&app, &Selection::Unit(U.into())).card;
+    assert!(
+        !card.iter().any(|l| l.starts_with("Its speed:")),
+        "{card:#?}"
+    );
+    // Raised, nothing waiting: the one sentence, once.
+    let mut app = drop_try(&app, FASTER);
+    for width in [54, 120] {
+        let flat = flat_view(&mut app, width);
+        assert_eq!(flat.matches(guidance).count(), 1, "{width}: {flat}");
+        for g in gone {
+            assert!(!flat.contains(g), "{width}: {g}: {flat}");
+        }
+    }
+    // Its speed accepted as it is: the accepted line alone.
+    let entry = app.speed.accept_preview(U).unwrap();
+    let path = harness_core::perf::budget::budget_path(&harness_core::perf::perf_dir(
+        &harness_core::ledger::Ledger::new(&app.config.target),
+    ));
+    harness_core::perf::budget::write_budget(
+        &path,
+        &harness_core::perf::budget::Budget {
+            percent: None,
+            accepted: vec![harness_core::perf::budget::Accepted {
+                on: "2026-12-01".into(),
+                ..entry
+            }],
+        },
+    )
+    .unwrap();
+    let mut app = reread(&app);
+    for width in [54, 120] {
+        let flat = flat_view(&mut app, width);
+        assert!(
+            flat.contains("Its speed: accepted as it is"),
+            "{width}: {flat}"
+        );
+        assert!(!flat.contains(guidance), "{width}: {flat}");
+    }
+    std::fs::remove_file(&path).unwrap();
+    // Its rows out of date (its Rust changed): only the Next line says
+    // what to do.
+    let mut app = changed_rust(&app);
+    for width in [54, 120] {
+        let flat = flat_view(&mut app, width);
+        assert!(
+            flat.contains("Next: Measure this piece's speed — its Rust changed"),
+            "{width}: {flat}"
+        );
+        assert!(!flat.contains(guidance), "{width}: {flat}");
+        assert!(!flat.contains("Its speed:"), "{width}: {flat}");
+    }
+}
+
+/// u-tree and u-lz77 call u001, and need a re-check because its Rust
+/// changed; with `behind`, both are among the pieces the one Re-check of
+/// every piece behind takes (their Rust in use, their features behind on
+/// the program as it stands).
+fn callers_out_of_date(app: &mut App, behind: bool) {
+    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+    for id in ["u-tree", "u-lz77"] {
+        let i = app
+            .snapshot
+            .units
+            .iter()
+            .position(|u| u.unit.id == id)
+            .unwrap();
+        app.files.units[i].state = UnitState::Attention(Cause::CalleeChanged(vec![U.into()]));
+        if !behind {
+            continue;
+        }
+        let u = &mut app.snapshot.units[i];
+        let name = format!("{}_rs", id.replace('-', "_"));
+        u.unit.status = harness_core::plan::UnitStatus::Verified;
+        u.unit
+            .oracle
+            .get_or_insert_with(Default::default)
+            .insert("rust_crate".into(), toml::Value::String(name.clone()));
+        std::fs::create_dir_all(ledger.unit_dir(id).join(&name)).unwrap();
+        u.report.features = Some(harness_core::features::Coverage::Behind(vec![
+            "program".into()
+        ]));
+    }
+}
+
+/// After its faster try is accepted, the piece's Next line and its
+/// recommended item are the one Re-check the person uses on the tool row
+/// (every piece behind, and the features), worded from the piece; no
+/// "Open piece …" per caller. The callers' own Next lines are their own.
+#[test]
+fn the_callers_are_re_checked_together_from_the_piece() {
+    use crate::app::Act;
+    let mut app = slower("faster-callers");
+    callers_out_of_date(&mut app, true);
+    let behind = app.behind_pieces();
+    assert!(
+        behind.contains(&"u-tree".to_string()) && behind.contains(&"u-lz77".to_string()),
+        "{behind:?}"
+    );
+    let next = piece_next(&app);
+    assert_eq!(next.line(), "Next: Re-check the 2 pieces that call it");
+    assert_eq!(next.action, Some(Action::Act(Act::RecheckBehind)));
+    app.select(Selection::Unit(U.into()));
+    let mut items = app.menu_items();
+    crate::menu::recommend(&mut items, Some(&next));
+    // The tool row's label for it.
+    let label = crate::menu::recheck_behind_label(behind.len());
+    assert!(
+        label.ends_with("pieces not yet checked on the program as it stands"),
+        "{label}"
+    );
+    assert_eq!(items[0].label, label);
+    assert_eq!(items[0].greyed, None);
+    assert!(
+        !items.iter().any(|i| i.label.starts_with("Open piece")),
+        "{:#?}",
+        items.iter().map(|i| &i.label).collect::<Vec<_>>()
+    );
+    // The same act as on the tool row: its dialog.
+    let tool_items = {
+        app.select(Selection::Project);
+        app.menu_items()
+    };
+    let tool = tool_items.iter().find(|i| i.label == label).unwrap();
+    assert_eq!(tool.action, items[0].action);
+    // On screen, at 54 columns and wide.
+    for width in [54, 120] {
+        let flat = flat_view(&mut app, width);
+        assert!(
+            flat.contains("Next: Re-check the 2 pieces that call it"),
+            "{width}: {flat}"
+        );
+        assert!(!flat.contains("then Re-check with the judge"), "{flat}");
+    }
+    // Without the act taking them (no features file to re-check): each
+    // caller opened, as before.
+    let mut app = slower("faster-callers-alone");
+    callers_out_of_date(&mut app, false);
+    let next = piece_next(&app);
+    assert_eq!(
+        next.line(),
+        "Next: Re-check the 2 pieces that call it — open u-lz77, then Re-check with the judge"
+    );
+}
+
+/// A piece whose Rust came from a faster try reads "(made faster)" — in
+/// the tree, on its View and its card; a hand-noted try keeps "(steered)".
+#[test]
+fn a_piece_made_faster_says_so() {
+    // The try `speed` made is the Rust in use (its candidate is the crate).
+    let in_use = |speed: bool, tag: &str| -> App {
+        let base = slower(tag);
+        let crate_digest = base.snapshot.unit(U).unwrap().crate_digest.clone().unwrap();
+        let app = add_try(&base, FASTER, "green", speed, true);
+        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+        let dir = attempts::attempt_dir(&ledger, U, FASTER);
+        let mut r = AttemptRecord::load(&dir).unwrap();
+        r.candidate_digest = crate_digest.clone();
+        r.store(&dir).unwrap();
+        crate::app::tests::app_of_path(&app.config.target)
+    };
+    let mut app = in_use(true, "faster-origin-speed");
+    let i = at(&app);
+    assert_eq!(
+        app.snapshot.units[i].provenance,
+        ProvenanceView::Steered(FASTER.into())
+    );
+    assert_eq!(app.files.units[i].state.word(), "done (made faster)");
+    for width in [54, 120] {
+        let flat = flat_view(&mut app, width);
+        assert!(
+            flat.contains("from try a-26dc (made faster)"),
+            "{width}: {flat}"
+        );
+        assert!(!flat.contains("(steered)"), "{width}: {flat}");
+    }
+    let screen = text(&render(&mut app, 200, 60));
+    assert!(screen.contains("done (made faster)"), "{screen}");
+    assert!(!screen.contains("(steered)"), "{screen}");
+    let card = crate::explain::explain(&app, &Selection::Unit(U.into())).card;
+    assert!(card.iter().any(|l| l.contains("(made faster")), "{card:#?}");
+    // The speed try's own row: in use, and how it was made.
+    let u = app.snapshot.unit(U).unwrap();
+    let tags = crate::app::attempt_tags(u, u.attempt(FASTER).unwrap()).join(" ");
+    assert!(tags.starts_with("in use "), "{tags}");
+    assert!(tags.contains("faster try ← a-ef81"), "{tags}");
+    assert!(!tags.contains("steered"), "{tags}");
+    // A hand-noted try keeps "(steered)".
+    let mut app = in_use(false, "faster-origin-steer");
+    let i = at(&app);
+    assert_eq!(app.files.units[i].state.word(), "done (steered)");
+    let flat = flat_view(&mut app, 120);
+    assert!(flat.contains("from try a-26dc (steered)"), "{flat}");
 }
 
 /// A real project's piece, as text: its View at 54 columns and wide, its

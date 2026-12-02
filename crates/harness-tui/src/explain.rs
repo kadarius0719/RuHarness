@@ -922,8 +922,12 @@ fn unit(app: &App, id: &str) -> Explained {
             "Its test program: {driver}, a small C program the judge runs on the C and the Rust."
         ));
     }
-    // Its speed against the budget, in harness-core's words.
-    if let Some(s) = app.speed.standing(id) {
+    // Its speed against the budget, in harness-core's words; a raised one
+    // not while a changed try waits for its Accept (the line below is the
+    // choice made).
+    if let Some(s) = app.speed.standing(id).filter(|s| {
+        s.standing != harness_core::perf::budget::Standing::Raised || u.changed_try().is_none()
+    }) {
         let percent = app.speed.assessment.as_ref().and_then(|a| a.percent);
         let words = harness_core::perf::budget::standing_words(s, percent, true);
         card.push(match s.standing {
@@ -971,6 +975,10 @@ fn origin_words(u: &UnitView) -> Option<String> {
         ProvenanceView::None => return None,
         ProvenanceView::Pipeline(a) => format!("written by try {}", short_id(a)),
         ProvenanceView::Chat(a) => format!("written by try {} (asked in chat)", short_id(a)),
+        ProvenanceView::Steered(a) if u.made_faster() => format!(
+            "written by try {} (made faster: steered by a note from the Speed measurement)",
+            short_id(a)
+        ),
         ProvenanceView::Steered(a) => {
             format!("written by try {} (steered by a note)", short_id(a))
         }

@@ -516,3 +516,34 @@ it is, or Make it faster — ask in chat`, its menu with the act under the model
 tries each `an earlier Rust of this piece` with **Go back to …**, the speed try's row `in use
 (steered) faster try ← a-2743`, and the Speed row's `Measure the program as it stands — a piece's
 Rust changed`.
+
+## As built: after the first live run (2026-12-02)
+
+Six things seen on the person's screen during the first live run, fixed in the cockpit:
+
+- **A row's figures agree with its reading.** Where the program's reading against a budget ends a
+  row, its "slower" answer is rounded with the budget as a boundary (`budget::slower_row_words`,
+  beside `figure_words`): `slower 11 % (10.04–11 %) · over your budget`, never `(10–11 %)`; the
+  estimate keeps the rule too, since a narrow row shows it alone. Rows with no reading are unchanged.
+- **The piece says only the choice made.** A faster (or changed) try waiting: its line alone, in the
+  View and on the card; accepted: the accepted line alone; rows out of date: the Next line alone;
+  raised with nothing waiting: `Make it faster — ask in chat, or Accept its speed as it is: both are
+  on this piece's menu.` The "note these numbers first (or commit …/perf/)" lead-in is gone; a piece
+  slower but not raised (within the budget, or only probably slower) says nothing more.
+- **The callers' re-check is the tool row's.** After a faster try is accepted the piece's Next reads
+  `Re-check the 2 pieces that call it`, and its recommended item is **Re-check the N pieces not yet
+  checked on the program as it stands** (`verify --behind`, which re-checks the features too), when
+  that act takes every caller; without a features file it takes none, and the per-caller `open …,
+  then Re-check with the judge` line and its **Open piece …** items stay.
+- **"Rows appear as each finishes" is said once**, on the Next line; the line under the Speed
+  heading is gone.
+- **Every group lists its workloads in the workloads file's order**; the pieces stay worst first,
+  by each piece's worst row (`UnitSpeed::worst`), which its header still names. The golden
+  `speed-54.txt` changed by this: u001's `many-small` now comes before `compress-a-big-text-file`.
+- **A piece whose Rust came from a faster try reads `(made faster)`**: `done (made faster)` in the
+  tree, `from try a-26dc (made faster)` in its View, `made faster: steered by a note from the Speed
+  measurement` on its card; the speed try's own row reads `in use` (its `faster try ← …` says how).
+  A hand-noted try keeps `(steered)`. The read model's provenance is unchanged (harness-mcp's
+  `steered` kind too); `UnitView::made_faster` reads the try's `note_by`.
+
+Checked as rendered text in tests, never on a live screen.
