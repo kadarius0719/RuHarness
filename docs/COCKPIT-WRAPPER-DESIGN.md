@@ -1302,7 +1302,7 @@ terminal` for the old look; what the bands mean), README's flag line, TUTORIAL's
 paragraph, SCHEMAS's mirror; §9.2's "terminal is the default" sentence gets a status line
 pointing here.
 
-### 9.8 Getting around: one key for the next step, a map behind `?`, one word per thing (2026-12-02)
+### 9.8 Getting around: Space for the next step, a map behind `?`, one word per thing (2026-12-02)
 
 **Status: designed, not built.**
 
@@ -1322,25 +1322,28 @@ and three marks, and the map of what the rows are is nowhere.
 
 **The rule this pass adds: the person never has to know where an act lives.**
 
-1. **`n` does the next step, from anywhere on a tool's screen.** The tool has one next
-   step at any moment (the one its top row shows). `n` goes to the row that step belongs to
-   and opens that act's own dialog; when the step is a choice between acts, it opens that
-   row's menu on the recommended item. Nothing runs without the dialog the act already has.
-   With nothing left to do, `n` says so. The Next line ends with `— press n`, and `n next
-   step` is the first entry of the hint bar. On the Project view `n` does the project's
-   next step the same way.
-   - **Every Next sentence carries its act or its destination.** No sentence may say "open
-     it under Pieces" or "Enter on the Speed row" without `n` and Enter taking the person
-     there. A test walks every row kind and state and fails on a Next line with neither,
-     except those that say there is nothing to do.
+1. **Space does the next step, from anywhere.** (First written as `n`; changed before the
+   build: `n` already means "no" in every confirmation, so a second press would have
+   cancelled the dialog the first one opened.) Space does the step of the Next line on
+   screen: it goes to the row that step belongs to and opens that act's own dialog; when
+   the step is a choice between acts, it opens that row's menu on the recommended item.
+   Nothing runs without the dialog the act already has. Clicking the Next line does the
+   same. The Next line ends with `— press Space`, and `Space next step` is the first entry
+   of the hint bar.
+   - **Every Next line has a step.** A row with something to do names its own. A row with
+     nothing to do says so and then names the tool's next step (`Nothing to do here — next:
+     accept u-lz4hc's faster try`), and Space takes it. So pressing Space moves the person
+     forward from any row; only when the whole tool has nothing left does it say so.
+   - **No Next sentence may point where Space cannot go.** "open it under Pieces" and
+     "Enter on the Speed row" become destinations Space reaches. A test walks every row
+     kind and state and fails on a Next line without a step.
    - **The tool's next step covers the whole journey**, the steps after a faster try
      included (accept it, re-check, measure the piece, measure the program): today the top
      row does not show the two measure steps.
-   - A row's own Next line and its menu's recommended item stay as they are: `n` is the
-     guided path, Enter the free one.
+   - Enter and the menus stay as they are: Space is the guided path, Enter the free one.
 2. **`?` opens a map, one screen.** What the left pane lists and what each kind of row is,
    one line each, with what can be done there; then the six keys that matter (`↑↓`, Enter,
-   `n`, Tab, `i`, `q`). Everything else stays behind "more".
+   Space, Tab, `i`, `q`). Everything else stays behind "more".
 3. **One word per thing, one label per act.** A table fixes them (Accept, Re-check, Measure,
    Rust, piece, try, the judge's check) and the menus, Next lines, cards and Help follow
    it. "Replace …'s verified crate with" becomes "Accept a-… in its place"; "unit" and
@@ -1355,10 +1358,10 @@ and three marks, and the map of what the rows are is nowhere.
 
 **Proof.** After the build, a newcomer walk on a copy of lz4 with the headless driver
 (`devtools/cockpit-drive`): an Opus agent that has read only the new page takes a tool from
-its state to "nothing to do" by pressing `n` and answering dialogs, and reports every
+its state to "nothing to do" by pressing Space and answering dialogs, and reports every
 moment it did not know what to do. Then the person's own look.
 
-**Order.** (a) `n`, the acts on every Next sentence, the tool's full next step, the hint
+**Order.** (a) Space, the step on every Next line, the tool's full next step, the hint
 bar. (b) The map behind `?`, the vocabulary table applied, the menu's line, the two cards,
 the page. (c) The newcomer walk and its fixes.
 
