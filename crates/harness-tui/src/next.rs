@@ -285,7 +285,7 @@ impl App {
                     let a = aw.attempt.clone().unwrap_or_default();
                     advice(
                         format!(
-                            "try {} waits for an answer to its hand-off — Resume",
+                            "try {} waits for an answer — Resume",
                             crate::app::short_id(&a)
                         ),
                         None,
@@ -556,8 +556,8 @@ impl App {
         Some(match r.outcome.as_str() {
             "green" => advice(
                 format!(
-                    "every check passed — look over its code below, then Accept it into {}",
-                    unit.unit.id
+                    "every check passed — look over its code below, then Accept {}",
+                    crate::app::short_id(&r.id)
                 ),
                 Some(Action::Act(Act::Accept)),
             ),
@@ -756,7 +756,7 @@ impl App {
                     a
                 } else if !model.more_runs(&SideKey::AsItStands).is_empty() {
                     advice(
-                        "some rows cannot tell yet — Measure again with 31 runs",
+                        "some rows cannot tell yet — Measure the program as it stands again with 31 runs",
                         Some(Action::Act(Act::MeasureMore)),
                     )
                 } else if let Some(a) = self.not_sure_advice(false) {
@@ -897,7 +897,7 @@ impl App {
         );
         let next = match self.speed.budget_more_runs() {
             Some((SideKey::Unit(id), _)) => advice(
-                format!("{head} — Measure {id} again with 31 runs"),
+                format!("{head} — Measure {id}'s speed again with 31 runs"),
                 Some(Action::Act(Act::MeasureMore)),
             ),
             Some((_, _)) => advice(

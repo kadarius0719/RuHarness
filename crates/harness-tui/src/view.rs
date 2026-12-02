@@ -1508,7 +1508,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 let label = if harness_core::attempts::speed_note_by(r) {
                     "Its note, written from the Speed measurement"
                 } else {
-                    "Steer note"
+                    "Its note"
                 };
                 lines.extend(wrapped(&format!("{label}: {note}"), width, label_role()));
             }
@@ -1520,17 +1520,17 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 ));
             }
             if !r.turns.is_empty() {
-                let turns: Vec<String> = r
-                    .turns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| format!("{} {} → {}", i + 1, t.kind, t.result))
-                    .collect();
-                lines.extend(wrapped(
-                    &format!("Turns: {}", turns.join(" · ")),
-                    width,
-                    label_role(),
-                ));
+                // In the screen's words (2026-12-02, §9.8): how many times
+                // the model answered, and how many of those were repairs.
+                let repairs = r.turns.iter().filter(|t| t.kind == "repair").count();
+                let text = match repairs {
+                    0 => format!("Answers from the model: {}", r.turns.len()),
+                    k => format!(
+                        "Answers from the model: {} ({k} of them repairs)",
+                        r.turns.len()
+                    ),
+                };
+                lines.extend(wrapped(&text, width, label_role()));
             }
         }
         None => {
@@ -2073,7 +2073,7 @@ fn coverage_marker(app: &App, unit: &UnitView) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
     for reason in reasons {
         words.push(match reason.as_str() {
-            "not-yet" if red => "not checked — the verdict stopped before them".into(),
+            "not-yet" if red => "not checked — the check stopped before them".into(),
             "not-yet" => "not checked on this piece yet — Re-check it".into(),
             "changed" => "not checked since you changed them — Re-check it".into(),
             "invalid" if invalid_now => {
@@ -2139,9 +2139,7 @@ pub(crate) fn unit_features_line(app: &App, unit_id: &str) -> Option<String> {
         );
     }
     if model.no_single_main {
-        return Some(
-            "Features need a program with one main() — this target's facts show none.".into(),
-        );
+        return Some("Features need a program with one main() — the scan shows none.".into());
     }
     // Only scenarios that cannot run keep a current map from being
     // complete: what the others ran is said, never what none runs (the
@@ -3469,7 +3467,7 @@ fn features_view(
                 lines.extend(wrapped("Update the harness.", width, bold()));
             }
             lines.extend(wrapped(
-                "Until it is fixed, verdicts do not run your features — Re-checks and \
+                "Until it is fixed, checks do not run your features — Re-checks and \
                  migrations still work, and say so.",
                 width,
                 notice(),
@@ -3483,7 +3481,7 @@ fn features_view(
     }
     if model.no_single_main {
         lines.extend(wrapped(
-            "Features need a program with one main() — this target's facts show none (a \
+            "Features need a program with one main() — the scan shows none (a \
              library?); not supported yet.",
             width,
             notice(),
@@ -3832,7 +3830,7 @@ fn feature_view(
     }
     if app.features.no_single_main {
         lines.extend(wrapped(
-            "Features need a program with one main() — this target's facts show none (a \
+            "Features need a program with one main() — the scan shows none (a \
              library?); not supported yet.",
             width,
             notice(),
@@ -5239,7 +5237,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
     ("t", "try again, after a refusal"),
     ("q", "quit (a dialog while a command runs)"),
     ("m (in Help)", "the mouse on or off"),
-    ("a m e E r R x d v", "shortcuts for the selection's menu items (Accept, Modify, Hand edit, kept edit, Retry, Resume, Cancel, Compare, Show the checks)"),
+    ("a m e E r R x d v", "shortcuts for the selection's menu items (Accept, Modify, Hand edit, kept hand edit, Retry, Resume, Cancel, Compare, Show the checks)"),
     ("j k  ]f [f  J K", "also: move, next/previous pair, next/previous piece"),
 ];
 
@@ -5256,7 +5254,7 @@ const HELP_LEGEND: &[(&str, &str)] = &[
     ),
     (
         "✓",
-        "done: its Rust is accepted and checked (steered / by hand when a note or an edit made \
+        "done: its Rust is accepted and checked (changed with a note / by hand when a note or an edit made \
          it; the card says when the cockpit does not know which try made it)",
     ),
     (
@@ -5321,11 +5319,11 @@ const HELP_FEATURES: &[&str] = &[
      neither does a features file with an error.",
     "Map the features runs each scenario on a scratch copy of the C in which every function \
      notes that it ran: the map says which pieces each feature runs (\"runs\"), from the \
-     functions it could put a note in (\"watches\"). Changing a scenario makes verdicts made \
+     functions it could put a note in (\"watches\"). Changing a scenario makes checks made \
      before say \"not checked since you changed them\" until re-checked; renaming a feature does \
      not.",
-    "The file, features/features.toml in the ledger (migration/, or a mapped tool's \
-     migration/tools/<id>/): schema_version = 1, then a [[feature]] table \
+    "The file, features/features.toml in the project's records (the `migration` folder, or a \
+     mapped tool's migration/tools/<id>/): schema_version = 1, then a [[feature]] table \
      per feature (id = \"zlib\", name = \"Compress to zlib\") and a [[scenario]] table per \
      run (feature = \"zlib\", id = \"text\", args = [\"--zlib\", \"-c\", \"{input}\"], \
      input = \"sample:text\"). Ids are lowercase letters, digits and dashes; \"{input}\" \
@@ -5335,7 +5333,7 @@ const HELP_FEATURES: &[&str] = &[
     "Enter on Features: Write / Edit the features file (in your editor — the cockpit says how \
      to save and leave: in nano, Ctrl-O then Enter saves and Ctrl-X leaves; in vi, press i to \
      type, then Esc and :wq and Enter to save and leave), Map the features. Edited it outside \
-     the cockpit? Press g. Commit the ledger's features/ with your work.",
+     the cockpit? Press g. Commit the records' features/ folder with your work.",
 ];
 
 const HELP_FEATURE_LEGEND: &[(&str, &str)] = &[
@@ -5367,27 +5365,27 @@ const HELP_SPEED: &[&str] = &[
      runs it as the C alone, then each verified piece's Rust swapped in alone, then the program \
      as it stands (every verified piece together), the C and the Rust taking turns, many times \
      each, and says which is faster and by how much — or that it cannot tell. It never changes \
-     a verdict.",
+     a check's result.",
     "perf compares what the program prints and how it ends: when the Rust prints or ends \
      differently on a workload, that row says \"behaves differently\" and keeps both outputs; \
      Compare the outputs shows them around their first difference. Verify does not run your \
      workloads, so only perf finds this. perf stops even a fork; verify allows a fork but not \
      starting another program.",
-    "The file, perf/workloads.toml in the ledger (migration/, or a mapped tool's \
+    "The file, perf/workloads.toml in the records (migration/, or a mapped tool's \
      migration/tools/<id>/): schema_version = 1, then a [[workload]] table per \
      run (id = \"big-text\", args = [\"-c\", \"{input}\"], input = \"bench/big.txt\", \
      runs = 15). Enter on Speed: Write / Edit the workloads file, Measure speed; on a verified \
-     unit, Measure this unit's speed. Keep the computer quiet while it measures. Commit \
-     the ledger's perf/ to keep a history: measuring again replaces a row.",
+     piece, Measure this piece's speed. Keep the computer quiet while it measures. Commit \
+     the records' perf/ to keep a history: measuring again replaces a row.",
     "When a piece's Rust is slower and speed matters, change the Rust the way it was made: \
      made by a model — Make it faster — ask in chat, on the piece's menu: the harness writes \
      the note from the measured numbers, a model changes the Rust and the judge checks it \
      behaves the same; then accept the faster try, re-check the pieces that call it and \
      measure again (an earlier Rust's try offers Go back if it is not faster); a hand \
-     edit — Hand edit its crate, Replace the verified crate with the new try, measure \
-     again, and Replace it back if it is not faster (a hand edit alone is recorded, never \
-     accepted: perf would time the same crate); written outside the cockpit — commit the crate \
-     first (git), edit it in your editor, run harness verify <unit> in a terminal (with \
+     edit — Hand edit its Rust, Accept the new try in place of the Rust in use, measure \
+     again, and Go back if it is not faster (a hand edit alone is recorded, never \
+     accepted: perf would time the same Rust); written outside the cockpit — commit its Rust \
+     first (git), edit it in your editor, run harness verify <piece> in a terminal (with \
      --tool <id> on a mapped tool), then measure again.",
 ];
 
@@ -5470,10 +5468,11 @@ const HELP_CHAT: &[&str] = &[
 
 const HELP_ROUTES: &[&str] = &[
     "Other routes for model work:",
-    "  harness migrate <unit>: a fresh translation (the blind hand-off, or a live provider); \
+    "  harness migrate <piece>: a fresh translation (a question the harness poses for a model \
+     to answer, or a live provider); \
      each command takes --tool <id> on a mapped tool",
-    "  harness-mcp in a separate Claude Code session: steer tries (README)",
-    "  harness override <unit> <dir>: record an outside edit as a hand edit",
+    "  harness-mcp in a separate Claude Code session: change tries with a note (README)",
+    "  harness override <piece> <folder>: record an outside edit as a hand edit",
     "Every act shows its exact command and waits until it is ready: keys typed or pasted ahead never answer it, and a held Enter never runs anything.",
 ];
 
@@ -6661,6 +6660,9 @@ pub(crate) mod tests {
     mod speed_budget;
     /// A measurement again, read as a comparison (2026-11-29).
     mod speed_rerun;
+    /// One word per thing: the harness's own names never on screen (§9.8,
+    /// 2026-12-02).
+    mod words;
     use crate::app::{Act, Command, Purpose, RunLine, RunPanel};
     use crate::files::{Cause, FileInfo, FunctionInfo, Origin};
     use crate::narrate::Narrator;
@@ -9356,8 +9358,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let screen = text(&render(&mut app, 160, 40));
         assert!(
             screen.contains(
-                "Next: u-lib needs attention: status and verdict disagree — Re-check with \
-                 the judge — press Space"
+                "Next: u-lib needs attention: its record and its last check disagree — Re-check \
+                 with the judge — press Space"
             ),
             "{screen}"
         );
@@ -9368,7 +9370,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         );
         assert!(screen.contains("Needs attention:"), "{screen}");
         assert!(
-            screen.contains("    status and verdict disagree — Re-check with the judge"),
+            screen.contains("    its record and its last check disagree — Re-check with the judge"),
             "cause and action per item: {screen}"
         );
         // The project's menu: the jump to the unit first, with its reason.
@@ -9379,11 +9381,13 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(m.items[0].label, "Open piece u-lib");
         assert_eq!(
             m.reason.as_deref(),
-            Some("u-lib needs attention: status and verdict disagree")
+            Some("u-lib needs attention: its record and its last check disagree")
         );
         let screen = text(&render(&mut app, 160, 40));
         assert!(
-            screen.contains("↳ recommended: u-lib needs attention: status and verdict disagree"),
+            screen.contains(
+                "↳ recommended: u-lib needs attention: its record and its last check disagree"
+            ),
             "{screen}"
         );
         // The unit's View: one state word, its Next step; its menu opens on
@@ -9392,7 +9396,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.select(Selection::Unit("u-lib".into()));
         let screen = text(&render(&mut app, 160, 40));
         assert!(
-            screen.contains("Next: Its status and its verdict disagree — Re-check it"),
+            screen.contains("Next: Its record and its last check disagree — Re-check it"),
             "{screen}"
         );
         assert!(!screen.contains("· status"), "one state word: {screen}");
@@ -9492,7 +9496,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // One state, with its cause, first.
         assert!(
             screen.contains(&format!(
-                "⚠ {id} needs attention: its verdict was made on another computer, not here yet"
+                "⚠ {id} needs attention: its last check was not made on this computer"
             )),
             "{screen}"
         );
@@ -11551,7 +11555,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "{body:?}"
         );
         assert!(
-            body.iter().any(|l| l.starts_with("No verdict changes")),
+            body.iter().any(|l| l.starts_with("No check changes")),
             "{body:?}"
         );
         assert!(
@@ -11597,7 +11601,11 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         );
         app.select(Selection::Unit("u001-katajainen".into()));
         let items = app.menu_items();
-        let more = find(&items, "Measure again with 31 runs (big-text)").expect("offered");
+        let more = find(
+            &items,
+            "Measure this piece's speed again with 31 runs (big-text)",
+        )
+        .expect("offered");
         let p = more.pending.unwrap();
         let argv = crate::app::tests::strs(&p.argv);
         assert_eq!(
@@ -11605,7 +11613,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             ["--unit=u001-katajainen", "--workload=big-text", "--runs=31"]
         );
         let (title, body) = app.dialog_words(&p);
-        assert_eq!(title, "Measure u001-katajainen again with 31 runs?");
+        assert_eq!(title, "Measure u001-katajainen's speed again with 31 runs?");
         assert!(body[0].contains("on 1 workload (big-text)"), "{body:?}");
     }
 
@@ -11635,7 +11643,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "{screen}"
         );
         assert!(
-            screen.contains("Commit the piece's crate first (git) — replacing it deletes it"),
+            screen.contains("Commit the piece's Rust first (git) — replacing it deletes it"),
             "{screen}"
         );
         // Now its row prints differently, both outputs kept.
@@ -11925,9 +11933,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         unit.provenance = P::Pipeline("a-13c941dfff95".into());
         assert_eq!(
             change_words(&unit, true, "migration"),
-            "Modify a-13c9 with a note about speed (give these numbers), then Replace u-lib's \
-             verified crate with the new try, measure this piece again — and if it is not \
-             faster, Replace it back with a-13c9"
+            "Modify a-13c9 with a note about speed (give these numbers), then Accept the new try \
+             in place of the Rust in use, measure this piece again — and if it is not \
+             faster, Go back to a-13c9"
         );
         // No provider: Modify is greyed, said in the cockpit's own words
         // (build note 30) — the very reason the greyed item gives.
@@ -11952,8 +11960,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             change_words(&unit, false, "migration"),
             format!(
                 "Modify is greyed: {} — with one, Modify a-13c9 with a note about speed (give \
-                 these numbers), then Replace u-lib's verified crate with the new try, \
-                 measure this piece again — and if it is not faster, Replace it back with a-13c9",
+                 these numbers), then Accept the new try in place of the Rust in use, \
+                 measure this piece again — and if it is not faster, Go back to a-13c9",
                 crate::model::NO_PROVIDER
             )
         );
@@ -11985,15 +11993,15 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         };
         assert_eq!(
             change_words(&unit, true, "migration"),
-            "Hand edit u-lib's crate, then Replace u-lib's verified crate with the new try \
-             and measure this piece again — and if it is not faster, Replace it back with a-77b2"
+            "Hand edit u-lib's Rust, then Accept the new try in place of the Rust in use \
+             and measure this piece again — and if it is not faster, Go back to a-77b2"
         );
         // A crate without either file Hand edit opens: commit, edit, verify.
         for missing in ["src/ffi.rs", "src/logic.rs"] {
             std::fs::remove_file(dir.join(missing)).unwrap();
             assert!(
                 change_words(&unit, true, "migration")
-                    .starts_with("Commit the piece's crate first (git)"),
+                    .starts_with("Commit the piece's Rust first (git)"),
                 "without {missing}"
             );
             std::fs::write(dir.join(missing), "").unwrap();
@@ -12002,7 +12010,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // no attempt to Replace it back with.
         unit.provenance = P::None;
         assert!(change_words(&unit, true, "migration")
-            .starts_with("Commit the piece's crate first (git)"));
+            .starts_with("Commit the piece's Rust first (git)"));
         assert!(change_words(&unit, true, "migration")
             .contains("run harness verify u-lib in a terminal"));
         // On a mapped tool the command carries its `--tool`.
@@ -13082,12 +13090,12 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(app.features.map.current());
         // The tool's Next step: every piece behind, in one Re-check.
         let next = app.next_step().expect("a next step");
-        assert_eq!(next.text, "Re-check 1 piece on the program as it stands");
+        assert_eq!(next.text, "Re-check the 1 piece not yet checked");
         let behind = Some(crate::menu::Action::Act(crate::app::Act::RecheckBehind));
         assert_eq!(next.action, behind);
         assert_eq!(app.behind_pieces(), ["u001-katajainen"]);
         // Its item, on the tool's row and the Features row, recommended.
-        let label = "Re-check the 1 piece not yet checked on the program as it stands";
+        let label = "Re-check the 1 piece not yet checked";
         for sel in [Selection::Project, Selection::Features] {
             app.select(sel.clone());
             let next = app.advice(&sel).expect("a next step");
@@ -13112,7 +13120,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             );
             assert_eq!(
                 crate::menu::recommend(&mut items, Some(&next)).as_deref(),
-                Some("Re-check 1 piece on the program as it stands")
+                Some("Re-check the 1 piece not yet checked")
             );
             assert_eq!(items[0].label, label);
         }
@@ -13131,7 +13139,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let crate::app::Mode::Dialog(c) = &app.mode else {
             panic!("{:?}", app.mode)
         };
-        assert_eq!(c.title, "Re-check 1 piece on the program as it stands?");
+        assert_eq!(c.title, "Re-check the 1 piece not yet checked?");
         assert!(
             matches!(&c.purpose, crate::app::Purpose::Act(p) if p.act == crate::app::Act::RecheckBehind)
         );
@@ -13684,7 +13692,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let mut app = crate::app::tests::app_of_path(&app.config.target);
         app.select(Selection::Project);
         let next = app.next_step().unwrap().text;
-        assert_eq!(next, "Re-check 1 piece on the program as it stands");
+        assert_eq!(next, "Re-check the 1 piece not yet checked");
         assert!(
             app.journey()
                 .short()

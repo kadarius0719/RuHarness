@@ -136,9 +136,9 @@ pub fn change_words(unit: &UnitView, has_provider: bool, ledger_rel: &str) -> St
     if let Some(a) = model_made {
         let a = short_id(&a);
         let modify = format!(
-            "Modify {a} with a note about speed (give these numbers), then Replace {id}'s \
-             verified crate with the new try, measure this piece again — and if it is not \
-             faster, Replace it back with {a}"
+            "Modify {a} with a note about speed (give these numbers), then Accept the new try \
+             in place of the Rust in use, measure this piece again — and if it is not \
+             faster, Go back to {a}"
         );
         return if has_provider {
             modify
@@ -159,12 +159,12 @@ pub fn change_words(unit: &UnitView, has_provider: bool, ledger_rel: &str) -> St
         .is_some_and(|d| d.join("src/logic.rs").is_file() && d.join("src/ffi.rs").is_file());
     if let Some(a) = in_use.filter(|_| hand_editable) {
         return format!(
-            "Hand edit {id}'s crate, then Replace {id}'s verified crate with the new try and \
-             measure this piece again — and if it is not faster, Replace it back with {a}"
+            "Hand edit {id}'s Rust, then Accept the new try in place of the Rust in use and \
+             measure this piece again — and if it is not faster, Go back to {a}"
         );
     }
     format!(
-        "Commit the piece's crate first (git) — replacing it deletes it; edit it in your editor, \
+        "Commit the piece's Rust first (git) — replacing it deletes it; edit it in your editor, \
          then run {} in a terminal (the cockpit cannot Re-check code it did not record), then \
          measure again",
         harness_core::runtime_view::command_line_for(&format!("verify {id}"), ledger_rel)
@@ -311,7 +311,7 @@ impl SpeedModel {
             .map(|r| {
                 let mut out_of_date = r.out_of_date.clone();
                 if !self.program_checked {
-                    out_of_date.push("the C not checked (no facts)".into());
+                    out_of_date.push("the C not checked (not scanned)".into());
                 }
                 budget::RowNow {
                     row: &r.row,
@@ -1314,7 +1314,7 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
             // units they hold (`units_known`): said in the same line.
             let scan = snapshot.hint("scan");
             model.header.push(if model.program_rows.is_empty() {
-                format!("the C is not checked here: no facts — run {scan}")
+                format!("the C is not checked here: not scanned — run {scan}")
             } else {
                 format!(
                     "the C and the pieces the program as it stands holds are not checked here: no \
@@ -1595,7 +1595,7 @@ mod tests {
                 .iter()
                 .filter(|h| h.contains("not checked here:"))
                 .collect::<Vec<_>>(),
-            ["the C is not checked here: no facts — run harness scan"]
+            ["the C is not checked here: not scanned — run harness scan"]
         );
         assert!(!m.program_checked);
     }

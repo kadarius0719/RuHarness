@@ -278,7 +278,7 @@ impl Act {
             Act::Scan => "Scan the project",
             Act::Plan => "Refresh the plan",
             Act::Detect => "Find risky patterns",
-            Act::Verify => "Re-check",
+            Act::Verify => "Re-check with the judge",
             Act::RecheckBehind => "Re-check the pieces not yet checked",
             Act::Accept => "Accept",
             Act::Modify => "Modify",
@@ -293,10 +293,10 @@ impl Act {
             Act::SaveWorkloads => "Save the workloads file",
             Act::Measure => "Measure speed",
             Act::MeasureProgram => "Measure the program as it stands",
-            Act::MeasureMore => "Measure again with 31 runs",
+            Act::MeasureMore => "Measure speed again with 31 runs",
             Act::MeasureC => "Measure the C again",
             Act::ProjectMap => "Map the project",
-            Act::ProjectAsk => "Ask a model",
+            Act::ProjectAsk => "Ask in chat",
             Act::ProjectAccept => "Accept a program",
             Act::DropTry => "Drop the waiting try",
             Act::SetBudget => "Set the speed budget",
@@ -1178,14 +1178,14 @@ pub fn retry_refusal(r: &AttemptRecord, providers: &[String]) -> Option<String> 
     }
     if r.seeded_from.is_some() != r.steer_note.is_some() {
         return Some(format!(
-            "try {} records only half of a steer (its seed or its note): inconsistent, \
+            "try {} records only half of a note (its seed or its note): inconsistent, \
              not retried",
             r.id
         ));
     }
     if blind(r) {
         return Some(format!(
-            "try {} is a blind `external` hand-off: only the audited protocol \
+            "try {} waits for an answer only the audited protocol gives \
              (targets/tractor/handoff-tools) retries it",
             r.id
         ));
@@ -1204,7 +1204,7 @@ pub fn retry_refusal(r: &AttemptRecord, providers: &[String]) -> Option<String> 
             if r.seeded_from.is_some() {
                 "to retry it"
             } else {
-                "for a steered try from it"
+                "for a try changed with a note from it"
             }
         ));
     }
@@ -1799,7 +1799,7 @@ impl App {
             .as_deref()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "the crate".into());
+            .unwrap_or_else(|| "its Rust".into());
         let scan = self.snapshot.hint("scan");
         self.pairs = raw
             .iter()
@@ -2017,7 +2017,7 @@ impl App {
             Event::Verdict { green, path, .. } => push(
                 run,
                 if green { Tone::Good } else { Tone::Bad },
-                format!("verdict {} → {path}", if green { "GREEN" } else { "RED" }),
+                format!("check {} → {path}", if green { "GREEN" } else { "RED" }),
             ),
             Event::Attempt {
                 id,
@@ -2728,7 +2728,7 @@ impl App {
                 }
                 if !a.bound {
                     return Err(format!(
-                        "try {} is bound to superseded inputs — re-run migrate",
+                        "try {} was made for an older version of its C or plan — a new try is needed",
                         r.id
                     ));
                 }
@@ -2740,7 +2740,7 @@ impl App {
                 }
                 Ok(pending(
                     self.with_sandbox_flag(self.harness_argv(&rest)?),
-                    format!("Accept {} into {}", short_id(&r.id), u.unit.id),
+                    format!("Accept {} as {}'s Rust", short_id(&r.id), u.unit.id),
                     Some(&u.unit.id),
                     Some(&r.id),
                 ))
@@ -2757,7 +2757,8 @@ impl App {
                 }
                 if !a.bound {
                     return Err(format!(
-                        "try {} is bound to superseded inputs — it cannot seed",
+                        "try {} was made for an older version of its C or plan — it cannot be changed with a \
+                         note",
                         r.id
                     ));
                 }
@@ -2820,7 +2821,7 @@ impl App {
                     .iter()
                     .find(|aw| aw.attempt.as_deref() == Some(id))
                     .ok_or_else(|| {
-                        format!("try {id} is not waiting on a hand-off this cockpit posed")
+                        format!("try {id} is not waiting for an answer this cockpit asked for")
                     })?;
                 let in_progress = self.snapshot.units.iter().any(|u| {
                     u.attempt(id)
@@ -2943,10 +2944,10 @@ impl App {
         }
         let dir = self
             .shown_crate()
-            .ok_or("nothing to edit: the crate does not exist")?;
+            .ok_or("nothing to edit: it has no Rust yet")?;
         if !handedit::editable(&dir) {
             return Err(
-                "this crate is not in the executor layout (src/logic.rs + src/ffi.rs)".into(),
+                "its Rust is not in the two files a hand edit changes (src/logic.rs and src/ffi.rs)".into(),
             );
         }
         // The unit crate: a hand edit of code the harness does not know
@@ -2968,7 +2969,7 @@ impl App {
                 .is_some_and(|i| i.known_code);
             if !known {
                 return Err(format!(
-                    "{}'s crate holds code the harness does not know — record it with `harness \
+                    "{}'s Rust holds code the harness does not know — record it with `harness \
                      override` or restore it first (see Help)",
                     unit.unit.id
                 ));
@@ -2986,12 +2987,12 @@ impl App {
             return Ok(());
         }
         crate::preflight::check_crate(dir)
-            .map_err(|why| format!("the crate cannot be read safely: {why}"))?;
+            .map_err(|why| format!("its Rust cannot be read safely: {why}"))?;
         let now = harness_core::hash::crate_content_hash(dir)
-            .map_err(|e| format!("the crate could not be read: {e}"))?;
+            .map_err(|e| format!("its Rust could not be read: {e}"))?;
         let read = self.unit_view().and_then(|u| u.crate_digest.as_deref());
         if read != Some(now.as_str()) {
-            return Err("the crate changed on disk since the cockpit read it — press g".into());
+            return Err("its Rust changed on disk since the cockpit read it — press g".into());
         }
         Ok(())
     }
@@ -3009,14 +3010,14 @@ impl App {
         let base_id = unit
             .provenance
             .attempt()
-            .ok_or("the crate's provenance names no single try to compare with")?;
+            .ok_or("no single try is recorded as the source of the Rust in use")?;
         let base = unit
             .attempt(base_id)
             .and_then(AttemptView::crate_dir)
-            .ok_or_else(|| format!("try {base_id} has no crate"))?;
+            .ok_or_else(|| format!("try {base_id} has no Rust"))?;
         let this = shown
             .crate_dir()
-            .ok_or_else(|| format!("try {} has no crate", shown.record.id))?;
+            .ok_or_else(|| format!("try {} has no Rust", shown.record.id))?;
         let mut lines = diff_crates((base, base_id), (this, &shown.record.id));
         if lines.is_empty() {
             lines.push("the Rust sources are identical".into());
@@ -3053,7 +3054,7 @@ impl App {
                 "It writes: the driver under {}/units/{unit}/ and the plan's entry for it.",
                 self.snapshot.ledger_rel()
             ),
-            format!("A model call: model {model} (the chat's — it answers the hand-offs). Can take minutes."),
+            format!("A model call: model {model} (the chat's — it answers the model's questions). Can take minutes."),
         ];
         if p.argv.iter().any(|a| a == "--promote") {
             body.insert(
@@ -3214,7 +3215,7 @@ impl App {
                          accepted by itself."
                     ),
                     Act::Modify => format!(
-                        "A new try of {unit} from {attempt}, steered by {} note: {}",
+                        "A new try of {unit} from {attempt}, changed with {} note: {}",
                         if p.chat.is_some() {
                             "the chat's"
                         } else {
@@ -3223,7 +3224,7 @@ impl App {
                         p.note.as_deref().unwrap_or_default()
                     ),
                     Act::Resume => format!(
-                        "Resumes try {attempt} of {unit} with the hand-off's answer; never \
+                        "Resumes try {attempt} of {unit} with the answer to its question; never \
                          accepts it."
                     ),
                     _ => full
@@ -3447,10 +3448,7 @@ impl App {
             Act::RecheckBehind => {
                 let behind = self.behind_pieces();
                 (
-                    format!(
-                        "Re-check {} on the program as it stands?",
-                        pieces_words(behind.len())
-                    ),
+                    format!("{}?", crate::menu::recheck_behind_label(behind.len())),
                     vec![
                         format!(
                             "Runs the judge on {}, one after the other, as Re-check does on \
@@ -3474,12 +3472,11 @@ impl App {
                         format!("Builds {unit}'s Rust and runs it against the C in the sandbox.")
                     },
                     format!(
-                        "Writes units/{unit}/oracle-latest.json and .md (and \
-                         oracle-last-green.json when green) and {unit}'s status in plan.toml: \
-                         green → verified; red → a verified piece becomes \"in progress\" (a \
-                         merged one keeps its status)."
+                        "Writes the record of its check and {unit}'s status in the plan: green → \
+                         verified; red → a verified piece becomes \"in progress\" (a merged one \
+                         keeps its status)."
                     ),
-                    "Changes no code. The crate is unchanged since the cockpit last showed it."
+                    "Changes no code. Its Rust is unchanged since the cockpit last showed it."
                         .into(),
                 ]
                 .into_iter()
@@ -3508,9 +3505,9 @@ impl App {
                 let replace = p.argv.iter().any(|a| a == "--replace");
                 (
                     if replace {
-                        format!("Replace {unit}'s verified crate with {attempt}?")
+                        format!("Accept {attempt} in place of the Rust in use?")
                     } else {
-                        format!("Accept {attempt} into {unit}?")
+                        format!("Accept {attempt} as {unit}'s Rust?")
                     },
                     vec![
                         format!(
@@ -3537,7 +3534,7 @@ impl App {
                 let provider = arg("--provider=").unwrap_or_default();
                 let model = arg("--model=").unwrap_or_default();
                 let model = if p.chat.is_some() && provider == EXTERNAL_PROVIDER {
-                    format!("{model} (the chat's — it answers the hand-offs)")
+                    format!("{model} (the chat's — it answers the model's questions)")
                 } else {
                     format!("{model} (the target's migrate routing)")
                 };
@@ -3570,7 +3567,7 @@ impl App {
                     _ if p.chat.is_some() && provider.as_deref() == Some(EXTERNAL_PROVIDER) => (
                         provider.unwrap_or_default(),
                         format!(
-                            "{} (the chat's — it answers the hand-offs)",
+                            "{} (the chat's — it answers the model's questions)",
                             model.unwrap_or_default()
                         ),
                     ),
@@ -3593,11 +3590,11 @@ impl App {
                     Act::Retry => format!("Retry {attempt}?"),
                     Act::Migrate => format!("Migrate {unit}?"),
                     Act::Continue => format!("Continue {attempt} with the chat's answer?"),
-                    _ => format!("Resume {attempt} with the hand-off's answer?"),
+                    _ => format!("Resume {attempt} with the answer to its question?"),
                 };
                 let mut body = vec![
                     format!("A model call: provider {provider}, model {model}."),
-                    format!("Records a new try of {unit}; never promotes it. Can take minutes."),
+                    format!("Records a new try of {unit}; never accepts it. Can take minutes."),
                 ];
                 if p.act == Act::Continue {
                     body[1] = if p
@@ -3613,7 +3610,7 @@ impl App {
                     } else {
                         format!(
                             "Files the chat's answer to the request it read and resumes the \
-                             try of {unit}; never promotes it. Can take minutes."
+                             try of {unit}; never accepts it. Can take minutes."
                         )
                     };
                 }
@@ -3625,7 +3622,7 @@ impl App {
                     && p.argv.iter().any(|a| a == "--provider=external")
                 {
                     body.push(
-                        "The hand-off is answered by hand — see Help — or ask the chat to modify \
+                        "Its question is answered by hand — see Help — or ask the chat to modify \
                          this try instead."
                             .into(),
                     );
@@ -3856,7 +3853,7 @@ impl App {
             if pending.shown_digest.is_none() {
                 let unit = pending.unit.as_deref().unwrap_or("the piece");
                 self.notice = notice(format!(
-                    "{}: open {unit} (or its crate) first — the cockpit re-checks only code it \
+                    "{}: open {unit} (or its Rust) first — the cockpit re-checks only code it \
                      shows",
                     pending.label
                 ));
@@ -3937,10 +3934,10 @@ impl App {
                 for id in self.behind_pieces() {
                     let Some(dir) = self.snapshot.unit(&id).and_then(|u| u.crate_dir.clone())
                     else {
-                        return Err(format!("{id} has no crate — press g and look again"));
+                        return Err(format!("{id} has no Rust — press g and look again"));
                     };
                     let now = harness_core::hash::crate_content_hash(&dir)
-                        .map_err(|e| format!("{id}'s crate could not be read: {e}"))?;
+                        .map_err(|e| format!("{id}'s Rust could not be read: {e}"))?;
                     self.known_now(&id, &dir, &now)
                         .map_err(|why| format!("{id}: {why}"))?;
                 }
@@ -3957,18 +3954,18 @@ impl App {
                     .find(|u| u.id == id)
                     .and_then(|u| u.oracle_param_str("rust_crate"))
                     .map(|name| ledger.unit_dir(id).join(name))
-                    .ok_or_else(|| format!("{id} has no crate in the plan"))?;
+                    .ok_or_else(|| format!("{id} has no Rust in the plan"))?;
                 let shown = self.snapshot.unit(id).and_then(|u| u.crate_dir.clone());
                 if shown.as_deref() != Some(dir.as_path()) {
                     return Err(format!(
-                        "the plan now names another crate for {id} — press g and look again"
+                        "the plan now names another Rust folder for {id} — press g and look again"
                     ));
                 }
                 let now = harness_core::hash::crate_content_hash(&dir)
-                    .map_err(|e| format!("the crate could not be read: {e}"))?;
+                    .map_err(|e| format!("its Rust could not be read: {e}"))?;
                 if p.shown_digest.as_deref() != Some(now.as_str()) {
                     return Err(
-                        "the crate changed on disk since the cockpit showed it — press g and \
+                        "its Rust changed on disk since the cockpit showed it — press g and \
                          look again"
                             .into(),
                     );
@@ -3996,10 +3993,10 @@ impl App {
                     return Ok(());
                 }
                 let now = harness_core::hash::crate_content_hash(&dir)
-                    .map_err(|e| format!("the crate could not be read: {e}"))?;
+                    .map_err(|e| format!("its Rust could not be read: {e}"))?;
                 self.known_now(id, &dir, &now).map_err(|_| {
                     format!(
-                        "{id}'s crate holds code the harness does not know — Accept would \
+                        "{id}'s Rust holds code the harness does not know — Accept would \
                          replace it; record it with `harness override` or restore it first (see \
                          Help)"
                     )
@@ -4026,7 +4023,7 @@ impl App {
                 // protocol's (SAFE-12).
                 if r.seeded_from.is_none() || r.steer_note.is_none() {
                     return Err(format!(
-                        "try {a} is not a steered try: its hand-off is the audited \
+                        "try {a} is not a try changed with a note: its question is the audited \
                          protocol's to answer"
                     ));
                 }
@@ -4500,7 +4497,7 @@ impl App {
                         scroll: 0,
                     };
                 } else {
-                    self.notice = notice("no verdict for what is shown");
+                    self.notice = notice("no check for what is shown");
                 }
                 Command::None
             }
@@ -5287,12 +5284,15 @@ impl App {
             && !self.features.no_single_main
             && self.snapshot.facts.is_some()
         {
-            return say("Write your features".into(), Some(Action::EditFeatures));
+            return say(
+                "Write your features file".into(),
+                Some(Action::EditFeatures),
+            );
         }
         if matches!(self.speed.group, crate::speed::Group::NoFile) {
             return Some(
                 Advice {
-                    text: "Name a workload for Speed".into(),
+                    text: "Write your workloads file".into(),
                     ..Advice::default()
                 }
                 .at(Selection::Speed),
@@ -6362,7 +6362,7 @@ impl App {
                     KeyCode::Enter => {
                         self.notes.insert(attempt.clone(), input.clone());
                         if input.trim().is_empty() {
-                            self.notice = notice("an empty note steers nothing");
+                            self.notice = notice("an empty note changes nothing");
                             keep(self, input, unit, attempt);
                         } else if let Some(why) = note_problem(&input, MAX_NOTE_BYTES) {
                             // The CLI would refuse it: say so here, keep typing.
@@ -6966,13 +6966,13 @@ pub fn provenance_words(unit: &UnitView) -> String {
         ProvenanceView::Steered(id) if unit.made_faster() => {
             format!("from try {} (made faster)", short_id(id))
         }
-        ProvenanceView::Steered(id) => format!("from try {} (steered)", short_id(id)),
+        ProvenanceView::Steered(id) => format!("from try {} (changed with a note)", short_id(id)),
         ProvenanceView::Chat(id) => format!("from try {} (asked in chat)", short_id(id)),
         ProvenanceView::Human { attempt, origin } if attempt == origin => {
             format!("from hand edit {}", short_id(origin))
         }
         ProvenanceView::Human { attempt, origin } => format!(
-            "from {} (a steer of hand edit {})",
+            "from {} (hand edit {} changed with a note)",
             short_id(attempt),
             short_id(origin)
         ),
@@ -7350,12 +7350,12 @@ fn pair_view(
         CSide::StaleFacts { file } => (
             short.to_string(),
             vec![CodeLine::Note(format!(
-                "facts predate {file} — run `{scan}`"
+                "the scan predates {file} — run `{scan}`"
             ))],
         ),
         CSide::NotInFacts => (
             short.to_string(),
-            vec![CodeLine::Note("not in facts.jsonl".into())],
+            vec![CodeLine::Note("not in the scan".into())],
         ),
     };
     let mut rust = Vec::new();
@@ -7401,7 +7401,7 @@ pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
         ProvenanceView::Pipeline(p) if p == id => tags.push("in use".into()),
         // A speed try: its "faster try ← …" below says how it was made.
         ProvenanceView::Steered(p) if p == id && unit.made_faster() => tags.push("in use".into()),
-        ProvenanceView::Steered(p) if p == id => tags.push("in use (steered)".into()),
+        ProvenanceView::Steered(p) if p == id => tags.push("in use (with a note)".into()),
         ProvenanceView::Chat(p) if p == id => tags.push("in use".into()),
         ProvenanceView::Human { attempt, .. } if attempt == id => {
             tags.push("in use (by hand)".into())
@@ -7428,7 +7428,7 @@ pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
         if harness_core::attempts::speed_note_by(&a.record) {
             tags.push(format!("faster try ← {}", short_id(seed)));
         } else {
-            tags.push(format!("steer ← {}", short_id(seed)));
+            tags.push(format!("note ← {}", short_id(seed)));
         }
     }
     if let (Some(_), AuthorshipView::Human(origin)) = (&a.record.seeded_from, &a.authorship) {
@@ -7461,7 +7461,7 @@ pub(crate) fn age_words(age: Duration) -> String {
 
 /// The Next step when `n` pieces are behind the program as it stands.
 pub(crate) fn recheck_behind_next(n: usize) -> String {
-    format!("Re-check {} on the program as it stands", pieces_words(n))
+    crate::menu::recheck_behind_label(n)
 }
 
 #[cfg(test)]
@@ -7785,7 +7785,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             c.title,
-            "Replace u-lib's verified crate with a-13c941dfff95?"
+            "Accept a-13c941dfff95 in place of the Rust in use?"
         );
         // Unarmed, `y` is dropped.
         assert_eq!(key(&mut app, 'y'), Command::None);
@@ -8095,7 +8095,7 @@ pub(crate) mod tests {
             .expect("offered, greyed")
             .greyed
             .unwrap()
-            .contains("ask the chat for a steered try from it"));
+            .contains("ask the chat for a try changed with a note from it"));
         // A live provider's: its own run shape, label included.
         app.config.providers.push("anthropic-live".into());
         record(&mut app, PROVENANCE, |r| {
@@ -8364,7 +8364,7 @@ pub(crate) mod tests {
         attempt(&mut app, awaited);
         assert_eq!(
             app.node_label(&app.selection.clone()).1,
-            "waiting for your answer steer ← a-13c9"
+            "waiting for your answer note ← a-13c9"
         );
         // No response yet, then a torn one: not resumable; the tick spawns
         // nothing either way.
@@ -8688,7 +8688,7 @@ pub(crate) mod tests {
         app.tick();
         app.load_now();
         assert!(
-            has(&app, "facts predate test_case/src/lib.c"),
+            has(&app, "the scan predates test_case/src/lib.c"),
             "an outside C edit shows the stale label"
         );
         // The shown attempt's candidate changes on disk (a judged turn).
@@ -8751,7 +8751,7 @@ pub(crate) mod tests {
         let mut app = app("next");
         // Every unit in Rust and green: speed is what is left.
         let all_green = app.next_step().unwrap();
-        assert_eq!(all_green.text, "Name a workload for Speed");
+        assert_eq!(all_green.text, "Write your workloads file");
         // Speed set up too, nothing measured yet: the Speed row's own step
         // (docs/COCKPIT-WRAPPER-DESIGN.md §9.8), which Space does there.
         let speed = app.speed.group.clone();
@@ -9239,7 +9239,11 @@ pub(crate) mod tests {
         record(&mut app, awaited, |r| r.seeded_from = None);
         arm(&mut app);
         assert_eq!(key(&mut app, 'y'), Command::None);
-        assert!(said(&app).contains("not a steered try"), "{}", said(&app));
+        assert!(
+            said(&app).contains("not a try changed with a note"),
+            "{}",
+            said(&app)
+        );
     }
 
     /// Review SAFE-1, SAFE-2: at confirm the plan is read again — a unit
@@ -9265,7 +9269,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(key(&mut app, 'y'), Command::None);
-        assert!(said(&app).contains("another crate"), "{}", said(&app));
+        assert!(said(&app).contains("another Rust folder"), "{}", said(&app));
         std::fs::write(&plan, &text).unwrap();
         open(&mut app);
         let src = app.snapshot.units[0].crate_dir.clone().unwrap().join("src");

@@ -388,7 +388,7 @@ fn the_chats_speed_call_and_its_confirm() {
     assert_eq!(
         body,
         [
-            "A new try of u001-katajainen from a-ef81, steered by a note the harness writes \
+            "A new try of u001-katajainen from a-ef81, changed with a note the harness writes \
              from the Speed measurement: the measured numbers, nothing else.",
             "Writes: a new try under migration/units/u001-katajainen/attempts/.",
             &format!("Asked in chat by {MODEL}; it answers the model's turns here, up to 4."),
@@ -490,10 +490,7 @@ fn the_next_lines_after_it_in_their_order() {
     app.select(Selection::Unit(U.into()));
     let mut items = app.menu_items();
     crate::menu::recommend(&mut items, Some(&next));
-    assert_eq!(
-        items[0].label,
-        "Accept a-26dc into u001-katajainen (opens it first)"
-    );
+    assert_eq!(items[0].label, "Accept its try a-26dc (opens it first)");
     app.choose(&items[0]);
     assert_eq!(app.selection, Selection::Attempt(U.into(), FASTER.into()));
     // On the try itself: the replace-accept, recommended.
@@ -506,10 +503,7 @@ fn the_next_lines_after_it_in_their_order() {
     assert_eq!(next.action, Some(Action::Act(Act::Accept)));
     let mut items = app.menu_items();
     crate::menu::recommend(&mut items, Some(&next));
-    assert_eq!(
-        items[0].label,
-        "Replace u001-katajainen's verified crate with a-26dc"
-    );
+    assert_eq!(items[0].label, "Accept a-26dc in place of the Rust in use");
     // A hand-noted one: "changed".
     let app = add_try(&base, FASTER, "green", false, false);
     assert_eq!(
@@ -824,12 +818,12 @@ fn the_trees_label_of_a_speed_try() {
         app.select(Selection::Attempt(U.into(), FASTER.into()));
         let screen = text(&render(&mut app, 200, 60));
         assert!(screen.contains(word), "{outcome}: {screen}");
-        assert!(!screen.contains("steer ← a-ef81"), "{screen}");
+        assert!(!screen.contains("note ← a-ef81"), "{screen}");
     }
     // A hand-noted try keeps its steer label.
     let mut app = add_try(&slower("faster-tree-steer"), FASTER, "green", false, false);
     app.select(Selection::Attempt(U.into(), FASTER.into()));
-    assert!(text(&render(&mut app, 200, 60)).contains("green asked in chat steer ← a-ef81"));
+    assert!(text(&render(&mut app, 200, 60)).contains("green asked in chat note ← a-ef81"));
 }
 
 /// The cards: the speed try's, and the piece's with a faster try waiting
@@ -1013,10 +1007,7 @@ fn the_callers_are_re_checked_together_from_the_piece() {
     crate::menu::recommend(&mut items, Some(&next));
     // The tool row's label for it.
     let label = crate::menu::recheck_behind_label(behind.len());
-    assert!(
-        label.ends_with("pieces not yet checked on the program as it stands"),
-        "{label}"
-    );
+    assert!(label.ends_with("pieces not yet checked"), "{label}");
     assert_eq!(items[0].label, label);
     assert_eq!(items[0].greyed, None);
     assert!(
@@ -1078,11 +1069,11 @@ fn a_piece_made_faster_says_so() {
             flat.contains("from try a-26dc (made faster)"),
             "{width}: {flat}"
         );
-        assert!(!flat.contains("(steered)"), "{width}: {flat}");
+        assert!(!flat.contains("(changed with a note)"), "{width}: {flat}");
     }
     let screen = text(&render(&mut app, 200, 60));
     assert!(screen.contains("done (made faster)"), "{screen}");
-    assert!(!screen.contains("(steered)"), "{screen}");
+    assert!(!screen.contains("(changed with a note)"), "{screen}");
     let card = crate::explain::explain(&app, &Selection::Unit(U.into())).card;
     assert!(card.iter().any(|l| l.contains("(made faster")), "{card:#?}");
     // The speed try's own row: in use, and how it was made.
@@ -1090,13 +1081,19 @@ fn a_piece_made_faster_says_so() {
     let tags = crate::app::attempt_tags(u, u.attempt(FASTER).unwrap()).join(" ");
     assert!(tags.starts_with("in use "), "{tags}");
     assert!(tags.contains("faster try ← a-ef81"), "{tags}");
-    assert!(!tags.contains("steered"), "{tags}");
+    assert!(!tags.contains("with a note"), "{tags}");
     // A hand-noted try keeps "(steered)".
     let mut app = in_use(false, "faster-origin-steer");
     let i = at(&app);
-    assert_eq!(app.files.units[i].state.word(), "done (steered)");
+    assert_eq!(
+        app.files.units[i].state.word(),
+        "done (changed with a note)"
+    );
     let flat = flat_view(&mut app, 120);
-    assert!(flat.contains("from try a-26dc (steered)"), "{flat}");
+    assert!(
+        flat.contains("from try a-26dc (changed with a note)"),
+        "{flat}"
+    );
 }
 
 /// A real project's piece, as text: its View at 54 columns and wide, its

@@ -342,9 +342,9 @@ impl Narrator {
                 result,
             } => {
                 self.step = if result == "verified" {
-                    format!("Promoted {attempt} into {unit}: verified")
+                    format!("Accepted {attempt} as {unit}'s Rust: verified")
                 } else {
-                    format!("Promoting {attempt} rolled back — the crate is unchanged")
+                    format!("Accepting {attempt} rolled back — the Rust in use is unchanged")
                 };
             }
             Event::Awaiting { path, .. } => {
@@ -354,14 +354,14 @@ impl Narrator {
                     self.paused_words()
                 } else if self.steer {
                     format!(
-                        "Paused: waiting for the answer to the hand-off (request next to \
+                        "Paused: waiting for the answer to its question (request next to \
                          {path}). Write the answer, then choose Resume."
                     )
                 } else {
                     // The cockpit's own acts never pose one (Retry refuses
                     // an unseeded `external` attempt): a guard.
-                    "Paused: a BLIND hand-off — only the audited protocol \
-                     (targets/tractor/handoff-tools) may answer it; an answer written by hand \
+                    "Paused: a question only the audited protocol \
+                     (targets/tractor/handoff-tools) may answer; an answer written by hand \
                      is recorded as pipeline output."
                         .into()
                 };
@@ -633,7 +633,11 @@ mod tests {
         let events = fixture("migrate-awaiting.ndjson");
         let mut blind = Narrator::new("Retry", &argv(&["harness", "--json", "migrate", "u"]));
         run(&mut blind, &events);
-        assert!(blind.step().contains("BLIND"), "{}", blind.step());
+        assert!(
+            blind.step().contains("only the audited protocol"),
+            "{}",
+            blind.step()
+        );
         assert_eq!(blind.ending(Some(1), None), Ending::Paused);
         let mut steer = Narrator::new(
             "Modify",
@@ -688,7 +692,7 @@ mod tests {
         assert!(
             steps
                 .iter()
-                .any(|s| s.contains("rolled back — the crate is unchanged")),
+                .any(|s| s.contains("rolled back — the Rust in use is unchanged")),
             "{steps:#?}"
         );
     }

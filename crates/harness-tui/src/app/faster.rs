@@ -279,7 +279,7 @@ impl App {
             vec![
                 model,
                 format!(
-                    "A new try of {unit} from {from}, steered by a note the harness writes from \
+                    "A new try of {unit} from {from}, changed with a note the harness writes from \
                      the Speed measurement: the measured numbers, nothing else."
                 ),
                 "The judge runs every check again on it; it is never accepted by itself. Can \

@@ -1,6 +1,6 @@
 ┌ Files ────────────────────────────┐┌ harness-tui-grun-0000000000 · its one piece that can move is in Rust ───────────┐
 │▾ harness-tui-grun-0000000000  ✓1/1││All 8 steps done ✓                                                               │
-│  ▾ Pieces (1)                     ││Next: Name a workload for Speed                                                  │
+│  ▾ Pieces (1)                     ││Next: Write your workloads file                                                  │
 │    ▸ ✓ u-lib                  done││                                                                                 │
 │    Features (none yet)            ││2 files scanned                                                                  │
 │    Speed — not set up             ││Pieces (1): 1 ✓ done                                                             │

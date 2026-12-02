@@ -5,7 +5,7 @@
 │      ⚠ u-cache        needs attention││                                                                              │
 │      ✗ u-hash                 failing││1 failing · 1 needs attention · 1 changed since the scan · 1 not scanned yet ·│
 │      ✓ u-lz77                    done││1 missing · 2 of 14 C files in Rust · 3 more verified, origin not recorded    │
-│      ✓ u-tree          done (steered)││✓  blocksplitter.c  done                                                      │
+│      ✓ u-tree                    done││✓  blocksplitter.c  done                                                      │
 │      ✓ u-blocksplit…late-squeeze done││·  blocksplitter.h  header                                                    │
 │      ✓? u-g…er Rust green — accept it││⚠  cache.c  needs attention                                                   │
 │      ◐ u-util              Rust tried││·  cache.h  header                                                            │
@@ -27,7 +27,7 @@
 │        · blocksplitter.h       header││·  squeeze.h  header                                                          │
 │      ▸ ⚠ cache.c      needs attention││–  statics.c  no exported functions                                           │
 │        · cache.h               header││·  symbols.h  header                                                          │
-│      ▸ ✓ deflate.c               done││✓  tree.c  done (steered)                                                     │
+│      ▸ ✓ deflate.c               done││✓  tree.c  done (changed with a note)                                         │
 │        · deflate.h             header││·  tree.h  header                                                             │
 │      ▸ ! edited.c  changed since scan││◐  util.c  Rust tried                                                         │
 │      ▸ + fresh.c      not scanned yet││·  util.h  header                                                             │

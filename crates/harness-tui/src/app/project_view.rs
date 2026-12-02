@@ -952,7 +952,7 @@ impl App {
             items.push(it);
         }
         if self.chat_on {
-            let mut it = item("Ask in chat…", Action::AskChat, None);
+            let mut it = item("Ask a question — ask in chat", Action::AskChat, None);
             it.model = true;
             it.greyed = chat_off;
             items.push(it);
@@ -980,7 +980,9 @@ impl App {
             return Some("a draft is kept — save or discard it first".into());
         }
         if !self.awaiting.is_empty() {
-            return Some("a hand-off waits for its answer here — answer it first".into());
+            return Some(
+                "a question for a model waits for its answer here — answer it first".into(),
+            );
         }
         None
     }
@@ -1115,7 +1117,7 @@ impl App {
         argv.extend(words.into_iter().map(os));
         let (kind, label) = match act {
             project::Act::Map => (Act::ProjectMap, "Map the project".to_string()),
-            project::Act::Ask => (Act::ProjectAsk, "Ask a model".to_string()),
+            project::Act::Ask => (Act::ProjectAsk, "Ask in chat".to_string()),
             project::Act::Accept => (Act::ProjectAccept, format!("Accept {id}")),
         };
         self.ask(Pending {
@@ -1149,9 +1151,9 @@ impl App {
             project::Act::Map if map.is_some() => "Map the project again?".to_string(),
             project::Act::Map => "Map the project?".to_string(),
             project::Act::Ask if words.iter().any(|w| w == "--build") => {
-                "Ask a model for a proposal?".to_string()
+                "Ask in chat for a proposal?".to_string()
             }
-            project::Act::Ask => "Ask a model for advice?".to_string(),
+            project::Act::Ask => "Ask in chat for advice?".to_string(),
             project::Act::Accept => format!(
                 "Accept {}?",
                 safe_line(p.unit.as_deref().unwrap_or("the program"))

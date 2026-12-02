@@ -297,8 +297,8 @@ fn the_speed_rows_next_lines_in_their_order() {
     assert_eq!(
         next.line(),
         format!(
-            "Next: Not sure the program is within your budget of 6 % on big-text — Measure {U} \
-             again with 31 runs"
+            "Next: Not sure the program is within your budget of 6 % on big-text — Measure {U}'s \
+             speed again with 31 runs"
         )
     );
     assert_eq!(next.action, Some(Action::Act(Act::MeasureMore)));
@@ -307,7 +307,7 @@ fn the_speed_rows_next_lines_in_their_order() {
     let items = app.menu_items();
     let more = items
         .iter()
-        .find(|i| i.label == format!("Measure {U} again with 31 runs (big-text)"))
+        .find(|i| i.label == format!("Measure {U}'s speed again with 31 runs (big-text)"))
         .unwrap_or_else(|| panic!("{items:?}"));
     if cfg!(target_os = "macos") {
         let argv = crate::app::tests::strs(&more.pending.as_ref().unwrap().argv);
@@ -502,7 +502,7 @@ fn the_budget_picker() {
             "20 %       the Rust may be up to 20 % slower than the C",
             "50 %       the Rust may be up to 50 % slower than the C",
             "100 %      the Rust may take up to twice the C's time",
-            "No budget  every slower piece is raised until you accept it",
+            "No budget  every slower piece asks for a decision until you accept it",
             "What is this?",
         ]
     );
@@ -600,7 +600,7 @@ fn the_accept_dialog_and_its_greyed_reason() {
         body,
         [
             "Records it as accepted: up to 7 % on big-text.",
-            "It is not raised again unless its Rust changes or it measures surely worse.",
+            "It is not shown as needing a decision again unless its Rust changes or it measures surely worse.",
             "To undo it: Stop accepting its speed, on its menu.",
         ]
     );

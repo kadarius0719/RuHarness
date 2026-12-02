@@ -2572,7 +2572,7 @@ git status --short
 
 **The question.** Can Claude write Rust that the judge accepts as behaving exactly like the C, and do I accept it?
 
-**You will know the answer when** the cockpit's activity line reads `Ready. Last: Accept a-<4hex> into u-checksum — GREEN — all 8 checks passed` (Step 4.12).
+**You will know the answer when** the cockpit's activity line reads `Ready. Last: Accept a-<4hex> as u-checksum's Rust — GREEN — all 8 checks passed` (Step 4.12).
 
 **Takes** 15–30 minutes. **Uses Claude:** **yes** — the cockpit's chat runs your own Claude Code, signed in with your Claude subscription. You confirm every action.
 
@@ -2690,7 +2690,7 @@ The cockpit acts on whatever is selected, so you select the unit first.
 - first and highlighted, **Migrate — ask in chat**, with the line `↳ recommended: no Rust yet · uses a model` under it: the cockpit puts the View's Next step first;
 - `Re-check with the judge`, greyed out, because the unit has no Rust yet;
 - `Re-read the project`;
-- below the line `── Uses a model — can take minutes ──`: `Ask in chat…`;
+- below the line `── Uses a model — can take minutes ──`: `Ask a question — ask in chat`;
 - last, `What is this?`, which opens a card saying what the unit is.
 
 **Do.** Press `Enter`. **You should see** the menu close.
@@ -2810,7 +2810,7 @@ Accepting is your decision, so look first.
 **You should see** in the View:
 
 - `Try a-<4hex> · green · model <model> · asked in chat`;
-- the turns, for example `Turns: 1 translate → green`;
+- how many times the model answered, for example `Answers from the model: 1`;
 - the C of `_LZG_CalcChecksum` next to its Rust;
 - the checks at the bottom.
 
@@ -2840,12 +2840,12 @@ Accepting is your decision, so look first.
 
 **Do** these, one press at a time, with the attempt still selected:
 
-1. Press `Enter`. **You should see** a menu of actions for the attempt, one of them `Accept a-<4hex> into u-checksum`.
+1. Press `Enter`. **You should see** a menu of actions for the attempt, one of them `Accept a-<4hex>`.
 2. Press `↓` until that item is highlighted, then press `Enter`. **You should see** the menu close and a dialog open, as below.
 
 (Pressing `a` on the attempt row does the same as both presses.)
 
-**You should see** a dialog titled `Accept a-<12hex> into u-checksum?`. It says the unit's crate will be replaced with the attempt's candidate and checked in place, and that the old state is put back if it does not pass.
+**You should see** a dialog titled `Accept a-<12hex> as u-checksum's Rust?`. It says the unit's crate will be replaced with the attempt's candidate and checked in place, and that the old state is put back if it does not pass.
 
 **What it means.** Nothing has changed yet.
 
@@ -2860,14 +2860,14 @@ Accepting is your decision, so look first.
 **You should see** the activity line say `Running the judge…`, then end as:
 
 ```text
-Ready. Last: Accept a-<4hex> into u-checksum — GREEN — all 8 checks passed (<time>)
+Ready. Last: Accept a-<4hex> as u-checksum's Rust — GREEN — all 8 checks passed (<time>)
 ```
 
 In Files, `u-checksum` now shows `✓` (so does `checksum.c`, inside the folded `src/` folder). The View's line under the step line reads `✓ u-checksum done (asked in chat)`, and the step line has every step ticked (`All 8 steps done ✓` on a narrower window). The attempt row reads `✓ a-<4hex> green in use asked in chat` (`in use` marks the try the unit's Rust came from).
 
 **What it means.** The cockpit ran `harness --json promote u-checksum a-<12hex> --target=…`. That created the crate `migration/units/u-checksum/u_checksum_rs/`, ran every check again in that final place, wrote the verdict files (`oracle-latest.json`, `oracle-latest.md`, `oracle-last-green.json`) and set `status = "verified"` in `plan.toml`. This answers the part's question: yes.
 
-**If you do not see that.** `Promoting a-… rolled back — the crate is unchanged` means the Rust did not pass in its final place, so nothing changed. Press `c` to read why, then type `Please retry u-checksum.` in the chat.
+**If you do not see that.** `Accepting a-… rolled back — the Rust in use is unchanged` means the Rust did not pass in its final place, so nothing changed. Press `c` to read why, then type `Please retry u-checksum.` in the chat.
 
 ---
 
@@ -2893,7 +2893,7 @@ Can Claude write Rust that the judge accepts, and do I accept it? Yes: Step 4.8 
 ### Checkpoint
 
 - [ ] The chat printed `GREEN, 8 of 8 checks passed` (or Plan B printed `-> GREEN`).
-- [ ] The Accept ended `Ready. Last: Accept a-<4hex> into u-checksum — GREEN — all 8 checks passed` (or Plan B's promote printed `promoted and verified`).
+- [ ] The Accept ended `Ready. Last: Accept a-<4hex> as u-checksum's Rust — GREEN — all 8 checks passed` (or Plan B's promote printed `promoted and verified`).
 - [ ] Plan B readers: `ls targets/lzg/migration/units/u-checksum/u_checksum_rs/src` prints `ffi.rs`, `lib.rs` and `logic.rs`. (Cockpit readers can run it too.)
 
 ### If you need to start this part again
@@ -3927,21 +3927,21 @@ Press one key at a time, and check the screen after each:
 1. Press `Tab` to leave the chat. **You should see** the focus go to the Files list.
 2. Press `↑` or `↓` until `u-version` is highlighted, then press `→` to open it. **You should see** its `crate` row and a new attempt row `a-<4hex>` marked `✓` under it.
 3. Press `↓` until the attempt row is highlighted. **You should see** a line in the View start `Try a-<4hex> · green`, and the checks at the bottom all with `✓`. You do not need to judge the Rust: the checks did that.
-4. Press `Enter`. **You should see** a menu with `Accept a-<4hex> into u-version`.
-5. Press `↓` until that item is highlighted, then press `Enter`. **You should see** the dialog `Accept a-<12hex> into u-version?`, as in Step 4.11.
+4. Press `Enter`. **You should see** a menu with `Accept a-<4hex>`.
+5. Press `↓` until that item is highlighted, then press `Enter`. **You should see** the dialog `Accept a-<12hex> as u-version's Rust?`, as in Step 4.11.
 6. When the dialog says `ready`, press `→` and then `Enter`. **You should see** the activity line say `Running the judge…`.
 
 **You should see** the activity line end as:
 
 ```text
-Ready. Last: Accept a-<4hex> into u-version — GREEN — all 8 checks passed (<time>)
+Ready. Last: Accept a-<4hex> as u-version's Rust — GREEN — all 8 checks passed (<time>)
 ```
 
 and the View's line under the step line read `✓ u-version done (asked in chat)`.
 
 **What it means.** Accept created the crate `u_version_rs`, checked it again in place, and set the status to `verified`, as in Part 4.
 
-**If you do not see that.** `Promoting a-… rolled back`: nothing changed; ask the chat `Please retry u-version.`.
+**If you do not see that.** `Accepting a-… rolled back`: nothing changed; ask the chat `Please retry u-version.`.
 
 ---
 
@@ -7208,7 +7208,7 @@ Mapping finds its programs and libraries, the files each one needs, what they sh
 
 **Do.** One key at a time:
 
-1. Press `Enter`. **You should see** a small menu: `Map the project` first, with `↳ recommended: nothing is mapped yet`, then under the line `── Uses a model — can take minutes ──` the chat's `Ask in chat…` (and `Check the chat's connection…` when Claude Code is not set up). Started with `--no-chat`, the row has only this one thing to do, so the menu is skipped and the dialog below opens at once.
+1. Press `Enter`. **You should see** a small menu: `Map the project` first, with `↳ recommended: nothing is mapped yet`, then under the line `── Uses a model — can take minutes ──` the chat's `Ask a question — ask in chat` (and `Check the chat's connection…` when Claude Code is not set up). Started with `--no-chat`, the row has only this one thing to do, so the menu is skipped and the dialog below opens at once.
 2. Press `Enter` again. **You should see** a dialog titled `Map the project?` that says what it does, how long it takes and what it writes:
 
    ```text
@@ -7256,7 +7256,7 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **Do.** One key at a time:
 
-1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Write the build configuration (in nano)` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask in chat…`, and last `What is this?`. (The editor's name is your own: `nano` unless you set another. Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat.)
+1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Write the build configuration (in nano)` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (The editor's name is your own: `nano` unless you set another. Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat.)
 2. Press `↓` once (to `Accept this program`): the line under the panes says `Accept this program: Accept waits for your build configuration: …`. Then press `Enter`. **You should see**, at the bottom of the menu:
 
    ```text
@@ -7502,9 +7502,9 @@ harness migrate u-version --no-promote --tool t-lzg --model guide-written
 
 #### Step 12.34 — Accept the Rust in the cockpit
 
-**Do.** In the cockpit, press `g`, then `Enter`, then `Enter` on `Accept a-<4hex> into u-version (opens it first)`, then `a`. Wait for `ready: → then Enter, or y`, and press `y`.
+**Do.** In the cockpit, press `g`, then `Enter`, then `Enter` on `Accept its try a-<4hex> (opens it first)`, then `a`. Wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** before `y` the dialog `Accept a-<12hex> into u-version?` saying `Makes this try u-version's Rust and runs the judge on it once more …`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> into u-version — GREEN — 5 checks passed, 1 not set up (whole program)`, the step line `… Test program ✓ · Rust ✓ · Accept Rust ✓`, and `✓ u-version done`.
+**You should see** before `y` the dialog `Accept a-<12hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more …`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> into u-version — GREEN — 5 checks passed, 1 not set up (whole program)`, the step line `… Test program ✓ · Rust ✓ · Accept Rust ✓`, and `✓ u-version done`.
 
 **What it means.** Every step of `u-version`'s journey is done. `1 not set up (whole program)` is the whole-program check this copy has not been given (Step 12.14 shows how).
 

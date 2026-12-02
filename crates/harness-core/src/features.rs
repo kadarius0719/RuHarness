@@ -1555,7 +1555,7 @@ impl SkipReason {
             SkipReason::CSideOverflow => "the C program printed more than the output cap",
             SkipReason::CSideExecFailed => "the C program could not be started",
             SkipReason::CSideBuildFailed => "the whole C program does not build",
-            SkipReason::NotInProgram => "this unit's files are not part of the program",
+            SkipReason::NotInProgram => "this piece's files are not part of the program",
             SkipReason::InputUnusable => "its input file cannot be used",
         }
     }
@@ -1570,7 +1570,7 @@ impl SkipReason {
             SkipReason::CSideTimedOut => "shorten the scenario, or raise [oracle] timeout_secs",
             SkipReason::CSideExecFailed => "a sandbox or harness problem — see the details",
             SkipReason::CSideBuildFailed => "fix the build (the details show the compiler's words)",
-            SkipReason::NotInProgram => "nothing to do: its verdicts skip the features",
+            SkipReason::NotInProgram => "nothing to do: its checks skip the features",
             SkipReason::InputUnusable => "put the file back or change the scenario",
         }
     }

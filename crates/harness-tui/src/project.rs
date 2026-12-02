@@ -813,7 +813,8 @@ pub fn dialog(act: Act, map: Option<&MapView>, argv: &[String]) -> Vec<String> {
             "Ask a model to read the project's build files and propose a configuration (its \
              name, from and flags); you state it yourself in migration/map/config.toml."
                 .to_string(),
-            "one model call through the external hand-off: the command stops and waits for the \
+            "one model call, as a question the harness poses for a model to answer: the command \
+             stops and waits for the \
              answer file, and prints the command that resumes"
                 .into(),
             "migration/map/config.proposed.toml and its trace under migration/map/traces/; \
@@ -826,7 +827,8 @@ pub fn dialog(act: Act, map: Option<&MapView>, argv: &[String]) -> Vec<String> {
                  beside the decision when you Accept a program; you still decide."
                     .to_string(),
                 format!(
-                    "{} through the external hand-off (one for each {ASK_BATCH} decisions): \
+                    "{}, as questions the harness poses for a model to answer (one for each \
+                     {ASK_BATCH} decisions): \
                      the command stops and waits for the answer files, and prints the command \
                      that resumes",
                     if calls == 1 {
@@ -1007,8 +1009,8 @@ pub(crate) mod tests {
         for w in [
             "Ask a model which file to keep in each decision: its answer is advice, shown \
              beside the decision when you Accept a program; you still decide.",
-            "It takes: one model call through the external hand-off (one for each 10 \
-             decisions)",
+            "It takes: one model call, as questions the harness poses for a model to answer (one \
+             for each 10 decisions)",
             "It writes: migration/map/project-map.reply.json",
         ] {
             assert!(words.contains(w), "{w}\n{words}");

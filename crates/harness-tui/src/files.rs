@@ -180,31 +180,32 @@ impl Cause {
     /// attention: its verdict was made on another computer, not here yet").
     pub fn lead(&self) -> String {
         match self {
-            Cause::Contradiction => "its status and its verdict disagree".into(),
+            Cause::Contradiction => "its record and its last check disagree".into(),
             Cause::PromotionInterrupted { .. } => "an Accept was interrupted".into(),
             Cause::SourceChanged => "its C changed since it was planned".into(),
-            Cause::StaleVerdict => "its verdict is out of date".into(),
+            Cause::StaleVerdict => "its last check is out of date".into(),
             Cause::CalleeChanged(changed) => {
-                format!("its verdict is out of date ({})", callee_changed(changed))
+                format!(
+                    "its last check is out of date ({})",
+                    callee_changed(changed)
+                )
             }
             Cause::ChangedOutside => "its Rust changed outside the harness".into(),
-            Cause::NoEvidence => "its verdict is missing".into(),
-            Cause::MadeElsewhere { .. } => {
-                "its verdict was made on another computer, not here yet".into()
-            }
+            Cause::NoEvidence => "its last check's record is missing".into(),
+            Cause::MadeElsewhere { .. } => "its last check was not made on this computer".into(),
         }
     }
 
     /// The cause and its action in a few words, for a list of units
-    /// ("verdict made elsewhere — Re-check with the judge").
+    /// ("its last check was not made on this computer — Re-check with the judge").
     pub fn short(&self) -> String {
         match self {
-            Cause::Contradiction => "status and verdict disagree — Re-check with the judge".into(),
+            Cause::Contradiction => "its record and its last check disagree — Re-check with the judge".into(),
             Cause::PromotionInterrupted { .. } => {
                 "an Accept was interrupted — Re-check with the judge".into()
             }
             Cause::SourceChanged => "its C changed since the plan — Refresh the plan".into(),
-            Cause::StaleVerdict => "verdict out of date — Re-check with the judge".into(),
+            Cause::StaleVerdict => "its last check is out of date — Re-check with the judge".into(),
             Cause::CalleeChanged(changed) => format!(
                 "out of date ({}) — Re-check with the judge",
                 callee_changed(changed)
@@ -215,11 +216,11 @@ impl Cause {
                     .into()
             }
             Cause::NoEvidence => {
-                "its verdict is missing — restore it (git), or record its Rust (harness override)"
+                "its last check's record is missing — restore it (git), or record its Rust (harness override)"
                     .into()
             }
             Cause::MadeElsewhere { .. } => {
-                "verdict made elsewhere — Re-check with the judge".into()
+                "its last check was not made on this computer — Re-check with the judge".into()
             }
         }
     }
@@ -231,7 +232,7 @@ impl Cause {
         let tool = harness_core::runtime_view::tool_of(ledger_rel);
         match self {
             Cause::Contradiction => format!(
-                "its status and its verdict disagree — Re-check it (`{}` explains)",
+                "its record and its last check disagree — Re-check it (`{}` explains)",
                 harness_core::runtime_view::command_line("state status", tool)
             ),
             Cause::PromotionInterrupted { attempt, unit } => {
@@ -242,25 +243,25 @@ impl Cause {
                  diff"
                     .into()
             }
-            Cause::StaleVerdict => "its verdict is out of date — Re-check it".into(),
+            Cause::StaleVerdict => "its last check is out of date — Re-check it".into(),
             Cause::CalleeChanged(changed) => format!(
-                "its verdict is out of date ({}) — Re-check it",
+                "its last check is out of date ({}) — Re-check it",
                 callee_changed(changed)
             ),
             Cause::ChangedOutside => {
-                "changed outside the harness — restore it, or record it with `harness \
+                "its Rust changed outside the harness — restore it, or record it with `harness \
                  override` (see Help)"
                     .into()
             }
             Cause::NoEvidence => {
-                "its verdict is missing, so the harness cannot tell whose code the crate is — \
-                 restore oracle-latest.json (git), or record the crate with `harness override` \
-                 (see Help)"
+                "its last check's record is missing, so the harness cannot tell whose code its Rust \
+                 is — restore that record (git), or record its Rust with `harness override` (see \
+                 Help)"
                     .into()
             }
             Cause::MadeElsewhere { unit } => format!(
-                "its verdict was made elsewhere, before you adopted this folder — Re-check it \
-                 to make it here (or run {})",
+                "its last check was not made on this computer (it came before you adopted this \
+                 folder) — Re-check it to make it here (or run {})",
                 harness_core::runtime_view::command_line(&format!("verify {unit}"), tool)
             ),
         }
@@ -571,7 +572,7 @@ impl UnitState {
             UnitState::Attention(_) => "needs attention".into(),
             UnitState::Failing => "failing".into(),
             UnitState::Migrated(Origin::Pipeline) => "done".into(),
-            UnitState::Migrated(Origin::Steered) => "done (steered)".into(),
+            UnitState::Migrated(Origin::Steered) => "done (changed with a note)".into(),
             UnitState::Migrated(Origin::Faster) => "done (made faster)".into(),
             UnitState::Migrated(Origin::Chat) => "done (asked in chat)".into(),
             UnitState::Migrated(Origin::Human) => "done (by hand)".into(),
@@ -1209,7 +1210,7 @@ mod tests {
         );
         assert_eq!(
             Cause::Contradiction.words("migration/tools/t-lzg"),
-            "its status and its verdict disagree — Re-check it (`harness state status --tool \
+            "its record and its last check disagree — Re-check it (`harness state status --tool \
              t-lzg` explains)"
         );
     }
@@ -1337,13 +1338,13 @@ mod tests {
         // The needs-attention list's words: the cause and the action.
         assert_eq!(
             cause.short(),
-            "verdict made elsewhere — Re-check with the judge"
+            "its last check was not made on this computer — Re-check with the judge"
         );
         assert_eq!(
             cause.words("migration"),
             format!(
-                "its verdict was made elsewhere, before you adopted this folder — Re-check it \
-                 to make it here (or run harness verify {id})"
+                "its last check was not made on this computer (it came before you adopted this \
+                 folder) — Re-check it to make it here (or run harness verify {id})"
             )
         );
         // Written here, after the adoption: no longer a claim.
@@ -1654,11 +1655,11 @@ mod tests {
         );
         assert_eq!(
             cause.lead(),
-            "its verdict is out of date (a piece it calls changed: u-dep)"
+            "its last check is out of date (a piece it calls changed: u-dep)"
         );
         assert_eq!(
             Cause::CalleeChanged(vec!["u-a".into(), "u-b".into()]).lead(),
-            "its verdict is out of date (pieces it calls changed: u-a, u-b)"
+            "its last check is out of date (pieces it calls changed: u-a, u-b)"
         );
         assert_eq!(
             crate::next::cause_action(&cause),

@@ -449,7 +449,7 @@ Common options of `migrate`: `--model <name>` names who answers; `--provider <na
 | `t` | try again, after a refusal |
 | `q` | quit (a dialog while a command runs) |
 | `m` (in Help) | the mouse on or off |
-| `a m e E r R x d v` | shortcuts for the selection's menu items (Accept, Modify, Hand edit, kept edit, Retry, Resume, Cancel, Compare, Show the checks) |
+| `a m e E r R x d v` | shortcuts for the selection's menu items (Accept, Modify, Hand edit, kept hand edit, Retry, Resume, Cancel, Compare, Show the checks) |
 | `j k  ]f [f  J K` | also: move, next/previous pair, next/previous unit |
 
 In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a waiting request); `Ctrl-J`, `\` then `Enter`, or `Alt-Enter` is a new line; `Esc` declines a request, holds a waiting Continue, or stops the reply; `Ctrl-C` stops, clears the draft, or quits (asked); `Ctrl-X` cancels the running command; `Ctrl-N` starts a new chat (asked); `↑↓ PgUp PgDn` scroll; `F1` is the help. With the mouse, a click selects, a double click is `Enter`, the wheel scrolls, and a click on a key in the bottom bar presses it; if clicks print odd characters, start with `--no-mouse`.
@@ -488,9 +488,9 @@ Beside a try row (under its piece), `✓` is GREEN, `✗` is RED, and `◐` is a
 |---|---|---|
 | Scan the project · Make the plan (afterwards Refresh the plan) · Find risky patterns in the C | The project | Scan, plan and detect, section 4. |
 | Make the test program — ask in chat | A piece with no test program | Puts the request in the chat; the chat writes the test program, the judge checks it against the C. |
-| Migrate — ask in chat · Ask in chat… | A piece, or anywhere | Puts a request in the chat, or moves you there to ask. |
+| Migrate — ask in chat · Ask a question — ask in chat | A piece, or anywhere | Puts a request in the chat, or moves you there to ask. |
 | Re-check with the judge · Show the checks | A piece, or a try with a verdict | Runs the judge again; lists every check in words, passed or failed. |
-| Accept … into … · Replace …'s verified crate with … | A GREEN try | Makes it the piece's Rust (only you can); on a verified unit, swaps it in for the one in use (used with Speed). |
+| Accept a-… · Accept a-… in place of the Rust in use | A GREEN try | Makes it the piece's Rust (only you can); on a verified unit, swaps it in for the one in use (used with Speed). |
 | Compare with the accepted try | A try | What differs from the Rust already accepted. |
 | Modify with a note · Retry · Resume | A try | A new try with your note; the same again; continue a paused one. |
 | Hand edit · Continue my kept hand edit | A piece | Edit the Rust yourself; the judge judges it. |

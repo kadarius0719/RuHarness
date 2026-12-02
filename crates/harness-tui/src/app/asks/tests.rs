@@ -1731,11 +1731,11 @@ fn decline_provider_reason_hints_and_quit_rules() {
     assert_eq!(a.on_key(ctrl_c, Instant::now()), Command::None);
     assert!(matches!(&a.mode, Mode::Dialog(c) if c.purpose == Purpose::Quit));
     a.mode = Mode::Normal;
-    // "Ask in chat…" opens the chat's column (USE-13).
+    // "Ask a question — ask in chat" opens the chat's column (USE-13).
     a.focus = Focus::Files;
     a.chat_column = false;
     a.choose(&crate::menu::Item {
-        label: "Ask in chat…".into(),
+        label: "Ask a question — ask in chat".into(),
         action: crate::menu::Action::AskChat,
         accel: None,
         greyed: None,

@@ -137,7 +137,7 @@ fn replace(root: &Path, attempt: &str) {
     let mut app = app(root);
     app.select(Selection::Attempt(UNIT.into(), attempt.into()));
     let label = format!(
-        "Replace {UNIT}'s verified crate with {}",
+        "Accept {} in place of the Rust in use",
         harness_tui::model::short_id(attempt)
     );
     // An earlier Rust of the piece (accepted once, replaced since) offers
@@ -172,7 +172,7 @@ fn each_act_the_next_step_names_changes_the_crate_perf_measures() {
     // hand edit), Replace, and back.
     assert!(
         words(&root).ends_with(&format!(
-            "Replace it back with {}",
+            "Go back to {}",
             harness_tui::model::short_id(PIPELINE)
         )),
         "{}",
@@ -192,8 +192,8 @@ fn each_act_the_next_step_names_changes_the_crate_perf_measures() {
     assert_eq!(
         words(&root),
         format!(
-            "Hand edit {UNIT}'s crate, then Replace {UNIT}'s verified crate with the new try \
-             and measure this piece again — and if it is not faster, Replace it back with {}",
+            "Hand edit {UNIT}'s Rust, then Accept the new try in place of the Rust in use \
+             and measure this piece again — and if it is not faster, Go back to {}",
             harness_tui::model::short_id(&h1)
         )
     );

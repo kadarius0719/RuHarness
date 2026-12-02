@@ -383,7 +383,7 @@ fn dir(app: &App, d: &str) -> Explained {
             plural(owned, "file holds", "files hold")
         ));
     }
-    card.push("Enter or → opens it; ← folds it.".into());
+    card.push("→ opens it, ← folds it; Enter shows what you can do with it.".into());
     Explained {
         title: prefix.clone(),
         hint,
@@ -621,7 +621,7 @@ fn function(app: &App, p: &str, name: &str) -> Explained {
             ],
         ),
     };
-    card.push("Enter on it shows its code.".into());
+    card.push("Its code shows in the middle pane; Enter shows what you can do with it.".into());
     Explained {
         title,
         hint,
@@ -743,6 +743,22 @@ fn unit_state_clause(s: &UnitState) -> String {
         UnitState::NoTestProgram => "it has no test program yet".into(),
         UnitState::Other(w) => format!("its state is {}", w.replace('-', " ")),
     }
+}
+
+/// What `harness override` is for, in two sentences (§9.8): on the card of
+/// a row whose Next line or greyed items name it.
+pub const OVERRIDE_WORDS: &str = "`harness override`, run in a terminal, records Rust changed \
+                                  outside the cockpit as your own hand edit, so the judge can \
+                                  check it. Restoring its Rust from git instead throws that \
+                                  change away.";
+
+/// A piece whose way out is `harness override` or a restore: its Rust
+/// changed outside the harness, or its last check's record is missing.
+fn needs_override(s: &UnitState) -> bool {
+    matches!(
+        s,
+        UnitState::Attention(Cause::ChangedOutside | Cause::NoEvidence)
+    )
 }
 
 /// A cause in plain words (never the harness's own name for the judge's
@@ -884,6 +900,9 @@ fn unit(app: &App, id: &str) -> Explained {
         card.push("Nothing else is affected: the program runs it in C as before.".into());
         card.push(NO_TEST_POSSIBLE_AGAIN.into());
     }
+    if needs_override(&state) {
+        card.push(OVERRIDE_WORDS.into());
+    }
     if let Some(calls) = calls_words(u) {
         card.push(format!("{calls}."));
     }
@@ -981,11 +1000,11 @@ fn origin_words(u: &UnitView) -> Option<String> {
         ProvenanceView::Pipeline(a) => format!("written by try {}", short_id(a)),
         ProvenanceView::Chat(a) => format!("written by try {} (asked in chat)", short_id(a)),
         ProvenanceView::Steered(a) if u.made_faster() => format!(
-            "written by try {} (made faster: steered by a note from the Speed measurement)",
+            "written by try {} (made faster: changed with a note from the Speed measurement)",
             short_id(a)
         ),
         ProvenanceView::Steered(a) => {
-            format!("written by try {} (steered by a note)", short_id(a))
+            format!("written by try {} (changed with a note)", short_id(a))
         }
         ProvenanceView::Ambiguous(ids) => {
             format!("written by one of {} tries alike", ids.len())
@@ -994,7 +1013,7 @@ fn origin_words(u: &UnitView) -> Option<String> {
             format!("your hand edit {}", short_id(origin))
         }
         ProvenanceView::Human { attempt, origin } => format!(
-            "try {}, a steer of your hand edit {}",
+            "try {}, your hand edit {} changed with a note",
             short_id(attempt),
             short_id(origin)
         ),
@@ -1049,7 +1068,7 @@ fn crate_row(app: &App, id: &str) -> Explained {
             | ProvenanceView::Human { .. }
     );
     let mut card = vec![
-        format!("The Rust of {id}: a Rust crate in {}/.", rel(app, dir)),
+        format!("The Rust of {id}: kept in {}/.", rel(app, dir)),
         match (&origin, promoted) {
             (Some(o), true) => {
                 format!("Where it came from: {o}; Accept copied it here from the try's folder.")
@@ -1065,6 +1084,9 @@ fn crate_row(app: &App, id: &str) -> Explained {
             .into(),
     ];
     if let Some(s) = state_of(app, id) {
+        if needs_override(s) {
+            card.push(OVERRIDE_WORDS.into());
+        }
         card.push(format!("Now: {}.", unit_state_clause(s)));
     }
     Explained {
@@ -1148,9 +1170,9 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
         )
     } else {
         format!(
-            "A try at {unit_id}'s Rust by the model {}, in {}.",
+            "A try at {unit_id}'s Rust by the model {}, with {} from it.",
             at.record.model,
-            plural(turns, "turn", "turns")
+            plural(turns, "answer", "answers")
         )
     }];
     card.push(if chat {
@@ -1246,6 +1268,7 @@ fn features(app: &App) -> Explained {
         "Every check of a piece then runs them on the C and on the program with that piece's \
          Rust, and compares what a person would see."
             .into(),
+        MAP_FEATURES_WORDS.into(),
         format!("Their file: {path}"),
     ];
     // The chat's proposal waiting: what Enter opens (§9.6).
@@ -1349,15 +1372,14 @@ fn speed(app: &App) -> Explained {
     let card: Vec<String> = vec![
         "Speed: the program's run time with its Rust, against the C alone.".into(),
         "You name the workloads: runs of the program with its flags and an input.".into(),
-        "Each is run on the C, with each piece's Rust in its place, and with all of them; \
-         your C is not changed."
+        "Each is run on the C, with each piece's Rust in its place, and as the program as it \
+         stands: the program with every accepted piece in Rust; your C is not changed."
             .into(),
         now,
-        "The speed budget says how much slower than the C the Rust may be: below it nothing is \
-         raised, above it each piece that costs the time is (Set the speed budget, on this \
-         row's menu)."
+        "The speed budget says how much slower than the C the Rust may be: above it each piece \
+         that costs the time asks for a decision (Set the speed budget, on this row's menu)."
             .into(),
-        "A slower piece can also be accepted as it is: it is not raised again unless its Rust \
+        "A slower piece can also be accepted as it is: it asks again only if its Rust \
          changes or it measures surely worse."
             .into(),
         format!("The workloads file: {path}"),
@@ -1374,6 +1396,16 @@ fn speed(app: &App) -> Explained {
 }
 
 // ----- the Project view ---------------------------------------------------------
+
+/// The two maps told apart (§9.8): Map the features, on its card.
+pub const MAP_FEATURES_WORDS: &str = "Map the features finds which pieces each feature runs; Map \
+                                      the project, on the project view, finds the programs it \
+                                      builds.";
+
+/// The two maps told apart (§9.8): Map the project, on its card.
+pub const MAP_PROJECT_WORDS: &str = "Map the project finds which programs the project builds; Map \
+                                     the features, on a tool's Features row, finds which pieces \
+                                     each feature runs.";
 
 fn map_row(app: &App) -> Explained {
     let again = app.project_map().is_some();
@@ -1399,6 +1431,7 @@ fn map_row(app: &App) -> Explained {
          it runs nothing."
             .into(),
         "Its map: migration/map/project-map.json; your files are not changed.".into(),
+        MAP_PROJECT_WORDS.into(),
     ];
     Explained {
         title,
@@ -1797,7 +1830,7 @@ mod tests {
         );
         let card = explain(&app, &Selection::Crate("u001-katajainen".into())).card;
         assert!(
-            card[0].starts_with("The Rust of u001-katajainen: a Rust crate in migration/units/"),
+            card[0].starts_with("The Rust of u001-katajainen: kept in migration/units/"),
             "{card:#?}"
         );
         assert!(

@@ -157,7 +157,7 @@ pub fn preflight_tool(target: &Path, tool: Option<&str>) -> Result<(), String> {
     }
     if retained > MAX_RETAINED_BYTES {
         return Err(format!(
-            "the ledger holds {retained} bytes of records, verdicts and results (> \
+            "the records folder holds {retained} bytes of records, checks and results (> \
              {MAX_RETAINED_BYTES}); not read"
         ));
     }
@@ -239,7 +239,7 @@ pub fn preflight_tool(target: &Path, tool: Option<&str>) -> Result<(), String> {
         let facts_n = facts.as_ref().map_or(0, |f| f.files.len() as u64);
         if units_n.saturating_mul(facts_n) > MAX_UNIT_FACT_PAIRS {
             return Err(too_much(&format!(
-                "walk more than {MAX_UNIT_FACT_PAIRS} unit-and-file pairs"
+                "walk more than {MAX_UNIT_FACT_PAIRS} piece-and-file pairs"
             )));
         }
         for unit in &plan.units {
@@ -304,7 +304,7 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
 fn real_dir(path: &Path) -> Result<bool, String> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(format!(
-            "{} is a symlink; not read (the ledger is never linked)",
+            "{} is a symlink; not read (the records are never linked)",
             path.display()
         )),
         Ok(meta) => Ok(meta.is_dir()),
@@ -353,7 +353,7 @@ fn stays_inside(rel: &str) -> bool {
 fn source(target: &Path, rel: &str) -> Result<u64, String> {
     if !stays_inside(rel) {
         return Err(format!(
-            "the ledger names a path that leaves the target (absolute, or `..`): {:?}; not read",
+            "the records name a path that leaves the target (absolute, or `..`): {:?}; not read",
             rel.chars().take(120).collect::<String>()
         ));
     }
@@ -428,7 +428,7 @@ fn crate_tree(dir: &Path) -> Result<u64, String> {
         }
         if total > MAX_CRATE_BYTES {
             return Err(format!(
-                "the crate at {} is too large (> {MAX_CRATE_BYTES} bytes); not read",
+                "the Rust at {} is too large (> {MAX_CRATE_BYTES} bytes); not read",
                 dir.display()
             ));
         }
@@ -790,27 +790,31 @@ mod tests {
                 }
                 std::fs::write(&f, text).unwrap();
             }),
-            ("too many unit-and-file pairs", "unit-and-file pairs", |t| {
-                let f = t.join("migration/facts.jsonl");
-                let mut text = std::fs::read_to_string(&f).unwrap();
-                for i in 0..25_000 {
-                    text.push_str(&format!(
-                        "{{\"k\":\"file\",\"path\":\"src/gen/f{i}.c\",\"hash\":\"blake3:00\",\
+            (
+                "too many piece-and-file pairs",
+                "piece-and-file pairs",
+                |t| {
+                    let f = t.join("migration/facts.jsonl");
+                    let mut text = std::fs::read_to_string(&f).unwrap();
+                    for i in 0..25_000 {
+                        text.push_str(&format!(
+                            "{{\"k\":\"file\",\"path\":\"src/gen/f{i}.c\",\"hash\":\"blake3:00\",\
                          \"includes\":[]}}\n"
-                    ));
-                }
-                std::fs::write(&f, text).unwrap();
-                let p = t.join("migration/plan.toml");
-                let mut plan = std::fs::read_to_string(&p).unwrap();
-                for i in 0..2_000 {
-                    plan.push_str(&format!(
-                        "\n[[unit]]\nid = \"u-gen-{i}\"\nstatus = \"pending\"\n\
+                        ));
+                    }
+                    std::fs::write(&f, text).unwrap();
+                    let p = t.join("migration/plan.toml");
+                    let mut plan = std::fs::read_to_string(&p).unwrap();
+                    for i in 0..2_000 {
+                        plan.push_str(&format!(
+                            "\n[[unit]]\nid = \"u-gen-{i}\"\nstatus = \"pending\"\n\
                          files = [\"src/zopfli/katajainen.c\"]\nsource_hash = \"blake3:00\"\n\
                          symbols = []\ndepends_on = []\n"
-                    ));
-                }
-                std::fs::write(&p, plan).unwrap();
-            }),
+                        ));
+                    }
+                    std::fs::write(&p, plan).unwrap();
+                },
+            ),
             (
                 "a plan too large to re-parse per unit",
                 "parse more than",
@@ -840,7 +844,7 @@ mod tests {
             }),
             (
                 "too many perf results in all",
-                "records, verdicts and results",
+                "records, checks and results",
                 |t| {
                     // perf's results count in the budget (PERF-DESIGN §3.9).
                     use harness_core::perf::results::MAX_RESULTS_BYTES;

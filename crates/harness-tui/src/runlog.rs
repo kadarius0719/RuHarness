@@ -493,7 +493,7 @@ impl RunLog {
                 format!("not written: {why} — this view shows this session only")
             }
             (None, Sink::Waiting(_)) => {
-                "no ledger folder yet: the log file starts with the first map — this view shows \
+                "no records folder yet: the log file starts with the first map — this view shows \
                  this session"
                     .to_string()
             }
@@ -813,7 +813,7 @@ mod tests {
         let tmp = TmpDir::new("runlog-wait");
         let mut log = RunLog::open(&tmp.0, 9);
         assert!(!log.writing() && log.not_written.is_none());
-        assert!(log.footer_words().starts_with("no ledger folder yet"));
+        assert!(log.footer_words().starts_with("no records folder yet"));
         log.push(Kind::Notice, None, "held", None, Tone::Notice);
         assert!(
             !tmp.0.join("migration").exists(),

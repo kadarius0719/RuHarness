@@ -365,7 +365,7 @@ fn a_guessed_configuration_asks_for_the_build() {
             "Accept it under a run name of your own…".into(),
             "Map the project again".into(),
             "Ask for a proposal — ask in chat".into(),
-            "Ask in chat…".into(),
+            "Ask a question — ask in chat".into(),
             "What is this?".into(),
         ]
     );
@@ -453,12 +453,12 @@ fn a_hand_off_pause_waits_for_the_answer_and_never_fails() {
     )));
     app.on_child_exit(std::process::ExitStatus::from_raw(1 << 8));
     let words = format!(
-        "waiting for your answer: {file} — write the reply there, then run Ask a model again \
+        "waiting for your answer: {file} — write the reply there, then run Ask in chat again \
          (or answer it in the chat)"
     );
     assert_eq!(
         app.last.as_deref(),
-        Some(&*format!("Ask a model — {words}"))
+        Some(&*format!("Ask in chat — {words}"))
     );
     assert!(app.last_waiting);
     assert_eq!(
@@ -478,7 +478,7 @@ fn a_hand_off_pause_waits_for_the_answer_and_never_fails() {
     let status = row_with(&screen, "Ready. Last:");
     assert!(
         status.starts_with(
-            " Ready. Last: Ask a model — waiting for your answer: …/handoffs/requests/\
+            " Ready. Last: Ask in chat — waiting for your answer: …/handoffs/requests/\
              434dba59.response.json — write the"
         ),
         "{status}"
@@ -507,7 +507,7 @@ fn a_hand_off_pause_waits_for_the_answer_and_never_fails() {
         app.last
             .as_deref()
             .unwrap()
-            .starts_with("Ask a model — failed (exit 1)"),
+            .starts_with("Ask in chat — failed (exit 1)"),
         "{:?}",
         app.last
     );

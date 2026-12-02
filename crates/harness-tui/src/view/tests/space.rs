@@ -40,7 +40,7 @@ fn is_report(text: &str) -> bool {
 /// Every row of `app`'s tool screen the suite can select: the tool row,
 /// the groups, each piece with its Rust and tries, each feature, Speed,
 /// each folder, file and the first function of each file.
-fn rows_of(app: &App) -> Vec<Selection> {
+pub(super) fn rows_of(app: &App) -> Vec<Selection> {
     let mut rows = vec![
         Selection::Project,
         Selection::Units,
@@ -191,19 +191,14 @@ fn only_u001(app: &mut App) {
     app.features.no_single_main = true;
 }
 
-/// The rule itself (§9.8): over every fixture, row kind and state the
-/// suite builds, every Next line has a step Space can do — an act whose
-/// dialog opens (or whose greyed reason is said), a menu on its
-/// recommended item, a row to go to whose own line then has one — or is
-/// one of the sentences that only report ([`REPORTS`]).
-#[test]
-fn every_next_line_has_a_step_space_can_do() {
-    let mut failures = Vec::new();
+/// Every fixture, row kind and state the suite builds for the walk, each
+/// handed to `visit` with its label (also the words' scan, `words.rs`).
+pub(super) fn each_fixture(tag: &str, mut visit: impl FnMut(&mut App, &str)) {
     // The small project: every piece in Rust; then each state forced.
-    let mut app = crate::app::tests::app("space-walk");
-    walk(&mut app, "read_scalefactors", &mut failures);
+    let mut app = crate::app::tests::app(tag);
+    visit(&mut app, "read_scalefactors");
     for state in states() {
-        let mut app = app_of("targets/zopfli", "space-walk-states");
+        let mut app = app_of("targets/zopfli", &format!("{tag}-states"));
         for (u, info) in app
             .snapshot
             .units
@@ -217,16 +212,16 @@ fn every_next_line_has_a_step_space_can_do() {
                 u.report.source_fresh = false;
             }
         }
-        walk(&mut app, &format!("zopfli all {state:?}"), &mut failures);
+        visit(&mut app, &format!("zopfli all {state:?}"));
     }
     // zopfli as it is, with its speed measured, slower, a budget.
-    let mut app = app_of("targets/zopfli", "space-walk-zopfli");
-    walk(&mut app, "zopfli", &mut failures);
-    let mut app = write_speed_results(&app_of("targets/zopfli", "space-walk-speed"), false);
-    walk(&mut app, "zopfli speed", &mut failures);
-    let mut app = write_speed_results(&app_of("targets/zopfli", "space-walk-stale"), true);
-    walk(&mut app, "zopfli speed out of date", &mut failures);
-    let slow = super::make_faster::slower("space-walk-slower");
+    let mut app = app_of("targets/zopfli", &format!("{tag}-zopfli"));
+    visit(&mut app, "zopfli");
+    let mut app = write_speed_results(&app_of("targets/zopfli", &format!("{tag}-speed")), false);
+    visit(&mut app, "zopfli speed");
+    let mut app = write_speed_results(&app_of("targets/zopfli", &format!("{tag}-stale")), true);
+    visit(&mut app, "zopfli speed out of date");
+    let slow = super::make_faster::slower(&format!("{tag}-slower"));
     for p in [None, Some(2), Some(10)] {
         let mut app = super::speed_budget::with_budget(
             &slow,
@@ -235,36 +230,27 @@ fn every_next_line_has_a_step_space_can_do() {
                 accepted: Vec::new(),
             },
         );
-        walk(&mut app, &format!("slower, budget {p:?}"), &mut failures);
+        visit(&mut app, &format!("slower, budget {p:?}"));
         only_u001(&mut app);
-        walk(
-            &mut app,
-            &format!("slower alone, budget {p:?}"),
-            &mut failures,
-        );
+        visit(&mut app, &format!("slower alone, budget {p:?}"));
     }
     // The round after Make it faster: a faster try waiting, a red one,
     // callers out of date, the piece's Rust changed.
-    let faster =
+    let mut app =
         super::make_faster::add_try(&slow, super::make_faster::FASTER, "green", true, false);
-    let mut app = faster;
-    walk(&mut app, "a faster try", &mut failures);
+    visit(&mut app, "a faster try");
     let mut app =
         super::make_faster::add_try(&slow, super::make_faster::FASTER, "red", true, false);
-    walk(&mut app, "a red faster try", &mut failures);
+    visit(&mut app, "a red faster try");
     for behind in [false, true] {
-        let mut app = super::make_faster::slower(&format!("space-walk-callers-{behind}"));
+        let mut app = super::make_faster::slower(&format!("{tag}-callers-{behind}"));
         super::make_faster::callers_out_of_date(&mut app, behind);
-        walk(
-            &mut app,
-            &format!("callers, behind {behind}"),
-            &mut failures,
-        );
+        visit(&mut app, &format!("callers, behind {behind}"));
     }
     let mut app = super::make_faster::changed_rust(&slow);
-    walk(&mut app, "its Rust changed", &mut failures);
+    visit(&mut app, "its Rust changed");
     only_u001(&mut app);
-    walk(&mut app, "its Rust changed, alone", &mut failures);
+    visit(&mut app, "its Rust changed, alone");
     // Each speed group and each features group.
     for group in [
         crate::speed::Group::NoFile,
@@ -273,55 +259,75 @@ fn every_next_line_has_a_step_space_can_do() {
         crate::speed::Group::NotYetRun,
         crate::speed::Group::COnly,
     ] {
-        let mut app = crate::app::tests::app("space-walk-speed-groups");
+        let mut app = crate::app::tests::app(&format!("{tag}-speed-groups"));
         app.speed.group = group.clone();
-        walk(&mut app, &format!("speed {group:?}"), &mut failures);
+        visit(&mut app, &format!("speed {group:?}"));
     }
-    let mut app = zopfli_with_features("space-walk-features", FEATURES_TOML);
-    walk(&mut app, "features, not mapped", &mut failures);
+    let mut app = zopfli_with_features(&format!("{tag}-features"), FEATURES_TOML);
+    visit(&mut app, "features, not mapped");
     write_current_map(&app);
     let mut app = crate::app::tests::app_of_path(&app.config.target);
-    walk(&mut app, "features, mapped", &mut failures);
+    visit(&mut app, "features, mapped");
     // The chat on and ready: its items are the steps.
-    let mut app = super::make_faster::slower("space-walk-chat");
+    let mut app = super::make_faster::slower(&format!("{tag}-chat"));
     super::project::with_chat(&mut app);
-    walk(&mut app, "the chat on", &mut failures);
+    visit(&mut app, "the chat on");
+}
+
+/// The rule itself (§9.8): over every fixture, row kind and state the
+/// suite builds, every Next line has a step Space can do — an act whose
+/// dialog opens (or whose greyed reason is said), a menu on its
+/// recommended item, a row to go to whose own line then has one — or is
+/// one of the sentences that only report ([`REPORTS`]).
+#[test]
+fn every_next_line_has_a_step_space_can_do() {
+    let mut failures = Vec::new();
+    each_fixture("space-walk", |app, label| walk(app, label, &mut failures));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Project view's screens the walk reads, before a map, with a guess,
+/// with the chat on, a stated map with a decision, a tool: each handed to
+/// `visit` with its label.
+pub(super) fn each_project_screen(tag: &str, mut visit: impl FnMut(&mut App, &str)) {
+    let (_tmp, root) = super::project::project(tag);
+    let mut app = super::project::cockpit(&root);
+    visit(&mut app, "no map");
+    super::project::guessed_map(&root);
+    app.reload_project();
+    visit(&mut app, "a guess");
+    super::project::with_chat(&mut app);
+    visit(&mut app, "a guess, the chat on");
+    crate::project::tests::write_map(&root, &crate::project::tests::map_text("stated", false));
+    app.reload_project();
+    visit(&mut app, "a decision");
+    let dir = harness_core::config::tool_dir(&root, "t-unlzg");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("harness.toml"), "schema_version = 2\n").unwrap();
+    app.reload_project();
+    visit(&mut app, "a tool");
+}
+
+/// The selectable rows of the Project view now.
+pub(super) fn project_rows(app: &App) -> Vec<Selection> {
+    app.rows
+        .iter()
+        .filter_map(|r| r.selection().cloned())
+        .collect()
 }
 
 /// The Project view's line on every row, before a map, with a guess, a
 /// stated map with a decision, tools: Space does its step from any row.
 #[test]
 fn the_project_views_next_line_has_a_step_from_every_row() {
-    let (_tmp, root) = super::project::project("space-walk");
-    let mut app = super::project::cockpit(&root);
     let mut failures = Vec::new();
-    let mut walk_project = |app: &mut App, label: &str| {
-        let rows: Vec<Selection> = app
-            .rows
-            .iter()
-            .filter_map(|r| r.selection().cloned())
-            .collect();
-        for sel in rows {
+    each_project_screen("space-walk", |app, label| {
+        for sel in project_rows(app) {
             if let Err(e) = check_row(app, &sel, label) {
                 failures.push(e);
             }
         }
-    };
-    walk_project(&mut app, "no map");
-    super::project::guessed_map(&root);
-    app.reload_project();
-    walk_project(&mut app, "a guess");
-    super::project::with_chat(&mut app);
-    walk_project(&mut app, "a guess, the chat on");
-    crate::project::tests::write_map(&root, &crate::project::tests::map_text("stated", false));
-    app.reload_project();
-    walk_project(&mut app, "a decision");
-    let dir = harness_core::config::tool_dir(&root, "t-unlzg");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("harness.toml"), "schema_version = 2\n").unwrap();
-    app.reload_project();
-    walk_project(&mut app, "a tool");
+    });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

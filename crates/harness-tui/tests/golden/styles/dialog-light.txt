@@ -4,8 +4,8 @@
   @0-99 fg 242 NONE "│▾ harness-tu…0000000000 ✓1/1│ │All 8 steps done ✓                                                 │"
 │  ▾ Pieces (1)              │ │✓ u-lib done                                                       │
   @0-99 fg 242 NONE "│  ▾ Pieces (1)              │ │✓ u-lib done                                                       │"
-│    ▸ ✓ u-lib           done│ │Next: Nothing to do here — next: name a workload for Speed — press │
-  @0-99 fg 242 NONE "│    ▸ ✓ u-lib           done│ │Next: Nothing to do here — next: name a workload for Speed — press │"
+│    ▸ ✓ u-lib           done│ │Next: Nothing to do here — next: write your workloads file — press │
+  @0-99 fg 242 NONE "│    ▸ ✓ u-lib           done│ │Next: Nothing to do here — next: write your workloads file — press │"
 │    Features (none yet)     │ │Space                                                              │
   @0-99 fg 242 NONE "│    Features (none yet)     │ │Space                                                              │"
 │    Speed — not set up      │ │                                                                   │

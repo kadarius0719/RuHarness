@@ -125,7 +125,7 @@ impl App {
             Some("replaces-changed") => {
                 format!("{id}'s replaced files changed since verify — Re-check it")
             }
-            _ => "its verdict is not green and fresh — Re-check it first".into(),
+            _ => "its last check is not green and up to date — Re-check it first".into(),
         }
     }
 
@@ -196,10 +196,10 @@ impl App {
                     rest.push(os(format!("--workload={w}")));
                 }
                 rest.push(os("--runs=31"));
-                format!(
-                    "Measure {} again with 31 runs",
-                    unit.unwrap_or("the program as it stands")
-                )
+                match unit {
+                    Some(u) => format!("Measure {u}'s speed again with 31 runs"),
+                    None => "Measure the program as it stands again with 31 runs".into(),
+                }
             }
             Act::MeasureC => {
                 let workloads = self.speed.busy_c();
@@ -414,10 +414,10 @@ impl App {
                     units.len() as u32
                 };
                 (
-                    format!(
-                        "Measure {} again with 31 runs?",
-                        unit.unwrap_or("the program as it stands")
-                    ),
+                    match unit {
+                        Some(u) => format!("Measure {u}'s speed again with 31 runs?"),
+                        None => "Measure the program as it stands again with 31 runs?".into(),
+                    },
                     format!(
                         "Runs the C and {who} again on {on} — the rows that could not tell, were \
                          \"probably\", a close call, or not sure against your budget — 31 runs \
@@ -506,7 +506,7 @@ impl App {
             ));
         }
         body.push(
-            "No verdict changes: perf only measures. It holds the ledger's lock while it runs; \
+            "No check changes: it only measures. It holds the records' lock while it runs; \
              Cancel keeps the rows already finished."
                 .into(),
         );

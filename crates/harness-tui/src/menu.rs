@@ -45,7 +45,7 @@ pub enum Action {
     /// Make the test program — ask in chat: the request typed into the
     /// chat's input (docs/COCKPIT-WRAPPER-DESIGN.md §9.4).
     GenDriver,
-    /// Ask in chat…: the chat focused.
+    /// Ask a question — ask in chat: the chat focused.
     AskChat,
     /// The Project view's model work, asked in chat: the question typed
     /// into the chat's input — for a proposal of the build configuration
@@ -192,9 +192,9 @@ pub fn recommend(items: &mut Vec<Item>, advice: Option<&crate::next::Advice>) ->
 /// stands.
 pub fn recheck_behind_label(n: usize) -> String {
     if n == 1 {
-        "Re-check the 1 piece not yet checked on the program as it stands".into()
+        "Re-check the 1 piece not yet checked".into()
     } else {
-        format!("Re-check the {n} pieces not yet checked on the program as it stands")
+        format!("Re-check the {n} pieces not yet checked")
     }
 }
 
@@ -521,9 +521,9 @@ impl App {
         }
         let scanned = |mut it: Item| {
             if it.greyed.is_none() {
-                it.greyed = self.facts_gate().map(|_| {
-                    "the facts are missing or out of date — Scan the project first".into()
-                });
+                it.greyed = self
+                    .facts_gate()
+                    .map(|_| "the scan is missing or out of date — Scan the project first".into());
             }
             it
         };
@@ -554,7 +554,10 @@ impl App {
         if let Some((SideKey::Unit(id), more)) = self.speed.budget_more_runs() {
             let unit = self.snapshot.unit(&id);
             items.push(scanned(self.act_item(
-                format!("Measure {id} again with 31 runs ({})", more.join(", ")),
+                format!(
+                    "Measure {id}'s speed again with 31 runs ({})",
+                    more.join(", ")
+                ),
                 Act::MeasureMore,
                 unit,
                 None,
@@ -607,9 +610,9 @@ impl App {
         }
         let scanned = |mut it: Item| {
             if it.greyed.is_none() {
-                it.greyed = self.facts_gate().map(|_| {
-                    "the facts are missing or out of date — Scan the project first".into()
-                });
+                it.greyed = self
+                    .facts_gate()
+                    .map(|_| "the scan is missing or out of date — Scan the project first".into());
             }
             it
         };
@@ -623,7 +626,10 @@ impl App {
         let more = self.speed.runs_again(&side);
         if !more.is_empty() {
             items.push(scanned(self.act_item(
-                format!("Measure again with 31 runs ({})", more.join(", ")),
+                format!(
+                    "Measure this piece's speed again with 31 runs ({})",
+                    more.join(", ")
+                ),
                 Act::MeasureMore,
                 Some(unit),
                 None,
@@ -677,9 +683,9 @@ impl App {
                      checked — restore it, or record it with `harness override` (see Help)"
                         .into()
                 }
-                _ => "the crate matches no recorded try and there is no verdict to compare \
-                      it with — restore the verdict (git), or record the crate with `harness \
-                      override` (see Help)"
+                _ => "its Rust matches no recorded try and its last check's record is missing — \
+                      restore that record (git), or record its Rust with `harness override` (see \
+                      Help)"
                     .into(),
             });
         }
@@ -688,7 +694,7 @@ impl App {
         if self.pairs_unit.as_deref() != Some(unit.unit.id.as_str()) || self.pairs_digest.is_none()
         {
             return Some(
-                "open the piece (or its crate) first — the cockpit re-checks only code it shows"
+                "open the piece (or its Rust) first — the cockpit re-checks only code it shows"
                     .into(),
             );
         }
@@ -702,7 +708,7 @@ impl App {
         (unit.crate_dir.is_some() && !self.files.units.get(u).is_some_and(|i| i.known_code)).then(
             || {
                 format!(
-                    "{}'s crate holds code the harness does not know — record it with `harness \
+                    "{}'s Rust holds code the harness does not know — record it with `harness \
                      override` or restore it first (see Help)",
                     unit.unit.id
                 )
@@ -748,8 +754,12 @@ impl App {
                     Some(a) if unit.earlier_rust(a) => {
                         format!("Go back to {} (opens it first)", crate::app::short_id(one))
                     }
+                    _ if labelled => format!(
+                        "Accept its try {} in {id} (opens it first)",
+                        crate::app::short_id(one)
+                    ),
                     _ => format!(
-                        "Accept {} into {id} (opens it first)",
+                        "Accept its try {} (opens it first)",
                         crate::app::short_id(one)
                     ),
                 },
@@ -893,9 +903,9 @@ impl App {
         if on_features && scenarios > 0 {
             let mut it = self.act_item("Map the features".into(), Act::MapFeatures, None, None);
             if it.greyed.is_none() {
-                it.greyed = self.facts_gate().map(|_| {
-                    "the facts are missing or out of date — Scan the project first".into()
-                });
+                it.greyed = self
+                    .facts_gate()
+                    .map(|_| "the scan is missing or out of date — Scan the project first".into());
             }
             items.push(it);
         }
@@ -1093,7 +1103,7 @@ impl App {
         }
         let chat_off = self.chat_unavailable();
         if self.chat_on {
-            let mut it = item("Ask in chat…", Action::AskChat, None);
+            let mut it = item("Ask a question — ask in chat", Action::AskChat, None);
             it.model = true;
             it.greyed = chat_off;
             items.push(it);
@@ -1155,12 +1165,11 @@ impl App {
                 format!("Go back to {}", crate::app::short_id(id))
             } else if replace {
                 format!(
-                    "Replace {}'s verified crate with {}",
-                    unit.unit.id,
+                    "Accept {} in place of the Rust in use",
                     crate::app::short_id(id)
                 )
             } else {
-                format!("Accept {} into {}", crate::app::short_id(id), unit.unit.id)
+                format!("Accept {}", crate::app::short_id(id))
             };
             let mut accept = self.act_item(label, Act::Accept, Some(unit), Some(id));
             if accept.greyed.is_none() {
@@ -1332,7 +1341,7 @@ mod tests {
             [
                 "Hand edit",
                 "Show the checks",
-                "Replace u-lib's verified crate with a-13c9",
+                "Accept a-13c9 in place of the Rust in use",
                 "Re-read the project",
                 "Modify with a note"
             ]
@@ -1489,15 +1498,15 @@ mod tests {
         assert!(app.act_argv(Act::RecheckBehind, None, None, None).is_err());
         assert_eq!(
             recheck_behind_label(1),
-            "Re-check the 1 piece not yet checked on the program as it stands"
+            "Re-check the 1 piece not yet checked"
         );
         assert_eq!(
             recheck_behind_label(3),
-            "Re-check the 3 pieces not yet checked on the program as it stands"
+            "Re-check the 3 pieces not yet checked"
         );
         assert_eq!(
             crate::app::recheck_behind_next(3),
-            "Re-check 3 pieces on the program as it stands"
+            "Re-check the 3 pieces not yet checked"
         );
     }
 
@@ -1570,7 +1579,7 @@ mod tests {
         let it = app
             .menu_items()
             .into_iter()
-            .find(|i| i.label.starts_with("Accept a-28d8 into u-lib"))
+            .find(|i| i.label.starts_with("Accept its try a-28d8"))
             .expect("the piece's Accept");
         assert_eq!(it.action, Action::ChooseAttempt("u-lib".into()));
         assert!(

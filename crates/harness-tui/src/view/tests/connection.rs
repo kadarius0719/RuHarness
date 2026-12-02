@@ -254,13 +254,16 @@ fn while_the_chat_is_unavailable_its_items_are_greyed_and_never_recommended() {
         find("Ask for advice — ask in chat").as_deref(),
         Some(reason)
     );
-    assert_eq!(find("Ask in chat…").as_deref(), Some(reason));
+    assert_eq!(
+        find("Ask a question — ask in chat").as_deref(),
+        Some(reason)
+    );
     // Focused, a greyed item's reason is on the hint line (§9.5).
     if let Mode::Menu(m) = &mut app.mode {
         m.focus = m
             .items
             .iter()
-            .position(|i| i.label == "Ask in chat…")
+            .position(|i| i.label == "Ask a question — ask in chat")
             .unwrap();
     }
     let screen = text(&render(&mut app, 160, 40));

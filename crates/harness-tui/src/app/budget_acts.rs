@@ -16,7 +16,7 @@ pub const BUDGET_CHOICES: [u32; 6] = [2, 5, 10, 20, 50, 100];
 /// What a budget means, in a few words (the picker's line).
 pub fn budget_meaning(percent: Option<u32>) -> String {
     match percent {
-        None => "every slower piece is raised until you accept it".into(),
+        None => "every slower piece asks for a decision until you accept it".into(),
         Some(100) => "the Rust may take up to twice the C's time".into(),
         Some(p) if p > 100 => format!(
             "the Rust may be up to {} the C",
@@ -38,7 +38,8 @@ pub const MEASURE_FIRST: &str = "Measure this piece's speed first";
 
 /// The Accept dialog's consequence line.
 pub const NOT_RAISED_AGAIN: &str =
-    "It is not raised again unless its Rust changes or it measures surely worse.";
+    "It is not shown as needing a decision again unless its Rust changes or it measures \
+     surely worse.";
 
 impl App {
     /// The budget's own percent now, when its file reads.
@@ -143,7 +144,7 @@ impl App {
             Act::UnacceptSpeed => (
                 format!("Stop accepting {unit}'s speed?"),
                 vec![
-                    "Removes its acceptance: it is raised again while it is slower than the C."
+                    "Removes its acceptance: it needs a decision again while it is slower than the C."
                         .into(),
                     format!("Writes: {ledger}/perf/budget.toml."),
                 ],
@@ -360,10 +361,11 @@ pub fn budget_picker_card(ledger: &str) -> Vec<String> {
         "The speed budget says how much slower than the C the Rust may be, for the whole \
          program."
             .into(),
-        "Below it nothing is raised. Above it, each piece that costs the time is raised until \
-         you make it faster or accept its speed as it is."
+        "Below it nothing needs a decision. Above it, each piece that costs the time is shown \
+         as needing a decision until you make it faster or accept its speed as it is."
             .into(),
-        "With no budget, every piece that is surely slower than the C is raised the same way."
+        "With no budget, every piece that is surely slower than the C needs a decision the same \
+         way."
             .into(),
         "The smallest budget is 2 %: under it Speed already says \"about as fast\".".into(),
         "Changing it measures nothing and changes no row: the Speed view reads the rows it has \
