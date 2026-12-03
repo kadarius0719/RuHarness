@@ -2639,7 +2639,7 @@ harness-tui --target targets/lzg
 **You should see** a full-screen view:
 
 - the **Files** pane on the left, with the project row `lzg` (`✓0/4` at its right edge: none of the 4 pieces that can move is in Rust yet), then `Pieces (5)` with its five pieces under it (the cockpit says **piece** for a unit), then `Features (none yet)`, `Speed — not set up`, and last the folder `src/`, folded (`▸`), its marks summed up at its right edge;
-- the **View** on the right, starting with a line that says where you are among the eight steps a program goes through: on a wide window `Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 1/4 ○ · Rust 0/4 · Accept Rust 0/4` (four of the five pieces can move to Rust, the fifth, `u-lzg`, holds `main`; one has its test program, from Part 3; the program as a whole is at its earliest step not done for all four, so the `○` sits on the test program), on a narrower one `Step 6 of 8: Test program 1/4`; then a line `Next: None of the 4 that can move is in Rust yet — Migrate u-checksum: Enter` (the piece whose test program is ready goes first), then a summary such as `7 files scanned`, `Pieces (5): 1 ◈ test program ready · 3 ◇ no test program · 1 · holds main` and `Features: none yet — see Features`; its title says the same count in words (`none of the 4 that can move is in Rust yet`);
+- the **View** on the right, starting with a line that says where you are among the eight steps a program goes through: on a wide window `Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 1/4 ○ · Rust 0/4 · Accept Rust 0/4` (four of the five pieces can move to Rust, the fifth, `u-lzg`, holds `main`; one has its test program, from Part 3; the program as a whole is at its earliest step not done for all four, so the `○` sits on the test program), on a narrower one `Step 6 of 8: Test program 1/4`; then a line `Next: None of the 4 that can move is in Rust yet — Migrate u-checksum: Enter` (the piece whose test program is ready goes first), then a summary such as `7 files scanned`, `Pieces (5): 1 ◈ test program ready · 3 ◇ no test program · 1 · stays C (the program's start)` and `Features: none yet — see Features`; its title says the same count in words (`none of the 4 that can move is in Rust yet`);
 - the line `Ready — ↑↓ to choose a row, Enter for what you can do` under the panes; once you move, that line says what the selected row is, in one sentence (press `i` for a card that says more, `Esc` to close it);
 - a key bar at the bottom, like `Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   …   q quit`.
 
@@ -2863,7 +2863,7 @@ Accepting is your decision, so look first.
 Ready. Last: Accept a-<4hex> as u-checksum's Rust — GREEN — all 8 checks passed (<time>)
 ```
 
-In Files, `u-checksum` now shows `✓` (so does `checksum.c`, inside the folded `src/` folder). The View's line under the step line reads `✓ u-checksum done (asked in chat)`, and the step line has every step ticked (`All 8 steps done ✓` on a narrower window). The attempt row reads `✓ a-<4hex> green in use asked in chat` (`in use` marks the try the unit's Rust came from).
+In Files, `u-checksum` now shows `✓` (so does `checksum.c`, inside the folded `src/` folder). The View's line under the step line reads `✓ u-checksum done`, and the step line has every step ticked (`All 8 steps done ✓` on a narrower window). The attempt row reads `✓ a-<4hex> green in use asked in chat` (`in use` marks the try the unit's Rust came from).
 
 **What it means.** The cockpit ran `harness --json promote u-checksum a-<12hex> --target=…`. That created the crate `migration/units/u-checksum/u_checksum_rs/`, ran every check again in that final place, wrote the verdict files (`oracle-latest.json`, `oracle-latest.md`, `oracle-last-green.json`) and set `status = "verified"` in `plan.toml`. This answers the part's question: yes.
 
@@ -3937,7 +3937,7 @@ Press one key at a time, and check the screen after each:
 Ready. Last: Accept a-<4hex> as u-version's Rust — GREEN — all 8 checks passed (<time>)
 ```
 
-and the View's line under the step line read `✓ u-version done (asked in chat)`.
+and the View's line under the step line read `✓ u-version done`.
 
 **What it means.** Accept created the crate `u_version_rs`, checked it again in place, and set the status to `verified`, as in Part 4.
 
@@ -5314,7 +5314,7 @@ harness-tui --target targets/lzg
 
 1. Press `↓` until `src/`, the last row, is highlighted. It shows `▸`: the folder is folded, and its right edge sums up the marks of its files. Press `→`. **You should see** `lzg/` appear, indented, under `src/`. (`→` opens a folder; `←` closes it again.)
 2. Press `↓` to highlight `lzg/`; if it shows `▸`, press `→`. **You should see** the five C files and the two headers under it. `checksum.c` and `version.c` are marked `✓ done`; `internal.h` and `lzg.h` show `· header`. (A header is never migrated by itself, so the cockpit just marks it.)
-3. Press `↓` until `checksum.c` is highlighted. **You should see** `✓ done (asked in chat)` on its row. (If you used Plan B for it, the row says `✓ done`.)
+3. Press `↓` until `checksum.c` is highlighted. **You should see** `✓ done` on its row.
 4. Press `→` to open `checksum.c`. **You should see** its function `_LZG_CalcChecksum()` appear under it.
 5. Press `↓` once to select `_LZG_CalcChecksum()`. **You should see** the View show the C next to the Rust, under a header like `C  _LZG_CalcChecksum (checksum.c:<line>)  ⇄ Rust  …`.
 
@@ -5339,7 +5339,7 @@ harness-tui --target targets/lzg
 
 **You should see** in the View, in words first:
 
-- `✓ u-checksum done (asked in chat)`;
+- `✓ u-checksum done`;
 - a `Next:` line: nothing to do on this piece, so it names the tool's next step, such as `Next: Nothing to do here — next: … — press Space`;
 - `1 exported function: _LZG_CalcChecksum (… lines)` and `Its C: 1 file — …checksum.c`;
 - a line about its Rust that ends `the judge says green, up to date`;
@@ -5471,7 +5471,7 @@ Does the cockpit show the same truth as the command line? Yes: its re-check in S
 
 ### Checkpoint — the cockpit is working if…
 
-- [ ] The Files list showed `u-checksum` and `u-version` as `✓ done`, `u-decode` and `u-encode` as `◇ no test program`, and `u-lzg` as `· holds main`.
+- [ ] The Files list showed `u-checksum` and `u-version` as `✓ done`, `u-decode` and `u-encode` as `◇ no test program`, and `u-lzg` as `· stays C (the program's start)`.
 - [ ] Step 9.6 ended `Ready. Last: Re-check u-checksum — GREEN — all 11 checks passed`.
 - [ ] The `Features (3)` group listed `compress`, `version` and `no-file`.
 - [ ] Step 9.11 printed `0`.
@@ -7425,7 +7425,7 @@ Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test p
 Next: None of the 3 that can move is in Rust yet — open u-checksum — press Space
 ```
 
-and under `Pieces (4)`: `◇ u-checksum no test program`, `◇ u-encode no test program`, `◇ u-version no test program`, `· u-lzg holds main`.
+and under `Pieces (4)`: `◇ u-checksum no test program`, `◇ u-encode no test program`, `◇ u-version no test program`, `· u-lzg stays C (the program's start)`.
 
 **What it means.** The tool is cut into four pieces; three can move to Rust (every count of moving is of those three: the tool's row shows `✓0/3`), `u-encode` after `u-checksum`, which it calls, as in Part 7; `u-lzg` holds `main` and stays C in this version. The `○` sits on the step the `Next:` line names. The line under the panes said `plan changed 4 pieces — review the plan's changes with c` until your next key; `c` shows those lines.
 
@@ -7514,7 +7514,7 @@ harness migrate u-version --no-promote --tool t-lzg --model guide-written
 
 **Do.** Press `↑` until `◂ Back to the project view` is highlighted, then `Enter`. Press `↓` until `t-lzg` is highlighted.
 
-**You should see** the card end with `4 pieces · 1 done · 1 holds main`, and `Enter: Open tool t-lzg`. Press `q` to leave the cockpit.
+**You should see** the card end with `4 pieces · 1 done · 1 stays C (the program's start)`, and `Enter: Open tool t-lzg`. Press `q` to leave the cockpit.
 
 **What it means.** The project view keeps each tool's progress one row away; a tool with Rust waiting for your Accept, or a try waiting for an answer, would be the project's `Next:` before any program to accept.
 
@@ -7533,7 +7533,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 - [ ] Step 12.21 ended `verify: u-version GREEN — status set to verified`.
 - [ ] Step 12.26 wrote `migration/map/config.toml` from the cockpit, and after Step 12.27's map the Next step said `Next: Accept t-lzg — press Space` (a program that links comes before one that needs a decision).
 - [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=d1.2`.
-- [ ] Step 12.30's step line showed `Test program 0/3 ○`, with `u-lzg` as `holds main`.
+- [ ] Step 12.30's step line showed `Test program 0/3 ○`, with `u-lzg` as `stays C (the program's start)`.
 - [ ] Step 12.33 showed `⚑ u-version waiting for your answer` before the answer.
 - [ ] Step 12.34 ended `✓ u-version done` with every step ticked.
 

@@ -117,6 +117,18 @@ pub struct AttemptView {
     /// recorded for its last turn ([`status::blocked_words`]); `None` for
     /// every other try, or when the reply cannot be read.
     pub blocked_reason: Option<String>,
+    /// When it was made: its folder's creation time (its record holds no
+    /// time of its own; `attempt.json` is rewritten later, by an Accept
+    /// for one), else its record's file time. `None` when neither reads.
+    pub made: Option<std::time::SystemTime>,
+}
+
+/// When the try in `dir` was made ([`AttemptView::made`]).
+pub fn made_time(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::symlink_metadata(dir)
+        .and_then(|m| m.created())
+        .or_else(|_| std::fs::symlink_metadata(dir.join("attempt.json")).and_then(|m| m.modified()))
+        .ok()
 }
 
 impl AttemptView {
@@ -313,6 +325,59 @@ impl UnitView {
     /// The attempt with `id`.
     pub fn attempt(&self, id: &str) -> Option<&AttemptView> {
         self.attempts.iter().find(|a| a.record.id == id)
+    }
+
+    /// Its tries as a person lists them, newest first (fix 8 of the
+    /// newcomer walk): by when each was made ([`AttemptView::made`]); a try
+    /// made from another ([`AttemptRecord::seeded_from`]), or one that
+    /// superseded another, before it when the times tie or cannot be read;
+    /// then by id, the later first.
+    pub fn tries_newest_first(&self) -> Vec<&AttemptView> {
+        // A try's generation: one past the try it was made from and past
+        // every try it superseded — both came before it. Relaxed at most
+        // once per try, so a cycle in damaged records cannot loop.
+        let n = self.attempts.len();
+        let mut gen = vec![0usize; n];
+        let index = |id: &str| self.attempts.iter().position(|a| a.record.id == id);
+        for _ in 0..n {
+            let mut changed = false;
+            for (i, a) in self.attempts.iter().enumerate() {
+                let mut g = gen[i];
+                if let Some(s) = a.record.seeded_from.as_deref().and_then(index) {
+                    g = g.max(gen[s] + 1);
+                }
+                for (j, b) in self.attempts.iter().enumerate() {
+                    if b.superseded_by.as_deref() == Some(a.record.id.as_str()) {
+                        g = g.max(gen[j] + 1);
+                    }
+                }
+                if g != gen[i] && g <= n {
+                    gen[i] = g;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut out: Vec<(&AttemptView, usize)> = self.attempts.iter().zip(gen).collect();
+        // Whole seconds: tries copied together (a copied project, a test's
+        // fixture) tie, and fall to the chain and the id, not to the order
+        // a copy happened to make them in.
+        let secs = |a: &AttemptView| {
+            a.made.and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_secs())
+            })
+        };
+        out.sort_by(|(a, da), (b, db)| {
+            secs(b)
+                .cmp(&secs(a))
+                .then(db.cmp(da))
+                .then(b.record.id.cmp(&a.record.id))
+        });
+        out.into_iter().map(|(a, _)| a).collect()
     }
 
     /// The refusal when `id` names no try of this piece (a chat named one
@@ -789,6 +854,7 @@ fn unit_view(
                         status::blocked_words(&reply.text)
                     })
                     .flatten(),
+                made: made_time(&dir),
                 record,
             }
         })

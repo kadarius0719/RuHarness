@@ -1,8 +1,11 @@
 # The cockpit
 
 The cockpit (`harness-tui`) moves a C program to Rust one piece at a time.
-You mostly press **Space**: it does the step the `Next:` line names.
-Nothing runs until you confirm a dialog.
+You mostly press **Space**: it does the step the `Next:` line names. When
+that step is a choice, Space opens a short menu (`Two ways to go on —
+choose one:`). Nothing that builds, measures or changes your Rust runs
+until you confirm a dialog. **The judge** is the harness's own checks that
+the Rust behaves like the C.
 
 ## Where things are
 
@@ -15,14 +18,15 @@ middle pane shows the row you are on.
 | `Pieces` | the parts of its C; each moves to Rust by itself |
 | `u-checksum` | a piece: its test program, its Rust, its speed |
 | `Rust` (under a piece) | the Rust it uses now, beside the C it replaces |
-| `a-1b2c` (under a piece) | one try at its Rust: accept, compare or go back to it |
+| `a-1b2c` (under a piece) | one try at its Rust, newest first: accept, compare or go back to it |
 | `Features` | what your program does, checked on the real program |
 | `Speed` | the C against the Rust on your workloads; your budget |
 | folders and files | the C source; a function beside its Rust |
 
 A project not mapped yet opens on the **project view** first: `Map
 the project`, each program the map found (`✓ links`, `⚠ needs a decision`,
-`✗ did not compile`), and each tool you accepted. `Enter` on a tool opens it.
+`✗ did not compile`), and each tool you accepted. On a tool, Space opens it;
+`Enter` shows what else can be done with it.
 
 ## The journey, step by step
 
@@ -42,7 +46,8 @@ dialog, then press `y` to run it or `Esc` to back out.
 | 8. Accept Rust | a piece `✓? Rust green — accept it` | the try: look over its code, then Accept |
 
 Then the piece reads `✓ done`, and the next piece starts at step 6.
-Features and Speed come once pieces are in Rust; Space leads there too.
+Features and Speed come once pieces are in Rust; Space leads there too. At the
+end the line reads `Nothing to do — every piece that can move is in Rust and checked`.
 
 ## When something needs you
 
@@ -50,20 +55,21 @@ Features and Speed come once pieces are in Rust; Space leads there too.
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
   chat (`Tab`), or drop the waiting try from the piece's menu.
 - `✗ failing`: the judge's last check failed; `v` shows each check.
-- A greyed menu item says why it cannot run, on the line under the menu.
+- A greyed menu item says what it does and why it cannot run now, under the menu.
 
 ## Keys
 
 | Key | What it does |
 |---|---|
-| `Space` | the next step, whatever it is |
+| `Space` | the next step, whatever it is (a menu when the step is a choice) |
 | `Enter` | everything you can do with the row; the line under the menu says what each item does |
 | `↑` `↓` | move |
 | `Tab` | the other pane (the chat, when it is on) |
-| `i` | what is this row |
+| `i` | what is this row; in a menu, what the highlighted act does |
 | `L` | what happened: the log |
 | `Esc` | back, or close |
 | `?` | the map; `↓` there shows every key and mark |
 | `q` | quit |
 
+The speed budget is set straight from its list (no dialog: Esc changes nothing).
 Everything else (themes and `cockpit.toml`, the flags, the chat, the log, the mouse): [cockpit-reference.md](cockpit-reference.md).

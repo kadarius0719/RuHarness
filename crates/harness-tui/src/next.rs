@@ -42,8 +42,10 @@ pub struct Advice {
 }
 
 /// The words Space and a finished tool's rows say when the whole tool has
-/// nothing left.
-pub const TOOL_DONE: &str = "Nothing to do — this tool is done as far as this version goes";
+/// nothing left ([`App::tool_done`] adds the pieces that stay in C; fix 11
+/// of the newcomer walk: "done as far as this version goes" said nothing
+/// the person could check).
+pub const TOOL_DONE: &str = "Nothing to do — every piece that can move is in Rust and checked";
 
 /// The lead of the tool row's line once everything that can move is done.
 pub const DONE_LEAD: &str = "Done as far as this version goes";
@@ -71,7 +73,7 @@ impl Advice {
 
     /// The tool row's line once nothing is left.
     pub fn is_done(&self) -> bool {
-        self.text.starts_with(DONE_LEAD) || self.text == TOOL_DONE
+        self.text.starts_with(DONE_LEAD) || self.text.starts_with(TOOL_DONE)
     }
 
     /// The View's line: "Next: " and the sentence, capitalised — not
@@ -152,6 +154,16 @@ impl App {
         a.has_step() && !self.running && !a.is_done()
     }
 
+    /// [`TOOL_DONE`], then `; 2 stay in C (i on each says why)` when pieces
+    /// stay in C.
+    pub fn tool_done(&self) -> String {
+        match crate::explain::piece_counts(self).2 {
+            0 => TOOL_DONE.to_string(),
+            1 => format!("{TOOL_DONE}; 1 stays in C (i on it says why)"),
+            n => format!("{TOOL_DONE}; {n} stay in C (i on each says why)"),
+        }
+    }
+
     /// A row with nothing to do (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): it
     /// says so and names the tool's next step, which Space takes — from the
     /// row that step lives on; the tool done, it says that.
@@ -161,7 +173,7 @@ impl App {
             .map(|t| self.unless_chat_down(t))
             .filter(|t| !t.is_done());
         let Some(tool) = tool else {
-            return advice(TOOL_DONE, None);
+            return advice(self.tool_done(), None);
         };
         if !tool.has_step() {
             // The tool's line only reports (a command writing a piece's
@@ -186,7 +198,17 @@ impl App {
     /// selection's.
     pub fn pane_next(&self, sel: &Selection) -> Option<Advice> {
         if self.in_project_view() {
-            self.project_next()
+            // An accepted tool selected: Space opens the tool the person is
+            // looking at (fix 12 of the newcomer walk).
+            let tool = match sel {
+                Selection::Tool(id) | Selection::Program(id) => self.project_tools().contains(id),
+                _ => false,
+            };
+            if tool {
+                self.project_row_advice(sel)
+            } else {
+                self.project_next()
+            }
         } else if *sel == Selection::ProjectHome {
             self.project_row_advice(sel)
         } else {
@@ -242,7 +264,10 @@ impl App {
             return Some(idle("nothing to do on it in this version"));
         }
         Some(match state {
-            UnitState::Blocked => idle("blocked in the plan — nothing to run on it"),
+            UnitState::Blocked => idle(format!(
+                "set aside — {}",
+                crate::files::set_aside_reason(&self.snapshot, id)
+            )),
             // A harness command is writing it: nowhere to go meanwhile.
             UnitState::Busy(_) => {
                 advice("nothing to do — wait a few seconds for it to finish", None)
@@ -702,6 +727,29 @@ impl App {
         // While a measurement runs: what is happening and how far it is,
         // in the count the tree's Speed row gives.
         if model.measuring {
+            // Started here: what is being measured, said (fix 10 of the
+            // newcomer walk: "8 of 8 pieces measured" while only the
+            // program ran).
+            if let Some(p) = self
+                .run
+                .as_ref()
+                .filter(|_| self.running)
+                .map(|r| &r.pending)
+            {
+                let what = match (p.act, p.unit.as_deref()) {
+                    (Act::MeasureProgram, _) => Some("the program as it stands".to_string()),
+                    (Act::MeasureC, _) => Some("the C alone".to_string()),
+                    (Act::Measure | Act::MeasureMore, Some(u)) => Some(format!("{u}'s speed")),
+                    (Act::MeasureMore, None) => Some("the program as it stands".to_string()),
+                    _ => None,
+                };
+                if let Some(what) = what {
+                    return Some(advice(
+                        format!("Measuring {what} — its rows appear as each finishes"),
+                        None,
+                    ));
+                }
+            }
             let so_far = match &model.group {
                 Group::Units { measured, of } => Some(format!(
                     "{measured} of {of} piece{} measured",
@@ -1078,22 +1126,32 @@ impl App {
         {
             return None;
         }
-        let changed = self.speed.program_rows.iter().any(|r| {
-            r.out_of_date
-                .iter()
-                .any(|w| w.ends_with("'s Rust changed since"))
-        });
-        if !changed {
+        let mut changed: Vec<&str> = Vec::new();
+        for w in self.speed.program_rows.iter().flat_map(|r| &r.out_of_date) {
+            if let Some(id) = w.strip_suffix("'s Rust changed since") {
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+            }
+        }
+        if changed.is_empty() {
             return None;
         }
+        // Which piece changed, named (fix 9 of the newcomer walk: "a
+        // piece's Rust changed" read as a change the person had not made).
+        let why = match changed.as_slice() {
+            [one] => format!("it was last measured before {one}'s Rust changed"),
+            [a, b] => format!("it was last measured before {a}'s and {b}'s Rust changed"),
+            _ => "it was last measured before its pieces changed".to_string(),
+        };
         Some(if self.speed.measurable.len() >= 2 {
             advice(
-                "Measure the program as it stands — a piece's Rust changed",
+                format!("Measure the program as it stands — {why}"),
                 Some(Action::Act(Act::MeasureProgram)),
             )
         } else {
             advice(
-                "Measure speed — a piece's Rust changed",
+                format!("Measure speed — {why}"),
                 Some(Action::Act(Act::Measure)),
             )
         })

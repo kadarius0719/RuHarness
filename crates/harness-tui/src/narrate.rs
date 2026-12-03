@@ -19,8 +19,45 @@ pub fn check_words(name: &str) -> String {
         "sanitizers" => "sanitizers".into(),
         "boundary" => "boundary calls".into(),
         n if n.starts_with("whole-program") => "whole program".into(),
-        n => n.into(),
+        // A feature's scenario: "scenario compress/text" (fix 22 of the
+        // newcomer walk: no internal prefix on the main line).
+        n => match n.strip_prefix("feature:") {
+            Some(s) => format!("scenario {s}"),
+            None => n.into(),
+        },
     }
+}
+
+/// What a check proves, in one sentence, for the checks overlay (fix 22 of
+/// the newcomer walk); `None` for a name it does not know.
+pub fn check_proves(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "symbol-set" => {
+            "The Rust offers the same functions, under the same names, as the C it replaces."
+        }
+        "capabilities" => {
+            "The Rust reaches for nothing the C does not: no files, environment, clock, network \
+             or other programs."
+        }
+        "driver-shape" => {
+            "The test program cannot tell the C from the Rust, so the two are compared fairly."
+        }
+        "rust-build" => "The Rust compiles, built the way the judge builds it.",
+        "differential-driver" => {
+            "The test program prints the same on the C and on the Rust, byte for byte."
+        }
+        "sanitizers" => {
+            "The C side, run under memory checkers, shows no hidden fault the comparison relies on."
+        }
+        "boundary" => "Where the C calls the Rust, the Rust touches no memory the C did not.",
+        n if n.starts_with("whole-program") => {
+            "The whole program, with this Rust inside, prints and ends as the all-C program does."
+        }
+        n if n.starts_with("feature:") => {
+            "Your scenario prints and ends the same with this Rust as with the C."
+        }
+        _ => return None,
+    })
 }
 
 /// Why a check did not run, for a check the oracle records as not run (an

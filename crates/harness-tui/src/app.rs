@@ -451,6 +451,13 @@ impl Act {
     }
 }
 
+/// The first line of a menu Space opened because the next step is a
+/// choice between acts (fix 14 of the newcomer walk).
+pub const SPACE_CHOICE: &str = "Two ways to go on — choose one:";
+
+/// The same, when the menu offers more (or fewer) than two.
+pub const SPACE_CHOICES: &str = "More than one way to go on — choose one:";
+
 /// What going back to an earlier Rust of a piece costs (its dialog).
 pub const GO_BACK_COSTS: &str = "It costs: every check runs again on it, the pieces that call it \
                                   need a re-check after, and its speed is measured again.";
@@ -1270,20 +1277,20 @@ pub fn retry_refusal(r: &AttemptRecord, providers: &[String]) -> Option<String> 
         return Some("a hand edit has no run to retry".into());
     }
     if r.outcome == "in-progress" {
-        return Some(format!("try {} is not finished", r.id));
+        return Some(format!("try {} is not finished", short_id(&r.id)));
     }
     if r.seeded_from.is_some() != r.steer_note.is_some() {
         return Some(format!(
             "try {} records only half of a note (its seed or its note): inconsistent, \
              not retried",
-            r.id
+            short_id(&r.id)
         ));
     }
     if blind(r) {
         return Some(format!(
             "try {} waits for an answer only the audited protocol gives \
              (targets/tractor/handoff-tools) retries it",
-            r.id
+            short_id(&r.id)
         ));
     }
     // A chat asked for it and answers its turns: its retry is the chat's to
@@ -1296,7 +1303,7 @@ pub fn retry_refusal(r: &AttemptRecord, providers: &[String]) -> Option<String> 
         return Some(format!(
             "try {} was asked for in chat and the chat answers its turns — ask the chat \
              {}",
-            r.id,
+            short_id(&r.id),
             if r.seeded_from.is_some() {
                 "to retry it"
             } else {
@@ -2823,13 +2830,14 @@ impl App {
                 if r.outcome != "green" || a.last_result() != "green" {
                     return Err(format!(
                         "try {} is {} — only a green try can be accepted",
-                        r.id, r.outcome
+                        short_id(&r.id),
+                        r.outcome
                     ));
                 }
                 if !a.bound {
                     return Err(format!(
                         "try {} was made for an older version of its C or plan — a new try is needed",
-                        r.id
+                        short_id(&r.id)
                     ));
                 }
                 let replace =
@@ -2838,9 +2846,16 @@ impl App {
                 if replace {
                     rest.push(os("--replace"));
                 }
+                // The label the person chose (fix 19 of the newcomer walk):
+                // an earlier Rust is gone back to, not accepted.
+                let label = if u.earlier_rust(a) {
+                    format!("Go back to {}", short_id(&r.id))
+                } else {
+                    format!("Accept {} as {}'s Rust", short_id(&r.id), u.unit.id)
+                };
                 Ok(pending(
                     self.with_sandbox_flag(self.harness_argv(&rest)?),
-                    format!("Accept {} as {}'s Rust", short_id(&r.id), u.unit.id),
+                    label,
                     Some(&u.unit.id),
                     Some(&r.id),
                 ))
@@ -2853,17 +2868,20 @@ impl App {
                     return Err(why.clone());
                 }
                 if r.outcome == "in-progress" {
-                    return Err(format!("try {} is not finished", r.id));
+                    return Err(format!("try {} is not finished", short_id(&r.id)));
                 }
                 if !a.bound {
                     return Err(format!(
                         "try {} was made for an older version of its C or plan — it cannot be changed with a \
                          note",
-                        r.id
+                        short_id(&r.id)
                     ));
                 }
                 if a.candidate.is_none() || a.verdict.is_none() {
-                    return Err(format!("try {} has no Rust and check to revise", r.id));
+                    return Err(format!(
+                        "try {} has no Rust and check to revise",
+                        short_id(&r.id)
+                    ));
                 }
                 let note = note.ok_or("no note")?;
                 let provider = self
@@ -3432,8 +3450,11 @@ impl App {
     /// length.
     pub fn act_words(&self, p: &Pending) -> (String, Vec<String>) {
         let unit = p.unit.as_deref().unwrap_or("the piece");
-        // Full ids in the dialog: a short id may name two attempts (SAFE-13).
+        // The full id stays in the dialog's command line (SAFE-13: a short
+        // id may name two attempts); its title names the try by its short
+        // id, as every other place on screen (fix 19 of the newcomer walk).
         let attempt = p.attempt.clone().unwrap_or_default();
+        let named = short_id(&attempt);
         let routing = || self.migrate_model.clone();
         let (title, mut body) = match p.act {
             Act::ProjectMap | Act::ProjectAsk | Act::ProjectAccept => {
@@ -3590,7 +3611,7 @@ impl App {
                 .collect(),
             ),
             Act::Accept if self.going_back(p) => (
-                format!("Go back to {attempt}?"),
+                format!("Go back to {named}?"),
                 vec![
                     format!(
                         "Makes this earlier Rust {unit}'s Rust again and runs the judge on it once \
@@ -3605,9 +3626,9 @@ impl App {
                 let replace = p.argv.iter().any(|a| a == "--replace");
                 (
                     if replace {
-                        format!("Accept {attempt} in place of the Rust in use?")
+                        format!("Accept {named} in place of the Rust in use?")
                     } else {
-                        format!("Accept {attempt} as {unit}'s Rust?")
+                        format!("Accept {named} as {unit}'s Rust?")
                     },
                     vec![
                         format!(
@@ -3685,12 +3706,12 @@ impl App {
                     ),
                 };
                 let title = match p.act {
-                    Act::Modify if p.chat.is_some() => format!("Modify {attempt} with its note?"),
-                    Act::Modify => format!("Modify {attempt} with your note?"),
-                    Act::Retry => format!("Retry {attempt}?"),
+                    Act::Modify if p.chat.is_some() => format!("Modify {named} with its note?"),
+                    Act::Modify => format!("Modify {named} with your note?"),
+                    Act::Retry => format!("Retry {named}?"),
                     Act::Migrate => format!("Migrate {unit}?"),
-                    Act::Continue => format!("Continue {attempt} with the chat's answer?"),
-                    _ => format!("Resume {attempt} with the answer to its question?"),
+                    Act::Continue => format!("Continue {named} with the chat's answer?"),
+                    _ => format!("Resume {named} with the answer to its question?"),
                 };
                 let mut body = vec![
                     format!("A model call: provider {provider}, model {model}."),
@@ -3900,10 +3921,18 @@ impl App {
         let mut dialog = Dialog::new(kind, self.now);
         // Accept's button says what it does (fix pass, item 10) — a
         // program's Accept too (the whole-journey check, item 18).
-        if matches!(&purpose, Purpose::Act(p) if matches!(p.act, Act::Accept | Act::ProjectAccept))
-        {
-            if let Some(b) = dialog.buttons.get_mut(1) {
-                b.label = "Accept".into();
+        if let Purpose::Act(p) = &purpose {
+            if matches!(p.act, Act::Accept | Act::ProjectAccept) {
+                // Going back to an earlier Rust says so (fix 19 of the
+                // newcomer walk: the menu said Go back, the button Accept).
+                let label = if self.going_back(p) {
+                    "Go back"
+                } else {
+                    "Accept"
+                };
+                if let Some(b) = dialog.buttons.get_mut(1) {
+                    b.label = label.into();
+                }
             }
         }
         // Dropping a try: the safe choice keeps it.
@@ -5023,7 +5052,7 @@ impl App {
         let mut hops = 0;
         loop {
             let Some(a) = next else {
-                self.notice = notice(crate::next::TOOL_DONE);
+                self.notice = notice(self.tool_done());
                 return Command::None;
             };
             match self.space_step(&a) {
@@ -5049,10 +5078,30 @@ impl App {
                         self.pane_next(&here)
                     };
                 }
-                SpaceStep::Menu => return self.open_menu(),
+                SpaceStep::Menu => {
+                    let command = self.open_menu();
+                    // Space opened a choice: said first (fix 14 of the
+                    // newcomer walk), so a menu is not a surprise.
+                    if let Mode::Menu(m) = &mut self.mode {
+                        let ways = m
+                            .items
+                            .iter()
+                            .filter(|i| i.greyed.is_none() && i.action != Action::Explain)
+                            .count();
+                        m.note.insert(
+                            0,
+                            if ways == 2 {
+                                SPACE_CHOICE.into()
+                            } else {
+                                SPACE_CHOICES.into()
+                            },
+                        );
+                    }
+                    return command;
+                }
                 SpaceStep::Item(it) => return self.choose(&it),
                 SpaceStep::Done => {
-                    self.notice = notice(crate::next::TOOL_DONE);
+                    self.notice = notice(self.tool_done());
                     return Command::None;
                 }
                 SpaceStep::Nothing => {
@@ -6212,6 +6261,37 @@ impl App {
                             }
                         }
                     }
+                    // `i` (What is this?) on an act: that act's card, not
+                    // the row's (fix 18 of the newcomer walk); Esc comes
+                    // back to the menu.
+                    KeyCode::Char('i') if plain => {
+                        let focused = m.items.get(m.focus).cloned();
+                        let card = match &focused {
+                            Some(it) => match &it.pending {
+                                Some(p) => Some(self.act_explained(p)),
+                                // Greyed, it has no act ready; its card all
+                                // the same.
+                                None if it.action == Action::MakeFaster => {
+                                    Some((it.label.clone(), self.faster_card()))
+                                }
+                                None => None,
+                            },
+                            None => None,
+                        };
+                        match card {
+                            Some((title, lines)) => {
+                                self.mode = Mode::Explain {
+                                    title,
+                                    lines,
+                                    scroll: 0,
+                                    back: Some(Box::new(Mode::Menu(m))),
+                                };
+                            }
+                            // Not an act: the row's card, as before.
+                            None => self.open_explain(None),
+                        }
+                        return Command::None;
+                    }
                     KeyCode::Char(c) if plain => {
                         let s = c.to_string();
                         if let Some(it) = m
@@ -7063,16 +7143,20 @@ pub fn provenance_words(unit: &UnitView) -> String {
         ProvenanceView::None => "no try produced it".into(),
         ProvenanceView::Pipeline(id) => format!("from try {}", short_id(id)),
         ProvenanceView::Ambiguous(ids) => format!("from one of {} tries alike", ids.len()),
+        // Where it came from, said here rather than on the tree's row (fix
+        // 7 of the newcomer walk).
         ProvenanceView::Steered(id) if unit.made_faster() => {
-            format!("from try {} (made faster)", short_id(id))
+            format!("from try {}, made in a speed round", short_id(id))
         }
-        ProvenanceView::Steered(id) => format!("from try {} (changed with a note)", short_id(id)),
-        ProvenanceView::Chat(id) => format!("from try {} (asked in chat)", short_id(id)),
+        ProvenanceView::Steered(id) => format!("from try {}, changed with a note", short_id(id)),
+        ProvenanceView::Chat(id) => {
+            format!("from try {}, written by a model in the chat", short_id(id))
+        }
         ProvenanceView::Human { attempt, origin } if attempt == origin => {
-            format!("from hand edit {}", short_id(origin))
+            format!("from try {}, edited by hand", short_id(origin))
         }
         ProvenanceView::Human { attempt, origin } => format!(
-            "from {} (hand edit {} changed with a note)",
+            "from try {}, edited by hand (its hand edit {} changed with a note)",
             short_id(attempt),
             short_id(origin)
         ),
@@ -7495,19 +7579,24 @@ fn pair_view(
     }
 }
 
+/// The tag of the try a piece's Rust in use came from.
+pub const IN_USE: &str = "in use";
+
 /// An attempt's tags: provenance, supersession, lineage.
 pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
     let mut tags = Vec::new();
     let id = a.record.id.as_str();
     match &unit.provenance {
-        // In words (fix pass, item 10): the try the unit's Rust came from.
-        ProvenanceView::Pipeline(p) if p == id => tags.push("in use".into()),
-        // A speed try: its "faster try ← …" below says how it was made.
-        ProvenanceView::Steered(p) if p == id && unit.made_faster() => tags.push("in use".into()),
-        ProvenanceView::Steered(p) if p == id => tags.push("in use (with a note)".into()),
-        ProvenanceView::Chat(p) if p == id => tags.push("in use".into()),
-        ProvenanceView::Human { attempt, .. } if attempt == id => {
-            tags.push("in use (by hand)".into())
+        // In words (fix pass, item 10): the try the unit's Rust came from,
+        // `in use` whatever made it (fix 8 of the newcomer walk) — the
+        // tags after it say how it was made.
+        ProvenanceView::Pipeline(p)
+        | ProvenanceView::Steered(p)
+        | ProvenanceView::Chat(p)
+        | ProvenanceView::Human { attempt: p, .. }
+            if p == id =>
+        {
+            tags.push(IN_USE.into())
         }
         ProvenanceView::None
         | ProvenanceView::Pipeline(_)
@@ -7528,10 +7617,12 @@ pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
     if let Some(seed) = &a.record.seeded_from {
         // A try the harness's speed note steered: said in the screen's
         // words (docs/SPEED-BUDGET-DESIGN.md §4).
+        // Fix 7 of the newcomer walk: `faster try ← a-2743` read as a
+        // state; where it came from, in words.
         if harness_core::attempts::speed_note_by(&a.record) {
-            tags.push(format!("faster try ← {}", short_id(seed)));
+            tags.push(format!("from {}, a speed round", short_id(seed)));
         } else {
-            tags.push(format!("note ← {}", short_id(seed)));
+            tags.push(format!("from {}, with a note", short_id(seed)));
         }
     }
     if let (Some(_), AuthorshipView::Human(origin)) = (&a.record.seeded_from, &a.authorship) {
@@ -7886,10 +7977,7 @@ pub(crate) mod tests {
         let Mode::Dialog(c) = &app.mode else {
             unreachable!()
         };
-        assert_eq!(
-            c.title,
-            "Accept a-13c941dfff95 in place of the Rust in use?"
-        );
+        assert_eq!(c.title, "Accept a-13c9 in place of the Rust in use?");
         // Unarmed, `y` is dropped.
         assert_eq!(key(&mut app, 'y'), Command::None);
         assert!(matches!(app.mode, Mode::Dialog(_)));
@@ -8467,7 +8555,7 @@ pub(crate) mod tests {
         attempt(&mut app, awaited);
         assert_eq!(
             app.node_label(&app.selection.clone()).1,
-            "waiting for your answer note ← a-13c9"
+            "waiting for your answer from a-13c9, with a note"
         );
         // No response yet, then a torn one: not resumable; the tick spawns
         // nothing either way.

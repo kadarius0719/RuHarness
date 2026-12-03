@@ -17,6 +17,11 @@ use harness_core::perf::note::{self, NoteRefusal};
 /// The act's label, on a piece's menu and on a failed speed try's.
 pub const MAKE_FASTER: &str = "Make it faster — ask in chat";
 
+/// Why a chat act is greyed while the chat is off, and how to turn it on,
+/// in the cockpit's own words (fix 18 of the newcomer walk).
+pub const CHAT_OFF_WAY: &str =
+    "the chat is off — to use it, quit (q) and start the cockpit again without --no-chat";
+
 /// Why it is greyed while the piece's rows are out of date: the way out.
 pub const FASTER_MEASURE_FIRST: &str =
     "its speed measurement is out of date — Measure this piece's speed first";
@@ -166,23 +171,10 @@ impl App {
         Some(it)
     }
 
-    /// With the chat off: the command line's way.
-    pub(crate) fn faster_chat_off(&self, unit: &str) -> Option<String> {
-        (!self.chat_on).then(|| {
-            format!(
-                "the chat is off — run {}, or start the cockpit without --no-chat",
-                self.faster_command(unit)
-            )
-        })
-    }
-
-    /// The command line that makes `unit` faster, for the words that name it
-    /// when the chat is off.
-    pub(crate) fn faster_command(&self, unit: &str) -> String {
-        harness_core::runtime_view::command_line_for(
-            &format!("migrate {unit} --no-promote --steer-speed"),
-            &self.snapshot.ledger_rel(),
-        )
+    /// With the chat off: why, and how to turn it on (fix 18 of the
+    /// newcomer walk: no command line on screen).
+    pub(crate) fn faster_chat_off(&self, _unit: &str) -> Option<String> {
+        (!self.chat_on).then(|| CHAT_OFF_WAY.to_string())
     }
 
     /// Make it faster's argv: `migrate <unit> --no-promote --provider=<p>

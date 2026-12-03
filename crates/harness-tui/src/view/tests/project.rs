@@ -1071,8 +1071,8 @@ fn the_next_step_is_one_line_for_each_rule() {
             "Write the build configuration, or Ask for a proposal in the chat".into(),
             "Write the build configuration (or harness project map --adopt)".into(),
             "Accept t-lzg".into(),
-            "Open tool t-unlzg (not scanned yet)".into(),
-            "Open tool l-checksum (not scanned yet)".into(),
+            "Open tool t-unlzg — not scanned yet".into(),
+            "Open tool l-checksum — not scanned yet".into(),
             "Open tool t-lzg".into(),
             "Map the project again".into(),
         ]
@@ -1099,8 +1099,19 @@ fn every_program_a_tool_leaves_nothing_here() {
     let mut app = cockpit(&root);
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg (not scanned yet)"
+        "Open tool t-lzg — not scanned yet"
     );
+    // Fix 12 of the newcomer walk: an accepted tool selected, Space opens
+    // the tool the person is looking at.
+    let before = app.selection.clone();
+    app.select(Selection::Program("t-unlzg".into()));
+    let next = app.pane_next(&app.selection.clone()).unwrap();
+    assert_eq!(next.text, "Open tool t-unlzg");
+    assert_eq!(
+        next.action,
+        Some(crate::menu::Action::OpenTool("t-unlzg".into()))
+    );
+    app.select(before);
     let screen = text_of_render(&mut app);
     assert!(screen.contains("│Programs (4) "), "{screen}");
     assert!(!screen.contains("Libraries"), "{screen}");
@@ -1128,7 +1139,7 @@ fn every_program_a_tool_leaves_nothing_here() {
     app.reload_project();
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-unlzg (1 piece to move)"
+        "Open tool t-unlzg — 1 piece to move"
     );
     let screen = text_of_render(&mut app);
     assert!(
@@ -1140,7 +1151,7 @@ fn every_program_a_tool_leaves_nothing_here() {
     app.reload_project();
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg (its features are not written)"
+        "Open tool t-lzg — its features are not written"
     );
     for id in ["t-lzg", "t-unlzg"] {
         let dir = harness_core::config::tool_dir(&root, id).join("features");
@@ -1208,7 +1219,7 @@ fn the_tool_just_accepted_is_the_next_step_only_until_the_selection_moves() {
     // whole-journey check, item 10).
     assert_eq!(
         app.project_next().unwrap().text,
-        "Open tool t-lzg (not scanned yet)"
+        "Open tool t-lzg — not scanned yet"
     );
 }
 
@@ -1431,9 +1442,9 @@ fn the_project_view_after_an_accept() {
         // Accepted: its path, no longer what the map guessed.
         "│tools/lzg.c ",
         "│Its build configuration: migration/tools/t-lzg/harness.toml ",
-        // Its work ready comes first (the whole-journey check, item 10):
-        // the Next step says what Enter does.
-        "│Next: Open tool t-lzg (not scanned yet) — press Space ",
+        // The accepted tool selected: Space opens it (fix 12 of the
+        // newcomer walk).
+        "│Next: Open tool t-lzg — press Space ",
     ] {
         assert!(screen.contains(words), "{words}\n{screen}");
     }

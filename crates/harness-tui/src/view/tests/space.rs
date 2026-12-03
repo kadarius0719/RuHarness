@@ -123,7 +123,7 @@ fn check_row(app: &mut App, sel: &Selection, label: &str) -> Result<(), String> 
         || after != before
         // The tool done: said, from its line or from the row reached (a
         // piece "below" a feature that has nothing left to do).
-        || notice.as_deref() == Some(TOOL_DONE)
+        || notice.as_deref().is_some_and(|n| n.starts_with(TOOL_DONE))
         // An act the row offers that cannot run now says why (its greyed
         // reason, "{label}: {why}"): Space found it.
         || notice.as_deref().is_some_and(|n| n.contains(": "))
@@ -373,7 +373,7 @@ fn space_on_a_row_with_an_act_opens_its_dialog() {
         app.select(Selection::Unit("u-lib".into()));
         let shown = screen(&mut app, width);
         assert!(
-            flat(&shown).contains("explains) — press Space"),
+            flat(&shown).contains("Re-check with the judge — press Space"),
             "{width}: {shown}"
         );
         assert_eq!(key(&mut app, ' '), Command::None);
@@ -525,14 +525,16 @@ fn a_finished_tool_says_so_and_space_too() {
         );
         assert!(!shown.contains("press Space"), "{width}: {shown}");
         key(&mut app, ' ');
+        let done = app.tool_done();
+        assert!(done.starts_with(TOOL_DONE), "{done}");
         assert_eq!(
             app.notice.as_ref().map(|n| n.text.as_str()),
-            Some(TOOL_DONE)
+            Some(done.as_str())
         );
         assert_eq!(app.selection, Selection::Project);
         app.select(Selection::Unit(super::make_faster::U.into()));
         let next = app.pane_next(&app.selection.clone()).unwrap();
-        assert_eq!(next.text, TOOL_DONE);
+        assert_eq!(next.text, done);
         let shown = screen(&mut app, width);
         assert!(
             flat(&shown).contains(&format!("Next: {TOOL_DONE}")),
@@ -542,7 +544,7 @@ fn a_finished_tool_says_so_and_space_too() {
         key(&mut app, ' ');
         assert_eq!(
             app.notice.as_ref().map(|n| n.text.as_str()),
-            Some(TOOL_DONE)
+            Some(done.as_str())
         );
     }
 }
@@ -735,7 +737,8 @@ fn the_tool_row_walks_the_speed_journey_in_order() {
     let next = tool(&mut app);
     assert_eq!(
         next.text,
-        "Speed: Measure the program as it stands — a piece's Rust changed"
+        "Speed: Measure the program as it stands — it was last measured before \
+         u001-katajainen's Rust changed"
     );
     key(&mut app, ' ');
     assert_eq!(app.selection, Selection::Speed);
@@ -758,8 +761,8 @@ fn the_tool_row_walks_the_speed_journey_in_order() {
     assert!(next.is_done(), "{next:?}");
     key(&mut app, ' ');
     assert_eq!(
-        app.notice.as_ref().map(|n| n.text.as_str()),
-        Some(TOOL_DONE)
+        app.notice.as_ref().map(|n| n.text.clone()),
+        Some(app.tool_done())
     );
 }
 

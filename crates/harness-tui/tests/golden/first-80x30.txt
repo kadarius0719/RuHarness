@@ -5,7 +5,7 @@
 │      ◇ u-c…he no test││                                                      │
 │      ◇ u-hash no test││26 files scanned                                      │
 │      ◇ u-lz77 no test││Pieces (11): 1 ✓ done · 9 ◇ no test program · 1 ·     │
-│      ◇ u-tree no test││holds main                                            │
+│      ◇ u-tree no test││stays C (the program's start)                         │
 │      ◇ u-b…ze no test││                                                      │
 │      ◇ u-g…er no test││Features: 7 — 5 hold so far, 2 still all C            │
 │      ◇ u-util no test││                                                      │

@@ -236,19 +236,19 @@ impl App {
     /// chat off it names the command line's way (fix pass, item 1).
     pub(crate) fn unless_chat_down(&self, a: Advice) -> Advice {
         if !self.chat_on {
-            if a.action == Some(Action::MakeFaster) {
-                if let Some(unit) = self.model_step_unit(false) {
-                    return Advice {
-                        text: format!(
-                            "{} — run {} (the chat is off)",
-                            crate::menu::reason_of(&a.text),
-                            self.faster_command(&unit)
-                        ),
-                        action: None,
-                        reason: None,
-                        ..Advice::default()
-                    };
-                }
+            if a.action == Some(Action::MakeFaster) && self.model_step_unit(false).is_some() {
+                // No command on screen (fix 18 of the newcomer walk): what
+                // the person can do from here is said instead.
+                return Advice {
+                    text: format!(
+                        "{} — {}",
+                        crate::menu::reason_of(&a.text),
+                        super::faster::CHAT_OFF_WAY
+                    ),
+                    action: None,
+                    reason: None,
+                    ..Advice::default()
+                };
             }
             let gen_driver = match a.action {
                 Some(Action::GenDriver) => Some(true),

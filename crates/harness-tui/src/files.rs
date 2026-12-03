@@ -143,7 +143,8 @@ pub enum Cause {
     Contradiction,
     /// An Accept (a promotion) was interrupted: the attempt of its marker
     /// (or `legacy`) and the unit — Re-check finishes or undoes it. Worded
-    /// as perf words it (`harness_core::perf::accept_interrupted_words`).
+    /// as perf words it (`harness_core::perf::accept_interrupted_words`),
+    /// without its command: Re-check is the cockpit's act.
     PromotionInterrupted {
         /// The marker's attempt id, or `legacy`.
         attempt: String,
@@ -229,15 +230,22 @@ impl Cause {
     /// ledger (`migration`, or `migration/tools/<id>`), so the commands
     /// named carry its tool.
     pub fn words(&self, ledger_rel: &str) -> String {
-        let tool = harness_core::runtime_view::tool_of(ledger_rel);
+        // No command on screen where an act in the cockpit does the same
+        // (fix 6 of the newcomer walk): Re-check is on the piece's menu.
+        // `harness override` stays: no act does it.
+        let _ = ledger_rel;
         match self {
-            Cause::Contradiction => format!(
-                "its record and its last check disagree — Re-check it (`{}` explains)",
-                harness_core::runtime_view::command_line("state status", tool)
-            ),
-            Cause::PromotionInterrupted { attempt, unit } => {
-                harness_core::perf::accept_interrupted_words(attempt, unit, tool)
+            Cause::Contradiction => {
+                "its record and its last check disagree — Re-check with the judge".into()
             }
+            Cause::PromotionInterrupted { attempt, .. } => format!(
+                "{} was interrupted — Re-check with the judge to finish or undo it",
+                if attempt == "legacy" {
+                    "an Accept".to_string()
+                } else {
+                    format!("an Accept of {}", crate::model::short_id(attempt))
+                }
+            ),
             Cause::SourceChanged => {
                 "its C changed since it was planned — scan, refresh the plan, then review its \
                  diff"
@@ -259,11 +267,9 @@ impl Cause {
                  Help)"
                     .into()
             }
-            Cause::MadeElsewhere { unit } => format!(
-                "its last check was not made on this computer (it came before you adopted this \
-                 folder) — Re-check it to make it here (or run {})",
-                harness_core::runtime_view::command_line(&format!("verify {unit}"), tool)
-            ),
+            Cause::MadeElsewhere { .. } => {
+                "its last check was not made on this computer — Re-check with the judge".into()
+            }
         }
     }
 }
@@ -325,14 +331,64 @@ pub enum Origin {
 }
 
 /// The words for the piece holding `main` (the command line's refusal).
-pub const HOLDS_MAIN: &str = "holds main — stays C in this version";
+pub const HOLDS_MAIN: &str = "holds the program's starting point — stays C in this version";
+
+/// The row word of the piece holding `main` (fix 22 of the newcomer walk:
+/// "holds main" was a word the reader could not explain).
+pub const HOLDS_MAIN_WORD: &str = "stays C (the program's start)";
 
 /// The row word of a piece that stays C for lack of a test program.
 pub const NO_TEST_POSSIBLE_WORD: &str = "stays C (no test found)";
 
+/// The row word of a piece the plan set aside (fix 4 of the newcomer walk:
+/// was "blocked").
+pub const SET_ASIDE_WORD: &str = "set aside";
+
 /// Why it does, for its card and its View.
-pub const HOLDS_MAIN_WHY: &str =
-    "It holds main — stays C in this version: its test program would have to replace main";
+pub const HOLDS_MAIN_WHY: &str = "It holds the program's starting point (its main function), \
+                                  which stays in C in this version: its test program would have \
+                                  to replace it";
+
+/// Why the plan set piece `id` aside (`status = "blocked"`), in the
+/// screen's words, from what the plan and the scan say today (fix 4 of the
+/// newcomer walk): its files now belong to another piece; its files are no
+/// longer part of the program; its functions are private to the files that
+/// include them (a header's `static` functions), so they moved with the
+/// pieces that use them; else the plan no longer makes it a piece (set
+/// aside by hand, or by an older plan).
+pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
+    let Some(u) = snapshot.units.iter().find(|u| u.unit.id == id) else {
+        return "the plan no longer makes it a piece".into();
+    };
+    let files = &u.unit.files;
+    let taken: Vec<&str> = snapshot
+        .units
+        .iter()
+        .filter(|o| o.unit.id != id && o.report.status != "blocked")
+        .filter(|o| o.unit.files.iter().any(|f| files.contains(f)))
+        .map(|o| o.unit.id.as_str())
+        .collect();
+    if let Some(other) = taken.first() {
+        return format!("its files now belong to {other}");
+    }
+    let Some(facts) = &snapshot.facts else {
+        return "the plan no longer makes it a piece".into();
+    };
+    let present = files
+        .iter()
+        .any(|f| facts.files.iter().any(|r| &r.path == f));
+    if !present {
+        return "its files are no longer part of the program".into();
+    }
+    let exported = facts
+        .symbols
+        .iter()
+        .any(|s| files.contains(&s.file) && s.kind == "function" && s.visibility != "internal");
+    if !exported {
+        return "its functions moved with the pieces that use them".into();
+    }
+    "the plan no longer makes it a piece".into()
+}
 
 /// What a harness command that holds the ledger is doing to a piece whose
 /// records it is writing right now ([`harness_core::status::UnitReport`]'s
@@ -567,21 +623,21 @@ impl UnitState {
     /// Its word.
     pub fn word(&self) -> String {
         match self {
-            UnitState::Blocked => "blocked".into(),
+            UnitState::Blocked => SET_ASIDE_WORD.into(),
             UnitState::Busy(b) => b.word().into(),
             UnitState::Attention(_) => "needs attention".into(),
             UnitState::Failing => "failing".into(),
-            UnitState::Migrated(Origin::Pipeline) => "done".into(),
-            UnitState::Migrated(Origin::Steered) => "done (changed with a note)".into(),
-            UnitState::Migrated(Origin::Faster) => "done (made faster)".into(),
-            UnitState::Migrated(Origin::Chat) => "done (asked in chat)".into(),
-            UnitState::Migrated(Origin::Human) => "done (by hand)".into(),
-            UnitState::OriginUnknown => "done".into(),
+            // Where the Rust came from is the View's to say, not the row's
+            // (fix 7 of the newcomer walk: `done (made faster)` read as a
+            // state on a piece still slower); only a hand edit is a thing
+            // to know at a glance.
+            UnitState::Migrated(Origin::Human) => "done (edited by hand)".into(),
+            UnitState::Migrated(_) | UnitState::OriginUnknown => "done".into(),
             UnitState::Waiting => "waiting for your answer".into(),
             UnitState::ChatAnswering => "the chat is answering".into(),
             // Why it stays C is said on its card and in the greyed items,
             // not in the row (the row stays short).
-            UnitState::HoldsMain => "holds main".into(),
+            UnitState::HoldsMain => HOLDS_MAIN_WORD.into(),
             UnitState::NoTestPossible => NO_TEST_POSSIBLE_WORD.into(),
             UnitState::RustGreen => "Rust green — accept it".into(),
             UnitState::RustTried => "Rust tried".into(),
@@ -1185,8 +1241,10 @@ mod tests {
         assert_eq!(files.rollup("").new, 2);
     }
 
-    /// The interrupted-Accept words are perf's, word for word
-    /// (docs/PERF-DESIGN.md §3.2).
+    /// The interrupted-Accept words are perf's, without the command perf
+    /// names (docs/PERF-DESIGN.md §3.2): Re-check is the cockpit's own act
+    /// (fix 6 of the newcomer walk), and no cause's words name a command a
+    /// cockpit act does — only `harness override`, which none does.
     #[test]
     fn an_interrupted_accept_reads_as_perf_reads_it() {
         let cause = Cause::PromotionInterrupted {
@@ -1195,24 +1253,34 @@ mod tests {
         };
         assert_eq!(
             cause.words("migration"),
-            "an Accept of a-1234 was interrupted — Re-check u001 (or run harness verify u001) \
-             to finish or undo it"
+            "an Accept of a-1234 was interrupted — Re-check with the judge to finish or undo it"
         );
-        assert_eq!(
-            cause.words("migration"),
+        assert!(
             harness_core::perf::accept_interrupted_words("a-1234", "u001", None)
-        );
-        // A mapped tool's commands carry its `--tool`.
-        assert_eq!(
-            cause.words("migration/tools/t-lzg"),
-            "an Accept of a-1234 was interrupted — Re-check u001 (or run harness verify u001 \
-             --tool t-lzg) to finish or undo it"
+                .starts_with("an Accept of a-1234 was interrupted — Re-check u001")
         );
         assert_eq!(
             Cause::Contradiction.words("migration/tools/t-lzg"),
-            "its record and its last check disagree — Re-check it (`harness state status --tool \
-             t-lzg` explains)"
+            "its record and its last check disagree — Re-check with the judge"
         );
+        let made = Cause::MadeElsewhere {
+            unit: "u-lorem".into(),
+        };
+        assert_eq!(
+            made.words("migration/tools/t-lz4cli"),
+            "its last check was not made on this computer — Re-check with the judge"
+        );
+        for c in [
+            Cause::Contradiction,
+            cause,
+            Cause::SourceChanged,
+            Cause::StaleVerdict,
+            Cause::CalleeChanged(vec!["u-a".into()]),
+            made,
+        ] {
+            let w = c.words("migration/tools/t-lzg");
+            assert!(!w.contains("harness "), "{w}");
+        }
     }
 
     const CASE: &str = "targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib";
@@ -1340,12 +1408,10 @@ mod tests {
             cause.short(),
             "its last check was not made on this computer — Re-check with the judge"
         );
+        // No command and no bracket (fix 6 of the newcomer walk).
         assert_eq!(
             cause.words("migration"),
-            format!(
-                "its last check was not made on this computer (it came before you adopted this \
-                 folder) — Re-check it to make it here (or run harness verify {id})"
-            )
+            "its last check was not made on this computer — Re-check with the judge"
         );
         // Written here, after the adoption: no longer a claim.
         std::thread::sleep(std::time::Duration::from_millis(20));

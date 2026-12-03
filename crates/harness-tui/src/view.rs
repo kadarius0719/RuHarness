@@ -771,10 +771,23 @@ fn project_count_words(app: &App) -> String {
     }
     r.migratable = 0;
     r.origin_unknown = 0;
-    let (pieces, done, _) = crate::explain::piece_counts(app);
+    // A piece in Rust whose check was made on another computer is said by
+    // the moved words (fix 5 of the newcomer walk): not a second time as
+    // needing attention.
+    let elsewhere: usize = (0..app.files.units.len())
+        .filter(|i| crate::explain::in_rust_not_checked_here(app, *i))
+        .map(|i| {
+            app.files
+                .files
+                .iter()
+                .filter(|f| f.state == FileState::Owned(i))
+                .count()
+        })
+        .sum();
+    r.attention = r.attention.saturating_sub(elsewhere);
     let rest = r.words();
     // How far it is, first: a narrow title cuts the end.
-    let moved = crate::explain::moved_words(done, pieces);
+    let moved = crate::explain::moved_words_of(app);
     if rest.is_empty() {
         moved
     } else {
@@ -1566,7 +1579,16 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 &unit.report.verdict.green,
                 unit.report.verdict.stale.is_empty(),
             ) {
+                // Made on another computer (an adopted folder): not "up to
+                // date" beside "needs attention" (fix 6 of the newcomer
+                // walk).
+                (Some(true), true) if unit.report.made_elsewhere => {
+                    "green, but not made on this computer".to_string()
+                }
                 (Some(true), true) => "green, up to date".to_string(),
+                (Some(false), true) if unit.report.made_elsewhere => {
+                    "red, and not made on this computer".to_string()
+                }
                 (Some(false), true) => "red".to_string(),
                 (Some(g), false) if unit.report.verdict.stale.iter().any(|s| s == "source") => {
                     format!(
@@ -1633,6 +1655,16 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     }
     if let Some(line) = unit_features_line(app, &unit.unit.id) {
         lines.extend(wrapped(&line, width, Style::default()));
+    }
+    // The piece's speed and its acceptance are its Rust in use's: on
+    // another try they read as that try's (fix 20 of the newcomer walk).
+    let other_try = app.shown_attempt().is_some_and(|a| {
+        !attempt_tags(unit, a)
+            .iter()
+            .any(|t| t == crate::app::IN_USE)
+    });
+    if other_try {
+        return lines;
     }
     if let Some((first, second)) = app.speed.unit_header(&unit.unit.id) {
         lines.push(Line::from(clipped(vec![Span::raw(first)], width)));
@@ -2827,9 +2859,9 @@ fn speed_side_label(side: &speed::SideKey) -> String {
 }
 
 /// A row's numbers and its answer with `tail` after them, in `room`
-/// columns: the memory goes first, then the CPU time; `None` when even the
-/// answer alone does not fit with it (with `short`, its short form is
-/// tried last).
+/// columns: the memory goes first, then `against …` (the C's time it was
+/// compared with), then the CPU time; `None` when even the answer alone
+/// does not fit with it (with `short`, its short form is tried last).
 fn speed_line_with(
     w: &harness_core::perf::words::RowWords,
     tail: &str,
@@ -2843,9 +2875,11 @@ fn speed_line_with(
     for (i, answer) in answers.into_iter().enumerate() {
         let most = if i == 0 { w.numbers.len() } else { 0 };
         for keep in (0..=most).rev() {
-            let mut parts: Vec<&str> = w.numbers[..keep].iter().map(String::as_str).collect();
-            parts.push(answer);
-            let line = format!("{}{tail}", parts.join(" · "));
+            use harness_core::perf::words::{join_numbers, with_answer};
+            let line = format!(
+                "{}{tail}",
+                with_answer(&join_numbers(&w.numbers[..keep]), answer)
+            );
             if width_of(&line) <= room {
                 return Some(line);
             }
@@ -3037,6 +3071,10 @@ struct SpeedSection<'l, 'r> {
     rerun: Option<&'r speed::Rerun>,
     /// The row it is on now, while it runs.
     now: Option<&'r speed::InProgress>,
+    /// The focused link, when the View has the keys.
+    focused: Option<usize>,
+    /// The focused row's sentence was laid out under it.
+    shown: bool,
 }
 
 impl<'r> SpeedSection<'_, 'r> {
@@ -3084,8 +3122,91 @@ impl<'r> SpeedSection<'_, 'r> {
                 self.width,
                 &tail,
             ));
+            // The focused row's full words, right under it (fix 17 of the
+            // newcomer walk: said at the end of the View, they fell below
+            // the pane's last row and nothing seemed to appear).
+            if self.focused == Some(self.links.len() - 1) {
+                self.shown = true;
+                self.lines
+                    .extend(speed_sentence_lines(self.model, &side, row, self.width));
+            }
         }
     }
+}
+
+/// A Speed row's full sentence and details, shown under the row while it
+/// is focused: its headline, its details, the program's reading against
+/// the budget there, the piece's standing, where it was measured.
+fn speed_sentence_lines(
+    model: &speed::SpeedModel,
+    side: &speed::SideKey,
+    row: &speed::SpeedRow,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let inner = width.saturating_sub(4);
+    let mut push = |text: &str, style: Style| {
+        for part in word_wrap(text, inner) {
+            lines.push(Line::from(Span::styled(format!("    {part}"), style)));
+        }
+    };
+    push(
+        &format!(
+            "{} on {} — {}",
+            speed_side_label(side),
+            display::line(&row.workload),
+            row.words.headline
+        ),
+        Style::default(),
+    );
+    for d in &row.words.details {
+        let style = if row.words.busy.as_ref() == Some(d) {
+            attention()
+        } else {
+            label_role()
+        };
+        push(d, style);
+    }
+    // The program's reading against the budget on this row, and the
+    // piece's own standing, in harness-core's words.
+    if let (Some(r), Some(p)) = (
+        model.reading_of(side, &row.workload),
+        model.assessment.as_ref().and_then(|a| a.percent),
+    ) {
+        let style =
+            if r.reading == harness_core::perf::budget::Reading::Over && !r.over_by_accepted() {
+                attention()
+            } else {
+                Style::default()
+            };
+        push(
+            &format!(
+                "The program on {}",
+                harness_core::perf::budget::reading_words(r, p)
+            ),
+            style,
+        );
+    }
+    if let speed::SideKey::Unit(id) = side {
+        if let Some(s) = model.standing(id) {
+            let percent = model.assessment.as_ref().and_then(|a| a.percent);
+            push(
+                &format!(
+                    "{id}: {}",
+                    harness_core::perf::budget::standing_words(s, percent, false)
+                ),
+                Style::default(),
+            );
+        }
+    }
+    push(&row.measured_on, label_role());
+    if !row.out_of_date.is_empty() {
+        push(
+            &format!("out of date: {}", row.out_of_date.join(", ")),
+            attention(),
+        );
+    }
+    lines
 }
 
 /// `row` with its "slower" answer in the budget's rounding
@@ -3228,6 +3349,8 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
             .as_ref()
             .filter(|_| app.running)
             .and_then(|r| r.narrator.perf_on()),
+        focused: (app.focus == Focus::View).then_some(app.link).flatten(),
+        shown: false,
     };
     if model.group == speed::Group::NotYetRun {
         section
@@ -3294,6 +3417,7 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
             &u.rows,
         );
     }
+    let shown = section.shown;
     let sentences = section.sentences;
     if !model.orphans.is_empty() {
         let more = match model.orphans_more {
@@ -3311,76 +3435,9 @@ fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> V
             notice(),
         ));
     }
-    // The focused row's full sentence and details.
-    let focused = (app.focus == Focus::View)
-        .then_some(app.link)
-        .flatten()
-        .and_then(|l| sentences.get(l))
-        .and_then(|s| s.as_ref());
-    if let Some((side, row)) = focused {
-        lines.push(Line::from(""));
-        lines.extend(wrapped(
-            &format!(
-                "{} on {} — {}",
-                speed_side_label(side),
-                display::line(&row.workload),
-                row.words.headline
-            ),
-            width,
-            Style::default(),
-        ));
-        for d in &row.words.details {
-            let style = if row.words.busy.as_ref() == Some(d) {
-                attention()
-            } else {
-                label_role()
-            };
-            lines.extend(wrapped(d, width, style));
-        }
-        // The program's reading against the budget on this row, and the
-        // piece's own standing, in harness-core's words.
-        if let (Some(r), Some(p)) = (
-            model.reading_of(side, &row.workload),
-            model.assessment.as_ref().and_then(|a| a.percent),
-        ) {
-            let style = if r.reading == harness_core::perf::budget::Reading::Over
-                && !r.over_by_accepted()
-            {
-                attention()
-            } else {
-                Style::default()
-            };
-            lines.extend(wrapped(
-                &format!(
-                    "The program on {}",
-                    harness_core::perf::budget::reading_words(r, p)
-                ),
-                width,
-                style,
-            ));
-        }
-        if let speed::SideKey::Unit(id) = side {
-            if let Some(s) = model.standing(id) {
-                let percent = model.assessment.as_ref().and_then(|a| a.percent);
-                lines.extend(wrapped(
-                    &format!(
-                        "{id}: {}",
-                        harness_core::perf::budget::standing_words(s, percent, false)
-                    ),
-                    width,
-                    Style::default(),
-                ));
-            }
-        }
-        lines.extend(wrapped(&row.measured_on, width, label_role()));
-        if !row.out_of_date.is_empty() {
-            lines.extend(wrapped(
-                &format!("out of date: {}", row.out_of_date.join(", ")),
-                width,
-                attention(),
-            ));
-        }
-    } else if !sentences.is_empty() {
+    // The focused row's full sentence is laid out under the row itself; with
+    // none focused, how to read one.
+    if !shown && sentences.iter().any(Option::is_some) {
         lines.push(Line::from(""));
         lines.extend(wrapped(
             "Move to a row (Tab, then ↓) to read its full words.",
@@ -4090,6 +4147,20 @@ fn draw_list(
     };
     if let Some(row) = link_row.filter(|_| app.view_follow) {
         app.scroll = follow(lines.len(), height, row, app.scroll);
+        // On the Speed View the focused row's full words sit under it, up
+        // to the next row: shown with it, the row itself kept in view (fix
+        // 17 of the newcomer walk).
+        if app.selection == Selection::Speed {
+            let end = links
+                .iter()
+                .map(|(r, _)| *r)
+                .filter(|r| *r > row)
+                .min()
+                .unwrap_or(lines.len())
+                .min(row + height);
+            let last = end.saturating_sub(1);
+            app.scroll = follow(lines.len(), height, last, app.scroll).min(row);
+        }
     } else {
         app.scroll = app.scroll.min(lines.len().saturating_sub(1));
     }
@@ -4386,10 +4457,21 @@ pub fn hint_words(app: &App, width: usize) -> Option<String> {
     }
 }
 
-/// A menu's highlighted item in one line (§9.8, point 4): a greyed one's
-/// reason, `label: why`; else what it does.
+/// A menu's highlighted item in one line (§9.8, point 4): what it does;
+/// a greyed one's what it does, then why it cannot run now (fix 18 of the
+/// newcomer walk: `… Not now: the chat is off …`), or `label: why` when it
+/// has no line of its own.
 pub fn menu_line(it: &crate::menu::Item) -> Option<String> {
     match &it.greyed {
+        Some(why) if !it.about.is_empty() => {
+            let about = it.about.trim_end();
+            let stop = if about.ends_with(['.', '!', '?']) {
+                ""
+            } else {
+                "."
+            };
+            Some(format!("{about}{stop} Not now: {why}"))
+        }
         Some(why) => Some(format!("{}: {why}", it.label)),
         None => (!it.about.is_empty()).then(|| it.about.clone()),
     }
@@ -4438,10 +4520,30 @@ fn menu_reason_rows(app: &App, first: usize) -> Option<(String, Option<String>)>
     let Mode::Menu(m) = &app.mode else {
         return None;
     };
-    let text = display::line(&menu_line(m.items.get(m.focus)?)?);
+    let it = m.items.get(m.focus)?;
+    let text = display::line(&menu_line(it)?);
     if width_of(&text) <= first {
         return Some((text, None));
     }
+    let (one, rest) = split_row(&text, first);
+    // A greyed item's what-it-does and why-not too long for the two rows:
+    // its reason alone, never cut (the whole-journey check, item 13).
+    let second = first;
+    if let (Some(why), Some(r)) = (&it.greyed, &rest) {
+        if width_of(r) > second {
+            let short = display::line(&format!("{}: {why}", it.label));
+            if width_of(&short) <= first {
+                return Some((short, None));
+            }
+            let (one, rest) = split_row(&short, first);
+            return Some((one, rest));
+        }
+    }
+    Some((one, rest))
+}
+
+/// `text` split at a word into what fits `first` columns and the rest.
+fn split_row(text: &str, first: usize) -> (String, Option<String>) {
     let mut one = String::new();
     let mut words = text.split(' ').peekable();
     while let Some(w) = words.peek() {
@@ -4457,7 +4559,7 @@ fn menu_reason_rows(app: &App, first: usize) -> Option<(String, Option<String>)>
         words.next();
     }
     let rest = words.collect::<Vec<&str>>().join(" ");
-    Some((one, (!rest.is_empty()).then_some(rest)))
+    (one, (!rest.is_empty()).then_some(rest))
 }
 
 /// Row 1: the running command in words, or "Ready. Last: …", or the hint
@@ -4783,8 +4885,15 @@ fn log_rows(app: &mut App, width: usize, raw: bool) -> Vec<Line<'static>> {
     let blank = " ".repeat(lead_w);
     let mut lines = Vec::new();
     // The plain view leaves out what only the raw says (the harness's own
-    // lines of a pause the plain view says in one row).
-    for e in app.runlog.events.iter().filter(|e| raw || !e.raw_only) {
+    // lines of a pause the plain view says in one row), each check said
+    // twice, and a measurement's timed runs one by one (fix 23 of the
+    // newcomer walk).
+    let events: Vec<&crate::runlog::Event> = if raw {
+        app.runlog.events.iter().collect()
+    } else {
+        plain_log(app.runlog.events.iter())
+    };
+    for e in events {
         let time = crate::runlog::hms(e.t, offset);
         let piece = display::line(e.piece.as_deref().unwrap_or(""));
         let lead = if pw > 0 {
@@ -4824,6 +4933,46 @@ fn log_rows(app: &mut App, width: usize, raw: bool) -> Vec<Line<'static>> {
         ));
     }
     lines
+}
+
+/// The Log's plain view (fix 23 of the newcomer walk): every event but the
+/// raw-only ones; a command's own `verify: [PASS] symbol-set` line left out
+/// when the cockpit's `[check] symbol-set ✓` says the same check; and a
+/// measurement's `… — timed run N of M…` lines folded into one, the last
+/// count kept. The raw view and the log file keep every line.
+pub fn plain_log<'e>(
+    events: impl IntoIterator<Item = &'e crate::runlog::Event> + Clone,
+) -> Vec<&'e crate::runlog::Event> {
+    let checked = |name: &str| {
+        events
+            .clone()
+            .into_iter()
+            .any(|e| e.words.starts_with(&format!("[check] {name} ")))
+    };
+    fn timed(words: &str) -> Option<&str> {
+        words.find(" — timed run ").map(|i| &words[..i])
+    }
+    let mut out: Vec<&crate::runlog::Event> = Vec::new();
+    for e in events.clone().into_iter().filter(|e| !e.raw_only) {
+        if let Some(rest) = e.words.strip_prefix("verify: [") {
+            let name = rest
+                .split_once("] ")
+                .map(|(_, n)| n.split_whitespace().next().unwrap_or_default());
+            if name.is_some_and(|n| !n.is_empty() && checked(n)) {
+                continue;
+            }
+        }
+        if let Some(key) = timed(&e.words) {
+            if let Some(last) = out.last_mut() {
+                if timed(&last.words) == Some(key) {
+                    *last = e;
+                    continue;
+                }
+            }
+        }
+        out.push(e);
+    }
+    out
 }
 
 /// A path shortened to its last three parts: `…/a/b/c`; anything shorter
@@ -5287,8 +5436,8 @@ const HELP_LEGEND: &[(&str, &str)] = &[
     ),
     (
         "✓",
-        "done: its Rust is accepted and checked (changed with a note / by hand when a note or an edit made \
-         it; the card says when the cockpit does not know which try made it)",
+        "done: its Rust is accepted and checked (edited by hand when you edited it; the View \
+         says which try made it)",
     ),
     (
         "✓?",
@@ -5312,14 +5461,18 @@ const HELP_LEGEND: &[(&str, &str)] = &[
     ),
     (
         "·",
-        "holds main: the piece with the program's main stays C in this version; also a header",
+        "stays C (the program's start): it holds the program's starting point, which stays in \
+         C in this version; on a file, a header",
     ),
     (
         "·",
         "stays C (no test found): asked for its test program, the model answered that none can \
          check it; nothing else is affected",
     ),
-    ("⊘", "blocked"),
+    (
+        "⊘",
+        "set aside: the plan no longer makes it a piece (its card says why)",
+    ),
     ("!", "changed since the scan"),
     ("+", "not scanned yet"),
     (
@@ -5394,22 +5547,22 @@ const HELP_FEATURE_LEGEND: &[(&str, &str)] = &[
 
 const HELP_SPEED: &[&str] = &[
     "Speed compares the C against the Rust in use. A workload is one run of the whole program \
-     with arguments you choose and, at most, one input file of yours (inside the project). perf \
-     runs it as the C alone, then each verified piece's Rust swapped in alone, then the program \
-     as it stands (every verified piece together), the C and the Rust taking turns, many times \
-     each, and says which is faster and by how much — or that it cannot tell. It never changes \
-     a check's result.",
-    "perf compares what the program prints and how it ends: when the Rust prints or ends \
+     with arguments you choose and, at most, one input file of yours (inside the project). \
+     Speed runs it as the C alone, then each checked piece's Rust swapped in alone, then the \
+     program as it stands (every checked piece together), the C and the Rust taking turns, many \
+     times each, and says which is faster and by how much — or that it cannot tell. It never \
+     changes a check's result.",
+    "Speed compares what the program prints and how it ends: when the Rust prints or ends \
      differently on a workload, that row says \"behaves differently\" and keeps both outputs; \
-     Compare the outputs shows them around their first difference. Verify does not run your \
-     workloads, so only perf finds this. perf stops even a fork; verify allows a fork but not \
-     starting another program.",
+     Compare the outputs shows them around their first difference. The judge's check does not \
+     run your workloads, so only Speed finds this. Speed stops even a fork; the judge's check \
+     allows a fork but not starting another program.",
     "The file, perf/workloads.toml in the records (migration/, or a mapped tool's \
      migration/tools/<id>/): schema_version = 1, then a [[workload]] table per \
      run (id = \"big-text\", args = [\"-c\", \"{input}\"], input = \"bench/big.txt\", \
-     runs = 15). Enter on Speed: Write / Edit the workloads file, Measure speed; on a verified \
+     runs = 15). Enter on Speed: Write / Edit the workloads file, Measure speed; on a checked \
      piece, Measure this piece's speed. Keep the computer quiet while it measures. Commit \
-     the records' perf/ to keep a history: measuring again replaces a row.",
+     the records' perf/ folder to keep a history: measuring again replaces a row.",
     "When a piece's Rust is slower and speed matters, change the Rust the way it was made: \
      made by a model — Make it faster — ask in chat, on the piece's menu: the harness writes \
      the note from the measured numbers, a model changes the Rust and the judge checks it \
@@ -5417,7 +5570,7 @@ const HELP_SPEED: &[&str] = &[
      measure again (an earlier Rust's try offers Go back if it is not faster); a hand \
      edit — Hand edit its Rust, Accept the new try in place of the Rust in use, measure \
      again, and Go back if it is not faster (a hand edit alone is recorded, never \
-     accepted: perf would time the same Rust); written outside the cockpit — commit its Rust \
+     accepted: Speed would time the same Rust); written outside the cockpit — commit its Rust \
      first (git), edit it in your editor, run harness verify <piece> in a terminal (with \
      --tool <id> on a mapped tool), then measure again.",
 ];
@@ -5532,6 +5685,48 @@ fn help_project_states(width: usize) -> Vec<Line<'static>> {
     rows
 }
 
+/// Every mark a tool's tree draws, a word or two each (fix 21 of the
+/// newcomer walk: the map listed four while the screen showed more): its
+/// pieces', then its features', then its files'. Two lines on a 160-column
+/// screen (the map widens to [`MAP_WIDE`] for them).
+pub const TOOL_MARKS: &[&str] = &[
+    "✓ done",
+    "✓? accept it",
+    "◐ tried",
+    "◈ test ready",
+    "◇ no test",
+    "⚠ attention",
+    "✗ failing",
+    "⚑ waiting",
+    "… busy",
+    "· stays C",
+    "⊘ set aside",
+    "↻ re-check",
+    "⋯ not mapped",
+    "≃ map old",
+    "◔ map partial",
+    "∅ no piece",
+    "◉ holds so far",
+    "◌ all C",
+    "? missing",
+    "! changed",
+    "+ new",
+    "– no exports",
+    "○ not planned",
+    "⊖ not in tool",
+];
+
+/// How many of [`TOOL_MARKS`] are a piece's (the first ones).
+pub const PIECE_MARKS: usize = 11;
+
+/// "The judge", said once where a newcomer meets it (fix 22 of the
+/// newcomer walk).
+pub const MAP_JUDGE: &str = "The judge: the harness's own checks that the Rust behaves like the C.";
+
+/// The widest the map grows on a tool's screen, so its marks fit two
+/// lines.
+pub const MAP_WIDE: u16 = 150;
+
 /// The keys that matter, the map's last line (§9.8, point 2).
 pub const MAP_KEYS: &[&str] = &[
     "↑↓ move",
@@ -5544,7 +5739,10 @@ pub const MAP_KEYS: &[&str] = &[
 
 /// The map's two keys before its rows.
 pub const MAP_SPACE_ENTER: &[(&str, &str)] = &[
-    ("Space", "does the next step, whatever it is"),
+    (
+        "Space",
+        "does the next step (a menu when the step is a choice)",
+    ),
     (
         "Enter",
         "shows everything you can do with the row you are on",
@@ -5563,6 +5761,9 @@ pub fn help_map_page(app: &App, width: usize) -> Vec<Line<'static>> {
         "The left pane lists your project; the middle pane shows the row you are on."
     };
     rows.extend(wrapped(intro, width, Style::default()));
+    if !project {
+        rows.extend(wrapped(MAP_JUDGE, width, Style::default()));
+    }
     for (k, v) in MAP_SPACE_ENTER {
         rows.extend(hanging(k, v, 8, width));
     }
@@ -5585,22 +5786,23 @@ pub fn help_map_page(app: &App, width: usize) -> Vec<Line<'static>> {
         rows.extend(hanging(label, what, col, width));
     }
     rows.push(Line::from(""));
-    let marks: &[&str] = if project {
-        &[
+    let marks: Vec<&str> = if project {
+        vec![
             "✓ links",
             "⚠ needs a decision",
             "✗ did not build",
             "· not a tool",
         ]
+    } else if width + 4 >= usize::from(MAP_WIDE) {
+        TOOL_MARKS.to_vec()
     } else {
-        &[
-            "✓ done",
-            "◇ no test program yet",
-            "⚠ needs attention",
-            "· stays in C",
-        ]
+        // Narrower than a wide screen's map: the pieces' marks, the rest a
+        // key away (the map stays one screen at 80×24).
+        let mut m = TOOL_MARKS[..PIECE_MARKS].to_vec();
+        m.push("↓ more: all marks");
+        m
     };
-    rows.extend(packed(marks, "   ", width, Style::default()));
+    rows.extend(packed(&marks, "  ", width, Style::default()));
     rows.extend(packed(MAP_KEYS, " · ", width, label_role()));
     rows
 }
@@ -6407,8 +6609,10 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
         // one less (↑ at its top goes back to the first page).
         Mode::Help { scroll: 0 } => {
             // The map (§9.8): as wide as the screen allows, up to 80
-            // columns; as tall as it needs, the screen less two rows.
-            let width = area.width.saturating_sub(2).clamp(40, 80).min(area.width);
+            // columns (a tool's, up to MAP_WIDE: its marks in two lines);
+            // as tall as it needs, the screen less two rows.
+            let most = if app.in_project_view() { 80 } else { MAP_WIDE };
+            let width = area.width.saturating_sub(2).clamp(40, most).min(area.width);
             let rows = help_map_page(app, width.saturating_sub(2) as usize);
             let rect = centered(
                 area,
@@ -6508,6 +6712,7 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             );
             let inner = rect.width.saturating_sub(2) as usize;
             let mut rows: Vec<Line<'static>> = Vec::new();
+            let mut said: Vec<&'static str> = Vec::new();
             for (i, c) in v.checks.iter().enumerate() {
                 // A check that did not run is not run here as in `verify`.
                 let why = not_run_why(&c.name, c.passed, &c.detail);
@@ -6519,11 +6724,22 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 if i == selected {
                     style = style.patch(selected_row());
                 }
+                // The plain name alone, then what the check proves (fix 22
+                // of the newcomer walk); the internal name sits in the
+                // detail below.
                 rows.extend(wrapped(
-                    &format!("{mark} {} ({})", check_words(&c.name), c.name),
+                    &format!("{mark} {}", check_words(&c.name)),
                     inner,
                     style,
                 ));
+                // Each sentence once, under the first check it is about
+                // (the three whole-program runs, every scenario).
+                if let Some(proves) =
+                    crate::narrate::check_proves(&c.name).filter(|p| !said.contains(p))
+                {
+                    said.push(proves);
+                    rows.extend(wrapped(&format!("    {proves}"), inner, label_role()));
+                }
                 if let Some(why) = why {
                     rows.extend(wrapped(&format!("    not run: {why}"), inner, label_role()));
                 }
@@ -6546,14 +6762,29 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             if let Some(check) = v.checks.get(selected) {
                 rows.push(Line::from(""));
+                rows.extend(wrapped(
+                    &format!(
+                        "{} (its name in the records: {})",
+                        check_words(&check.name),
+                        check.name
+                    ),
+                    inner,
+                    label_role(),
+                ));
                 for raw in check.detail.lines() {
                     rows.extend(wrapped(raw, inner, Style::default()));
                 }
             }
+            // The day of the check, in the title (fix 22 of the newcomer
+            // walk).
+            let title = match verdict_day(app) {
+                Some(day) => format!(" The checks · {day} "),
+                None => " The checks ".to_string(),
+            };
             let shown = overlay(
                 frame,
                 rect,
-                " The checks ",
+                &title,
                 &rows,
                 scroll,
                 Some("↑↓ check · Esc"),
@@ -6812,6 +7043,32 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_overlay(frame, app, area);
 }
 
+/// The day the shown checks were made (`YYYY-MM-DD`, UTC): the time of
+/// their record's file, the judge's record holding none. A try's own
+/// record on a try's row, else the piece's last check.
+pub fn verdict_day(app: &App) -> Option<String> {
+    let ledger = app.snapshot.ledger();
+    let path = match &app.selection {
+        Selection::Attempt(u, a) => {
+            harness_core::attempts::attempt_dir(&ledger, u, a).join("attempt-verdict.json")
+        }
+        _ => ledger.verdict_latest_path(&app.unit_view()?.unit.id),
+    };
+    let secs = std::fs::symlink_metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(
+        harness_core::ledger::rfc3339_utc(secs)
+            .chars()
+            .take(10)
+            .collect(),
+    )
+}
+
 /// Where it stands, of a file piece whose test program works on files.
 pub(crate) const TEST_PROGRAM_FILES: &str =
     "Its test program makes and reads files in an empty folder of its own";
@@ -6819,8 +7076,9 @@ pub(crate) const TEST_PROGRAM_FILES: &str =
 /// Where it stands, of a file piece whose test program was made before
 /// test programs could open files.
 pub(crate) const TEST_PROGRAM_NO_FILES: &str =
-    "Its test program was made before test programs could open files, so the features are \
-     this piece's real check";
+    "Its test program does not open files, so it does not check this piece's work on files; \
+     your features, which run the whole program on real files, do. Make its test program again \
+     to have it check files too";
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -6837,6 +7095,8 @@ pub(crate) mod tests {
     mod make_faster;
     /// The map behind `?` and the menu's line (§9.8, 2026-12-02).
     mod map;
+    /// The fixes from the newcomer walk (§9.8, 2026-12-02).
+    mod newcomer;
     /// The Project view (pass 3 of the 2026-10-18 critique).
     mod project;
     /// The guards while a question is open (2026-11-27).
@@ -7618,10 +7878,14 @@ pub(crate) mod tests {
             .iter()
             .position(|i| i.greyed.as_deref() == Some(reason))
             .unwrap();
-        let label = m.items[m.focus].label.clone();
+        let it = m.items[m.focus].clone();
         let screen = text(&render(&mut app, 200, 40));
+        // What it does, then why not (fix 18 of the newcomer walk), or —
+        // where the two rows cannot hold both — `label: why`, never cut.
+        let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let short = format!("{}: {reason}", it.label);
         assert!(
-            screen.contains(&format!("\n {label}: {reason}")),
+            flat.contains(&format!("Not now: {reason}")) || flat.contains(&short),
             "{screen}"
         );
     }
@@ -7788,8 +8052,17 @@ pub(crate) mod tests {
             scroll: 0,
         };
         let screen = text(&render(&mut app, 160, 40));
-        let row = row_with(&screen, "(whole-program)");
-        assert!(row.contains("– whole program (whole-program)"), "{row}");
+        let row = row_with(&screen, "– whole program");
+        // The plain name alone on its line (fix 22 of the newcomer walk);
+        // what it proves under it; the internal name in the detail; the
+        // check's day in the title.
+        assert!(!row.contains("(whole-program)"), "{row}");
+        assert!(
+            screen.contains("The whole program, with this Rust inside, prints and ends as"),
+            "{screen}"
+        );
+        assert!(screen.contains("(its name in the records: "), "{screen}");
+        assert!(screen.contains(" The checks · 20"), "{screen}");
         assert!(
             screen.contains("not run: not configured for this target (add"),
             "{screen}"
@@ -8038,7 +8311,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.select(Selection::Units);
         let screen = format!("{}{}", text(&buffer), text(&render(&mut app, 120, 50)));
         for (glyph, word) in [
-            ("⊘", "blocked"),
+            ("⊘", "set aside"),
             ("⚠", "needs attention"),
             ("✗", "failing"),
             ("✓", "done"),
@@ -9556,7 +9829,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.select(Selection::Unit("u-lib".into()));
         let screen = text(&render(&mut app, 160, 40));
         assert!(
-            screen.contains("Next: Its record and its last check disagree — Re-check it"),
+            screen
+                .contains("Next: Its record and its last check disagree — Re-check with the judge"),
             "{screen}"
         );
         assert!(!screen.contains("· status"), "one state word: {screen}");
@@ -9663,12 +9937,26 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // The judge's words under it, as its last verdict — never beside
         // it as a second state.
         assert!(
-            screen.contains("The judge's last check: green, up to date · its Rust "),
+            screen.contains(
+                "The judge's last check: green, but not made on this computer · its Rust "
+            ),
             "{screen}"
         );
         assert!(!screen.contains("· verdict green"), "{screen}");
         // One casing for the attempts' outcomes.
         assert!(!screen.contains("GREEN,"), "{screen}");
+        // The tool's count says what is true (fix 5 of the newcomer walk):
+        // in Rust, not checked here — not "none in Rust" beside "needs
+        // attention".
+        app.select(Selection::Project);
+        let screen = text(&render(&mut app, 160, 40));
+        assert!(
+            screen.contains("1 in Rust — none checked on this computer yet"),
+            "{screen}"
+        );
+        assert!(!screen.contains("1 needs attention"), "{screen}");
+        assert_eq!(crate::explain::not_checked_here(&app), 1);
+        app.select(Selection::Unit(id.clone()));
         // The crate and an attempt say what their tree words mean.
         app.select(Selection::Crate(id.clone()));
         let screen = text(&render(&mut app, 160, 40));
@@ -9770,8 +10058,15 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         m.focus = m.items.iter().position(|i| i.greyed.is_some()).unwrap();
         let it = m.items[m.focus].clone();
         let screen = text(&render(&mut app, 160, 30));
-        let reason = format!("{}: {}", it.label, it.greyed.unwrap());
-        assert!(screen.contains(&format!(" {reason}")), "{screen}");
+        // What it does, then why not (fix 18), or `label: why` when the
+        // two rows cannot hold both.
+        let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let why = it.greyed.clone().unwrap();
+        let reason = format!("{}: {why}", it.label);
+        assert!(
+            flat.contains(&format!("Not now: {why}")) || flat.contains(&reason),
+            "{screen}"
+        );
         // Under a `Last:` line, the hint takes the row below it (a notice
         // goes first).
         app.mode = Mode::Normal;
@@ -10446,7 +10741,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.select(Selection::Unit("u-lz77".into()));
         let screen = text(&render(&mut app, 160, 40));
         assert!(screen.contains("◇ u-lz77 no test program "), "{screen}");
-        assert!(!screen.contains("stays C"), "{screen}");
+        assert!(!screen.contains("u-lz77 stays C"), "{screen}");
         app.open_menu();
         let Mode::Menu(m) = &app.mode else {
             panic!("a menu")
@@ -10459,19 +10754,22 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // 2).
         app.select(Selection::Unit("u-zopfli_bin".into()));
         let screen = text(&render(&mut app, 160, 40));
+        // Said plainly (fix 22 of the newcomer walk).
+        let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            screen.contains(
-                "It holds main — stays C in this version: its test program would have to replace main"
-            ),
+            flat.contains("It holds the program's starting point (its main function), which stays"),
             "{screen}"
         );
-        assert!(screen.contains("· u-zopfli_bin holds main"), "{screen}");
+        assert!(
+            screen.contains("· u-zopfli_bin stays C (the program's start)"),
+            "{screen}"
+        );
         app.open_menu();
         let Mode::Menu(m) = &app.mode else {
             panic!("a menu")
         };
         assert!(m.reason.is_none());
-        let why = "it holds main — stays C in this version";
+        let why = "it holds the program's starting point — stays C in this version";
         for label in [
             "Make the test program — ask in chat",
             "Migrate — ask in chat",
@@ -11444,7 +11742,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // and compilers it records.
         app.focus = Focus::View;
         app.link = Some(6);
-        let screen = text(&render(&mut app, 80, 60));
+        let screen = text(&render(&mut app, 160, 60));
         assert!(
             screen.contains("u001-katajainen on big-text — slower"),
             "{screen}"
@@ -12090,7 +12388,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             })
             .collect();
         assert!(
-            help.contains("perf stops even a fork; verify allows a fork but not"),
+            help.contains("Speed stops even a fork; the judge's check allows a fork but not"),
             "{help}"
         );
     }
@@ -12602,7 +12900,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.select(Selection::Speed);
         let screen = text(&render(&mut app, 160, 40));
         assert!(
-            screen.contains("big-text    CPU 1.29 s · 12.4 MB · slower 6.2 % (5.6–6.8 %)"),
+            screen.contains(
+                "big-text    CPU 1.29 s against 1.22 s · 12.4 MB · slower 6.2 % (5.6–6.8 %)"
+            ),
             "{screen}"
         );
         // The C row as before.
@@ -12854,7 +13154,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                 // are not checked either, said in the same line.
                 .any(|h| h
                     == "the C and the pieces the program as it stands holds are not checked \
-                        here: no facts — run harness scan"),
+                        here: not scanned — Scan the project"),
             "{:?}",
             app.speed.header
         );
@@ -12882,7 +13182,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         let root = app.config.target.clone();
         assert_eq!(
             greyed(&mut app, Selection::Speed, "Measure speed"),
-            WorkloadsState::NoFile.blocker("migration")
+            WorkloadsState::NoFile.cockpit_blocker("migration")
         );
         let dir = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&root));
         std::fs::create_dir_all(&dir).unwrap();
@@ -12927,8 +13227,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             )
             .as_deref(),
             Some(
-                "an Accept of a-1234 was interrupted — Re-check u001-katajainen (or run harness \
-                 verify u001-katajainen) to finish or undo it; Measure does not"
+                "an Accept of a-1234 was interrupted — Re-check with the judge to finish or undo \
+                 it; Measure does not"
             )
         );
         std::fs::remove_dir(&marker).unwrap();

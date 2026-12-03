@@ -186,6 +186,50 @@ pub(crate) fn piece_counts(app: &App) -> (usize, usize, usize) {
     (pieces, done, stay)
 }
 
+/// Piece `i`'s Rust is in use and its last check green, but that check was
+/// made on another computer (an adopted folder): in Rust, not checked here.
+pub(crate) fn in_rust_not_checked_here(app: &App, i: usize) -> bool {
+    app.files.units.get(i).is_some_and(|info| {
+        matches!(
+            info.state,
+            UnitState::Attention(Cause::MadeElsewhere { .. })
+        )
+    }) && app.snapshot.units.get(i).is_some_and(|u| {
+        matches!(u.report.status.as_str(), "verified" | "merged")
+            && u.report.verdict.green == Some(true)
+    })
+}
+
+/// How many pieces are in Rust but not checked on this computer.
+pub(crate) fn not_checked_here(app: &App) -> usize {
+    (0..app.files.units.len())
+        .filter(|i| in_rust_not_checked_here(app, *i))
+        .count()
+}
+
+/// The one sentence about moving with what this computer has checked (fix
+/// 5 of the newcomer walk): [`moved_words`], except that pieces in Rust
+/// whose last check was made on another computer count as in Rust, said
+/// so — `8 in Rust — none checked on this computer yet`.
+pub(crate) fn moved_words_of(app: &App) -> String {
+    let (pieces, done, _) = piece_counts(app);
+    let elsewhere = not_checked_here(app);
+    if elsewhere == 0 {
+        return moved_words(done, pieces);
+    }
+    let in_rust = done + elsewhere;
+    let head = if in_rust >= pieces {
+        format!("{in_rust} in Rust")
+    } else {
+        format!("{in_rust} of the {pieces} that can move in Rust")
+    };
+    if done == 0 {
+        format!("{head} — none checked on this computer yet")
+    } else {
+        format!("{head} — {elsewhere} not checked on this computer yet")
+    }
+}
+
 /// `text` with its first letter capitalised.
 fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
@@ -217,7 +261,7 @@ pub(crate) fn moved_words(done: usize, movable: usize) -> String {
 // ----- the tool's screen ------------------------------------------------------
 
 fn project(app: &App) -> Explained {
-    let (pieces, done, stay) = piece_counts(app);
+    let (_, _, stay) = piece_counts(app);
     let name = program_name(app);
     let title = match &app.config.tool {
         Some(id) => format!("{} · tool {id}", folder(app)),
@@ -232,7 +276,7 @@ fn project(app: &App) -> Explained {
             "it is not cut into pieces yet (scan and plan it first)".to_string()
         }
     } else {
-        moved_words(done, pieces)
+        moved_words_of(app)
     };
     let hint = match &app.config.tool {
         Some(id) => fit(&[
@@ -267,7 +311,7 @@ fn project(app: &App) -> Explained {
             "It is not cut into pieces yet: scan it, then make the plan.".into()
         });
     } else {
-        let mut text = moved_words(done, pieces);
+        let mut text = moved_words_of(app);
         let untestable = app
             .files
             .units
@@ -642,7 +686,7 @@ const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — th
                                       model, or a changed piece, is asked anew.";
 
 fn units(app: &App) -> Explained {
-    let (pieces, done, stay) = piece_counts(app);
+    let (_, _, stay) = piece_counts(app);
     let n = app.snapshot.units.len();
     let all = format!(
         "The program's pieces: {}, each a group of C functions that move to Rust together.",
@@ -668,9 +712,11 @@ fn units(app: &App) -> Explained {
     let mut stays: Vec<String> = Vec::new();
     match main.as_slice() {
         [] => {}
-        [one] => stays.push(format!("{one} holds main — stays C in this version")),
+        [one] => stays.push(format!(
+            "{one} holds the program's starting point, which stays in C in this version"
+        )),
         many => stays.push(format!(
-            "{} hold main — they stay C in this version",
+            "{} hold the program's starting point, which stays in C in this version",
             and_list(many)
         )),
     }
@@ -687,10 +733,7 @@ fn units(app: &App) -> Explained {
     let holds = stays.join("; ");
     let hint = if stay > 0 {
         fit(&[
-            format!(
-                "The program's pieces: {}; {holds}.",
-                moved_words(done, pieces)
-            ),
+            format!("The program's pieces: {}; {holds}.", moved_words_of(app)),
             all,
         ])
     } else {
@@ -698,7 +741,7 @@ fn units(app: &App) -> Explained {
     };
     let mut card = vec![
         "The plan cuts the C into pieces: functions that call each other move together.".into(),
-        format!("{}.", capitalised(&moved_words(done, pieces))),
+        format!("{}.", capitalised(&moved_words_of(app))),
     ];
     if stay > 0 {
         card.push(format!("{}.", capitalised(&holds)));
@@ -717,13 +760,16 @@ fn units(app: &App) -> Explained {
     }
 }
 
+/// The piece holding `main`, as a clause (fix 22 of the newcomer walk).
+pub const HOLDS_START_CLAUSE: &str =
+    "it holds the program's starting point, which stays in C in this version";
+
 /// A unit's state as a clause after "; ".
 fn unit_state_clause(s: &UnitState) -> String {
     match s {
-        UnitState::Blocked => "it is set aside: the plan no longer cuts a piece from its files \
-                               (they are gone from the C, or it was a header whose helpers move \
-                               with the files that include them)"
-            .into(),
+        // Its reason is the plan's, said where the snapshot is at hand
+        // ([`crate::files::set_aside_reason`]).
+        UnitState::Blocked => "it is set aside".into(),
         UnitState::Busy(b) => b.now().into(),
         UnitState::Attention(cause) => format!("it needs attention: {}", cause_words(cause)),
         UnitState::Failing => "its Rust failed the judge's last check".into(),
@@ -732,7 +778,7 @@ fn unit_state_clause(s: &UnitState) -> String {
         }
         UnitState::Waiting => "a try stopped to wait for your answer".into(),
         UnitState::ChatAnswering => "the chat is answering its question".into(),
-        UnitState::HoldsMain => "it holds main — stays C in this version".into(),
+        UnitState::HoldsMain => HOLDS_START_CLAUSE.into(),
         UnitState::NoTestPossible => NO_TEST_POSSIBLE_NOW.into(),
         UnitState::RustGreen => "a try passed every check and waits for your Accept".into(),
         UnitState::RustTried => "a model tried its Rust; no try has passed every check".into(),
@@ -881,6 +927,10 @@ fn unit(app: &App, id: &str) -> Explained {
         Some(more) if state != UnitState::HoldsMain => {
             format!("{}; {more}", unit_state_clause(&state))
         }
+        _ if state == UnitState::Blocked => format!(
+            "it is set aside — {}",
+            crate::files::set_aside_reason(&app.snapshot, id)
+        ),
         _ => unit_state_clause(&state),
     };
     let mut card = vec![
@@ -963,6 +1013,8 @@ fn unit(app: &App, id: &str) -> Explained {
             ),
             _ => format!("Its speed: {words}."),
         });
+    } else if let Some(line) = within_budget_words(app, id) {
+        card.push(line);
     }
     // The last round to make it faster (docs/SPEED-BUDGET-DESIGN.md §4).
     if let Some(a) = u.changed_try() {
@@ -991,6 +1043,33 @@ fn unit(app: &App, id: &str) -> Explained {
     }
 }
 
+/// A piece slower than the C, not accepted, that asks nothing because the
+/// program is within the budget (fix 16 of the newcomer walk): `Its speed:
+/// 17 % slower on hc9-big — within your budget of 20 %`. `None` without a
+/// budget, or when it is not surely slower anywhere today.
+pub fn within_budget_words(app: &App, id: &str) -> Option<String> {
+    let a = app.speed.assessment.as_ref()?;
+    let percent = a.percent?;
+    let within = !a.workloads.is_empty()
+        && a.workloads
+            .iter()
+            .all(|w| w.reading == harness_core::perf::budget::Reading::Within);
+    if !within || app.speed.standing(id).is_some() {
+        return None;
+    }
+    let (w, x) = app.speed.slower_today(id).into_iter().next()?;
+    let figure = harness_core::perf::budget::estimate_words(x);
+    let slower = if figure.ends_with("as slow") {
+        ""
+    } else {
+        " slower"
+    };
+    Some(format!(
+        "Its speed: {figure}{slower} on {w} — within your budget of {}",
+        harness_core::perf::budget::amount(percent)
+    ))
+}
+
 /// Where the unit's Rust came from, in words: "written by try a-fbbe
 /// (asked in chat)".
 /// `None` when no record says.
@@ -998,13 +1077,17 @@ fn origin_words(u: &UnitView) -> Option<String> {
     Some(match &u.provenance {
         ProvenanceView::None => return None,
         ProvenanceView::Pipeline(a) => format!("written by try {}", short_id(a)),
-        ProvenanceView::Chat(a) => format!("written by try {} (asked in chat)", short_id(a)),
+        // The tree's row says only `done` (fix 7 of the newcomer walk):
+        // where the Rust came from is said here.
+        ProvenanceView::Chat(a) => {
+            format!("from try {}, written by a model in the chat", short_id(a))
+        }
         ProvenanceView::Steered(a) if u.made_faster() => format!(
-            "written by try {} (made faster: changed with a note from the Speed measurement)",
+            "from try {}, made in a speed round (changed with a note from the Speed measurement)",
             short_id(a)
         ),
         ProvenanceView::Steered(a) => {
-            format!("written by try {} (changed with a note)", short_id(a))
+            format!("from try {}, changed with a note", short_id(a))
         }
         ProvenanceView::Ambiguous(ids) => {
             format!("written by one of {} tries alike", ids.len())
@@ -1193,11 +1276,17 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
     }
     // A speed try (docs/SPEED-BUDGET-DESIGN.md §4), and an earlier Rust of
     // the piece.
-    if harness_core::attempts::speed_note_by(&at.record) {
-        card.push(
-            "A faster try: the harness wrote its note to the model from the Speed measurement."
-                .into(),
-        );
+    // Its "from …" tag, in one sentence (fix 7 of the newcomer walk).
+    if let Some(seed) = &at.record.seeded_from {
+        let seed = short_id(seed);
+        card.push(if harness_core::attempts::speed_note_by(&at.record) {
+            format!(
+                "From {seed}, a speed round: a model changed try {seed} to make it faster, \
+                 following a note the harness wrote from the Speed measurement."
+            )
+        } else {
+            format!("From {seed}, with a note: a model changed try {seed} following a note.")
+        });
     }
     if u.failed_speed_try().is_some_and(|f| f.record.id == a) {
         card.push(format!(
@@ -1322,7 +1411,17 @@ fn feature(app: &App, id: &str) -> Explained {
         } else {
             format!("It is {runs} of the whole program; not mapped yet.")
         },
-        format!("Now: {}.", f.state.word()),
+        // "holds so far · 6 of 7 pieces" said plainly (fix 22 of the
+        // newcomer walk).
+        match &f.state {
+            crate::featmap::FeatureState::HoldsSoFar { rust, of } => format!(
+                "Now: {} run when this feature runs; {rust} {} in Rust and it still behaves the \
+                 same.",
+                plural(*of, "piece", "pieces"),
+                if *rust == 1 { "is" } else { "are" }
+            ),
+            s => format!("Now: {}.", s.word()),
+        },
         "Every check of a piece it runs compares it on the C and on that piece's Rust.".into(),
     ];
     Explained {
@@ -1332,6 +1431,13 @@ fn feature(app: &App, id: &str) -> Explained {
         card,
     }
 }
+
+/// Why a row's percentage need not match its two times (fix 1 of the
+/// newcomer walk), on the Speed row's card.
+pub const SPEED_COUNT_WORDS: &str = "A row's percentage comes from the processor's own count of \
+                                     work, which is steadier than seconds, so it can differ \
+                                     slightly from the two times shown (the Rust's, then the \
+                                     C's it was compared with).";
 
 fn speed(app: &App) -> Explained {
     let path = rel(
@@ -1370,17 +1476,22 @@ fn speed(app: &App) -> Explained {
         _ => format!("Now: {state}."),
     };
     let card: Vec<String> = vec![
-        "Speed: the program's run time with its Rust, against the C alone.".into(),
-        "You name the workloads: runs of the program with its flags and an input.".into(),
+        "Speed: the program's run time with its Rust, against the C alone, on workloads you \
+         name — runs of the program with its flags and an input."
+            .into(),
         "Each is run on the C, with each piece's Rust in its place, and as the program as it \
          stands: the program with every accepted piece in Rust; your C is not changed."
             .into(),
         now,
+        format!(
+            "{SPEED_COUNT_WORDS} Each row names the computer and compilers it was measured with \
+             (the computer and compilers are not re-checked each time the cockpit opens)."
+        ),
         "The speed budget says how much slower than the C the Rust may be: above it each piece \
          that costs the time asks for a decision (Set the speed budget, on this row's menu)."
             .into(),
         "A slower piece can also be accepted as it is: it asks again only if its Rust \
-         changes or it measures surely worse."
+         changes or it measures clearly worse (beyond the run-to-run noise)."
             .into(),
         format!("The workloads file: {path}"),
     ];
@@ -1513,7 +1624,7 @@ fn tool(app: &App, id: &str) -> Explained {
             Some(p) => format!("{id}: an accepted program of the project, a tool; {p}."),
             None => format!("{id}: an accepted program of the project, a tool."),
         },
-        format!("{id}: an accepted tool; Enter opens it."),
+        format!("{id}: an accepted tool; Space opens it."),
     ]);
     let mut card = vec![format!(
         "{id}: a program of the project, accepted as a tool."
@@ -1521,7 +1632,12 @@ fn tool(app: &App, id: &str) -> Explained {
     if let Some(p) = progress {
         card.push(format!("Its progress: {p}."));
     }
-    card.push("Open it to scan it, plan it and move its pieces to Rust.".into());
+    // Fix 13 of the newcomer walk: Space opens it; Enter is the menu.
+    card.push(
+        "Open it to scan it, plan it and move its pieces to Rust: Space opens it; Enter shows \
+         what else can be done with it."
+            .into(),
+    );
     card.push(format!(
         "Its build configuration: migration/tools/{id}/{}",
         harness_core::config::CONFIG_FILE

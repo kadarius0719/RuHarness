@@ -56,6 +56,9 @@ pub struct ToolProgress {
     pub pieces: usize,
     /// Of them, done (verified or merged).
     pub done: usize,
+    /// Of the done, those whose last check was made on another computer
+    /// (it came with the adopted folder): in Rust, to re-check here.
+    pub not_here: usize,
     /// Of them, with a green try that waits for Accept.
     pub accept: usize,
     /// Of them, with a try that waits for an answer.
@@ -91,6 +94,13 @@ impl ToolProgress {
             p.pieces += 1;
             if matches!(u.status.as_str(), "verified" | "merged") {
                 p.done += 1;
+                // Its last check came with the adopted folder (fix 5 of the
+                // newcomer walk): in Rust, to re-check here.
+                let verdict =
+                    harness_core::ledger::Ledger::at(root, &dir).verdict_latest_path(&u.id);
+                if harness_core::adopt::made_before_adoption(root, &verdict) {
+                    p.not_here += 1;
+                }
                 continue;
             }
             if u.holds_main() {
@@ -142,6 +152,8 @@ impl ToolProgress {
     pub fn row_word(&self) -> String {
         if !self.planned {
             "not scanned yet".into()
+        } else if self.moved() && self.not_here > 0 {
+            "to re-check here".into()
         } else if self.moved() {
             "done".into()
         } else {
@@ -154,6 +166,12 @@ impl ToolProgress {
     pub fn to_do(&self) -> Option<(u8, String)> {
         if !self.planned {
             Some((0, "not scanned yet".into()))
+        } else if self.not_here > 0 {
+            let n = self.not_here;
+            Some((
+                1,
+                format!("{n} piece{} to re-check", if n == 1 { "" } else { "s" }),
+            ))
         } else if !self.moved() {
             let left = self.movable() - self.done;
             Some((
@@ -177,7 +195,15 @@ impl ToolProgress {
             self.pieces,
             if self.pieces == 1 { "" } else { "s" }
         )];
-        if self.done > 0 {
+        if self.done > 0 && self.not_here > 0 {
+            // As the tool's own header counts them (fix 5 of the newcomer
+            // walk): in Rust, its checks not made on this computer.
+            parts.push(if self.not_here >= self.done {
+                format!("{} in Rust, to re-check here", self.done)
+            } else {
+                format!("{} in Rust, {} to re-check here", self.done, self.not_here)
+            });
+        } else if self.done > 0 {
             parts.push(format!("{} done", self.done));
         }
         if self.accept > 0 {
@@ -188,11 +214,11 @@ impl ToolProgress {
         }
         if self.stay_c > 0 {
             // The piece holding main, which stays C in this version.
-            parts.push(if self.stay_c == 1 {
-                "1 holds main".to_string()
-            } else {
-                format!("{} hold main", self.stay_c)
-            });
+            parts.push(format!(
+                "{} {} C (the program's start)",
+                self.stay_c,
+                if self.stay_c == 1 { "stays" } else { "stay" }
+            ));
         }
         if self.no_test > 0 {
             // No test program can check it: it stays C too.
@@ -621,17 +647,18 @@ impl App {
             .min_by_key(|(rank, _, _)| *rank);
         let open_tool = |id: &String, why: &str| {
             say(
-                format!("Open tool {} ({why})", safe_line(id)),
+                format!("Open tool {} — {why}", safe_line(id)),
                 why,
                 Some(Action::OpenTool(id.clone())),
             )
             .map(|a| a.at(row(id)))
         };
-        // A tool with a piece ready to start comes first, then a program
+        // An accepted tool with something to do comes first, then a program
         // that links, then one that needs a decision (the whole-journey
         // check, item 10: the decision came first and hid the work ready in
-        // the tool just accepted).
-        if let Some((_, id, why)) = most.as_ref().filter(|(rank, _, _)| *rank <= 1) {
+        // the tool just accepted; fix 12 of the newcomer walk: Space led a
+        // newcomer from their tool to a test program the map found).
+        if let Some((_, id, why)) = most.as_ref() {
             return open_tool(id, why);
         }
         if let Some(o) = m
@@ -1316,10 +1343,13 @@ mod progress_tests {
             stay_c: 1,
             ..ToolProgress::default()
         };
-        assert_eq!(p.words(), "4 pieces · 1 done · 1 holds main");
+        assert_eq!(
+            p.words(),
+            "4 pieces · 1 done · 1 stays C (the program's start)"
+        );
         assert_eq!(p.row_word(), "1/3 in Rust");
         let two = ToolProgress { stay_c: 2, ..p };
-        assert!(two.words().ends_with("· 2 hold main"));
+        assert!(two.words().ends_with("· 2 stay C (the program's start)"));
         // A piece no test program can check stays C too: not one that can
         // move, so a tool whose every other piece is done reads as done.
         let lz4 = ToolProgress {
@@ -1335,7 +1365,25 @@ mod progress_tests {
         assert_eq!(lz4.row_word(), "done");
         assert_eq!(
             lz4.words(),
-            "10 pieces · 8 done · 1 holds main · 1 stays C (no test found)"
+            "10 pieces · 8 done · 1 stays C (the program's start) · 1 stays C (no test found)"
+        );
+        // Fixes 5 and 12 of the newcomer walk: its checks came with an
+        // adopted folder — in Rust, to re-check here, and that is the
+        // project's next step for it.
+        let adopted = ToolProgress {
+            not_here: 8,
+            features: true,
+            ..lz4
+        };
+        assert_eq!(
+            adopted.words(),
+            "10 pieces · 8 in Rust, to re-check here · 1 stays C (the program's start) · 1 \
+             stays C (no test found)"
+        );
+        assert_eq!(adopted.row_word(), "to re-check here");
+        assert_eq!(
+            adopted.to_do(),
+            Some((1, "8 pieces to re-check".to_string()))
         );
     }
 }

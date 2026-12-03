@@ -11,7 +11,7 @@
 │      ◇ u-util                                no test program││  5 of your features run it · still C — see Features                                                                                   │
 │      ◇ u-zlib_container                      no test program││  Tries: none yet                                                                                                                      │
 │      ◇ u-zopfli_lib                          no test program││                                                                                                                                       │
-│      · u-zopfli_bin                               holds main││Functions (5)  lines of C                                                                                                              │
+│      · u-zopfli_bin            stays C (the program's start)││Functions (5)  lines of C                                                                                                              │
 │  ▾ Features (7)                                             ││  ZopfliCacheToSublen   22   ZopfliCleanCache       5   ZopfliInitCache       19   ZopfliMaxCachedSublen 11   ZopfliSublenToCache   32 │
 │      ◉ Compress to gzip        holds so far · 1 of 10 pieces││                                                                                                                                       │
 │      ◉ Compress to zlib        holds so far · 1 of 10 pieces││▸ C source (Tab to the View, then Enter)                                                                                               │

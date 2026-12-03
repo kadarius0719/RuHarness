@@ -6,8 +6,8 @@
 │      ◇ u-hash no test││Speed — your workloads, the C against the Rust in use │
 │      ◇ u-lz77 no test││Budget: not set                                       │
 │      ◇ u-tree no test││measured on Apple M3 with 2 compilers — see each row ·│
-│      ◇ u-b…ze no test││as verify builds them · 15 runs each · compares what  │
-│      ◇ u-g…er no test││the program prints and how it ends                    │
+│      ◇ u-b…ze no test││built the way the judge builds them · 15 runs each ·  │
+│      ◇ u-g…er no test││compares what the program prints and how it ends      │
 │      ◇ u-util no test││                                                      │
 │      ◇ u-z…er no test││The original C                                        │
 │      ◇ u-z…ib no test││  big-text                  CPU 1.22 s · 12.4 MB      │

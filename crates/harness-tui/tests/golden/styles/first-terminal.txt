@@ -29,7 +29,7 @@
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
   @25-36 fg - BOLD "Pieces (11):"
-│      ◇ u-tree no test││holds main                                            │
+│      ◇ u-tree no test││stays C (the program's start)                         │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 │      ◇ u-b…ze no test││                                                      │

@@ -322,7 +322,8 @@ pub fn rows(
                     if u.crate_dir.is_some() {
                         push_node(&mut rows, 3, Selection::Crate(id.clone()), false, false);
                     }
-                    for a in &u.attempts {
+                    // Newest first (fix 8 of the newcomer walk).
+                    for a in u.tries_newest_first() {
                         push_node(
                             &mut rows,
                             3,

@@ -47,6 +47,63 @@ pub(super) fn banned_word(text: &str) -> Option<&'static str> {
     })
 }
 
+/// The harness's commands a sentence may name (fix 6 of the newcomer walk:
+/// no command on screen where a cockpit act does the same thing).
+const SUBCOMMANDS: &[&str] = &[
+    "verify",
+    "migrate",
+    "override",
+    "gen-driver",
+    "perf",
+    "scan",
+    "plan",
+    "promote",
+    "state",
+    "features",
+    "project",
+    "drop-try",
+    "detect",
+    "bench",
+];
+
+/// The sentences allowed to name a command, each because no act in the
+/// cockpit does what it does: recording Rust changed outside the cockpit
+/// (`harness override`); the model steps while the chat is off (the
+/// command line is then the only way); adopting the project's own build
+/// configuration and asking a model about the map with the chat off; a
+/// Re-check of code the cockpit did not record (run in a terminal); a new
+/// try for a piece already in Rust; the Help's routes for model work.
+pub(super) const COMMAND_EXEMPT: &[&str] = &[
+    "harness override",
+    "(the chat is off)",
+    "the chat is off — run harness",
+    "make one first: run harness gen-driver",
+    "(or harness project map --adopt)",
+    "No advice yet — run harness project ask",
+    "in a terminal",
+    "a new try of the piece is needed first: run harness migrate",
+    "harness migrate <piece>: a fresh translation",
+];
+
+/// The command `text` names, as `harness <subcommand>`, outside the
+/// exempt sentences.
+pub(super) fn embedded_command(text: &str) -> Option<String> {
+    if COMMAND_EXEMPT.iter().any(|e| text.contains(e)) {
+        return None;
+    }
+    text.match_indices("harness ").find_map(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '-') {
+            return None;
+        }
+        let word = text[i + 8..].split_whitespace().next()?;
+        let word = word.trim_end_matches([',', '.', ';', ')', '`']);
+        SUBCOMMANDS
+            .contains(&word)
+            .then(|| format!("harness {word}"))
+    })
+}
+
 /// A rendered line's text.
 fn line_text(l: &Line<'_>) -> String {
     l.spans.iter().map(|s| s.content.as_ref()).collect()
@@ -90,6 +147,9 @@ fn no_screen_says_the_harnesss_own_names() {
         seen.insert(text.to_string());
         if let Some(w) = banned_word(text) {
             failures.insert(format!("{label} {sel}: {w:?} in {text:?}"));
+        }
+        if let Some(c) = embedded_command(text) {
+            failures.insert(format!("{label} {sel}: the command {c:?} in {text:?}"));
         }
     };
     let mut rows = 0;
@@ -158,4 +218,17 @@ fn the_scan_finds_each_word() {
     assert_eq!(banned_word("kept in migration/units/u-lib/"), None);
     assert_eq!(banned_word("u-unity"), None);
     assert_eq!(banned_word(crate::view::HELP_WORDS), None);
+    // The command scan: a command found, its exempt sentences and a name
+    // that only looks like one passing.
+    assert_eq!(
+        embedded_command("Re-check it (or run harness verify u-lib --tool t)").as_deref(),
+        Some("harness verify")
+    );
+    assert_eq!(
+        embedded_command("`harness state status` explains").as_deref(),
+        Some("harness state")
+    );
+    assert_eq!(embedded_command("record it (harness override)"), None);
+    assert_eq!(embedded_command("the harness's own checks"), None);
+    assert_eq!(embedded_command("harness-mcp in a separate session"), None);
 }

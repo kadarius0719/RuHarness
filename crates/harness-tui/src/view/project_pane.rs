@@ -170,7 +170,7 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
         }
     }
     // What Enter does, unless the Next step above already says it.
-    let next = app.project_next().map(|n| verb_phrase(&n.text));
+    let next = app.pane_next(&sel).map(|n| verb_phrase(&n.text));
     if let Some(enter) =
         enter_line(app, &sel).filter(|e| next.as_deref() != Some(verb_phrase(e).as_str()))
     {

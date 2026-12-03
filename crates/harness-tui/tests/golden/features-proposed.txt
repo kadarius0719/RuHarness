@@ -11,7 +11,7 @@
 │      ◇ u-util         no test program││A feature is something a person does with the program and can see the result  │
 │      ◇ u-zlib_…tainer no test program││of. Each is one or more runs of the whole program; every Re-check then runs   │
 │      ◇ u-zopfli_lib   no test program││them on the C and on the program with the piece's Rust.                       │
-│      · u-zopfli_bin        holds main││                                                                              │
+│      · u-zopfli_bin           stays C││                                                                              │
 │    Features (none yet)               ││                                                                              │
 │    Speed — not set up                ││                                                                              │
 │  ▸ src/                 ✓0/13 (+1 ✓?)││                                                                              │

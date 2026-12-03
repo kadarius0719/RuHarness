@@ -1,7 +1,7 @@
 ┌ Files ───────────────────────────────┐┌ src/zopfli · 1 failing · 1 needs attention · 1 changed since the scan · 1 not┐
 │▾ harness…0000000 ✗1 ⚠1 !1 +1 ?1 ✓3/10││Map ✓ · Configure ✓ · Accept program ✓ · Scan ○ · Plan                        │
 │  ▾ Pieces (11)                       ││Next: Nothing to do here — next: 1 file changed since the scan — Scan the     │
-│    ▸ ⊘ u001-katajainen        blocked││project again — press Space                                                   │
+│    ▸ ⊘ u001-katajainen      set aside││project again — press Space                                                   │
 │      ⚠ u-cache        needs attention││                                                                              │
 │      ✗ u-hash                 failing││1 failing · 1 needs attention · 1 changed since the scan · 1 not scanned yet ·│
 │      ✓ u-lz77                    done││1 missing · 2 of 14 C files in Rust · 3 more verified, origin not recorded    │
@@ -27,7 +27,7 @@
 │        · blocksplitter.h       header││·  squeeze.h  header                                                          │
 │      ▸ ⚠ cache.c      needs attention││–  statics.c  no exported functions                                           │
 │        · cache.h               header││·  symbols.h  header                                                          │
-│      ▸ ✓ deflate.c               done││✓  tree.c  done (changed with a note)                                         │
+│      ▸ ✓ deflate.c               done││✓  tree.c  done                                                               │
 │        · deflate.h             header││·  tree.h  header                                                             │
 │      ▸ ! edited.c  changed since scan││◐  util.c  Rust tried                                                         │
 │      ▸ + fresh.c      not scanned yet││·  util.h  header                                                             │

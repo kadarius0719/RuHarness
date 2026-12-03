@@ -42,6 +42,11 @@ pub const MAP_AGAIN: &str = "Map again";
 /// The Project view's tail after its three stages.
 pub const PROJECT_THEN: &str = "then: scan, plan, and each piece";
 
+/// A piece's tail when it holds the program's `main` (fix 22 of the
+/// newcomer walk: "holds main" said plainly).
+pub const STARTING_POINT: &str =
+    "this piece holds the program's starting point, which stays in C in this version";
+
 /// The tool's tail when no piece can move in this version.
 pub const NOTHING_MOVES: &str = "no piece can move to Rust in this version";
 
@@ -78,7 +83,7 @@ pub struct Journey {
     pub steps: Vec<Step>,
     /// What follows the stages shown, in words (the Project view's
     /// [`PROJECT_THEN`]).
-    pub tail: Option<&'static str>,
+    pub tail: Option<String>,
 }
 
 impl Journey {
@@ -89,7 +94,7 @@ impl Journey {
         done: &[bool],
         counts: [Option<(usize, usize)>; 8],
         current: Option<usize>,
-        tail: Option<&'static str>,
+        tail: Option<&str>,
     ) -> Journey {
         let current = current
             .filter(|c| (1..=done.len()).contains(c))
@@ -110,7 +115,10 @@ impl Journey {
                 count: counts[i],
             })
             .collect();
-        Journey { steps, tail }
+        Journey {
+            steps,
+            tail: tail.map(str::to_string),
+        }
     }
 
     /// The same line with stage 1 named "Map again".
@@ -174,7 +182,7 @@ impl Journey {
                 Mark::Later => spans.push(Span::styled(name, label)),
             }
         }
-        if let Some(tail) = self.tail {
+        if let Some(tail) = &self.tail {
             spans.push(Span::styled(format!(" · {tail}"), label));
         }
         spans
@@ -190,7 +198,7 @@ impl Journey {
                 Span::raw(format!("Step {n} of {}: ", STAGES.len())),
                 Span::styled(Self::name_of(step), theme::style(Role::Heading)),
             ],
-            None if self.tail == Some(PROJECT_THEN) => vec![
+            None if self.tail.as_deref() == Some(PROJECT_THEN) => vec![
                 Span::raw("Map, Configure and Accept program "),
                 Span::styled("✓", theme::style(Role::Good)),
                 Span::styled(format!(" · {PROJECT_THEN}"), label),
@@ -198,7 +206,10 @@ impl Journey {
             None if self.tail.is_some() => vec![
                 Span::raw("Scan and Plan "),
                 Span::styled("✓", theme::style(Role::Good)),
-                Span::styled(format!(" · {}", self.tail.unwrap_or_default()), label),
+                Span::styled(
+                    format!(" · {}", self.tail.as_deref().unwrap_or_default()),
+                    label,
+                ),
             ],
             None => vec![
                 Span::raw(format!("All {} steps done ", STAGES.len())),
@@ -337,22 +348,23 @@ impl App {
                     .and_then(|(unit, info)| unit_stage(unit, &info.state));
                 let Some(stage) = stage else {
                     // The piece holding main has no stages of its own, nor
-                    // one no test program can check.
-                    let untestable = self
-                        .files
-                        .units
-                        .get(u)
-                        .is_some_and(|i| i.state == UnitState::NoTestPossible);
-                    return Journey::of(
-                        &done[..5],
-                        counts,
-                        None,
-                        Some(if untestable {
-                            "this piece stays C — no test program can check it"
-                        } else {
-                            "this piece holds main — stays C in this version"
-                        }),
-                    );
+                    // one no test program can check, nor one set aside:
+                    // each says its own reason (fix 4 of the newcomer walk).
+                    let state = self.files.units.get(u).map(|i| &i.state);
+                    let why = match state {
+                        Some(UnitState::NoTestPossible) => {
+                            "this piece stays C — no test program can check it".to_string()
+                        }
+                        Some(UnitState::Blocked) => format!(
+                            "this piece is set aside — {}",
+                            crate::files::set_aside_reason(
+                                &self.snapshot,
+                                &self.snapshot.units[u].unit.id
+                            )
+                        ),
+                        _ => STARTING_POINT.to_string(),
+                    };
+                    return Journey::of(&done[..5], counts, None, Some(why.as_str()));
                 };
                 for (i, d) in done.iter_mut().enumerate().skip(5) {
                     *d = stage > i + 1;
@@ -561,7 +573,7 @@ mod tests {
         assert!(
             app.journey()
                 .long()
-                .ends_with("Plan ✓ · this piece holds main — stays C in this version"),
+                .ends_with(&format!("Plan ✓ · {STARTING_POINT}")),
             "{}",
             app.journey().long()
         );

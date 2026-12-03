@@ -1491,6 +1491,78 @@ long chat transcript (`--no-chat`). A running command draws one frame a second (
 steps with its seconds counter), where it drew about 16: the cockpit is open while it times
 the person's programs.
 
+**As built (d): fixes from the newcomer walk (2026-12-02).** A newcomer who had read only the
+one-page guide took a copy of lz4 to "Nothing to do" with Space in nine minutes and wrote down
+every hesitation; the triaged findings, one line each:
+1. A comparison row names the C time it was compared with: `CPU 2.46 s against 2.35 s · 6.93 MB ·
+   slower 4.5 % (4.2–4.9 %)`; narrowing drops the memory, then `against …`, the CPU time, the
+   interval, never the answer; the Speed card says the percentage comes from the processor's own
+   count of work.
+2. Accept its speed: `Today: 17 % slower on hc9-big, 4.9 % on hc12-big.` / `It is asked about
+   again only if it measures clearly worse than 19 % and 6 %, or its Rust changes.`; the accepted
+   line reads `accepted as it is on <day> (asked again above …)` (the CLI's too).
+3. Estimates: the C's clock time is the least of its stored rows' (a C-alone row measured on a
+   busy computer read 3.40 s for 2.27 s), a crate already built counts 2 s (was 15 s, counted
+   eight times for the program as it stands), a first exec 5 s (was 10 s): 132 s and 44 s now
+   estimate 145 s and 50 s (were "about 5 minutes" and 74 s).
+4. A piece the plan set aside reads `⊘ set aside` on its row; its step line and card give the
+   plan's reason, worked out from the plan and the scan (its files belong to another piece, are no
+   longer part of the program, or its functions moved with the pieces that use them); the step
+   line no longer says "holds main" for every piece without stages.
+5. The tool's header: `8 in Rust — none checked on this computer yet` (those pieces no longer also
+   counted as needing attention); the Project view: `8 in Rust, to re-check here`.
+6. A check made on another computer reads `green, but not made on this computer`; its Next line
+   `Its last check was not made on this computer — Re-check with the judge`. Commands removed
+   where a cockpit act does the same (the contradiction's `state status`, the interrupted
+   Accept's `verify`, Measure's `perf init` blocker, the Speed heading's `scan`); kept where none
+   does, and named in the word scan's exemptions: `harness override`, the model steps while the
+   chat is off, `project map --adopt`, `project ask` with the chat off, a Re-check of code the
+   cockpit did not record, a new try for a piece in Rust, the Help's routes.
+7. The tree says `done` (`done (edited by hand)` after a hand edit); where the Rust came from is in
+   the piece's View (`from try a-f021, made in a speed round` …); try tags read `from a-2743, a
+   speed round` / `from a-d493, with a note`, the try's card saying what that means.
+8. Tries are listed newest first: the record holds no time, so by when each try's folder was made
+   (whole seconds), then by the chain of "from" links, then by id; the try in use reads `in use`.
+9. `Measure the program as it stands — it was last measured before u-lz4hc's Rust changed`.
+10. While a measurement started here runs: `Measuring the program as it stands — its rows appear
+    as each finishes` (the C alone, a piece's speed likewise).
+11. `Nothing to do — every piece that can move is in Rust and checked; 2 stay in C (i on each
+    says why)`.
+12. The project's next step prefers an accepted tool with something to do (`Open tool t-lz4cli —
+    8 pieces to re-check`) over accepting another program; an accepted tool selected, the Next
+    line is `Open tool t-lz4cli`.
+13. The page and the tool's card: Space opens the tool; Enter shows what else can be done with it.
+14. A menu Space opens starts `Two ways to go on — choose one:` (`More than one way …` otherwise);
+    the page and the map say Space may open a menu.
+15. The page: `Nothing that builds, measures or changes your Rust runs until you confirm a
+    dialog.`; the budget picker's first line says where the program is now.
+16. Stop accepting its speed says what will happen (with a budget, only going over it asks
+    again); a slower piece within the budget says so on its card.
+17. The Speed row's full words were drawn at the View's end, below the pane on a real screen:
+    they now open right under the focused row, the scroll keeping both in sight.
+18. Make it faster with the chat off: greyed `the chat is off — to use it, quit (q) and start the
+    cockpit again without --no-chat`; a greyed item's line says what it does, then `Not now: …`
+    (its `label: why` when the two rows cannot hold both); `i` on an act in a menu opens that
+    act's card.
+19. Going back to an earlier Rust: the button reads `Go back`, the label and `Last:` line `Go back
+    to a-d493`; refusals name a try by its short id.
+20. A try that is not in use shows none of the piece's speed or acceptance lines.
+21. The map lists every mark a tool's tree draws (pieces, features, files), in two lines on a
+    160-column screen (the map widens to 150); narrower, the pieces' marks and `↓ more`.
+22. The map says what the judge is; "holds main" became `stays C (the program's start)` and `it
+    holds the program's starting point, which stays in C in this version`; a feature's card says
+    `7 pieces run when this feature runs; 6 are in Rust and it still behaves the same`; the Speed
+    heading lost `(not checked here)` (its card explains); `built the way the judge builds them`;
+    `measures clearly worse (beyond the run-to-run noise)`; the old test program's sentence
+    rewritten; the Help's long page says Speed and the judge's check; the checks overlay shows the
+    plain names, one sentence each on what the check proves, the internal name in the detail, and
+    the check's day in its title.
+23. The Log's plain view shows each check once and folds a measurement's timed runs into one
+    line; the raw view and the log file are unchanged.
+- Not done: the Project view's tree row keeps `⚠7 ✓1/8` on the tool row (its counts are files'),
+  the code pane's `the scan predates <file> — run harness scan` note (not a Next line or greyed
+  reason) and the core's CLI words for `holds main` (`state status`).
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

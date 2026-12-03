@@ -113,14 +113,15 @@ impl App {
         match crate::speed::left_out_today(u) {
             Some("accept-interrupted") => format!(
                 "{}; Measure does not",
-                harness_core::perf::accept_interrupted_words(
-                    u.report
+                crate::files::Cause::PromotionInterrupted {
+                    attempt: u
+                        .report
                         .promotion_interrupted
-                        .as_deref()
-                        .unwrap_or("legacy"),
-                    id,
-                    harness_core::runtime_view::tool_of(&self.snapshot.ledger_rel())
-                )
+                        .clone()
+                        .unwrap_or_else(|| "legacy".into()),
+                    unit: id.to_string(),
+                }
+                .words(&self.snapshot.ledger_rel())
             ),
             Some("replaces-changed") => {
                 format!("{id}'s replaced files changed since verify — Re-check it")

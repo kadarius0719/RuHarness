@@ -25,6 +25,6 @@
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 └──────────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────┘
- Refresh the plan: 1 file changed or new since the scan — scan first
-
+ Cuts the C into pieces that move to Rust one at a time; changes no code. Not now: 1 file changed or new since the scan
+ — scan first
  ↑↓ move   Enter choose   Esc close

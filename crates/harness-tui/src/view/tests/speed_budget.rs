@@ -128,7 +128,9 @@ fn the_budget_line_and_each_reading_on_the_programs_rows() {
         let want = if width == 54 {
             "  big-text    slower 6.2 % · over your budget"
         } else {
-            "  big-text    CPU 1.29 s · 12.4 MB · slower 6.2 % (5.6–6.8 %) · over your budget"
+            // The C's time it was compared with follows the Rust's (fix 1).
+            "  big-text    CPU 1.29 s against 1.22 s · 12.4 MB · slower 6.2 % (5.6–6.8 %) · over \
+             your budget"
         };
         assert_eq!(row, want, "{width}");
         assert_eq!(
@@ -599,8 +601,10 @@ fn the_accept_dialog_and_its_greyed_reason() {
     assert_eq!(
         body,
         [
-            "Records it as accepted: up to 7 % on big-text.",
-            "It is not shown as needing a decision again unless its Rust changes or it measures surely worse.",
+            // What is measured, then what is recorded (fix 2).
+            "Today: 6.2 % slower on big-text.",
+            "It is asked about again only if it measures clearly worse than 7 %, or its Rust \
+             changes.",
             "To undo it: Stop accepting its speed, on its menu.",
         ]
     );
@@ -684,11 +688,36 @@ fn the_accept_dialog_and_its_greyed_reason() {
     let (title, body) = app.dialog_words(&p);
     assert_eq!(title, format!("Stop accepting {U}'s speed?"));
     assert!(body.len() <= 3, "{body:?}");
+    // No budget: the old sentence.
+    assert_eq!(
+        body[0],
+        "Removes its acceptance: it needs a decision again while it is slower than the C."
+    );
     // The piece's View and card say it is accepted.
     let screen = text(&render(&mut app, 200, 60));
     assert!(
-        screen.contains("Its speed: accepted as it is on 2026-12-01 (up to 7 % on big-text)"),
+        screen.contains(
+            "Its speed: accepted as it is on 2026-12-01 (asked again above 7 % on big-text)"
+        ),
         "{screen}"
+    );
+    // With a budget, what will really happen (fix 16 of the newcomer
+    // walk).
+    let budgeted = with_budget(
+        &app,
+        &Budget {
+            percent: Some(20),
+            accepted: b::read_budget(&b::budget_path(&perf_dir(&app)))
+                .unwrap()
+                .unwrap()
+                .accepted,
+        },
+    );
+    let (_, body) = budgeted.dialog_words(&p);
+    assert_eq!(
+        body[0],
+        "Removes its acceptance. It is asked about again only if the program goes over your \
+         budget of 20 %."
     );
     assert!(
         !screen.contains("The harness times the Rust in use."),

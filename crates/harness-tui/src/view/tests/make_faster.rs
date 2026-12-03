@@ -265,14 +265,9 @@ fn each_greyed_reason_says_its_way_out() {
     // The chat off, or not connected.
     let mut app = reread(&base);
     app.chat_on = false;
+    // No command on screen (fix 18 of the newcomer walk).
     let off = grey(&mut app).unwrap();
-    assert!(
-        off.starts_with(
-            "the chat is off — run harness migrate u001-katajainen --no-promote \
-                         --steer-speed"
-        ),
-        "{off}"
-    );
+    assert_eq!(off, crate::app::faster::CHAT_OFF_WAY, "{off}");
     app.chat_on = true;
     app.chat.bins = Err("no `claude` on PATH".into());
     assert_eq!(grey(&mut app).as_deref(), Some("no `claude` on PATH"));
@@ -552,13 +547,18 @@ fn the_next_lines_after_it_in_their_order() {
     // Measure speed; with two, the program as it stands.
     let mut app = app;
     let next = app.advice(&Selection::Speed).unwrap();
-    assert_eq!(next.line(), "Next: Measure speed — a piece's Rust changed");
+    // Which piece changed, named (fix 9 of the newcomer walk).
+    assert_eq!(
+        next.line(),
+        "Next: Measure speed — it was last measured before u001-katajainen's Rust changed"
+    );
     assert_eq!(next.action, Some(Action::Act(Act::Measure)));
     app.speed.measurable.push("u-tree".into());
     let next = app.advice(&Selection::Speed).unwrap();
     assert_eq!(
         next.line(),
-        "Next: Measure the program as it stands — a piece's Rust changed"
+        "Next: Measure the program as it stands — it was last measured before \
+         u001-katajainen's Rust changed"
     );
     assert_eq!(next.action, Some(Action::Act(Act::MeasureProgram)));
     // With a budget, the budget's own line asks instead: one line, not two.
@@ -719,7 +719,9 @@ fn a_red_or_blocked_speed_try() {
         app.expansion.set(&Selection::Unit(U.into()), true);
         let screen = text(&render(&mut app, 200, 60));
         assert!(
-            screen.contains(&format!("{outcome} asked in chat faster try ← a-ef81")),
+            screen.contains(&format!(
+                "{outcome} asked in chat from a-ef81, a speed round"
+            )),
             "the tree's row: {screen}"
         );
         let card = crate::explain::explain(&app, &app.selection).card;
@@ -770,7 +772,10 @@ fn an_earlier_rust_and_go_back() {
     assert_eq!(argv[2..5], ["promote", U, EARLIER]);
     assert!(argv.contains(&"--replace".to_string()), "{argv:?}");
     let (title, body) = app.dialog_words(&p);
-    assert_eq!(title, format!("Go back to {EARLIER}?"));
+    assert_eq!(
+        title,
+        format!("Go back to {}?", crate::model::short_id(EARLIER))
+    );
     assert!(
         body.contains(&crate::app::GO_BACK_COSTS.to_string()),
         "{body:#?}"
@@ -801,11 +806,11 @@ fn an_earlier_rust_and_go_back() {
 #[test]
 fn the_trees_label_of_a_speed_try() {
     for (outcome, word) in [
-        ("green", "green asked in chat faster try ← a-ef81"),
+        ("green", "green asked in chat from a-ef81, a speed round"),
         // Waiting, it reads like any try in progress.
         (
             "in-progress",
-            "in progress asked in chat faster try ← a-ef81",
+            "in progress asked in chat from a-ef81, a speed round",
         ),
     ] {
         let mut app = add_try(
@@ -818,12 +823,14 @@ fn the_trees_label_of_a_speed_try() {
         app.select(Selection::Attempt(U.into(), FASTER.into()));
         let screen = text(&render(&mut app, 200, 60));
         assert!(screen.contains(word), "{outcome}: {screen}");
-        assert!(!screen.contains("note ← a-ef81"), "{screen}");
+        assert!(!screen.contains("a-ef81, with a note"), "{screen}");
     }
-    // A hand-noted try keeps its steer label.
+    // A hand-noted try says so (fix 7 of the newcomer walk).
     let mut app = add_try(&slower("faster-tree-steer"), FASTER, "green", false, false);
     app.select(Selection::Attempt(U.into(), FASTER.into()));
-    assert!(text(&render(&mut app, 200, 60)).contains("green asked in chat note ← a-ef81"));
+    assert!(
+        text(&render(&mut app, 200, 60)).contains("green asked in chat from a-ef81, with a note")
+    );
 }
 
 /// The cards: the speed try's, and the piece's with a faster try waiting
@@ -835,7 +842,8 @@ fn the_cards_of_a_speed_try_and_its_piece() {
     let card = crate::explain::explain(&app, &Selection::Attempt(U.into(), FASTER.into())).card;
     assert!(
         card.contains(
-            &"A faster try: the harness wrote its note to the model from the Speed measurement."
+            &"From a-ef81, a speed round: a model changed try a-ef81 to make it faster, \
+              following a note the harness wrote from the Speed measurement."
                 .to_string()
         ),
         "{card:#?}"
@@ -1062,36 +1070,37 @@ fn a_piece_made_faster_says_so() {
         app.snapshot.units[i].provenance,
         ProvenanceView::Steered(FASTER.into())
     );
-    assert_eq!(app.files.units[i].state.word(), "done (made faster)");
+    // The tree's row says `done`; where its Rust came from is the View's
+    // (fix 7 of the newcomer walk).
+    assert_eq!(app.files.units[i].state.word(), "done");
     for width in [54, 120] {
         let flat = flat_view(&mut app, width);
         assert!(
-            flat.contains("from try a-26dc (made faster)"),
+            flat.contains("from try a-26dc, made in a speed round"),
             "{width}: {flat}"
         );
-        assert!(!flat.contains("(changed with a note)"), "{width}: {flat}");
+        assert!(!flat.contains("changed with a note"), "{width}: {flat}");
     }
     let screen = text(&render(&mut app, 200, 60));
-    assert!(screen.contains("done (made faster)"), "{screen}");
-    assert!(!screen.contains("(changed with a note)"), "{screen}");
+    assert!(!screen.contains("done (made faster)"), "{screen}");
     let card = crate::explain::explain(&app, &Selection::Unit(U.into())).card;
-    assert!(card.iter().any(|l| l.contains("(made faster")), "{card:#?}");
+    assert!(
+        card.iter().any(|l| l.contains("made in a speed round")),
+        "{card:#?}"
+    );
     // The speed try's own row: in use, and how it was made.
     let u = app.snapshot.unit(U).unwrap();
     let tags = crate::app::attempt_tags(u, u.attempt(FASTER).unwrap()).join(" ");
     assert!(tags.starts_with("in use "), "{tags}");
-    assert!(tags.contains("faster try ← a-ef81"), "{tags}");
+    assert!(tags.contains("from a-ef81, a speed round"), "{tags}");
     assert!(!tags.contains("with a note"), "{tags}");
-    // A hand-noted try keeps "(steered)".
+    // A hand-noted try: `done` on the tree, its note in the View.
     let mut app = in_use(false, "faster-origin-steer");
     let i = at(&app);
-    assert_eq!(
-        app.files.units[i].state.word(),
-        "done (changed with a note)"
-    );
+    assert_eq!(app.files.units[i].state.word(), "done");
     let flat = flat_view(&mut app, 120);
     assert!(
-        flat.contains("from try a-26dc (changed with a note)"),
+        flat.contains("from try a-26dc, changed with a note"),
         "{flat}"
     );
 }

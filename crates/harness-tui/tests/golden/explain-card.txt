@@ -4,8 +4,8 @@
 │    ▾ ✓ u-lib                     done││Next: Nothing to do here — next: write your workloads file — press Space      │
 │        Rust           from try a-13c9││Its Rust: from try a-13c9 · the judge says green, up to date                  │
 │        ✓ a-13c9          green in use││This is the piece's Rust in use now: what an Accept (or a hand edit) put      │
-│        ✓ a-28d8      green superseded││there, built in place of its C.                                               │
-│        ✗ a-d2e5                   red││C  read_scalefactors (lib.c:17)       ⇄ Rust  read_scalefactors (src/ffi.rs:1…│
+│        ✗ a-d2e5                   red││there, built in place of its C.                                               │
+│        ✓ a-28d8      green superseded││C  read_scalefactors (lib.c:17)       ⇄ Rust  read_scalefactors (src/ffi.rs:1…│
 │    Features (none yet)               ││17 void read_scalefactors(bs_t *bs, › │  11 pub unsafe extern "C" fn read_sca›│
 │    Speed — not set u┌ u-lib's Rust ────────────────────────────────────────────────────────────┐BsT,                 │
 │  ▸ test_case/       │The Rust of u-lib: kept in migration/units/u-lib/u_lib_rs/.               │ u8,                 │

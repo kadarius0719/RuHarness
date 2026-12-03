@@ -23,7 +23,8 @@ fn the_map_on_a_tools_screen() {
     for want in [
         "Where things are",
         "The left pane lists your project; the middle pane shows the row you are on.",
-        "Space   does the next step, whatever it is",
+        "Space   does the next step (a menu when the step is a choice)",
+        "The judge: the harness's own checks that the Rust behaves like the C.",
         "Enter   shows everything you can do with the row you are on",
         "Pieces",
         "the parts of its C; each moves to Rust by itself",
@@ -35,7 +36,7 @@ fn the_map_on_a_tools_screen() {
         "Features",
         "Speed",
         "folders and files",
-        "✓ done   ◇ no test program yet   ⚠ needs attention   · stays in C",
+        "✓ done  ✓? accept it  ◐ tried",
         "↑↓ move · Tab other pane · i what is this row · L what happened",
         "↓ more",
     ] {
@@ -50,7 +51,11 @@ fn the_map_on_a_tools_screen() {
     );
     assert!(!screen.contains("↓ more below"), "one screen:\n{screen}");
     let rows = help_map_page(&app, 76);
-    assert!(rows.len() <= 18, "{} rows at 80×24", rows.len());
+    assert!(
+        rows.len() <= 20,
+        "{} rows at 80×24 (the judge's line and two lines of marks, fixes 21 and 22)",
+        rows.len()
+    );
     // ↓: the long page, with the theme and files_width.
     key(&mut app, 'j');
     let screen = text(&render(&mut app, 120, 40));
@@ -75,7 +80,7 @@ fn the_map_reads_at_the_narrow_width() {
         flat.contains("Pieces\n  the parts of its C; each moves to Rust by itself"),
         "{flat}"
     );
-    assert!(flat.contains("✓ done   ◇ no test program yet"), "{flat}");
+    assert!(flat.contains("✓ done  ✓? accept it"), "{flat}");
     let mut app = app;
     let screen = map_screen(&mut app, 54, 60);
     assert!(screen.contains("Where things are"), "{screen}");
@@ -101,7 +106,7 @@ fn the_map_on_the_project_view() {
         "Programs",
         "Libraries",
         "⚠ needs a decision",
-        "✓ links   ⚠ needs a decision   ✗ did not build   · not a tool",
+        "✓ links  ⚠ needs a decision  ✗ did not build  · not a tool",
         "q quit",
     ] {
         assert!(screen.contains(want), "{want}\n{screen}");
@@ -144,10 +149,13 @@ fn a_menus_line_says_what_the_item_does() {
     let at = m.items.iter().position(|i| i.greyed.is_some()).unwrap();
     m.focus = at;
     let it = m.items[at].clone();
+    // What it does, then why it cannot run now (fix 18 of the newcomer
+    // walk).
     let line = menu_line(&it).unwrap();
+    let about = it.about.trim_end_matches('.');
     assert_eq!(
         line,
-        format!("{}: {}", it.label, it.greyed.clone().unwrap())
+        format!("{about}. Not now: {}", it.greyed.clone().unwrap())
     );
     app.running = false;
     // A picker's item: the budget's.
@@ -315,4 +323,76 @@ fn no_act_or_item_lacks_a_line() {
         }
     });
     assert!(seen > 1000, "{seen} items");
+}
+
+/// Fix 21 of the newcomer walk: the map's legend names every mark a
+/// tool's tree can draw — every piece state, every feature state, every
+/// file state, a try's marks — each with a word or two, in two lines on a
+/// 160-column screen.
+#[test]
+fn the_maps_legend_names_every_mark_the_tree_draws() {
+    use crate::featmap::FeatureState as F;
+    use crate::files::{Busy, Cause, Origin, UnitState as U};
+    let units = [
+        U::Blocked,
+        U::Busy(Busy::Writing),
+        U::Attention(Cause::StaleVerdict),
+        U::Failing,
+        U::Migrated(Origin::Pipeline),
+        U::OriginUnknown,
+        U::Waiting,
+        U::ChatAnswering,
+        U::HoldsMain,
+        U::NoTestPossible,
+        U::RustGreen,
+        U::RustTried,
+        U::TestProgramReady,
+        U::TestProgramStale,
+        U::NoTestProgram,
+    ];
+    let features = [
+        F::Failing,
+        F::ScenarioCannotRun,
+        F::NeedsRecheck,
+        F::NotMapped,
+        F::MapOutOfDate,
+        F::MapIncomplete,
+        F::ReachesNoUnit,
+        F::AllMigrated,
+        F::HoldsSoFar { rust: 1, of: 2 },
+        F::AllC,
+        F::SeeUnits,
+    ];
+    let mut glyphs: Vec<&str> = units.iter().map(U::glyph).collect();
+    glyphs.extend(features.iter().map(F::glyph));
+    // A file's own states, and a try's marks (✓ green, ◐ waiting, ✗).
+    glyphs.extend(["?", "!", "+", "·", "–", "○", crate::files::NOT_IN_TOOL]);
+    glyphs.extend(["✓", "◐", "✗"]);
+    let legend: Vec<&str> = TOOL_MARKS
+        .iter()
+        .map(|m| m.split(' ').next().unwrap_or_default())
+        .collect();
+    for g in glyphs {
+        assert!(legend.contains(&g), "{g} is not in the map's legend");
+    }
+    // Each with a word or two.
+    for m in TOOL_MARKS {
+        let words = m.split(' ').count() - 1;
+        assert!((1..=3).contains(&words), "{m}");
+    }
+    // Two lines in the map as wide as a 160-column screen draws it.
+    let app = app("map-legend");
+    let rows: Vec<String> = help_map_page(&app, usize::from(MAP_WIDE) - 2)
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    let legend_rows = rows
+        .iter()
+        .filter(|r| TOOL_MARKS.iter().any(|m| r.contains(m)))
+        .count();
+    assert!(legend_rows <= 2, "{rows:#?}");
+    let flat = rows.join("\n");
+    for m in TOOL_MARKS {
+        assert!(flat.contains(m), "{m}\n{flat}");
+    }
 }
