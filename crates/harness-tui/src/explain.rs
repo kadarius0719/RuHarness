@@ -825,10 +825,13 @@ fn cause_words(c: &Cause) -> String {
     }
 }
 
-/// "Calls: u-checksum — its test program and its Rust are checked with it
-/// as the program stands — its Rust once accepted, else its C"
+/// "Calls: u-checksum — this piece's test program and Rust are checked with
+/// it as the program stands (u-checksum's Rust once accepted, else its C)"
 /// (docs/BEYOND-LEAVES-DESIGN.md §5), for a piece that calls others; the
 /// pieces it is checked with named when they are more than those it calls.
+/// "This piece's" and the called piece's name, not "its": in the card's
+/// label column the sentence follows the called piece's name, and a bare
+/// "its" would read as that piece's.
 pub(crate) fn calls_words(u: &UnitView) -> Option<String> {
     if u.unit.depends_on.is_empty() {
         return None;
@@ -839,9 +842,9 @@ pub(crate) fn calls_words(u: &UnitView) -> Option<String> {
         &u.callees
     };
     let its = if with.len() == 1 {
-        "its Rust once accepted, else its C"
+        format!("{}'s Rust once accepted, else its C", with[0])
     } else {
-        "each one's Rust once accepted, else its C"
+        "each one's Rust once accepted, else its C".to_string()
     };
     let checked_with = if with == &u.unit.depends_on {
         if with.len() == 1 {
@@ -853,8 +856,8 @@ pub(crate) fn calls_words(u: &UnitView) -> Option<String> {
         and_list(with)
     };
     Some(format!(
-        "Calls: {} — its test program and its Rust are checked with {checked_with} as the \
-         program stands — {its}",
+        "Calls: {} — this piece's test program and Rust are checked with {checked_with} as the \
+         program stands ({its})",
         and_list(&u.unit.depends_on),
     ))
 }
@@ -1880,8 +1883,8 @@ mod tests {
         let card = explain(&app, &sel).card;
         assert!(
             card.contains(
-                &"Calls: u-checksum — its test program and its Rust are checked with it as the \
-                  program stands — its Rust once accepted, else its C."
+                &"Calls: u-checksum — this piece's test program and Rust are checked with it as \
+                  the program stands (u-checksum's Rust once accepted, else its C)."
                     .to_string()
             ),
             "{card:#?}"
@@ -1939,8 +1942,8 @@ mod tests {
         let card = explain(&app, &Selection::Unit("u-lz77".into())).card;
         assert!(
             card.contains(
-                &"Calls: u-cache and u-hash — its test program and its Rust are checked with them \
-                  as the program stands — each one's Rust once accepted, else its C."
+                &"Calls: u-cache and u-hash — this piece's test program and Rust are checked with \
+                  them as the program stands (each one's Rust once accepted, else its C)."
                     .to_string()
             ),
             "{card:#?}"

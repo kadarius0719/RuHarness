@@ -401,9 +401,12 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    re-read and hashed its workload's input (20 rows of one 41 MB file); each workload is
    now hashed once per command, and blake3 alone is built optimised in debug builds
    (`perf show`, `perf accept` and `state status` on lz4: 10.5 s to 0.2 s, same output).
-   **In flight, an Opus agent:** the checks list in headed groups with the selected
-   check's detail under its row, the `i` card's labels in a column, `?` on an empty chat
-   line opening the map, the piece card's Speed line on one row when it fits.
+   **Built from that look (COCKPIT-WRAPPER-DESIGN §9.8, as built (f)):** the checks list
+   in headed groups (the judge's checks; your scenarios that run this piece; your other
+   scenarios, their one remark said once), one row per check, each whole-program run
+   naming its sample, failures first, the selected check's record right under its row;
+   the `i` card's labels in a column; `?` on an empty chat line opens the map; the piece
+   card's Speed line on one row when it fits. **Not yet seen by the person.**
    **Then:** the earlier
    figure stored in the row (step 3: "was" survives the next measurement and a restart;
    "no clear gain"), "put it back in C" (its own design), measuring a try before it is
@@ -1051,6 +1054,9 @@ The adoption tokens are not committed, so a fresh checkout or worktree asks once
   198 reproduce, 2 expected divergences, 0 problems (about 28 minutes).
 - How sessions work here (hand-offs, reviews, mutation checks, driving the cockpit headless,
   the live chat tests): docs/AGENT-BRIEFING.md §18.
+- The `explain-card` snapshot (harness-tui, `the_hint_line_says_what_the_selected_row_is`)
+  lists a piece's tries by their files' times to the second: a fixture copy that straddles
+  a second boundary under load reorders them. Seen once, 2026-12-03; rerun it alone.
 - Known flaky tests under load; rerun one alone before calling it a failure:
   `chat::tests::an_exited_leaders_pipes_are_read_first`, `golden_dialog_before_and_after_arming`
   and `the_ready_line_invites_a_click_only_when_one_answers` (harness-tui), chat_e2e's
