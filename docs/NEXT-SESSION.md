@@ -867,6 +867,20 @@ agents: no PHP support is built into the harness during it.
   `~/code/ruharness-test-downloads/php-trial/` only, nothing installed on the Mac or put
   on PATH. **Not covered, ask again for each:** a Rust crate to build a real PHP extension
   (`ext-php-rs`), a Rust crate for regular expressions, any other library, any model.
+- **Day one of the trial, done (2026-12-02; devtools/php-trial/, RESULTS.md there).** A
+  container with PHP 8.3 (FFI, bcmath) and Rust 1.100.1: 1.53 GB on disk, more than the
+  "under 1 GB" the person was told. **A call from PHP into Rust costs about 43 ns** (an
+  empty PHP function: 5 ns), a string in and out through a reused buffer about 100 ns, each
+  list element 25 to 30 ns; the JIT does not speed these calls up. **hashids behind the
+  same PHP class is 5 to 23 times faster** (3 to 23 with the JIT on): encoding one number
+  takes 405 ns for PHP's 2,229 ns; the largest gain is on big numbers, which PHP does as
+  decimal strings. The Rust core (about 200 safe lines, standard library only) gave the
+  same results as the PHP on 18,000 random lists over six settings; re-run by the session:
+  same. hashids' own 89 tests pass on the PHP as downloaded. So the built-in way of calling
+  Rust is good enough for this library and no extension crate is needed. **Not done yet:**
+  the whole library (hex forms, non-ASCII alphabets, numbers past the integer limit go to
+  the PHP today), its own tests run against the Rust-backed class, a test program with
+  planted bugs (our judge's method), a web server with preloading, Parsedown.
 - *The three risks to watch:* the cost of crossing into Rust; exact behaviour inherited
   from PHP's C extensions (PCRE, mbstring); the parts of an interface that are not strings
   and numbers (exception classes and messages, subclassing, callbacks, arrays).
