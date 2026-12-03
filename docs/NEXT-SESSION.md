@@ -848,6 +848,13 @@ agents: no PHP support is built into the harness during it.
   be judged byte for byte), the mbstring polyfill (only runs where the C extension is
   missing), the inflector (cached to nothing), the router (its hot path is already C),
   commonmark and uuid (too big, too stateful).
+- *Downloads: asked and answered.* The person was shown the list on 2026-12-02 and said
+  "okay, works for me": the official PHP image for Docker (about 180 MB), the one system
+  package FFI needs, a Rust toolchain inside the container, the source of hashids and
+  Parsedown, and PHPUnit in the versions their tests ask for; into Docker's storage and
+  `~/code/ruharness-test-downloads/php-trial/` only, nothing installed on the Mac or put
+  on PATH. **Not covered, ask again for each:** a Rust crate to build a real PHP extension
+  (`ext-php-rs`), a Rust crate for regular expressions, any other library, any model.
 - *The three risks to watch:* the cost of crossing into Rust; exact behaviour inherited
   from PHP's C extensions (PCRE, mbstring); the parts of an interface that are not strings
   and numbers (exception classes and messages, subclassing, callbacks, arrays).
