@@ -379,12 +379,24 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    program stands at 11 % (10–11 %) and 14 % (13–15 %), over the 10 % budget on both
    (measured twice a day apart: 10 % and 13 %, then 11 % and 14 %). The chat's advice was
    right this time (accept, then measure). **Open with the person:** accept u-lz4hc's
-   speed, another round, or a wider budget. **Being fixed from that run:** a row's shown
-   interval sitting on the budget ("(10–11 %) · over your budget"); the piece's View still
-   telling the person to choose Make it faster while a faster try waits; the Next line
-   after an accept offering the tool row's re-check, which is the one the person used;
-   "rows appear as each finishes" said twice; the workloads listed in a different order
-   from group to group; "(steered)" where a try was made faster. **Then:** the earlier
+   speed, another round, or a wider budget. **The navigation pass (2026-12-02, COCKPIT-WRAPPER-DESIGN §9.8; all on main, tested):**
+   the person said the cockpit was "still a little confusing on what and how to navigate
+   it" and asked for clear, short documentation and guidance in the tool. Built: **Space
+   does the next step from any row** (a walking test fails on any Next line Space cannot
+   act on); **`?` opens a one-screen map** of what each row is; a line under an open menu
+   says what the highlighted item does; one word per thing (Rust, piece, try, check, Accept,
+   Re-check, Measure); a one-page guide (docs/topics/cockpit.md, the rest in
+   cockpit-reference.md); the six fixes from the person's live run; **an idle cockpit draws
+   nothing** (21 % of a core before on a large screen; one frame a second while a command
+   runs); and 23 fixes from a **newcomer walk** (an Opus agent with only the one page took
+   a copy from the first screen to "Nothing to do" in nine minutes by pressing Space, then
+   reported 14 snags and about 20 unexplained words). Seen live by the person so far: the
+   map on the Project view, the tool's done screen, "Stop accepting its speed", the Next
+   line with "— press Space". **Open from their look:** popups are hard to read (one
+   colour, keys split, no group headings): to do next, with the Next line's "press Space"
+   made truthful while the chat has the keyboard. Noted, not done: "Accept its speed as it
+   is" takes 10 s to record a few numbers.
+   **Then:** the earlier
    figure stored in the row (step 3: "was" survives the next measurement and a restart;
    "no clear gain"), "put it back in C" (its own design), measuring a try before it is
    accepted, the C's row showing the quietest of the measurements of that C.
