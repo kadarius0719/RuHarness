@@ -54,7 +54,8 @@ end the line reads `Nothing to do — every piece that can move is in Rust and c
 - `⚠ needs attention`: the middle pane says why in one line; Space does the fix.
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
   chat (`Tab`), or drop the waiting try from the piece's menu.
-- `✗ failing`: the judge's last check failed; `v` shows each check.
+- `✗ failing`: the judge's last check failed; `v` shows each check, the failed
+  ones first, the judge's and your scenarios under headings of their own.
 - A greyed menu item says what it does and why it cannot run now, under the menu.
 
 ## Keys
@@ -68,7 +69,7 @@ end the line reads `Nothing to do — every piece that can move is in Rust and c
 | `i` | what is this row; in a menu, what the highlighted act does |
 | `L` | what happened: the log |
 | `Esc` | back, or close |
-| `?` | the map; `↓` there shows every key and mark |
+| `?` | the map; `↓` there shows every key and mark (in the chat: on an empty line, or `F1`) |
 | `q` | quit |
 
 The speed budget is set straight from its list (no dialog: Esc changes nothing).

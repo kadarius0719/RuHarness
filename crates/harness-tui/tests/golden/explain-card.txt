@@ -9,13 +9,13 @@
 │    Features (none ye┌ u-lib's Rust ────────────────────────────────────────────────────────────┐tern "C" fn read_sca›│
 │    Speed — not set u│The Rust of u-lib: kept in migration/units/u-lib/u_lib_rs/.               │BsT,                 │
 │  ▸ test_case/       │                                                                          │ u8,                 │
-│                     │Where it came from: written by try a-13c9; Accept copied it here from the │mut u8,              │
-│                     │try's folder.                                                             │2,                   │
-│                     │Why the C stays: the judge builds the C and this Rust and compares their  │ f32,                │
-│                     │outputs; your C files are never changed.                                  │                     │
-│                     │The program itself keeps its C: the Rust is linked in its place only in   │_n: usize = if bands›│
-│                     │the judge's, the features' and Speed's own builds.                        │                     │
-│                     │Now: its Rust is done and passed the judge's check.                       │lice: &[u8] = if pba›│
+│                     │Where it came from  written by try a-13c9; Accept copied it here from the │mut u8,              │
+│                     │                    try's folder.                                         │2,                   │
+│                     │Why the C stays     the judge builds the C and this Rust and compares     │ f32,                │
+│                     │                    their outputs; your C files are never changed.        │                     │
+│                     │The program itself  keeps its C; the Rust is linked in its place only in  │_n: usize = if bands›│
+│                     │                    the judge's, the features' and Speed's own builds.    │                     │
+│                     │Now                 its Rust is done and passed the judge's check.        │lice: &[u8] = if pba›│
 │                     │                                                                          │                     │
 │                     │Next: Nothing to do here — next: write your workloads file — press Space  │                     │
 │                     └ Esc or i closes ─────────────────────────────────────────────────────────┘:slice::from_raw_par›│

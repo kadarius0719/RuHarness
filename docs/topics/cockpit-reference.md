@@ -137,7 +137,7 @@ Look for: the log over the panes, `Log — this session` as its title, one row p
 v      (with u-checksum, under Pieces (5), selected)
 ```
 
-Look for: **Show the checks**, each check in words with `✓`, such as `✓ same outputs as C`; `Esc` closes it.
+Look for: **Show the checks**, under the heading `The judge's checks` each check in words with `✓`, such as `✓ same outputs as C`, what it proves beside it, and the highlighted check's record right under it; your scenarios, if you wrote features, under headings of their own; `Esc` closes it.
 
 ```text
 Enter  (on u-checksum), then choose Re-check with the judge

@@ -5,6 +5,9 @@
 //! exactly as the tree draws it; the map's layout at 80×24 and at the narrow
 //! width; a card, the checks, a choice menu with a recommended and a greyed
 //! item, a dialog; and the Next line's ending where the chat has the keys.
+//! As built (f): the checks in groups with the selected one's record under
+//! it, the card's label column, `?` in an empty chat, the one-row Speed
+//! line.
 
 use super::*;
 use crate::next::{SPACE_SUFFIX, SPACE_SUFFIX_CHAT};
@@ -250,9 +253,10 @@ fn the_maps_groups_fit_and_hold_their_keys() {
 }
 
 /// A card (the Rust's, `i`): its first line plain; a blank row; its
-/// labelled lines, each label in the label role and its words plain; a
-/// blank row; the Next line as the pane draws it — `Next:` in the accent,
-/// the sentence bold, `— press Space` not bold.
+/// labelled lines, each label in the label role, without its colon, in a
+/// column of its own, its words plain from the card's one column (as built
+/// (f) of §9.8); a blank row; the Next line as the pane draws it — `Next:`
+/// in the accent, the sentence bold, `— press Space` not bold.
 #[test]
 fn a_card_has_one_shape() {
     let mut app = app("popup-card");
@@ -270,18 +274,32 @@ fn a_card_has_one_shape() {
                 .collect();
             row.trim().is_empty()
         };
-        let came = find(&buffer, "Where it came from:");
+        let came = find(&buffer, "Where it came from ");
         assert!(blank(came.1 - 1), "{}", text(&buffer));
+        assert_eq!(came.0, first.0, "{}", text(&buffer));
         assert_eq!(
             look(&buffer, came),
             role(p, Role::Label),
             "{}",
             theme.name()
         );
-        let words = (came.0 + "Where it came from: ".len() as u16, came.1);
-        assert_eq!(look(&buffer, words), (Color::Reset, Modifier::empty()));
-        let now = find_from(&buffer, came.1, "Now:").unwrap();
+        assert!(find_from(&buffer, came.1, "Where it came from:").is_none());
+        // The words' column: the widest label and two spaces; every
+        // labelled line's words start there.
+        let col = first.0 + "Where it came from".len() as u16 + 2;
+        assert_eq!(buffer[(col, came.1)].symbol(), "w", "{}", text(&buffer));
+        assert_eq!(
+            look(&buffer, (col, came.1)),
+            (Color::Reset, Modifier::empty())
+        );
+        let now = find_from(&buffer, came.1, "Now ").unwrap();
+        assert_eq!(now.0, first.0);
         assert_eq!(look(&buffer, now), role(p, Role::Label));
+        assert_eq!(buffer[(col, now.1)].symbol(), "i", "{}", text(&buffer));
+        let why = find_from(&buffer, came.1, "Why the C stays").unwrap();
+        // A wrapped text goes on under its own column.
+        assert_eq!(buffer[(col - 1, why.1 + 1)].symbol(), " ");
+        assert_ne!(buffer[(col, why.1 + 1)].symbol(), " ", "{}", text(&buffer));
         let next = find_from(&buffer, now.1, "Next:").unwrap();
         assert!(blank(next.1 - 1), "{}", text(&buffer));
         assert_eq!(look(&buffer, next), role(p, Role::Accent));
@@ -290,10 +308,34 @@ fn a_card_has_one_shape() {
         assert!(!buffer[space].modifier.contains(Modifier::BOLD));
     }
     theme::set(Palette::default());
+    // Narrow (under 60 columns of card): `Label: text` inline, as before.
+    let lines = crate::explain::explain(&app, &Selection::Crate("u-lib".into())).card;
+    let rows = texts(&popup::card_rows(&app, &lines, 50));
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("Where it came from: written by")),
+        "{rows:#?}"
+    );
+    let rows = texts(&popup::card_rows(&app, &lines, 100));
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("Where it came from  written by")),
+        "{rows:#?}"
+    );
+    // The piece's card: the line that took a label (the person's look on
+    // 2026-12-03).
+    let lines = crate::explain::explain(&app, &Selection::Unit("u-lib".into())).card;
+    let rows = texts(&popup::card_rows(&app, &lines, 100));
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("The C             stays as it is; the judge builds both")),
+        "{rows:#?}"
+    );
 }
 
-/// The checks (`v`): each mark in its state colour, the name bold, what it
-/// proves plain and indented under it; the title's day in the label role.
+/// The checks (`v`): the groups under their bold headings; each mark in
+/// its state colour, the name bold, its words plain in the words' column;
+/// the title's day in the label role.
 #[test]
 fn the_checks_read_like_the_pane() {
     let mut app = app("popup-checks");
@@ -313,25 +355,267 @@ fn the_checks_read_like_the_pane() {
             text(&buffer)
         );
         assert_eq!(look(&buffer, day), role(p, Role::Label), "{}", theme.name());
-        // The second check: not selected, so not reversed.
-        let rows: Vec<u16> = (title.1 + 1..buffer.area.height)
-            .filter(|y| {
-                let x = title.0 - 2;
-                buffer[(x + 1, *y)].symbol() == "✓" || buffer[(x + 1, *y)].symbol() == "✗"
-            })
+        let heading = find(&buffer, "The judge's checks");
+        assert_eq!(look(&buffer, heading), role(p, Role::Section));
+        // The checks: two columns in from the heading.
+        let x = heading.0 + 2;
+        let rows: Vec<u16> = (heading.1 + 1..buffer.area.height)
+            .filter(|y| ["✓", "✗", "–"].contains(&buffer[(x, *y)].symbol()))
             .collect();
         assert!(rows.len() >= 2, "{}", text(&buffer));
-        let (x, y) = (title.0 - 1, rows[1]);
+        // The second check: not selected, so not reversed.
+        let y = rows[1];
         let mark = buffer[(x, y)].symbol().to_string();
-        let state = if mark == "✓" { Role::Good } else { Role::Bad };
+        let state = match mark.as_str() {
+            "✓" => Role::Good,
+            "✗" => Role::Bad,
+            _ => Role::Attention,
+        };
         assert_eq!(look(&buffer, (x, y)), role(p, state), "{}", theme.name());
         assert_eq!(look(&buffer, (x + 2, y)), role(p, Role::Heading));
-        // Under the first check, what it proves: plain, indented.
-        let under = (x + 4, rows[0] + 1);
-        assert_ne!(buffer[under].symbol(), " ", "{}", text(&buffer));
-        assert_eq!(look(&buffer, under).0, Color::Reset, "{}", text(&buffer));
+        // Its words, on its row, plain.
+        let words = (x + 3..buffer.area.width - 2)
+            .skip_while(|c| buffer[(*c, y)].symbol() != " ")
+            .find(|c| buffer[(*c, y)].symbol() != " ")
+            .unwrap();
+        assert_eq!(
+            look(&buffer, (words, y)).0,
+            Color::Reset,
+            "{}",
+            text(&buffer)
+        );
     }
     theme::set(Palette::default());
+}
+
+/// The row of `screen` holding `needle`.
+fn row_of<'a>(screen: &'a str, needle: &str) -> &'a str {
+    screen
+        .lines()
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no row with {needle:?} in\n{screen}"))
+}
+
+/// The checks of zopfli's u001 (8 of the judge's, 8 scenarios; on the
+/// platform its map was made on, 6 of them run the piece): three groups,
+/// the whole-program runs told apart by their samples, the scenarios'
+/// sentence once, no per-row "does not run", the selected check's detail
+/// under its row (the person's look on 2026-12-03).
+#[test]
+fn the_checks_come_in_groups() {
+    let mut app = app_of("targets/zopfli", "popup-checks-groups");
+    app.select(Selection::Unit("u001-katajainen".into()));
+    key(&mut app, 'v');
+    let screen = text(&render(&mut app, 160, 70));
+    let mapped = harness_core::features::platform() == "macos-aarch64";
+    let mut headings = vec!["│The judge's checks"];
+    if mapped {
+        headings.extend([
+            "│Your scenarios that run this piece (6)",
+            "│Your other scenarios (2)",
+        ]);
+        let once = "Their features do not run this piece's functions; each still has to pass.";
+        assert_eq!(screen.matches(once).count(), 1, "{screen}");
+    } else {
+        headings.push("│Your scenarios (8)");
+        assert!(
+            screen.contains("Which of these run this piece is not shown:"),
+            "{screen}"
+        );
+    }
+    let mut at = 0;
+    for h in headings {
+        let i = screen[at..]
+            .find(h)
+            .unwrap_or_else(|| panic!("{h}\n{screen}"));
+        at += i;
+    }
+    assert!(!screen.contains("its feature does not run"), "{screen}");
+    let proves = "Your scenario prints and ends the same with this Rust as with the C.";
+    assert_eq!(screen.matches(proves).count(), 1, "{screen}");
+    // The three whole-program runs, each its sample; the sentence once.
+    assert!(
+        row_of(&screen, "on sample_text.txt:").contains("The whole program, with this Rust"),
+        "{screen}"
+    );
+    for sample in ["sample_rand.bin", "sample_empty"] {
+        let row = row_of(&screen, &format!("on {sample}"));
+        assert!(row.contains("whole program"), "{row}");
+        assert!(!row.contains("The whole program"), "{row}");
+    }
+    // A scenario: its id without the word, its feature and command line.
+    let row = row_of(&screen, "gzip/text");
+    assert!(!row.contains("scenario gzip"), "{row}");
+    assert!(row.contains("Compress to gzip: "), "{row}");
+    // The selected (first) check's detail right under its row.
+    let lines: Vec<&str> = screen.lines().collect();
+    let i = lines
+        .iter()
+        .position(|l| l.contains("✓ same exports"))
+        .unwrap();
+    assert!(
+        lines[i + 1].contains("in the judge's record (symbol-set): 1 exported symbol(s)"),
+        "{screen}"
+    );
+    assert_eq!(screen.matches("in the judge's record (").count(), 1);
+}
+
+/// A red record: the failures first in each group, the overlay opening on
+/// the first; a failed scenario whose feature does not run the piece warns
+/// on its row; ↑↓ keep the selected check and its detail in view at 80×24;
+/// PgDn and PgUp still scroll.
+#[test]
+fn the_checks_put_failures_first_and_follow_the_selection() {
+    let app = app_of("targets/zopfli", "popup-checks-red");
+    let path = app
+        .config
+        .target
+        .join("migration/units/u001-katajainen/oracle-latest.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let failing = [
+        "whole-program:sample_rand.bin",
+        "feature:quick/text",
+        "feature:help/flag",
+    ];
+    for c in v["checks"].as_array_mut().unwrap() {
+        if failing.contains(&c["name"].as_str().unwrap()) {
+            c["passed"] = false.into();
+            c["detail"] = "outputs differ at byte 11".into();
+        }
+    }
+    v["green"] = false.into();
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    let mut app = crate::app::tests::app_of_path(&app.config.target);
+    app.select(Selection::Unit("u001-katajainen".into()));
+    key(&mut app, 'v');
+    assert!(
+        matches!(app.mode, Mode::Verdict { selected: 0, .. }),
+        "{:?}",
+        app.mode
+    );
+    let screen = text(&render(&mut app, 160, 70));
+    let lines: Vec<&str> = screen.lines().collect();
+    let judge = lines
+        .iter()
+        .position(|l| l.contains("│The judge's checks"))
+        .unwrap();
+    assert!(lines[judge + 1].contains("✗ whole program"), "{screen}");
+    assert!(
+        lines[judge + 2].contains("in the judge's record (whole-program:sample_rand.bin):"),
+        "{screen}"
+    );
+    if harness_core::features::platform() == "macos-aarch64" {
+        let other = lines
+            .iter()
+            .position(|l| l.contains("│Your other scenarios (2)"))
+            .unwrap();
+        let failed = lines[other..]
+            .iter()
+            .position(|l| l.contains("✗ help/flag"))
+            .unwrap();
+        // The heading's sentence, then the failure first.
+        assert_eq!(failed, 2, "{screen}");
+        assert!(
+            lines[other + failed + 1].contains("yet it failed: the map may be incomplete"),
+            "{screen}"
+        );
+        let run = lines
+            .iter()
+            .position(|l| l.contains("│Your scenarios that run this piece"))
+            .unwrap();
+        assert!(lines[run + 2].contains("✗ quick/text"), "{screen}");
+    }
+    // At 80×24, every check in turn: its row and its detail on screen.
+    for step in 0..16 {
+        let screen = text(&render(&mut app, 80, 24));
+        let lines: Vec<&str> = screen.lines().collect();
+        let detail = lines
+            .iter()
+            .position(|l| l.contains("in the judge's record ("))
+            .unwrap_or_else(|| panic!("step {step}: no detail\n{screen}"));
+        // Its check's row above it: the mark's, or its words' rows under
+        // that.
+        let marked = lines[..detail]
+            .iter()
+            .rev()
+            .take(4)
+            .any(|row| ["✓ ", "✗ ", "– "].iter().any(|m| row.contains(m)));
+        assert!(marked, "step {step}: the row above the detail\n{screen}");
+        assert!(screen.contains("↑↓ check · Esc"), "{screen}");
+        code(&mut app, KeyCode::Down);
+    }
+    let Mode::Verdict { scroll, .. } = app.mode else {
+        panic!("{:?}", app.mode)
+    };
+    assert!(scroll > 0);
+    code(&mut app, KeyCode::PageUp);
+    render(&mut app, 80, 24);
+    assert!(
+        matches!(app.mode, Mode::Verdict { scroll: s, .. } if s < scroll),
+        "{:?}",
+        app.mode
+    );
+    code(&mut app, KeyCode::PageDown);
+    render(&mut app, 80, 24);
+    assert!(
+        matches!(app.mode, Mode::Verdict { scroll: s, .. } if s == scroll),
+        "{:?}",
+        app.mode
+    );
+}
+
+/// `?` in the chat (the person's look on 2026-12-03): on an empty line it
+/// opens the map and types nothing; after words it is a question mark.
+#[test]
+fn a_question_mark_in_an_empty_chat_opens_the_map() {
+    let mut app = app("popup-chat-question");
+    super::project::with_chat(&mut app);
+    app.chat_column = true;
+    app.focus = Focus::Chat;
+    render(&mut app, 160, 40);
+    key(&mut app, '?');
+    assert!(matches!(app.mode, Mode::Help { .. }), "{:?}", app.mode);
+    assert_eq!(app.chat.input.text, "");
+    app.mode = Mode::Normal;
+    for c in "why".chars() {
+        key(&mut app, c);
+    }
+    key(&mut app, '?');
+    assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+    assert_eq!(app.chat.input.text, "why?");
+    // F1 still opens it.
+    code(&mut app, KeyCode::F(1));
+    assert!(matches!(app.mode, Mode::Help { .. }), "{:?}", app.mode);
+}
+
+/// The piece's Speed line (the person's look on 2026-12-03): one row when
+/// it fits; else two, the second under the words after `Speed: `.
+#[test]
+fn the_speed_line_is_one_row_when_it_fits() {
+    let (a, b) = (
+        "Speed: slower 13 % on hc9-big".to_string(),
+        "(11–14 %) · 2 of 2 workloads".to_string(),
+    );
+    let one = texts(&speed_header_rows(a.clone(), b.clone(), 80));
+    assert_eq!(
+        one,
+        ["Speed: slower 13 % on hc9-big (11–14 %) · 2 of 2 workloads"]
+    );
+    let two = texts(&speed_header_rows(a, b, 40));
+    assert_eq!(
+        two,
+        [
+            "Speed: slower 13 % on hc9-big",
+            "       (11–14 %) · 2 of 2 workloads"
+        ]
+    );
+    // On the piece's pane.
+    let mut app = super::make_faster::slower("popup-speed-line");
+    app.select(Selection::Unit("u001-katajainen".into()));
+    let screen = text(&render(&mut app, 200, 50));
+    let row = row_of(&screen, "Speed: slower");
+    assert!(row.contains("workload"), "{screen}");
 }
 
 /// A choice Space opened: its opening line a section heading, the

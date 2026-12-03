@@ -1600,6 +1600,35 @@ legend's marks not in their screen colours. The popups now follow the panes' sch
   it as it is, or Make it faster`): their words were not changed here. The one-accent rule holds
   on every screen but the map and the long page, where every key is in the accent.
 
+**As built (f): the checks in groups, the card in columns (2026-12-03).** The person's look at
+three popups on the lz4 project: the checks of a piece with 8 judge's checks and 28 scenarios were
+one flat list of 36 two-row entries, three of them all named "whole program", 26 ending "(its
+feature does not run this piece's functions)", and the selected check's detail at the very bottom;
+the piece's card was nine wrapped lines of prose; `?` in the chat typed a question mark. Now:
+- **The checks** (`v`): groups under bold headings, a blank row between — `The judge's checks`;
+  then, when the features map is current and complete and the record used today's features file,
+  `Your scenarios that run this piece (N)` and `Your other scenarios (N)` (under the second, once:
+  `Their features do not run this piece's functions; each still has to pass.`; a failed one there
+  still warns on its row, `yet it failed: the map may be incomplete`), otherwise one `Your
+  scenarios (N)` with why they are not split (`map out of date`, …); `Your scenarios that could not
+  run` last. What a scenario proves is said once, under the first scenarios' heading. Each entry is
+  one row where it fits: the mark, the name bold, then its words from a common column (a
+  whole-program run names its sample, `on sample_rand.bin`, the sentence only on the first; a
+  scenario its feature and command line). Failed first, then not run, then passed; the overlay
+  opens on the first failed check. The selected check's record sits right under its row, labelled
+  `in the judge's record (<its name there>):` — the record's own words, not reworded; ↑↓ keep it in
+  view, PgDn and PgUp still scroll.
+- **Cards** (`i`): from 60 columns the labelled lines are two columns, the label (no colon) padded
+  to the card's widest (at most 20; a longer one on its own row), its text wrapped under itself;
+  narrower, `Label: text` as before. Lines that could take a label now have one: `Calls`, `The C`,
+  `Your C files`, `This C`, `This file`, `Each piece's steps`, `The program itself`, `The speed
+  budget`, `Accepting it`, and `Where it came from: not recorded`.
+- **`?` in the chat**: on an empty line it opens the map and types nothing; after words it is a
+  question mark. `F1` still works.
+- **The piece's Speed line**: `Speed: slower 17 % on hc9-big (14–18 %) · 2 of 2 workloads` on one
+  row when it fits (` · ` before a count with no range), else two rows, the second under the words
+  after `Speed: `.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

@@ -1678,11 +1678,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         return lines;
     }
     if let Some((first, second)) = app.speed.unit_header(&unit.unit.id) {
-        lines.push(Line::from(clipped(vec![Span::raw(first)], width)));
-        lines.push(Line::from(clipped(
-            vec![Span::styled(second, label_role())],
-            width,
-        )));
+        lines.extend(speed_header_rows(first, second, width));
     }
     // Its speed against the budget, and what to do about it: once a choice
     // is made, only the line that says so (docs/SPEED-BUDGET-DESIGN.md, "As
@@ -2432,46 +2428,193 @@ fn checks_lines(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     lines.into_iter().map(Line::from).collect()
 }
 
-/// The overlay's note under a feature check: the feature's name and
-/// arguments, and whether its feature runs the unit (§8.4).
-fn feature_check_note(app: &App, unit: &str, name: &str, passed: bool) -> Option<String> {
+/// The piece's Speed line, its two parts (`Speed: slower 13 % on hc9-big`
+/// and `(11–14 %) · 2 of 2 workloads`, the second in the label role) on one
+/// row, a space between, when that fits `width` (the person's look on
+/// 2026-12-03: two rows on a wide pane read as a stray line break);
+/// otherwise two rows, the second under the words after `Speed: `.
+fn speed_header_rows(first: String, second: String, width: usize) -> Vec<Line<'static>> {
+    // A second part without its interval (`2 of 2 workloads`) after a
+    // ` · `, so the workload's name does not run into the count.
+    let gap = if second.starts_with('(') { " " } else { " · " };
+    if width_of(&first) + width_of(gap) + width_of(&second) <= width {
+        return vec![Line::from(vec![
+            Span::raw(first),
+            Span::raw(gap),
+            Span::styled(second, label_role()),
+        ])];
+    }
+    let indent = " ".repeat("Speed: ".len());
+    vec![
+        Line::from(clipped(vec![Span::raw(first)], width)),
+        Line::from(clipped(
+            vec![Span::raw(indent), Span::styled(second, label_role())],
+            width,
+        )),
+    ]
+}
+
+/// The overlay's words for a scenario check: its feature's name and the
+/// command line it runs (`Compress a file: lz4cli -c sample_text.txt`).
+fn feature_command(app: &App, name: &str) -> Option<String> {
     let rest = name.strip_prefix(harness_core::features::CHECK_PREFIX)?;
     let (fid, sid) = rest.split_once('/')?;
     let f = app.features.feature(fid)?;
     let s = f.scenarios.iter().find(|s| s.id == sid)?;
-    let mut text = format!(
+    Some(format!(
         "{}: {} {}",
         display::line(&f.name),
         app.snapshot.program_name,
         s.argv.join(" ")
-    );
-    // An older verdict ran an earlier features file: today's arguments and
-    // map may not be what it ran (review C14).
-    if app.shown_verdict().is_some_and(|v| {
-        app.snapshot
-            .features_now
-            .as_ref()
-            .is_some_and(|now| v.inputs.features != now.features)
-    }) {
-        text.push_str(" (from an earlier features file)");
-        return Some(text);
+    ))
+}
+
+/// The groups of the checks overlay (§9.8, as built (f)): the judge's
+/// checks, then the scenarios — split by whether their feature runs the
+/// piece when the map can say so, else one group and why not — each in
+/// display order (failed, then not run, then passed; the record's order
+/// within each), as indices into the record's checks.
+pub(crate) struct CheckGroups {
+    /// The judge's own checks.
+    pub judge: Vec<usize>,
+    /// The scenarios whose feature runs the piece (all of them when
+    /// `unsplit` says why they are not told apart).
+    pub running: Vec<usize>,
+    /// The scenarios whose feature does not run the piece.
+    pub other: Vec<usize>,
+    /// Why the scenarios are not split (`map out of date`), when not.
+    pub unsplit: Option<&'static str>,
+}
+
+impl CheckGroups {
+    /// The display order: every check once, as the overlay lists them.
+    pub(crate) fn order(&self) -> Vec<usize> {
+        let mut all = self.judge.clone();
+        all.extend(&self.running);
+        all.extend(&self.other);
+        all
     }
-    if app.features.complete {
-        let runs = app
-            .features
+}
+
+/// Failed first, then not run, then passed: a check's rank in its group.
+fn check_rank(c: &harness_core::verdict::Check) -> u8 {
+    match (not_run_why(&c.name, c.passed, &c.detail), c.passed) {
+        (Some(_), _) => 1,
+        (None, false) => 0,
+        (None, true) => 2,
+    }
+}
+
+/// The checks overlay's groups for `v` (see [`CheckGroups`]).
+pub(crate) fn check_groups(app: &App, v: &harness_core::Verdict) -> CheckGroups {
+    let prefix = harness_core::features::CHECK_PREFIX;
+    let model = &app.features;
+    let earlier = app
+        .snapshot
+        .features_now
+        .as_ref()
+        .is_some_and(|now| v.inputs.features != now.features);
+    let unsplit = if earlier {
+        Some("from an earlier features file")
+    } else {
+        match &model.map {
+            featmap::MapStatus::None | featmap::MapStatus::Unreadable(_) => Some("not mapped yet"),
+            featmap::MapStatus::OutOfDate(_) => Some("map out of date"),
+            featmap::MapStatus::Current if !model.complete => Some("map incomplete"),
+            featmap::MapStatus::Current => None,
+        }
+    };
+    let runs = |name: &str| {
+        let fid = name
+            .strip_prefix(prefix)
+            .and_then(|r| r.split('/').next())
+            .unwrap_or("");
+        model
             .by_unit
-            .get(unit)
-            .is_some_and(|uf| uf.running.iter().any(|(id, _)| id == fid));
-        if !runs {
-            text.push_str(if passed {
-                " (its feature does not run this piece's functions)"
-            } else {
-                " (its feature does not run this piece's functions — yet it failed: the map may \
-                 be incomplete)"
-            });
+            .get(&v.unit)
+            .is_some_and(|uf| uf.running.iter().any(|(id, _)| id == fid))
+    };
+    let mut g = CheckGroups {
+        judge: Vec::new(),
+        running: Vec::new(),
+        other: Vec::new(),
+        unsplit,
+    };
+    for (i, c) in v.checks.iter().enumerate() {
+        if !c.name.starts_with(prefix) {
+            g.judge.push(i);
+        } else if unsplit.is_some() || runs(&c.name) {
+            g.running.push(i);
+        } else {
+            g.other.push(i);
         }
     }
-    Some(text)
+    for list in [&mut g.judge, &mut g.running, &mut g.other] {
+        // A stable sort: the record's order within each rank.
+        list.sort_by_key(|i| check_rank(&v.checks[*i]));
+    }
+    g
+}
+
+/// Under the checks' `Your other scenarios`, said once for all of them.
+const SCENARIOS_ELSEWHERE: &str =
+    "Their features do not run this piece's functions; each still has to pass.";
+
+/// The selected check's detail, under its row: `in the judge's record
+/// (<its name there>):` in the label role, then the record's own lines as
+/// they are (its words are the record's — the label says so), plain when
+/// the check passed, in the attention colour when it failed; a one-line
+/// detail on the label's row when it fits.
+fn check_detail(c: &harness_core::verdict::Check, width: usize) -> Vec<Line<'static>> {
+    let label = format!("in the judge's record ({}):", c.name);
+    let style = if c.passed {
+        Style::default()
+    } else {
+        attention()
+    };
+    let lines: Vec<&str> = c.detail.lines().collect();
+    let room = width.saturating_sub(4);
+    if let [one] = lines[..] {
+        if width_of(&label) + 1 + width_of(one) <= room {
+            return popup::led(
+                &format!("    {label} {one}"),
+                &label,
+                label_role(),
+                style,
+                width,
+                4,
+            );
+        }
+    }
+    let mut rows = popup::led(
+        &format!("    {label}"),
+        &label,
+        label_role(),
+        label_role(),
+        width,
+        4,
+    );
+    for raw in lines {
+        rows.extend(popup::led(
+            &format!("    {raw}"),
+            "",
+            style,
+            style,
+            width,
+            4,
+        ));
+    }
+    rows
+}
+
+/// The position, in display order, the checks overlay opens on: the first
+/// failed check of a red record, else the first.
+pub(crate) fn first_check_shown(app: &App, v: &harness_core::Verdict) -> usize {
+    check_groups(app, v)
+        .order()
+        .iter()
+        .position(|i| check_rank(&v.checks[*i]) == 0)
+        .unwrap_or(0)
 }
 
 /// "(4 run this unit)" for a unit's passing feature checks, from a current
@@ -6748,7 +6891,11 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 ));
             }
         }
-        Mode::Verdict { selected, scroll } => {
+        Mode::Verdict {
+            selected,
+            scroll,
+            follow,
+        } => {
             let Some(v) = app.shown_verdict() else {
                 return;
             };
@@ -6758,75 +6905,170 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 pct(area.height, 80).max(8),
             );
             let inner = rect.width.saturating_sub(2) as usize;
+            let page = rect.height.saturating_sub(2) as usize;
+            // The checks in groups (as built (f) of §9.8, the person's look
+            // on 2026-12-03): the judge's, then the scenarios, each under a
+            // bold heading; `selected` is a position in their order.
+            let groups = check_groups(app, v);
+            let order = groups.order();
+            let selected = selected.min(order.len().saturating_sub(1));
+            let prefix = harness_core::features::CHECK_PREFIX;
+            let shown_name = |name: &str| match name.strip_prefix(prefix) {
+                Some(id) => id.to_string(),
+                None => check_words(name),
+            };
+            // The words' column: after the longest name up to 24 columns
+            // (with its mark); a longer name sits on its own row.
+            let col = v
+                .checks
+                .iter()
+                .map(|c| width_of(&shown_name(&c.name)) + 2)
+                .filter(|w| *w <= 24)
+                .max()
+                .unwrap_or(0)
+                + 2;
+            let mut blocks: Vec<(String, Vec<String>, &Vec<usize>)> =
+                vec![("The judge's checks".to_string(), Vec::new(), &groups.judge)];
+            match groups.unsplit {
+                Some(why) => blocks.push((
+                    format!("Your scenarios ({})", groups.running.len()),
+                    vec![format!(
+                        "Which of these run this piece is not shown: {why}."
+                    )],
+                    &groups.running,
+                )),
+                None => {
+                    blocks.push((
+                        format!(
+                            "Your scenarios that run this piece ({})",
+                            groups.running.len()
+                        ),
+                        Vec::new(),
+                        &groups.running,
+                    ));
+                    blocks.push((
+                        format!("Your other scenarios ({})", groups.other.len()),
+                        vec![SCENARIOS_ELSEWHERE.to_string()],
+                        &groups.other,
+                    ));
+                }
+            }
             let mut rows: Vec<Line<'static>> = Vec::new();
+            // The selected check's top row (its heading's, when it is the
+            // first of its group) and its detail's first row.
+            let mut seen: Option<(usize, usize)> = None;
             let mut said: Vec<&'static str> = Vec::new();
-            for (i, c) in v.checks.iter().enumerate() {
-                // A check that did not run is not run here as in `verify`.
-                let why = not_run_why(&c.name, c.passed, &c.detail);
-                let (mut style, mark) = match (&why, c.passed) {
-                    (Some(_), _) => (attention(), "–"),
-                    (None, true) => (good(), "✓"),
-                    (None, false) => (bad(), "✗"),
+            let mut pos = 0;
+            let mut scenarios_said = false;
+            for (b, (heading, notes, list)) in blocks.iter().enumerate() {
+                if list.is_empty() {
+                    continue;
+                }
+                if !rows.is_empty() {
+                    rows.push(Line::from(""));
+                }
+                let heading_row = rows.len();
+                rows.push(popup::group(heading));
+                let plain = |text: &str| {
+                    popup::led(
+                        &format!("  {text}"),
+                        "",
+                        Style::default(),
+                        Style::default(),
+                        inner,
+                        2,
+                    )
                 };
-                // The mark in its state colour, the name bold (as built (e)
-                // of §9.8).
-                let mut name = bold();
-                if i == selected {
-                    style = style.patch(selected_row());
-                    name = name.patch(selected_row());
+                for n in notes {
+                    rows.extend(plain(n));
                 }
-                // The plain name alone, then what the check proves (fix 22
-                // of the newcomer walk); the internal name sits in the
-                // detail below.
-                rows.extend(popup::led(
-                    &format!("{mark} {}", check_words(&c.name)),
-                    mark,
-                    style,
-                    name,
-                    inner,
-                    2,
-                ));
-                // Each sentence once, under the first check it is about
-                // (the three whole-program runs, every scenario): plain,
-                // indented under its check.
-                if let Some(proves) =
-                    crate::narrate::check_proves(&c.name).filter(|p| !said.contains(p))
-                {
-                    said.push(proves);
-                    rows.extend(popup::led(
-                        &format!("    {proves}"),
-                        "",
-                        Style::default(),
-                        Style::default(),
-                        inner,
-                        4,
-                    ));
+                // What a scenario proves, once, under the first scenarios'
+                // heading.
+                if b > 0 && !scenarios_said {
+                    scenarios_said = true;
+                    if let Some(p) = crate::narrate::check_proves(prefix) {
+                        rows.extend(plain(p));
+                    }
                 }
-                if let Some(why) = why {
-                    rows.extend(popup::led(
-                        &format!("    not run: {why}"),
-                        "    not run:",
-                        attention(),
-                        label_role(),
+                for (k, i) in list.iter().enumerate() {
+                    let c = &v.checks[*i];
+                    let top = if k == 0 { heading_row } else { rows.len() };
+                    // A check that did not run is not run here as in `verify`.
+                    let why = not_run_why(&c.name, c.passed, &c.detail);
+                    let (mut style, mark) = match (&why, c.passed) {
+                        (Some(_), _) => (attention(), "–"),
+                        (None, true) => (good(), "✓"),
+                        (None, false) => (bad(), "✗"),
+                    };
+                    // The mark in its state colour, the name bold.
+                    let mut name = bold();
+                    if pos == selected {
+                        style = style.patch(selected_row());
+                        name = name.patch(selected_row());
+                    }
+                    let mut words: Vec<popup::Words> = Vec::new();
+                    if c.name.starts_with(prefix) {
+                        if let Some(cmd) = feature_command(app, &c.name) {
+                            words.push(popup::Words::plain(cmd, label_role()));
+                        }
+                        if !c.passed && why.is_none() && b == 2 {
+                            words.push(popup::Words::plain(
+                                "yet it failed: the map may be incomplete".into(),
+                                attention(),
+                            ));
+                        }
+                    } else {
+                        let proves =
+                            crate::narrate::check_proves(&c.name).filter(|p| !said.contains(p));
+                        if let Some(p) = proves {
+                            said.push(p);
+                        }
+                        // A whole-program run names its sample; the
+                        // sentence only on the first.
+                        match (c.name.strip_prefix("whole-program:"), proves) {
+                            (Some(sample), Some(p)) => words.push(popup::Words {
+                                text: format!("on {sample}: {p}"),
+                                lead: format!("on {sample}:"),
+                                lead_style: label_role(),
+                                rest: Style::default(),
+                            }),
+                            (Some(sample), None) => words
+                                .push(popup::Words::plain(format!("on {sample}"), label_role())),
+                            (None, Some(p)) => {
+                                words.push(popup::Words::plain(p.to_string(), Style::default()))
+                            }
+                            (None, None) => {}
+                        }
+                    }
+                    if let Some(why) = &why {
+                        words.push(popup::Words {
+                            text: format!("not run: {why}"),
+                            lead: "not run:".into(),
+                            lead_style: attention(),
+                            rest: label_role(),
+                        });
+                    }
+                    rows.extend(popup::entry_line(
+                        mark,
+                        style,
+                        &shown_name(&c.name),
+                        name,
+                        &words,
+                        2,
+                        col,
                         inner,
-                        4,
                     ));
-                }
-                if let Some(note) = feature_check_note(app, &v.unit, &c.name, c.passed) {
-                    // Indented under its check, as what it proves is.
-                    rows.extend(popup::led(
-                        &format!("    {note}"),
-                        "",
-                        label_role(),
-                        label_role(),
-                        inner,
-                        4,
-                    ));
+                    if pos == selected {
+                        let first = rows.len();
+                        rows.extend(check_detail(c, inner));
+                        seen = Some((top, first.min(rows.len().saturating_sub(1))));
+                    }
+                    pos += 1;
                 }
             }
             if !v.inputs.features_skipped.is_empty() {
                 rows.push(Line::from(""));
-                rows.extend(wrapped("Your scenarios that could not run:", inner, bold()));
+                rows.push(popup::group("Your scenarios that could not run"));
                 for entry in &v.inputs.features_skipped {
                     if let Some((f, sc, reason)) = harness_core::features::parse_skip(entry) {
                         rows.extend(wrapped(
@@ -6837,26 +7079,15 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                     }
                 }
             }
-            if let Some(check) = v.checks.get(selected) {
-                rows.push(Line::from(""));
-                rows.extend(wrapped(
-                    &format!(
-                        "{} (its name in the records: {})",
-                        check_words(&check.name),
-                        check.name
-                    ),
-                    inner,
-                    label_role(),
-                ));
-                // A failed check's detail in the attention colour, under its
-                // `✗` and name in the line above.
-                let style = if check.passed {
-                    Style::default()
-                } else {
-                    attention()
-                };
-                for raw in check.detail.lines() {
-                    rows.extend(wrapped(raw, inner, style));
+            // After ↑↓, the selected check and its detail's first row in
+            // view, its top before all.
+            let mut scroll = scroll;
+            if let (true, Some((top, end))) = (follow, seen) {
+                if end >= scroll + page {
+                    scroll = end + 1 - page.max(1);
+                }
+                if top < scroll {
+                    scroll = top;
                 }
             }
             // The day of the check, in the title (fix 22 of the newcomer
@@ -6883,6 +7114,7 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             app.mode = Mode::Verdict {
                 selected,
                 scroll: shown,
+                follow: false,
             };
             app.hits.push((rect, Hit::Overlay));
         }
@@ -8169,18 +8401,19 @@ pub(crate) mod tests {
         app.mode = Mode::Verdict {
             selected: 0,
             scroll: 0,
+            follow: false,
         };
         let screen = text(&render(&mut app, 160, 40));
         let row = row_with(&screen, "– whole program");
-        // The plain name alone on its line (fix 22 of the newcomer walk);
-        // what it proves under it; the internal name in the detail; the
-        // check's day in the title.
+        // The plain name, then what it proves in the words' column (as
+        // built (f) of §9.8); the record's name in the selected check's
+        // detail; the check's day in the title.
         assert!(!row.contains("(whole-program)"), "{row}");
         assert!(
             screen.contains("The whole program, with this Rust inside, prints and ends as"),
             "{screen}"
         );
-        assert!(screen.contains("(its name in the records: "), "{screen}");
+        assert!(screen.contains("in the judge's record ("), "{screen}");
         assert!(screen.contains(" The checks · 20"), "{screen}");
         assert!(
             screen.contains("not run: not configured for this target (add"),
@@ -9655,6 +9888,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.mode = Mode::Verdict {
             selected: 0,
             scroll: 0,
+            follow: false,
         };
         event(&mut app, MouseEventKind::ScrollDown, (0, 0), t);
         assert!(matches!(app.mode, Mode::Verdict { selected: 1, .. }));
@@ -9797,6 +10031,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.mode = Mode::Verdict {
             selected: 0,
             scroll: 0,
+            follow: false,
         };
         render(&mut app, 120, 12);
         click_on(&mut app, &Hit::Hint("PgDn"), when + ms(10000));
@@ -11283,6 +11518,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.mode = Mode::Verdict {
             selected: 0,
             scroll: 0,
+            follow: false,
         };
         running(&mut app);
         render(&mut app, 120, 30);

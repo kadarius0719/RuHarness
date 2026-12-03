@@ -246,6 +246,88 @@ pub(super) fn kind_line(
         .collect()
 }
 
+/// Words in an entry's words column: `text`, its first words `lead` (a
+/// prefix of it) in `lead_style`, the rest in `rest`.
+pub(super) struct Words {
+    /// The words.
+    pub text: String,
+    /// Their first words, styled apart (may be empty).
+    pub lead: String,
+    /// The lead's style.
+    pub lead_style: Style,
+    /// The rest's style.
+    pub rest: Style,
+}
+
+impl Words {
+    /// `text` all in one style.
+    pub(super) fn plain(text: String, style: Style) -> Words {
+        Words {
+            text,
+            lead: String::new(),
+            lead_style: style,
+            rest: style,
+        }
+    }
+}
+
+/// An entry of a list with a name column (a check, as the map's rows are
+/// laid out by [`kind_line`]): its mark in `mark_style`, its name in
+/// `name_style`, then its words from column `col`, each part's rows under
+/// themselves; a name too long for the column on its own row, its words
+/// under it in the column; too narrow for a column (`kind_line`'s rule),
+/// the name on its own row and the words under it, indented two more.
+/// Every row indented `indent`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn entry_line(
+    mark: &str,
+    mark_style: Style,
+    name: &str,
+    name_style: Style,
+    words: &[Words],
+    indent: usize,
+    col: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let pad = " ".repeat(indent);
+    let head = vec![
+        Span::raw(pad.clone()),
+        Span::styled(mark.to_string(), mark_style),
+        Span::raw(" "),
+        Span::styled(name.to_string(), name_style),
+    ];
+    let name_w = width_of(mark) + 1 + width_of(name);
+    let room = width.saturating_sub(indent);
+    let cramped = (room < 60 && col > 10) || col * 2 > room;
+    // A name too long for the column alone: its own row, its words still
+    // in the column.
+    let narrow = cramped || name_w + 1 > col;
+    let (at, wrap) = if cramped {
+        (indent + 2, width.saturating_sub(indent + 2).max(1))
+    } else {
+        (indent + col, room - col)
+    };
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut first = Some(head);
+    if narrow || words.is_empty() {
+        rows.push(Line::from(first.take().unwrap_or_default()));
+    }
+    for w in words {
+        for l in led(&w.text, &w.lead, w.lead_style, w.rest, wrap, 0) {
+            let mut spans = match first.take() {
+                Some(mut h) => {
+                    h.push(Span::raw(" ".repeat(col - name_w)));
+                    h
+                }
+                None => vec![Span::raw(" ".repeat(at))],
+            };
+            spans.extend(l.spans);
+            rows.push(Line::from(spans));
+        }
+    }
+    rows
+}
+
 /// A Next line as the pane draws it, from its words: `Next:` in the
 /// accent, the sentence bold, the Space ending (` — press Space`, or the
 /// chat's) in the hint's style; a line without the ending, as
@@ -262,9 +344,25 @@ pub(super) fn next_text_rows(app: &App, line: &str, width: usize) -> Vec<Line<'s
 /// to look: its first line, what the row is, plain; then its labelled
 /// lines, each label in the label role; then the Next line as on the pane;
 /// a blank row between the three parts.
+///
+/// From 60 columns the labelled lines of the middle part are two columns
+/// (as built (f) of §9.8): the label, without its colon, padded to the
+/// card's widest (at most [`CARD_LABEL_MOST`]; a longer one on its own row,
+/// its text under the column), then its text plain, wrapped under itself.
+/// Narrower, `Label: text` inline.
 pub(super) fn card_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'static>> {
     let mut rows: Vec<Line<'static>> = Vec::new();
     let mut part = 0;
+    let middle = |i: usize, l: &str| i > 0 && !l.starts_with("Next:");
+    let widest = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| middle(*i, l))
+        .filter_map(|(_, l)| label_of(l))
+        .map(width_of)
+        .filter(|w| *w <= CARD_LABEL_MOST)
+        .max();
+    let col = widest.filter(|_| width >= CARD_COLUMNS).map(|w| w + 2);
     for (i, l) in lines.iter().enumerate() {
         let next = l.starts_with("Next:");
         let this = if i == 0 {
@@ -281,8 +379,46 @@ pub(super) fn card_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'
         rows.extend(match this {
             0 => wrapped(l, width, Style::default()),
             2 => next_text_rows(app, l, width),
-            _ => labelled(l, width),
+            _ => match col {
+                Some(col) => label_column(l, col, width),
+                None => labelled(l, width),
+            },
         });
+    }
+    rows
+}
+
+/// A card's label column holds labels this wide at most.
+const CARD_LABEL_MOST: usize = 20;
+
+/// A card lays out its labels in a column from this popup width.
+const CARD_COLUMNS: usize = 60;
+
+/// A card's middle line in two columns: its label (label role, no colon)
+/// padded to `col`, its text plain from there, wrapped under itself; a
+/// label too wide for the column on its own row, its text under the
+/// column; a line with no label, full width and plain.
+fn label_column(line: &str, col: usize, width: usize) -> Vec<Line<'static>> {
+    let Some(label) = label_of(line) else {
+        return wrapped(line, width, Style::default());
+    };
+    let text = &line[label.len() + 2..];
+    let room = width.saturating_sub(col).max(1);
+    let mut rows = Vec::new();
+    let mut head = Some(label);
+    let label_w = width_of(label);
+    if label_w + 2 > col {
+        rows.push(Line::from(Span::styled(label.to_string(), label_role())));
+        head = None;
+    }
+    for row in word_wrap(text, room) {
+        rows.push(Line::from(match head.take() {
+            Some(l) => vec![
+                Span::styled(l.to_string(), label_role()),
+                Span::raw(format!("{}{row}", " ".repeat(col - label_w))),
+            ],
+            None => vec![Span::raw(format!("{}{row}", " ".repeat(col)))],
+        }));
     }
     rows
 }

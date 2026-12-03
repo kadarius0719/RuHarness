@@ -1915,6 +1915,11 @@ impl App {
                 self.move_focus(next);
             }
             KeyCode::F(1) => self.mode = Mode::Help { scroll: 0 },
+            // `?` on an empty line opens the map, as everywhere else; with
+            // words in the line (or inside a paste) it is a question mark.
+            KeyCode::Char('?') if !ctrl && !alt && !burst && self.chat.input.is_empty() => {
+                self.mode = Mode::Help { scroll: 0 }
+            }
             KeyCode::Up => {
                 if !self.chat.input.up() {
                     self.chat.transcript.scroll_by(-1, w.max(1), h.max(1));

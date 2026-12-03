@@ -644,10 +644,14 @@ pub enum Mode {
     },
     /// `v`: the checks, one selected.
     Verdict {
-        /// Selected check.
+        /// Selected check: its position in the overlay's order
+        /// (`view::check_groups`), not in the record's.
         selected: usize,
         /// First row of the overlay shown (a long detail scrolls).
         scroll: usize,
+        /// After ↑↓ (or on opening): the next drawing scrolls the selected
+        /// check and its detail's first row into view.
+        follow: bool,
     },
     /// `d`: the Rust diff.
     Diff {
@@ -4620,10 +4624,12 @@ impl App {
                 Command::None
             }
             Action::ShowChecks => {
-                if self.shown_verdict().is_some_and(|v| !v.checks.is_empty()) {
+                if let Some(v) = self.shown_verdict().filter(|v| !v.checks.is_empty()) {
+                    // A red record opens on its first failed check.
                     self.mode = Mode::Verdict {
-                        selected: 0,
+                        selected: crate::view::first_check_shown(self, v),
                         scroll: 0,
+                        follow: true,
                     };
                 } else {
                     self.notice = notice("no check for what is shown");
@@ -6470,30 +6476,45 @@ impl App {
                 };
                 return Command::None;
             }
-            Mode::Verdict { selected, scroll } => {
-                let n = self.shown_verdict().map_or(0, |v| v.checks.len());
+            Mode::Verdict {
+                selected,
+                scroll,
+                follow,
+            } => {
+                // The overlay's order, as it draws it.
+                let n = self
+                    .shown_verdict()
+                    .map_or(0, |v| crate::view::check_groups(self, v).order().len());
                 self.mode = match key.code {
                     KeyCode::Char('j') | KeyCode::Down => Mode::Verdict {
                         selected: (selected + 1).min(n.saturating_sub(1)),
-                        scroll: 0,
+                        scroll,
+                        follow: true,
                     },
                     KeyCode::Char('k') | KeyCode::Up => Mode::Verdict {
                         selected: selected.saturating_sub(1),
-                        scroll: 0,
+                        scroll,
+                        follow: true,
                     },
                     KeyCode::PageDown | KeyCode::Char(' ') => Mode::Verdict {
                         selected,
                         scroll: scroll.saturating_add(10),
+                        follow: false,
                     },
                     KeyCode::PageUp => Mode::Verdict {
                         selected,
                         scroll: scroll.saturating_sub(10),
+                        follow: false,
                     },
                     KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('v') | KeyCode::Enter => {
                         Mode::Normal
                     }
                     _ if ctrl_c => Mode::Normal,
-                    _ => Mode::Verdict { selected, scroll },
+                    _ => Mode::Verdict {
+                        selected,
+                        scroll,
+                        follow,
+                    },
                 };
                 return Command::None;
             }

@@ -794,8 +794,7 @@ fn the_speed_cards_say_what_the_budget_is() {
     let card = crate::explain::explain(&app, &Selection::Speed).card;
     assert!(
         card.iter()
-            .any(|l| l
-                .starts_with("The speed budget says how much slower than the C the Rust may be")),
+            .any(|l| l.starts_with("The speed budget: how much slower than the C the Rust may be")),
         "{card:?}"
     );
     assert!(

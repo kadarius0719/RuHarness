@@ -2824,7 +2824,7 @@ Accepting is your decision, so look first.
 
 **Do.** Press `v`.
 
-**You should see** a box **Show the checks** listing the 8 checks in words, each with `✓`, for example `✓ same outputs as C`.
+**You should see** a box **Show the checks** listing the 8 checks in words under the heading `The judge's checks`, each with `✓`, for example `✓ same outputs as C`, and what it proves beside it.
 
 **Do.** Press `Esc` to close it.
 
@@ -5356,8 +5356,8 @@ harness-tui --target targets/lzg
 
 **Do** these, one press at a time:
 
-1. Press `v`. **You should see** the list of checks, one per line.
-2. Press `↑` and `↓` to move through them. **You should see** each one's detail below the list: what that check compared.
+1. Press `v`. **You should see** the list of checks under the heading `The judge's checks`, one per line, and right under the first one its detail.
+2. Press `↑` and `↓` to move through them. **You should see** the detail move with you, right under the highlighted check: what that check compared.
 3. Press `Esc`. **You should see** the unit's View again, as in Step 9.4.
 
 **What it means.** Each line is one test the judge ran. `Esc` always steps back one level.
@@ -6005,7 +6005,7 @@ harness-tui --target targets/lzg
 2. Press `Tab`. **You should see** the focus move into the View.
 3. Press `↓` onto a row. **You should see** that row's full sentence below the list.
 4. Press `Esc`. **You should see** the focus back on the Files list, on the Speed row.
-5. Press `↑` until `u-checksum` under `Pieces (5)` is highlighted (open `Pieces (5)` with `→` if it is closed, as in Step 9.4). **You should see** below its verdict lines `Speed: <answer> on <workload>`, and on the next line its range (when the answer has one), `parallel` when the program uses several **cores** (the processor's workers that can run at the same time), and how many of the workloads say the same. If a row is slower, a `Next:` line says what you could do about it.
+5. Press `↑` until `u-checksum` under `Pieces (5)` is highlighted (open `Pieces (5)` with `→` if it is closed, as in Step 9.4). **You should see** below its verdict lines `Speed: <answer> on <workload>`, and after it (on the next line when the window is narrow) its range (when the answer has one), `parallel` when the program uses several **cores** (the processor's workers that can run at the same time), and how many of the workloads say the same. If a row is slower, a `Next:` line says what you could do about it.
 6. Press `↓` until the Speed row is highlighted again, then press `Enter`. **You should see** three actions: **Edit the workloads file**, **Measure speed** and **Measure the program as it stands**; under the line `Uses a model — can take minutes`, **Propose a workload — ask in chat** (it types a question into the chat, which writes a proposal you open, change and save; greyed with its reason while the chat is off).
 7. Press `Esc`. **You should see** the menu close without running anything.
 8. Press `?`, then `↓` until you reach **Speed**. **You should see** the speed words and what they mean. Press any key to close the help.

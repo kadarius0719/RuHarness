@@ -335,7 +335,7 @@ fn project(app: &App) -> Explained {
         }
         card.push(format!("Its pieces: {text}."));
     }
-    card.push("Your C files are never changed: each piece's Rust is written beside them.".into());
+    card.push("Your C files: never changed; each piece's Rust is written beside them.".into());
     if app.config.tool.is_some() {
         card.push(format!(
             "Its build configuration: {ledger}/{}",
@@ -476,12 +476,12 @@ fn file(app: &App, p: &str) -> Explained {
             ];
             if let Some(u) = unit.filter(|u| u.crate_dir.is_some()) {
                 card.push(format!(
-                    "This C stays as it is: the Rust is a separate copy, in {}/.",
+                    "This C: stays as it is; the Rust is a separate copy, in {}/.",
                     rel(app, u.crate_dir.as_deref().expect("filtered"))
                 ));
                 card.push("The judge builds both and compares their outputs.".into());
             } else {
-                card.push("This file is never changed: the Rust is written beside it.".into());
+                card.push("This file: never changed; the Rust is written beside it.".into());
             }
             (
                 fit(&[
@@ -751,7 +751,7 @@ fn units(app: &App) -> Explained {
          with them as the program stands."
             .into(),
     );
-    card.push("Each piece goes: a test program, then its Rust, then your Accept.".into());
+    card.push("Each piece's steps: a test program, then its Rust, then your Accept.".into());
     Explained {
         title: format!("Pieces ({n})"),
         hint,
@@ -825,9 +825,10 @@ fn cause_words(c: &Cause) -> String {
     }
 }
 
-/// "It calls u-checksum: its test program and its Rust are checked with
-/// u-checksum as the program stands — its Rust once accepted, else its C"
-/// (docs/BEYOND-LEAVES-DESIGN.md §5), for a piece that calls others.
+/// "Calls: u-checksum — its test program and its Rust are checked with it
+/// as the program stands — its Rust once accepted, else its C"
+/// (docs/BEYOND-LEAVES-DESIGN.md §5), for a piece that calls others; the
+/// pieces it is checked with named when they are more than those it calls.
 pub(crate) fn calls_words(u: &UnitView) -> Option<String> {
     if u.unit.depends_on.is_empty() {
         return None;
@@ -842,11 +843,19 @@ pub(crate) fn calls_words(u: &UnitView) -> Option<String> {
     } else {
         "each one's Rust once accepted, else its C"
     };
-    Some(format!(
-        "It calls {}: its test program and its Rust are checked with {} as the program stands \
-         — {its}",
-        and_list(&u.unit.depends_on),
+    let checked_with = if with == &u.unit.depends_on {
+        if with.len() == 1 {
+            "it".to_string()
+        } else {
+            "them".to_string()
+        }
+    } else {
         and_list(with)
+    };
+    Some(format!(
+        "Calls: {} — its test program and its Rust are checked with {checked_with} as the \
+         program stands — {its}",
+        and_list(&u.unit.depends_on),
     ))
 }
 
@@ -978,7 +987,7 @@ fn unit(app: &App, id: &str) -> Explained {
                 ),
             });
             card.push(
-                "The C stays as it is: the judge builds both and compares their outputs.".into(),
+                "The C: stays as it is; the judge builds both and compares their outputs.".into(),
             );
         }
         None if !u.attempts.is_empty() => card.push(format!(
@@ -1157,12 +1166,12 @@ fn crate_row(app: &App, id: &str) -> Explained {
                 format!("Where it came from: {o}; Accept copied it here from the try's folder.")
             }
             (Some(o), false) => format!("Where it came from: {o}."),
-            (None, _) => "Where it came from is not recorded; no recorded try made it.".into(),
+            (None, _) => "Where it came from: not recorded; no recorded try made it.".into(),
         },
         "Why the C stays: the judge builds the C and this Rust and compares their outputs; \
          your C files are never changed."
             .into(),
-        "The program itself keeps its C: the Rust is linked in its place only in the judge's, \
+        "The program itself: keeps its C; the Rust is linked in its place only in the judge's, \
          the features' and Speed's own builds."
             .into(),
     ];
@@ -1487,8 +1496,8 @@ fn speed(app: &App) -> Explained {
             "{SPEED_COUNT_WORDS} Each row names the computer and compilers it was measured with \
              (the computer and compilers are not re-checked each time the cockpit opens)."
         ),
-        "The speed budget says how much slower than the C the Rust may be: above it each piece \
-         that costs the time asks for a decision (Set the speed budget, on this row's menu)."
+        "The speed budget: how much slower than the C the Rust may be; above it each piece that \
+         costs the time asks for a decision (Set the speed budget, on this row's menu)."
             .into(),
         "A slower piece can also be accepted as it is: it asks again only if its Rust \
          changes or it measures clearly worse (beyond the run-to-run noise)."
@@ -1599,7 +1608,7 @@ fn program(app: &App, id: &str) -> Explained {
             card.push(format!("What failed: {}", o.problem));
         }
         card.push(
-            "Accepting it makes it a tool: you then scan it, plan it and move its pieces.".into(),
+            "Accepting it: makes it a tool; you then scan it, plan it and move its pieces.".into(),
         );
     } else if let Some(p) = app.project.as_ref().and_then(|p| p.progress.get(id)) {
         card.push(format!("Its progress: {}.", p.words()));
@@ -1871,8 +1880,8 @@ mod tests {
         let card = explain(&app, &sel).card;
         assert!(
             card.contains(
-                &"It calls u-checksum: its test program and its Rust are checked with u-checksum \
-                  as the program stands — its Rust once accepted, else its C."
+                &"Calls: u-checksum — its test program and its Rust are checked with it as the \
+                  program stands — its Rust once accepted, else its C."
                     .to_string()
             ),
             "{card:#?}"
@@ -1930,9 +1939,8 @@ mod tests {
         let card = explain(&app, &Selection::Unit("u-lz77".into())).card;
         assert!(
             card.contains(
-                &"It calls u-cache and u-hash: its test program and its Rust are checked with \
-                  u-cache and u-hash as the program stands — each one's Rust once accepted, else \
-                  its C."
+                &"Calls: u-cache and u-hash — its test program and its Rust are checked with them \
+                  as the program stands — each one's Rust once accepted, else its C."
                     .to_string()
             ),
             "{card:#?}"
