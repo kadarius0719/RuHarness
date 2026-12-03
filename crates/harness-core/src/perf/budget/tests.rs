@@ -573,7 +573,7 @@ fn over_the_budget_names_who_costs_it_and_raises_it() {
     assert_eq!(got.units[0].standing, Standing::Accepted);
     assert_eq!(
         unit_line(&got.units[0], Some(10)),
-        "u-a: accepted as it is on 2026-11-30 (up to 21 % on w)"
+        "u-a: accepted as it is on 2026-11-30 (asked again above 21 % on w)"
     );
     assert_eq!(next_line(&got, None), None);
     assert_eq!(
@@ -891,8 +891,9 @@ fn accepting_records_the_high_ends_rounded_up() {
     assert_eq!(
         accepted_words(&e),
         format!(
-            "accepted u-a as it is (up to {} % on w, 2 % on w2) — it will not be raised again \
-             unless its Rust changes or it measures surely worse",
+            "accepted u-a as it is (asked again above {} % on w, 2 % on w2) — it will not be \
+             raised again unless its Rust changes or it measures clearly worse (beyond the \
+             run-to-run noise)",
             high_w.ceil()
         )
     );
@@ -965,7 +966,7 @@ fn the_cockpits_short_forms_name_no_command() {
     assert!(got.workloads[0].over_by_accepted());
     assert_eq!(
         standing_words(&got.units[0], Some(10), true),
-        "accepted as it is on 2026-11-30 (up to 21 % on w)"
+        "accepted as it is on 2026-11-30 (asked again above 21 % on w)"
     );
     assert_eq!(
         accepted_highs(got.units[0].entry.as_ref().unwrap()),

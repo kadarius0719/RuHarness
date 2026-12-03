@@ -1703,9 +1703,9 @@ plan-order | computer | compilers`, and the cockpit's own `measuring | too-large
 - `harness perf accept <UNIT> [--undo] [--target]` — under the writer lock, records the piece as
   accepted with today's figures: for each workload where it has a current measured row, the
   high end of its interval rounded up to a whole percent (at least 2), its Rust's digest, and
-  the day (UTC). Prints what it recorded and the consequence ("accepted u-lz4hc as it is (up to
+  the day (UTC). Prints what it recorded and the consequence ("accepted u-lz4hc as it is (asked again above
   5 % on hc12-big, 15 % on hc9-big) — it will not be raised again unless its Rust changes or it
-  measures surely worse"). Refused (exit 1), each with its way out: not in the plan ("… is not
+  measures clearly worse (beyond the run-to-run noise)"). Refused (exit 1), each with its way out: not in the plan ("… is not
   a piece in the plan — harness state status lists them"); no current measured row ("… has no
   current speed measurement — measure it first: harness perf run --unit …"); not surely slower
   on any workload ("nothing to accept: … is not slower than the C"); a results file that cannot
@@ -2482,15 +2482,15 @@ the Next line's act belongs to (fix pass 2026-10-20), "Map again" while the buil
 newer than the map, folded to "Step N of 8: <stage>" under 100 columns or where it does not fit.
 A unit's state word says its stage: "◇ no test program", "◇ test program out of date", "◈ test
 program ready", "◐ Rust tried", "⚑ waiting for your answer" (a try in progress), "✓? Rust green —
-accept it", "✓ done" (with "(steered)", "(asked in chat)", "(by hand)"; a verified one no try is
-known to have made is "✓ done" too, its card saying "origin not recorded"), "· holds main"
-(its plan symbols name `main`; its View and card: "It holds main — stays C in this version: its
+accept it", "✓ done" ("(edited by hand)" after a hand edit, else nothing; a verified one no try is
+known to have made is "✓ done" too, its card saying "origin not recorded"), "· stays C (the program's start)"
+(its plan symbols name `main`; its View and card: "It holds the program's starting point (its main function), which stays in C in this version: its
 test program would have to replace main"), "· stays C (no test found)" (pending, no test
 program, none of its test-program tries in progress, and the newest of them — by when its
 `attempt.json` was written — `blocked` on the plan's `source_hash`: the model answered that none
 can check it; counted like "holds main", never the next step; Migrate greyed "it stays in C: no
 test program can check it", Make the test program still offered), besides "✗ failing", "⚠ needs
-attention" and "⊘ blocked"; under about 36 columns the short forms "no test", "outdated",
+attention" and "⊘ set aside" (its card and step line say the plan's reason); under about 36 columns the short forms "no test", "outdated",
 "ready", "tried", "waiting", "accept?", "done", "stays C" (for "holds main" and "stays C (no test
 found)"). A piece that calls others has the
 stage words like any other (docs/BEYOND-LEAVES-DESIGN.md §5); the tool's Next names the first
@@ -2535,7 +2535,7 @@ step, spelled for the tool (`harness gen-driver <unit> --tool <id>`, `harness mi
 --no-promote --tool <id>`). The Project view prefers a tool with work waiting (Rust to accept, an
 answer to give), then a tool with a piece ready to start (not scanned yet, or pieces to move),
 then a program that links, then one that needs a decision; an accepted tool's
-card gives its progress from its ledger ("4 pieces · 1 done · 1 holds main").
+card gives its progress from its ledger ("4 pieces · 1 done · 1 stays C (the program's start)").
 
 **Explain anything** (2026-10-20, docs/COCKPIT-WRAPPER-DESIGN.md §9.5). The status line under the
 panes keeps "Ready — ↑↓ to choose a row, Enter for what you can do" until the first move; then,

@@ -36,10 +36,79 @@ pub const NOW_MARK: &str = "← now";
 /// row: the way out.
 pub const MEASURE_FIRST: &str = "Measure this piece's speed first";
 
-/// The Accept dialog's consequence line.
+/// The Accept dialog's consequence line when today's figures cannot be
+/// named.
 pub const NOT_RAISED_AGAIN: &str =
     "It is not shown as needing a decision again unless its Rust changes or it measures \
-     surely worse.";
+     clearly worse (beyond the run-to-run noise).";
+
+/// `17 % slower than`, or `3× as slow as` (an estimate's words, from
+/// [`budget::estimate_words`]).
+fn slower_than(estimate: String) -> String {
+    if estimate.ends_with("as slow") {
+        format!("{estimate} as")
+    } else {
+        format!("{estimate} slower than")
+    }
+}
+
+/// The Accept dialog's two lines (fix 2 of the newcomer walk): what is
+/// measured today (`today`, the piece's own estimates, largest first) and
+/// what is recorded (`a`'s highs): `Today: 17 % slower on hc9-big, 4.9 %
+/// on hc12-big.` and `It is asked about again only if it measures clearly
+/// worse than 19 % and 6 %, or its Rust changes.` The highs follow the
+/// order of today's figures and name their workloads only when the two
+/// lists are not of the same workloads.
+pub fn accept_lines(today: &[(String, f64)], a: &budget::Accepted) -> Vec<String> {
+    if today.is_empty() {
+        return vec![
+            format!("Records it as accepted: {}.", budget::accepted_highs(a)),
+            NOT_RAISED_AGAIN.into(),
+        ];
+    }
+    let figure = budget::estimate_words(today[0].1);
+    let slower = if figure.ends_with("as slow") {
+        ""
+    } else {
+        " slower"
+    };
+    let first = format!("Today: {figure}{slower} on {}", today[0].0);
+    let rest = today[1..]
+        .iter()
+        .map(|(w, x)| format!("{} on {w}", budget::estimate_words(*x)));
+    let today_line = std::iter::once(first)
+        .chain(rest)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let same = today.len() == a.high.len() && today.iter().all(|(w, _)| a.high.contains_key(w));
+    let mut order: Vec<&String> = today.iter().map(|(w, _)| w).collect();
+    order.extend(
+        a.high
+            .keys()
+            .filter(|w| !today.iter().any(|(t, _)| t == *w)),
+    );
+    let highs: Vec<String> = order
+        .into_iter()
+        .filter_map(|w| {
+            a.high.get(w).map(|n| {
+                if same {
+                    budget::amount(*n)
+                } else {
+                    format!("{} on {w}", budget::amount(*n))
+                }
+            })
+        })
+        .collect();
+    let highs = match highs.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    vec![
+        format!("{today_line}."),
+        format!("It is asked about again only if it measures clearly worse than {highs}, or its Rust changes."),
+    ]
+}
 
 impl App {
     /// The budget's own percent now, when its file reads.
@@ -125,27 +194,31 @@ impl App {
         let ledger = self.snapshot.ledger_rel();
         match p.act {
             Act::AcceptSpeed => {
-                let recorded = match self.speed.accept_preview(unit) {
-                    Ok(a) => format!(
-                        "Records it as accepted: up to {}.",
-                        budget::accepted_highs(&a)
-                    ),
-                    Err(_) => "Records it as accepted with today's figures.".into(),
-                };
-                (
-                    format!("Accept {unit}'s speed as it is?"),
-                    vec![
-                        recorded,
+                let mut lines = match self.speed.accept_preview(unit) {
+                    Ok(a) => accept_lines(&self.speed.slower_today(unit), &a),
+                    Err(_) => vec![
+                        "Records it as accepted with today's figures.".into(),
                         NOT_RAISED_AGAIN.into(),
-                        "To undo it: Stop accepting its speed, on its menu.".into(),
                     ],
-                )
+                };
+                lines.push("To undo it: Stop accepting its speed, on its menu.".into());
+                (format!("Accept {unit}'s speed as it is?"), lines)
             }
             Act::UnacceptSpeed => (
                 format!("Stop accepting {unit}'s speed?"),
                 vec![
-                    "Removes its acceptance: it needs a decision again while it is slower than the C."
-                        .into(),
+                    // What will really happen (fix 16 of the newcomer walk):
+                    // with a budget, only going over it asks again.
+                    match self.budget_now() {
+                        Some(p) => format!(
+                            "Removes its acceptance. It is asked about again only if the \
+                             program goes over your budget of {}.",
+                            budget::amount(p)
+                        ),
+                        None => "Removes its acceptance: it needs a decision again while it is \
+                                 slower than the C."
+                            .into(),
+                    },
                     format!("Writes: {ledger}/perf/budget.toml."),
                 ],
             ),
@@ -166,7 +239,7 @@ impl App {
                     .into(),
                 "The figures of today's measurement are kept with it: the high end on each \
                  workload. Speed raises the piece again only when its Rust changes, or when it \
-                 measures surely slower than that."
+                 measures clearly slower than that (beyond the run-to-run noise)."
                     .into(),
                 "It changes nothing in the program and no measurement: it is a note of your \
                  choice, which Stop accepting its speed removes."
@@ -251,13 +324,27 @@ impl App {
             .collect();
         let focus = choices.iter().position(|c| *c == now).unwrap_or(0);
         items.push(item("What is this?", Action::ExplainBudget, Some("i")));
+        // Where the program is now, when measured (fix 15 of the newcomer
+        // walk): the choice is made against it.
+        let mut note: Vec<String> = self
+            .speed
+            .program_slowest()
+            .map(|(w, x)| {
+                format!(
+                    "The program is {} the C now (on {w}).",
+                    slower_than(budget::estimate_words(x))
+                )
+            })
+            .into_iter()
+            .collect();
+        note.push("How much slower than the C may the Rust be?".into());
         Menu {
             items,
             focus,
             footer: None,
             reason: None,
             title: Some(PICKER_TITLE.into()),
-            note: vec!["How much slower than the C may the Rust be?".into()],
+            note,
         }
     }
 

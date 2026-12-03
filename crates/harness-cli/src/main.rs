@@ -645,7 +645,7 @@ enum PerfCmd {
         target: TargetArg,
     },
     /// Accept a piece as it is, with today's figures: it is not raised again
-    /// unless its Rust changes or it measures surely worse
+    /// unless its Rust changes or it measures clearly worse
     Accept {
         /// The piece's id from plan.toml
         unit: String,

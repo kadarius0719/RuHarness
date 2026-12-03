@@ -2093,8 +2093,9 @@ fn the_budget_and_accept_end_to_end() {
     assert_eq!(
         said,
         vec![
-            "perf: accepted u001-katajainen as it is (up to 21 % on w) — it will not be raised \
-             again unless its Rust changes or it measures surely worse"
+            "perf: accepted u001-katajainen as it is (asked again above 21 % on w) — it will not \
+             be raised again unless its Rust changes or it measures clearly worse (beyond the \
+             run-to-run noise)"
                 .to_string(),
             "perf: wrote migration/perf/budget.toml".to_string(),
         ]
@@ -2113,7 +2114,7 @@ fn the_budget_and_accept_end_to_end() {
     );
     assert!(
         lines[2].starts_with("perf: u001-katajainen: accepted as it is on 20")
-            && lines[2].ends_with(" (up to 21 % on w)"),
+            && lines[2].ends_with(" (asked again above 21 % on w)"),
         "{lines:#?}"
     );
     assert_eq!(lines.len(), 3, "nothing raised, no next line: {lines:#?}");

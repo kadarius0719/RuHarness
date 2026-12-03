@@ -159,6 +159,13 @@ impl WorkloadsState {
             WorkloadsState::Invalid(e) => {
                 Some(format!("{e} — fix it (the cockpit's Edit button opens it)"))
             }
+            WorkloadsState::NoFile => Some(format!(
+                "write your workloads file first — {} gives a starter",
+                crate::runtime_view::command_line(
+                    "perf init",
+                    crate::runtime_view::tool_of(ledger_rel)
+                )
+            )),
             _ => self.cockpit_blocker(ledger_rel),
         }
     }
@@ -167,13 +174,11 @@ impl WorkloadsState {
     /// validate names the cockpit's own action, Edit the workloads file.
     pub fn cockpit_blocker(&self, ledger_rel: &str) -> Option<String> {
         match self {
-            WorkloadsState::NoFile => Some(format!(
-                "write your workloads file first — {} gives a starter",
-                crate::runtime_view::command_line(
-                    "perf init",
-                    crate::runtime_view::tool_of(ledger_rel)
-                )
-            )),
+            // The cockpit's own act, no command (the newcomer walk of
+            // 2026-12-02, fix 6).
+            WorkloadsState::NoFile => {
+                Some("write your workloads file first — Write your workloads file".into())
+            }
             WorkloadsState::NoWorkload => {
                 Some(format!("add a [[workload]] to {}", file_in(ledger_rel)))
             }

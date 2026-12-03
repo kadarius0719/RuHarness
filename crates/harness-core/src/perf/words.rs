@@ -137,19 +137,58 @@ pub struct RowWords {
 
 impl RowWords {
     /// The row's words in `width` columns: its numbers, then its answer
-    /// (`CPU 3.13 s · 7.10 MB · slower 35 % (34–36 %)`). When that is too
-    /// wide the memory goes first, then the CPU time, never the answer; the
-    /// short form when even the wide answer alone does not fit.
+    /// (`CPU 3.13 s against 2.31 s · 7.10 MB · slower 35 % (34–36 %)`).
+    /// When that is too wide the memory goes first, then `against …`, then
+    /// the CPU time, then the answer's interval — never the answer; the
+    /// short form when even that does not fit.
     pub fn line(&self, width: usize) -> String {
         for keep in (0..=self.numbers.len()).rev() {
-            let mut parts: Vec<&str> = self.numbers[..keep].iter().map(String::as_str).collect();
-            parts.push(&self.wide);
-            let line = parts.join(" · ");
+            let line = with_answer(&join_numbers(&self.numbers[..keep]), &self.wide);
             if line.chars().count() <= width {
                 return line;
             }
         }
+        let bare = without_interval(&self.wide);
+        if bare.chars().count() <= width {
+            return bare.to_string();
+        }
         self.short.clone()
+    }
+}
+
+/// A row's numbers as a line shows them: `CPU 2.46 s against 2.35 s ·
+/// 6.93 MB` — `against …` follows the CPU time it compares with; every
+/// other number is set off by ` · `.
+pub fn join_numbers(numbers: &[String]) -> String {
+    let mut out = String::new();
+    for n in numbers {
+        if !out.is_empty() {
+            out.push_str(if n.starts_with("against ") {
+                " "
+            } else {
+                " · "
+            });
+        }
+        out.push_str(n);
+    }
+    out
+}
+
+/// `numbers` (as [`join_numbers`] gives them), then `answer`.
+pub fn with_answer(numbers: &str, answer: &str) -> String {
+    if numbers.is_empty() {
+        answer.to_string()
+    } else {
+        format!("{numbers} · {answer}")
+    }
+}
+
+/// An answer without its interval: `slower 4.5 %` of `slower 4.5 % (4.2–4.9
+/// %)`; the answer itself when it ends with none.
+pub fn without_interval(answer: &str) -> &str {
+    match answer.rfind(" (") {
+        Some(i) if answer.ends_with(')') => &answer[..i],
+        _ => answer,
     }
 }
 
@@ -1007,9 +1046,13 @@ fn measured(row: &Row, cx: &Context) -> RowWords {
         ));
     }
     let (short_form, rank, answer_name) = time_short(answer, shift.as_ref(), parallel.is_some());
-    // The side's own numbers, in the C row's form: no CPU time, none.
+    // The side's own numbers, in the C row's form: no CPU time, none. Then
+    // `against` names the C's time from the runs interleaved with this
+    // row's — the one its percentage compares with, not the C row's (fix 1
+    // of the newcomer walk, 2026-12-02).
     let numbers = match o_cpu {
         Some(t) => std::iter::once(format!("CPU {}", seconds(t)))
+            .chain(c_cpu.map(|c| format!("against {}", seconds(c))))
             .chain(mem_o.map(bytes))
             .collect(),
         None => Vec::new(),
@@ -3899,16 +3942,23 @@ mod tests {
             &lz4_row(&known(15, 34.0, 35.0, 36.0), Some(7_100_000)),
             &UNIT,
         );
-        assert_eq!(slower.numbers, ["CPU 3.13 s", "7.10 MB"]);
+        // The C's own time from the runs interleaved with this row's
+        // follows the Rust's (fix 1 of the newcomer walk).
+        assert_eq!(slower.numbers, ["CPU 3.13 s", "against 2.32 s", "7.10 MB"]);
         assert_eq!(slower.wide, "slower 35 % (34–36 %)");
         assert_eq!(
             slower.line(80),
-            "CPU 3.13 s · 7.10 MB · slower 35 % (34–36 %)"
+            "CPU 3.13 s against 2.32 s · 7.10 MB · slower 35 % (34–36 %)"
         );
-        // Too narrow: the memory goes first, then the CPU time, never the
-        // answer.
+        // Too narrow: the memory goes first, then `against …`, then the CPU
+        // time, then the interval — never the answer.
+        assert_eq!(
+            slower.line(50),
+            "CPU 3.13 s against 2.32 s · slower 35 % (34–36 %)"
+        );
         assert_eq!(slower.line(40), "CPU 3.13 s · slower 35 % (34–36 %)");
         assert_eq!(slower.line(30), "slower 35 % (34–36 %)");
+        assert_eq!(slower.line(15), "slower 35 %");
         assert_eq!(slower.line(5), "slower 35 % (34–36 %)");
         // About as fast: the small difference inside its words.
         let same = words(
@@ -3919,7 +3969,7 @@ mod tests {
         assert_eq!(same.short, "about as fast");
         assert_eq!(
             same.line(80),
-            "CPU 2.31 s · 6.93 MB · about as fast (0.4 % less time)"
+            "CPU 2.31 s against 2.32 s · 6.93 MB · about as fast (0.4 % less time)"
         );
         // The wide answer alone too wide: the short form, still the answer.
         assert_eq!(same.line(20), "about as fast");
@@ -3928,8 +3978,11 @@ mod tests {
         // Can't tell, without memory: the CPU time alone, as the C row.
         let unsure = words(&lz4_row(&known(15, -2.1, 0.3, 2.2), None), &UNIT);
         assert_eq!(unsure.answer, "cant-tell-estimate");
-        assert_eq!(unsure.numbers, ["CPU 2.33 s"]);
-        assert_eq!(unsure.line(80), "CPU 2.33 s · can't tell: ±2.2 %");
+        assert_eq!(unsure.numbers, ["CPU 2.33 s", "against 2.32 s"]);
+        assert_eq!(
+            unsure.line(80),
+            "CPU 2.33 s against 2.32 s · can't tell: ±2.2 %"
+        );
         // Faster, with its existing answer words.
         let faster = words(
             &lz4_row(&known(15, -14.0, -12.0, -10.0), Some(6_930_000)),
@@ -3937,7 +3990,7 @@ mod tests {
         );
         assert_eq!(
             faster.line(80),
-            "CPU 2.04 s · 6.93 MB · faster 12 % (10–14 %)"
+            "CPU 2.04 s against 2.32 s · 6.93 MB · faster 12 % (10–14 %)"
         );
         // A row that is not a measured one keeps today's words alone.
         let mut r = lz4_row(&known(15, 34.0, 35.0, 36.0), None);

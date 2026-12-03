@@ -357,6 +357,31 @@ impl SpeedModel {
         budget::accept_entry(u, "")
     }
 
+    /// The program as it stands's largest current "slower" figure, with its
+    /// workload: the budget picker's context line (fix 15 of the newcomer
+    /// walk). `None` when it is measured slower nowhere today.
+    pub fn program_slowest(&self) -> Option<(String, f64)> {
+        self.program_rows
+            .iter()
+            .filter(|r| r.out_of_date.is_empty() && r.words.answer == "slower")
+            .filter_map(|r| r.words.shift.map(|(x, _, _)| (r.workload.clone(), x)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Where unit `id` is surely slower than the C today, with its own
+    /// estimate, the largest first (the Accept dialog's `Today:` line).
+    pub fn slower_today(&self, id: &str) -> Vec<(String, f64)> {
+        let p = self.program_now();
+        let mut on = p
+            .units
+            .iter()
+            .find(|u| u.id == id)
+            .map(|u| u.surely_slower())
+            .unwrap_or_default();
+        on.sort_by(|a, b| b.1.total_cmp(&a.1));
+        on
+    }
+
     /// The workloads where the program is not sure against the budget and
     /// 31 runs could tell (fewer runs so far, not timed on the slower
     /// cores), with the side whose row it is — the budget's own ask for
@@ -905,7 +930,7 @@ fn measured_on(row: &Row) -> String {
     }
     compilers.push(safe(&row.inputs.compilers.cc));
     format!(
-        "measured on {}, {} {}, with {} (not checked here)",
+        "measured on {}, {} {}, with {}",
         safe(&c.cpu),
         safe(&c.os),
         safe(&c.build),
@@ -1248,7 +1273,8 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
     }
     // A workload with no C-alone row (only units measured so far) takes the
     // C's time from the C's runs on its other rows, as the CLI's 31-run
-    // words do (§6: "from its last stored rows").
+    // words do (§6: "from its last stored rows"); one with a C-alone row
+    // takes the least of them all (fix 3 of the newcomer walk).
     more_c_clocks(
         &mut model.c_clock,
         model
@@ -1291,7 +1317,7 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
     };
     let with = match compilers.len() {
         0 => String::new(),
-        1 => format!(" with rustc {} (not checked here)", compilers[0]),
+        1 => format!(" with rustc {}", compilers[0]),
         n => format!(" with {n} compilers"),
     };
     // Rows from different computers or compilers: each row names its own
@@ -1307,19 +1333,19 @@ pub fn build(snapshot: &Snapshot) -> SpeedModel {
     };
     if !on.is_empty() {
         model.header.push(format!(
-            "{on}{with} · as verify builds them{each} · compares what the program prints and how it ends"
+            "{on}{with} · built the way the judge builds them{each} · compares what the program \
+             prints and how it ends"
         ));
         if perf.program_now.is_none() {
             // The program as it stands' rows also lose the rules about the
-            // units they hold (`units_known`): said in the same line.
-            let scan = snapshot.hint("scan");
+            // units they hold (`units_known`): said in the same line. Scan
+            // is the cockpit's own act: no command on screen.
             model.header.push(if model.program_rows.is_empty() {
-                format!("the C is not checked here: not scanned — run {scan}")
+                "the C is not checked here: not scanned — Scan the project".to_string()
             } else {
-                format!(
-                    "the C and the pieces the program as it stands holds are not checked here: no \
-                     facts — run {scan}"
-                )
+                "the C and the pieces the program as it stands holds are not checked here: not \
+                 scanned — Scan the project"
+                    .to_string()
             });
         }
     }
@@ -1355,14 +1381,15 @@ fn reason_only(e: &str, path: &std::path::Path) -> String {
     }
 }
 
-/// Each workload `c_clock` lacks, from the first of `rows` on it whose C
-/// runs give a clock time.
+/// Each workload's C clock time from `rows` whose C runs give one: the
+/// least of them and the one `c_clock` holds
+/// ([`estimate::least_clock`]: a C-alone row measured on a busy computer
+/// reads longer than the C's runs interleaved with a later row).
 fn more_c_clocks<'a>(c_clock: &mut BTreeMap<String, f64>, rows: impl Iterator<Item = &'a Row>) {
     for r in rows {
-        if !c_clock.contains_key(&r.workload) {
-            if let Some(c) = estimate::c_clock(r) {
-                c_clock.insert(r.workload.clone(), c);
-            }
+        if let Some(c) = estimate::c_clock(r) {
+            let least = estimate::least_clock(c_clock.get(&r.workload).copied(), c);
+            c_clock.insert(r.workload.clone(), least);
         }
     }
 }
@@ -1393,10 +1420,15 @@ mod tests {
         more_c_clocks(&mut c_clock, [&row].into_iter());
         assert_eq!(c_clock.get("big-text"), Some(&1.3));
         assert_eq!(c_clock.get("many-small"), None);
-        // A C-alone row's time is kept.
+        // A C-alone row's longer time (measured on a busy computer) gives
+        // way to the C's runs interleaved with a later row (fix 3).
         let mut c_clock = BTreeMap::from([("big-text".to_string(), 2.0)]);
         more_c_clocks(&mut c_clock, [&row].into_iter());
-        assert_eq!(c_clock.get("big-text"), Some(&2.0));
+        assert_eq!(c_clock.get("big-text"), Some(&1.3));
+        // A shorter one is kept.
+        let mut c_clock = BTreeMap::from([("big-text".to_string(), 1.0)]);
+        more_c_clocks(&mut c_clock, [&row].into_iter());
+        assert_eq!(c_clock.get("big-text"), Some(&1.0));
         // So a unit's dialog, and its 31-run one, give seconds, not runs.
         let job = Job {
             workloads: vec![(31, Some(1.3))],
@@ -1405,7 +1437,7 @@ mod tests {
             crates: 1,
             links: 1,
         };
-        assert_eq!(job.estimate(), estimate::Estimate::Seconds(131));
+        assert_eq!(job.estimate(), estimate::Estimate::Seconds(109));
     }
 
     /// The program as it stands' rows without facts (§3.9): the snapshot
@@ -1500,8 +1532,8 @@ mod tests {
                 .filter(|h| h.contains("not checked here:"))
                 .collect::<Vec<_>>(),
             [
-                "the C and the pieces the program as it stands holds are not checked here: no \
-              facts — run harness scan"
+                "the C and the pieces the program as it stands holds are not checked here: not \
+                 scanned — Scan the project"
             ]
         );
         let _ = std::fs::remove_dir_all(&target);
@@ -1595,7 +1627,7 @@ mod tests {
                 .iter()
                 .filter(|h| h.contains("not checked here:"))
                 .collect::<Vec<_>>(),
-            ["the C is not checked here: not scanned — run harness scan"]
+            ["the C is not checked here: not scanned — Scan the project"]
         );
         assert!(!m.program_checked);
     }

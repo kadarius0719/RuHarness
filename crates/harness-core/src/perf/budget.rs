@@ -662,7 +662,7 @@ impl<'a> UnitNow<'a> {
 
     /// Its current rows answered "slower" by the row words (surely past the
     /// 2 % line), with their estimates.
-    fn surely_slower(&self) -> Vec<(String, f64)> {
+    pub fn surely_slower(&self) -> Vec<(String, f64)> {
         self.rows
             .iter()
             .filter(|r| r.current())
@@ -1401,7 +1401,7 @@ fn costs_words(costs: &[Cost]) -> String {
 /// How a unit stands, without its id and without a next step: `slower
 /// than the C (36 % on hc9-big)`, `costs your budget of 10 % (…)`, `over
 /// your budget of 10 % on its own (…)`, `accepted as it is on 2026-12-01
-/// (up to 5 % on hc12-big)`, `slower than when you accepted it on hc9-big
+/// (asked again above 5 % on hc12-big)`, `slower than when you accepted it on hc9-big
 /// (19 % then, 31 % now)`, `its Rust changed since you accepted it`. With
 /// `worst_only`, a raised unit names only the workload where it costs the
 /// most (the cockpit's one-line form); else every one, as [`unit_line`].
@@ -1431,7 +1431,7 @@ pub fn standing_words(u: &UnitStanding, percent: Option<u32>, worst_only: bool) 
         },
         Standing::Accepted => match &u.entry {
             Some(a) => format!(
-                "accepted as it is on {} (up to {})",
+                "accepted as it is on {} (asked again above {})",
                 a.on,
                 accepted_highs(a)
             ),
@@ -1627,8 +1627,8 @@ pub fn lines(a: &Assessment, tool: Option<&str>) -> Vec<String> {
 /// What `perf accept` prints of an entry it recorded.
 pub fn accepted_words(a: &Accepted) -> String {
     format!(
-        "accepted {} as it is (up to {}) — it will not be raised again unless its Rust changes \
-         or it measures surely worse",
+        "accepted {} as it is (asked again above {}) — it will not be raised again unless its \
+         Rust changes or it measures clearly worse (beyond the run-to-run noise)",
         a.unit,
         accepted_highs(a)
     )

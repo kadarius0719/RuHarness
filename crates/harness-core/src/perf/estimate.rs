@@ -12,12 +12,20 @@ use super::stats::median;
 use std::path::Path;
 use std::time::SystemTime;
 
-/// A new binary's first exec on a loaded Mac (0.25–14 s), counted as this.
-pub const FIRST_EXEC_SECONDS: f64 = 10.0;
+/// A new binary's first exec (0.25–14 s on a loaded Mac; a few seconds as
+/// a rule), counted as this. Was 10 s: the newcomer walk of 2026-12-02 timed
+/// the C alone on one workload (17 runs of a 2.3 s C) at 44 s in all, so the
+/// compile, the link and the first exec took about 4 s together.
+pub const FIRST_EXEC_SECONDS: f64 = 5.0;
 /// One compile of the C (about 1–5 s).
 pub const C_COMPILE_SECONDS: f64 = 3.0;
-/// A unit's crate build when warm (about 5–30 s).
-pub const CRATE_BUILD_SECONDS: f64 = 15.0;
+/// A unit's crate when it is built already (cargo finds it current; its
+/// archive is linked into the row). Was 15 s, a warm rebuild's figure:
+/// counted for each of the eight crates of the program as it stands it made
+/// a 132 s measurement read "about 5 minutes" (2026-12-02). A crate whose
+/// build is out of date (`crate_cold`) is said apart in the dialog ("which
+/// may take minutes"), never inside this figure.
+pub const CRATE_BUILD_SECONDS: f64 = 2.0;
 /// One link.
 pub const LINK_SECONDS: f64 = 1.0;
 /// Building perf's launcher, when its cache is stale.
@@ -47,6 +55,15 @@ pub fn c_clock(row: &Row) -> Option<f64> {
     Some(2.0 * cpu as f64 / 1e6)
 }
 
+/// The C's clock time on a workload from two of its stored rows: the
+/// lesser. A C-alone row measured on a busy computer reads longer than the
+/// C's runs interleaved with a later row (3.40 s against 2.27 s, the
+/// newcomer walk of 2026-12-02); load only ever adds time, so the least is
+/// the closer guess.
+pub fn least_clock(known: Option<f64>, other: f64) -> f64 {
+    known.map_or(other, |k| k.min(other))
+}
+
 /// Runs of the C alone on one workload at `n` runs a side.
 pub fn c_alone_runs(n: u32) -> u32 {
     2 + n
@@ -67,7 +84,7 @@ pub struct Job {
     pub c_alone: bool,
     /// Rows per workload (each unit, and the program as it stands).
     pub rows: u32,
-    /// Crates built (each warm).
+    /// Crates built (each already built once: a cold build is said apart).
     pub crates: u32,
     /// The rows' links (each unit's, the program as it stands's); the C's
     /// own link is always counted.
@@ -248,7 +265,7 @@ mod tests {
             links: 0,
         };
         assert_eq!(c.runs(), 17);
-        assert_eq!(c.estimate(), Estimate::Seconds(38));
+        assert_eq!(c.estimate(), Estimate::Seconds(33));
         let unit = Job {
             workloads: vec![(31, Some(1.3))],
             c_alone: false,
@@ -256,20 +273,62 @@ mod tests {
             crates: 1,
             links: 1,
         };
-        // The "31 runs" command for one unit: 65 runs ≈ 91 s + 20 s of
-        // first execs + the C compile, the crate build and two links (the
-        // C's and the unit's).
+        // The "31 runs" command for one unit: 65 runs ≈ 91 s + 10 s of
+        // first execs + the C compile, the crate (built already) and two
+        // links (the C's and the unit's).
+        // (65 × 1.4 s is a hair over 91 s in floating point: rounded up.)
         assert_eq!(unit.runs(), 65);
-        assert_eq!(unit.estimate(), Estimate::Seconds(91 + 20 + 3 + 15 + 2));
-        assert_eq!(unit.estimate().words(), "about 2 minutes");
+        assert_eq!(unit.estimate(), Estimate::Seconds(92 + 10 + 3 + 2 + 2));
+        assert_eq!(unit.estimate().words(), "about 109 s");
         assert_eq!(Estimate::Seconds(56).words(), "about 56 s");
+        assert_eq!(Estimate::Seconds(150).words(), "about 3 minutes");
         // The first time, or after an update: the launcher's build (about
-        // 5 s) and perfrun's and perfgo's first execs (10 s each) on top.
+        // 5 s) and perfrun's and perfgo's first execs (5 s each) on top.
         assert_eq!(
             unit.estimate_building_launcher(),
-            Estimate::Seconds(91 + 20 + 3 + 15 + 2 + 5 + 20)
+            Estimate::Seconds(92 + 10 + 3 + 2 + 2 + 5 + 10)
         );
-        assert_eq!(c.estimate_building_launcher(), Estimate::Seconds(38 + 25));
+        assert_eq!(c.estimate_building_launcher(), Estimate::Seconds(33 + 15));
+    }
+
+    /// Fix 3 of the newcomer walk (2026-12-02), on its real figures: a C
+    /// of about 2.3 s and 0.95 s of clock time on two workloads, 15 runs a
+    /// side. Measuring the program as it stands (its eight crates built
+    /// already) took 132 s and was said "about 5 minutes"; the C alone on
+    /// the first workload took 44 s and was said 74 s — its time read from
+    /// a C-alone row measured on a busy computer (3.40 s), and each built
+    /// crate counted as a 15 s rebuild. Now both are within a fifth above
+    /// what they took, never below.
+    #[test]
+    fn the_estimate_follows_the_newcomer_walks_real_runs() {
+        let program = Job {
+            workloads: vec![(15, Some(2.3)), (15, Some(0.95))],
+            c_alone: false,
+            rows: 1,
+            crates: 8,
+            links: 1,
+        };
+        let Estimate::Seconds(s) = program.estimate() else {
+            panic!("the C's time is known");
+        };
+        assert!((132..=158).contains(&s), "{s} s for a 132 s measurement");
+        assert_eq!(program.estimate().words(), "about 2 minutes");
+        let c = Job {
+            workloads: vec![(15, Some(2.3))],
+            c_alone: true,
+            rows: 0,
+            crates: 0,
+            links: 0,
+        };
+        let Estimate::Seconds(s) = c.estimate() else {
+            panic!("the C's time is known");
+        };
+        assert!((44..=53).contains(&s), "{s} s for a 44 s measurement");
+        // The C's time is the least of its rows': a busy computer only
+        // ever makes it longer.
+        assert_eq!(least_clock(Some(3.40), 2.27), 2.27);
+        assert_eq!(least_clock(Some(2.27), 3.40), 2.27);
+        assert_eq!(least_clock(None, 3.40), 3.40);
     }
 
     #[test]
