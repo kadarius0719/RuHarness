@@ -53,3 +53,18 @@ reference names a step that exists; every `(#anchor)` link names a heading. Prin
 `ALL GATES PASS 0`, or what failed.
 
     python3 -I devtools/guide/gates.py docs/TESTING-GUIDE.md
+
+## php-trial/ — the one-week PHP trial (outside the product)
+
+Not Python: a Docker image (`php:8.3-cli` with FFI and bcmath, plus a Rust toolchain), a Rust
+`cdylib` (standard library only, its own `[workspace]`, all `unsafe` in `src/ffi.rs`, logic
+`#[forbid(unsafe_code)]`) and PHP scripts that time calls from PHP into Rust and check a Rust
+hashids core against the PHP library. Nothing is installed on the Mac; the libraries and
+PHPUnit live in `~/code/ruharness-test-downloads/php-trial/` (mounted at `/dl`). Results and
+method: `php-trial/RESULTS.md`.
+
+    devtools/php-trial/run.sh sh -c 'cd rust && cargo build --release --offline'
+    devtools/php-trial/run.sh php php/bench_ffi.php          # part B; add -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=64M for the JIT
+    devtools/php-trial/run.sh php php/bench_hashids.php      # parts C and D
+    devtools/php-trial/run.sh php php/check_hashids.php      # Rust core = PHP hashids on random inputs
+    devtools/php-trial/run.sh php /dl/tools/phpunit-12.phar --no-configuration --bootstrap /trial/php/autoload.php /dl/libs/hashids/tests
