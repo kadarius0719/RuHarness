@@ -42,6 +42,8 @@ pub const SPLIT_VIEW_MIN: u16 = 78;
 pub const DIALOG_COLUMNS: u16 = 76;
 
 mod chat_pane;
+/// The popups read like the panes (§9.8, as built (e)).
+mod popup;
 pub(crate) mod project_pane;
 pub use chat_pane::{state_word, CHAT_COLUMN_FROM, CHAT_COLUMN_MAX, VIEW_KEEPS};
 
@@ -187,14 +189,23 @@ fn next_step(line: &str, width: usize) -> Vec<Line<'static>> {
 /// The Next line of `next` wrapped to `width`: `Next:` in the accent, the
 /// sentence bold, and — when Space does its step — ` — press Space` in the
 /// hint's own style, never bold (docs/COCKPIT-WRAPPER-DESIGN.md §9.8).
+/// The ending names the key that does it from where the keyboard is: in the
+/// chat Space types, so it reads ` — Tab to the list, then Space` there.
 pub(crate) fn next_rows(app: &App, next: &crate::next::Advice, width: usize) -> Vec<Line<'static>> {
     let line = next.line();
     if !app.space_does(next) {
         return next_step(&line, width);
     }
-    let rows = word_wrap(&format!("{line}{}", crate::next::SPACE_SUFFIX), width);
+    next_line_rows(&line, app.space_suffix(), width)
+}
+
+/// A Next line `line` and its Space ending `suffix`, wrapped to `width`:
+/// `Next:` in the accent, the sentence bold, the ending in the hint's own
+/// style, never bold.
+fn next_line_rows(line: &str, suffix: &str, width: usize) -> Vec<Line<'static>> {
+    let rows = word_wrap(&format!("{line}{suffix}"), width);
     // The suffix's words end the last rows: each row split where they begin.
-    let mut rest = crate::next::SPACE_SUFFIX.trim_start().to_string();
+    let mut rest = suffix.trim_start().to_string();
     let mut split = vec![None; rows.len()];
     for (i, row) in rows.iter().enumerate().rev() {
         if rest.is_empty() {
@@ -4096,7 +4107,7 @@ fn next_hits(app: &mut App, area: Rect, shown: &[Line<'static>]) {
             .map(|s| s.content.as_ref())
             .collect::<String>()
     };
-    let end = crate::next::SPACE_SUFFIX.trim_start();
+    let end = app.space_suffix().trim_start();
     let Some(start) = shown
         .iter()
         .position(|l| l.spans.first().is_some_and(|s| s.content == "Next:"))
@@ -4568,6 +4579,7 @@ fn activity_row(app: &mut App, area: Rect) -> Line<'static> {
     let width = area.width as usize;
     let mut buttons: Vec<(&'static str, &'static str)> = Vec::new();
     let in_chat = app.focus == Focus::Chat;
+    let mut said_why = false;
     let (lead, lead_style) = match (&app.run, app.running) {
         (Some(run), true) => {
             let elapsed = run.started.elapsed();
@@ -4598,6 +4610,7 @@ fn activity_row(app: &mut App, area: Rect) -> Line<'static> {
             let mut style = status();
             let taken: usize = buttons.iter().map(|(b, _)| width_of(b) + 1).sum();
             let reason = menu_reason_rows(app, width.saturating_sub(taken + 1));
+            said_why = reason.is_some();
             let heartbeat = chat_heartbeat(app);
             let text = match (app.chat_waits_why(app.now), &app.last) {
                 // A focused greyed item's reason is never cut: it takes
@@ -4650,11 +4663,31 @@ fn activity_row(app: &mut App, area: Rect) -> Line<'static> {
         }
         x += w;
     }
-    Line::from(vec![
-        Span::styled(lead, lead_style),
-        Span::raw(" ".repeat(pad)),
-        Span::styled(right, bold()),
-    ])
+    let mut spans = if said_why {
+        not_now(&lead, lead_style, false)
+    } else {
+        vec![Span::styled(lead, lead_style)]
+    };
+    spans.push(Span::raw(" ".repeat(pad)));
+    spans.push(Span::styled(right, bold()));
+    Line::from(spans)
+}
+
+/// A menu's line under it in `style`, from its `Not now: …` on in the
+/// attention colour (as built (e) of §9.8): why a greyed item cannot run
+/// now is a state. `after`: the row goes on from one that already said
+/// `Not now:`, so all of it is.
+fn not_now(text: &str, style: Style, after: bool) -> Vec<Span<'static>> {
+    if after {
+        return vec![Span::styled(text.to_string(), attention())];
+    }
+    match text.find("Not now:") {
+        Some(at) => vec![
+            Span::styled(text[..at].to_string(), style),
+            Span::styled(text[at..].to_string(), attention()),
+        ],
+        None => vec![Span::styled(text.to_string(), style)],
+    }
 }
 
 /// A command ended after the pause for the chat began, within
@@ -5018,10 +5051,11 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
     // The rest of a greyed item's reason, before anything else (item 13).
     let taken: usize = idle_buttons(app).iter().map(|(b, _)| width_of(b) + 1).sum();
     let reason = menu_reason_rows(app, width.saturating_sub(taken + 1));
-    if let Some((_, Some(rest))) = &reason {
-        return Line::from(Span::styled(
-            fit_status(&format!(" {rest}"), width),
+    if let Some((first, Some(rest))) = &reason {
+        return Line::from(not_now(
+            &fit_status(&format!(" {rest}"), width),
             status(),
+            first.contains("Not now:"),
         ));
     }
     if let Some(n) = &app.notice {
@@ -5349,18 +5383,34 @@ fn overlay(
     prompt: Option<&str>,
     more_key: Option<&str>,
 ) -> usize {
+    // Its frame and title in the section role, bold (§9.4).
+    let title = Line::from(Span::styled(
+        safe(title, area.width.saturating_sub(4) as usize),
+        section_role(),
+    ));
+    overlay_titled(frame, area, title, rows, scroll, prompt, more_key)
+}
+
+/// [`overlay`] with a title of its own styles (the checks' day in the label
+/// role), already filtered; cut to the frame.
+fn overlay_titled(
+    frame: &mut Frame,
+    area: Rect,
+    title: Line<'static>,
+    rows: &[Line<'static>],
+    scroll: usize,
+    prompt: Option<&str>,
+    more_key: Option<&str>,
+) -> usize {
     frame.render_widget(Clear, area);
     let page = area.height.saturating_sub(2) as usize;
     let scroll = scroll.min(rows.len().saturating_sub(page));
     let more = rows.len() > scroll + page;
-    // Its frame and title in the section role, bold (§9.4).
+    let title = Line::from(clipped(title.spans, area.width.saturating_sub(4) as usize));
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_style(section_role())
-        .title(Span::styled(
-            safe(title, area.width.saturating_sub(4) as usize),
-            section_role(),
-        ));
+        .title(title);
     let hint = more_key.map(|k| format!(" — {k}")).unwrap_or_default();
     let bottom = match (prompt, more) {
         (Some(p), true) => Some(format!(" ↓ more below{hint} · {p} ")),
@@ -5670,10 +5720,15 @@ fn help_project_states(width: usize) -> Vec<Line<'static>> {
         section_role(),
     ))];
     for (state, gloss) in project_pane::STATE_GLOSSES {
-        rows.extend(wrapped(
+        // The mark as the list draws it, the words plain.
+        let mark = state.split(' ').next().unwrap_or_default();
+        rows.extend(popup::led(
             &format!("{state}: {gloss}"),
-            width,
+            mark,
+            glyph_style(mark),
             Style::default(),
+            width,
+            2,
         ));
     }
     rows.extend(wrapped(
@@ -5727,17 +5782,19 @@ pub const MAP_JUDGE: &str = "The judge: the harness's own checks that the Rust b
 /// lines.
 pub const MAP_WIDE: u16 = 150;
 
-/// The keys that matter, the map's last line (§9.8, point 2).
-pub const MAP_KEYS: &[&str] = &[
-    "↑↓ move",
-    "Tab other pane",
-    "i what is this row",
-    "L what happened",
-    "Esc back",
-    "q quit",
+/// The keys that matter, beside Space and Enter, in the map's Keys group
+/// (§9.8, point 2): each `key  meaning`, in aligned columns.
+pub const MAP_KEYS: &[(&str, &str)] = &[
+    ("↑↓", "move"),
+    ("Tab", "other pane"),
+    ("i", "what is this row"),
+    ("L", "what happened"),
+    ("Esc", "back"),
+    ("?", "this map"),
+    ("q", "quit"),
 ];
 
-/// The map's two keys before its rows.
+/// The map's two keys first in its Keys group.
 pub const MAP_SPACE_ENTER: &[(&str, &str)] = &[
     (
         "Space",
@@ -5749,62 +5806,29 @@ pub const MAP_SPACE_ENTER: &[(&str, &str)] = &[
     ),
 ];
 
-/// The map behind `?` (§9.8, point 2), one screen: where things are, one
-/// line per kind of row in the left pane with the project's own names, the
-/// marks the tree uses and the keys that matter. `↓` opens the long page.
-pub fn help_map_page(app: &App, width: usize) -> Vec<Line<'static>> {
-    let project = app.in_project_view();
-    let mut rows = vec![Line::from(Span::styled("Where things are", section_role()))];
-    let intro = if project {
-        "The left pane lists what your project builds; the right pane shows the row you are on."
-    } else {
-        "The left pane lists your project; the middle pane shows the row you are on."
-    };
-    rows.extend(wrapped(intro, width, Style::default()));
-    if !project {
-        rows.extend(wrapped(MAP_JUDGE, width, Style::default()));
-    }
-    for (k, v) in MAP_SPACE_ENTER {
-        rows.extend(hanging(k, v, 8, width));
-    }
-    rows.push(Line::from(""));
-    let kinds = if project {
-        project_map_rows(app)
-    } else {
-        tool_map_rows(app)
-    };
-    // The words' column after the longest name up to 22 columns; a longer
-    // name (a long folder) sits on its own row, its words under it.
-    let col = kinds
-        .iter()
-        .map(|(l, _)| width_of(l))
-        .filter(|w| *w <= 22)
-        .max()
-        .unwrap_or(0)
-        + 2;
-    for (label, what) in &kinds {
-        rows.extend(hanging(label, what, col, width));
-    }
-    rows.push(Line::from(""));
-    let marks: Vec<&str> = if project {
-        vec![
-            "✓ links",
-            "⚠ needs a decision",
-            "✗ did not build",
-            "· not a tool",
-        ]
-    } else if width + 4 >= usize::from(MAP_WIDE) {
-        TOOL_MARKS.to_vec()
-    } else {
-        // Narrower than a wide screen's map: the pieces' marks, the rest a
-        // key away (the map stays one screen at 80×24).
-        let mut m = TOOL_MARKS[..PIECE_MARKS].to_vec();
-        m.push("↓ more: all marks");
-        m
-    };
-    rows.extend(packed(&marks, "  ", width, Style::default()));
-    rows.extend(packed(MAP_KEYS, " · ", width, label_role()));
-    rows
+/// The Project view's marks, as its list draws them.
+pub const PROJECT_MARKS: &[&str] = &[
+    "✓ links",
+    "⚠ needs a decision",
+    "✗ did not build",
+    "· not a tool",
+];
+
+/// The map's frame: the Help, and its name (a row of its own before as
+/// built (e) of §9.8; the frame holds it so the map keeps one screen at
+/// 80×24 with its three groups).
+pub const MAP_TITLE: &str = " Help · Where things are ";
+
+/// Beside the Marks heading when only the pieces' marks fit.
+pub const MAP_MORE_MARKS: &str = "↓ more: all marks";
+
+/// The map behind `?` (§9.8, point 2; as built (e)), one screen: where
+/// things are, then three groups under bold headings — Keys, the rows in
+/// the left pane with the project's own names, and the marks the tree
+/// uses. `↓` opens the long page. `room`: the rows it may take (blank rows
+/// between the groups when they fit).
+pub fn help_map_page(app: &App, width: usize, room: usize) -> Vec<Line<'static>> {
+    popup::map_page(app, width, room)
 }
 
 /// The tool screen's kinds of row, with its own names where it has them.
@@ -5904,56 +5928,6 @@ fn project_map_rows(app: &App) -> Vec<(String, &'static str)> {
     ]
 }
 
-/// `label` then `text` from column `col`, the text wrapped under itself;
-/// too narrow for that (under 60 columns, or the label past half the
-/// width), the label on its own row and the text under it, indented two.
-fn hanging(label: &str, text: &str, col: usize, width: usize) -> Vec<Line<'static>> {
-    let label_w = width_of(label);
-    if (width < 60 && col > 10) || col * 2 > width || label_w + 1 > col {
-        let mut rows = vec![Line::from(label.to_string())];
-        for row in word_wrap(text, width.saturating_sub(2).max(1)) {
-            rows.push(Line::from(format!("  {row}")));
-        }
-        return rows;
-    }
-    word_wrap(text, width - col)
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let head = if i == 0 {
-                format!("{label}{}", " ".repeat(col - label_w))
-            } else {
-                " ".repeat(col)
-            };
-            Line::from(format!("{head}{row}"))
-        })
-        .collect()
-}
-
-/// `items` joined by `sep`, as many to a row as fit `width`, never one
-/// cut between two rows.
-fn packed(items: &[&str], sep: &str, width: usize, style: Style) -> Vec<Line<'static>> {
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    for it in items {
-        let next = if row.is_empty() {
-            (*it).to_string()
-        } else {
-            format!("{row}{sep}{it}")
-        };
-        if width_of(&next) > width && !row.is_empty() {
-            rows.push(Line::from(Span::styled(std::mem::take(&mut row), style)));
-            row = (*it).to_string();
-        } else {
-            row = next;
-        }
-    }
-    if !row.is_empty() {
-        rows.push(Line::from(Span::styled(row, style)));
-    }
-    rows
-}
-
 /// The left pane's width, fixed in the settings file (fix pass, item 8).
 pub const HELP_FILES_WIDTH: &str =
     "Left pane too narrow or too wide? files_width = 40 at the top of cockpit.toml fixes it.";
@@ -6002,14 +5976,32 @@ fn help_rows(
     }
     rows.push(Line::from(""));
     rows.push(Line::from(Span::styled("Keys", section_role())));
+    // Each key in the accent, its meaning plain and wrapped under itself
+    // (as built (e) of §9.8).
+    let hang = if width >= 60 { 19 } else { 2 };
     for (k, v) in HELP_KEYS {
-        rows.extend(wrapped(&format!("{k:<18} {v}"), width, Style::default()));
+        rows.extend(popup::led(
+            &format!("{k:<18} {v}"),
+            k,
+            accent(),
+            Style::default(),
+            width,
+            hang,
+        ));
     }
     rows.push(Line::from(""));
     rows.push(Line::from(Span::styled("States", section_role())));
     rows.extend(wrapped(HELP_WORDS, width, Style::default()));
+    // Each mark exactly as the tree draws it, its words plain.
     for (g, v) in HELP_LEGEND {
-        rows.extend(wrapped(&format!("{g:<3} {v}"), width, Style::default()));
+        rows.extend(popup::led(
+            &format!("{g:<3} {v}"),
+            g,
+            glyph_style(g),
+            Style::default(),
+            width,
+            4,
+        ));
     }
     rows.push(Line::from(""));
     rows.push(Line::from(Span::styled("Features", section_role())));
@@ -6017,7 +6009,14 @@ fn help_rows(
         rows.extend(wrapped(l, width, Style::default()));
     }
     for (g, v) in HELP_FEATURE_LEGEND {
-        rows.extend(wrapped(&format!("{g:<3} {v}"), width, Style::default()));
+        rows.extend(popup::led(
+            &format!("{g:<3} {v}"),
+            g,
+            glyph_style(g),
+            Style::default(),
+            width,
+            4,
+        ));
     }
     // Why a scenario cannot run, and what to do (§6.1's table).
     rows.extend(wrapped(
@@ -6026,10 +6025,14 @@ fn help_rows(
         Style::default(),
     ));
     for reason in harness_core::features::SkipReason::ALL {
-        rows.extend(wrapped(
+        // The term in the label role, what to do plain.
+        rows.extend(popup::led(
             &format!("  {} — {}", reason.words(), reason.what_to_do()),
-            width,
+            &format!("  {}", reason.words()),
             label_role(),
+            Style::default(),
+            width,
+            4,
         ));
     }
     rows.push(Line::from(""));
@@ -6038,7 +6041,14 @@ fn help_rows(
         rows.extend(wrapped(l, width, Style::default()));
     }
     for (w, v) in HELP_SPEED_WORDS {
-        rows.extend(wrapped(&format!("  {w} — {v}"), width, label_role()));
+        rows.extend(popup::led(
+            &format!("  {w} — {v}"),
+            &format!("  {w}"),
+            label_role(),
+            Style::default(),
+            width,
+            4,
+        ));
     }
     rows.push(Line::from(""));
     if let Some(why) = chat {
@@ -6056,8 +6066,28 @@ fn help_rows(
         }
         rows.push(Line::from(""));
     }
-    for l in HELP_ROUTES {
-        rows.extend(wrapped(l, width, Style::default()));
+    // Its first line heads the group; each route's command in the label
+    // role, what it does plain.
+    for (i, l) in HELP_ROUTES.iter().enumerate() {
+        if i == 0 {
+            rows.push(popup::group(l));
+            continue;
+        }
+        match l
+            .trim_start()
+            .starts_with("harness")
+            .then(|| l.split_once(": "))
+        {
+            Some(Some((term, _))) => rows.extend(popup::led(
+                l,
+                term,
+                label_role(),
+                Style::default(),
+                width,
+                4,
+            )),
+            _ => rows.extend(wrapped(l, width, Style::default())),
+        }
     }
     (rows, toggle)
 }
@@ -6184,7 +6214,13 @@ fn draw_menu(frame: &mut Frame, app: &mut App, area: Rect, m: &Menu) {
     // Accept's picker: its question and the model's advice above the
     // items.
     for n in &m.note {
-        rows.extend(wrapped(n, inner_w, Style::default()));
+        // A choice Space opened says so as the menu's heading (as built
+        // (e) of §9.8).
+        if n == crate::app::SPACE_CHOICE || n == crate::app::SPACE_CHOICES {
+            rows.push(popup::group(&clip(n, inner_w)));
+        } else {
+            rows.extend(wrapped(n, inner_w, Style::default()));
+        }
     }
     if !m.note.is_empty() {
         rows.push(Line::from(""));
@@ -6224,10 +6260,17 @@ fn draw_menu(frame: &mut Frame, app: &mut App, area: Rect, m: &Menu) {
             if it.model {
                 why.push_str(" · uses a model");
             }
-            rows.push(Line::from(Span::styled(
-                ellipsis(&format!("    ↳ {why}"), inner_w),
-                label_role(),
-            )));
+            // `↳ recommended:` in the accent with its item, the reason in
+            // the label role.
+            let line = ellipsis(&format!("    ↳ {why}"), inner_w);
+            let lead = "    ↳ recommended:";
+            rows.push(Line::from(match line.strip_prefix(lead) {
+                Some(rest) => vec![
+                    Span::styled(lead, accent()),
+                    Span::styled(rest.to_string(), label_role()),
+                ],
+                None => vec![Span::styled(line, label_role())],
+            }));
         }
     }
     let items_h = (rows.len() as u16 + 2).min(area.height);
@@ -6305,8 +6348,10 @@ fn draw_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
     if title_w + 2 > inner_w {
         rows.extend(wrapped(&c.title, inner_w, bold()));
     }
+    // A labelled line's label in the label role (`Writes:`), the rest
+    // plain (as built (e) of §9.8).
     for b in &c.body {
-        rows.extend(wrapped(b, inner_w, Style::default()));
+        rows.extend(popup::labelled(b, inner_w));
     }
     if let crate::app::Purpose::Act(p) = &c.purpose {
         if let Some(text) = p.chat.as_ref().and_then(|t| t.answer.as_deref()) {
@@ -6613,7 +6658,11 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             // as tall as it needs, the screen less two rows.
             let most = if app.in_project_view() { 80 } else { MAP_WIDE };
             let width = area.width.saturating_sub(2).clamp(40, most).min(area.width);
-            let rows = help_map_page(app, width.saturating_sub(2) as usize);
+            let rows = help_map_page(
+                app,
+                width.saturating_sub(2) as usize,
+                usize::from(area.height.saturating_sub(4)),
+            );
             let rect = centered(
                 area,
                 width,
@@ -6622,7 +6671,7 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             overlay(
                 frame,
                 rect,
-                " Help ",
+                MAP_TITLE,
                 &rows,
                 0,
                 Some("↓ more · any other key closes"),
@@ -6639,10 +6688,8 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             // Drawn like a dialog (its panel, its frame), without buttons.
             let width = DIALOG_COLUMNS.min(area.width.saturating_sub(2));
             let inner_w = width.saturating_sub(2) as usize;
-            let mut rows: Vec<Line<'static>> = Vec::new();
-            for l in &lines {
-                rows.extend(wrapped(l, inner_w, Style::default()));
-            }
+            // Every card the same shape (as built (e) of §9.8).
+            let rows = popup::card_rows(app, &lines, inner_w);
             let height = (rows.len() as u16 + 2)
                 .min(area.height.saturating_sub(2))
                 .max(5);
@@ -6721,30 +6768,60 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                     (None, true) => (good(), "✓"),
                     (None, false) => (bad(), "✗"),
                 };
+                // The mark in its state colour, the name bold (as built (e)
+                // of §9.8).
+                let mut name = bold();
                 if i == selected {
                     style = style.patch(selected_row());
+                    name = name.patch(selected_row());
                 }
                 // The plain name alone, then what the check proves (fix 22
                 // of the newcomer walk); the internal name sits in the
                 // detail below.
-                rows.extend(wrapped(
+                rows.extend(popup::led(
                     &format!("{mark} {}", check_words(&c.name)),
-                    inner,
+                    mark,
                     style,
+                    name,
+                    inner,
+                    2,
                 ));
                 // Each sentence once, under the first check it is about
-                // (the three whole-program runs, every scenario).
+                // (the three whole-program runs, every scenario): plain,
+                // indented under its check.
                 if let Some(proves) =
                     crate::narrate::check_proves(&c.name).filter(|p| !said.contains(p))
                 {
                     said.push(proves);
-                    rows.extend(wrapped(&format!("    {proves}"), inner, label_role()));
+                    rows.extend(popup::led(
+                        &format!("    {proves}"),
+                        "",
+                        Style::default(),
+                        Style::default(),
+                        inner,
+                        4,
+                    ));
                 }
                 if let Some(why) = why {
-                    rows.extend(wrapped(&format!("    not run: {why}"), inner, label_role()));
+                    rows.extend(popup::led(
+                        &format!("    not run: {why}"),
+                        "    not run:",
+                        attention(),
+                        label_role(),
+                        inner,
+                        4,
+                    ));
                 }
                 if let Some(note) = feature_check_note(app, &v.unit, &c.name, c.passed) {
-                    rows.extend(wrapped(&format!("    {note}"), inner, label_role()));
+                    // Indented under its check, as what it proves is.
+                    rows.extend(popup::led(
+                        &format!("    {note}"),
+                        "",
+                        label_role(),
+                        label_role(),
+                        inner,
+                        4,
+                    ));
                 }
             }
             if !v.inputs.features_skipped.is_empty() {
@@ -6771,20 +6848,33 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                     inner,
                     label_role(),
                 ));
+                // A failed check's detail in the attention colour, under its
+                // `✗` and name in the line above.
+                let style = if check.passed {
+                    Style::default()
+                } else {
+                    attention()
+                };
                 for raw in check.detail.lines() {
-                    rows.extend(wrapped(raw, inner, Style::default()));
+                    rows.extend(wrapped(raw, inner, style));
                 }
             }
             // The day of the check, in the title (fix 22 of the newcomer
             // walk).
+            // The day in the label role (as built (e) of §9.8).
             let title = match verdict_day(app) {
-                Some(day) => format!(" The checks · {day} "),
-                None => " The checks ".to_string(),
+                Some(day) => Line::from(vec![
+                    Span::styled(" The checks · ", section_role()),
+                    // The frame's bold is the section's, not the day's.
+                    Span::styled(day, label_role().remove_modifier(Modifier::BOLD)),
+                    Span::styled(" ", section_role()),
+                ]),
+                None => Line::from(Span::styled(" The checks ", section_role())),
             };
-            let shown = overlay(
+            let shown = overlay_titled(
                 frame,
                 rect,
-                &title,
+                title,
                 &rows,
                 scroll,
                 Some("↑↓ check · Esc"),
@@ -7031,14 +7121,17 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_hints(frame, app, hint);
     // A dialog, a menu or the help stands out: everything behind it but the
     // key bar (which names the box's own keys) in the backdrop (§9.4).
+    // A menu's line under it (what the highlighted item does, its `Not
+    // now: …`) is the menu's own, as the key bar is: kept bright (as built
+    // (e) of §9.8).
+    let menu_line = matches!(app.mode, Mode::Menu(_))
+        && menu_reason_rows(app, usize::from(area.width)).is_some();
+    let keep = if menu_line { act1.y } else { hint.y };
     if matches!(
         app.mode,
         Mode::Dialog(_) | Mode::Menu(_) | Mode::Help { .. } | Mode::Explain { .. }
     ) {
-        backdrop(
-            frame,
-            Rect::new(area.x, area.y, area.width, hint.y - area.y),
-        );
+        backdrop(frame, Rect::new(area.x, area.y, area.width, keep - area.y));
     }
     draw_overlay(frame, app, area);
 }
@@ -7097,6 +7190,8 @@ pub(crate) mod tests {
     mod map;
     /// The fixes from the newcomer walk (§9.8, 2026-12-02).
     mod newcomer;
+    /// The popups read like the panes (§9.8, as built (e)).
+    mod popups;
     /// The Project view (pass 3 of the 2026-10-18 critique).
     mod project;
     /// The guards while a question is open (2026-11-27).
@@ -7197,7 +7292,7 @@ pub(crate) mod tests {
         "✓", "✗", "⚠", "!", "?", "◐", "⚑", "↻", "◉", "–", "●", "✓?", "◇",
     ];
     /// …or the words that say a state.
-    const STATE_WORDS: [&str; 25] = [
+    const STATE_WORDS: [&str; 26] = [
         // The speed budget's (docs/SPEED-BUDGET-DESIGN.md §2).
         "over your budget",
         "you accepted it",
@@ -7224,6 +7319,9 @@ pub(crate) mod tests {
         "rejected",
         "limit",
         "nothing from the model",
+        // A greyed menu item's reason, under the menu (as built (e) of
+        // §9.8).
+        "not now",
     ];
 
     /// One run of a row: cells side by side with the same colour.
@@ -7387,13 +7485,18 @@ pub(crate) mod tests {
                 .any(|t| STATE_MARKS.contains(&t) || t.starts_with(['✓', '✗', '⚠', '–']))
                 || STATE_WORDS.iter().any(|w| lower.contains(w))
         };
-        // Paragraphs: (x, fg) → (text so far, its first row).
-        let mut open: Vec<(u16, Color, String, u16)> = Vec::new();
+        // Paragraphs: (x, fg) → (text so far, its first row, whether it
+        // reached its row's end). A run at a row's start goes on from one
+        // that reached the end of the row above (the line under a menu,
+        // said over the two status rows).
+        type Open = (u16, Color, String, u16, bool);
+        let mut open: Vec<Open> = Vec::new();
         let mut done: Vec<(String, u16)> = Vec::new();
         let mut accents: Vec<(String, u16)> = Vec::new();
         for y in 0..buffer.area.height {
-            let mut next: Vec<(u16, Color, String, u16)> = Vec::new();
-            for r in runs(buffer, y) {
+            let mut next: Vec<Open> = Vec::new();
+            let row = runs(buffer, y);
+            for (i, r) in row.iter().enumerate() {
                 if r.text.trim().is_empty() {
                     continue;
                 }
@@ -7403,7 +7506,17 @@ pub(crate) mod tests {
                 if !states.contains(&Some(r.fg)) {
                     continue;
                 }
-                let (mut text, first) = match open.iter().position(|o| o.0 == r.x && o.1 == r.fg) {
+                let to_end = row[i + 1..].iter().all(|r| r.text.trim().is_empty());
+                let at = open
+                    .iter()
+                    .position(|o| o.0 == r.x && o.1 == r.fg)
+                    .or_else(|| {
+                        let lead = r.text.len() - r.text.trim_start().len();
+                        (r.x as usize + lead <= 1)
+                            .then(|| open.iter().position(|o| o.1 == r.fg && o.4))
+                            .flatten()
+                    });
+                let (mut text, first) = match at {
                     Some(i) => {
                         let o = open.remove(i);
                         (o.2, o.3)
@@ -7412,7 +7525,7 @@ pub(crate) mod tests {
                 };
                 text.push(' ');
                 text.push_str(r.text.trim());
-                next.push((r.x, r.fg, text, first));
+                next.push((r.x, r.fg, text, first, to_end));
             }
             done.extend(open.drain(..).map(|o| (o.2, o.3)));
             open = next;
@@ -7446,6 +7559,12 @@ pub(crate) mod tests {
             "{name} ({}): more than one journey stage in the accent: {journey:?} {journey_short:?}",
             theme.name()
         );
+        // The recommended item's `↳ recommended:` is its own (as built (e)
+        // of §9.8).
+        let accents: Vec<_> = accents
+            .into_iter()
+            .filter(|(t, _)| !t.starts_with("↳ recommended:"))
+            .collect();
         let (next, items): (Vec<_>, Vec<_>) = accents
             .iter()
             .partition(|(t, _)| t == "Next step:" || t == "Next:");
@@ -9086,7 +9205,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
     fn a_double_click_to_dismiss_only_dismisses() {
         let mut app = app("mdismiss");
         let t = Instant::now();
-        render(&mut app, 120, 30);
+        // 40 rows: the map with its groups apart stays below the unit's
+        // row (as built (e) of §9.8).
+        render(&mut app, 120, 40);
         // The unit's row, left of the menu and of Help.
         let unit = (3, spot(&app, &Hit::Row(Selection::Unit("u-lib".into()))).1);
         for open in [
@@ -9098,9 +9219,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             },
         ] {
             open(&mut app);
-            render(&mut app, 120, 30);
+            render(&mut app, 120, 40);
             click(&mut app, unit, t);
-            render(&mut app, 120, 30);
+            render(&mut app, 120, 40);
             click(&mut app, unit, t + ms(150));
             assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
         }
@@ -10037,7 +10158,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(screen.contains(" i what is this? "), "{screen}");
         app.mode = Mode::Help { scroll: 0 };
         let help = text(&render(&mut app, 160, 40));
-        assert!(help.contains("i what is this row"), "{help}");
+        assert!(help.contains("i  what is this row"), "{help}");
         app.mode = Mode::Normal;
         // A narrow line takes a shorter form of the sentence, whole.
         app.select(Selection::Unit("u-lib".into()));

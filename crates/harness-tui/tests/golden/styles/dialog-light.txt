@@ -25,7 +25,8 @@
 │           │Writes: the judge's check of u-lib and its status in the plan; changes no │           │
   @0-11 fg 242 NONE "│"
   @12-12 fg 25 bg 254 BOLD "│"
-  @13-86 fg - bg 254 NONE "Writes: the judge's check of u-lib and its status in the plan; changes no"
+  @13-19 fg 238 bg 254 NONE "Writes:"
+  @20-86 fg - bg 254 NONE "the judge's check of u-lib and its status in the plan; changes no"
   @87-87 fg 25 bg 254 BOLD "│"
   @88-99 fg 242 NONE "│"
 │           │code.                                                                     │o date     │

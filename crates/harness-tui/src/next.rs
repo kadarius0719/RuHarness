@@ -53,6 +53,10 @@ pub const DONE_LEAD: &str = "Done as far as this version goes";
 /// What the Next line ends with when Space does its step.
 pub const SPACE_SUFFIX: &str = " — press Space";
 
+/// What it ends with while the chat has the keyboard: Space types there
+/// (as built (e) of §9.8).
+pub const SPACE_SUFFIX_CHAT: &str = " — Tab to the list, then Space";
+
 impl Advice {
     /// The step lives on `sel`.
     pub fn at(mut self, sel: Selection) -> Self {
@@ -152,6 +156,17 @@ impl App {
     /// a command is running), and the tool is not done.
     pub fn space_does(&self, a: &Advice) -> bool {
         a.has_step() && !self.running && !a.is_done()
+    }
+
+    /// The ending of a Next line Space does: ` — press Space` in the Files
+    /// and View panes; ` — Tab to the list, then Space` while the chat has
+    /// the keyboard, where Space types a space.
+    pub fn space_suffix(&self) -> &'static str {
+        if self.focus == crate::app::Focus::Chat {
+            SPACE_SUFFIX_CHAT
+        } else {
+            SPACE_SUFFIX
+        }
     }
 
     /// [`TOOL_DONE`], then `; 2 stay in C (i on each says why)` when pieces

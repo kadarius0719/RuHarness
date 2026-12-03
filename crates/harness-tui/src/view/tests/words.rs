@@ -154,7 +154,7 @@ fn no_screen_says_the_harnesss_own_names() {
     };
     let mut rows = 0;
     each_fixture("words-walk", |app, label| {
-        for l in help_map_page(app, 76) {
+        for l in help_map_page(app, 76, 20) {
             check(label, "the map", &line_text(&l));
         }
         for sel in rows_of(app) {
@@ -165,7 +165,7 @@ fn no_screen_says_the_harnesss_own_names() {
         }
     });
     each_project_screen("words-walk", |app, label| {
-        for l in help_map_page(app, 76) {
+        for l in help_map_page(app, 76, 20) {
             check(label, "the map", &line_text(&l));
         }
         for sel in project_rows(app) {
@@ -200,7 +200,7 @@ fn no_screen_says_the_harnesss_own_names() {
         "Map the project",
         "Set the speed budget…",
         "Keys",
-        "Where things are",
+        "What the list shows",
         "What the states mean",
     ] {
         assert!(seen.contains(want), "never read: {want}");

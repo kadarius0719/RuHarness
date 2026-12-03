@@ -62,7 +62,7 @@ pub fn explain(app: &App, sel: &Selection) -> Explained {
     if let Some(next) = app.pane_next(sel) {
         e.card.truncate(7);
         let suffix = if app.space_does(&next) {
-            crate::next::SPACE_SUFFIX
+            app.space_suffix()
         } else {
             ""
         };

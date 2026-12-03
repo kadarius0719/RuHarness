@@ -1,0 +1,123 @@
+┌ Files ───────────────┐┌ harness-tui-popup-map-dump-0000000000 · its one piece┐
+  @0-79 fg - DIM "┌ Files ───────────────┐┌ harness-tui-popup-map-dump-0000000000 · its one piece┐"
+│┌ Help · Where things are ───────────────────────────────────────────────────┐│
+  @0-0 fg - DIM "│"
+  @1-78 fg - BOLD "┌ Help · Where things are ───────────────────────────────────────────────────┐"
+  @79-79 fg - DIM "│"
+││The left pane lists your project; the middle pane shows the row you are on. ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││The judge: the harness's own checks that the Rust behaves like the C.       ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││Keys                                                                        ││
+  @0-0 fg - DIM "│"
+  @1-5 fg - BOLD "│Keys"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Space  does the next step (a menu when the step is a choice)              ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-8 fg - BOLD | UNDERLINED "Space"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Enter  shows everything you can do with the row you are on                ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-8 fg - BOLD | UNDERLINED "Enter"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  ↑↓   move   Tab  other pane   i  what is this row   L  what happened      ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-5 fg - BOLD | UNDERLINED "↑↓"
+  @16-18 fg - BOLD | UNDERLINED "Tab"
+  @34-34 fg - BOLD | UNDERLINED "i"
+  @56-56 fg - BOLD | UNDERLINED "L"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Esc  back   ?    this map     q  quit                                     ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-6 fg - BOLD | UNDERLINED "Esc"
+  @16-16 fg - BOLD | UNDERLINED "?"
+  @34-34 fg - BOLD | UNDERLINED "q"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││Rows                                                                        ││
+  @0-0 fg - DIM "│"
+  @1-5 fg - BOLD "│Rows"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  harness-tui-popup-map-dump-0000000000                                     ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││    the program you move to Rust: scan, plan, re-check                      ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Pieces             the parts of its C; each moves to Rust by itself       ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││    u-lib            a piece: its test program, its Rust, its speed         ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││      Rust           the Rust it uses now, beside the C it replaces         ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││      a-13c9         one try at its Rust: accept, compare or go back to it  ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Features           what your program does, checked on the real program    ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Speed              the C against the Rust on your workloads; your budget  ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  folders and files  the C source; a function beside its Rust               ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││Marks   ↓ more: all marks                                                   ││
+  @0-0 fg - DIM "│"
+  @1-6 fg - BOLD "│Marks"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+└│  ✓ done     ✓? accept it  ◐ tried  ◈ test ready  ◇ no test    ⚠ attention  │┘
+  @0-0 fg - DIM "└"
+  @1-1 fg - BOLD "│"
+  @29-29 fg - BOLD "◐"
+  @65-65 fg - BOLD "⚠"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "┘"
+ │  ✗ failing  ⚑  waiting    … busy   · stays C     ⊘ set aside               │
+  @1-1 fg - BOLD "│"
+  @4-4 fg - BOLD "✗"
+  @15-15 fg - BOLD "⚑"
+  @78-78 fg - BOLD "│"
+ └ ↓ more · any other key closes ─────────────────────────────────────────────┘
+  @1-78 fg - BOLD "└ ↓ more · any other key closes ─────────────────────────────────────────────┘"
+ ↑↓ scroll   m turn mouse off   any other key close
+  @0-2 fg - BOLD "↑↓"
+  @12-13 fg - BOLD "m"
+  @31-44 fg - BOLD "any other key"

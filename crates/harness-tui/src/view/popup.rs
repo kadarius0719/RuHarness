@@ -1,0 +1,386 @@
+//! The popups read like the panes (docs/COCKPIT-WRAPPER-DESIGN.md §9.8, as
+//! built (e)): a bold heading in the section role for each group, the lines
+//! of a group under it; a key in the accent; a mark exactly as the tree
+//! draws it; a name or a label in the label role, its words plain; the Next
+//! line as the pane draws it. Every style is a role's, so the four themes
+//! follow; in mono the headings' bold and the grouping carry it.
+
+use super::*;
+
+/// A group's heading in a popup: the section role (bold, and its colour in
+/// the coloured themes).
+pub(super) fn group(text: &str) -> Line<'static> {
+    Line::from(Span::styled(text.to_string(), section_role()))
+}
+
+/// The words that label `line`: those before its first `: `, when they are
+/// a label (`Now`, `Its Rust`, `Where it came from`, `Writes`) and not the
+/// start of a sentence — at most five words, starting with a capital, no
+/// dash, comma, bracket or stop in them.
+pub(super) fn label_of(line: &str) -> Option<&str> {
+    let (head, _) = line.split_once(": ")?;
+    let ok = head.chars().next().is_some_and(char::is_uppercase)
+        && head.split(' ').count() <= 5
+        && head.chars().count() <= 30
+        && !head.contains(['—', ',', '(', '.', ';', '/', '`', '<', '-'])
+        && head != "Next";
+    ok.then_some(head)
+}
+
+/// `text` cut after its first `cells` display columns.
+fn split_cells(text: &str, cells: usize) -> (String, String) {
+    let (mut head, mut tail) = (String::new(), String::new());
+    let mut col = 0;
+    graphemes(text, |g, w| {
+        if col + w <= cells && tail.is_empty() {
+            head.push_str(g);
+        } else {
+            tail.push_str(g);
+        }
+        col += w;
+        true
+    });
+    (head, tail)
+}
+
+/// `text` word-wrapped to `width`, its first words — `lead`, a prefix of it
+/// — in `lead_style` and the rest in `rest`. Its leading spaces indent
+/// every row; the rows after the first start at column `hang` (or at that
+/// indent, whichever is further).
+pub(super) fn led(
+    text: &str,
+    lead: &str,
+    lead_style: Style,
+    rest: Style,
+    width: usize,
+    hang: usize,
+) -> Vec<Line<'static>> {
+    let body = text.trim_start_matches(' ');
+    let indent = (text.len() - body.len()).min(width / 2);
+    let lead = lead.trim_start_matches(' ');
+    let hang = if hang * 2 > width {
+        indent
+    } else {
+        hang.max(indent)
+    };
+    let mut left = width_of(&display::line(lead));
+    word_wrap(body, width.saturating_sub(hang).max(1))
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let pad = " ".repeat(if i == 0 { indent } else { hang });
+            let (head, tail) = split_cells(&row, left);
+            // A lead longer than the row goes on in the next, past the
+            // space the wrap took.
+            left = left.saturating_sub(width_of(&head) + 1);
+            let mut spans = Vec::new();
+            if !pad.is_empty() {
+                spans.push(Span::raw(pad));
+            }
+            if !head.is_empty() {
+                spans.push(Span::styled(head, lead_style));
+            }
+            if !tail.is_empty() {
+                spans.push(Span::styled(tail, rest));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// A line that may be labelled (a card's or a dialog's): its label in the
+/// label role, the rest plain; any other line plain.
+pub(super) fn labelled(line: &str, width: usize) -> Vec<Line<'static>> {
+    match label_of(line) {
+        Some(label) => led(
+            line,
+            &format!("{label}:"),
+            label_role(),
+            Style::default(),
+            width,
+            0,
+        ),
+        None => wrapped(line, width, Style::default()),
+    }
+}
+
+/// One entry of a grid of aligned columns: its head (a key in the accent,
+/// a mark in its state colour) and its plain words.
+pub(super) struct Cell {
+    /// The key or the mark.
+    pub head: String,
+    /// Its style.
+    pub style: Style,
+    /// What it means.
+    pub words: String,
+}
+
+/// `cells` in aligned columns, row by row, as many across as fit `width`
+/// (at most `most`), each row indented `indent`: a head padded to its
+/// column's widest, `sep` spaces, the words padded to theirs, `gap` spaces
+/// to the next column. One across when nothing more fits.
+pub(super) fn grid(
+    cells: &[Cell],
+    indent: usize,
+    sep: usize,
+    gap: usize,
+    width: usize,
+    most: usize,
+) -> Vec<Line<'static>> {
+    let n = cells.len();
+    for across in (1..=most.min(n)).rev() {
+        let mut heads = vec![0; across];
+        let mut words = vec![0; across];
+        for (i, c) in cells.iter().enumerate() {
+            heads[i % across] = heads[i % across].max(width_of(&c.head));
+            words[i % across] = words[i % across].max(width_of(&c.words));
+        }
+        let total = indent
+            + heads
+                .iter()
+                .zip(&words)
+                .map(|(h, w)| h + sep + w)
+                .sum::<usize>()
+            + gap * (across - 1);
+        if total > width && across > 1 {
+            continue;
+        }
+        return cells
+            .chunks(across)
+            .map(|row| {
+                let mut spans = vec![Span::raw(" ".repeat(indent))];
+                for (c, cell) in row.iter().enumerate() {
+                    let head_pad = heads[c].saturating_sub(width_of(&cell.head));
+                    spans.push(Span::styled(cell.head.clone(), cell.style));
+                    spans.push(Span::raw(" ".repeat(head_pad + sep)));
+                    let last = c + 1 == row.len();
+                    let words = if across == 1 {
+                        ellipsis(&cell.words, width.saturating_sub(indent + heads[0] + sep))
+                    } else if last {
+                        cell.words.clone()
+                    } else {
+                        let pad = words[c].saturating_sub(width_of(&cell.words)) + gap;
+                        format!("{}{}", cell.words, " ".repeat(pad))
+                    };
+                    spans.push(Span::raw(words));
+                }
+                Line::from(spans)
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+/// A key in the accent, bold, then its meaning plain, the meaning's rows
+/// under itself (`Space  does the next step …`), indented `indent`.
+pub(super) fn key_line(
+    key: &str,
+    meaning: &str,
+    indent: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let text = format!("{key:<5}  {meaning}");
+    led(
+        &text,
+        key,
+        accent(),
+        Style::default(),
+        width.saturating_sub(indent),
+        7,
+    )
+    .into_iter()
+    .map(|l| {
+        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        spans.extend(l.spans);
+        Line::from(spans)
+    })
+    .collect()
+}
+
+/// A kind of row, as the map lists it: its name (its nesting as leading
+/// spaces) in the label role — a mark before it as the tree draws it —
+/// then its words plain from column `col`, wrapped under themselves; too
+/// narrow for that (under 60 columns, or the name past half the width), the
+/// name on its own row and the words under it, indented two more. Every
+/// row indented `indent`.
+pub(super) fn kind_line(
+    name: &str,
+    words: &str,
+    indent: usize,
+    col: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let pad = " ".repeat(indent);
+    let nest = name.len() - name.trim_start().len();
+    let bare = name.trim_start();
+    let mut head = vec![Span::raw(format!("{pad}{}", " ".repeat(nest)))];
+    match bare.split_once(' ') {
+        Some((mark, rest)) if glyph_style(mark) != muted() && !mark.is_empty() => {
+            head.push(Span::styled(format!("{mark} "), glyph_style(mark)));
+            head.push(Span::styled(rest.to_string(), label_role()));
+        }
+        _ => head.push(Span::styled(bare.to_string(), label_role())),
+    }
+    let name_w = width_of(name);
+    let room = width.saturating_sub(indent);
+    if (room < 60 && col > 10) || col * 2 > room || name_w + 1 > col {
+        let mut rows = vec![Line::from(head)];
+        let under = indent + nest + 2;
+        for row in word_wrap(words, width.saturating_sub(under).max(1)) {
+            rows.push(Line::from(format!("{}{row}", " ".repeat(under))));
+        }
+        return rows;
+    }
+    word_wrap(words, room - col)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            if i == 0 {
+                let mut spans = head.clone();
+                spans.push(Span::raw(format!("{}{row}", " ".repeat(col - name_w))));
+                Line::from(spans)
+            } else {
+                Line::from(format!("{pad}{}{row}", " ".repeat(col)))
+            }
+        })
+        .collect()
+}
+
+/// A Next line as the pane draws it, from its words: `Next:` in the
+/// accent, the sentence bold, the Space ending (` — press Space`, or the
+/// chat's) in the hint's style; a line without the ending, as
+/// [`next_step`] draws it.
+pub(super) fn next_text_rows(app: &App, line: &str, width: usize) -> Vec<Line<'static>> {
+    let suffix = app.space_suffix();
+    match line.strip_suffix(suffix) {
+        Some(head) => next_line_rows(head, suffix, width),
+        None => next_step(line, width),
+    }
+}
+
+/// A card's rows (`i`), every card the same shape so a person learns where
+/// to look: its first line, what the row is, plain; then its labelled
+/// lines, each label in the label role; then the Next line as on the pane;
+/// a blank row between the three parts.
+pub(super) fn card_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut part = 0;
+    for (i, l) in lines.iter().enumerate() {
+        let next = l.starts_with("Next:");
+        let this = if i == 0 {
+            0
+        } else if next {
+            2
+        } else {
+            1
+        };
+        if i > 0 && this != part {
+            rows.push(Line::from(""));
+        }
+        part = this;
+        rows.extend(match this {
+            0 => wrapped(l, width, Style::default()),
+            2 => next_text_rows(app, l, width),
+            _ => labelled(l, width),
+        });
+    }
+    rows
+}
+
+/// The map's groups (§9.8, point 2, as built (e)), each a list of rows: the
+/// opening lines, Keys, the rows (Rows on a tool's screen, What the list
+/// shows on the Project view) and Marks.
+pub(super) fn map_groups(app: &App, width: usize) -> Vec<Vec<Line<'static>>> {
+    let project = app.in_project_view();
+    // Its name, `Where things are`, is on the frame (MAP_TITLE): the
+    // opening lines plain, first.
+    let mut opening = Vec::new();
+    let intro = if project {
+        "The left pane lists what your project builds; the right pane shows the row you are on."
+    } else {
+        "The left pane lists your project; the middle pane shows the row you are on."
+    };
+    opening.extend(wrapped(intro, width, Style::default()));
+    if !project {
+        opening.extend(wrapped(MAP_JUDGE, width, Style::default()));
+    }
+    let mut keys = vec![group("Keys")];
+    for (k, v) in MAP_SPACE_ENTER {
+        keys.extend(key_line(k, v, 2, width));
+    }
+    let cells: Vec<Cell> = MAP_KEYS
+        .iter()
+        .map(|(k, v)| Cell {
+            head: (*k).to_string(),
+            style: accent(),
+            words: (*v).to_string(),
+        })
+        .collect();
+    keys.extend(grid(&cells, 2, 2, 3, width, 4));
+    let mut kinds = vec![group(if project {
+        "What the list shows"
+    } else {
+        "Rows"
+    })];
+    let list = if project {
+        project_map_rows(app)
+    } else {
+        tool_map_rows(app)
+    };
+    // The words' column after the longest name up to 22 columns; a longer
+    // name (a long folder) sits on its own row, its words under it.
+    let col = list
+        .iter()
+        .map(|(l, _)| width_of(l))
+        .filter(|w| *w <= 22)
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for (name, what) in &list {
+        kinds.extend(kind_line(name, what, 2, col, width));
+    }
+    let (marks, more): (Vec<&str>, bool) = if project {
+        (PROJECT_MARKS.to_vec(), false)
+    } else if width + 4 >= usize::from(MAP_WIDE) {
+        (TOOL_MARKS.to_vec(), false)
+    } else {
+        // Narrower than a wide screen's map: the pieces' marks, the rest a
+        // key away (the map stays one screen at 80×24).
+        (TOOL_MARKS[..PIECE_MARKS].to_vec(), true)
+    };
+    let mut head = vec![Span::styled("Marks", section_role())];
+    if more {
+        head.push(Span::styled(format!("   {MAP_MORE_MARKS}"), label_role()));
+    }
+    let mut legend = vec![Line::from(head)];
+    let cells: Vec<Cell> = marks
+        .iter()
+        .map(|m| {
+            let (mark, words) = m.split_once(' ').unwrap_or((m, ""));
+            Cell {
+                head: mark.to_string(),
+                style: glyph_style(mark),
+                words: words.to_string(),
+            }
+        })
+        .collect();
+    legend.extend(grid(&cells, 2, 1, 2, width, 12));
+    vec![opening, keys, kinds, legend]
+}
+
+/// The map's rows in `width` columns: its groups, a blank row between two
+/// when all of it still fits `room` rows (at 80×24 it does not: the
+/// headings and the indentation set the groups apart there).
+pub fn map_page(app: &App, width: usize, room: usize) -> Vec<Line<'static>> {
+    let groups = map_groups(app, width);
+    let total: usize = groups.iter().map(Vec::len).sum();
+    let spaced = total + groups.len() - 1 <= room;
+    let mut rows = Vec::new();
+    for (i, g) in groups.into_iter().enumerate() {
+        if i > 0 && spaced {
+            rows.push(Line::from(""));
+        }
+        rows.extend(g);
+    }
+    rows
+}

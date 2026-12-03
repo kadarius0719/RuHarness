@@ -23,21 +23,27 @@ fn the_map_on_a_tools_screen() {
     for want in [
         "Where things are",
         "The left pane lists your project; the middle pane shows the row you are on.",
-        "Space   does the next step (a menu when the step is a choice)",
+        "Space  does the next step (a menu when the step is a choice)",
         "The judge: the harness's own checks that the Rust behaves like the C.",
-        "Enter   shows everything you can do with the row you are on",
-        "Pieces",
+        "Enter  shows everything you can do with the row you are on",
+        "Keys",
+        "Rows",
+        "Marks   ↓ more: all marks",
+        "  Pieces ",
         "the parts of its C; each moves to Rust by itself",
-        "  u-lib ",
+        "    u-lib ",
         "a piece: its test program, its Rust, its speed",
-        "    Rust",
+        "      Rust",
         "the Rust it uses now, beside the C it replaces",
         "one try at its Rust: accept, compare or go back to it",
         "Features",
         "Speed",
         "folders and files",
-        "✓ done  ✓? accept it  ◐ tried",
-        "↑↓ move · Tab other pane · i what is this row · L what happened",
+        "✓ done",
+        "✓? accept it",
+        "◐ tried",
+        "↑↓   move   Tab  other pane   i  what is this row   L  what happened",
+        "Esc  back   ?    this map     q  quit",
         "↓ more",
     ] {
         assert!(screen.contains(want), "{want}\n{screen}");
@@ -46,14 +52,15 @@ fn the_map_on_a_tools_screen() {
     let tool = node_name(&app, &Selection::Project);
     assert!(screen.contains(&tool), "{tool}\n{screen}");
     assert!(
-        screen.contains("q quit"),
+        screen.contains("⊘ set aside"),
         "the last line in sight:\n{screen}"
     );
     assert!(!screen.contains("↓ more below"), "one screen:\n{screen}");
-    let rows = help_map_page(&app, 76);
+    let rows = help_map_page(&app, 76, 20);
     assert!(
         rows.len() <= 20,
-        "{} rows at 80×24 (the judge's line and two lines of marks, fixes 21 and 22)",
+        "{} rows at 80×24 (the judge's line and two lines of marks, fixes 21 and 22; \
+         the three groups' headings, as built (e))",
         rows.len()
     );
     // ↓: the long page, with the theme and files_width.
@@ -68,7 +75,7 @@ fn the_map_on_a_tools_screen() {
 #[test]
 fn the_map_reads_at_the_narrow_width() {
     let app = app("map-narrow");
-    let rows: Vec<String> = help_map_page(&app, 50)
+    let rows: Vec<String> = help_map_page(&app, 50, 60)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
@@ -76,16 +83,19 @@ fn the_map_reads_at_the_narrow_width() {
         assert!(width_of(r) <= 50, "{r:?}\n{rows:#?}");
     }
     let flat = rows.join("\n");
-    assert!(
-        flat.contains("Pieces\n  the parts of its C; each moves to Rust by itself"),
-        "{flat}"
-    );
-    assert!(flat.contains("✓ done  ✓? accept it"), "{flat}");
+    assert!(flat.contains("  Pieces\n    the parts of its C;"), "{flat}");
+    for m in &TOOL_MARKS[..PIECE_MARKS] {
+        let (g, w) = m.split_once(' ').unwrap();
+        assert!(
+            rows.iter().any(|r| r.contains(g) && r.contains(w)),
+            "{m}\n{flat}"
+        );
+    }
     let mut app = app;
     let screen = map_screen(&mut app, 54, 60);
     assert!(screen.contains("Where things are"), "{screen}");
     assert!(
-        screen.contains("a piece: its test program, its Rust, its"),
+        screen.contains("a piece: its test program, its Rust,"),
         "{screen}"
     );
 }
@@ -107,12 +117,14 @@ fn the_map_on_the_project_view() {
         "Libraries",
         "⚠ needs a decision",
         "✓ links  ⚠ needs a decision  ✗ did not build  · not a tool",
-        "q quit",
+        "q  quit",
+        "What the list shows",
+        "Marks",
     ] {
         assert!(screen.contains(want), "{want}\n{screen}");
     }
     assert!(!screen.contains("What the states mean"), "{screen}");
-    let narrow: Vec<String> = help_map_page(&app, 50)
+    let narrow: Vec<String> = help_map_page(&app, 50, 60)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
@@ -327,8 +339,8 @@ fn no_act_or_item_lacks_a_line() {
 
 /// Fix 21 of the newcomer walk: the map's legend names every mark a
 /// tool's tree can draw — every piece state, every feature state, every
-/// file state, a try's marks — each with a word or two, in two lines on a
-/// 160-column screen.
+/// file state, a try's marks — each with a word or two, in three rows of
+/// aligned columns on a 160-column screen.
 #[test]
 fn the_maps_legend_names_every_mark_the_tree_draws() {
     use crate::featmap::FeatureState as F;
@@ -380,19 +392,24 @@ fn the_maps_legend_names_every_mark_the_tree_draws() {
         let words = m.split(' ').count() - 1;
         assert!((1..=3).contains(&words), "{m}");
     }
-    // Two lines in the map as wide as a 160-column screen draws it.
+    // The map as wide as a 160-column screen draws it: the rows under
+    // its Marks heading, three in aligned columns (two, packed, before as
+    // built (e)); each mark on one of them with its words.
     let app = app("map-legend");
-    let rows: Vec<String> = help_map_page(&app, usize::from(MAP_WIDE) - 2)
+    let rows: Vec<String> = help_map_page(&app, usize::from(MAP_WIDE) - 2, 60)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
-    let legend_rows = rows
-        .iter()
-        .filter(|r| TOOL_MARKS.iter().any(|m| r.contains(m)))
-        .count();
-    assert!(legend_rows <= 2, "{rows:#?}");
-    let flat = rows.join("\n");
+    let at = rows.iter().position(|r| r == "Marks").unwrap();
+    let legend = &rows[at + 1..];
+    assert!(legend.len() <= 3, "{rows:#?}");
     for m in TOOL_MARKS {
-        assert!(flat.contains(m), "{m}\n{flat}");
+        let (g, w) = m.split_once(' ').unwrap();
+        let cut = |r: &String| {
+            r.split(&format!("{g} "))
+                .skip(1)
+                .any(|after| after.trim_start().starts_with(w))
+        };
+        assert!(legend.iter().any(cut), "{m}\n{legend:#?}");
     }
 }

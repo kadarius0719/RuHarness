@@ -125,7 +125,7 @@ Look for: Files on the left with `lzg` as its first row and a summary such as `�
 ?
 ```
 
-Look for: the map, one screen: `Where things are`, what `Space` and `Enter` do, one line per kind of row in the left pane (the tool, `Pieces`, a piece, its `Rust`, a try, `Features`, `Speed`, the folders and files), the four marks (`✓` done, `◇` no test program yet, `⚠` needs attention, `·` stays in C) and the keys that matter; `↓` shows every key and every symbol, each with its meaning, the theme and `files_width`; any other key closes it.
+Look for: the map, one screen, titled `Help · Where things are`: two lines on the panes and the judge, then three groups under bold headings — **Keys** (`Space` and `Enter` first, then `↑↓`, `Tab`, `i`, `L`, `Esc`, `?` and `q` in columns, each key in the accent colour), **Rows** (one line per kind of row in the left pane: the tool, `Pieces`, a piece, its `Rust`, a try, `Features`, `Speed`, the folders and files; the name in grey, what it is in plain text) and **Marks** (each piece mark in the colour the tree gives it, its word beside it; every mark on a wide screen); `↓` shows every key and every symbol, each with its meaning, the theme and `files_width`; any other key closes it.
 
 ```text
 L

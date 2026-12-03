@@ -71,7 +71,11 @@ PALETTE = {"1": "R", "2": "G", "3": "Y", "4": "S", "5": "N", "6": "A", "8": "D",
            "10": "G", "11": "Y", "12": "S", "13": "N",
            "214": "Y", "130": "Y", "114": "G", "28": "G", "203": "R", "160": "R",
            "81": "A", "23": "A", "75": "S", "25": "S", "176": "N", "127": "N",
-           "248": "L", "242": "L", "250": "T", "240": "T", "245": "D", "243": "D"}
+           "248": "L", "242": "L", "250": "T", "240": "T", "245": "D", "243": "D",
+           # The values the palettes moved to for readability on the panel
+           # (theme.rs: dark bad 210, disabled 249; light good 22, bad 124,
+           # attention 94, label 238). 243 is also the dark backdrop.
+           "210": "R", "249": "D", "22": "G", "124": "R", "94": "Y", "238": "L"}
 
 
 def width(ch):

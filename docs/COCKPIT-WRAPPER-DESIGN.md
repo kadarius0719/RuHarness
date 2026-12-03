@@ -1563,6 +1563,43 @@ every hesitation; the triaged findings, one line each:
   the code pane's `the scan predates <file> — run harness scan` note (not a Next line or greyed
   reason) and the core's CLI words for `holds main` (`state status`).
 
+**As built (e): popups read like the panes (2026-12-02).** The person, on the map behind `?`:
+nearly all of it one colour, the two main keys apart from the others, no group named, the
+legend's marks not in their screen colours. The popups now follow the panes' scheme
+(`crates/harness-tui/src/view/popup.rs`), in five lines:
+1. Each group under a bold heading in the section role, its lines indented under it.
+2. A key in the accent (bold); its meaning plain.
+3. A mark drawn by the tree's own `glyph_style`, its word plain; a name or a label (`Now:`,
+   `Its Rust:`, `Writes:`, a check's day, a speed word) in the label role, what it says plain.
+4. A card's three parts: what the row is (plain), its labelled lines, then the Next line as the
+   pane draws it, a blank row between them.
+5. In mono the headings' bold and the indentation carry the grouping; nothing relies on colour.
+- **The map** (both screens): its name moved to the frame (` Help · Where things are `); the
+  opening lines; **Keys** (`Space` and `Enter` on their own lines, then `↑↓ Tab i L Esc ? q` in
+  aligned columns, four across at 80, fewer when narrow; `? this map` is new); **Rows** (on the
+  Project view **What the list shows**), each name in the label role at its tree depth, the
+  Project view's `⚠` in its colour; **Marks** with `↓ more: all marks` beside the heading,
+  aligned columns, three rows of all 24 marks on a wide screen. A blank row between the groups
+  when the screen has the rows for it (not at 80×24, where it fills 20 of 20).
+- **The long page**: keys in the accent, legend marks as the tree draws them, the skip reasons',
+  speed words' and routes' terms in the label role, `Other routes for model work:` a heading.
+- **The checks** (`v`): `✓`/`✗` in the state colour, the name bold, what it proves plain and
+  indented four; `not run:` in the attention colour; a failed check's detail in the attention
+  colour; the title's day in the label role (not bold).
+- **Menus**: a choice Space opened has its `… — choose one:` as the heading; `↳ recommended:` in
+  the accent with its item (the colour rule counts the two as one), the reason in the label
+  role; under the menu, `Not now: …` in the attention colour — the two status rows that carry a
+  menu's line are kept out of the backdrop, as the key bar is (they are the menu's own).
+- **Dialogs**: a labelled body line's label in the label role (`Writes:`); words, command, state
+  line and buttons unchanged.
+- **The Next line in the chat**: with the keyboard in the chat its ending reads ` — Tab to the
+  list, then Space` (Space types there); the hint bar shows `Space next step` only in the panes.
+- Not made to fit: `Takes about N s …` is a sentence, not a label, and stays plain; the model
+  separator already said `Uses a model — can take minutes`; some cards repeat their Next step in
+  a line above it (`Its speed: … — accept it as it is, or change its Rust.` over `Next: … accept
+  it as it is, or Make it faster`): their words were not changed here. The one-accent rule holds
+  on every screen but the map and the long page, where every key is in the accent.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

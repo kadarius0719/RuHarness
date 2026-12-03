@@ -1,0 +1,120 @@
+┌ Project ─────────────┐┌ liblzg · 4 programs found ───────────────────────────┐
+  @0-79 fg - DIM "┌ Project ─────────────┐┌ liblzg · 4 programs found ───────────────────────────┐"
+│┌ Help · Where things are ───────────────────────────────────────────────────┐│
+  @0-0 fg - DIM "│"
+  @1-78 fg - BOLD "┌ Help · Where things are ───────────────────────────────────────────────────┐"
+  @79-79 fg - DIM "│"
+││The left pane lists what your project builds; the right pane shows the row  ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││you are on.                                                                 ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││                                                                            ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││Keys                                                                        ││
+  @0-0 fg - DIM "│"
+  @1-5 fg - BOLD "│Keys"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Space  does the next step (a menu when the step is a choice)              ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-8 fg - BOLD | UNDERLINED "Space"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Enter  shows everything you can do with the row you are on                ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-8 fg - BOLD | UNDERLINED "Enter"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  ↑↓   move   Tab  other pane   i  what is this row   L  what happened      ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-5 fg - BOLD | UNDERLINED "↑↓"
+  @16-18 fg - BOLD | UNDERLINED "Tab"
+  @34-34 fg - BOLD | UNDERLINED "i"
+  @56-56 fg - BOLD | UNDERLINED "L"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Esc  back   ?    this map     q  quit                                     ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-6 fg - BOLD | UNDERLINED "Esc"
+  @16-16 fg - BOLD | UNDERLINED "?"
+  @34-34 fg - BOLD | UNDERLINED "q"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││                                                                            ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││What the list shows                                                         ││
+  @0-0 fg - DIM "│"
+  @1-20 fg - BOLD "│What the list shows"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Map the project     finds the programs your project builds                ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Programs            each program the map found; accept one to start       ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││    t-lzg             a program not accepted yet; whether it links          ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││    a tool            an accepted tool: open it to move it to Rust          ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  Libraries           code the programs share; accepted like a program      ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││  ⚠ needs a decision  two files define the same functions; Accept picks     ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @4-5 fg - BOLD "⚠"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││                                                                            ││
+  @0-0 fg - DIM "│"
+  @1-1 fg - BOLD "│"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+││Marks                                                                       ││
+  @0-0 fg - DIM "│"
+  @1-6 fg - BOLD "│Marks"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "│"
+└│  ✓ links  ⚠ needs a decision  ✗ did not build  · not a tool                │┘
+  @0-0 fg - DIM "└"
+  @1-1 fg - BOLD "│"
+  @13-13 fg - BOLD "⚠"
+  @33-33 fg - BOLD "✗"
+  @78-78 fg - BOLD "│"
+  @79-79 fg - DIM "┘"
+ └ ↓ more · any other key closes ─────────────────────────────────────────────┘
+  @1-78 fg - BOLD "└ ↓ more · any other key closes ─────────────────────────────────────────────┘"
+
+ ↑↓ scroll   m turn mouse off   any other key close
+  @0-2 fg - BOLD "↑↓"
+  @12-13 fg - BOLD "m"
+  @31-44 fg - BOLD "any other key"
