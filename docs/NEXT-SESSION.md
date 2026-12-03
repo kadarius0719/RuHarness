@@ -881,6 +881,32 @@ agents: no PHP support is built into the harness during it.
   the whole library (hex forms, non-ASCII alphabets, numbers past the integer limit go to
   the PHP today), its own tests run against the Rust-backed class, a test program with
   planted bugs (our judge's method), a web server with preloading, Parsedown.
+- **Day two, done (2026-12-02; devtools/php-trial/hashids/, one command re-runs every
+  check: `devtools/php-trial/run.sh sh hashids/checks.sh`; re-run by the session, same).**
+  All of hashids in Rust behind the same class (`Hashids\Hashids`, loaded in place of the
+  library's file; 548 + 145 lines of safe Rust, standard library only, `unsafe` only in the
+  235-line interface file). **The library's own 89 tests pass on it unmodified.** Our
+  judge's method carried over: a test program of 2,078 calls (189,919 bytes of output,
+  every value with its type, every exception's class and message, every notice) is the
+  same byte for byte on both sides, twice; 329,278 random calls the same. **Planted bugs:
+  220 in the PHP; our test program caught 206, then 210 after three holes were closed; the
+  library's own tests caught 192**; the ten survivors are nine changes that change nothing
+  and one unreachable line. **Speed: 4.6 to 26 times faster, slower nowhere** (encode one
+  number 465 ns for 2,327; a new object 1,615 ns for 12,864). Under a web server it works
+  with preloading (`ffi.preload` and `opcache.preload`; the exact settings are in
+  RESULTS.md). **What it cost and showed:** the PHP side of the drop-in is 316 lines, as
+  long as the 308-line class it replaces, because PHP's quirks live there (array keys
+  against positions, numbers past the integer limit, notices that callers may turn into
+  exceptions, which are replayed through PHP's own operator); 3.6 % of the test program's
+  calls and 8 of 329,289 random ones are handed back to the original PHP on purpose
+  (inputs where the original itself misbehaves or depends on mbstring's internals);
+  serialising or dumping the object and subclassing it do not match. **For a product (the
+  list is in RESULTS.md, part 6):** a piece is a class, taken by its public surface; the
+  stub, the C header and most marshalling could be generated; a person must be asked
+  whether notices count, whether subclassing must keep working, and which inputs may be
+  handed back. **Next, to decide with the person:** Parsedown, whose three risks are
+  callers that subclass it, about thirty PCRE regular expressions (a crate would need
+  vetting and a yes), and a test program over a huge input space.
 - *The three risks to watch:* the cost of crossing into Rust; exact behaviour inherited
   from PHP's C extensions (PCRE, mbstring); the parts of an interface that are not strings
   and numbers (exception classes and messages, subclassing, callbacks, arrays).
