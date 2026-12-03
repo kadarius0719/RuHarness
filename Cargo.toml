@@ -46,3 +46,11 @@ tree-sitter-highlight = "0.27"
 # PROC-B-6).
 [profile.dev.package.crossterm]
 overflow-checks = false
+
+# Hashing is the harness's most common heavy step (every file the judge,
+# the map and Speed compare is hashed), and an unoptimised blake3 is many
+# times slower: in the debug builds people run from a checkout, hashing a
+# 41 MB workload input took half a second. Only this one crate is built
+# optimised; everything else stays a normal debug build.
+[profile.dev.package.blake3]
+opt-level = 3

@@ -394,8 +394,16 @@ no spike edits. The live walk on a fresh copy moved u-checksum, u-encode and u-v
    map on the Project view, the tool's done screen, "Stop accepting its speed", the Next
    line with "— press Space". **Open from their look:** popups are hard to read (one
    colour, keys split, no group headings): to do next, with the Next line's "press Space"
-   made truthful while the chat has the keyboard. Noted, not done: "Accept its speed as it
-   is" takes 10 s to record a few numbers.
+   made truthful while the chat has the keyboard (done the same day, as built (e)).
+   **2026-12-03, the person's look at that build:** they accepted u-lz4hc's speed again
+   (recorded; the tool reads "Nothing to do") and sent the help map, a piece's `i` card and
+   the checks list. **"Accept its speed as it is" took 12 s: fixed.** Every stored row
+   re-read and hashed its workload's input (20 rows of one 41 MB file); each workload is
+   now hashed once per command, and blake3 alone is built optimised in debug builds
+   (`perf show`, `perf accept` and `state status` on lz4: 10.5 s to 0.2 s, same output).
+   **In flight, an Opus agent:** the checks list in headed groups with the selected
+   check's detail under its row, the `i` card's labels in a column, `?` on an empty chat
+   line opening the map, the piece card's Speed line on one row when it fits.
    **Then:** the earlier
    figure stored in the row (step 3: "was" survives the next measurement and a restart;
    "no clear gain"), "put it back in C" (its own design), measuring a try before it is

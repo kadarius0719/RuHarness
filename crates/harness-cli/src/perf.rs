@@ -615,13 +615,28 @@ fn read_stored(ctx: &TargetContext, check: bool, allow_unsandboxed: bool) -> Res
         harness_core::hash::unit_crate_file_set_hash(&ctx.root, &ledger.unit_dir(id).join(krate))
             .ok()
     };
+    // Each workload's digest is worked out once, however many rows used the
+    // workload: every piece has a row per workload, and an input may be tens
+    // of megabytes (on lz4, twenty rows of one 41 MB file were read and
+    // hashed twenty times: ten seconds of every `perf show`, `perf accept`
+    // and `state status`).
+    let workload_digests: std::cell::RefCell<std::collections::BTreeMap<String, Option<String>>> =
+        std::cell::RefCell::default();
     let workload_digest = |id: &str| -> Option<String> {
-        let w = workloads.as_ref()?.get(id)?;
-        let bytes = match &w.input {
-            Some(rel) => Some(wl::read_input(&ctx.root, rel).ok()?),
-            None => None,
-        };
-        Some(wl::digest(w, bytes.as_deref()))
+        if let Some(known) = workload_digests.borrow().get(id) {
+            return known.clone();
+        }
+        let digest = workloads.as_ref().and_then(|ws| ws.get(id)).and_then(|w| {
+            let bytes = match &w.input {
+                Some(rel) => Some(wl::read_input(&ctx.root, rel).ok()?),
+                None => None,
+            };
+            Some(wl::digest(w, bytes.as_deref()))
+        });
+        workload_digests
+            .borrow_mut()
+            .insert(id.to_string(), digest.clone());
+        digest
     };
     let mut shown = Vec::new();
     let judge = |rows: &[Row],
