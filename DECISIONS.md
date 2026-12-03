@@ -118,6 +118,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-30 — **Speed on lz4: a slower piece is the person's decision, shown with its numbers** — lz4's first Speed run found one piece, u-lz4hc, 35 % and 63 % slower than the C and the other seven as fast; two notes to the model, each guarded by the judge, brought it to 10 % and 19 % with no `unsafe`; the rule the person set: the harness shows the finding and the choices and the person decides; rows show their own numbers, a re-measure shows what each row was, busy lines name no command
 - 2026-11-30 — **The speed budget: one number per program, three readings, a piece accepted as it is** — an optional budget (2 % at the least) judged on the program as it stands, read as within, over or not sure and never "within" from a stale or noisy row; a slower piece is raised until it is made faster or accepted with the day's figures; a note written by the harness from the measurement alone proven twice on lz4; `unsafe` is not offered and "put it back in C" waits for its own design
 - 2026-12-02 — **An idle cockpit draws nothing: a frame only when something changed** — the loop drew the whole screen on every pass (about 16 a second: 30 to 39 % of a core idle on the person's screen, 21 % measured here); it now draws on a reported change (input, a load, the chat, a child, a command) or when a clock or state on screen moved, at the step it is shown; the input wait is 250 ms when nothing is under way; the tree's widest row is kept for clock-only frames; idle use from 21 % to none measurable
+- 2026-12-03 — **The PHP trial stopped after three steps: yes for a small library, no PHP product now** — hashids moved whole to Rust behind the same PHP class: its own 89 tests, a 2,078-call test program and 329,278 random calls all the same, 210 of 220 planted bugs caught (the library's tests: 192), 4.6 to 26 times faster; Parsedown read and measured, not moved: no piece smaller than the whole conversion pays, and the same output means copying the limits of PHP's pattern engine; the person stopped the trial; the verdict page says where PHP to Rust pays, what a product would be and what would reopen it
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5373,3 +5374,54 @@ before, 4.18 s of processor time in 20 s (21 %); after, 0.00 s in 20 s, 0.01 s i
 dialog open; a key showed at once, a dialog armed by itself and showed "· or click", Esc closed
 it. **Not proven:** the person's own screen with a long chat transcript (`--no-chat` here); a
 live chat's pumping.
+
+## 2026-12-03 — The PHP trial stopped after three steps: yes for a small library, no PHP product now
+
+**Decided (the person, 2026-12-03: "go with your recommendation, stop and write up the PHP
+trial").** The one-week trial of 2026-12-02 ends after three of its steps. No PHP support
+is built into the harness and none is planned. The verdict, for a reader who was not
+there, is one page: docs/PHP-TRIAL-VERDICT.md. The measurements stay beside the code that
+made them: devtools/php-trial/RESULTS.md (the crossing's cost and hashids) and
+devtools/php-trial/PARSEDOWN-READING.md (the reading of Parsedown).
+
+**What the trial answered.** Its question was whether a small PHP library that only
+computes can move to Rust piece by piece behind the same names, be judged our way, and
+come out faster.
+- *A small library: yes.* All of hashids (one 308-line class) runs in Rust behind
+  `Hashids\Hashids`, called through PHP's built-in FFI at about 43 ns a call. The library's
+  own 89 tests pass on it unchanged; a test program of 2,078 calls that prints every value
+  with its type, every exception and every notice is the same byte for byte on both sides;
+  329,278 random calls are the same; of 220 bugs planted in the PHP our test program caught
+  210 and the library's tests 192, the ten left being nine that change nothing and one
+  unreachable line. It is 4.6 to 26 times faster and slower nowhere.
+- *A larger one: not piece by piece.* Parsedown's stages are interleaved and pass nested
+  arrays, so every piece smaller than the whole conversion costs more to cross than it
+  saves; and its output depends on the pattern engine's limits (8,190 characters of
+  emphasis, 3,072 nested brackets), its Unicode tables and its handling of malformed text.
+  Honest size four to six days, with three left.
+
+**Why stop rather than go on.** hashids had already answered the question for a small
+library, and the reading answered the product questions a build of Parsedown would have
+answered, without the build: a piece is a class or a whole entry point; the original file
+stays behind a short check, and what goes back to it is counted; exactness with patterns
+is exactness with one engine, limits included, so it is a decision for the person. The
+gain is where the work is in PHP code itself (hashids' time was arithmetic on strings of
+digits), and small where PHP's speed is already C underneath. The memory safety the idea
+started from is not there to gain: PHP code is memory-safe, and PHP's own memory bugs are
+in its C, which the C path already addresses.
+
+**Rejected.** Parsedown as one piece with hand-written matchers (four to six days, one
+more download, for a result the reading mostly predicts). A half-day gate on
+voku/portable-ascii (its commonest input returns in about the time one crossing takes; it
+stays the cheapest next check if the question comes back). Building any PHP support into
+the harness now (a second product, guessed at four to six weeks, while the C product has
+one larger program behind it and has never been built on Linux).
+
+**Kept from the trial for the C product, as ideas only.** A planted bug that changes
+nothing needs a person's sign-off, with the reason kept. Calls sent back to the original
+are a number worth showing (the "fallback rate" already noted from rust-anything). The
+trial's Rust is the first of ours built and run on Linux, though only that small crate.
+
+**Revisit when** someone brings a PHP code base whose slow part is computation written in
+PHP; or a Rust-written PHP extension is to be tried in place of FFI (the `ext-php-rs`
+crate: vet it and ask first); or the half-day check above is wanted.

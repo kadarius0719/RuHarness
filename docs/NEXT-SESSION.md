@@ -775,7 +775,20 @@ Not taken: shadowing live traffic, privacy-shaped records and the fleet of agent
 coordinator. They answer a service with millions of requests a day and a team; here the program
 is a file on one machine and the reader is one person.
 
-## PHP as a next target (the person, 2026-12-02): an idea, not yet work
+## PHP as a next target (the person, 2026-12-02): tried for three steps, stopped 2026-12-03
+
+**Where it ended (2026-12-03).** The person chose "stop and write up the PHP trial". The
+verdict is one page, docs/PHP-TRIAL-VERDICT.md: yes for a small self-contained library
+(hashids, all of it, every check the same, 4.6 to 26 times faster); not piece by piece for
+a larger one (Parsedown, read and measured only); a PHP product would be a second product
+and is **not to be built now**. No PHP work is planned. What would reopen it is on that
+page (someone with a PHP code base slow in its own PHP code; a real extension in place of
+the built-in calling mechanism, which needs a crate vetted and a yes; a half-day check on
+voku/portable-ascii). The download approval of 2026-12-02 covered the trial only: ask
+again before anything further. The image (1.53 GB) and the downloads (9 MB) are still on
+the machine; removing them is the person's to do. **Next is the C product again**, the
+person's to confirm: the open speed items in item 5, then either "Do it All" step 1 or a
+second C program. The rest of this section is the trial's trail, oldest first.
 
 The person: PHP "still runs everywhere" and "is constantly having issues", so it could be a
 good target, for memory and safety as well as speed. The session's view, given the same day
@@ -921,7 +934,7 @@ agents: no PHP support is built into the harness during it.
   original file serves plain `Parsedown`, and anything that extends it runs the PHP (about
   14 % of installs bring ParsedownExtra). The PHP runs at 10 to 20 MB/s; a faithful Rust
   whole-parse is guessed at 5 to 10 times that. Honest size: 4 to 6 days; three were left.
-  **Put to the person, undecided:** (1) stop and write up (recommended); (2) Parsedown as
+  **Put to the person, who chose (1) on 2026-12-03:** (1) stop and write up (recommended); (2) Parsedown as
   one piece with hand-written matchers, unusual inputs handed back and counted, a
   checkpoint at 64 of 64 fixtures by day four, and one more download to ask for (a PHPUnit
   9.6 file); (3) a half-day gate on voku/portable-ascii, whose work is already C underneath.

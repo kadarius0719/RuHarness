@@ -54,7 +54,11 @@ reference names a step that exists; every `(#anchor)` link names a heading. Prin
 
     python3 -I devtools/guide/gates.py docs/TESTING-GUIDE.md
 
-## php-trial/ — the one-week PHP trial (outside the product)
+## php-trial/ — the PHP trial (outside the product; stopped 2026-12-03)
+
+The verdict is `docs/PHP-TRIAL-VERDICT.md`. Every check of the finished hashids class
+runs with `devtools/php-trial/run.sh sh hashids/checks.sh`; the commands further down are
+day one's.
 
 Not Python: a Docker image (`php:8.3-cli` with FFI and bcmath, plus a Rust toolchain), a Rust
 `cdylib` (standard library only, its own `[workspace]`, all `unsafe` in `src/ffi.rs`, logic

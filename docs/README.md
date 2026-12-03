@@ -19,7 +19,8 @@ built and where the truth lives now. A new document gets a row here, or it is no
 | [FEATURES-DESIGN.md](FEATURES-DESIGN.md) | current | Features and scenarios; governs with SCHEMAS |
 | [FEATURES-PROBE-REDESIGN.md](FEATURES-PROBE-REDESIGN.md) | current | The compiler-guided probe; replaces FEATURES-DESIGN §5.3–§5.4 |
 | [PERF-DESIGN.md](PERF-DESIGN.md) | current | Speed (`harness perf`); governs with SCHEMAS; its Linux text is a plan |
-| [SPEED-BUDGET-DESIGN.md](SPEED-BUDGET-DESIGN.md) | draft | What the harness does when the Rust is slower than the C: a budget, make it faster, accept, back to C; not built |
+| [SPEED-BUDGET-DESIGN.md](SPEED-BUDGET-DESIGN.md) | current | What the harness does when the Rust is slower than the C: a budget, accept, make it faster (built 2026-11-30 to 2026-12-02, its "As built" sections); keeping the earlier figure in the row and "back to C" are not built |
+| [PHP-TRIAL-VERDICT.md](PHP-TRIAL-VERDICT.md) | current | The PHP trial's verdict (2026-12-03): what moving one PHP library to Rust proved, what reading a larger one showed, where it pays, what a PHP product would be, and why not now; nothing of it is in the harness |
 | [PROJECT-MAP-DESIGN.md](PROJECT-MAP-DESIGN.md) | current | The project map; §8 holds what is open, the fuller C–Rust boundary among it |
 | [BEYOND-LEAVES-DESIGN.md](BEYOND-LEAVES-DESIGN.md) | current | A piece that calls other pieces moves: the callees linked as the program stands; from the 2026-10-21 spike |
 | [HEADER-FUNCTIONS-DESIGN.md](HEADER-FUNCTIONS-DESIGN.md) | current | Helpers written `static` in headers: seen by the scan, never a piece, translated as part of each piece that uses them (the lz4 run, 2026-10-30) |

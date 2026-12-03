@@ -1,6 +1,8 @@
 # The speed budget — design (2026-11-30, draft 3)
 
-**Status: draft, not built.** Written after lz4's first Speed run (DECISIONS 2026-11-30),
+**Status: steps 1 and 2 are built (the budget, accepting a piece, Make it faster: see the
+"As built" sections at the end); steps 3 and 4 of section 8 are not.** Written as a draft
+after lz4's first Speed run (DECISIONS 2026-11-30),
 proven in part on a copy of lz4 (section 6), and revised after a critical check against
 the code (section 9). It adds to `docs/PERF-DESIGN.md` and replaces one thing in it: the
 next step of a slower row in §3.11 ("Modify the try with a note about speed (give these
