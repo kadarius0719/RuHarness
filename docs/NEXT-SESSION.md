@@ -907,6 +907,27 @@ agents: no PHP support is built into the harness during it.
   handed back. **Next, to decide with the person:** Parsedown, whose three risks are
   callers that subclass it, about thirty PCRE regular expressions (a crate would need
   vetting and a yes), and a test program over a huge input space.
+- **Day three, a reading only (2026-12-02; devtools/php-trial/PARSEDOWN-READING.md, 510
+  lines; nothing changed or downloaded).** Parsedown **cannot move piece by piece**: its
+  block pass, inline pass and rendering are interleaved through handlers run while
+  rendering, and nested arrays pass between them; every piece smaller than the whole
+  conversion costs more to cross than it saves (measured per stage). **"The same output"
+  reaches into PHP's regular-expression engine**: emphasis longer than 8,190 characters
+  stops being emphasis (the engine's JIT stack), brackets nested past 3,072 stop being a
+  link, a malformed character makes a whole text node vanish, and three patterns follow
+  Unicode 14 tables; of its 28 patterns the `regex` crate cannot express 7, `fancy-regex`
+  cannot express 1 and differs at the edges, and `pcre2` is the C engine itself and still
+  differs on the limits. Subclasses are cheap: a guarded fast path at the top of the
+  original file serves plain `Parsedown`, and anything that extends it runs the PHP (about
+  14 % of installs bring ParsedownExtra). The PHP runs at 10 to 20 MB/s; a faithful Rust
+  whole-parse is guessed at 5 to 10 times that. Honest size: 4 to 6 days; three were left.
+  **Put to the person, undecided:** (1) stop and write up (recommended); (2) Parsedown as
+  one piece with hand-written matchers, unusual inputs handed back and counted, a
+  checkpoint at 64 of 64 fixtures by day four, and one more download to ask for (a PHPUnit
+  9.6 file); (3) a half-day gate on voku/portable-ascii, whose work is already C underneath.
+  **What the trial has shown either way:** for a small library, yes (hashids); for a real
+  one the piece is a whole entry point behind a guarded fast path, and where PHP's speed
+  is already C the gain is small and exactness hard.
 - *The three risks to watch:* the cost of crossing into Rust; exact behaviour inherited
   from PHP's C extensions (PCRE, mbstring); the parts of an interface that are not strings
   and numbers (exception classes and messages, subclassing, callbacks, arrays).
