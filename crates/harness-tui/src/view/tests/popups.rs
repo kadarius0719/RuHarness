@@ -460,6 +460,57 @@ fn the_checks_come_in_groups() {
     assert_eq!(screen.matches("in the judge's record (").count(), 1);
 }
 
+/// The person's look on 2026-12-04, at their 248×97: the checks' box is as
+/// tall as its rows (its last row a check's, not blank), its top where the
+/// tall box's was, no wider than 140 columns; and the page behind it is in
+/// the backdrop, as behind every other box.
+#[test]
+fn the_checks_box_fits_its_rows_and_greys_the_page() {
+    let mut app = app_of("targets/zopfli", "popup-checks-size");
+    app.select(Selection::Unit("u001-katajainen".into()));
+    app.palette = Palette::of(Theme::Dark);
+    key(&mut app, 'v');
+    let buffer = render(&mut app, 248, 97);
+    let (left, top) = find(&buffer, "┌ The checks");
+    let (_, bottom) = find(&buffer, "↑↓ check · Esc");
+    let right = (left..buffer.area.width)
+        .find(|x| buffer[(*x, top)].symbol() == "┐")
+        .expect("the box's corner");
+    assert!(right - left < 140, "{} columns", right - left + 1);
+    assert_eq!(top, 10, "the top of a box of 80 % of 97 rows");
+    let last: String = (left + 1..right)
+        .map(|x| buffer[(x, bottom - 1)].symbol())
+        .collect();
+    assert!(
+        !last.trim().is_empty(),
+        "an empty last row\n{}",
+        text(&buffer)
+    );
+    // The page behind: the left pane's title, no longer bright.
+    let files = find(&buffer, "Files");
+    assert!(files.1 < top, "{files:?}");
+    assert_eq!(look(&buffer, files), role(app.palette, Role::Backdrop));
+    theme::set(Palette::default());
+}
+
+/// A tool's own row in the map (`project · tool name`, often past 22
+/// columns) keeps its words beside it in a wide map, as every other row.
+#[test]
+fn the_maps_own_row_keeps_its_words_beside_it_when_wide() {
+    let rows = [
+        (
+            "zopfli-map · tool t-zopfli".to_string(),
+            "the program you move to Rust",
+        ),
+        ("Pieces".to_string(), "the parts of its C"),
+    ];
+    for (width, beside) in [(148, true), (78, false)] {
+        let col = popup::kinds_column(rows.iter().map(|(n, _)| n.as_str()), width);
+        let lines = texts(&popup::kind_line(&rows[0].0, rows[0].1, 2, col, width));
+        assert_eq!(lines[0].contains(rows[0].1), beside, "{width}: {lines:?}");
+    }
+}
+
 /// A red record: the failures first in each group, the overlay opening on
 /// the first; a failed scenario whose feature does not run the piece warns
 /// on its row; ↑↓ keep the selected check and its detail in view at 80×24;

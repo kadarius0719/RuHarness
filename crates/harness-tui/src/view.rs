@@ -5925,6 +5925,10 @@ pub const MAP_JUDGE: &str = "The judge: the harness's own checks that the Rust b
 /// lines.
 pub const MAP_WIDE: u16 = 150;
 
+/// The checks' box (`v`) at its widest: every check's sentence on one row
+/// beside the longest name, and no wider on a wide screen.
+const CHECKS_COLUMNS: u16 = 140;
+
 /// The keys that matter, beside Space and Enter, in the map's Keys group
 /// (§9.8, point 2): each `key  meaning`, in aligned columns.
 pub const MAP_KEYS: &[(&str, &str)] = &[
@@ -6901,7 +6905,7 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             };
             let rect = centered(
                 area,
-                pct(area.width, 85).max(40),
+                pct(area.width, 85).clamp(40, CHECKS_COLUMNS),
                 pct(area.height, 80).max(8),
             );
             let inner = rect.width.saturating_sub(2) as usize;
@@ -6917,13 +6921,15 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 Some(id) => id.to_string(),
                 None => check_words(name),
             };
-            // The words' column: after the longest name up to 24 columns
-            // (with its mark); a longer name sits on its own row.
+            // The words' column: after the longest name (with its mark) up
+            // to 24 columns, or a quarter of a wide box up to 40; a longer
+            // name sits on its own row.
+            let most = (inner / 4).clamp(24, 40);
             let col = v
                 .checks
                 .iter()
                 .map(|c| width_of(&shown_name(&c.name)) + 2)
-                .filter(|w| *w <= 24)
+                .filter(|w| *w <= most)
                 .max()
                 .unwrap_or(0)
                 + 2;
@@ -7079,6 +7085,15 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                     }
                 }
             }
+            // As tall as its rows need, its top where it was (↑↓ never move
+            // the frame's top): no empty box on a tall screen.
+            let rect = Rect {
+                height: u16::try_from(rows.len())
+                    .unwrap_or(u16::MAX)
+                    .saturating_add(2)
+                    .min(rect.height),
+                ..rect
+            };
             // After ↑↓, the selected check and its detail's first row in
             // view, its top before all.
             let mut scroll = scroll;
@@ -7359,10 +7374,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let menu_line = matches!(app.mode, Mode::Menu(_))
         && menu_reason_rows(app, usize::from(area.width)).is_some();
     let keep = if menu_line { act1.y } else { hint.y };
-    if matches!(
-        app.mode,
-        Mode::Dialog(_) | Mode::Menu(_) | Mode::Help { .. } | Mode::Explain { .. }
-    ) {
+    // Every box, the checks, the diff and a note's among them (the person's
+    // look on 2026-12-04: the checks alone left the page bright behind them).
+    if !matches!(app.mode, Mode::Normal) {
         backdrop(frame, Rect::new(area.x, area.y, area.width, keep - area.y));
     }
     draw_overlay(frame, app, area);

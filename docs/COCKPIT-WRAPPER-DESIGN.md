@@ -1629,6 +1629,18 @@ the piece's card was nine wrapped lines of prose; `?` in the chat typed a questi
   row when it fits (` · ` before a count with no range), else two rows, the second under the words
   after `Speed: `.
 
+**As built (g): the checks' box at a large screen (2026-12-04).** The person's look at the three
+popups of (f) on a 248×97 terminal. The checks' box was 85 % by 80 % of the screen whatever it
+held (208×77 for 47 rows), the page behind it stayed bright where every other box greys it (one
+line of the pane read on beside the box), and three scenario names past 24 columns broke out of
+the name column; the map's own row (`lz4-map · tool t-lz4cli`, 23 columns) did the same. Now:
+- **The checks' box** is as tall as its rows, its top where the tall box's was (↑↓ never move the
+  frame's top), and at most 140 columns wide. Its name column takes the longest name up to 24
+  columns, or a quarter of a wide box up to 40.
+- **The backdrop** (§9.4) is drawn behind every box: the checks, the diff and a note's as behind
+  a dialog, a menu, the help and a card.
+- **The map's name column** takes names up to 28 columns in a wide map (22 below 100 columns).
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

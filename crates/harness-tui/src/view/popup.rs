@@ -246,6 +246,20 @@ pub(super) fn kind_line(
         .collect()
 }
 
+/// The words' column of the map's rows: after the longest name up to 22
+/// columns (28 in a wide map: a tool's own row is its project's name and
+/// the tool's); a longer name (a long folder) sits on its own row, its
+/// words under it.
+pub(super) fn kinds_column<'a>(names: impl Iterator<Item = &'a str>, width: usize) -> usize {
+    let most = if width >= 100 { 28 } else { 22 };
+    names
+        .map(width_of)
+        .filter(|w| *w <= most)
+        .max()
+        .unwrap_or(0)
+        + 2
+}
+
 /// Words in an entry's words column: `text`, its first words `lead` (a
 /// prefix of it) in `lead_style`, the rest in `rest`.
 pub(super) struct Words {
@@ -463,15 +477,7 @@ pub(super) fn map_groups(app: &App, width: usize) -> Vec<Vec<Line<'static>>> {
     } else {
         tool_map_rows(app)
     };
-    // The words' column after the longest name up to 22 columns; a longer
-    // name (a long folder) sits on its own row, its words under it.
-    let col = list
-        .iter()
-        .map(|(l, _)| width_of(l))
-        .filter(|w| *w <= 22)
-        .max()
-        .unwrap_or(0)
-        + 2;
+    let col = kinds_column(list.iter().map(|(l, _)| l.as_str()), width);
     for (name, what) in &list {
         kinds.extend(kind_line(name, what, 2, col, width));
     }
