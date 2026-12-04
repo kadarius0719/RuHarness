@@ -960,7 +960,7 @@ agents: no PHP support is built into the harness during it.
   from PHP's C extensions (PCRE, mbstring); the parts of an interface that are not strings
   and numbers (exception classes and messages, subclassing, callbacks, arrays).
 
-## The order from here (the person asked 2026-12-04: "what is next? How do we get this thing to being amazing?"): proposed, not yet confirmed
+## The order from here (the person asked 2026-12-04: "what is next? How do we get this thing to being amazing?"): step 1 begun
 
 What was answered. "Amazing" is: a C program it has never seen, most of the work done by
 itself, Rust worth owning handed back with proof. Against that, today: every whole program
@@ -984,8 +984,11 @@ the program" to the report, memory handling the compiler cannot check in the fin
 
 **Candidates for step 1, read on public pages 2026-12-04 (nothing downloaded or built; sizes
 are bytes from GitHub's listing, lines are an estimate):**
-- **commonmark/cmark — the pick, download asked for and NOT yet approved** (about 4.5 MB, to
-  `~/code/ruharness-test-downloads/cmark/`). Markdown to HTML; BSD-2-Clause (some files MIT;
+- **commonmark/cmark — the pick. The person downloads it themselves** (their answer the
+  same day: "tell me the steps to download and I will do it"; a `git clone` to
+  `~/code/ruharness-test-downloads/cmark/`, about 4.5 MB), and says when it is there. Then:
+  the session reads it (read only) and writes the walk for loading it in the cockpit, on a
+  working copy as lz4's was (`rsync -a --exclude .git` to a folder of its own). Markdown to HTML; BSD-2-Clause (some files MIT;
   `test/spec.txt` is CC-BY-SA); 19 hand-written `.c` files, about 213 KB (about 7,000
   lines); `cmark` with `main` in `src/main.c`, output from input alone; spec examples of
   input and expected HTML in `test/`; last commit 2026-11-30. Expected walls: two small
