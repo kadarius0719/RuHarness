@@ -5145,11 +5145,6 @@ impl App {
             return SpaceStep::Done;
         }
         match &a.action {
-            // The step is to read the row's card (a file that did not
-            // compile: the card says what to do).
-            Some(Action::Explain) => {
-                return SpaceStep::Item(Box::new(crate::menu::explain_item()));
-            }
             Some(Action::OpenUnit(id)) if *sel != Selection::Unit(id.clone()) => {
                 return SpaceStep::Go(Selection::Unit(id.clone()));
             }

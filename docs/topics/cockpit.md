@@ -29,7 +29,8 @@ the project`, each program the map found (`✓ links`, `⚠ needs a decision`,
 `Enter` shows what else can be done with it. A program file that did not
 compile says why and what to do on its row, under **What to do** — for a
 header that is not in the project (one the project's own build makes), make
-it, copy it into a folder of the project such as `generated/`, then map again.
+it, copy it into a folder of the project such as `generated/`, then come back
+and press Space: the Next line's step is Map the project again.
 
 ## The journey, step by step
 

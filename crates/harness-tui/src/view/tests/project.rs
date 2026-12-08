@@ -1787,34 +1787,50 @@ fn the_next_line_names_a_header_that_is_not_in_the_project() {
     let main = Selection::NotCompiled("src/main.c".into());
     assert_eq!(
         app.project_next().unwrap().text,
-        "cmark_export.h is not in the project — its own build makes it; i on src/main.c says \
-         what to do"
+        "add cmark_export.h and cmark_version.h to the project — its own build makes them (i \
+         says how), then Map the project again"
     );
     app.select(Selection::Program("l-cmark".into()));
     let pane = pane_words(&mut app);
     assert!(
         pane.contains(
-            "Next: cmark_export.h is not in the project — its own build makes it; i on \
-             src/main.c says what to do — press Space"
+            "Next: Add cmark_export.h and cmark_version.h to the project — its own build makes \
+             them (i says how), then Map the project again — press Space"
         ),
         "{pane}"
     );
+    // Space from another row goes to the blocked row, then does its step:
+    // Map's confirmation.
+    let is_map =
+        |app: &App| matches!(&app.mode, Mode::Dialog(c) if c.title == "Map the project again?");
     app.space();
     assert_eq!(app.selection, main);
-    let Mode::Explain { title, lines, .. } = &app.mode else {
-        panic!("no card: {:?}", app.mode)
-    };
-    assert_eq!(title, "src/main.c");
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("What to do: Make cmark_export.h")),
-        "{lines:?}"
-    );
-    // Space on the row itself opens its card too.
+    assert!(is_map(&app), "{:?}", app.mode);
+    // Space on the row itself opens the same confirmation.
     code(&mut app, KeyCode::Esc);
+    assert_eq!(app.selection, main);
     app.space();
-    assert!(matches!(app.mode, Mode::Explain { .. }), "{:?}", app.mode);
+    assert!(is_map(&app), "{:?}", app.mode);
+    code(&mut app, KeyCode::Esc);
+    // One header, without evidence: the singular, "may make".
+    write_map(
+        &root,
+        &header_map("", "")
+            .replace(
+                r#", "made_by_build": {"named_in": "src/CMakeLists.txt"}"#,
+                "",
+            )
+            .replace(
+                r#"{"header": "cmark_version.h", "template": "src/cmark_version.h.in"}"#,
+                "",
+            ),
+    );
+    let one = cockpit(&root);
+    assert_eq!(
+        one.project_next().unwrap().text,
+        "add cmark_export.h to the project — its own build may make it (i says how), then Map \
+         the project again"
+    );
 
     // A program that links: the configuration is the step again.
     write_map(

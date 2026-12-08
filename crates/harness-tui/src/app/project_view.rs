@@ -609,19 +609,24 @@ impl App {
         // flag helps, so the configuration is not the step yet. Space goes
         // to the file's row and opens its card, which says what to do.
         if let Some((path, f)) = m.blocked_by_header() {
-            let header = f.header.as_deref().map_or_else(String::new, safe_line);
-            let made = if f.made_by.is_some() {
-                "its own build makes it"
-            } else {
-                "its own build may make it"
+            let headers: Vec<String> = m.missing_headers().iter().map(|h| safe_line(h)).collect();
+            let named = match headers.len() {
+                0..=3 => project::and_list(&headers),
+                n => format!("{}, {} and {} more", headers[0], headers[1], n - 2),
+            };
+            let made = match (f.made_by.is_some(), headers.len() == 1) {
+                (true, true) => "its own build makes it",
+                (true, false) => "its own build makes them",
+                (false, true) => "its own build may make it",
+                (false, false) => "its own build may make them",
             };
             return say(
                 format!(
-                    "{header} is not in the project — {made}; i on {} says what to do",
-                    safe_line(path)
+                    "add {named} to the project — {made} (i says how), then Map the project \
+                     again"
                 ),
                 "a header is not in the project",
-                Some(Action::Explain),
+                Some(Action::Project(project::Act::Map)),
             )
             .map(|a| a.at(Selection::NotCompiled(path.to_string())));
         }
@@ -783,15 +788,7 @@ impl App {
                 Some(Action::BackToProject),
             ),
             Selection::Tool(id) => open(id),
-            // The row the Next line leads to keeps its step (Space opens
-            // its card); any other, its own.
-            Selection::NotCompiled(path) => {
-                let next = self.project_next();
-                if next.as_ref().and_then(|n| n.at.as_ref()) == Some(sel) {
-                    return next;
-                }
-                self.not_compiled_advice(path)
-            }
+            Selection::NotCompiled(path) => self.not_compiled_advice(path),
             Selection::Program(id) => {
                 let m = self.project_map()?;
                 let o = m.get(id)?;
@@ -864,12 +861,7 @@ impl App {
     /// is chosen at once (its dialog opens), so one choice is one Enter.
     pub(crate) fn open_project_menu(&mut self) -> super::Command {
         let mut items = self.project_menu_items();
-        // A file that did not compile: its card is already on the pane, so
-        // its menu recommends its act, not reading the card again.
-        let advice = match &self.selection {
-            Selection::NotCompiled(path) => self.not_compiled_advice(path),
-            sel => self.project_row_advice(sel),
-        };
+        let advice = self.project_row_advice(&self.selection);
         let reason = crate::menu::recommend(&mut items, advice.as_ref());
         if let ([only], Some(_)) = (items.as_slice(), &reason) {
             let only = only.clone();

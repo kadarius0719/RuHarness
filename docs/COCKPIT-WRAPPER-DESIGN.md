@@ -1656,9 +1656,12 @@ log while the Next line said to write the build configuration, which no flag can
   Then); Enter offers Map again (recommended), the build configuration, Ask in chat and What is
   this.
 - **The Next line**, while no program compiled and a `main` file stopped at a header not in the
-  project, names that blocker ("cmark_export.h is not in the project — its own build makes it;
-  i on api_test/main.c says what to do"), and Space selects that row and opens its card; the
-  journey line stands at Map. Once a program links, the Next line is as before.
+  project, names every header to add and the step after ("Add cmark_export.h and
+  cmark_version.h to the project — its own build makes them (i says how), then Map the project
+  again"; past three headers, the first two and "N more"). Its act is Map: Space goes to that
+  file's row and opens Map's confirmation, so the person who left to add the headers comes
+  back and presses Space. The journey line stands at Map. Once a program links, the Next line
+  is as before.
 
 ## 10. The chat pane
 
