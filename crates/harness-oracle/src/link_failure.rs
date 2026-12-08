@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 /// The lead of every detail this module writes.
-pub(crate) const LEAD: &str = "the program does not link with this piece in Rust";
+pub(crate) const LEAD: &str = harness_core::features::WHOLE_PROGRAM_LINK_LEAD;
 
 /// How many names, or files, a detail lists before "and N more".
 const LIST_LIMIT: usize = 5;

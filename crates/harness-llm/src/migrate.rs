@@ -1769,22 +1769,31 @@ fn verdict_explanation(class: &'static str, verdict: &Verdict) -> &'static str {
         CAPABILITIES_EXPLANATION
     } else if class == "oracle" && failed.iter().any(|c| is_boundary_footprint(c)) {
         BOUNDARY_EXPLANATION
-    } else if !failed.is_empty()
-        && failed
-            .iter()
-            .all(|c| is_c_side(c) || c.detail == harness_core::features::MIXED_LINK_DETAIL)
-    {
+    } else if !failed.is_empty() && failed.iter().all(|c| is_c_side(c) || is_mixed_link(c)) {
         MIXED_LINK_EXPLANATION
     } else {
         class_explanation(class)
     }
 }
 
-/// Why the person's feature scenarios failed when only the whole program
-/// with the unit's Rust did not link (docs/FEATURES-DESIGN.md §6.1 step 3;
-/// review O4): the symbol-set check passed, so the crate exports exactly the
-/// unit's symbols — the rest of the C needs something the replaced file
-/// defines that the unit does not list, which no Rust change fixes.
+/// A failed check that says only that the whole program with the unit's
+/// Rust in it did not link: a feature scenario's
+/// ([`harness_core::features::MIXED_LINK_DETAIL`]), or the `whole-program`
+/// check's own red for it (its detail names what the linker misses).
+fn is_mixed_link(check: &Check) -> bool {
+    check.detail == harness_core::features::MIXED_LINK_DETAIL
+        || (check.name == "whole-program"
+            && check
+                .detail
+                .starts_with(harness_core::features::WHOLE_PROGRAM_LINK_LEAD))
+}
+
+/// Why the whole-program check or the person's feature scenarios failed
+/// when only the whole program with the unit's Rust did not link
+/// (docs/FEATURES-DESIGN.md §6.1 step 3; review O4): the symbol-set check
+/// passed, so the crate exports exactly the unit's functions and variables
+/// — the rest of the C needs something the replaced file defines that the
+/// unit does not list, which no Rust change fixes.
 const MIXED_LINK_EXPLANATION: &str = "the candidate passed every check of the unit itself, but \
 the whole program with it swapped in did not link: the rest of the C needs something the \
 replaced C file defines that is not one of the unit's symbols. That is the plan's doing, not \
@@ -3033,6 +3042,34 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(
             verdict_explanation("oracle", &unlinked),
             MIXED_LINK_EXPLANATION
+        );
+        // The whole-program check's own red for it (2026-12-08), alone or
+        // with the scenarios that could not run for the same reason.
+        let named = "the program does not link with this piece in Rust: `tab` is missing — \
+                     main.c uses it";
+        let whole = verdict(&[("whole-program", false, named)]);
+        assert_eq!(classify(&whole), "oracle");
+        assert_eq!(
+            verdict_explanation("oracle", &whole),
+            MIXED_LINK_EXPLANATION
+        );
+        let whole_and_scenario = verdict(&[
+            ("whole-program", false, named),
+            (
+                "feature:gzip/text",
+                false,
+                harness_core::features::MIXED_LINK_DETAIL,
+            ),
+        ]);
+        assert_eq!(
+            verdict_explanation("oracle", &whole_and_scenario),
+            MIXED_LINK_EXPLANATION
+        );
+        // A sample that differs is the Rust's behaviour, as before.
+        let differs = verdict(&[("whole-program:a.txt", false, "byte 3 differs")]);
+        assert_eq!(
+            verdict_explanation("oracle", &differs),
+            class_explanation("oracle")
         );
         let and_more = verdict(&[
             (

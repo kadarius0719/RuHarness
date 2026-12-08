@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 /// (§6.1 step 3).
 pub const MIXED_LINK_DETAIL: &str = "the mixed program did not link";
 
+/// How the `whole-program` check's detail begins when the program with the
+/// piece's Rust in it did not link (the cmark run of 2026-12-08): the names
+/// the linker misses and the files that use them follow it.
+pub const WHOLE_PROGRAM_LINK_LEAD: &str = "the program does not link with this piece in Rust";
+
 /// Version of the features file this build reads.
 pub const FEATURES_SCHEMA_VERSION: i64 = 1;
 /// Directory of the features files, inside the ledger dir.
