@@ -10,7 +10,7 @@
 //! line.
 
 use super::*;
-use crate::next::{SPACE_SUFFIX, SPACE_SUFFIX_CHAT};
+use crate::next::{SPACE_SUFFIX, SPACE_SUFFIX_CHAT, SPACE_SUFFIX_SEND};
 use crate::theme::{Palette, Theme};
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
@@ -842,6 +842,61 @@ fn the_next_line_tells_the_truth_about_space() {
     app.focus = Focus::Files;
     let card = crate::explain::explain(&app, &Selection::Speed).card;
     assert!(card.last().unwrap().ends_with(SPACE_SUFFIX), "{card:#?}");
+}
+
+/// Once the Next line's own step has typed its request into the chat, the
+/// line ends ` — press Enter to send it`: Enter is the key, not a trip back
+/// to the list (cmark's loading, 2026-12-08). The person may add words to
+/// the request; on another row, or with the request cleared or replaced by
+/// a draft of their own, the line names the list again.
+#[test]
+fn the_next_line_says_enter_once_its_request_is_typed() {
+    let mut app = crate::app::tests::app_of("targets/zopfli", "popup-space-enter");
+    super::project::with_chat(&mut app);
+    app.chat_column = true;
+    let piece = Selection::Unit("u-cache".into());
+    app.select(piece.clone());
+    app.focus = Focus::Files;
+    let step = app.advice(&piece).expect("a Next step");
+    assert_eq!(
+        step.action,
+        Some(crate::menu::Action::GenDriver),
+        "{}",
+        step.text
+    );
+    // The View's column: between the Files pane and the chat's.
+    let view = |app: &mut App| {
+        text(&render(app, 220, 40))
+            .lines()
+            .filter_map(|l| l.split("││").nth(1))
+            .map(|l| l.trim_matches(['│', ' ']))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let send = SPACE_SUFFIX_SEND.trim_start();
+    let list = SPACE_SUFFIX_CHAT.trim_start();
+    let _ = app.space();
+    assert_eq!(app.focus, Focus::Chat, "{:?}", app.mode);
+    assert_eq!(app.chat.input.text, "Make the test program for u-cache");
+    let flat = view(&mut app);
+    assert!(flat.contains(send) && !flat.contains(list), "{flat}");
+    // Words added to the request: Enter still sends it.
+    key(&mut app, '!');
+    assert!(view(&mut app).contains(send));
+    // Another row: the request in the input is not that row's step.
+    app.select(Selection::Units);
+    app.focus = Focus::Chat;
+    assert!(!view(&mut app).contains(send));
+    app.select(piece);
+    app.focus = Focus::Chat;
+    assert!(view(&mut app).contains(send));
+    // Cleared, then a draft of the person's own: the list again.
+    app.chat.input.take();
+    let flat = view(&mut app);
+    assert!(flat.contains(list) && !flat.contains(send), "{flat}");
+    key(&mut app, 'x');
+    let flat = view(&mut app);
+    assert!(flat.contains(list) && !flat.contains(send), "{flat}");
 }
 
 /// The map's styles on both screens in the dark, light and mono themes,

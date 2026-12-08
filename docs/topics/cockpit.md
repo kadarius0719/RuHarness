@@ -62,7 +62,7 @@ end the line reads `Nothing to do — every piece that can move is in Rust and c
 
 | Key | What it does |
 |---|---|
-| `Space` | the next step, whatever it is (a menu when the step is a choice); in the chat Space types, so the line ends `Tab to the list, then Space` |
+| `Space` | the next step, whatever it is (a menu when the step is a choice); in the chat Space types, so the line ends `Tab to the list, then Space` — or `press Enter to send it` once the step has typed its request there |
 | `Enter` | everything you can do with the row; the line under the menu says what each item does |
 | `↑` `↓` | move |
 | `Tab` | the other pane (the chat, when it is on) |

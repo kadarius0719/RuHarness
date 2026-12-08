@@ -57,6 +57,12 @@ pub const SPACE_SUFFIX: &str = " — press Space";
 /// (as built (e) of §9.8).
 pub const SPACE_SUFFIX_CHAT: &str = " — Tab to the list, then Space";
 
+/// What it ends with while the chat has the keyboard and its input holds
+/// the request the step itself typed there: Enter is the key (cmark's
+/// loading, 2026-12-08: the line sent the person back to the list for a
+/// request that was already typed and waiting).
+pub const SPACE_SUFFIX_SEND: &str = " — press Enter to send it";
+
 impl Advice {
     /// The step lives on `sel`.
     pub fn at(mut self, sel: Selection) -> Self {
@@ -159,13 +165,21 @@ impl App {
     }
 
     /// The ending of a Next line Space does: ` — press Space` in the Files
-    /// and View panes; ` — Tab to the list, then Space` while the chat has
-    /// the keyboard, where Space types a space.
+    /// and View panes; while the chat has the keyboard, where Space types a
+    /// space, ` — press Enter to send it` when the input holds the request
+    /// the step typed for the selected row, else ` — Tab to the list, then
+    /// Space`.
     pub fn space_suffix(&self) -> &'static str {
-        if self.focus == crate::app::Focus::Chat {
-            SPACE_SUFFIX_CHAT
+        if self.focus != crate::app::Focus::Chat {
+            return SPACE_SUFFIX;
+        }
+        let typed = self.asks.offered.as_ref().is_some_and(|(text, row)| {
+            *row == self.selection && self.chat.input.text.starts_with(text.as_str())
+        });
+        if typed {
+            SPACE_SUFFIX_SEND
         } else {
-            SPACE_SUFFIX
+            SPACE_SUFFIX_CHAT
         }
     }
 

@@ -236,6 +236,11 @@ pub struct Asks {
     pub guard: bool,
     /// When the person last typed into the chat's input.
     pub typed_at: Option<Instant>,
+    /// The request the Next line's step typed into the chat's input, and
+    /// the row it was typed for: while that row is selected and the input
+    /// still begins with it, Enter in the chat sends it, and the Next line
+    /// says so ([`App::space_suffix`]).
+    pub offered: Option<(String, Selection)>,
     /// Bumped whenever what the chat's `Enter`/`Esc` mean changes: a held
     /// press is dropped across it.
     pub meaning: u64,
