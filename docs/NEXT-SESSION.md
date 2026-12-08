@@ -1007,17 +1007,24 @@ are bytes from GitHub's listing, lines are an estimate):**
 `~/code/ruharness-test-downloads/cmark/` (commit `67e0430`, 0.31.2 plus 51 commits, 6.5 MB).
 The session rehearsed the loading on scratch copies, by command and in the headless cockpit
 (130×40), before giving the person their walk on `~/cmark-map`. What it showed:
-- **Wall 1 (a harness gap, being fixed):** `src/cmark.h` includes `cmark_export.h` and
+- **Wall 1 (a harness gap, fixed and on main 2026-12-08):** `src/cmark.h` includes `cmark_export.h` and
   `cmark_version.h`, which cmark's CMake build generates (`generate_export_header`;
   `configure_file` from `src/cmark_version.h.in`) and the tree does not hold. The first Map
   says `2 did not compile`; the reason (`a header was not found (cmark_export.h) at
   src/cmark.h:6`) is only in the details log, the two `✗ … did not compile` rows cannot be
   selected, and the Next line sends the person to the build configuration, which cannot fix
-  it. The fix handed off the same day (one Opus task): the map says the header is not in the
-  project and that its build makes it (evidence: a `.in` template, or a build file naming
-  it), lists the other headers the build makes, and the cockpit's failed rows can be
-  selected, with the reason and the way out on the pane and the card. **Review its diff and
-  gates before committing.**
+  it. As built (one Opus task and one correction): the map says the header is not in the
+  project and that its build makes it (evidence read, never run: a `.in`/`.cmake` template,
+  or a build file naming it or calling `generate_export_header`), records it
+  (`made_by_build`, `build_made_headers` in SCHEMAS.md) and lists the other headers a
+  template makes; the cockpit's failed rows are selected like any row, the pane and the `i`
+  card say why and, under What to do, the way out; the Next line names every header to add
+  ("Add cmark_export.h and cmark_version.h to the project — its own build makes them (i says
+  how), then Map the project again") and Space offers Map again. Tried headless on a fresh
+  cmark copy: with the two headers put under `generated/`, Space and `y` find 3 programs and
+  the blocker is gone (the map finds `generated/` by itself; no configuration needed for
+  that). Left as it is: "run the project's own build once" does not say how (the cockpit
+  does not know the build system's commands; the chat's "Ask for a proposal" is there).
 - **The way round it in the walk:** two hand-written headers in a top-level `generated/`
   folder of the working copy (an `-I` under `migration/` is refused by the flag grammar), and
   `migration/map/config.toml` with `name = "cmake"`, `from = "cmake"`,
@@ -1040,14 +1047,15 @@ The session rehearsed the loading on scratch copies, by command and in the headl
 - **The person loaded it the same day** on `~/cmark-map` by the walk (first Map: 3 programs,
   `t-src-main` links; configuration written by command; Map again, Accept, Open, Scan, Plan
   with Space and `y`): 19 pieces, and the chat (opus) asked to make `u-cmark_ctype`'s test
-  program. **Wall 2 (small, not yet fixed):** Space on "Make the test program — ask in chat"
+  program. **Wall 2 (small, fixed and on main 2026-12-08):** Space on "Make the test program — ask in chat"
   types the request into the chat and gives the chat the keyboard, and the Next line then
   ends "— Tab to the list, then Space" where the next key is Enter (the person typed a stray
   `y` after it, from the walk's "Space, `y`" rhythm; the chat understood the request all the
-  same). The fix: while the chat has the keyboard and holds the typed request of a chat
-  step (`Action::Migrate`, `GenDriver`, `MakeFaster`, `AskInChat`), the ending reads
-  "— press Enter to send it" (`space_suffix` in `crates/harness-tui/src/next.rs`, used in
-  four places); to do after the wall-1 task lands, it touches the same files.
+  same). As built: the cockpit remembers the request the Next line's own step typed (by
+  Space or by the same item of the Enter menu) with the row it was typed for
+  (`asks.offered`, set in `App::choose`); while that row is selected, the chat has the
+  keyboard and the input still begins with that request, the line ends "— press Enter to
+  send it" (`space_suffix`, `SPACE_SUFFIX_SEND` in `crates/harness-tui/src/next.rs`).
 - **Wall 3 (the important one; found by the person's second piece, 2026-12-08): a variable
   the file shares with the rest of the program.** `src/buffer.c` defines
   `unsigned char cmark_strbuf__initbuf[1]`; `buffer.h` puts it into every new buffer
@@ -1063,11 +1071,28 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   u-buffer` ends `error: cc … Undefined symbols` with exit 1, a raw linker text and not a
   red check in words. The chat's model had said so itself in its closing note. cmark exports
   two variables in all (`nm`): this one, and `DEFAULT_MEM_ALLOCATOR` in `cmark.c` (a struct
-  of three function pointers). **The fix (one Opus task, handed off 2026-12-08):** the scan
-  records a file's exported variables, the plan's unit names them, the requests to the model
-  say the Rust must define each under its name and use that one, "same exports" compares
-  variables too, and a mixed program that does not link is a red whole-program check in
-  words. **Told to the person:** accept `u-cmark_ctype`, do not accept `u-buffer` (it needs
+  of three function pointers). **Fixed the same day, two Opus tasks in parallel and one
+  small addition:** (a) the scan records a `.c` file's exported variables (`kind = "global"`
+  in the facts), the plan's unit names them (`variables`, `variable_interface`; with the
+  project's map the build is the authority for the names, the scan gives the declaration),
+  the requests to the model say the Rust must define each under its C name in `src/ffi.rs`
+  as `#[no_mangle] pub static mut` and use that one, never a private copy, "same exports"
+  expects functions and variables, and the test program may use them; (b) a mixed program
+  that does not link is one red `whole-program` check in words ("the program does not link
+  with this piece in Rust: `cmark_strbuf__initbuf` is missing — blocks.c, html.c and
+  inlines.c use it"; Apple's ld, GNU ld and lld read, the last two from sample texts only),
+  not an error; (c) on the repair turn that verdict is explained as the plan's doing, as the
+  feature scenarios' "did not link" already was. Shown on scratch copies of `~/cmark-map`:
+  after Scan and Plan again, `u-buffer` has `variables = ["cmark_strbuf__initbuf"]` and
+  `u-cmark` has `DEFAULT_MEM_ALLOCATOR`, no unit's `symbols` changed, and `promote u-buffer
+  a-f3fe83f8672e` is refused with `symbol-set — … missing: cmark_strbuf__initbuf` (exit 10,
+  the piece left pending). Not known: whether the model can move `u-cmark`
+  (`DEFAULT_MEM_ALLOCATOR` holds libc's `free`, and the generated Rust may not declare
+  foreign functions; the real run decides). Known limit, in SCHEMAS.md: nothing checks that
+  the Rust static has the C variable's size. A `.c` file with variables and no function is
+  no piece and stays C. **The person's project** (`~/cmark-map`, read 2026-12-08): no piece
+  accepted, both tries still there; it needs Scan and Plan again to learn the variables,
+  and `u-buffer` a new try. **Told to the person:** accept `u-cmark_ctype`, do not accept `u-buffer` (it needs
   a new try after the fix), stop doing pieces by hand.
 - **Also seen:** the whole-program check is off until the person adds two lines to the
   tool's `harness.toml` by hand; the cockpit never asks, so two pieces went green on 5 of 6
@@ -1076,10 +1101,17 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   about 8 minutes, its test program needing one repair.
 - **"Run the plan" brought forward the same day** at the person's word (DECISIONS
   2026-12-08; docs/RUN-THE-PLAN-DESIGN.md): an Opus planner read the chat's code, the design
-  is written, task 1 (the loop) is to be handed off once the wall-1 task has landed (same
-  files). Order of work now: wall 3 (other crates, in parallel), wall 1's review, wall 2's
-  few lines, then the loop.
-- **Harness fixes needed for cmark so far: 3** (two being built, one waiting).
+  is written, and task 1 (the loop) was handed to an Opus builder once walls 1 and 2 were on
+  main (same files). In task 1 the dialog has one run button and every green piece waits for
+  the person's Accept (a button that says "accept" comes with task 2, which does it).
+  **Review its diff and gates before committing; then tasks 2 to 4 in the design's order.**
+  No real run is possible for a builder (the answers come from the chat's model): the first
+  real run is the person's, on cmark, and it is also the first measurement of what a run
+  costs.
+- **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
+  person's cmark, in order: Scan and Plan again; then "Run the plan" once task 1 is on main
+  (or, by hand, a new try for `u-buffer`). Still to build beside it: the cockpit asking to
+  set up the whole-program check after Plan (today two lines by hand, and nobody is told).
 
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
