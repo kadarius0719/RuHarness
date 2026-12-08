@@ -186,11 +186,11 @@ chat. What it does, and what differs from the design above:
   `[Run, leave accepting to me  l]`: Cancel stays first, against the design's order, because
   every dialog's focus starts on its first button and that button must be the safe one (a held
   Enter, or an Enter typed ahead, never runs anything). Of the two Run buttons, the recommended
-  one comes first and has `y`. The dialog says both choices in one line: `With y, each piece
-  that goes green is accepted at once, through Accept's own checks (the judge runs once more), a
-  piece whose Accept does not hold is left red, and at the end the pieces not yet checked on the
-  program as it then stands are re-checked; with l, each green piece waits for your Accept.`,
-  then `A piece that does not go green is left red, and the run goes on.` When pieces already
+  one comes first and has `y`. The dialog says each choice in a line of its own: `y: each piece
+  that goes green is accepted at once, through Accept's own checks (the judge runs once more). A
+  piece whose Accept does not hold is left red. At the end, the pieces not yet checked on the
+  program as it then stands are re-checked.`, `l: each green piece waits for your Accept.`, then
+  `Either way, a piece that does not go green is left red, and the run goes on.` When pieces already
   have a green try, one line says so: `2 pieces already have a green try waiting for your
   Accept: the run leaves them to you.` (`1 piece already has … the run leaves it to you.`).
 - **The Accept.** Once task 1 decides a piece green with accepting on, the run accepts exactly
@@ -204,8 +204,11 @@ chat. What it does, and what differs from the design above:
   its try kept, and counts toward two in a row (whose stop line then says `two pieces in a row
   were left red`). A gate's refusal before it starts stops the run (`its Accept was refused:
   …`), the green try left for the person; a command that cannot start stops it as an error.
-- **The Accept is part of the piece's step:** Esc pressed while the piece's Rust or its Accept
-  is in hand lets the Accept finish, then the run stops.
+- **Esc and the Accept.** Esc pressed while the Accept runs lets it finish, then the run stops.
+  Esc pressed before the Accept began means no Accept: the person asked the run to stop, so it
+  starts nothing more, and the green try waits for their own Accept. While the piece's Rust is in
+  hand that is task 1's stop (after the act, before the piece is decided); in the moment between
+  the green and the Accept the stop line adds `u-x went green and waits for your Accept.`
 - **The end's Re-check.** A run that accepted at least one piece, at its end, takes the tool
   row's `Re-check the N pieces not yet checked` (`verify --behind`, through `act_gate`) when the
   cockpit offers it (`behind_pieces()` not empty), then ends. The end line adds what it found:

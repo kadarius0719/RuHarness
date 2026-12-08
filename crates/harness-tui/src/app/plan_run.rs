@@ -391,12 +391,12 @@ impl App {
                  in advance; the chat shows each reply's time and usage.",
                 self.chat.sign_in
             ),
-            "With y, each piece that goes green is accepted at once, through Accept's own checks \
-             (the judge runs once more), a piece whose Accept does not hold is left red, and at \
-             the end the pieces not yet checked on the program as it then stands are re-checked; \
-             with l, each green piece waits for your Accept."
+            "y: each piece that goes green is accepted at once, through Accept's own checks (the \
+             judge runs once more). A piece whose Accept does not hold is left red. At the end, \
+             the pieces not yet checked on the program as it then stands are re-checked."
                 .into(),
-            "A piece that does not go green is left red, and the run goes on.".into(),
+            "l: each green piece waits for your Accept.".into(),
+            "Either way, a piece that does not go green is left red, and the run goes on.".into(),
             "It stops for a question for you, a refusal, an error, two pieces in a row not \
              green, 15 minutes with no word from the chat, or Esc (after the step in hand)."
                 .into(),
@@ -1056,6 +1056,13 @@ impl App {
             return Command::None;
         };
         if !acc.started {
+            // Esc pressed before the Accept began: it is not begun — the
+            // person asked the run to stop, so its green try waits for
+            // their own Accept (an Accept already running finishes).
+            if self.plan_run.as_ref().is_some_and(|r| r.esc) {
+                self.plan_run_stop(Stop::Esc);
+                return Command::None;
+            }
             if self.chat.turn || self.quiet_why(now).is_some() {
                 return Command::None;
             }

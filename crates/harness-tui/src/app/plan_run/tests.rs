@@ -841,11 +841,11 @@ fn the_offer_the_menu_item_and_the_dialog() {
              of the Rust.",
             "The chat's model writes them, signed in with your Claude subscription. No time or \
              cost can be told in advance; the chat shows each reply's time and usage.",
-            "With y, each piece that goes green is accepted at once, through Accept's own checks \
-             (the judge runs once more), a piece whose Accept does not hold is left red, and at \
-             the end the pieces not yet checked on the program as it then stands are re-checked; \
-             with l, each green piece waits for your Accept.",
-            "A piece that does not go green is left red, and the run goes on.",
+            "y: each piece that goes green is accepted at once, through Accept's own checks (the \
+             judge runs once more). A piece whose Accept does not hold is left red. At the end, \
+             the pieces not yet checked on the program as it then stands are re-checked.",
+            "l: each green piece waits for your Accept.",
+            "Either way, a piece that does not go green is left red, and the run goes on.",
             "It stops for a question for you, a refusal, an error, two pieces in a row not \
              green, 15 minutes with no word from the chat, or Esc (after the step in hand).",
         ]
@@ -1274,10 +1274,13 @@ fn the_dialog_offers_both_runs_and_names_green_tries_left_out() {
         ]
     );
     assert!(c.body.iter().any(|l| l
-        == "With y, each piece that goes green is accepted at once, through Accept's own checks \
-            (the judge runs once more), a piece whose Accept does not hold is left red, and at \
-            the end the pieces not yet checked on the program as it then stands are re-checked; \
-            with l, each green piece waits for your Accept."));
+        == "y: each piece that goes green is accepted at once, through Accept's own checks (the \
+            judge runs once more). A piece whose Accept does not hold is left red. At the end, \
+            the pieces not yet checked on the program as it then stands are re-checked."));
+    assert!(c
+        .body
+        .iter()
+        .any(|l| l == "l: each green piece waits for your Accept."));
     assert!(!c.body.iter().any(|l| l.contains("already")), "none waits");
     // l: the run leaves accepting to the person.
     arm(&mut a);
@@ -1494,6 +1497,33 @@ fn esc_during_the_accept_stops_the_run_after_it() {
             .record
             .promoted
     );
+    assert_eq!(messages(&log, 1).len(), 1, "no next message");
+}
+
+/// Esc pressed before the run's Accept began (the piece just went green):
+/// the Accept is never started, the run stops, and the green try waits
+/// for the person's own Accept.
+#[test]
+fn esc_before_the_accept_begins_leaves_the_green_try_to_the_person() {
+    let tmp = TmpDir::new("plan-accept-esc-before");
+    let (mut a, log) = started_with("plan-accept-esc-before", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    // Decided green: its Accept is next.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert!(a.plan_run.as_ref().unwrap().esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "no Accept");
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-cache: you pressed Esc — Space on the tool row starts a new \
+         run over what is left. No piece was accepted; none was left red. u-cache went green and \
+         waits for your Accept."
+    );
+    let u = a.snapshot.unit("u-cache").unwrap();
+    assert!(!u.attempt(TRY).unwrap().record.promoted);
+    assert_eq!(crate::files::acceptable(u), Some(TRY));
     assert_eq!(messages(&log, 1).len(), 1, "no next message");
 }
 
