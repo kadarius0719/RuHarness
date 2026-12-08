@@ -2054,8 +2054,10 @@ build may link more than the closure; a driver's fuzzers with each one's link re
 per screen, what the link check proves and does not; then shared files, libraries (with a
 warning for a `.c` included as text), duplicates between programs, programs that did not
 compile, unreached `.c` files, files that did not compile with their closed reason in words
-(an `#error` named as such), ambiguous includes, set-aside counts and skipped folders
-(`migration` as "the harness's own files"); a held set the map did not link because it has
+(an `#error` named as such; a header nowhere in the project adds "— it is not in the project:
+its own build makes it (<build file>)" or "(from <template>)", else "its own build may make it,
+or it belongs to a library that is not on this computer"), ambiguous includes, set-aside
+counts and skipped folders (`migration` as "the harness's own files"); a held set the map did not link because it has
 more definers or combinations than linking tries reads "held, the map did not link these
 choices (too many to try), so the choice is yours: …" (its link check "not linked: the map did
 not link these choices (too many to try) while d1 is open"), never "did not link"; an `-O`
@@ -2071,7 +2073,15 @@ root with no `harness.toml` whose `migration/` still holds a folder-form ledger
 (`migration/plan.toml`): "note: migration/ still holds the ledger of a folder-form target whose
 harness.toml is gone (its plan and units); no command reads it while the project is mapped: put
 that harness.toml back to use it, or move it away". Last, one sentence saying what was written
-and the next step. While the configuration is a guess it names no accept: "…; the
+and the next step. When a `main` file did not compile for a header that is nowhere in the
+project, no flag helps, so the step that comes first is said before any other: "…; <files> did
+not compile: <headers> are not in the project — the project's own build makes them (<build
+file>; from <template>); first, make them by running the project's own build once and copying
+them into a folder of the project (for example generated/), or write them by hand, then run
+`harness project map` again" (the headers are every one the compiles reported and the
+`build_made_headers`; without evidence "the project's own build may make them, or they belong
+to a library that is not on this computer"), then the configuration's sentence as below. While
+the configuration is a guess it names no accept: "…; the
 configuration is a guess, so nothing can be accepted yet: next, state the build in
 migration/map/config.toml, for example" and the lines `[[configuration]]`, `name = "<word>"`,
 `from = "<word>"` (`make`, `cmake` or `meson` from the build files found, else `plain` and
@@ -2125,7 +2135,8 @@ so the same project, configuration and toolchain give byte-identical files. Opti
                   source: compile_commands | stated | guessed, flags: [flag],
                   system_headers?: [name], digest, proposed?},
   files: [{path, aliases: [path], kind: c | h, bytes, blake3, parsed, too_large?, not_utf8?,
-           compiled?: "ok" | {reason: missing-header | syntax | other, header?, detail?, at?},
+           compiled?: "ok" | {reason: missing-header | syntax | other, header?, detail?, at?,
+                              made_by_build?: {template: path} | {named_in: path}},
            outside_includes?, functions, includes: [path], include_dirs: [path],
            ambiguous_includes: [{header, candidates: [path | "system"], used?}],
            included_by: [path], included_other: [path],
@@ -2134,6 +2145,7 @@ so the same project, configuration and toolchain give byte-identical files. Opti
   programs: [{id, index?: "p1", path, kind: main | fuzz | driver,
               kind_guess: tool | test | example | benchmark, serves?: [path]}],
   programs_not_compiled: [path],
+  build_made_headers?: [{header, template: path}],
   closures: [{program, files: [path], flags?: [flag], flags_differ?: [{path, flags}],
               incomplete, incomplete_why: [{why: pending | may-be-defined-in | unread |
               unreadable-folder, path?, symbols?}], outside: [sym],
@@ -2204,6 +2216,18 @@ so the same project, configuration and toolchain give byte-identical files. Opti
   compile's `-MD` list is read too, and when it read outside the root and the toolchain's
   folders (`outside_includes`), neither `header` nor `at` is kept. `detail` may also be
   `not-started` (the compile could not start).
+- **`compiled.made_by_build`** and **`build_made_headers`** (2026-12-08, optional, no version
+  bump): a `missing-header` whose name (its last part) no walked file has is nowhere in the
+  project (the walk's pruning: dot-folders and `migration/`). Its record then holds the evidence
+  that the project's own build makes it, read and never run, first match by sorted path:
+  `{template: <path>}`, a file named `<header>.in`, `<header>.cmake` or `<header>.in.cmake`;
+  else `{named_in: <path>}`, a build file (a build file by name, a `*.cmake`, any `Makefile…`,
+  `configure.in`; at most 4 MiB read) whose text holds the header's name or, for a
+  `<something>_export.h`, CMake's `generate_export_header`. No evidence: left out. While at
+  least one compile stopped at a header the project does not hold, `build_made_headers` lists
+  every `X.h` a template (same three suffixes) makes that no walked file is and no compile
+  reported, sorted by header, the first template by path for each: the compiler stops at the
+  first missing header, so these are the ones the person supplies in the same round.
 - **A closure's flags**: `flags` when every `.c` of it compiles with the same list (the
   configuration's, or under `from = "compile_commands"` and a guess each file's entry's then the
   configuration's); otherwise `flags_differ` lists each `.c` with its own and

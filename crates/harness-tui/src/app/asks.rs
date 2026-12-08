@@ -2105,6 +2105,10 @@ impl App {
             Selection::MapProject | Selection::Program(_) | Selection::Tool(_) => {
                 "the project view (the project map)".into()
             }
+            // No path: it is the download's text.
+            Selection::NotCompiled(_) => {
+                "a program file that did not compile, on the project view (the project map)".into()
+            }
             Selection::Unit(id) => unit_word(id),
             Selection::Crate(id) => format!("the crate of {}", unit_word(id)),
             Selection::Attempt(u, a) => {

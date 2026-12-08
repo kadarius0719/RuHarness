@@ -88,6 +88,7 @@ fn explained(app: &App, sel: &Selection) -> Explained {
         Selection::MapProject => map_row(app),
         Selection::Program(id) => program(app, id),
         Selection::Tool(id) => tool(app, id),
+        Selection::NotCompiled(path) => not_compiled(app, path),
         Selection::ProjectHome => home(app),
     };
     // `fit` keeps its shorter forms behind the sentence.
@@ -1620,6 +1621,51 @@ fn program(app: &App, id: &str) -> Explained {
     Explained {
         title,
         hint,
+        shorter: Vec::new(),
+        card,
+    }
+}
+
+/// A file holding a `main` that did not compile: why, and the way out —
+/// the pane's words, in the card's shape.
+fn not_compiled(app: &App, path: &str) -> Explained {
+    let shown = harness_core::text::safe_line(path);
+    let m = app.project_map();
+    let failure = m.and_then(|m| m.failure(path)).cloned().unwrap_or_default();
+    let why = if failure.reason.is_empty() {
+        "The map does not say why.".to_string()
+    } else {
+        failure.words()
+    };
+    let mut card = vec![
+        format!("{shown} · a program file (it has a main) that did not compile."),
+        format!("Why: {why}"),
+    ];
+    let way = m
+        .map(|m| m.way_out(&failure, &app.build_config_label()))
+        .unwrap_or_default();
+    let last = way.len().saturating_sub(1);
+    for (i, l) in way.iter().enumerate() {
+        let label = match (failure.not_in_project, i) {
+            (true, 0) => "What to do: ",
+            (true, i) if i == last => "Then: ",
+            (false, i) if i == last => "What to do: ",
+            _ => "",
+        };
+        card.push(format!("{label}{l}"));
+    }
+    card.push("The project's map: migration/map/project-map.json".into());
+    let short = match (&failure.header, failure.not_in_project) {
+        (Some(h), true) => format!("{} is not in the project", harness_core::text::safe_line(h)),
+        _ => "the build likely needs more flags".into(),
+    };
+    Explained {
+        title: shown.clone(),
+        hint: fit(&[
+            format!("{shown}: a program file that did not compile — {short}; i says what to do."),
+            format!("{shown}: it did not compile — {short}."),
+            format!("{shown}: it did not compile."),
+        ]),
         shorter: Vec::new(),
         card,
     }

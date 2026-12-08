@@ -26,7 +26,10 @@ middle pane shows the row you are on.
 A project not mapped yet opens on the **project view** first: `Map
 the project`, each program the map found (`✓ links`, `⚠ needs a decision`,
 `✗ did not compile`), and each tool you accepted. On a tool, Space opens it;
-`Enter` shows what else can be done with it.
+`Enter` shows what else can be done with it. A program file that did not
+compile says why and what to do on its row, under **What to do** — for a
+header that is not in the project (one the project's own build makes), make
+it, copy it into a folder of the project such as `generated/`, then map again.
 
 ## The journey, step by step
 

@@ -27,7 +27,7 @@
 
 use harness_core::config;
 use harness_core::text::safe_line;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The map file the view reads, relative to the root.
@@ -243,8 +243,13 @@ impl Label {
 pub struct MapView {
     /// Its programs and libraries.
     pub offered: Vec<Offered>,
-    /// Files holding a `main` that did not compile (no id: listed only).
+    /// Files holding a `main` that did not compile (no id: a row by path).
     pub not_compiled: Vec<String>,
+    /// Every file that did not compile, by path: why.
+    pub failures: BTreeMap<String, Failure>,
+    /// The headers a template of the project makes that no compile reached
+    /// yet: `(header, template)`.
+    pub build_made: Vec<(String, String)>,
     /// The configuration's name.
     pub configuration: String,
     /// It came with the project and is only proposed.
@@ -300,6 +305,167 @@ impl MapView {
     /// A program or library of the map, by id.
     pub fn get(&self, id: &str) -> Option<&Offered> {
         self.offered.iter().find(|o| o.id == id)
+    }
+
+    /// Why `path` did not compile, when the map says.
+    pub fn failure(&self, path: &str) -> Option<&Failure> {
+        self.failures.get(path)
+    }
+
+    /// The headers the person is to supply: every one a compile stopped at
+    /// that is not in the project, then those a template makes that no
+    /// compile reached yet; each once, in that order.
+    pub fn missing_headers(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let reported = self
+            .failures
+            .values()
+            .filter_map(|f| f.not_in_project.then_some(f.header.as_ref()).flatten());
+        for h in reported.chain(self.build_made.iter().map(|(h, _)| h)) {
+            if !out.contains(h) {
+                out.push(h.clone());
+            }
+        }
+        out
+    }
+
+    /// The first file holding a `main` that did not compile for a header
+    /// that is not in the project, while no program compiled: what blocks
+    /// the whole map.
+    pub fn blocked_by_header(&self) -> Option<(&str, &Failure)> {
+        let any_program = self
+            .offered
+            .iter()
+            .any(|o| o.kind != "library" && o.state != State::DidNotCompile);
+        if any_program {
+            return None;
+        }
+        self.not_compiled.iter().find_map(|p| {
+            self.failure(p)
+                .filter(|f| f.not_in_project)
+                .map(|f| (p.as_str(), f))
+        })
+    }
+
+    /// The way out for a file that did not compile, at most three short
+    /// lines: for a header not in the project, make every missing header
+    /// (or write it), then map again; otherwise the build's flags.
+    pub fn way_out(&self, f: &Failure, write: &str) -> Vec<String> {
+        if !f.not_in_project {
+            return vec![
+                "The build likely needs flags its build configuration does not give yet.".into(),
+                format!("{write}, then Map the project again."),
+            ];
+        }
+        let headers = self.missing_headers();
+        let them = if headers.len() == 1 { "it" } else { "them" };
+        let mut lines = vec![format!(
+            "Make {}: run the project's own build once and copy {them} into a folder of the \
+             project, such as generated/ — or write {them}.",
+            and_list(&headers.iter().map(|h| safe_line(h)).collect::<Vec<_>>())
+        )];
+        if f.made_by.is_none() {
+            lines.push(format!(
+                "If {} to a library, install it and give its folder in the build configuration.",
+                if headers.len() == 1 {
+                    "it belongs"
+                } else {
+                    "they belong"
+                }
+            ));
+        }
+        lines.push("Map the project again.".into());
+        lines
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What says the project's own build makes a missing header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MadeBy {
+    /// A template of it.
+    Template(String),
+    /// A build file naming it.
+    NamedIn(String),
+}
+
+/// Why a file did not compile, from the map's record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Failure {
+    /// `missing-header`, `syntax` or `other`.
+    pub reason: String,
+    /// The missing header's name.
+    pub header: Option<String>,
+    /// Where the compile stopped: `<path>:<line>`.
+    pub at: Option<String>,
+    /// A fixed word for `other`.
+    pub detail: Option<String>,
+    /// The missing header is nowhere in the project.
+    pub not_in_project: bool,
+    /// What says the project's own build makes it.
+    pub made_by: Option<MadeBy>,
+}
+
+impl Failure {
+    /// Where it stopped in words: "src/cmark.h, line 6".
+    fn place(&self) -> Option<String> {
+        let at = self.at.as_deref()?;
+        Some(match at.rsplit_once(':') {
+            Some((path, line)) if is_number(line) => format!("{}, line {line}", safe_line(path)),
+            _ => safe_line(at),
+        })
+    }
+
+    /// The build's part in words: "the project's own build makes it
+    /// (src/CMakeLists.txt)".
+    pub fn made_by_words(&self) -> String {
+        match &self.made_by {
+            Some(MadeBy::NamedIn(f)) => {
+                format!("the project's own build makes it ({})", safe_line(f))
+            }
+            Some(MadeBy::Template(t)) => {
+                format!("the project's own build makes it (from {})", safe_line(t))
+            }
+            None => "the project's own build may make it, or it belongs to a library that is not \
+                     on this computer"
+                .into(),
+        }
+    }
+
+    /// Why, one sentence: "It asks for cmark_export.h (src/cmark.h, line
+    /// 6), which is not in the project: the project's own build makes it
+    /// (src/CMakeLists.txt)."
+    pub fn words(&self) -> String {
+        let place = self.place().map(|p| format!(" ({p})")).unwrap_or_default();
+        match self.reason.as_str() {
+            "missing-header" => {
+                let header = self
+                    .header
+                    .as_deref()
+                    .map_or_else(|| "a header".to_string(), safe_line);
+                if self.not_in_project {
+                    format!(
+                        "It asks for {header}{place}, which is not in the project: {}.",
+                        self.made_by_words()
+                    )
+                } else {
+                    format!("It asks for {header}{place}, which its compile did not find.")
+                }
+            }
+            "syntax" => format!("Its compile stopped at an error{place}."),
+            _ => match &self.detail {
+                Some(d) => format!("Its compile did not finish ({}).", safe_line(d)),
+                None => "Its compile did not finish.".into(),
+            },
+        }
     }
 }
 
@@ -490,7 +656,41 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
         .iter()
         .map(s)
         .collect();
+    // A missing header is nowhere in the project when no walked file has
+    // its name.
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let names: BTreeSet<String> = list(&v["files"])
+        .iter()
+        .map(|f| base(&s(&f["path"])))
+        .collect();
+    let opt = |v: &serde_json::Value| v.as_str().map(String::from);
+    let failure_of = |c: &serde_json::Value| {
+        let header = opt(&c["header"]);
+        let made = &c["made_by_build"];
+        let made_by = opt(&made["template"])
+            .map(MadeBy::Template)
+            .or_else(|| opt(&made["named_in"]).map(MadeBy::NamedIn));
+        let reason = s(&c["reason"]);
+        Failure {
+            not_in_project: reason == "missing-header"
+                && header.as_ref().is_some_and(|h| !names.contains(&base(h))),
+            reason,
+            header,
+            at: opt(&c["at"]),
+            detail: opt(&c["detail"]),
+            made_by,
+        }
+    };
+    let build_made: Vec<(String, String)> = list(&v["build_made_headers"])
+        .iter()
+        .filter_map(|b| opt(&b["header"]).zip(opt(&b["template"])))
+        .collect();
     Ok(Some(MapView {
+        failures: failures
+            .iter()
+            .map(|(p, c)| (p.clone(), failure_of(c)))
+            .collect(),
+        build_made,
         offered,
         not_compiled: list(&v["programs_not_compiled"]).iter().map(s).collect(),
         configuration: s(&c["name"]),

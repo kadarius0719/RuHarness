@@ -47,6 +47,7 @@ use std::time::{Duration, Instant};
 
 pub mod config;
 pub mod evidence;
+pub mod generated;
 
 pub use config::{ConfigSource, MapConfiguration};
 pub use evidence::BuildEvidence;
@@ -374,6 +375,9 @@ pub struct FolderMap {
     /// analysis reads it for a file whose object facts are empty. Read again
     /// after the compiles, so no other file's parser names are held.
     pub parser: BTreeMap<String, ParserFacts>,
+    /// The headers the project's own build makes that the compiles missed
+    /// ([`generated`]).
+    pub generated: generated::Generated,
     /// When the time budget runs out: the link checks stop there too.
     pub deadline: Instant,
     /// The time budget the deadline was set from.
@@ -758,6 +762,7 @@ pub(crate) fn map_in(
     if out_of_time {
         limits_hit.push(budget_hit());
     }
+    let generated = generated::find(&root, &files, &others.templates, &others.build_texts);
     Ok(FolderMap {
         root,
         folder: folder_rel,
@@ -771,6 +776,7 @@ pub(crate) fn map_in(
         set_aside: others.set_aside,
         others_complete: others.complete,
         parser,
+        generated,
         deadline,
         budget: options.limits.budget,
     })
@@ -780,12 +786,18 @@ pub(crate) fn map_in(
 struct Others {
     set_aside: Vec<SetAside>,
     build_files: Vec<String>,
+    /// Templates of headers ([`generated::template_of`]), sorted.
+    templates: Vec<String>,
+    /// Files read for the evidence of a generated header
+    /// ([`generated::is_build_text`]), sorted.
+    build_texts: Vec<String>,
     complete: bool,
 }
 
 /// The count-only pass over every file of the mapped folder (same pruning,
-/// same depth): set-aside counts per folder and the build files by name.
-/// Nothing is read.
+/// same depth): set-aside counts per folder, the build files by name, and
+/// the headers' templates and build texts [`generated`] reads. Nothing is
+/// read here.
 fn other_files(root: &Path, inside: &Path) -> Others {
     let walked = walk::confined_except(
         inside,
@@ -798,6 +810,8 @@ fn other_files(root: &Path, inside: &Path) -> Others {
     );
     let mut counts: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
     let mut build_files = Vec::new();
+    let mut templates = Vec::new();
+    let mut build_texts = Vec::new();
     for file in &walked.files {
         let Some(rel) = rel_of(root, file) else {
             continue;
@@ -809,6 +823,12 @@ fn other_files(root: &Path, inside: &Path) -> Others {
         if evidence::is_build_file(name) {
             build_files.push(rel.clone());
         }
+        if generated::template_of(name).is_some() {
+            templates.push(rel.clone());
+        }
+        if generated::is_build_text(name) {
+            build_texts.push(rel.clone());
+        }
         let lang = Path::new(name)
             .extension()
             .and_then(|e| e.to_str())
@@ -818,6 +838,8 @@ fn other_files(root: &Path, inside: &Path) -> Others {
         }
     }
     build_files.sort();
+    templates.sort();
+    build_texts.sort();
     Others {
         set_aside: counts
             .into_iter()
@@ -828,6 +850,8 @@ fn other_files(root: &Path, inside: &Path) -> Others {
             })
             .collect(),
         build_files,
+        templates,
+        build_texts,
         complete: !walked.truncated,
     }
 }

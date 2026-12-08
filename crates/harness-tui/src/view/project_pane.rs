@@ -26,6 +26,7 @@ pub fn node_name(app: &App, sel: &Selection) -> String {
         Selection::MapProject => "Map the project".into(),
         // The id alone: the card says what it is.
         Selection::Program(id) | Selection::Tool(id) => id.clone(),
+        Selection::NotCompiled(path) => display::line(path),
         Selection::ProjectHome => "◂ Back to the project view".into(),
         _ => String::new(),
     }
@@ -145,6 +146,11 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
             Some(o) => program_card(app, o, width, lines),
             None => return,
         },
+        (Selection::NotCompiled(path), Ok(Some(m))) => {
+            // Its own way out says what Enter's items do: no Enter line.
+            not_compiled_card(app, m, path, width, lines);
+            return;
+        }
         (Selection::Tool(id), _) => {
             head(id, "✓", "accepted", width, lines);
             lines.extend(wrapped(&build_file(id), width, Style::default()));
@@ -186,6 +192,33 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
         if failed {
             lines.extend(wrapped(FAILED_GLOSS, width, label_role()));
         }
+    }
+}
+
+/// The heading of a file's way out, on its pane and its card.
+pub const WAY_OUT: &str = "What to do";
+
+/// The card of a file holding a `main` that did not compile: the file and
+/// its state, why in words, then what to do.
+fn not_compiled_card(
+    app: &App,
+    m: &crate::project::MapView,
+    path: &str,
+    width: usize,
+    lines: &mut Vec<Line<'static>>,
+) {
+    head(path, "✗", "did not compile", width, lines);
+    let failure = m.failure(path).cloned().unwrap_or_default();
+    let why = if failure.reason.is_empty() {
+        "The map does not say why.".to_string()
+    } else {
+        failure.words()
+    };
+    lines.extend(wrapped(&why, width, Style::default()));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(WAY_OUT, bold())));
+    for l in m.way_out(&failure, &app.build_config_label()) {
+        lines.extend(wrapped(&l, width, Style::default()));
     }
 }
 

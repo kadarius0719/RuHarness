@@ -495,7 +495,7 @@ impl App {
         for path in &m.not_compiled {
             rows.push(Row {
                 depth: 0,
-                kind: RowKind::Failed(safe_line(path)),
+                kind: RowKind::Failed(Selection::NotCompiled(path.clone())),
                 expandable: false,
                 open: false,
             });
@@ -604,6 +604,26 @@ impl App {
                 "the build configuration is newer than the map",
                 Some(Action::Project(project::Act::Map)),
             );
+        }
+        // No program compiled because a header is not in the project: no
+        // flag helps, so the configuration is not the step yet. Space goes
+        // to the file's row and opens its card, which says what to do.
+        if let Some((path, f)) = m.blocked_by_header() {
+            let header = f.header.as_deref().map_or_else(String::new, safe_line);
+            let made = if f.made_by.is_some() {
+                "its own build makes it"
+            } else {
+                "its own build may make it"
+            };
+            return say(
+                format!(
+                    "{header} is not in the project — {made}; i on {} says what to do",
+                    safe_line(path)
+                ),
+                "a header is not in the project",
+                Some(Action::Explain),
+            )
+            .map(|a| a.at(Selection::NotCompiled(path.to_string())));
         }
         let write = self.build_config_label();
         if m.proposed {
@@ -763,6 +783,15 @@ impl App {
                 Some(Action::BackToProject),
             ),
             Selection::Tool(id) => open(id),
+            // The row the Next line leads to keeps its step (Space opens
+            // its card); any other, its own.
+            Selection::NotCompiled(path) => {
+                let next = self.project_next();
+                if next.as_ref().and_then(|n| n.at.as_ref()) == Some(sel) {
+                    return next;
+                }
+                self.not_compiled_advice(path)
+            }
             Selection::Program(id) => {
                 let m = self.project_map()?;
                 let o = m.get(id)?;
@@ -804,13 +833,43 @@ impl App {
         }
     }
 
+    /// The act a file that did not compile recommends: Map the project
+    /// again once the headers that are not in the project are supplied;
+    /// otherwise the build configuration, then Map.
+    pub fn not_compiled_advice(&self, path: &str) -> Option<Advice> {
+        let missing = self
+            .project_map()
+            .and_then(|m| m.failure(path))
+            .is_some_and(|f| f.not_in_project);
+        Some(if missing {
+            Advice {
+                text: "Map the project again".into(),
+                action: Some(Action::Project(project::Act::Map)),
+                reason: Some("once the missing headers are in the project".into()),
+                ..Advice::default()
+            }
+        } else {
+            Advice {
+                text: format!("{}, then Map the project again", self.build_config_label()),
+                action: Some(Action::WriteBuildConfig),
+                reason: Some("it did not compile".into()),
+                ..Advice::default()
+            }
+        })
+    }
+
     /// The menu on a Project view row (or a tool's row back to it): the
     /// row's own items, then Map and Ask; the recommended one first. A menu
     /// that would hold only the Next step's own item is not shown: the item
     /// is chosen at once (its dialog opens), so one choice is one Enter.
     pub(crate) fn open_project_menu(&mut self) -> super::Command {
         let mut items = self.project_menu_items();
-        let advice = self.project_row_advice(&self.selection);
+        // A file that did not compile: its card is already on the pane, so
+        // its menu recommends its act, not reading the card again.
+        let advice = match &self.selection {
+            Selection::NotCompiled(path) => self.not_compiled_advice(path),
+            sel => self.project_row_advice(sel),
+        };
         let reason = crate::menu::recommend(&mut items, advice.as_ref());
         if let ([only], Some(_)) = (items.as_slice(), &reason) {
             let only = only.clone();

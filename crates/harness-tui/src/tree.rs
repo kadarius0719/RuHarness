@@ -52,6 +52,9 @@ pub enum Selection {
     Program(String),
     /// An accepted tool of the project, by id: Enter opens it.
     Tool(String),
+    /// A file of the project map holding a `main` that did not compile,
+    /// by path: its card says why and what to do.
+    NotCompiled(String),
     /// A tool's row back to the Project view.
     ProjectHome,
 }
@@ -78,6 +81,7 @@ impl Selection {
             Selection::MapProject
             | Selection::Program(_)
             | Selection::Tool(_)
+            | Selection::NotCompiled(_)
             | Selection::ProjectHome => None,
         }
     }
@@ -192,10 +196,10 @@ pub enum RowKind {
     /// A group's heading in the Project view ("Programs (3)"): never
     /// selected.
     Heading(String),
-    /// A file holding a `main` that did not compile, in the Project view:
-    /// drawn as a program's row (`✗ <file>`, its state at the right), never
-    /// selected (it has no id to act on).
-    Failed(String),
+    /// A file holding a `main` that did not compile, in the Project view
+    /// (its [`Selection::NotCompiled`]): drawn as a program's row
+    /// (`✗ <file>`, its state at the right), selected like any node.
+    Failed(Selection),
 }
 
 /// One row of the flattened tree.
@@ -215,8 +219,8 @@ impl Row {
     /// Its selection, for a node.
     pub fn selection(&self) -> Option<&Selection> {
         match &self.kind {
-            RowKind::Node(sel) => Some(sel),
-            RowKind::Note(_) | RowKind::Heading(_) | RowKind::Failed(_) => None,
+            RowKind::Node(sel) | RowKind::Failed(sel) => Some(sel),
+            RowKind::Note(_) | RowKind::Heading(_) => None,
         }
     }
 }
@@ -418,6 +422,7 @@ pub fn exists(
         Selection::MapProject
         | Selection::Program(_)
         | Selection::Tool(_)
+        | Selection::NotCompiled(_)
         | Selection::ProjectHome => true,
     }
 }

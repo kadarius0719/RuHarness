@@ -1174,6 +1174,21 @@ checks each still links as one, the person accepts.
 
 ## 9. What changed, and why
 
+**As built, 2026-12-08: a header the project's own build makes.** cmark, the second C program,
+mapped first with every file stopped at `cmark_export.h`, which its CMake build generates and
+which is nowhere in the tree; the words sent the person to flags, which cannot help. Now a
+`missing-header` that no walked file's name matches is "not in the project", and the map looks
+for evidence that the project's build makes it, read and never run, no model: a template
+(`<name>.in`, `.cmake`, `.in.cmake`), else a build file whose text names it (or calls
+`generate_export_header` for an `*_export.h`). The failed record carries it as
+`made_by_build`, the map lists the other headers a template makes that no compile reached yet
+(`build_made_headers`, so `cmark_version.h` is named in the same round though the compiler
+stopped first), and when a `main` file is blocked this way the closing line says to make the
+headers by running the project's own build once and copying them into a folder of the project
+(for example `generated/`), or to write them, then map again — before the configuration's
+sentence. The cockpit's rows for those files can now be selected; their pane and card say the
+same (COCKPIT-WRAPPER-DESIGN.md §9.8, as built (h)). Contract: SCHEMAS.md, the map file.
+
 **After the check of steps (d) and (e), the person's side** (2026-10-08,
 docs/reviews/2026-10-08-map-steps-d-e-check.md, its triage, fix pass H): a newcomer reached a
 verified unit on liblzg and zopfli from the docs and the screens alone, and the walk showed where

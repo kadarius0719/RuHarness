@@ -5145,6 +5145,11 @@ impl App {
             return SpaceStep::Done;
         }
         match &a.action {
+            // The step is to read the row's card (a file that did not
+            // compile: the card says what to do).
+            Some(Action::Explain) => {
+                return SpaceStep::Item(Box::new(crate::menu::explain_item()));
+            }
             Some(Action::OpenUnit(id)) if *sel != Selection::Unit(id.clone()) => {
                 return SpaceStep::Go(Selection::Unit(id.clone()));
             }
@@ -5195,6 +5200,7 @@ impl App {
             | Selection::MapProject
             | Selection::Program(_)
             | Selection::Tool(_)
+            | Selection::NotCompiled(_)
             | Selection::ProjectHome => None,
             Selection::Crate(_)
             | Selection::Attempt(..)
@@ -7050,6 +7056,7 @@ impl App {
     pub fn node_label(&self, sel: &Selection) -> (&'static str, String) {
         match sel {
             Selection::MapProject | Selection::ProjectHome => ("", String::new()),
+            Selection::NotCompiled(_) => ("✗", "did not compile".into()),
             // A tool the map does not name.
             // An accepted tool's row carries its progress (2026-10-20).
             Selection::Tool(id) => ("✓", self.tool_word(id)),

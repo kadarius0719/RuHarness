@@ -1630,3 +1630,201 @@ fn a_tool_with_work_waiting_comes_first_and_its_card_says_so() {
     let screen = text(&render(&mut app, 160, 40));
     assert!(screen.contains("Enter: Accept t-unlzg"), "{screen}");
 }
+
+/// A map like cmark's first: every `.c` stops at `cmark_export.h`, which
+/// the project's own build makes (its CMakeLists.txt) and a template makes
+/// `cmark_version.h` too; `tools/bad.c` stops at a compile error; the
+/// configuration is a guess. `programs` is the map's programs list, with
+/// its closures.
+fn header_map(programs: &str, closures: &str) -> String {
+    format!(
+        r#"{{
+      "root_hash": "blake3:aa", "inputs_hash": "blake3:bb",
+      "configuration": {{"name": "guessed", "from": "stated", "source": "guessed"}},
+      "files": [
+        {{"path": "src/blocks.c", "compiled": {{"reason": "missing-header", "header": "cmark_export.h",
+          "at": "src/cmark.h:6", "made_by_build": {{"named_in": "src/CMakeLists.txt"}}}}}},
+        {{"path": "src/cmark.h"}},
+        {{"path": "src/main.c", "compiled": {{"reason": "missing-header", "header": "cmark_export.h",
+          "at": "src/cmark.h:6", "made_by_build": {{"named_in": "src/CMakeLists.txt"}}}}}},
+        {{"path": "tools/bad.c", "compiled": {{"reason": "syntax", "at": "tools/bad.c:3"}}}},
+        {{"path": "tools/ok.c", "compiled": "ok"}}
+      ],
+      "programs": [{programs}],
+      "programs_not_compiled": ["src/main.c", "tools/bad.c"],
+      "build_made_headers": [{{"header": "cmark_version.h", "template": "src/cmark_version.h.in"}}],
+      "closures": [{closures}],
+      "libraries": [{{"id": "l-cmark", "files": ["src/blocks.c"], "needs_from_outside": []}}]
+    }}"#
+    )
+}
+
+/// The right pane's text at 130 columns, its lines joined by blanks (a
+/// wrapped sentence reads whole).
+fn pane_words(app: &mut App) -> String {
+    let screen = text(&render(app, 130, 40));
+    let lines: Vec<String> = screen
+        .lines()
+        .map(|l| l.split('│').nth(3).unwrap_or("").trim().to_string())
+        .collect();
+    lines.join(" ")
+}
+
+/// A `main` file that did not compile is a row like any other: ↑↓ reach
+/// it, its pane says why in words and what to do — every header to make,
+/// the reported one and the one a template makes, then Map again — and
+/// `i` says the same in the card's shape. A compile error keeps the advice
+/// about flags. Enter offers the acts that exist, Map again first.
+#[test]
+fn a_file_that_did_not_compile_says_why_and_the_way_out() {
+    let (_tmp, root) = project("not-compiled");
+    write_map(&root, &header_map("", ""));
+    let mut app = cockpit(&root);
+    let main = Selection::NotCompiled("src/main.c".into());
+    let bad = Selection::NotCompiled("tools/bad.c".into());
+    assert_eq!(
+        selectable(&app),
+        [
+            main.clone(),
+            bad.clone(),
+            Selection::Program("l-cmark".into())
+        ]
+    );
+    // The arrows reach both rows; the rows keep their mark and word.
+    assert_eq!(app.selection, main);
+    code(&mut app, KeyCode::Down);
+    assert_eq!(app.selection, bad);
+    code(&mut app, KeyCode::Up);
+    assert_eq!(app.selection, main);
+    let screen = text(&render(&mut app, 130, 40));
+    assert!(screen.contains("│✗ src/main.c "), "{screen}");
+    assert!(screen.contains(" did not compile│"), "{screen}");
+
+    let pane = pane_words(&mut app);
+    for words in [
+        "src/main.c",
+        "✗ did not compile",
+        "It asks for cmark_export.h (src/cmark.h, line 6), which is not in the project: the \
+         project's own build makes it (src/CMakeLists.txt).",
+        "What to do",
+        "Make cmark_export.h and cmark_version.h: run the project's own build once and copy them \
+         into a folder of the project, such as generated/ — or write them.",
+        "Map the project again.",
+    ] {
+        assert!(pane.contains(words), "{words}\n{pane}");
+    }
+    assert!(!pane.contains("missing-header"), "{pane}");
+    assert!(!pane.contains("made_by_build"), "{pane}");
+    assert!(!pane.contains("needs more flags"), "{pane}");
+
+    let card = crate::explain::explain(&app, &main);
+    assert_eq!(card.title, "src/main.c");
+    assert_eq!(
+        card.card[..4],
+        [
+            "src/main.c · a program file (it has a main) that did not compile.",
+            "Why: It asks for cmark_export.h (src/cmark.h, line 6), which is not in the project: \
+             the project's own build makes it (src/CMakeLists.txt).",
+            "What to do: Make cmark_export.h and cmark_version.h: run the project's own build \
+             once and copy them into a folder of the project, such as generated/ — or write them.",
+            "Then: Map the project again.",
+        ]
+    );
+    // Its card draws its labels in a column.
+    code(&mut app, KeyCode::Char('i'));
+    let screen = text(&render(&mut app, 130, 40));
+    assert!(
+        screen.contains("│What to do         Make cmark_export.h"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("│Then               Map the project again."),
+        "{screen}"
+    );
+    code(&mut app, KeyCode::Esc);
+
+    // Enter: the acts that exist, Map again recommended, What is this last.
+    code(&mut app, KeyCode::Enter);
+    let labels = menu_labels(&app);
+    assert_eq!(labels[0], "Map the project again", "{labels:?}");
+    assert!(labels.contains(&write_item(&app)), "{labels:?}");
+    assert_eq!(labels.last().unwrap(), "What is this?");
+    assert_eq!(
+        menu(&app).reason.as_deref(),
+        Some("once the missing headers are in the project")
+    );
+    code(&mut app, KeyCode::Esc);
+
+    // A compile error: the reason in words, the flags advice kept.
+    app.select(bad.clone());
+    let pane = pane_words(&mut app);
+    for words in [
+        "Its compile stopped at an error (tools/bad.c, line 3).",
+        "The build likely needs flags its build configuration does not give yet.",
+        "Write the build configuration, then Map the project again.",
+    ] {
+        assert!(pane.contains(words), "{words}\n{pane}");
+    }
+    let card = crate::explain::explain(&app, &bad);
+    assert!(
+        card.card.contains(
+            &"What to do: Write the build configuration, then Map the project again.".to_string()
+        ),
+        "{:?}",
+        card.card
+    );
+}
+
+/// While no program compiled because a header is not in the project, the
+/// Next line names that blocker, not the configuration, on every row, and
+/// Space goes to the file's row and opens its card. Once a program links,
+/// today's Next line comes back.
+#[test]
+fn the_next_line_names_a_header_that_is_not_in_the_project() {
+    let (_tmp, root) = project("not-compiled-next");
+    write_map(&root, &header_map("", ""));
+    let mut app = cockpit(&root);
+    let main = Selection::NotCompiled("src/main.c".into());
+    assert_eq!(
+        app.project_next().unwrap().text,
+        "cmark_export.h is not in the project — its own build makes it; i on src/main.c says \
+         what to do"
+    );
+    app.select(Selection::Program("l-cmark".into()));
+    let pane = pane_words(&mut app);
+    assert!(
+        pane.contains(
+            "Next: cmark_export.h is not in the project — its own build makes it; i on \
+             src/main.c says what to do — press Space"
+        ),
+        "{pane}"
+    );
+    app.space();
+    assert_eq!(app.selection, main);
+    let Mode::Explain { title, lines, .. } = &app.mode else {
+        panic!("no card: {:?}", app.mode)
+    };
+    assert_eq!(title, "src/main.c");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("What to do: Make cmark_export.h")),
+        "{lines:?}"
+    );
+    // Space on the row itself opens its card too.
+    code(&mut app, KeyCode::Esc);
+    app.space();
+    assert!(matches!(app.mode, Mode::Explain { .. }), "{:?}", app.mode);
+
+    // A program that links: the configuration is the step again.
+    write_map(
+        &root,
+        &header_map(
+            r#"{"id": "t-ok", "index": "p1", "path": "tools/ok.c", "kind": "main", "kind_guess": "tool"}"#,
+            r#"{"program": "t-ok", "files": ["tools/ok.c"], "questions": [], "duplicates": [], "linked": "ok"}"#,
+        ),
+    );
+    let app = cockpit(&root);
+    let next = app.project_next().unwrap().text;
+    assert!(next.starts_with("Write the build configuration"), "{next}");
+}

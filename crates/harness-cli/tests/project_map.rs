@@ -1118,6 +1118,140 @@ fn a_compile_stopped_by_an_error_directive_or_a_missing_header_is_named() {
     assert!(!text.contains("PAIR_WIDE is needed"));
 }
 
+/// The closing sentence of a map's run, from "project map: wrote".
+fn closing(stdout: &str) -> &str {
+    let at = stdout.find("project map: wrote").expect("the closing line");
+    &stdout[at..]
+}
+
+/// A missing header that is nowhere in the project and has a template: the
+/// map records the template, lists the other headers a template makes that
+/// nothing reached yet (never one that exists), and the words and the
+/// closing line name both and the way out.
+#[test]
+fn a_missing_header_with_a_template_is_made_by_the_build() {
+    let tmp = Tmp::new("made-template");
+    tmp.write(
+        "a.c",
+        "#include \"made.h\"\nint main(void) { return MADE; }\n",
+    );
+    tmp.write("made.h.in", "#define MADE @MADE@\n");
+    tmp.write("gen/other.h.in", "#define OTHER 1\n");
+    // A template whose header exists is not listed.
+    tmp.write("here.h.in", "#define HERE 1\n");
+    tmp.write("here.h", "#define HERE 1\n");
+    let run = harness(&["project", "map", "--target", tmp.arg()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let map = map_json(&tmp.0);
+    let a = map["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "a.c")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        a["compiled"],
+        serde_json::json!({"reason": "missing-header", "header": "made.h", "at": "a.c:1",
+                           "made_by_build": {"template": "made.h.in"}})
+    );
+    assert_eq!(
+        map["build_made_headers"],
+        serde_json::json!([{"header": "other.h", "template": "gen/other.h.in"}])
+    );
+    assert!(
+        run.stdout.contains(
+            "did not compile: a.c — a header was not found (made.h) at a.c:1 — it is not in the \
+             project: its own build makes it (from made.h.in)"
+        ),
+        "{}",
+        run.stdout
+    );
+    let last = closing(&run.stdout);
+    for says in [
+        "a.c did not compile: made.h and other.h are not in the project — the project's own \
+         build makes them (from made.h.in; from gen/other.h.in)",
+        "running the project's own build once and copying them into a folder of the project \
+         (for example generated/), or write them by hand, then run `harness project map` again",
+        // The configuration's sentence stays after it.
+        "the configuration is a guess, so nothing can be accepted yet",
+    ] {
+        assert!(last.contains(says), "{says}\n{last}");
+    }
+}
+
+/// A missing `<x>_export.h` with no template: a build file calling CMake's
+/// `generate_export_header` is the evidence.
+#[test]
+fn a_missing_export_header_is_named_by_generate_export_header() {
+    let tmp = Tmp::new("made-export");
+    tmp.write(
+        "src/main.c",
+        "#include \"x_export.h\"\nint main(void) { return 0; }\n",
+    );
+    tmp.write("CMakeLists.txt", "project(x C)\nadd_subdirectory(src)\n");
+    tmp.write(
+        "src/CMakeLists.txt",
+        "add_library(x x.c)\ngenerate_export_header(x)\n",
+    );
+    let run = harness(&["project", "map", "--target", tmp.arg()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let map = map_json(&tmp.0);
+    let f = &map["files"].as_array().unwrap()[0];
+    assert_eq!(
+        f["compiled"]["made_by_build"],
+        serde_json::json!({"named_in": "src/CMakeLists.txt"})
+    );
+    assert!(map.get("build_made_headers").is_none(), "{map}");
+    assert!(
+        run.stdout
+            .contains("— it is not in the project: its own build makes it (src/CMakeLists.txt)"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        closing(&run.stdout).contains(
+            "src/main.c did not compile: x_export.h is not in the project — the project's own \
+             build makes it (src/CMakeLists.txt); first, make it by running"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
+/// No evidence: the words say it may be the build's or a library's, and
+/// the map records nothing more.
+#[test]
+fn a_missing_header_without_evidence_may_be_a_library() {
+    let tmp = Tmp::new("made-none");
+    tmp.write(
+        "main.c",
+        "#include <nowhere_lib.h>\nint main(void) { return 0; }\n",
+    );
+    let run = harness(&["project", "map", "--target", tmp.arg()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let map = map_json(&tmp.0);
+    let f = &map["files"].as_array().unwrap()[0];
+    assert!(f["compiled"].get("made_by_build").is_none(), "{f}");
+    assert!(map.get("build_made_headers").is_none(), "{map}");
+    assert!(
+        run.stdout.contains(
+            "a header was not found (nowhere_lib.h) at main.c:1 — it is not in the project: its \
+             own build may make it, or it belongs to a library that is not on this computer"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        closing(&run.stdout).contains(
+            "main.c did not compile: nowhere_lib.h is not in the project — the project's own \
+             build may make it, or it belongs to a library that is not on this computer; first,"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
 /// A `config.toml` the download shipped is proposed, not the person's: the
 /// screen says it came with the project and the source stays a guess,
 /// run after run, until `--adopt` states it.

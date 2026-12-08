@@ -71,6 +71,11 @@ pub struct MapFile {
     pub programs: Vec<ProgramRec>,
     /// Files whose parser facts define `main` but that did not compile.
     pub programs_not_compiled: Vec<String>,
+    /// The headers a template of the project makes that are nowhere in it
+    /// and that no compile reported missing (only when a compile stopped at
+    /// a header the project does not hold), sorted by header.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub build_made_headers: Vec<BuildMadeRec>,
     /// One per `main` and `fuzz` program (none past a cap).
     pub closures: Vec<ClosureRec>,
     /// Symbols defined by files that never meet in one closure.
@@ -202,7 +207,30 @@ pub enum CompiledRec {
         /// `<relative path>:<line>`.
         #[serde(skip_serializing_if = "Option::is_none")]
         at: Option<String>,
+        /// A missing header that is nowhere in the project: what says the
+        /// project's own build makes it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        made_by_build: Option<MadeByRec>,
     },
+}
+
+/// What says the project's own build makes a missing header: one key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeByRec {
+    /// `{"template": <path>}`: a template of it.
+    Template(String),
+    /// `{"named_in": <path>}`: a build file naming it.
+    NamedIn(String),
+}
+
+/// A header a template of the project makes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BuildMadeRec {
+    /// The header's name.
+    pub header: String,
+    /// Its template, relative to the root.
+    pub template: String,
 }
 
 /// An ambiguous include.
@@ -530,6 +558,15 @@ pub fn clean_header(name: &str) -> Option<&str> {
         && !name.chars().any(char::is_control)
         && name.split('/').all(|p| !p.is_empty() && p != "..");
     clean.then_some(name)
+}
+
+/// Whether a file with `header`'s name (its last part) is among the map's
+/// walked files: a missing header that is not is nowhere in the project.
+pub fn header_in_project(file: &MapFile, header: &str) -> bool {
+    let name = super::generated::base(header);
+    file.files
+        .iter()
+        .any(|f| super::generated::base(&f.path) == name)
 }
 
 /// The analysis of a map, with its link checks (§3.5): `None` past a cap,
@@ -1163,7 +1200,7 @@ pub fn toolchain_rec(t: &Toolchain) -> ToolchainRec {
     }
 }
 
-fn compiled_rec(c: &Compiled) -> CompiledRec {
+fn compiled_rec(map: &FolderMap, c: &Compiled) -> CompiledRec {
     match c {
         Compiled::Ok => CompiledRec::Ok("ok"),
         Compiled::Failed {
@@ -1176,6 +1213,13 @@ fn compiled_rec(c: &Compiled) -> CompiledRec {
             header: header.as_deref().and_then(clean_header).map(str::to_string),
             detail: *detail,
             at: at.clone(),
+            made_by_build: header
+                .as_ref()
+                .and_then(|h| map.generated.made_by.get(h))
+                .map(|m| match m {
+                    super::generated::MadeBy::Template(t) => MadeByRec::Template(t.clone()),
+                    super::generated::MadeBy::NamedIn(f) => MadeByRec::NamedIn(f.clone()),
+                }),
         },
     }
 }
@@ -1288,7 +1332,7 @@ pub fn render(map: &FolderMap, analysis: Option<&Analysis>) -> Result<MapFile, E
                 parsed: f.parsed,
                 too_large: f.too_large,
                 not_utf8: f.not_utf8,
-                compiled: f.compiled.as_ref().map(compiled_rec),
+                compiled: f.compiled.as_ref().map(|c| compiled_rec(map, c)),
                 outside_includes: f.outside_includes,
                 functions: f.functions,
                 includes: sorted(f.includes.clone()),
@@ -1475,6 +1519,15 @@ pub fn render(map: &FolderMap, analysis: Option<&Analysis>) -> Result<MapFile, E
         files,
         programs,
         programs_not_compiled,
+        build_made_headers: map
+            .generated
+            .build_made
+            .iter()
+            .map(|(header, template)| BuildMadeRec {
+                header: header.clone(),
+                template: template.clone(),
+            })
+            .collect(),
         closures,
         between_program_duplicates: between,
         shared,

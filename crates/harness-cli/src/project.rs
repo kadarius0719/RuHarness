@@ -21,7 +21,7 @@ use harness_core::ledger::{Ledger, WriterLock, MIGRATION_DIR};
 use harness_core::text::safe_line;
 use harness_oracle::projectmap::evidence::CompileCommands;
 use harness_oracle::projectmap::mapfile::{
-    self, ClosureRec, CompiledRec, DuplicateRec, LinkedRec, MapFile, ProgramRec,
+    self, ClosureRec, CompiledRec, DuplicateRec, LinkedRec, MadeByRec, MapFile, ProgramRec,
 };
 use harness_oracle::projectmap::{self, Compiled, FileFacts, FolderMap, MapOptions};
 use serde::Serialize;
@@ -243,6 +243,10 @@ fn closing_line(wrote: &str, file: &MapFile) -> String {
         file.programs.len(),
         if libraries == 1 { "y" } else { "ies" },
     );
+    let head = match missing_headers_line(file) {
+        Some(first) => format!("{head}; {first}"),
+        None => head,
+    };
     let c = &file.configuration;
     if c.proposed {
         return format!(
@@ -286,6 +290,100 @@ fn closing_line(wrote: &str, file: &MapFile) -> String {
         ));
     }
     line
+}
+
+/// When a `main` file did not compile for a header that is nowhere in the
+/// project: the sentence that comes before any other step — which headers
+/// are missing (every one the compiles reported, then the ones a template
+/// makes that no compile reached yet), what says the project's build makes
+/// them, and the way out.
+fn missing_headers_line(file: &MapFile) -> Option<String> {
+    let not_in = |c: &CompiledRec| match c {
+        CompiledRec::Failed {
+            reason: "missing-header",
+            header: Some(h),
+            made_by_build,
+            ..
+        } if made_by_build.is_some() || !mapfile::header_in_project(file, h) => {
+            Some((h.clone(), made_by_build.clone()))
+        }
+        _ => None,
+    };
+    let programs: BTreeSet<&str> = file
+        .programs_not_compiled
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let blocked: Vec<String> = file
+        .files
+        .iter()
+        .filter(|f| programs.contains(f.path.as_str()))
+        .filter(|f| f.compiled.as_ref().and_then(not_in).is_some())
+        .map(|f| f.path.clone())
+        .collect();
+    if blocked.is_empty() {
+        return None;
+    }
+    let mut headers: Vec<String> = Vec::new();
+    let mut evidence: Vec<String> = Vec::new();
+    for (h, m) in file
+        .files
+        .iter()
+        .filter_map(|f| f.compiled.as_ref().and_then(not_in))
+    {
+        if !headers.contains(&h) {
+            headers.push(h);
+        }
+        if let Some(m) = m.as_ref().map(made_by_words) {
+            if !evidence.contains(&m) {
+                evidence.push(m);
+            }
+        }
+    }
+    for b in &file.build_made_headers {
+        if !headers.contains(&b.header) {
+            headers.push(b.header.clone());
+        }
+        let m = made_by_words(&MadeByRec::Template(b.template.clone()));
+        if !evidence.contains(&m) {
+            evidence.push(m);
+        }
+    }
+    let one = headers.len() == 1;
+    let (is, them) = if one { ("is", "it") } else { ("are", "them") };
+    let named = and_list(&headers.iter().map(|h| safe_line(h)).collect::<Vec<_>>());
+    let makes = if evidence.is_empty() {
+        format!(
+            "the project's own build may make {them}, or {} to a library that is not on this \
+             computer",
+            if one { "it belongs" } else { "they belong" }
+        )
+    } else {
+        format!(
+            "the project's own build makes {them} ({})",
+            evidence.join("; ")
+        )
+    };
+    let shown: Vec<String> = blocked.iter().take(3).map(|p| safe_line(p)).collect();
+    let programs = match blocked.len() {
+        0..=3 => and_list(&shown),
+        n => format!("{} and {} more programs", shown.join(", "), n - 3),
+    };
+    Some(format!(
+        "{programs} did not compile: {named} {is} not in the project — {makes}; first, \
+         make {them} by running the project's own build once and copying {them} into a folder of \
+         the project (for example generated/), or write {them} by hand, then run `harness \
+         project map` again"
+    ))
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 // ---------- the `--json` events ----------
@@ -677,13 +775,23 @@ fn is_error_directive(root: &Path, at: &str) -> bool {
         .is_some_and(|rest| rest.trim_start().starts_with("error"))
 }
 
+/// Where the project's own build is seen to make a header, in words:
+/// "its own build makes it (src/CMakeLists.txt)" or "… (from x.h.in)".
+fn made_by_words(m: &MadeByRec) -> String {
+    match m {
+        MadeByRec::Template(t) => format!("from {}", safe_line(t)),
+        MadeByRec::NamedIn(f) => safe_line(f),
+    }
+}
+
 /// Why a `.c` did not compile, in words.
-fn not_compiled_words(root: &Path, c: &CompiledRec) -> String {
+fn not_compiled_words(root: &Path, file: &MapFile, c: &CompiledRec) -> String {
     let CompiledRec::Failed {
         reason,
         header,
         detail,
         at,
+        made_by_build,
     } = c
     else {
         return "compiled".into();
@@ -694,14 +802,27 @@ fn not_compiled_words(root: &Path, c: &CompiledRec) -> String {
             .unwrap_or_default()
     };
     match *reason {
-        "missing-header" => format!(
-            "a header was not found{}{}",
-            header
-                .as_deref()
-                .map(|h| format!(" ({})", safe_line(h)))
-                .unwrap_or_default(),
-            at_words(at)
-        ),
+        "missing-header" => {
+            let lead = format!(
+                "a header was not found{}{}",
+                header
+                    .as_deref()
+                    .map(|h| format!(" ({})", safe_line(h)))
+                    .unwrap_or_default(),
+                at_words(at)
+            );
+            match (made_by_build, header) {
+                (Some(m), _) => format!(
+                    "{lead} — it is not in the project: its own build makes it ({})",
+                    made_by_words(m)
+                ),
+                (None, Some(h)) if !mapfile::header_in_project(file, h) => format!(
+                    "{lead} — it is not in the project: its own build may make it, or it \
+                     belongs to a library that is not on this computer"
+                ),
+                _ => lead,
+            }
+        }
         "syntax" => match at {
             Some(a) if is_error_directive(root, a) => {
                 format!("stopped at an #error directive{}", at_words(at))
@@ -1165,7 +1286,7 @@ fn show(map: &FolderMap, file: &MapFile, json: bool) {
             out(format!(
                 "did not compile: {} — {}",
                 safe_line(&f.path),
-                not_compiled_words(&map.root, c)
+                not_compiled_words(&map.root, file, c)
             ));
         }
         if f.too_large {

@@ -1641,6 +1641,25 @@ the name column; the map's own row (`lz4-map · tool t-lz4cli`, 23 columns) did 
   a dialog, a menu, the help and a card.
 - **The map's name column** takes names up to 28 columns in a wide map (22 below 100 columns).
 
+**As built (h): a program file that did not compile is a row (2026-12-08).** cmark's first map:
+both `main` files stopped at `cmark_export.h`, which cmark's own build makes, and their rows
+(`✗ src/main.c  did not compile`) could not be selected, so the reason was only in the details
+log while the Next line said to write the build configuration, which no flag can fix. Now:
+- **The rows** are selected with ↑↓ and the mouse like any other (drawn as before). The pane
+  shows the file, `✗ did not compile`, why in words ("It asks for cmark_export.h (src/cmark.h,
+  line 6), which is not in the project: the project's own build makes it
+  (src/CMakeLists.txt).") and, under **What to do**, the way out: make every missing header —
+  the reported one and those a template makes (PROJECT-MAP-DESIGN.md §9, 2026-12-08) — by
+  running the project's own build once and copying them into a folder such as `generated/`, or
+  write them; then Map the project again. A compile error or a compile that did not finish
+  keeps the advice about flags. `i` gives the same in the card's columns (Why, What to do,
+  Then); Enter offers Map again (recommended), the build configuration, Ask in chat and What is
+  this.
+- **The Next line**, while no program compiled and a `main` file stopped at a header not in the
+  project, names that blocker ("cmark_export.h is not in the project — its own build makes it;
+  i on api_test/main.c says what to do"), and Space selects that row and opens its card; the
+  journey line stands at Map. Once a program links, the Next line is as before.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

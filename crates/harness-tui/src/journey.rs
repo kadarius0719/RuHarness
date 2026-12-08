@@ -416,11 +416,17 @@ impl App {
             newer || map.is_some_and(|m| !m.unstated()),
             accepted,
         ];
-        let current = self
-            .advice(&self.selection)
-            .and_then(|a| a.action)
-            .and_then(|a| self.action_stage(&a))
-            .filter(|s| *s <= 3);
+        // A header not in the project blocks every program: the stage is
+        // Map, again once the headers are supplied, on every row.
+        let blocked = map.is_some_and(|m| m.blocked_by_header().is_some());
+        let current = if blocked {
+            Some(1)
+        } else {
+            self.advice(&self.selection)
+                .and_then(|a| a.action)
+                .and_then(|a| self.action_stage(&a))
+                .filter(|s| *s <= 3)
+        };
         let j = Journey::of(&done, [None; 8], current, Some(PROJECT_THEN));
         if newer {
             j.map_again()

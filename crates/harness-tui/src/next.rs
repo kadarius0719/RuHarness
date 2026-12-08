@@ -278,6 +278,7 @@ impl App {
             Selection::MapProject
             | Selection::Program(_)
             | Selection::Tool(_)
+            | Selection::NotCompiled(_)
             | Selection::ProjectHome => self.project_row_advice(sel),
         }
     }

@@ -724,6 +724,7 @@ fn node_name(app: &App, sel: &Selection) -> String {
         Selection::MapProject
         | Selection::Program(_)
         | Selection::Tool(_)
+        | Selection::NotCompiled(_)
         | Selection::ProjectHome => project_pane::node_name(app, sel),
     }
 }
@@ -848,7 +849,12 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
         }
         // A file holding a `main` that did not compile: a program's row,
         // its mark and its state at the right.
-        RowKind::Failed(path) => {
+        RowKind::Failed(sel) => {
+            let path = match sel {
+                Selection::NotCompiled(p) => display::line(p),
+                _ => String::new(),
+            };
+            let path = path.as_str();
             let lead = indent.clone();
             let word = "did not compile";
             let room = width.saturating_sub(width_of(&lead) + 2);
@@ -1089,7 +1095,13 @@ fn row_need(app: &App, row: &Row) -> usize {
     match &row.kind {
         RowKind::Note(_) => 0,
         RowKind::Heading(text) => indent + width_of(&display::line(text)),
-        RowKind::Failed(path) => indent + 2 + width_of(&display::line(path)) + 2 + 15,
+        RowKind::Failed(sel) => {
+            let path = match sel {
+                Selection::NotCompiled(p) => display::line(p),
+                _ => String::new(),
+            };
+            indent + 2 + width_of(&path) + 2 + 15
+        }
         RowKind::Node(sel) => {
             let marker = if app.in_project_view() { 0 } else { 2 };
             let (glyph, word) = row_label(app, sel);
