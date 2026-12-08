@@ -1037,7 +1037,18 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   until `[oracle.whole_program]` and scenarios are written (cmark's `test/spec.txt` holds
   652 examples, `regression.txt` 36, `smart_punct.txt` 20): after the first two pieces, as
   with lz4.
-- **Harness fixes needed for cmark so far: 1.**
+- **The person loaded it the same day** on `~/cmark-map` by the walk (first Map: 3 programs,
+  `t-src-main` links; configuration written by command; Map again, Accept, Open, Scan, Plan
+  with Space and `y`): 19 pieces, and the chat (opus) asked to make `u-cmark_ctype`'s test
+  program. **Wall 2 (small, not yet fixed):** Space on "Make the test program — ask in chat"
+  types the request into the chat and gives the chat the keyboard, and the Next line then
+  ends "— Tab to the list, then Space" where the next key is Enter (the person typed a stray
+  `y` after it, from the walk's "Space, `y`" rhythm; the chat understood the request all the
+  same). The fix: while the chat has the keyboard and holds the typed request of a chat
+  step (`Action::Migrate`, `GenDriver`, `MakeFaster`, `AskInChat`), the ending reads
+  "— press Enter to send it" (`space_suffix` in `crates/harness-tui/src/next.rs`, used in
+  four places); to do after the wall-1 task lands, it touches the same files.
+- **Harness fixes needed for cmark so far: 2** (one being built, one waiting).
 
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
