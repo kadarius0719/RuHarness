@@ -606,8 +606,9 @@ impl App {
             );
         }
         // No program compiled because a header is not in the project: no
-        // flag helps, so the configuration is not the step yet. Space goes
-        // to the file's row and opens its card, which says what to do.
+        // flag helps, so the configuration is not the step yet. The line
+        // names the headers to add; Space goes to the file's row (its pane
+        // says how) and offers Map again.
         if let Some((path, f)) = m.blocked_by_header() {
             let headers: Vec<String> = m.missing_headers().iter().map(|h| safe_line(h)).collect();
             let named = match headers.len() {

@@ -1663,6 +1663,16 @@ log while the Next line said to write the build configuration, which no flag can
   back and presses Space. The journey line stands at Map. Once a program links, the Next line
   is as before.
 
+**As built (i): the Next line says Enter once its request is typed (2026-12-08).** cmark's
+loading again: Space on a piece typed "Make the test program for …" into the chat and gave the
+chat the keyboard, and the Next line then ended "Tab to the list, then Space" (as built (e)),
+sending the person back to the list for a request that was already typed and waiting. The
+cockpit now remembers the request the Next line's own step typed (by Space or by the same item
+of the Enter menu) with the row it was typed for. While that row is selected, the chat has the
+keyboard and the input still begins with that request (words may be added), the line ends
+"press Enter to send it". On another row, with the request cleared, or with a draft of the
+person's own, it names the list as before.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on
