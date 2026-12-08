@@ -1092,8 +1092,8 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   the Rust static has the C variable's size. A `.c` file with variables and no function is
   no piece and stays C. **The person's project** (`~/cmark-map`, read 2026-12-08): no piece
   accepted, both tries still there; it needs Scan and Plan again to learn the variables,
-  and `u-buffer` a new try. **Told to the person:** accept `u-cmark_ctype`, do not accept `u-buffer` (it needs
-  a new try after the fix), stop doing pieces by hand.
+  and `u-buffer` a new try. **Told to the person:** accept `u-cmark_ctype`, leave `u-buffer`
+  alone (the run takes it once the stale-try fix is in their build), stop doing pieces by hand.
 - **Also seen:** the whole-program check is off until the person adds two lines to the
   tool's `harness.toml` by hand; the cockpit never asks, so two pieces went green on 5 of 6
   checks. To fold into the journey (after Plan, before the first piece). The cost measured:
@@ -1117,20 +1117,54 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   with by hand); while a run is offered the tool row's line no longer names a green try
   waiting for Accept. **Then tasks 2 to 4 in the design's order**, each after reading what
   the real run showed.
+- **Task 2 (the run accepts its own green tries) built the same day, before any real run**
+  (the person had not started one, and their complaint is the key presses per piece; so the
+  first real run now proves two tasks at once, and tasks 3 and 4 do wait for it). The dialog
+  has `[Cancel  Esc]`, `[Run and accept each green piece  y]`, `[Run, leave accepting to me
+  l]`: Cancel first, against the design's order, because every dialog's first button is the
+  safe one (a held Enter never runs anything). With `y` the run accepts the try it made for
+  the piece (the person's own Accept command through the same gates, never `--replace`,
+  never a try from before its message), decides from the ledger as read afterwards, leaves
+  a piece whose Accept did not hold red (it counts toward two in a row), stops when a gate
+  refuses, and at its end does the one Re-check of the pieces not yet checked when the
+  cockpit offers it, its result said in the end line. Esc while an Accept runs lets it
+  finish; Esc before it began starts no Accept and the green try waits for the person (the
+  session changed the builder's version here, and split the dialog's one long sentence into
+  a line per choice). 22 tests against the fake chat and fixture ledgers ("As built, task
+  2" in the design page; §9.8 "(k)"). **Not known without a real run:** that the real
+  `promote` leaves exactly what the run's decision reads (the piece verified and this try
+  marked accepted); that the real Re-check's red verdicts are read as red; how long each
+  Accept's judge run takes; the quiet-and-idle wait before the Accept on a live loop. Known
+  small hole: a failed read right after an Accept would count an accepted piece as left red
+  (the next read shows the piece right; the run's count stays wrong).
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
-  person's cmark, in order: Scan and Plan again; then "Run the plan" once task 1 is on main
-  (or, by hand, a new try for `u-buffer`). Still to build beside it: the cockpit asking to
-  set up the whole-program check after Plan (today two lines by hand, and nobody is told).
-- **Seen on the merged build, a scratch copy of `~/cmark-map` after Scan and Plan again
-  (headless, 2026-12-08), not yet fixed:** `u-buffer` still reads `✓? Rust green — accept
-  it` and "Try a-f3fe passed every check — look over its code, then Accept it", though that
-  try was judged before the piece owned its variable and Accept refuses it (in words now).
-  A try is bound to the piece's source and test program (`AttemptView::bound`), not to what
-  the plan says the piece exports; "Run the plan" task 1 would therefore skip the piece as
-  "waits for your Accept". The fix to design: a green try judged against an older list of
-  functions and variables is not offered for Accept; it says the plan changed since and
-  offers Re-check or a new try. And the piece's card says "14 exported functions" with no
-  word of the variable it shares: one more line on the card.
+  person's cmark, in order: pull and rebuild; Scan and Plan again; accept `u-cmark_ctype` by
+  hand (its green try predates the run, which never accepts a try it did not make; the
+  dialog counts such pieces); then "Run the plan" with `y`, a short first run (two or three
+  pieces, Esc, a screenshot). `u-buffer` needs nothing by hand any more (next item). Still
+  to build beside it: the cockpit asking to set up the whole-program check after Plan (today
+  two lines by hand, and nobody is told).
+- **Fixed 2026-12-08 (it was: an old green try still offered for Accept).** Seen on a
+  scratch copy of `~/cmark-map` after Scan and Plan again: `u-buffer` still read `✓? Rust
+  green — accept it`, though its try was judged before the piece owned its variable, Accept
+  refused it, and a plan run passed over it. The cause: a try was bound to the piece's
+  source and test program only. Now a verdict that judged Rust records the variables its
+  "same exports" check expected (`inputs.variables`, sorted, absent when none, so no other
+  verdict changes a byte); `state status` has the new out-of-date reason `exports` when the
+  plan's list differs (never for a verdict that judged no Rust, so a validated test program
+  stays valid); the cockpit treats a try whose own stored verdict was judged under another
+  list as made for an older plan (not offered for Accept or "change with a note", sorted
+  with the older tries, tagged `of an older plan`); an accepted piece out of date only for
+  this says "the plan now lists a shared variable its last check never looked at — Re-check
+  it"; and the piece's card says `14 exported functions and 1 shared variable in 1 file`
+  with a group `Shared variables (1)  a variable other files use`. Seen headless on the
+  scratch copy with the merged build: `u-buffer` reads `◐ Rust tried`, its Next step is
+  Migrate, so a plan run takes it. Not covered: a changed list of *functions* over
+  unchanged C (only a change to the harness's own scanner can cause it). `harness promote`
+  and `bench` bind as before (promote judges again anyway). Beside it: the MCP server's
+  list of known out-of-date reasons gained `exports` and `dependencies`, the second missing
+  since the reason was added. One wrinkle left on that card: "Tries: 1 — 1 green" still
+  counts the old try as green, with no word that it is of an older plan (its row says so).
 
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 

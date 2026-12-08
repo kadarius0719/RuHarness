@@ -120,6 +120,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-02 — **An idle cockpit draws nothing: a frame only when something changed** — the loop drew the whole screen on every pass (about 16 a second: 30 to 39 % of a core idle on the person's screen, 21 % measured here); it now draws on a reported change (input, a load, the chat, a child, a command) or when a clock or state on screen moved, at the step it is shown; the input wait is 250 ms when nothing is under way; the tree's widest row is kept for clock-only frames; idle use from 21 % to none measurable
 - 2026-12-03 — **The PHP trial stopped after three steps: yes for a small library, no PHP product now** — hashids moved whole to Rust behind the same PHP class: its own 89 tests, a 2,078-call test program and 329,278 random calls all the same, 210 of 220 planted bugs caught (the library's tests: 192), 4.6 to 26 times faster; Parsedown read and measured, not moved: no piece smaller than the whole conversion pays, and the same output means copying the limits of PHP's pattern engine; the person stopped the trial; the verdict page says where PHP to Rust pays, what a product would be and what would reopen it
 - 2026-12-08 — **"Run the plan" brought forward: one confirmation covers a whole run's expected steps** — the person, on their second piece of the second C program: the key presses per piece will make users give up; the cockpit, never the model, walks every pending piece in plan order and confirms by itself only the step it expects for the current piece; everything else stops the run with the piece selected; design in docs/RUN-THE-PLAN-DESIGN.md
+- 2026-12-08 — **A try is made for a plan too: the judge records the shared variables it expected; and the run's own Accept as built** — a green try judged before the plan listed a piece's shared variable was still offered for Accept and then refused; the verdict now records the variables, and a try or an accepted piece judged under another list is out of date; the run accepts only the try it made, Cancel stays the dialog's first button, and Esc before an Accept begins starts none
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5461,3 +5462,53 @@ record to share, and waves in parallel (the later steps of "Do it All").
 
 **Revisit when** the first real run has finished: what it cost, where it stopped, and whether
 accepting by itself was the right default.
+
+## 2026-12-08 — A try is made for a plan too: the judge records the shared variables it expected; and the run's own Accept as built
+
+**Decided (the session, while building; the person has not seen either on screen yet).**
+
+**1. A green check says which shared variables it looked at.** Seen on a copy of the person's
+cmark project: `u-buffer` had a green try made before the plan listed the variable the file
+shares with the rest of the program. After planning again the cockpit still said "Rust green —
+accept it"; Accept ran the judge again, went red and undid itself. A dead end on a piece that
+looked finished, and "Run the plan" passed over the piece.
+- A verdict that judged Rust now records the exported variables its "same exports" check
+  expected (`inputs.variables`; left out when there are none, so every existing verdict and
+  every verdict of a piece with no variables stays byte for byte the same).
+- A verdict whose recorded list differs from the plan's today is out of date (`exports`, a new
+  reason beside source, Rust, test program, configuration and called pieces). A verdict that
+  judged no Rust never is: a piece's validated test program stays valid when the plan gains a
+  variable.
+- In the cockpit a try whose own stored check was made under another list counts as made for
+  an older plan: it is not offered for Accept or for "change with a note", and its row says
+  `of an older plan`. The piece goes back to asking for its Rust, so a plan run takes it.
+- Why record it rather than guess from dates or from the check's wording: the record is the
+  only thing that stays true when files are copied or a check's sentence changes.
+- Not covered, knowingly: a changed list of functions over unchanged C. Only a change to the
+  harness's own scanner can cause it; writing the function list into every verdict would
+  change every verdict's bytes for a case not yet seen.
+- `harness promote` and `bench` keep the old binding: promote judges again anyway, so nothing
+  wrong can be accepted; the fix is about what the screen offers.
+
+**2. The run's own Accept (task 2 of Run the plan), built before the first real run.** The
+agreed order was each task after reading what a real run showed. The person had not started a
+run, and their complaint is the key presses per piece, which only this task removes; so it
+was built at once, and the first real run now proves both tasks. Tasks 3 and 4 wait for it.
+- The run accepts only the try it made itself for the piece in hand, with the person's own
+  Accept command through the same gates; never over Rust already accepted, never a try that
+  existed before its message. A piece with an older green try is left to the person, and the
+  dialog counts such pieces.
+- The result is read from the records after the command ended, not from its exit code.
+- **Cancel stays the dialog's first button**, against the design page's order: in every dialog
+  the first button is the safe one and holds the focus, so a held or typed-ahead Enter never
+  starts anything. "Run and accept each green piece" (`y`) is the first of the two run buttons.
+- **Esc before an Accept began starts no Accept.** The builder had treated the Accept as part
+  of the piece's step. A person who presses Esc asked the run to stop; accepting changes the
+  program, so the run starts nothing more and the green try waits for them. An Accept already
+  running finishes first (stopping it halfway would be worse).
+- At its end a run that accepted something does the one Re-check the cockpit already offers
+  for pieces not yet checked on the program as it then stands, and says its result.
+
+**Revisit when** the first real run has finished: whether a real Accept leaves what the run
+reads, what the judge's extra run per piece costs in time, and whether `y` is the right
+default.
