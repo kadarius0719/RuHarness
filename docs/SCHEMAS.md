@@ -1256,7 +1256,7 @@ bump the version. Every value is the ledger's own, verbatim.
 |---|---|
 | `message` | `text` — every human line the command prints |
 | `facts` | `files`, `stale` (`state status`) |
-| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
+| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|exports\|configuration\|dependencies]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
 | `turn-start` | `unit`, `attempt`, `index` (1-based), `kind`, `request_key` (HEAD's rendering) |
 | `turn-end` | `unit`, `attempt`, `index`, and the Turn verbatim: `kind`, `result` (the closed set `green \| format \| check \| build \| oracle \| crash-timeout \| truncated \| blocked`, treated as open), `request_key`, `response_hash`, `input_tokens`, `output_tokens` |
 | `attempt` | `unit`, `id`, `outcome`, `provider`, `model`, `promoted`, `promotion` (the reason, courtesy) |
@@ -2978,6 +2978,27 @@ leaf's builds, prompts and records are byte for byte what they were.
   names it: `(u-lz4cli holds main; u-bench has no test program that can check it)`. The
   cockpit's read model words a verdict stale on `dependencies`
   alone as `out of date (a piece it calls changed: <ids>)`, with Re-check as its step.
+- **`inputs.variables` and the `exports` reason (2026-12-08).** A verdict that judged a Rust
+  crate records the exported variables its "same exports" check expected beside the
+  functions — the unit's plan `variables`, sorted, each once:
+  `"variables": ["cmark_strbuf__initbuf"]`. Absent when empty, so every verdict of a unit
+  without variables keeps its bytes; `oracle-latest.md` gains one `- exported variable:` line
+  per name. `state status` adds `exports` to the stale inputs when the verdict judged a Rust
+  crate (`inputs.rust_crate` non-empty, as for `rust-crate`) and its recorded variables differ
+  from the unit's today, compared as sets (a variable gained, lost or renamed; another order
+  is no change): a green check made before the plan listed a variable says nothing of it. A
+  verdict that judged no Rust (driver validation: C against C) never gets it, so a validated
+  test program stays valid when the plan gains a variable. The human line names it raw like
+  its neighbours (`(STALE: exports)`); the MCP report passes it as a closed value. The
+  cockpit words it alone as "the plan now lists a shared variable its last check never looked
+  at — Re-check it" (or "no longer lists a shared variable its last check expected"), with
+  Re-check as its step; among other reasons as "the plan's shared variables changed". The
+  cockpit also reads each try's own `attempt-verdict.json`: a try whose verdict judged its
+  Rust under another list of variables is not offered for Accept or "change with a note" and
+  is tagged `of an older plan` (a try with no stored verdict keeps the old rule, bound by its
+  C and test program). `harness promote`, `bench` and the other users of
+  `attempts::current_binding` are unchanged: promote judges the try again, and its "same
+  exports" check refuses a Rust that lacks the variable.
 - **The features' `program` digest** (pass B). A verdict's `inputs.program` is the program as
   it stands for its unit: the C program's digest (`program_digest_now`), with every OTHER
   accepted piece's (unit id, crate digest) folded in, in execution order — `blake3` of

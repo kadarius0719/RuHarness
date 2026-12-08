@@ -160,6 +160,15 @@ pub enum Cause {
     /// (docs/BEYOND-LEAVES-DESIGN.md §4) ("Re-check"): which ones, in the
     /// plan's order (empty when the plan cannot say).
     CalleeChanged(Vec<String>),
+    /// The verdict is out of date only because the plan changed the list of
+    /// exported variables its Rust must define since it was judged
+    /// (`exports`, docs/BEYOND-LEAVES-DESIGN.md) ("Re-check"): `gained` when
+    /// the plan now lists one the check never looked at, else it dropped
+    /// one.
+    ExportsChanged {
+        /// The plan lists a variable the check did not expect.
+        gained: bool,
+    },
     /// The crate matches neither a recorded attempt's candidate nor what the
     /// oracle last judged.
     ChangedOutside,
@@ -191,6 +200,7 @@ impl Cause {
                     callee_changed(changed)
                 )
             }
+            Cause::ExportsChanged { gained } => exports_changed(*gained).into(),
             Cause::ChangedOutside => "its Rust changed outside the harness".into(),
             Cause::NoEvidence => "its last check's record is missing".into(),
             Cause::MadeElsewhere { .. } => "its last check was not made on this computer".into(),
@@ -211,6 +221,9 @@ impl Cause {
                 "out of date ({}) — Re-check with the judge",
                 callee_changed(changed)
             ),
+            Cause::ExportsChanged { gained } => {
+                format!("{} — Re-check with the judge", exports_changed(*gained))
+            }
             Cause::ChangedOutside => {
                 "its Rust changed outside the harness — restore it, or record it (harness \
                  override)"
@@ -256,6 +269,9 @@ impl Cause {
                 "its last check is out of date ({}) — Re-check it",
                 callee_changed(changed)
             ),
+            Cause::ExportsChanged { gained } => {
+                format!("{} — Re-check it", exports_changed(*gained))
+            }
             Cause::ChangedOutside => {
                 "its Rust changed outside the harness — restore it, or record it with `harness \
                  override` (see Help)"
@@ -271,6 +287,18 @@ impl Cause {
                 "its last check was not made on this computer — Re-check with the judge".into()
             }
         }
+    }
+}
+
+/// Why a verdict is out of date when the plan changed the exported
+/// variables its Rust must define (`exports`): `gained` when the plan now
+/// lists one the check never looked at, else it no longer lists one the
+/// check expected.
+pub fn exports_changed(gained: bool) -> &'static str {
+    if gained {
+        "the plan now lists a shared variable its last check never looked at"
+    } else {
+        "the plan no longer lists a shared variable its last check expected"
     }
 }
 
@@ -910,6 +938,18 @@ pub fn known_code(unit: &UnitView) -> bool {
     recorded || judged
 }
 
+/// The plan lists an exported variable of `unit` that its last verdict did
+/// not expect (true too when that verdict cannot be read: the plan's list
+/// is what is new).
+pub fn exports_gained(unit: &UnitView) -> bool {
+    let recorded = unit
+        .verdict
+        .as_ref()
+        .map(|v| v.inputs.variables.as_slice())
+        .unwrap_or_default();
+    unit.unit.variables.iter().any(|n| !recorded.contains(n))
+}
+
 /// A GREEN attempt of the unit that can be accepted (the menu's rule).
 pub fn acceptable(unit: &UnitView) -> Option<&str> {
     unit.attempts
@@ -980,6 +1020,13 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         // Out of date only because a piece it calls changed: said so.
         if r.verdict.stale.iter().all(|s| s == "dependencies") {
             return UnitState::Attention(Cause::CalleeChanged(r.changed_callees.clone()));
+        }
+        // Out of date only because the plan changed the variables its Rust
+        // must define: said so.
+        if r.verdict.stale.iter().all(|s| s == "exports") {
+            return UnitState::Attention(Cause::ExportsChanged {
+                gained: exports_gained(unit),
+            });
         }
         return UnitState::Attention(Cause::StaleVerdict);
     }

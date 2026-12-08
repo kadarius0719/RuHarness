@@ -110,6 +110,19 @@ look at it. Known limit: nothing checks that the Rust static has the C variable'
 layout — a static too small would pass "same exports" and fail, if at all, only in a run.
 SCHEMAS "Exported variables" is the contract.
 
+**As built 2026-12-08, later: a check made before the plan listed the variable.** On cmark,
+after Scan and Plan again, `u-buffer` still offered a green try made before it owned
+`cmark_strbuf__initbuf`, and Accept, judging again, was red and rolled back. A verdict that
+judged a Rust crate now records the variables "same exports" expected (`inputs.variables`,
+absent when none, so no other verdict changes); `state status` reads a list that differs from
+the plan's today as out of date (`exports`; never for driver validation, C against C, so a test
+program stays valid). The cockpit reads each try's own verdict the same way: such a try is not
+offered for Accept or "change with a note", is tagged `of an older plan`, and the piece goes
+back to asking for its Rust; an accepted piece says the plan now lists a shared variable its
+last check never looked at, with Re-check. Its card counts and names its shared variables.
+`harness promote`, `bench` and the other users of the try binding are unchanged: promote judges
+the try again anyway. SCHEMAS "Verdict and driver-validation additions" is the contract.
+
 ## 4. Freshness: a changed callee makes the caller out of date
 
 A verdict's inputs (`oracle-latest.json`, SCHEMAS "verdict inputs") gain `dependencies`: the

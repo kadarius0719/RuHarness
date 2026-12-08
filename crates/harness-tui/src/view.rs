@@ -1626,10 +1626,10 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                         .verdict
                         .stale
                         .iter()
-                        .map(|s| if s == "dependencies" {
-                            "a piece it calls changed"
-                        } else {
-                            s.as_str()
+                        .map(|s| match s.as_str() {
+                            "dependencies" => "a piece it calls changed",
+                            "exports" => "the plan's shared variables changed",
+                            _ => s.as_str(),
                         })
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -1808,7 +1808,8 @@ pub const CODE_FOLDED_IN_VIEW: &str = "▸ C source (Enter to open)";
 /// out or names differently, the helpers it carries from headers. *Where it
 /// stands*: its Rust and verdict, which features run it, its speed, its
 /// tries in one line. *Checks* once it has a verdict. *Functions (n)*: the
-/// names in columns with their lines of C; *Helpers (n)* for each header
+/// names in columns with their lines of C; *Shared variables (n)* for the
+/// exported variables other files use; *Helpers (n)* for each header
 /// whose helpers it translates. The code comes after, under
 /// [`CODE_FOLDED`].
 fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
@@ -1855,9 +1856,17 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     let mut piece = Vec::new();
     let n = functions.len();
     let files = &unit.unit.files;
+    // The exported variables the piece's files define and other files use
+    // by name (the plan's `variables`): its Rust must share them too.
+    let variables = &unit.unit.variables;
+    let shared = match variables.len() {
+        0 => String::new(),
+        1 => " and 1 shared variable".to_string(),
+        k => format!(" and {k} shared variables"),
+    };
     piece.extend(wrapped(
         &format!(
-            "{n} exported function{} in {} file{} — {}",
+            "{n} exported function{}{shared} in {} file{} — {}",
             plural_s(n),
             files.len(),
             plural_s(files.len()),
@@ -1976,6 +1985,26 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
             .iter()
             .map(|(name, code)| (name.as_str(), sized.then_some(*code)))
             .collect();
+        lines.extend(columns(&cells, width));
+    }
+
+    // The shared variables, by name, as the functions are listed: each is
+    // a variable other files of the program use, which its Rust defines.
+    if !variables.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading(
+            format!("Shared variables ({})", variables.len()),
+            Some(
+                if variables.len() == 1 {
+                    "a variable other files use"
+                } else {
+                    "variables other files use"
+                }
+                .to_string(),
+            ),
+        ));
+        let cells: Vec<(&str, Option<usize>)> =
+            variables.iter().map(|s| (s.as_str(), None)).collect();
         lines.extend(columns(&cells, width));
     }
 
@@ -7459,6 +7488,9 @@ pub(crate) mod tests {
     mod project;
     /// The guards while a question is open (2026-11-27).
     mod question_guards;
+    /// A piece that owns exported variables: a try judged before the plan
+    /// gave it one, and its card (2026-12-08).
+    mod shared_variables;
     /// Space does the next step, from anywhere (§9.8, 2026-12-02).
     mod space;
     /// The speed budget in the cockpit (2026-12-01).
@@ -10740,6 +10772,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "Where it stands",
             "Checks",
             "Functions (",
+            "Shared variables (",
             "Helpers (",
         ];
         let mut found = Vec::new();

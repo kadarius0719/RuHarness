@@ -259,6 +259,10 @@ pub fn compute_inputs(
         driver,
         rust_crate,
         replaces: unit.oracle_param_list("replaces"),
+        // What the "same exports" check expects of the Rust beside its
+        // functions: `state status` reads a plan that changed the list
+        // since as an out-of-date verdict (`exports`).
+        variables: VerdictInputs::variables_of(&unit.variables),
         ..VerdictInputs::default()
     })
 }

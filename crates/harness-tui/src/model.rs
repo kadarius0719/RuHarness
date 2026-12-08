@@ -99,9 +99,18 @@ pub enum AuthorshipView {
 pub struct AttemptView {
     /// The record.
     pub record: AttemptRecord,
-    /// Bound to the CURRENT unit source AND driver (the R-5 binding — not
-    /// the status summary's source-only flag).
+    /// Made for today's inputs: bound to the CURRENT unit source AND driver
+    /// (the R-5 binding — not the status summary's source-only flag), and,
+    /// when it has a stored verdict that judged its Rust, judged under the
+    /// exported variables the plan lists today. The one gate for Accept,
+    /// "change with a note" and the Next line: a try that is not bound is
+    /// never offered.
     pub bound: bool,
+    /// Bound to today's source and driver, but its stored verdict judged
+    /// its Rust under another list of exported variables than the plan's
+    /// today (the plan gained, lost or renamed one since): not `bound`, and
+    /// tagged `of an older plan` rather than `of older C`.
+    pub older_plan: bool,
     /// Its stored verdict (`attempt-verdict.json`), when readable.
     pub verdict: Option<Verdict>,
     /// Its `candidate/` crate, when present.
@@ -834,9 +843,18 @@ fn unit_view(
             let dir = attempts::attempt_dir(ledger, &unit.id, &record.id);
             let candidate = dir.join("candidate");
             let edit = dir.join(attempts::HUMAN_EDIT_DIR);
+            let verdict = Verdict::load(&dir.join("attempt-verdict.json")).ok();
+            // Judged before the plan gave the piece another list of exported
+            // variables: green then says nothing of a variable it never
+            // looked at (a try with no stored verdict keeps the old rule).
+            let older_plan = verdict
+                .as_ref()
+                .is_some_and(|v| v.inputs.exports_differ(&unit.variables));
+            let same_inputs = record.unit_source == unit_source && record.driver == driver;
             AttemptView {
-                bound: record.unit_source == unit_source && record.driver == driver,
-                verdict: Verdict::load(&dir.join("attempt-verdict.json")).ok(),
+                bound: same_inputs && !older_plan,
+                older_plan: same_inputs && older_plan,
+                verdict,
                 candidate: candidate.join("Cargo.toml").is_file().then_some(candidate),
                 edit: (record.provider_kind == attempts::HUMAN_KIND
                     && edit.join("src/logic.rs").is_file())

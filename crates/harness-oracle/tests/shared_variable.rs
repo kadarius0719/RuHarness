@@ -203,6 +203,35 @@ fn a_rust_with_a_private_copy_is_red_on_same_exports_naming_the_variables() {
         "staticlib exports differ from the unit's symbols — missing: counter_base, \
          counter_empty"
     );
+    // A red verdict records them as well: it judged the Rust against them.
+    assert_eq!(verdict.inputs.variables, ["counter_base", "counter_empty"]);
+}
+
+/// The verdict's inputs name the piece's variables, sorted; a piece that
+/// owns none writes no such field, so its verdict keeps the bytes it always
+/// had.
+#[test]
+fn the_inputs_record_the_variables_and_a_piece_without_writes_none() {
+    let tmp = TempDir::new("shared-inputs");
+    let (target, unit) = lay_out(tmp.path());
+    write_crate(tmp.path(), LOGIC, FFI_PRIVATE);
+    let facts =
+        harness_core::Facts::load(&tmp.path().join("migration/facts.jsonl")).expect("facts load");
+    let mut reordered = unit.clone();
+    reordered.variables.reverse();
+    let inputs = harness_oracle::compute_inputs(&target, &reordered, &facts).expect("inputs");
+    assert_eq!(inputs.variables, ["counter_base", "counter_empty"]);
+    let text = serde_json::to_string(&inputs).expect("json");
+    assert!(
+        text.contains("\"variables\":[\"counter_base\",\"counter_empty\"]"),
+        "{text}"
+    );
+    let mut none = unit.clone();
+    none.variables.clear();
+    none.variable_interface.clear();
+    let inputs = harness_oracle::compute_inputs(&target, &none, &facts).expect("inputs");
+    let text = serde_json::to_string(&inputs).expect("json");
+    assert!(!text.contains("variables"), "{text}");
 }
 
 #[test]
@@ -227,6 +256,9 @@ fn a_rust_that_exports_the_variables_is_green() {
         "{}",
         symbol_set.detail
     );
+    // The verdict records the variables "same exports" expected, so a plan
+    // that changes them later makes it out of date.
+    assert_eq!(verdict.inputs.variables, ["counter_base", "counter_empty"]);
     // The whole program, whose user.c uses the variables, ran with the Rust.
     assert!(
         verdict

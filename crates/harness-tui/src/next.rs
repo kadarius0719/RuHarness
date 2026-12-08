@@ -141,6 +141,7 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
         | Cause::PromotionInterrupted { .. }
         | Cause::StaleVerdict
         | Cause::CalleeChanged(_)
+        | Cause::ExportsChanged { .. }
         | Cause::MadeElsewhere { .. } => Some(Action::Act(Act::Verify)),
         Cause::SourceChanged => Some(Action::Act(Act::Plan)),
         Cause::ChangedOutside | Cause::NoEvidence => None,

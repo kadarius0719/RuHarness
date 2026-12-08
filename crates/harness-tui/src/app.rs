@@ -7769,7 +7769,9 @@ pub fn attempt_tags(unit: &UnitView, a: &AttemptView) -> Vec<String> {
     if let (Some(_), AuthorshipView::Human(origin)) = (&a.record.seeded_from, &a.authorship) {
         tags.push(format!("(hand edit {})", short_id(origin)));
     }
-    if !a.bound {
+    if a.older_plan {
+        tags.push("of an older plan".into());
+    } else if !a.bound {
         tags.push("of older C".into());
     }
     tags

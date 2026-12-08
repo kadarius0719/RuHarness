@@ -597,6 +597,13 @@ fn compute(
                     }
                 }
             }
+            // The exported variables the "same exports" check expected of
+            // the Rust: a plan that gained, lost or renamed one since makes a
+            // Rust-judging verdict out of date (a verdict that judged no
+            // Rust never is).
+            if v.inputs.exports_differ(&unit.variables) {
+                stale.push("exports".into());
+            }
             // The configuration a file-list verdict was built under: an
             // edited flag or folder, or a verdict that predates the entry.
             let recorded = v
@@ -869,6 +876,97 @@ mod tests {
         assert_eq!(configuration_entry(&folder, &unit), None);
         assert!(!stale(&folder).contains(&"configuration".to_string()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A verdict that judged a Rust crate records the exported variables
+    /// the "same exports" check expected; one whose list differs from the
+    /// unit's today (a variable gained, lost or renamed) is out of date
+    /// (`exports`); the same names in another order are not; a verdict that
+    /// judged no Rust (a test program checked C against C) never is.
+    #[test]
+    fn a_changed_list_of_variables_makes_a_rust_verdict_stale() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-exports-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        std::fs::create_dir_all(root.join("lib")).expect("dir");
+        std::fs::write(root.join("lib/a.c"), "int a;\n").expect("a.c");
+        let ctx = target(
+            &root,
+            "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"lib\"",
+        );
+        let ledger = Ledger::of(&ctx);
+        let facts = crate::Facts::default();
+        std::fs::create_dir_all(ledger.unit_dir("u")).expect("unit dir");
+        let unit_with = |vars: &[&str]| -> Unit {
+            let mut unit: Unit = toml::from_str(
+                "id = \"u\"\nstatus = \"pending\"\nfiles = [\"lib/a.c\"]\nsymbols = [\"a\"]\n",
+            )
+            .expect("unit");
+            unit.variables = vars.iter().map(|s| s.to_string()).collect();
+            unit
+        };
+        let store = |rust_crate: &str, recorded: &[&str]| {
+            let inputs = crate::verdict::VerdictInputs {
+                rust_crate: rust_crate.into(),
+                variables: crate::verdict::VerdictInputs::variables_of(
+                    &recorded.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                ),
+                ..Default::default()
+            };
+            Verdict::new("u", inputs, Vec::new())
+                .store(&ledger.verdict_latest_path("u"))
+                .expect("stored");
+        };
+        let exports = |unit: &Unit| -> bool {
+            compute(&ctx, &ledger, &facts, unit, None)
+                .expect("report")
+                .verdict
+                .stale
+                .contains(&"exports".to_string())
+        };
+        // Judged a Rust crate with no variables.
+        store("blake3:crate", &[]);
+        assert!(!exports(&unit_with(&[])));
+        assert!(exports(&unit_with(&["initbuf"])), "gained");
+        // Judged with two, in the recorded (sorted) order.
+        store("blake3:crate", &["b_var", "a_var"]);
+        assert!(!exports(&unit_with(&["a_var", "b_var"])));
+        assert!(!exports(&unit_with(&["b_var", "a_var"])), "another order");
+        assert!(exports(&unit_with(&["a_var"])), "lost");
+        assert!(exports(&unit_with(&["a_var", "c_var"])), "renamed");
+        assert!(exports(&unit_with(&[])), "all lost");
+        // A verdict that judged no Rust: never, whatever the plan says.
+        store("", &[]);
+        assert!(!exports(&unit_with(&["initbuf"])));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A verdict with no exported variables writes no `variables` key (its
+    /// bytes are what they were) and reads back; one with some keeps them.
+    #[test]
+    fn a_verdict_without_variables_keeps_its_bytes() {
+        let none = Verdict::new("u", crate::verdict::VerdictInputs::default(), Vec::new());
+        let text = serde_json::to_string(&none).expect("json");
+        assert!(!text.contains("variables"), "{text}");
+        let back: Verdict = serde_json::from_str(&text).expect("reads back");
+        assert!(back.inputs.variables.is_empty());
+        let some = Verdict::new(
+            "u",
+            crate::verdict::VerdictInputs {
+                variables: vec!["cmark_strbuf__initbuf".into()],
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+        let text = serde_json::to_string(&some).expect("json");
+        assert!(
+            text.contains("\"variables\":[\"cmark_strbuf__initbuf\"]"),
+            "{text}"
+        );
+        let back: Verdict = serde_json::from_str(&text).expect("reads back");
+        assert_eq!(back.inputs.variables, ["cmark_strbuf__initbuf"]);
     }
 
     /// The 2026-10-08 check's case: `inc/common.h` includes `"cfg.h"` and is

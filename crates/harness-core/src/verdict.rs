@@ -67,6 +67,34 @@ pub struct VerdictInputs {
     /// (docs/BEYOND-LEAVES-DESIGN.md §4); absent for a unit that calls none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<crate::deps::Dependency>,
+    /// The exported variables the "same exports" check expected of the
+    /// Rust (the plan's `variables` for the unit when it was judged),
+    /// sorted; absent for a unit that owns none and for a verdict that
+    /// judged no Rust (docs/BEYOND-LEAVES-DESIGN.md, exported variables).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<String>,
+}
+
+impl VerdictInputs {
+    /// `variables` as a verdict records them: sorted, each name once.
+    pub fn variables_of(variables: &[String]) -> Vec<String> {
+        let mut out = variables.to_vec();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// This verdict judged a Rust crate under another list of exported
+    /// variables than `variables` (the unit's today), compared as sets: a
+    /// green verdict of this kind says nothing of a variable the plan gained
+    /// since. A verdict that judged no Rust (a test program checked C
+    /// against C) never differs, so a validated test program stays valid
+    /// when the plan gains a variable.
+    pub fn exports_differ(&self, variables: &[String]) -> bool {
+        !self.rust_crate.is_empty()
+            && VerdictInputs::variables_of(&self.variables)
+                != VerdictInputs::variables_of(variables)
+    }
 }
 
 /// A complete oracle verdict for one unit.
@@ -149,6 +177,9 @@ impl Verdict {
                 },
                 dep.digest
             ));
+        }
+        for name in &self.inputs.variables {
+            md.push_str(&format!("- exported variable: `{name}`\n"));
         }
         if !self.inputs.features.is_empty() {
             md.push_str(&format!(

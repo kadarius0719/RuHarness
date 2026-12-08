@@ -820,6 +820,12 @@ fn cause_words(c: &Cause) -> String {
             "the judge's check is out of date: {}",
             crate::files::callee_changed(changed)
         ),
+        Cause::ExportsChanged { gained: true } => {
+            "the plan now lists a shared variable the judge's check never looked at".into()
+        }
+        Cause::ExportsChanged { gained: false } => {
+            "the plan no longer lists a shared variable the judge's check expected".into()
+        }
         Cause::ChangedOutside => "its Rust was changed outside the cockpit".into(),
         Cause::NoEvidence => "the judge's check of its Rust is missing".into(),
         Cause::MadeElsewhere { .. } => "the judge's check was made on another computer".into(),
@@ -1243,6 +1249,8 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
         Some("superseded means a later try replaced it")
     } else if tags.iter().any(|t| t == "of older C") {
         Some("of older C means the C changed since it ran")
+    } else if tags.iter().any(|t| t == "of an older plan") {
+        Some("of an older plan means the plan's shared variables changed since it was checked")
     } else {
         None
     };
