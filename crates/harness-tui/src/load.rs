@@ -29,6 +29,9 @@ pub struct Read {
     /// A migration's model turns at most: the translate turn and its
     /// repairs (the chat's grant says it, docs/CHAT-PANE-DESIGN.md §3.4).
     pub migrate_turns: u32,
+    /// A test program's repairs at most (`[llm.driver] max_repairs`, the
+    /// CLI's default 3), named in the plan run's dialog.
+    pub driver_repairs: u32,
     /// The features map as read (docs/FEATURES-DESIGN.md §5.2) — nothing is
     /// read without a features file.
     pub map: MapState,
@@ -101,6 +104,7 @@ pub fn read_tool(target: &Path, tool: Option<&str>) -> Result<Read, String> {
         .as_ref()
         .and_then(|m| m.max_repairs)
         .unwrap_or(3);
+    let driver_repairs = llm.driver.as_ref().and_then(|m| m.max_repairs).unwrap_or(3);
     let (map, map_now) = match (&snapshot.features, &snapshot.facts, &snapshot.features_now) {
         (FeatureSnapshot::None, _, _) | (_, None, _) => (MapState::None, None),
         (_, Some(facts), now) => (
@@ -123,6 +127,7 @@ pub fn read_tool(target: &Path, tool: Option<&str>) -> Result<Read, String> {
         holder,
         migrate_model,
         migrate_turns,
+        driver_repairs,
         map,
         map_now,
     })
@@ -161,6 +166,7 @@ impl Read {
             holder: None,
             migrate_model: String::new(),
             migrate_turns: 1,
+            driver_repairs: 3,
             map: MapState::None,
             map_now: None,
         }

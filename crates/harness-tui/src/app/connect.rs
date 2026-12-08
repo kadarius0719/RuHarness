@@ -283,6 +283,7 @@ impl App {
                         | Action::MakeFaster
                         | Action::AskChat
                         | Action::AskInChat { .. }
+                        | Action::RunPlan
                 )
             );
         match self.chat_unavailable() {

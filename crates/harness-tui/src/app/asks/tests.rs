@@ -10,7 +10,7 @@ use crate::testutil::TmpDir;
 use harness_core::attempts;
 use std::os::unix::process::ExitStatusExt;
 
-const MODEL: &str = "claude-haiku-4-5-20251001";
+pub(crate) const MODEL: &str = "claude-haiku-4-5-20251001";
 
 /// A cockpit over `rel` whose chat is live (a sink): its log's path.
 fn chat_app(rel: Option<&str>, tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
@@ -110,7 +110,7 @@ pub(crate) fn write_test_program(a: &mut App, unit: &str) {
 
 /// The lines the cockpit wrote to the runtime so far (waits briefly for the
 /// writer thread).
-fn sent(log: &Path, at_least: usize) -> Vec<Value> {
+pub(crate) fn sent(log: &Path, at_least: usize) -> Vec<Value> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let lines: Vec<Value> = std::fs::read_to_string(log)
@@ -126,7 +126,7 @@ fn sent(log: &Path, at_least: usize) -> Vec<Value> {
 }
 
 /// The denial the cockpit wrote for `request_id`.
-fn denial(log: &Path, request_id: &str) -> Option<String> {
+pub(crate) fn denial(log: &Path, request_id: &str) -> Option<String> {
     sent(log, 0).into_iter().find_map(|v| {
         (v["response"]["request_id"] == request_id
             && v["response"]["response"]["behavior"] == "deny")
@@ -141,12 +141,12 @@ fn denial(log: &Path, request_id: &str) -> Option<String> {
 
 /// No denial of `request_id` — after the writer and `cat` had time to pass
 /// one on (an absence checked at once would pass for the wrong reason).
-fn no_denial(log: &Path, request_id: &str) -> bool {
+pub(crate) fn no_denial(log: &Path, request_id: &str) -> bool {
     std::thread::sleep(Duration::from_millis(200));
     denial(log, request_id).is_none()
 }
 
-fn wait_denial(log: &Path, request_id: &str) -> String {
+pub(crate) fn wait_denial(log: &Path, request_id: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(m) = denial(log, request_id) {
@@ -163,7 +163,7 @@ fn wait_denial(log: &Path, request_id: &str) -> String {
 
 /// The chat asks: the request held (as the chat module holds it) and
 /// reported.
-fn ask(app: &mut App, rid: &str, tool: &str, input: Value) {
+pub(crate) fn ask(app: &mut App, rid: &str, tool: &str, input: Value) {
     app.chat.held.insert(rid.to_string());
     let gen = app.chat.gen;
     app.on_chat_event(
@@ -179,14 +179,14 @@ fn ask(app: &mut App, rid: &str, tool: &str, input: Value) {
     );
 }
 
-fn said(app: &App) -> String {
+pub(crate) fn said(app: &App) -> String {
     app.notice
         .as_ref()
         .map(|n| n.text.clone())
         .unwrap_or_default()
 }
 
-fn transcript(app: &mut App) -> String {
+pub(crate) fn transcript(app: &mut App) -> String {
     app.chat
         .transcript
         .all_rows(200)
@@ -203,11 +203,11 @@ fn settle(app: &mut App) {
     }
 }
 
-fn key_at(app: &mut App, code: KeyCode, now: Instant) -> Command {
+pub(crate) fn key_at(app: &mut App, code: KeyCode, now: Instant) -> Command {
     app.on_key(KeyEvent::from(code), now)
 }
 
-fn press(app: &mut App, code: KeyCode) -> Command {
+pub(crate) fn press(app: &mut App, code: KeyCode) -> Command {
     // Keys spaced as a person types them: never a burst.
     let now = Instant::now() + Duration::from_millis(50);
     app.asks.key_read(now - Duration::from_millis(40), false);

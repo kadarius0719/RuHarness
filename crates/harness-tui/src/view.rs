@@ -5248,6 +5248,10 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
             ));
         }
     }
+    // The plan run's status line (docs/RUN-THE-PLAN-DESIGN.md).
+    if let Some(line) = app.plan_run_line() {
+        return Line::from(Span::styled(ellipsis(&format!(" {line}"), width), bold()));
+    }
     if let Some(p) = &app.plan_notice {
         return Line::from(Span::styled(ellipsis(&format!(" {p}"), width), notice()));
     }
@@ -11011,6 +11015,13 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.mode = Mode::Normal;
         // Two stay C (main's piece and this one): 9 can move, 1 done.
         assert_eq!(crate::explain::piece_counts(&app), (9, 1, 2));
+        // With the chat on, the plan run takes the 8 others (never it);
+        // by hand, the count says the same.
+        let chat = app.chat_on;
+        app.chat_on = true;
+        let next = app.next_step().expect("a Next step");
+        assert_eq!(next.text, "Run the plan — 8 pieces, one after another");
+        app.chat_on = false;
         let next = app.next_step().expect("a Next step");
         assert!(!next.text.contains("u-cache"), "{}", next.text);
         assert!(
@@ -11018,6 +11029,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "{}",
             next.text
         );
+        app.chat_on = chat;
         // Every other piece in Rust: done as far as this version goes.
         for info in app.files.units.iter_mut() {
             if !info.state.stays_c() {
@@ -11079,6 +11091,11 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             Some("it has no test program yet — Make the test program first")
         );
         app.mode = Mode::Normal;
+        // With the chat on, the tool row offers the plan run; the piece by
+        // hand with it off (docs/RUN-THE-PLAN-DESIGN.md).
+        let next = app.next_step().expect("a Next step");
+        assert_eq!(next.text, "Run the plan — 9 pieces, one after another");
+        app.chat_on = false;
         let next = app.next_step().expect("a Next step");
         assert!(
             next.text
@@ -11090,6 +11107,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             next.action,
             Some(crate::menu::Action::OpenUnit("u-cache".into()))
         );
+        app.chat_on = true;
         crate::app::asks::tests::give_test_program(&mut app, "u-cache");
         app.select(Selection::Unit("u-cache".into()));
         let screen = text(&render(&mut app, 160, 40));
@@ -11110,6 +11128,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(!screen.contains("│ no Rust yet"), "{screen}");
         assert!(!screen.contains("⇄"), "{screen}");
         assert!(!screen.contains(" │ ~"), "{screen}");
+        app.chat_on = false;
         let next = app.next_step().expect("a Next step");
         assert!(
             next.text
@@ -11117,6 +11136,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             "{}",
             next.text
         );
+        app.chat_on = true;
         assert_eq!(next.action, Some(crate::menu::Action::Migrate));
         // A unit that calls other units moves like any other
         // (docs/BEYOND-LEAVES-DESIGN.md §5): its stage words, its test

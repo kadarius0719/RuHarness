@@ -20,6 +20,7 @@ mod connect;
 pub mod faster;
 pub mod features_edit;
 pub mod fix;
+pub mod plan_run;
 mod project_view;
 pub mod propose;
 pub mod speed_acts;
@@ -596,6 +597,9 @@ pub enum Purpose {
     /// conversation (§9.1): the conversation ends and a new chat starts
     /// there — asked, never refused (the person's loop, 2026-10-19).
     Switch(Action),
+    /// Run the plan (docs/RUN-THE-PLAN-DESIGN.md): the pieces it takes, as
+    /// the dialog names them.
+    RunPlan(Vec<String>),
 }
 
 /// An open dialog: its words and its latch.
@@ -1095,6 +1099,10 @@ pub struct App {
     pub migrate_model: String,
     /// A migration's model turns at most, as the last read found it.
     pub migrate_turns: u32,
+    /// A test program's repairs at most, as the last read found it.
+    pub driver_repairs: u32,
+    /// The plan run in hand, if any (docs/RUN-THE-PLAN-DESIGN.md).
+    pub plan_run: Option<plan_run::PlanRun>,
     /// The C source the View shows (a file no unit owns, a header, an
     /// internal function's file).
     pub source: Option<SourceView>,
@@ -1375,6 +1383,7 @@ impl App {
         let holder = read.holder;
         let migrate_model = read.migrate_model;
         let migrate_turns = read.migrate_turns;
+        let driver_repairs = read.driver_repairs;
         let harness_own_build = match (config.harness.as_deref(), exe) {
             (Some(harness), Some(exe)) => speed_acts::same_build(harness, exe),
             _ => false,
@@ -1411,6 +1420,8 @@ impl App {
             pairs_unit: None,
             migrate_model,
             migrate_turns,
+            driver_repairs,
+            plan_run: None,
             source: None,
             code_cols: 0,
             layout: Layout::default(),
@@ -1731,6 +1742,7 @@ impl App {
         self.holder_error = None;
         self.migrate_model = read.migrate_model;
         self.migrate_turns = read.migrate_turns;
+        self.driver_repairs = read.driver_repairs;
         self.files = files::build(&self.snapshot, &self.walk);
         self.sync_chat_answering();
         self.features = featmap::build(
@@ -2284,6 +2296,8 @@ impl App {
         // the chat's continuation permission.
         let allowed = if pending.chat.as_ref().is_some_and(|t| t.permitted) {
             "allowed by the chat's continuation permission"
+        } else if self.plan_run_spawns(pending) {
+            "allowed by the plan run you confirmed"
         } else {
             "allowed by you"
         };
@@ -3907,6 +3921,11 @@ impl App {
                 };
                 (Kind::Connection, p.title().to_string(), p.body())
             }
+            Purpose::RunPlan(pieces) => (
+                Kind::Act,
+                plan_run::TITLE.to_string(),
+                self.plan_run_body(pieces),
+            ),
             Purpose::OpenEditor | Purpose::EditAgain | Purpose::FeaturesChanged => (
                 Kind::OpenEditor,
                 format!("Open the {} file?", self.editing.noun()),
@@ -3922,6 +3941,16 @@ impl App {
                 ],
             ),
         };
+        // A confirm that ends the plan run says so (docs/RUN-THE-PLAN-DESIGN.md).
+        let mut body = body;
+        if self.plan_run.is_some()
+            && matches!(
+                purpose,
+                Purpose::Quit | Purpose::NewChat | Purpose::Switch(_)
+            )
+        {
+            body.push("The plan run stops.".into());
+        }
         let mut dialog = Dialog::new(kind, self.now);
         // Accept's button says what it does (fix pass, item 10) — a
         // program's Accept too (the whole-journey check, item 18).
@@ -4024,6 +4053,17 @@ impl App {
     /// unchanged since the dialog opened; Retry's refusals and Resume's
     /// conditions on the record as it is now.
     fn confirm_gate(&mut self, p: &Pending) -> Result<(), String> {
+        // While the plan runs, the person's own acts wait (the run's pass
+        // `act_gate` itself, docs/RUN-THE-PLAN-DESIGN.md).
+        if self.plan_run.is_some() {
+            return Err(plan_run::PLAN_RUNNING.into());
+        }
+        self.act_gate(p)
+    }
+
+    /// [`App::confirm_gate`]'s gates, whoever confirmed: the plan run's
+    /// confirmed asks pass these, the person's Run all of them.
+    fn act_gate(&mut self, p: &Pending) -> Result<(), String> {
         self.refresh_holder();
         if self.running {
             return Err("a command is running (one at a time)".into());
@@ -4327,18 +4367,35 @@ impl App {
                 });
                 Command::None
             }
-            (Purpose::Quit, Choice::QuitLeave) => Command::Quit,
-            (Purpose::Quit, Choice::QuitStop) => Command::CancelAndQuit,
+            (Purpose::Quit, Choice::QuitLeave) => {
+                self.plan_run_stop(plan_run::Stop::Quit);
+                Command::Quit
+            }
+            (Purpose::Quit, Choice::QuitStop) => {
+                self.plan_run_stop(plan_run::Stop::Quit);
+                Command::CancelAndQuit
+            }
             (Purpose::Cancel, Choice::Stop) => {
+                self.plan_run_stop(plan_run::Stop::Cancelled);
                 self.chat_cancelled();
                 Command::Cancel
             }
             (Purpose::NewChat, Choice::NewChat) => {
+                self.plan_run_stop(plan_run::Stop::NewChat);
                 self.chat_new_chat();
+                Command::None
+            }
+            (Purpose::RunPlan(pieces), Choice::Run) => {
+                self.plan_run_start(pieces);
+                Command::None
+            }
+            (Purpose::RunPlan(_), _) => {
+                self.notice = notice("Run the plan: not run");
                 Command::None
             }
             (Purpose::Switch(action), Choice::NewChat) => {
                 let action = action.clone();
+                self.plan_run_stop(plan_run::Stop::LeftScreen);
                 self.chat_new_chat();
                 match action {
                     Action::OpenTool(id) => Command::OpenTool(id),
@@ -4795,6 +4852,26 @@ impl App {
                 }
                 None => Command::OpenTool(id.clone()),
             },
+            Action::RunPlan => {
+                // The connection checked as a send checks it: before the
+                // chat starts, and while a problem stands.
+                let connected =
+                    (self.chat.alive() && self.chat.problem.is_none()) || self.chat_connected();
+                if let Some(why) = self.chat_unavailable().filter(|_| connected) {
+                    self.notice = notice(format!("Run the plan: {why}"));
+                } else if connected {
+                    let pieces = self.plan_run_pieces();
+                    if pieces.is_empty() {
+                        self.notice = notice(
+                            "Run the plan: no piece waits for its Rust — each has its Rust or a \
+                             green try waiting for your Accept",
+                        );
+                    } else {
+                        self.open_dialog(Purpose::RunPlan(pieces));
+                    }
+                }
+                Command::None
+            }
             Action::BackToProject => {
                 match self.switch_refusal() {
                     Some(why) => self.notice = notice(format!("Back to the project view: {why}")),
@@ -5066,6 +5143,10 @@ impl App {
     /// own step, in the same press — at most [`SPACE_HOPS`] rows away, then
     /// it stops on the row reached. Nothing runs without its dialog.
     pub fn space(&mut self) -> Command {
+        if self.plan_run.is_some() {
+            self.notice = notice(plan_run::PLAN_RUNNING);
+            return Command::None;
+        }
         if self.running {
             self.notice = notice("a command is running (one at a time)");
             return Command::None;
@@ -5226,6 +5307,13 @@ impl App {
                 ..Advice::default()
             })
         };
+        // While the plan runs, its line is the step.
+        if self.plan_run.is_some() {
+            return say(
+                "The plan is running — Esc stops it after this step".into(),
+                None,
+            );
+        }
         let Some(state) = &self.snapshot.facts_state else {
             return say(
                 "Nothing is scanned yet — Scan the project".into(),
@@ -5343,8 +5431,10 @@ impl App {
             );
         }
         // A GREEN attempt waiting for the person, on a unit with no Rust
-        // accepted yet (on a verified one it would be a Replace).
+        // accepted yet (on a verified one it would be a Replace) — once no
+        // plan run is offered: after a run's stop Space starts a new one.
         let no_rust = |s: &UnitState| s.before_rust();
+        let run_pieces = self.plan_run_offered();
         if let Some(u) = self
             .snapshot
             .units
@@ -5352,6 +5442,7 @@ impl App {
             .zip(&self.files.units)
             .find(|(u, i)| no_rust(&i.state) && crate::next::acceptable(u).is_some())
             .map(|(u, _)| u)
+            .filter(|_| run_pieces == 0)
         {
             return say(
                 format!("{} has a GREEN try waiting for you — Accept it", u.unit.id),
@@ -5420,6 +5511,11 @@ impl App {
         // denominator (the whole-journey check, item 4).
         let (pieces, done, _) = crate::explain::piece_counts(self);
         let how_many = crate::explain::moved_words(done, pieces);
+        // With the chat on, every piece that can move in one go
+        // (docs/RUN-THE-PLAN-DESIGN.md); a piece's own row keeps its steps.
+        if run_pieces > 0 {
+            return say(plan_run::next_words(run_pieces), Some(Action::RunPlan));
+        }
         // A unit with its test program moves first; with none ready, the
         // first unit is opened for its test program (§9.4). One line, the
         // verb — key form (fix pass, item 6).
@@ -6742,6 +6838,11 @@ impl App {
             return self.quit();
         }
         if !plain {
+            return Command::None;
+        }
+        // The plan run's Esc: it stops after the step in hand.
+        if key.code == KeyCode::Esc && self.plan_run.is_some() {
+            self.plan_run_esc();
             return Command::None;
         }
         match key.code {

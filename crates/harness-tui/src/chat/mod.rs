@@ -308,6 +308,20 @@ pub enum Event {
         /// The workloads file's proposal, not the features file's.
         workloads: bool,
     },
+    /// A turn ended: the chat is idle until the next message (the plan run
+    /// waits for it, docs/RUN-THE-PLAN-DESIGN.md).
+    TurnEnded {
+        /// The generation.
+        gen: u64,
+        /// The turn's time, when its start was seen.
+        secs: Option<f64>,
+        /// What it cost, when the runtime said.
+        spent: Option<f64>,
+        /// The error it ended in, in words (none when stopped).
+        error: Option<String>,
+        /// It was stopped.
+        stopped: bool,
+    },
 }
 
 /// Where the chat is, for the pane's title.
@@ -1438,6 +1452,7 @@ impl Chat {
                     .take()
                     .map(|s| now.saturating_duration_since(s).as_secs_f64());
                 let mut words = Vec::new();
+                let mut error = None;
                 if let Some(s) = secs {
                     words.push(format!("{s:.1} s"));
                 }
@@ -1474,6 +1489,7 @@ impl Chat {
                         );
                     }
                     self.last_error = Some(words.clone());
+                    error = Some(words.clone());
                     if !said {
                         self.say(Tone::Bad, words);
                     }
@@ -1494,6 +1510,13 @@ impl Chat {
                     format!("the chat's reply ended — {}", said.join(" · ")),
                     secs.map(|s| format!("{s:.1} s")),
                 );
+                events.push(Event::TurnEnded {
+                    gen: self.gen,
+                    secs,
+                    spent,
+                    error,
+                    stopped,
+                });
             }
             In::RateLimit {
                 status,

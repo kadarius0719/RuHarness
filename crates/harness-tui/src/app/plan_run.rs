@@ -1,0 +1,900 @@
+//! Run the plan (docs/RUN-THE-PLAN-DESIGN.md, task 1 "the loop"): every
+//! piece with no Rust yet, in the plan's order, through the chat — one
+//! message per piece, the act the run expects confirmed by the run itself
+//! through the same gates as the person's Run, the result read from the
+//! ledger once the chat's turn has ended and everything has settled.
+//!
+//! The loop is the cockpit's, never the model's: the model neither picks
+//! the order nor confirms anything. Anything the run did not expect stays
+//! on the request line as today, and the run stops, saying why and the way
+//! out. A green piece is left for the person to accept (task 1); a piece
+//! that does not go green is left red and the run goes on, unless the piece
+//! before it was left red too.
+
+use super::asks::{refused, request_input, Request};
+use super::*;
+use crate::chat::transcript::Tone as T;
+use crate::model::DriverState;
+
+/// What the person's own acts say while a run is on (greyed and refused).
+pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this step";
+
+/// The chat's silence that stops a run: no output for this long while it
+/// owes some.
+pub const SILENCE: Duration = Duration::from_secs(15 * 60);
+
+/// The tool row's Next line for `n` pieces.
+pub fn next_words(n: usize) -> String {
+    if n == 1 {
+        "Run the plan — 1 piece, one after another".into()
+    } else {
+        format!("Run the plan — {n} pieces, one after another")
+    }
+}
+
+/// The tool row's menu item.
+pub const ITEM: &str = "Run the plan — every piece, one after another";
+
+/// The dialog's title.
+pub const TITLE: &str = "Run the plan?";
+
+/// What the run does with a piece that goes green. Task 1 has one way:
+/// green pieces are left for the person to accept (task 2 adds the run's
+/// own Accept as a second variant).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunChoice {
+    /// Each green piece waits for the person's Accept.
+    #[default]
+    LeaveAccepting,
+}
+
+/// Why a run stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    /// The chat asked for something the run did not expect (its words).
+    Asked(String),
+    /// A gate refused what the chat asked for (why).
+    Refused(String),
+    /// The harness or the chat reported an error (in words).
+    Error(String),
+    /// The chat ended.
+    ChatEnded,
+    /// The chat cannot be used (why).
+    Unavailable(String),
+    /// The plan is stale (what changed).
+    Stale(String),
+    /// Two pieces in a row did not go green.
+    TwoRed(String, String),
+    /// The chat said nothing for [`SILENCE`].
+    Silent,
+    /// The person's Esc, after the step in hand.
+    Esc,
+    /// The piece's try still waits for an answer at the turn's end.
+    InProgress,
+    /// The person stopped the chat ([Stop], Ctrl-C).
+    ChatStopped,
+    /// The person stopped the running command.
+    Cancelled,
+    /// The chat withdrew its request.
+    Withdrawn,
+    /// A message the cockpit did not send reached the chat.
+    Foreign,
+    /// The person sent the chat a message.
+    YouWrote,
+    /// The person started a new chat.
+    NewChat,
+    /// The person quit.
+    Quit,
+    /// The person left the tool's screen.
+    LeftScreen,
+}
+
+const AGAIN: &str = "Space on the tool row starts a new run over what is left";
+
+impl Stop {
+    /// What happened, and the way out.
+    fn words(&self) -> (String, String) {
+        let again = || AGAIN.to_string();
+        match self {
+            Stop::Asked(w) => (
+                format!("the chat asked for something the run did not expect ({w})"),
+                format!("answer it on the chat's request line; then {AGAIN}"),
+            ),
+            Stop::Refused(why) => (format!("a request was refused: {why}"), again()),
+            Stop::Error(why) => (
+                format!("an error: {why}"),
+                format!("read the log (L); then {AGAIN}"),
+            ),
+            Stop::ChatEnded => ("the chat ended".into(), again()),
+            Stop::Unavailable(why) => (
+                format!("the chat cannot be used: {why}"),
+                "check the chat's connection (the tool row's menu), then Space on the tool row \
+                 starts a new run"
+                    .into(),
+            ),
+            Stop::Stale(why) => (
+                format!("the plan is out of date: {why}"),
+                "Space on the tool row shows what to do first".into(),
+            ),
+            Stop::TwoRed(a, b) => (
+                format!(
+                    "two pieces in a row did not go green, {a} and {b} — something may be wrong \
+                     with the setup"
+                ),
+                format!("open them and read why; then {AGAIN}"),
+            ),
+            Stop::Silent => (
+                "the chat said nothing for 15 minutes".into(),
+                format!("look at the chat, stop it there if it is stuck (Esc); then {AGAIN}"),
+            ),
+            Stop::Esc => ("you pressed Esc".into(), again()),
+            Stop::InProgress => (
+                "its try still waits for an answer".into(),
+                format!("open the piece to answer it or drop the try; then {AGAIN}"),
+            ),
+            Stop::ChatStopped => ("you stopped the chat".into(), again()),
+            Stop::Cancelled => ("you stopped the running command".into(), again()),
+            Stop::Withdrawn => ("the chat withdrew its request".into(), again()),
+            Stop::Foreign => (
+                "a message the cockpit did not send reached the chat".into(),
+                again(),
+            ),
+            Stop::YouWrote => ("you sent the chat a message".into(), again()),
+            Stop::NewChat => ("you started a new chat".into(), again()),
+            Stop::Quit => ("you quit".into(), "start the cockpit again".into()),
+            Stop::LeftScreen => (
+                "you left the tool's screen".into(),
+                "open the tool again, then Space on the tool row starts a new run".into(),
+            ),
+        }
+    }
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// A run in hand.
+#[derive(Debug, Clone)]
+pub struct PlanRun {
+    /// The pieces, fixed at start, in the plan's order.
+    pub pieces: Vec<String>,
+    /// The current piece's index.
+    pub at: usize,
+    /// What it does with a green piece.
+    pub choice: RunChoice,
+    /// The pieces that went green (left for the person's Accept).
+    pub green: Vec<String>,
+    /// The pieces left red.
+    pub red: Vec<String>,
+    /// The piece before this one was left red (two in a row stop).
+    last_red: Option<String>,
+    /// The person's Esc: stop after the step in hand.
+    pub esc: bool,
+    /// The chat's generation the current piece's message went to.
+    pub gen: u64,
+    /// The current piece's message was sent.
+    sent: bool,
+    /// The ask the run will confirm, once quiet.
+    ask: Option<Request>,
+    /// An act the run confirmed has not told its final outcome yet.
+    act_open: bool,
+    /// The request of the act the run is spawning (its log's words).
+    spawning: Option<String>,
+    /// The tools the run confirmed for the current piece (each once).
+    confirmed: Vec<String>,
+    /// The chat's turn for the current piece ended.
+    turn_ended: bool,
+    /// The current piece's tries before its message (a green one after
+    /// is the run's).
+    tries_before: Vec<String>,
+    /// An error to stop on, in words.
+    error: Option<String>,
+}
+
+impl PlanRun {
+    /// The current piece.
+    pub fn piece(&self) -> Option<&str> {
+        self.pieces.get(self.at).map(String::as_str)
+    }
+}
+
+fn green_words(n: usize) -> String {
+    match n {
+        0 => "no piece went green".into(),
+        1 => "1 piece went green and waits for your Accept".into(),
+        n => format!("{n} pieces went green and wait for your Accept"),
+    }
+}
+
+fn red_words(n: usize) -> String {
+    match n {
+        0 => "none was left red".into(),
+        1 => "1 was left red".into(),
+        n => format!("{n} were left red"),
+    }
+}
+
+impl App {
+    /// The pieces a run would take now, in the plan's order: each can move
+    /// (before its Rust, nothing its C uses the rules cannot grant), has no
+    /// accepted Rust and no green try waiting for Accept.
+    pub fn plan_run_pieces(&self) -> Vec<String> {
+        self.snapshot
+            .execution_order()
+            .into_iter()
+            .filter_map(|i| {
+                let u = self.snapshot.units.get(i)?;
+                let s = &self.files.units.get(i)?.state;
+                (s.before_rust() && u.cannot_move.is_none() && files::acceptable(u).is_none())
+                    .then(|| u.unit.id.clone())
+            })
+            .collect()
+    }
+
+    /// A run is offered: the chat is on and some piece would be taken.
+    pub fn plan_run_offered(&self) -> usize {
+        if self.chat_on && self.plan_run.is_none() {
+            self.plan_run_pieces().len()
+        } else {
+            0
+        }
+    }
+
+    /// The current step's words: the test program until it is validated,
+    /// then the Rust.
+    fn plan_run_step_words(&self, id: &str) -> &'static str {
+        match self.snapshot.unit(id) {
+            Some(u) if u.driver == DriverState::Validated => "its Rust",
+            _ => "its test program",
+        }
+    }
+
+    /// The status line while a run is on.
+    pub fn plan_run_line(&self) -> Option<String> {
+        let run = self.plan_run.as_ref()?;
+        let id = run.piece()?;
+        let end = if run.esc {
+            "stopping after this step"
+        } else {
+            "Esc stops after this step"
+        };
+        Some(format!(
+            "Running the plan: piece {} of {} — {id}, {} · {} green · {} left red · {end}",
+            run.at + 1,
+            run.pieces.len(),
+            self.plan_run_step_words(id),
+            run.green.len(),
+            run.red.len(),
+        ))
+    }
+
+    /// What the loop compares to draw a frame after the run's step.
+    pub fn plan_run_face(&self) -> (Option<String>, Option<String>, Selection) {
+        (
+            self.plan_run_line(),
+            self.last.clone(),
+            self.selection.clone(),
+        )
+    }
+
+    /// The dialog's sentences, each true today.
+    pub(super) fn plan_run_body(&self, pieces: &[String]) -> Vec<String> {
+        let driver = self.driver_repairs;
+        let rust = self.migrate_turns.saturating_sub(1);
+        let repairs = if driver == rust {
+            format!("up to {rust} repairs each")
+        } else {
+            format!("up to {driver} repairs of the test program and {rust} of the Rust")
+        };
+        let what = match pieces {
+            [one] => format!(
+                "For the one piece with no Rust yet, {one}: its test program, its Rust, and the \
+                 judge on both, with {repairs}."
+            ),
+            _ => format!(
+                "For each of the {} pieces with no Rust yet, in the plan's order: its test \
+                 program, its Rust, and the judge on both, with {repairs}.",
+                pieces.len()
+            ),
+        };
+        let mut body = vec![
+            what,
+            format!(
+                "The chat's model writes them, signed in with {}. No time or cost can be told \
+                 in advance; the chat shows each reply's time and usage.",
+                self.chat.sign_in
+            ),
+            "Each piece that goes green is left for you to accept. A piece that does not go \
+             green is left red, and the run goes on."
+                .into(),
+            "It stops for a question for you, a refusal, an error, two pieces in a row not \
+             green, 15 minutes with no word from the chat, or Esc (after the step in hand)."
+                .into(),
+        ];
+        if !self.whole_program_set_up() {
+            body.push(
+                "The whole-program check is not set up: each piece is checked on its own only."
+                    .into(),
+            );
+        }
+        body
+    }
+
+    /// The whole-program check is set up in the tool's configuration.
+    fn whole_program_set_up(&self) -> bool {
+        self.config
+            .target_config()
+            .ok()
+            .is_some_and(|c| c.oracle.contains_key("whole_program"))
+    }
+
+    /// The person's Run in the dialog: the run starts — after the same
+    /// checks again, on the state as it is now.
+    pub(super) fn plan_run_start(&mut self, shown: Vec<String>) {
+        self.refresh_holder();
+        let refusal = if self.plan_run.is_some() {
+            Some(PLAN_RUNNING.to_string())
+        } else {
+            self.busy()
+                .or_else(|| self.question_open_refusal())
+                .or_else(|| self.chat_unavailable())
+        };
+        if let Some(why) = refusal {
+            self.say(format!("Run the plan: {why}"));
+            return;
+        }
+        if self.plan_run_pieces() != shown {
+            self.say(
+                "Run the plan: the pieces changed since the dialog opened — press Space again",
+            );
+            return;
+        }
+        self.last = None;
+        self.last_stopped = false;
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            None,
+            format!(
+                "the plan run started: {} — {}",
+                if shown.len() == 1 {
+                    "1 piece".to_string()
+                } else {
+                    format!("{} pieces", shown.len())
+                },
+                shown.join(", ")
+            ),
+            None,
+            runlog::Tone::Plain,
+        );
+        self.plan_run = Some(PlanRun {
+            pieces: shown,
+            at: 0,
+            choice: RunChoice::default(),
+            green: Vec::new(),
+            red: Vec::new(),
+            last_red: None,
+            esc: false,
+            gen: self.chat.gen,
+            sent: false,
+            ask: None,
+            act_open: false,
+            spawning: None,
+            confirmed: Vec::new(),
+            turn_ended: false,
+            tries_before: Vec::new(),
+            error: None,
+        });
+    }
+
+    /// Esc while a run is on: it stops after the step in hand.
+    pub(super) fn plan_run_esc(&mut self) {
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        if run.esc {
+            self.say(
+                "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) stops \
+                 the chat now",
+            );
+            return;
+        }
+        run.esc = true;
+        let piece = run.piece().map(str::to_string);
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            piece.as_deref(),
+            "Esc: the plan run stops after this step",
+            None,
+            runlog::Tone::Plain,
+        );
+        self.say("the plan run stops after this step");
+    }
+
+    /// The run's own spawn (the log says who allowed it).
+    pub(super) fn plan_run_spawns(&self, p: &Pending) -> bool {
+        let Some(run) = &self.plan_run else {
+            return false;
+        };
+        p.chat
+            .as_deref()
+            .is_some_and(|t| !t.permitted && run.spawning.as_deref() == Some(&t.request_id))
+    }
+
+    /// An ask the run confirms by itself: exactly the act expected — the
+    /// test program while the current piece's is not validated, then its
+    /// Rust — for the current piece, from the run's own chat, each once.
+    pub(super) fn plan_run_takes(&self, r: &Request) -> bool {
+        let Some(run) = &self.plan_run else {
+            return false;
+        };
+        let t = r.tag();
+        let Some(id) = run.piece() else {
+            return false;
+        };
+        if t.permitted || r.continue_asks || !run.sent || run.esc {
+            return false;
+        }
+        if run.ask.is_some() || run.act_open || t.gen != run.gen || t.gen != self.chat.gen {
+            return false;
+        }
+        if r.pending.unit.as_deref() != Some(id) {
+            return false;
+        }
+        let want = match self.snapshot.unit(id) {
+            Some(u) if u.driver == DriverState::Validated => "harness_migrate",
+            Some(_) => "harness_gen_driver",
+            None => return false,
+        };
+        t.tool == want && !run.confirmed.contains(&t.tool)
+    }
+
+    /// Hold the expected ask: the run confirms it once quiet.
+    pub(super) fn plan_run_hold(&mut self, r: Request) {
+        self.chat_line(
+            T::Warn,
+            format!("asks: {} — the plan run confirms it", r.words),
+        );
+        // A new act: its running line comes under its own asks.
+        self.asks.act_line = None;
+        if let Some(run) = self.plan_run.as_mut() {
+            run.ask = Some(r);
+        }
+    }
+
+    /// An ask the run did not expect (on the request line as today): the
+    /// run stops — at Esc's word when Esc was pressed.
+    pub(super) fn plan_run_not_expected(&mut self, words: String) {
+        let Some(run) = &self.plan_run else {
+            return;
+        };
+        let why = if run.esc {
+            Stop::Esc
+        } else {
+            Stop::Asked(words)
+        };
+        self.plan_run_stop(why);
+    }
+
+    /// A cause in generation `gen` ends the run (the run's own chat only).
+    pub(super) fn plan_run_ends_with(&mut self, gen: u64, why: Stop) {
+        if self.plan_run.as_ref().is_some_and(|r| r.gen == gen) {
+            self.plan_run_stop(why);
+        }
+    }
+
+    /// The outcome of an act of generation `gen` was told to the chat.
+    pub(super) fn plan_run_told(&mut self, gen: u64, word: &str, words: String) {
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        if gen != run.gen || !run.act_open || word == "awaiting" {
+            return;
+        }
+        run.act_open = false;
+        let piece = run.piece().map(str::to_string);
+        if matches!(word, "failed" | "refused" | "interrupted") {
+            run.error = Some(words.clone());
+        }
+        let step = piece
+            .as_deref()
+            .map_or("", |id| self.plan_run_step_words(id));
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            piece.as_deref(),
+            format!("the plan run: {step} — {words}"),
+            None,
+            runlog::Tone::Plain,
+        );
+    }
+
+    /// The chat's turn ended (generation `gen`).
+    pub(super) fn plan_run_turn_ended(&mut self, gen: u64, error: Option<String>, stopped: bool) {
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        if gen != run.gen || !run.sent {
+            return;
+        }
+        run.turn_ended = true;
+        if let Some(e) = error {
+            run.error = Some(format!("the chat's reply ended in an error: {e}"));
+        }
+        if stopped {
+            self.plan_run_stop(Stop::ChatStopped);
+        }
+    }
+
+    /// Why the current piece cannot be run on the plan as read, if so.
+    fn plan_run_stale(&self, id: &str) -> Option<String> {
+        if let Some(e) = &self.last_load_error {
+            return Some(format!("the project could not be read ({e})"));
+        }
+        let Some(state) = &self.snapshot.facts_state else {
+            return Some("nothing is scanned".into());
+        };
+        let new = self
+            .files
+            .files
+            .iter()
+            .filter(|f| f.state == FileState::New)
+            .count();
+        let changed = state.stale + new;
+        if changed > 0 {
+            return Some(format!(
+                "{changed} C file{} changed or new since the scan",
+                if changed == 1 { "" } else { "s" }
+            ));
+        }
+        let Some(u) = self.snapshot.unit(id) else {
+            return Some(format!("{id} is no longer in the plan"));
+        };
+        if !u.report.source_fresh {
+            return Some(format!("{id}'s C changed since the plan was made"));
+        }
+        None
+    }
+
+    /// The loop's step for the run (from the main loop after the chat's):
+    /// send the current piece's message, confirm the ask it expects once
+    /// quiet, decide the piece once the turn ended and all settled, stop
+    /// when it must.
+    pub fn plan_run_step(&mut self, now: Instant) -> Command {
+        let Some(run) = self.plan_run.as_ref() else {
+            return Command::None;
+        };
+        if self.running {
+            return Command::None;
+        }
+        let Some(id) = run.piece().map(str::to_string) else {
+            self.plan_run_done();
+            return Command::None;
+        };
+        if let Some(e) = run.error.clone() {
+            self.plan_run_stop(Stop::Error(e));
+            return Command::None;
+        }
+        if self.chat.owes_output() && self.chat.heard_ago(now) >= SILENCE {
+            self.plan_run_stop(Stop::Silent);
+            return Command::None;
+        }
+        if !run.sent {
+            return self.plan_run_send(&id, now);
+        }
+        if run.gen != self.chat.gen || !self.chat.alive() {
+            self.plan_run_stop(Stop::ChatEnded);
+            return Command::None;
+        }
+        if let Some(why) = self.chat_unavailable() {
+            self.plan_run_stop(Stop::Unavailable(why));
+            return Command::None;
+        }
+        if run.ask.is_some() {
+            // Esc before the run confirmed it: the ask goes to the request
+            // line (as any other) and the run stops.
+            if run.esc {
+                self.plan_run_stop(Stop::Esc);
+                return Command::None;
+            }
+            if self.quiet_why(now).is_some() {
+                return Command::None;
+            }
+            return self.plan_run_confirm();
+        }
+        let in_hand = run.act_open || self.asks.waiting.is_some() || !self.asks.outcome.is_empty();
+        if run.esc && !in_hand {
+            self.plan_run_stop(Stop::Esc);
+            return Command::None;
+        }
+        let settled = run.turn_ended
+            && !self.chat.turn
+            && self.asks.outcome.is_empty()
+            && self.load_request.is_none()
+            && !self.loading
+            && self.asks.requests.is_empty()
+            && self.asks.waiting.is_none()
+            && self.chat.held.is_empty();
+        if !settled {
+            return Command::None;
+        }
+        self.plan_run_decide(&id);
+        Command::None
+    }
+
+    /// Send the current piece's message (the person's draft and the focus
+    /// untouched), once the chat is idle and nothing holds it.
+    fn plan_run_send(&mut self, id: &str, now: Instant) -> Command {
+        let esc = self.plan_run.as_ref().is_some_and(|r| r.esc);
+        if esc {
+            self.plan_run_stop(Stop::Esc);
+            return Command::None;
+        }
+        if self.chat.turn || self.quiet_why(now).is_some() {
+            return Command::None;
+        }
+        self.refresh_holder();
+        if self.busy().is_some() {
+            return Command::None;
+        }
+        if let Some(why) = self.plan_run_stale(id) {
+            self.plan_run_stop(Stop::Stale(why));
+            return Command::None;
+        }
+        if let Some(why) = self.chat_unavailable() {
+            self.plan_run_stop(Stop::Unavailable(why));
+            return Command::None;
+        }
+        if let Err(why) = &self.chat.bins {
+            let why = why.clone();
+            self.plan_run_stop(Stop::Unavailable(why));
+            return Command::None;
+        }
+        // Its piece taken meanwhile (accepted, or now with a green try):
+        // passed over, said in the log.
+        if !self.plan_run_pieces().iter().any(|p| p == id) {
+            self.runlog.push(
+                runlog::Kind::Cockpit,
+                Some(id),
+                format!("the plan run passes over {id}: it no longer waits for its Rust"),
+                None,
+                runlog::Tone::Plain,
+            );
+            self.plan_run_next();
+            return Command::None;
+        }
+        // Selected: the chat's context names it.
+        self.select(Selection::Unit(id.to_string()));
+        let tries_before: Vec<String> = self
+            .snapshot
+            .unit(id)
+            .map(|u| {
+                u.attempts
+                    .iter()
+                    .map(|a| a.record.id.clone())
+                    .chain(u.driver_attempts.iter().map(|a| a.id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let text = format!(
+            "Migrate {id}. The cockpit's plan run sent this message: make its test program \
+             first if it has none, then its Rust, as your steps say. Ask for nothing else; if it \
+             does not go green, say so and stop."
+        );
+        let context = self.context_block();
+        if let Err(why) = self.chat.send(&text, Some(&context), now) {
+            self.plan_run_stop(Stop::Error(format!("the message could not be sent: {why}")));
+            return Command::None;
+        }
+        let gen = self.chat.gen;
+        self.asks.unsent.retain(|(g, _)| *g != gen);
+        let (i, n) = match self.plan_run.as_mut() {
+            Some(run) => {
+                run.gen = gen;
+                run.sent = true;
+                run.turn_ended = false;
+                run.confirmed.clear();
+                run.act_open = false;
+                run.tries_before = tries_before;
+                (run.at + 1, run.pieces.len())
+            }
+            None => return Command::None,
+        };
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(id),
+            format!("the plan run asked the chat to migrate {id} (piece {i} of {n})"),
+            Some(&text),
+            runlog::Tone::Plain,
+        );
+        Command::None
+    }
+
+    /// Confirm the held ask as the person's Run does — rebuilt from a fresh
+    /// read, through the same gates — minus the dialog.
+    fn plan_run_confirm(&mut self) -> Command {
+        let Some(r) = self.plan_run.as_mut().and_then(|run| run.ask.take()) else {
+            return Command::None;
+        };
+        let tag = r.tag().clone();
+        let input = request_input(&r.pending);
+        let fresh = self
+            .chat_request(
+                tag.gen,
+                &tag.request_id,
+                &tag.tool,
+                &input,
+                Some(&tag.model),
+            )
+            .map(|f| f.pending);
+        let gate = fresh.and_then(|p| self.act_gate(&p).map(|()| p));
+        match gate {
+            Ok(mut p) => {
+                if let Some(t) = p.chat.as_deref_mut() {
+                    t.epoch = self.asks.epoch;
+                }
+                if let Some(run) = self.plan_run.as_mut() {
+                    run.act_open = true;
+                    run.spawning = Some(tag.request_id.clone());
+                    run.confirmed.push(tag.tool.clone());
+                }
+                self.runlog.push(
+                    runlog::Kind::Cockpit,
+                    p.unit.as_deref(),
+                    format!("the plan run confirmed: {}", r.words),
+                    None,
+                    runlog::Tone::Plain,
+                );
+                Command::Spawn(p)
+            }
+            Err(why) => {
+                self.chat.deny(&tag.request_id, &refused(&why));
+                self.chat_line(T::Bad, format!("refused: {why}"));
+                self.plan_run_stop(Stop::Refused(why));
+                Command::None
+            }
+        }
+    }
+
+    /// The current piece's result, from the ledger as read: green, left
+    /// red, or a stop while its try still waits.
+    fn plan_run_decide(&mut self, id: &str) {
+        let Some(u) = self.snapshot.unit(id) else {
+            self.plan_run_stop(Stop::Stale(format!("{id} is no longer in the plan")));
+            return;
+        };
+        if !u.waiting.is_empty() {
+            self.plan_run_stop(Stop::InProgress);
+            return;
+        }
+        let Some(run) = self.plan_run.as_ref() else {
+            return;
+        };
+        let green = u.driver == DriverState::Validated
+            && files::acceptable(u).is_some_and(|a| !run.tries_before.iter().any(|b| b == a));
+        let mut two = None;
+        if let Some(run) = self.plan_run.as_mut() {
+            if green {
+                run.green.push(id.to_string());
+                run.last_red = None;
+            } else {
+                run.red.push(id.to_string());
+                two = run.last_red.replace(id.to_string());
+            }
+        }
+        let word = if green {
+            "went green — it waits for your Accept"
+        } else {
+            "did not go green — left red"
+        };
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(id),
+            format!("the plan run: {id} {word}"),
+            None,
+            if green {
+                runlog::Tone::Good
+            } else {
+                runlog::Tone::Warn
+            },
+        );
+        if let Some(before) = two {
+            self.plan_run_stop(Stop::TwoRed(before, id.to_string()));
+            return;
+        }
+        if self.plan_run.as_ref().is_some_and(|r| r.esc) {
+            self.plan_run_stop(Stop::Esc);
+            return;
+        }
+        self.plan_run_next();
+    }
+
+    /// On to the next piece, or the run's end.
+    fn plan_run_next(&mut self) {
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        run.at += 1;
+        run.sent = false;
+        run.turn_ended = false;
+        run.act_open = false;
+        run.ask = None;
+        run.spawning = None;
+        run.confirmed.clear();
+        run.tries_before.clear();
+        run.error = None;
+        if run.at >= run.pieces.len() {
+            self.plan_run_done();
+        }
+    }
+
+    /// The run's end: how many went green, how many were left red.
+    fn plan_run_done(&mut self) {
+        let Some(run) = self.plan_run.take() else {
+            return;
+        };
+        let line = format!(
+            "The plan run is done: {}; {}.",
+            green_words(run.green.len()),
+            red_words(run.red.len())
+        );
+        self.last = Some(line.clone());
+        self.last_stopped = false;
+        self.last_waiting = false;
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            None,
+            line.clone(),
+            None,
+            runlog::Tone::Good,
+        );
+        self.say(line);
+    }
+
+    /// Stop the run, if one is on: the piece selected, one line saying what
+    /// happened and the way out. An ask it held goes to the request line,
+    /// as any other.
+    pub(crate) fn plan_run_stop(&mut self, why: Stop) {
+        let Some(run) = self.plan_run.take() else {
+            return;
+        };
+        let piece = run
+            .piece()
+            .or_else(|| run.pieces.last().map(String::as_str))
+            .unwrap_or_default()
+            .to_string();
+        if let Some(r) = run.ask {
+            self.chat_line(T::Warn, format!("asks: {}", r.words));
+            self.asks.requests.push_back(r);
+            if self.asks.requests.len() == 1 {
+                self.asks.show_next(self.now);
+            }
+        }
+        let (what, way) = why.words();
+        let line = format!(
+            "The plan run stopped at {piece}: {what} — {way}. {}; {}.",
+            capitalized(&green_words(run.green.len())),
+            red_words(run.red.len())
+        );
+        self.last = Some(line.clone());
+        self.last_stopped = true;
+        self.last_waiting = false;
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(&piece),
+            line.clone(),
+            None,
+            runlog::Tone::Warn,
+        );
+        if !matches!(why, Stop::Quit | Stop::LeftScreen) && self.snapshot.unit(&piece).is_some() {
+            self.select(Selection::Unit(piece));
+        }
+        self.say(line);
+    }
+}
+
+#[cfg(test)]
+mod tests;

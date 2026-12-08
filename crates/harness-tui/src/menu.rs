@@ -126,6 +126,9 @@ pub enum Action {
     /// Make it faster — ask in chat: the sentence typed into the chat's
     /// input (docs/SPEED-BUDGET-DESIGN.md §4).
     MakeFaster,
+    /// Run the plan: every piece with no Rust yet through the chat, one
+    /// after another — its dialog (docs/RUN-THE-PLAN-DESIGN.md).
+    RunPlan,
 }
 
 /// The last item of every Enter menu: the row's card.
@@ -272,8 +275,31 @@ pub fn about(action: &Action, label: &str) -> String {
         Action::MakeFaster => {
             "Puts the request in the chat: a model makes a faster try from the numbers."
         }
+        Action::RunPlan => "Runs every piece with no Rust yet through the chat, one after another.",
     }
     .to_string()
+}
+
+/// An item that starts a command, an editor or a chat request (greyed
+/// while the plan runs); reading, moving and the stops are not.
+fn starts_something(action: &Action) -> bool {
+    !matches!(
+        action,
+        Action::Open
+            | Action::Fold
+            | Action::Reread
+            | Action::OpenUnit(_)
+            | Action::ChooseAttempt(_)
+            | Action::ShowChecks
+            | Action::Compare
+            | Action::Cancel
+            | Action::AskChat
+            | Action::CheckChat
+            | Action::CompareOutputs(..)
+            | Action::BackToProject
+            | Action::Explain
+            | Action::ExplainBudget
+    )
 }
 
 /// The menu's separator text for model-backed items.
@@ -1216,6 +1242,17 @@ impl App {
             };
             items.push(it);
         }
+        // Run the plan, on the tool row (docs/RUN-THE-PLAN-DESIGN.md).
+        let run_pieces = self.plan_run_offered();
+        if project && run_pieces > 0 {
+            let mut it = item(crate::app::plan_run::ITEM, Action::RunPlan, None);
+            it.model = true;
+            it.greyed = self
+                .chat_unavailable()
+                .or_else(|| self.busy())
+                .or_else(|| self.question_open_refusal());
+            items.push(it);
+        }
         let chat_off = self.chat_unavailable();
         if self.chat_on {
             let mut it = item("Ask a question — ask in chat", Action::AskChat, None);
@@ -1238,6 +1275,15 @@ impl App {
             for it in &mut items {
                 if let Some(why) = self.chat_answers_item(u, &it.action) {
                     it.greyed = Some(why);
+                }
+            }
+        }
+        // While the plan runs, the person's own acts wait; reading and
+        // moving stay free.
+        if self.plan_run.is_some() {
+            for it in &mut items {
+                if starts_something(&it.action) {
+                    it.greyed = Some(crate::app::plan_run::PLAN_RUNNING.into());
                 }
             }
         }

@@ -1673,6 +1673,19 @@ keyboard and the input still begins with that request (words may be added), the 
 "press Enter to send it". On another row, with the request cleared, or with a draft of the
 person's own, it names the list as before.
 
+**As built (j): Run the plan, task 1 (2026-12-08).** docs/RUN-THE-PLAN-DESIGN.md. With the chat on
+and a piece that can move with no Rust and no green try waiting, the tool row's Next line reads
+`Run the plan — 17 pieces, one after another — press Space` (`1 piece`), and its Enter menu
+holds `Run the plan — every piece, one after another` among the model items; a piece's row keeps
+its by-hand steps, and with the chat unavailable the line leads to the connection check as the
+chat's other steps do. Space opens `Run the plan?` (`[Cancel  Esc]`, `[Run  y]`). While it runs
+the notice row reads `Running the plan: piece 3 of 17 — u-node, its Rust · 2 green · 0 left red ·
+Esc stops after this step`; the person's acts are greyed and refused with `the plan is running —
+Esc stops it after this step`; Quit, New chat and Back to the project view say `The plan run
+stops.` in their dialog. A stop or the end is the `Last:` line, for example `The plan run stopped
+at u-hash: two pieces in a row did not go green, u-cache and u-hash — …`. While a run is on, the
+GREEN-try line gives way to the run's: after a stop Space starts a new run over what is left.
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

@@ -50,6 +50,9 @@ dialog, then press `y` to run it or `Esc` to back out.
 | 8. Accept Rust | a piece `✓? Rust green — accept it` | the try: look over its code, then Accept |
 
 Then the piece reads `✓ done`, and the next piece starts at step 6.
+With the chat on, the tool row offers `Run the plan — N pieces, one after another`: Space and `y`
+run steps 6 and 7 for every piece in turn, leave each green one for your Accept, and stop with
+the way out when something needs you (Esc stops after the step in hand).
 Features and Speed come once pieces are in Rust; Space leads there too. At the
 end the line reads `Nothing to do — every piece that can move is in Rust and checked`.
 

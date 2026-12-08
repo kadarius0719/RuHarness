@@ -9,6 +9,7 @@
 //! continuation permission) held.
 
 use super::*;
+use crate::app::plan_run::Stop;
 use crate::chat::transcript::Tone as T;
 use crate::chat::{short_attempt, Event as ChatEvent};
 use crate::fence;
@@ -152,7 +153,7 @@ pub struct Request {
 }
 
 impl Request {
-    fn tag(&self) -> &ChatTag {
+    pub(crate) fn tag(&self) -> &ChatTag {
         self.pending
             .chat
             .as_ref()
@@ -305,7 +306,7 @@ impl Asks {
     }
 
     /// Make the queue's first request the line shown, from `now`.
-    fn show_next(&mut self, now: Instant) {
+    pub(super) fn show_next(&mut self, now: Instant) {
         if let Some(r) = self.requests.front_mut() {
             if r.shown_at.is_none() {
                 r.shown_at = Some(now);
@@ -388,7 +389,7 @@ pub fn chat_words(tag: &ChatTag, body: &mut Vec<String>, turns: u32) {
 }
 
 /// A refusal as the chat reads it: fenced (§3.2 item 6).
-fn refused(why: &str) -> String {
+pub(super) fn refused(why: &str) -> String {
     json!({"refused": fence::untrusted("cockpit-reason", why, fence::MESSAGE_CAP)}).to_string()
 }
 
@@ -399,7 +400,7 @@ fn arg<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
 impl App {
     /// A line of the cockpit's in the transcript — new output: "Chat ●"
     /// outside the chat (review USE-12).
-    fn chat_line(&mut self, tone: T, text: impl Into<String>) {
+    pub(super) fn chat_line(&mut self, tone: T, text: impl Into<String>) {
         self.chat.unseen = true;
         self.chat.transcript.line(tone, text);
     }
@@ -422,7 +423,7 @@ impl App {
         self.chat.take_stirred() || any
     }
 
-    fn on_chat_event(&mut self, event: ChatEvent, now: Instant) {
+    pub(super) fn on_chat_event(&mut self, event: ChatEvent, now: Instant) {
         match event {
             ChatEvent::Ask {
                 gen,
@@ -433,18 +434,34 @@ impl App {
                 ..
             } => self.chat_ask(gen, request_id, &tool, &input, model, now),
             ChatEvent::Withdrawn { gen, request_id } => {
-                // A request of it withdrawn: its permissions end (§3.4).
+                // A request of it withdrawn: its permissions end (§3.4) —
+                // and the plan run with them.
                 self.asks.end_permits(gen, "the chat withdrew a request");
+                self.plan_run_ends_with(gen, Stop::Withdrawn);
                 self.withdraw(|t| t.gen == gen && t.request_id == request_id, now);
             }
             ChatEvent::Read { .. } => {}
-            ChatEvent::Foreign { gen } => self
-                .asks
-                .end_permits(gen, "a message the cockpit did not send reached the chat"),
-            ChatEvent::Ended { gen } => self.chat_gen_ended(gen, now),
-            ChatEvent::Unavailable { .. } => self.chat_trouble_seen(),
+            ChatEvent::Foreign { gen } => {
+                self.asks
+                    .end_permits(gen, "a message the cockpit did not send reached the chat");
+                self.plan_run_ends_with(gen, Stop::Foreign);
+            }
+            ChatEvent::Ended { gen } => {
+                self.plan_run_ends_with(gen, Stop::ChatEnded);
+                self.chat_gen_ended(gen, now);
+            }
+            ChatEvent::Unavailable { problem } => {
+                self.plan_run_stop(Stop::Unavailable(problem.reason()));
+                self.chat_trouble_seen();
+            }
             ChatEvent::MapAnswered => self.chat_map_answered(),
             ChatEvent::ProposalWritten { workloads } => self.chat_proposal_written(workloads),
+            ChatEvent::TurnEnded {
+                gen,
+                error,
+                stopped,
+                ..
+            } => self.plan_run_turn_ended(gen, error, stopped),
         }
     }
 
@@ -504,6 +521,8 @@ impl App {
             Err(why) => {
                 self.chat.deny(&request_id, &refused(&why));
                 self.chat_line(T::Bad, format!("refused: {why}"));
+                // A refusal stops the plan run (docs/RUN-THE-PLAN-DESIGN.md).
+                self.plan_run_stop(Stop::Refused(why));
             }
             // One waiting Continue at a time: another permitted one asks
             // (review PRO-3) — never dropped unanswered.
@@ -513,11 +532,13 @@ impl App {
                 }
                 r.continue_asks = true;
                 r.words = format!("{} — review the answer", r.words);
+                let words = r.words.clone();
                 self.chat_line(T::Warn, format!("asks: {}", r.words));
                 self.asks.requests.push_back(r);
                 if self.asks.requests.len() == 1 {
                     self.asks.show_next(now);
                 }
+                self.plan_run_not_expected(words);
             }
             Ok(r) if r.tag().permitted => {
                 self.chat_line(
@@ -527,7 +548,12 @@ impl App {
                 self.asks.waiting = Some(r);
                 self.asks.meaning += 1;
             }
+            // Exactly the act the plan run expects: the run confirms it.
+            Ok(r) if self.plan_run_takes(&r) => self.plan_run_hold(r),
             Ok(r) => {
+                // Anything else stays on the request line, and stops the
+                // plan run.
+                self.plan_run_not_expected(r.words.clone());
                 self.chat_line(T::Warn, format!("asks: {}", r.words));
                 // A new act: its running line comes under its own asks.
                 self.asks.act_line = None;
@@ -1491,6 +1517,7 @@ impl App {
         }
         self.chat.deny(&tag.request_id, &refused(&why));
         self.chat_line(T::Bad, format!("refused: {why}"));
+        self.plan_run_ends_with(tag.gen, Stop::Error(why.clone()));
         self.say(format!("the chat's act: {why}"));
     }
 
@@ -1598,6 +1625,7 @@ impl App {
 
     fn chat_owed(&mut self, owed: Owed, failed: Option<&str>) {
         let (text, line, tone) = outcome_message(&owed, failed);
+        self.plan_run_told(owed.tag.gen, outcome_word(&owed), told_words(&owed));
         // What the model is told differs from the pane's line: the log
         // keeps it (docs/RUN-LOG-DESIGN.md §2).
         // In plain words how it ended; the message sent is the raw.
@@ -1725,6 +1753,13 @@ impl App {
     /// not hold it.
     pub fn chat_waits_why(&self, now: Instant) -> Option<&'static str> {
         self.asks.waiting.as_ref()?;
+        self.quiet_why(now)
+    }
+
+    /// Why an act the person did not confirm in a dialog waits now (a
+    /// permitted Continue, the plan run's confirmed ask): the reasons of
+    /// [`App::chat_waits_why`], whether a Continue waits or not.
+    pub fn quiet_why(&self, now: Instant) -> Option<&'static str> {
         // A request line shown owns Esc: the Continue waits behind it, so
         // it is never run unseen (review SAF-6).
         if self.asks.shown().is_some() {
@@ -1902,6 +1937,8 @@ impl App {
                     self.chat_review(now);
                 }
             }
+            // The plan run's Esc: it stops after the step in hand.
+            KeyCode::Esc if self.plan_run.is_some() => self.plan_run_esc(),
             KeyCode::Esc => {
                 if self.asks.shown().is_some() {
                     self.chat_decline(now, false);
@@ -1979,6 +2016,10 @@ impl App {
 
     /// Stop the chat's turn: every permission of it ends (§3.5).
     pub(crate) fn chat_stop(&mut self) {
+        // The immediate stop ends the plan run too.
+        if self.chat.turn && !self.chat.stopping() {
+            self.plan_run_stop(Stop::ChatStopped);
+        }
         if self.chat.stop() {
             self.asks.end_permits(self.chat.gen, "you stopped the chat");
         }
@@ -2026,6 +2067,8 @@ impl App {
         {
             panic!("the test trigger: a panic while sending a chat message");
         }
+        // A message of the person's is not the run's: the plan run stops.
+        self.plan_run_stop(Stop::YouWrote);
         let text = self.chat.input.take();
         let context = self.context_block();
         match self.chat.send(&text, Some(&context), now) {
@@ -2268,7 +2311,7 @@ impl App {
 }
 
 /// The input a request's act was built from (Review rebuilds it fresh).
-fn request_input(p: &Pending) -> Value {
+pub(super) fn request_input(p: &Pending) -> Value {
     let mut v = json!({"unit": p.unit.clone().unwrap_or_default()});
     match p.act {
         Act::Modify => {

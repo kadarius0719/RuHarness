@@ -1,6 +1,7 @@
 # Run the plan: every piece in one go (design, 2026-12-08)
 
-Status: **design, being built** (task 1 first). The first step of "Do it All"
+Status: **task 1 (the loop) built**, 2026-12-08 (see "As built, task 1" below); tasks 2–4
+next. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -143,7 +144,38 @@ their confirm that the run stops.
 Later, as agreed on 2026-11-17: the review page with a risk list per piece and the questions
 asked in rounds; the run record to share; waves in parallel.
 
-## Not known yet
+## As built, task 1 (2026-12-08)
+
+The loop is in `crates/harness-tui/src/app/plan_run.rs` (`App::plan_run`, `plan_run_step`, called
+from the main loop after `chat_step`), tested against the fake chat in `app/plan_run/tests.rs`.
+It was never run against a real chat. What differs from the design above:
+
+- **One Run button.** The dialog has `[Cancel  Esc]` and `[Run  y]` only; its words say each
+  green piece is left for the person to accept. The run's choice is kept (`RunChoice`, one
+  variant today), so task 2 adds the second.
+- **The dialog names no scenarios line.** Its one warning is the whole-program check not set
+  up; whether the person's scenarios are set up is not said yet.
+- **The repairs** are read: `[llm.driver] max_repairs` for the test program and
+  `[llm.migrate] max_repairs` for the Rust, both 3 when unset; the dialog says one number when
+  they agree, both when they differ.
+- **The message** is `Migrate <piece>. The cockpit's plan run sent this message: make its test
+  program first if it has none, then its Rust, as your steps say. Ask for nothing else; if it
+  does not go green, say so and stop.`, sent with the context block, the piece selected first.
+- **Each expected tool is confirmed once per piece.** A second ask for the same tool (the model
+  trying again by itself) is unexpected: it goes to the request line and the run stops.
+- **Esc** stops after the act in hand has told its outcome; an ask the run holds but has not
+  confirmed yet goes to the request line. Esc in the panes and in the chat both mean this while
+  a run is on (in the panes it no longer goes back a row then; a second Esc says how to stop the
+  chat now).
+- **Stops besides the design's:** the person's own message to the chat, the chat stopped,
+  Cancel of the running command, a withdrawal, a message the cockpit did not send, an error the
+  chat's reply ended in, and a try still waiting for an answer at the turn's end. A piece that
+  no longer waits for its Rust when its turn comes (accepted meanwhile) is passed over, said in
+  the log.
+- **The stop and the end** are the `Last:` line (and a notice and a log row), the piece
+  selected; there is no card yet (task 4).
+
+
 
 - What a run of 17 pieces costs: nothing stores a try's time, and a chat-answered try most
   likely holds no token counts. The first real run (cmark) is the measurement.

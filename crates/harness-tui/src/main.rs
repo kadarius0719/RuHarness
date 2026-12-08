@@ -940,6 +940,19 @@ fn run(
                 pacer.changed();
             }
         }
+        // The plan run's step (docs/RUN-THE-PLAN-DESIGN.md), after the
+        // chat's: never while a command runs or once the cockpit is dying.
+        if matches!(command, Command::None)
+            && running.is_none()
+            && !GUARD.dying()
+            && app.plan_run.is_some()
+        {
+            let before = app.plan_run_face();
+            command = app.plan_run_step(Instant::now());
+            if app.plan_run_face() != before {
+                pacer.changed();
+            }
+        }
         if !matches!(command, Command::None) {
             pacer.changed();
         }
