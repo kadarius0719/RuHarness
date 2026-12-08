@@ -1,7 +1,8 @@
-//! Run the plan (docs/RUN-THE-PLAN-DESIGN.md, task 1) against the fake chat:
-//! a live `cat` records what the cockpit writes, the chat's asks and turn
-//! ends are driven in as the chat module reports them, and each command is
-//! played with its events, its exit and the read after it.
+//! Run the plan (docs/RUN-THE-PLAN-DESIGN.md, tasks 1 and 2) against the
+//! fake chat: a live `cat` records what the cockpit writes, the chat's asks
+//! and turn ends are driven in as the chat module reports them, and each
+//! command is played with its events, its exit and the read after it — the
+//! run's own Accept and Re-check too, with the ledger each outcome leaves.
 
 use super::*;
 use crate::app::asks::tests::{
@@ -26,11 +27,17 @@ fn run_app(tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
     (a, log)
 }
 
-/// A run started over what is pending now.
+/// A run started over what is pending now, each green piece left for the
+/// person's Accept (task 1's run).
 fn started(tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
+    started_with(tag, tmp, RunChoice::LeaveAccepting)
+}
+
+/// A run started over what is pending now, with `choice`.
+fn started_with(tag: &str, tmp: &TmpDir, choice: RunChoice) -> (App, PathBuf) {
     let (mut a, log) = run_app(tag, tmp);
     let pieces = a.plan_run_pieces();
-    a.plan_run_start(pieces);
+    a.plan_run_start(pieces, choice);
     assert!(a.plan_run.is_some(), "{}", said(&a));
     (a, log)
 }
@@ -225,11 +232,13 @@ fn two_pieces_go_green_one_after_another() {
         Mode::Dialog(c) => {
             assert_eq!(c.title, "Run the plan?");
             assert!(matches!(&c.purpose, Purpose::RunPlan(p) if p.len() == 9));
-            assert_eq!(c.dialog.buttons.len(), 2);
+            assert_eq!(c.dialog.buttons.len(), 3);
         }
         other => panic!("no dialog: {other:?} ({})", said(&a)),
     }
+    // Run, leave accepting to me: the third button.
     arm(&mut a);
+    press(&mut a, KeyCode::Right);
     press(&mut a, KeyCode::Right);
     assert_eq!(press(&mut a, KeyCode::Enter), Command::None);
     let run = a.plan_run.as_ref().expect("the run");
@@ -832,8 +841,11 @@ fn the_offer_the_menu_item_and_the_dialog() {
              of the Rust.",
             "The chat's model writes them, signed in with your Claude subscription. No time or \
              cost can be told in advance; the chat shows each reply's time and usage.",
-            "Each piece that goes green is left for you to accept. A piece that does not go \
-             green is left red, and the run goes on.",
+            "With y, each piece that goes green is accepted at once, through Accept's own checks \
+             (the judge runs once more), a piece whose Accept does not hold is left red, and at \
+             the end the pieces not yet checked on the program as it then stands are re-checked; \
+             with l, each green piece waits for your Accept.",
+            "A piece that does not go green is left red, and the run goes on.",
             "It stops for a question for you, a refusal, an error, two pieces in a row not \
              green, 15 minutes with no word from the chat, or Esc (after the step in hand).",
         ]
@@ -912,4 +924,598 @@ fn the_run_confirms_only_its_own_ask_and_only_when_quiet() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     a.running = false;
     assert!(matches!(a.plan_run_step(quiet()), Command::Spawn(_)));
+}
+
+// Task 2: the run accepts its own green tries.
+
+/// The ledger as `promote` leaves it when the Accept held: the try marked
+/// promoted, the piece verified.
+fn promoted(a: &App, unit: &str, id: &str) {
+    let ledger = Ledger::new(&a.config.target);
+    let dir = attempts::attempt_dir(&ledger, unit, id);
+    let mut r = AttemptRecord::load(&dir).unwrap();
+    r.promoted = true;
+    r.store(&dir).unwrap();
+    let plan = ledger.plan_path();
+    let text = std::fs::read_to_string(&plan).unwrap();
+    let from = format!("id = \"{unit}\"\nstatus = \"pending\"");
+    assert!(text.contains(&from), "{unit} pending in the plan");
+    std::fs::write(
+        &plan,
+        text.replace(&from, &format!("id = \"{unit}\"\nstatus = \"verified\"")),
+    )
+    .unwrap();
+}
+
+/// The run's Accept of `unit`'s try: spawned (exactly `promote <unit> <the
+/// run's try>`, no `--replace`), its event, the ledger it leaves (`holds`:
+/// accepted; else rolled back, nothing changed), its exit, the read after.
+fn accept_step(a: &mut App, unit: &str, holds: bool) {
+    let p = spawned(a);
+    assert_eq!(p.act, Act::Accept);
+    assert!(p.chat.is_none());
+    assert_eq!(p.attempt.as_deref(), Some(TRY));
+    assert_eq!(
+        crate::app::tests::strs(&p.argv),
+        [
+            crate::app::tests::HARNESS,
+            "--json",
+            "promote",
+            unit,
+            TRY,
+            &format!("--target={}", a.config.target.display()),
+        ]
+    );
+    event(
+        a,
+        &format!(
+            r#"{{"k":"promote","unit":"{unit}","attempt":"{TRY}","result":"{}"}}"#,
+            if holds { "verified" } else { "rolled-back" }
+        ),
+    );
+    if holds {
+        promoted(a, unit, TRY);
+    }
+    let code = if holds { 0 } else { 3 };
+    event(a, &format!(r#"{{"k":"result","exit":{code}}}"#));
+    reaped(a, code);
+}
+
+/// The end's Re-check ends with `code`: its result, its exit, the read.
+fn recheck_ends(a: &mut App, code: i32) {
+    event(a, &format!(r#"{{"k":"result","exit":{code}}}"#));
+    reaped(a, code);
+}
+
+/// A piece's whole step up to its green try, its turn ended: the message,
+/// its test program, its Rust.
+fn green_piece(a: &mut App, log: &Path, rids: (&str, &str), unit: &str) {
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+    test_program_step(a, log, rids.0, unit, "green");
+    rust_step(a, log, rids.1, unit, "green");
+    turn_ends(a);
+}
+
+/// The log has a row with exactly these words.
+fn logged(a: &App, words: &str) -> bool {
+    a.runlog.events.iter().any(|e| e.words == words)
+}
+
+/// u001-katajainen, whose Rust is accepted, not yet checked on the program
+/// as it stands (its features behind): the tool row's Re-check is offered.
+fn u001_behind(a: &mut App) {
+    let u = a
+        .snapshot
+        .units
+        .iter_mut()
+        .find(|u| u.unit.id == "u001-katajainen")
+        .unwrap();
+    u.report.features = Some(harness_core::features::Coverage::Behind(vec![
+        "program".into()
+    ]));
+    assert_eq!(a.behind_pieces(), ["u001-katajainen"]);
+}
+
+/// Two pieces go green and the run accepts each, one after another, with
+/// exactly the Accept a person's runs (no dialog); the status line at each
+/// stage, the log's who-allowed-it, the draft and focus untouched.
+#[test]
+fn two_pieces_go_green_and_are_accepted_one_after_another() {
+    let tmp = TmpDir::new("plan-accept");
+    let (mut a, log) = run_app("plan-accept", &tmp);
+    a.focus = Focus::Files;
+    a.chat.input.insert("my own draft");
+    // The dialog: y is Run and accept each green piece.
+    press(&mut a, KeyCode::Char(' '));
+    assert!(matches!(&a.mode, Mode::Dialog(c) if c.title == "Run the plan?"));
+    arm(&mut a);
+    assert_eq!(press(&mut a, KeyCode::Char('y')), Command::None);
+    assert_eq!(a.plan_run.as_ref().unwrap().choice, RunChoice::Accept);
+    assert!(a.runlog.events.iter().any(|e| e.words.starts_with(
+        "the plan run started, accepting each green piece: 9 pieces — u-cache, u-hash"
+    )));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 9 — u-cache, its test program · 0 accepted · 0 left red · \
+         Esc stops after this step"
+    );
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 9 — u-cache, its Rust · 0 accepted · 0 left red · Esc \
+         stops after this step"
+    );
+    rust_step(&mut a, &log, "r2", "u-cache", "green");
+    turn_ends(&mut a);
+    // Green: the run's Accept comes next, as part of the piece's step.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 9 — u-cache, accepting it · 0 accepted · 0 left red · Esc \
+         stops after this step"
+    );
+    assert!(logged(
+        &a,
+        "the plan run: u-cache went green — the run accepts its try a-0123"
+    ));
+    // Not before the quiet a person's act waits for.
+    let now = Instant::now();
+    a.asks.last_press = Some(now);
+    assert_eq!(a.plan_run_step(now), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    a.log_pass();
+    assert!(
+        a.runlog
+            .events
+            .iter()
+            .any(|e| e.words.starts_with("Accept ")
+                && e.words.ends_with(
+                    "as u-cache's Rust — started (allowed by the plan run you confirmed)"
+                )),
+        "{:#?}",
+        a.runlog.events.iter().map(|e| &e.words).collect::<Vec<_>>()
+    );
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(logged(
+        &a,
+        "the plan run: u-cache is accepted — its Rust is in the program"
+    ));
+    assert_eq!(a.plan_run.as_ref().unwrap().accepted, ["u-cache"]);
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 2 of 9 — u-hash, its test program · 1 accepted · 0 left red · \
+         Esc stops after this step"
+    );
+    // Piece 2, the same way.
+    green_piece(&mut a, &log, ("r3", "r4"), "u-hash");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(status(&a).contains("u-hash, accepting it · 1 accepted"));
+    accept_step(&mut a, "u-hash", true);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 3 of 9 — u-lz77, its test program · 2 accepted · 0 left red · \
+         Esc stops after this step"
+    );
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(messages(&log, 3)[2].starts_with("Migrate u-lz77."));
+    // Both accepted in the ledger as read: no green try waits.
+    for id in ["u-cache", "u-hash"] {
+        let u = a.snapshot.unit(id).unwrap();
+        assert!(u.attempt(TRY).unwrap().record.promoted, "{id}");
+        assert!(files::acceptable(u).is_none(), "{id}");
+    }
+    assert_eq!(a.chat.input.text, "my own draft");
+    assert_eq!(a.focus, Focus::Files);
+    assert!(a.asks.requests.is_empty());
+}
+
+/// With l, nothing is accepted: the green piece's step ends at green, the
+/// next piece's message comes next, and the end line is task 1's.
+#[test]
+fn with_l_nothing_is_accepted() {
+    let tmp = TmpDir::new("plan-leave");
+    let (mut a, log) = started("plan-leave", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece went green and waits for your Accept; none was left red."
+    );
+    assert!(logged(
+        &a,
+        "the plan run: u-cache went green — it waits for your Accept"
+    ));
+    let u = a.snapshot.unit("u-cache").unwrap();
+    assert_eq!(files::acceptable(u), Some(TRY), "waits for the person");
+    assert!(!a
+        .runlog
+        .events
+        .iter()
+        .any(|e| e.words.starts_with("Accept ")));
+}
+
+/// An Accept rolled back (the judge's check in place was red) leaves the
+/// piece red with its try, and the run goes on; a second in a row stops it.
+#[test]
+fn a_rolled_back_accept_leaves_the_piece_red_and_two_in_a_row_stop() {
+    let tmp = TmpDir::new("plan-rollback");
+    let (mut a, log) = started_with("plan-rollback", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", false);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(a.plan_run.as_ref().unwrap().red, ["u-cache"]);
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 2 of 9 — u-hash, its test program · 0 accepted · 1 left red · \
+         Esc stops after this step"
+    );
+    assert!(a.runlog.events.iter().any(|e| e
+        .words
+        .starts_with("the plan run: u-cache's Accept did not hold — left red, its try kept")));
+    // The try is kept, still green, for the person.
+    let u = a.snapshot.unit("u-cache").unwrap();
+    assert_eq!(files::acceptable(u), Some(TRY));
+    // Piece 2: its Accept rolled back too — the run stops, both named.
+    green_piece(&mut a, &log, ("r3", "r4"), "u-hash");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-hash", false);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-hash: two pieces in a row were left red, u-cache and u-hash — \
+         something may be wrong with the setup — open them and read why; then Space on the tool \
+         row starts a new run over what is left. No piece was accepted; 2 were left red."
+    );
+    assert_eq!(a.selection, Selection::Unit("u-hash".into()));
+}
+
+/// An Accept a gate refuses before it starts stops the run, with the
+/// reason and the way out; the green try waits for the person.
+#[test]
+fn an_accept_refused_by_a_gate_stops_the_run() {
+    let tmp = TmpDir::new("plan-accept-refused");
+    let (mut a, log) = started_with("plan-accept-refused", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.as_ref().unwrap().accepting.is_some());
+    // Another writer holds the ledger.
+    std::fs::write(
+        Ledger::new(&a.config.target).lock_path(),
+        format!(
+            "{{\"pid\":{},\"command\":\"verify u-lib\",\"started\":\"2026-09-25T00:00:00Z\"}}\n",
+            std::process::id()
+        ),
+    )
+    .unwrap();
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing spawned");
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-cache: its Accept was refused: busy: re-checking u-lib — wait \
+         for it to finish — its green try waits for your Accept on the try's row; then Space on \
+         the tool row starts a new run over what is left. No piece was accepted; none was left \
+         red. u-cache went green and waits for your Accept."
+    );
+    assert!(a.last_stopped);
+    let u = a.snapshot.unit("u-cache").unwrap();
+    assert_eq!(files::acceptable(u), Some(TRY));
+}
+
+/// The run never accepts a try that existed before its message, even once
+/// it is green: the piece is left red, and no Accept is spawned.
+#[test]
+fn the_run_never_accepts_a_try_from_before_its_message() {
+    const OLD: &str = "a-00000000aaaa";
+    let tmp = TmpDir::new("plan-accept-old");
+    let (mut a, log) = run_app("plan-accept-old", &tmp);
+    write_test_program(&mut a, "u-cache");
+    rust_try(&mut a, "u-cache", OLD, "red");
+    assert!(a.reload(true));
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces[0], "u-cache", "a red try: still pending");
+    a.plan_run_start(pieces, RunChoice::Accept);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(messages(&log, 1).len(), 1);
+    // The older try turns green meanwhile; the chat asks for nothing.
+    rust_try(&mut a, "u-cache", OLD, "green");
+    assert!(a.reload(true));
+    let u = a.snapshot.unit("u-cache").unwrap();
+    assert_eq!(
+        files::acceptable(u),
+        Some(OLD),
+        "green, and acceptable by hand"
+    );
+    turn_ends(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(a.plan_run.as_ref().unwrap().red, ["u-cache"]);
+    assert!(a.plan_run.as_ref().unwrap().accepting.is_none());
+    // The next step is piece 2's message, never an Accept.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(messages(&log, 2)[1].starts_with("Migrate u-hash."));
+    assert!(!a
+        .runlog
+        .events
+        .iter()
+        .any(|e| e.words.starts_with("Accept ")));
+    let u = a.snapshot.unit("u-cache").unwrap();
+    assert!(!u.attempt(OLD).unwrap().record.promoted);
+}
+
+/// The dialog: its three buttons (the safe one first), both choices said,
+/// and the line for pieces whose green try already waits (0, 1, 2).
+#[test]
+fn the_dialog_offers_both_runs_and_names_green_tries_left_out() {
+    let tmp = TmpDir::new("plan-dialog");
+    let (mut a, _log) = run_app("plan-dialog", &tmp);
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    press(&mut a, KeyCode::Char(' '));
+    let Mode::Dialog(c) = &a.mode else {
+        panic!("{:?} ({})", a.mode, said(&a))
+    };
+    let buttons: Vec<(String, &str)> = c
+        .dialog
+        .buttons
+        .iter()
+        .map(|b| (b.label.to_string(), b.key))
+        .collect();
+    assert_eq!(
+        buttons,
+        [
+            ("Cancel".to_string(), "Esc"),
+            ("Run and accept each green piece".to_string(), "y"),
+            ("Run, leave accepting to me".to_string(), "l"),
+        ]
+    );
+    assert!(c.body.iter().any(|l| l
+        == "With y, each piece that goes green is accepted at once, through Accept's own checks \
+            (the judge runs once more), a piece whose Accept does not hold is left red, and at \
+            the end the pieces not yet checked on the program as it then stands are re-checked; \
+            with l, each green piece waits for your Accept."));
+    assert!(!c.body.iter().any(|l| l.contains("already")), "none waits");
+    // l: the run leaves accepting to the person.
+    arm(&mut a);
+    press(&mut a, KeyCode::Char('l'));
+    assert_eq!(
+        a.plan_run.as_ref().unwrap().choice,
+        RunChoice::LeaveAccepting
+    );
+    // One, then two pieces with a green try waiting: left out, said.
+    let tmp = TmpDir::new("plan-dialog-2");
+    let (mut a, _log) = run_app("plan-dialog-2", &tmp);
+    write_test_program(&mut a, "u-cache");
+    rust_try(&mut a, "u-cache", TRY, "green");
+    assert!(a.reload(true));
+    let body = a.plan_run_body(&a.plan_run_pieces());
+    assert!(body.iter().any(|l| l
+        == "1 piece already has a green try waiting for your Accept: the run leaves it to you."));
+    write_test_program(&mut a, "u-hash");
+    rust_try(&mut a, "u-hash", TRY, "green");
+    assert!(a.reload(true));
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces.len(), 7);
+    let body = a.plan_run_body(&pieces);
+    assert!(body.iter().any(|l| l
+        == "2 pieces already have a green try waiting for your Accept: the run leaves them to \
+            you."));
+    assert!(body[0].starts_with("For each of the 7 pieces with no Rust yet"));
+}
+
+/// The end's Re-check: run by the run itself after it accepted a piece,
+/// when the cockpit says pieces need one — its green said in the end line.
+#[test]
+fn the_end_re_checks_the_pieces_not_yet_checked() {
+    let tmp = TmpDir::new("plan-recheck");
+    let (mut a, log) = started_with("plan-recheck", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    u001_behind(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 1 — the last re-check · 1 accepted · 0 left red · Esc \
+         stops after this step"
+    );
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::RecheckBehind);
+    assert_eq!(
+        crate::app::tests::strs(&p.argv)[2..4],
+        ["verify".to_string(), "--behind".to_string()]
+    );
+    a.log_pass();
+    assert!(logged(
+        &a,
+        "Re-check 1 piece — started (allowed by the plan run you confirmed)"
+    ));
+    recheck_ends(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The last \
+         re-check is green: u001-katajainen is checked on the program as it now stands."
+    );
+    assert!(!a.last_stopped);
+}
+
+/// The end's Re-check found a piece red: said in the end line, not hidden.
+#[test]
+fn a_red_end_re_check_is_said() {
+    let tmp = TmpDir::new("plan-recheck-red");
+    let (mut a, log) = started_with("plan-recheck-red", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    u001_behind(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    spawned(&mut a);
+    recheck_ends(&mut a, 3);
+    // The verdict the re-check wrote: red.
+    a.snapshot
+        .units
+        .iter_mut()
+        .find(|u| u.unit.id == "u001-katajainen")
+        .unwrap()
+        .report
+        .verdict
+        .green = Some(false);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The last \
+         re-check found u001-katajainen red on the program as it now stands — open it and read \
+         why."
+    );
+    assert!(a
+        .runlog
+        .events
+        .iter()
+        .any(|e| e.words == last(&a) && e.tone == runlog::Tone::Warn));
+    // A re-check that failed with no red verdict: said, with the way out.
+    let tmp = TmpDir::new("plan-recheck-failed");
+    let (mut a, log) = started_with("plan-recheck-failed", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    u001_behind(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    spawned(&mut a);
+    recheck_ends(&mut a, 2);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The last \
+         re-check did not finish: failed (exit 2) — read the log (L), then choose Re-check the 1 \
+         piece not yet checked in the tool row's menu."
+    );
+}
+
+/// No Re-check when none is needed, nor after a run that accepted nothing;
+/// and when it cannot start, the end line says it is still to do and how.
+#[test]
+fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
+    // Accepted, nothing behind: the end at once.
+    let tmp = TmpDir::new("plan-recheck-none");
+    let (mut a, log) = started_with("plan-recheck-none", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    assert!(a.behind_pieces().is_empty());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted; none was left red."
+    );
+    // Nothing accepted (rolled back), pieces behind: no Re-check.
+    let tmp = TmpDir::new("plan-recheck-red-only");
+    let (mut a, log) = started_with("plan-recheck-red-only", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", false);
+    u001_behind(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: no piece was accepted; 1 was left red."
+    );
+    // Needed, and its gate refuses: still to do, and how.
+    let tmp = TmpDir::new("plan-recheck-cannot");
+    let (mut a, log) = started_with("plan-recheck-cannot", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    u001_behind(&mut a);
+    a.snapshot
+        .units
+        .iter_mut()
+        .find(|u| u.unit.id == "u001-katajainen")
+        .unwrap()
+        .crate_dir = None;
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the end begins");
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing spawned");
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The re-check \
+         of the pieces not yet checked is still to do (u001-katajainen has no Rust — press g and \
+         look again) — choose Re-check the 1 piece not yet checked in the tool row's menu."
+    );
+}
+
+/// Esc pressed while the run's Accept runs: the Accept finishes, then the
+/// run stops; no next message.
+#[test]
+fn esc_during_the_accept_stops_the_run_after_it() {
+    let tmp = TmpDir::new("plan-accept-esc");
+    let (mut a, log) = started_with("plan-accept-esc", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::Accept);
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert!(a.plan_run.as_ref().unwrap().esc);
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 9 — u-cache, accepting it · 0 accepted · 0 left red · \
+         stopping after this step"
+    );
+    promoted(&a, "u-cache", TRY);
+    reaped(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-cache: you pressed Esc — Space on the tool row starts a new \
+         run over what is left. 1 piece was accepted; none was left red."
+    );
+    assert!(
+        a.snapshot
+            .unit("u-cache")
+            .unwrap()
+            .attempt(TRY)
+            .unwrap()
+            .record
+            .promoted
+    );
+    assert_eq!(messages(&log, 1).len(), 1, "no next message");
+}
+
+/// The run's Accept that cannot be started stops the run as an error; it
+/// is never offered again with `t` (the person's Accept is on the try's
+/// row).
+#[test]
+fn an_accept_that_cannot_start_stops_the_run() {
+    let tmp = TmpDir::new("plan-accept-nostart");
+    let (mut a, log) = started_with("plan-accept-nostart", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let Command::Spawn(p) = a.plan_run_step(quiet()) else {
+        panic!("the Accept spawns: {}", said(&a))
+    };
+    a.on_spawn_failed(p, "no such file");
+    assert!(a.plan_run.is_none());
+    assert!(a.try_again.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-cache: an error: the Accept could not start: no such file — \
+         read the log (L); then Space on the tool row starts a new run over what is left. No \
+         piece was accepted; none was left red. u-cache went green and waits for your Accept."
+    );
 }

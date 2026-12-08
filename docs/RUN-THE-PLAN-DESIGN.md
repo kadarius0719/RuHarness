@@ -1,7 +1,7 @@
 # Run the plan: every piece in one go (design, 2026-12-08)
 
-Status: **task 1 (the loop) built**, 2026-12-08 (see "As built, task 1" below); tasks 2–4
-next. The first step of "Do it All"
+Status: **tasks 1 (the loop) and 2 (Accept) built**, 2026-12-08 (see "As built, task 1" and
+"As built, task 2" below); tasks 3–4 next. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -22,8 +22,9 @@ accepted Rust:
   Buttons: `[Run and accept each green piece  y]` (recommended), `[Run, leave accepting to me
   l]`, `[Cancel  Esc]`.
 - While it runs, the list shows progress with today's marks, and one status line says
-  `Running the plan: piece 3 of 18 — u-node, its Rust · 2 green · 0 left red · Esc stops after
-  this step`.
+  `Running the plan: piece 3 of 18 — u-node, its Rust · 2 accepted · 0 left red · Esc stops
+  after this step` (the step `accepting it` while the run's Accept runs, `the last re-check` at
+  the end; with accepting left to the person it counts `2 green`).
 - **It stops only for a reason, the piece selected and the way out on screen:** something the
   chat asks for that the run did not expect (a question for the person); a refusal; an error of
   the harness or of the chat's connection; a stale plan; two pieces in a row that did not go
@@ -175,10 +176,57 @@ It was never run against a real chat. What differs from the design above:
 - **The stop and the end** are the `Last:` line (and a notice and a log row), the piece
   selected; there is no card yet (task 4).
 
+## As built, task 2: Accept (2026-12-08)
 
+Built in the same file and tested the same way (`app/plan_run/tests.rs`: the Accept and the
+Re-check played as commands, with the ledger each outcome leaves); never run against a real
+chat. What it does, and what differs from the design above:
+
+- **The dialog's buttons** are `[Cancel  Esc]`, `[Run and accept each green piece  y]`,
+  `[Run, leave accepting to me  l]`: Cancel stays first, against the design's order, because
+  every dialog's focus starts on its first button and that button must be the safe one (a held
+  Enter, or an Enter typed ahead, never runs anything). Of the two Run buttons, the recommended
+  one comes first and has `y`. The dialog says both choices in one line: `With y, each piece
+  that goes green is accepted at once, through Accept's own checks (the judge runs once more), a
+  piece whose Accept does not hold is left red, and at the end the pieces not yet checked on the
+  program as it then stands are re-checked; with l, each green piece waits for your Accept.`,
+  then `A piece that does not go green is left red, and the run goes on.` When pieces already
+  have a green try, one line says so: `2 pieces already have a green try waiting for your
+  Accept: the run leaves them to you.` (`1 piece already has … the run leaves it to you.`).
+- **The Accept.** Once task 1 decides a piece green with accepting on, the run accepts exactly
+  that try (the one it made for this piece, never one from before its message) with the argv a
+  person's Accept builds (`act_argv(Act::Accept)`: `promote <piece> <try>`), refused if that argv
+  would carry `--replace`, through `act_gate` (the lock, the questions, the preflight, Accept's
+  check of the piece's crate), with no dialog, once quiet as a permitted Continue waits and with
+  the chat idle. The log says it was `allowed by the plan run you confirmed`. It is decided from
+  the ledger as read after the command ended, never from its exit: the piece verified and this
+  try marked accepted is accepted; anything else (rolled back, failed) leaves the piece red with
+  its try kept, and counts toward two in a row (whose stop line then says `two pieces in a row
+  were left red`). A gate's refusal before it starts stops the run (`its Accept was refused:
+  …`), the green try left for the person; a command that cannot start stops it as an error.
+- **The Accept is part of the piece's step:** Esc pressed while the piece's Rust or its Accept
+  is in hand lets the Accept finish, then the run stops.
+- **The end's Re-check.** A run that accepted at least one piece, at its end, takes the tool
+  row's `Re-check the N pieces not yet checked` (`verify --behind`, through `act_gate`) when the
+  cockpit offers it (`behind_pieces()` not empty), then ends. The end line adds what it found:
+  `The last re-check is green: u-a is checked on the program as it now stands.`, `The last
+  re-check found u-a red on the program as it now stands — open it and read why.` (red read from
+  the verdicts as read), `The last re-check did not finish: failed (exit 2) — read the log (L),
+  then choose Re-check the 1 piece not yet checked in the tool row's menu.`, or, when it could not
+  start (its gate, or Esc before it): `The re-check of the pieces not yet checked is still to do
+  (…) — choose Re-check the 1 piece not yet checked in the tool row's menu.`
+- **The words with accepting on:** the status line counts `accepted` in place of `green` and
+  names the step `accepting it` or `the last re-check`; the end line is `The plan run is done: N
+  pieces are in Rust and accepted; M were left red.`; a stop line ends `N pieces were accepted;
+  M were left red.`, plus `u-x went green and waits for your Accept.` when the run stopped before
+  the Accept of a green piece began. With `l`, every word of task 1 is unchanged.
+
+## Not known yet
 
 - What a run of 17 pieces costs: nothing stores a try's time, and a chat-answered try most
   likely holds no token counts. The first real run (cmark) is the measurement.
 - Whether one chat holds 17 pieces' work without losing its thread before task 3 lands.
+- How much time the judge's run inside each Accept adds to a piece, and whether an Accept that
+  holds in the fake ledger of the tests holds the same way in a real one.
 - Whether the whole-program check with `args = []` runs on cmark as it parses (seen parsed on
   a scratch copy only).

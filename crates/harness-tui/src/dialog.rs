@@ -47,6 +47,8 @@ pub enum Choice {
     NewChat,
     /// Check the chat's connection again (`y`).
     CheckAgain,
+    /// Run the plan, each green piece left for the person's Accept (`l`).
+    RunLeave,
 }
 
 /// One button.
@@ -111,6 +113,10 @@ pub enum Kind {
     /// Open a tool or go back to the Project view while the chat holds a
     /// conversation: Stay, Go on with a new chat (`y`).
     Switch,
+    /// Run the plan (docs/RUN-THE-PLAN-DESIGN.md): Cancel, Run and accept
+    /// each green piece (`y`, the recommended one), Run and leave accepting
+    /// to the person (`l`).
+    RunPlan,
 }
 
 impl Kind {
@@ -164,6 +170,21 @@ impl Kind {
             Kind::Connection => vec![
                 button("Cancel", "Esc", &[], Choice::Safe),
                 button("Check again", "y", &['y', 'Y'], Choice::CheckAgain),
+            ],
+            Kind::RunPlan => vec![
+                button("Cancel", "Esc", &[], Choice::Safe),
+                button(
+                    "Run and accept each green piece",
+                    "y",
+                    &['y', 'Y'],
+                    Choice::Run,
+                ),
+                button(
+                    "Run, leave accepting to me",
+                    "l",
+                    &['l', 'L'],
+                    Choice::RunLeave,
+                ),
             ],
         }
     }
@@ -582,6 +603,7 @@ mod tests {
             Kind::Quit,
             Kind::QuitIdle,
             Kind::Cancel,
+            Kind::RunPlan,
         ] {
             let t0 = Instant::now();
             // The press that opened the dialog was read at t0.
@@ -697,6 +719,8 @@ mod tests {
             (Kind::Quit, 'x'),
             (Kind::QuitIdle, 'q'),
             (Kind::Cancel, 'x'),
+            (Kind::RunPlan, 'y'),
+            (Kind::RunPlan, 'l'),
         ] {
             let mut d = drawn(kind, t0);
             assert_eq!(

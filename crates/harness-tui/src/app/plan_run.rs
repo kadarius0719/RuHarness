@@ -7,9 +7,14 @@
 //! The loop is the cockpit's, never the model's: the model neither picks
 //! the order nor confirms anything. Anything the run did not expect stays
 //! on the request line as today, and the run stops, saying why and the way
-//! out. A green piece is left for the person to accept (task 1); a piece
-//! that does not go green is left red and the run goes on, unless the piece
-//! before it was left red too.
+//! out. A green piece is accepted by the run itself when the person chose
+//! it in the dialog (task 2: the same `promote` and the same gates as the
+//! person's Accept, minus the dialog), else left for the person to accept;
+//! a piece that does not go green, or whose Accept does not hold, is left
+//! red and the run goes on, unless the piece before it was left red too. A
+//! run that accepted a piece ends with the one Re-check of the pieces not
+//! yet checked on the program as it now stands, when the cockpit says some
+//! need it.
 
 use super::asks::{refused, request_input, Request};
 use super::*;
@@ -38,13 +43,14 @@ pub const ITEM: &str = "Run the plan — every piece, one after another";
 /// The dialog's title.
 pub const TITLE: &str = "Run the plan?";
 
-/// What the run does with a piece that goes green. Task 1 has one way:
-/// green pieces are left for the person to accept (task 2 adds the run's
-/// own Accept as a second variant).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What the run does with a piece that goes green: the person's choice in
+/// the dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunChoice {
-    /// Each green piece waits for the person's Accept.
-    #[default]
+    /// Each green piece is accepted by the run at once, through Accept's
+    /// own gates (`y`, the recommended one).
+    Accept,
+    /// Each green piece waits for the person's Accept (`l`).
     LeaveAccepting,
 }
 
@@ -87,15 +93,25 @@ pub enum Stop {
     Quit,
     /// The person left the tool's screen.
     LeftScreen,
+    /// A gate refused the run's own Accept of a green try (why).
+    AcceptRefused(String),
 }
 
 const AGAIN: &str = "Space on the tool row starts a new run over what is left";
 
 impl Stop {
-    /// What happened, and the way out.
-    fn words(&self) -> (String, String) {
+    /// What happened, and the way out (`accepting`: the run accepts its
+    /// green pieces, so a piece left red may have gone green first).
+    fn words(&self, accepting: bool) -> (String, String) {
         let again = || AGAIN.to_string();
         match self {
+            Stop::TwoRed(a, b) if accepting => (
+                format!(
+                    "two pieces in a row were left red, {a} and {b} — something may be wrong with \
+                     the setup"
+                ),
+                format!("open them and read why; then {AGAIN}"),
+            ),
             Stop::Asked(w) => (
                 format!("the chat asked for something the run did not expect ({w})"),
                 format!("answer it on the chat's request line; then {AGAIN}"),
@@ -146,6 +162,10 @@ impl Stop {
                 "you left the tool's screen".into(),
                 "open the tool again, then Space on the tool row starts a new run".into(),
             ),
+            Stop::AcceptRefused(why) => (
+                format!("its Accept was refused: {why}"),
+                format!("its green try waits for your Accept on the try's row; then {AGAIN}"),
+            ),
         }
     }
 }
@@ -158,6 +178,25 @@ fn capitalized(s: &str) -> String {
     }
 }
 
+/// The run's own Accept of the current piece's green try.
+#[derive(Debug, Clone)]
+struct Accepting {
+    /// The try: the one this run made for this piece.
+    attempt: String,
+    /// Its command was handed to the loop to spawn.
+    started: bool,
+}
+
+/// The run's last step: the one Re-check of the pieces not yet checked on
+/// the program as it now stands.
+#[derive(Debug, Clone)]
+struct Recheck {
+    /// The pieces it takes, as the cockpit counted them at the end.
+    pieces: Vec<String>,
+    /// Its command was handed to the loop to spawn.
+    started: bool,
+}
+
 /// A run in hand.
 #[derive(Debug, Clone)]
 pub struct PlanRun {
@@ -167,8 +206,11 @@ pub struct PlanRun {
     pub at: usize,
     /// What it does with a green piece.
     pub choice: RunChoice,
-    /// The pieces that went green (left for the person's Accept).
+    /// The pieces that went green and wait for the person's Accept (with
+    /// accepting on: the piece whose Accept is in hand).
     pub green: Vec<String>,
+    /// The pieces the run accepted.
+    pub accepted: Vec<String>,
     /// The pieces left red.
     pub red: Vec<String>,
     /// The piece before this one was left red (two in a row stop).
@@ -194,6 +236,10 @@ pub struct PlanRun {
     tries_before: Vec<String>,
     /// An error to stop on, in words.
     error: Option<String>,
+    /// The Accept in hand (accepting on).
+    accepting: Option<Accepting>,
+    /// The end's Re-check in hand.
+    recheck: Option<Recheck>,
 }
 
 impl PlanRun {
@@ -208,6 +254,33 @@ fn green_words(n: usize) -> String {
         0 => "no piece went green".into(),
         1 => "1 piece went green and waits for your Accept".into(),
         n => format!("{n} pieces went green and wait for your Accept"),
+    }
+}
+
+/// The stop line's count with accepting on.
+fn accepted_words(n: usize) -> String {
+    match n {
+        0 => "no piece was accepted".into(),
+        1 => "1 piece was accepted".into(),
+        n => format!("{n} pieces were accepted"),
+    }
+}
+
+/// The end line's count with accepting on.
+fn in_rust_words(n: usize) -> String {
+    match n {
+        0 => "no piece was accepted".into(),
+        1 => "1 piece is in Rust and accepted".into(),
+        n => format!("{n} pieces are in Rust and accepted"),
+    }
+}
+
+/// Pieces named in a sentence: `u-a`, `u-a and u-b`, `u-a, u-b and u-c`.
+fn named(ids: &[String]) -> String {
+    match ids {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -257,18 +330,27 @@ impl App {
     /// The status line while a run is on.
     pub fn plan_run_line(&self) -> Option<String> {
         let run = self.plan_run.as_ref()?;
-        let id = run.piece()?;
         let end = if run.esc {
             "stopping after this step"
         } else {
             "Esc stops after this step"
         };
+        let count = match run.choice {
+            RunChoice::Accept => format!("{} accepted", run.accepted.len()),
+            RunChoice::LeaveAccepting => format!("{} green", run.green.len()),
+        };
+        let n = run.pieces.len();
+        let (at, what) = match run.piece() {
+            _ if run.recheck.is_some() => (n, "the last re-check".to_string()),
+            Some(id) if run.accepting.is_some() => (run.at + 1, format!("{id}, accepting it")),
+            Some(id) => (
+                run.at + 1,
+                format!("{id}, {}", self.plan_run_step_words(id)),
+            ),
+            None => return None,
+        };
         Some(format!(
-            "Running the plan: piece {} of {} — {id}, {} · {} green · {} left red · {end}",
-            run.at + 1,
-            run.pieces.len(),
-            self.plan_run_step_words(id),
-            run.green.len(),
+            "Running the plan: piece {at} of {n} — {what} · {count} · {} left red · {end}",
             run.red.len(),
         ))
     }
@@ -309,13 +391,28 @@ impl App {
                  in advance; the chat shows each reply's time and usage.",
                 self.chat.sign_in
             ),
-            "Each piece that goes green is left for you to accept. A piece that does not go \
-             green is left red, and the run goes on."
+            "With y, each piece that goes green is accepted at once, through Accept's own checks \
+             (the judge runs once more), a piece whose Accept does not hold is left red, and at \
+             the end the pieces not yet checked on the program as it then stands are re-checked; \
+             with l, each green piece waits for your Accept."
                 .into(),
+            "A piece that does not go green is left red, and the run goes on.".into(),
             "It stops for a question for you, a refusal, an error, two pieces in a row not \
              green, 15 minutes with no word from the chat, or Esc (after the step in hand)."
                 .into(),
         ];
+        match self.plan_run_green_waiting() {
+            0 => {}
+            1 => body.push(
+                "1 piece already has a green try waiting for your Accept: the run leaves it to \
+                 you."
+                    .into(),
+            ),
+            n => body.push(format!(
+                "{n} pieces already have a green try waiting for your Accept: the run leaves \
+                 them to you."
+            )),
+        }
         if !self.whole_program_set_up() {
             body.push(
                 "The whole-program check is not set up: each piece is checked on its own only."
@@ -323,6 +420,20 @@ impl App {
             );
         }
         body
+    }
+
+    /// The pieces that can move, with no accepted Rust and a green try
+    /// waiting for the person's Accept: the run leaves them out (it never
+    /// accepts a try it did not make).
+    pub(super) fn plan_run_green_waiting(&self) -> usize {
+        self.snapshot
+            .units
+            .iter()
+            .zip(&self.files.units)
+            .filter(|(u, f)| {
+                f.state.before_rust() && u.cannot_move.is_none() && files::acceptable(u).is_some()
+            })
+            .count()
     }
 
     /// The whole-program check is set up in the tool's configuration.
@@ -335,7 +446,7 @@ impl App {
 
     /// The person's Run in the dialog: the run starts — after the same
     /// checks again, on the state as it is now.
-    pub(super) fn plan_run_start(&mut self, shown: Vec<String>) {
+    pub(super) fn plan_run_start(&mut self, shown: Vec<String>, choice: RunChoice) {
         self.refresh_holder();
         let refusal = if self.plan_run.is_some() {
             Some(PLAN_RUNNING.to_string())
@@ -360,7 +471,11 @@ impl App {
             runlog::Kind::Cockpit,
             None,
             format!(
-                "the plan run started: {} — {}",
+                "the plan run started{}: {} — {}",
+                match choice {
+                    RunChoice::Accept => ", accepting each green piece",
+                    RunChoice::LeaveAccepting => "",
+                },
                 if shown.len() == 1 {
                     "1 piece".to_string()
                 } else {
@@ -374,8 +489,9 @@ impl App {
         self.plan_run = Some(PlanRun {
             pieces: shown,
             at: 0,
-            choice: RunChoice::default(),
+            choice,
             green: Vec::new(),
+            accepted: Vec::new(),
             red: Vec::new(),
             last_red: None,
             esc: false,
@@ -388,6 +504,8 @@ impl App {
             turn_ended: false,
             tries_before: Vec::new(),
             error: None,
+            accepting: None,
+            recheck: None,
         });
     }
 
@@ -420,9 +538,35 @@ impl App {
         let Some(run) = &self.plan_run else {
             return false;
         };
-        p.chat
-            .as_deref()
-            .is_some_and(|t| !t.permitted && run.spawning.as_deref() == Some(&t.request_id))
+        if let Some(t) = p.chat.as_deref() {
+            return !t.permitted && run.spawning.as_deref() == Some(&t.request_id);
+        }
+        // Its own Accept of this piece's try, its end's Re-check.
+        if let Some(a) = &run.accepting {
+            return a.started
+                && p.act == Act::Accept
+                && p.attempt.as_deref() == Some(a.attempt.as_str())
+                && p.unit.as_deref() == run.piece();
+        }
+        run.recheck
+            .as_ref()
+            .is_some_and(|r| r.started && p.act == Act::RecheckBehind)
+    }
+
+    /// The run's own command could not be started: an Accept stops the run
+    /// (its green try waits for the person's Accept); the end's Re-check is
+    /// said to be still to do.
+    pub(super) fn plan_run_spawn_failed(&mut self, why: &str) {
+        if self.plan_run.as_ref().is_some_and(|r| r.recheck.is_some()) {
+            let words = self.recheck_to_do(&format!("it could not start: {why}"));
+            self.plan_run_done(Some(words));
+        } else {
+            // It never ran: its green try waits for the person's Accept.
+            if let Some(a) = self.plan_run.as_mut().and_then(|r| r.accepting.as_mut()) {
+                a.started = false;
+            }
+            self.plan_run_stop(Stop::Error(format!("the Accept could not start: {why}")));
+        }
     }
 
     /// An ask the run confirms by itself: exactly the act expected — the
@@ -437,6 +581,9 @@ impl App {
             return false;
         };
         if t.permitted || r.continue_asks || !run.sent || run.esc {
+            return false;
+        }
+        if run.accepting.is_some() || run.recheck.is_some() {
             return false;
         }
         if run.ask.is_some() || run.act_open || t.gen != run.gen || t.gen != self.chat.gen {
@@ -570,13 +717,19 @@ impl App {
         if self.running {
             return Command::None;
         }
+        if run.recheck.is_some() {
+            return self.plan_run_recheck_step(now);
+        }
         let Some(id) = run.piece().map(str::to_string) else {
-            self.plan_run_done();
+            self.plan_run_end();
             return Command::None;
         };
         if let Some(e) = run.error.clone() {
             self.plan_run_stop(Stop::Error(e));
             return Command::None;
+        }
+        if run.accepting.is_some() {
+            return self.plan_run_accept_step(&id, now);
         }
         if self.chat.owes_output() && self.chat.heard_ago(now) >= SILENCE {
             self.plan_run_stop(Stop::Silent);
@@ -773,8 +926,32 @@ impl App {
         let Some(run) = self.plan_run.as_ref() else {
             return;
         };
-        let green = u.driver == DriverState::Validated
-            && files::acceptable(u).is_some_and(|a| !run.tries_before.iter().any(|b| b == a));
+        let made = files::acceptable(u)
+            .filter(|a| !run.tries_before.iter().any(|b| b == a))
+            .map(str::to_string);
+        let green = u.driver == DriverState::Validated && made.is_some();
+        // Accepting on: the green try the run made is accepted next, as
+        // part of this piece's step (Esc stops after it).
+        if let (true, RunChoice::Accept, Some(attempt)) = (green, run.choice, made) {
+            if let Some(run) = self.plan_run.as_mut() {
+                run.green.push(id.to_string());
+                run.accepting = Some(Accepting {
+                    attempt: attempt.clone(),
+                    started: false,
+                });
+            }
+            self.runlog.push(
+                runlog::Kind::Cockpit,
+                Some(id),
+                format!(
+                    "the plan run: {id} went green — the run accepts its try {}",
+                    short_id(&attempt)
+                ),
+                None,
+                runlog::Tone::Good,
+            );
+            return;
+        }
         let mut two = None;
         if let Some(run) = self.plan_run.as_mut() {
             if green {
@@ -826,21 +1003,281 @@ impl App {
         run.confirmed.clear();
         run.tries_before.clear();
         run.error = None;
+        run.accepting = None;
         if run.at >= run.pieces.len() {
-            self.plan_run_done();
+            self.plan_run_end();
         }
     }
 
-    /// The run's end: how many went green, how many were left red.
-    fn plan_run_done(&mut self) {
+    /// Past the last piece: a run that accepted a piece re-checks the
+    /// pieces not yet checked on the program as it now stands, when the
+    /// cockpit says some need it (the tool row's own Re-check); else the
+    /// end.
+    fn plan_run_end(&mut self) {
+        let accepted_some = self
+            .plan_run
+            .as_ref()
+            .is_some_and(|r| r.choice == RunChoice::Accept && !r.accepted.is_empty());
+        let behind = if accepted_some {
+            self.behind_pieces()
+        } else {
+            Vec::new()
+        };
+        if behind.is_empty() {
+            self.plan_run_done(None);
+            return;
+        }
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            None,
+            format!(
+                "the plan run: {} not yet checked on the program as it now stands — the run \
+                 re-checks {}",
+                named(&behind),
+                if behind.len() == 1 { "it" } else { "them" }
+            ),
+            None,
+            runlog::Tone::Plain,
+        );
+        if let Some(run) = self.plan_run.as_mut() {
+            run.recheck = Some(Recheck {
+                pieces: behind,
+                started: false,
+            });
+        }
+    }
+
+    /// The run's own Accept of the current piece's green try: started once
+    /// quiet with the chat idle, through every gate a person's Accept
+    /// passes (minus the dialog); decided from the ledger as read once it
+    /// ended.
+    fn plan_run_accept_step(&mut self, id: &str, now: Instant) -> Command {
+        let Some(acc) = self.plan_run.as_ref().and_then(|r| r.accepting.clone()) else {
+            return Command::None;
+        };
+        if !acc.started {
+            if self.chat.turn || self.quiet_why(now).is_some() {
+                return Command::None;
+            }
+            let gated = self
+                .act_argv(Act::Accept, Some(id), Some(&acc.attempt), None)
+                .and_then(|p| {
+                    // Exactly `promote <piece> <its try>`: never --replace,
+                    // never another try.
+                    if p.attempt.as_deref() != Some(acc.attempt.as_str())
+                        || p.unit.as_deref() != Some(id)
+                        || p.argv.iter().any(|a| a == "--replace")
+                    {
+                        return Err(format!(
+                            "{id} already has Rust accepted — its try {} is not accepted over it \
+                             by a run",
+                            short_id(&acc.attempt)
+                        ));
+                    }
+                    self.act_gate(&p).map(|()| p)
+                });
+            return match gated {
+                Ok(p) => {
+                    if let Some(a) = self.plan_run.as_mut().and_then(|r| r.accepting.as_mut()) {
+                        a.started = true;
+                    }
+                    self.runlog.push(
+                        runlog::Kind::Cockpit,
+                        Some(id),
+                        format!("the plan run confirmed: {}", p.label),
+                        None,
+                        runlog::Tone::Plain,
+                    );
+                    Command::Spawn(p)
+                }
+                Err(why) => {
+                    self.plan_run_stop(Stop::AcceptRefused(why));
+                    Command::None
+                }
+            };
+        }
+        // It ended: decided once the read after it landed.
+        if self.load_request.is_some() || self.loading {
+            return Command::None;
+        }
+        let accepted = self.snapshot.unit(id).is_some_and(|u| {
+            matches!(
+                u.unit.status,
+                harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
+            ) && u.attempt(&acc.attempt).is_some_and(|a| a.record.promoted)
+        });
+        let ended = self.last.clone().unwrap_or_default();
+        let mut two = None;
+        if let Some(run) = self.plan_run.as_mut() {
+            run.accepting = None;
+            run.green.retain(|g| g != id);
+            if accepted {
+                run.accepted.push(id.to_string());
+                run.last_red = None;
+            } else {
+                run.red.push(id.to_string());
+                two = run.last_red.replace(id.to_string());
+            }
+        }
+        let (words, tone) = if accepted {
+            (
+                format!("the plan run: {id} is accepted — its Rust is in the program"),
+                runlog::Tone::Good,
+            )
+        } else {
+            (
+                format!(
+                    "the plan run: {id}'s Accept did not hold — left red, its try kept ({ended})"
+                ),
+                runlog::Tone::Warn,
+            )
+        };
+        self.runlog
+            .push(runlog::Kind::Cockpit, Some(id), words, None, tone);
+        if let Some(before) = two {
+            self.plan_run_stop(Stop::TwoRed(before, id.to_string()));
+            return Command::None;
+        }
+        if self.plan_run.as_ref().is_some_and(|r| r.esc) {
+            self.plan_run_stop(Stop::Esc);
+            return Command::None;
+        }
+        self.plan_run_next();
+        Command::None
+    }
+
+    /// The end's Re-check: started once quiet with the chat idle, through
+    /// its gates; its result said in the end line.
+    fn plan_run_recheck_step(&mut self, now: Instant) -> Command {
+        let Some(rc) = self.plan_run.as_ref().and_then(|r| r.recheck.clone()) else {
+            return Command::None;
+        };
+        let esc = self.plan_run.as_ref().is_some_and(|r| r.esc);
+        if !rc.started {
+            if esc {
+                let words = self.recheck_to_do("you pressed Esc");
+                self.plan_run_done(Some(words));
+                return Command::None;
+            }
+            if self.chat.turn || self.quiet_why(now).is_some() {
+                return Command::None;
+            }
+            let gated = self
+                .act_argv(Act::RecheckBehind, None, None, None)
+                .and_then(|p| self.act_gate(&p).map(|()| p));
+            return match gated {
+                Ok(p) => {
+                    if let Some(r) = self.plan_run.as_mut().and_then(|r| r.recheck.as_mut()) {
+                        r.started = true;
+                    }
+                    self.runlog.push(
+                        runlog::Kind::Cockpit,
+                        None,
+                        format!("the plan run confirmed: {}", p.label),
+                        None,
+                        runlog::Tone::Plain,
+                    );
+                    Command::Spawn(p)
+                }
+                Err(why) => {
+                    let words = self.recheck_to_do(&why);
+                    self.plan_run_done(Some(words));
+                    Command::None
+                }
+            };
+        }
+        if self.load_request.is_some() || self.loading {
+            return Command::None;
+        }
+        let red: Vec<String> = rc
+            .pieces
+            .iter()
+            .filter(|id| {
+                self.snapshot
+                    .unit(id)
+                    .is_some_and(|u| u.report.verdict.green == Some(false))
+            })
+            .cloned()
+            .collect();
+        let exit = self
+            .run
+            .as_ref()
+            .and_then(|r| r.exit.clone())
+            .unwrap_or_default();
+        let words = if !red.is_empty() {
+            (
+                format!(
+                    "The last re-check found {} red on the program as it now stands — open {} \
+                     and read why.",
+                    named(&red),
+                    if red.len() == 1 { "it" } else { "them" }
+                ),
+                false,
+            )
+        } else if exit != "exit 0" {
+            (
+                format!(
+                    "The last re-check did not finish: {exit} — read the log (L), then choose \
+                     {} in the tool row's menu.",
+                    menu::recheck_behind_label(rc.pieces.len())
+                ),
+                false,
+            )
+        } else {
+            (
+                format!(
+                    "The last re-check is green: {} {} checked on the program as it now stands.",
+                    named(&rc.pieces),
+                    if rc.pieces.len() == 1 { "is" } else { "are" }
+                ),
+                true,
+            )
+        };
+        self.plan_run_done(Some(words));
+        Command::None
+    }
+
+    /// The end line's words when the end's Re-check could not run: still to
+    /// do, and how.
+    fn recheck_to_do(&self, why: &str) -> (String, bool) {
+        let n = self
+            .plan_run
+            .as_ref()
+            .and_then(|r| r.recheck.as_ref())
+            .map_or(0, |r| r.pieces.len());
+        (
+            format!(
+                "The re-check of the pieces not yet checked is still to do ({why}) — choose {} in \
+                 the tool row's menu.",
+                menu::recheck_behind_label(n.max(1))
+            ),
+            false,
+        )
+    }
+
+    /// The run's end: how many went green (or were accepted), how many
+    /// were left red, and the end's Re-check (its words, green or not).
+    fn plan_run_done(&mut self, recheck: Option<(String, bool)>) {
         let Some(run) = self.plan_run.take() else {
             return;
         };
-        let line = format!(
-            "The plan run is done: {}; {}.",
-            green_words(run.green.len()),
-            red_words(run.red.len())
-        );
+        let mut line = match run.choice {
+            RunChoice::Accept => format!(
+                "The plan run is done: {}; {}.",
+                in_rust_words(run.accepted.len()),
+                red_words(run.red.len())
+            ),
+            RunChoice::LeaveAccepting => format!(
+                "The plan run is done: {}; {}.",
+                green_words(run.green.len()),
+                red_words(run.red.len())
+            ),
+        };
+        let good = recheck.as_ref().is_none_or(|(_, g)| *g);
+        if let Some((words, _)) = &recheck {
+            line.push(' ');
+            line.push_str(words);
+        }
         self.last = Some(line.clone());
         self.last_stopped = false;
         self.last_waiting = false;
@@ -849,7 +1286,11 @@ impl App {
             None,
             line.clone(),
             None,
-            runlog::Tone::Good,
+            if good {
+                runlog::Tone::Good
+            } else {
+                runlog::Tone::Warn
+            },
         );
         self.say(line);
     }
@@ -873,12 +1314,30 @@ impl App {
                 self.asks.show_next(self.now);
             }
         }
-        let (what, way) = why.words();
-        let line = format!(
-            "The plan run stopped at {piece}: {what} — {way}. {}; {}.",
-            capitalized(&green_words(run.green.len())),
-            red_words(run.red.len())
-        );
+        let (what, way) = why.words(run.choice == RunChoice::Accept);
+        let line = match run.choice {
+            RunChoice::Accept => {
+                let mut line = format!(
+                    "The plan run stopped at {piece}: {what} — {way}. {}; {}.",
+                    capitalized(&accepted_words(run.accepted.len())),
+                    red_words(run.red.len())
+                );
+                // A green try whose Accept never started waits for the
+                // person's.
+                if run.accepting.as_ref().is_some_and(|a| !a.started) && !run.green.is_empty() {
+                    line.push_str(&format!(
+                        " {} went green and waits for your Accept.",
+                        named(&run.green)
+                    ));
+                }
+                line
+            }
+            RunChoice::LeaveAccepting => format!(
+                "The plan run stopped at {piece}: {what} — {way}. {}; {}.",
+                capitalized(&green_words(run.green.len())),
+                red_words(run.red.len())
+            ),
+        };
         self.last = Some(line.clone());
         self.last_stopped = true;
         self.last_waiting = false;

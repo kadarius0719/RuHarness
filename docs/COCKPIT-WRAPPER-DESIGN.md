@@ -1686,6 +1686,20 @@ stops.` in their dialog. A stop or the end is the `Last:` line, for example `The
 at u-hash: two pieces in a row did not go green, u-cache and u-hash — …`. While a run is on, the
 GREEN-try line gives way to the run's: after a stop Space starts a new run over what is left.
 
+**As built (k): Run the plan accepts its own green tries (2026-12-08).** docs/RUN-THE-PLAN-DESIGN.md,
+task 2. `Run the plan?` now has `[Cancel  Esc]`, `[Run and accept each green piece  y]` and
+`[Run, leave accepting to me  l]` (the safe button first, as in every dialog), and says both
+choices in one line; pieces whose green try already waits are named in one line and left to the
+person. With `y`, each piece that goes green is accepted by the run with the same act as the
+try row's Accept, its gates kept and no dialog; the notice row reads `Running the plan: piece 3 of
+17 — u-node, accepting it · 2 accepted · 0 left red · Esc stops after this step`. An Accept that
+does not hold leaves the piece red; one a gate refuses stops the run, its green try waiting
+(`… its Accept was refused: … — its green try waits for your Accept on the try's row; then …`).
+A run that accepted a piece ends with the tool row's Re-check of the pieces not yet checked when
+it is offered (`the last re-check`), and the `Last:` line says its result: `The plan run is done:
+2 pieces are in Rust and accepted; none was left red. The last re-check is green: …`. With `l`,
+everything reads as in (j).
+
 ## 10. The chat pane
 
 Built 2026-09-28 in its own design: docs/CHAT-PANE-DESIGN.md, which governs the chat's place on

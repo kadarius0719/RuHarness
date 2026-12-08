@@ -2321,6 +2321,12 @@ impl App {
             self.chat_start_failed(tag, why);
             return;
         }
+        // The plan run's own Accept or Re-check: the run stops, saying why
+        // (the person's Accept stays on the try's row).
+        if self.plan_run_spawns(&pending) {
+            self.plan_run_spawn_failed(why);
+            return;
+        }
         // A features save is not offered again with its text as it was: the
         // draft may move on; Continue saves what it holds (fix check N6).
         if let Some(kind) = features_edit::DraftKind::of_act(pending.act) {
@@ -3922,7 +3928,7 @@ impl App {
                 (Kind::Connection, p.title().to_string(), p.body())
             }
             Purpose::RunPlan(pieces) => (
-                Kind::Act,
+                Kind::RunPlan,
                 plan_run::TITLE.to_string(),
                 self.plan_run_body(pieces),
             ),
@@ -4386,7 +4392,11 @@ impl App {
                 Command::None
             }
             (Purpose::RunPlan(pieces), Choice::Run) => {
-                self.plan_run_start(pieces);
+                self.plan_run_start(pieces, plan_run::RunChoice::Accept);
+                Command::None
+            }
+            (Purpose::RunPlan(pieces), Choice::RunLeave) => {
+                self.plan_run_start(pieces, plan_run::RunChoice::LeaveAccepting);
                 Command::None
             }
             (Purpose::RunPlan(_), _) => {
