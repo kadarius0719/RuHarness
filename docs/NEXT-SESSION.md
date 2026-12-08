@@ -1112,6 +1112,16 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   person's cmark, in order: Scan and Plan again; then "Run the plan" once task 1 is on main
   (or, by hand, a new try for `u-buffer`). Still to build beside it: the cockpit asking to
   set up the whole-program check after Plan (today two lines by hand, and nobody is told).
+- **Seen on the merged build, a scratch copy of `~/cmark-map` after Scan and Plan again
+  (headless, 2026-12-08), not yet fixed:** `u-buffer` still reads `✓? Rust green — accept
+  it` and "Try a-f3fe passed every check — look over its code, then Accept it", though that
+  try was judged before the piece owned its variable and Accept refuses it (in words now).
+  A try is bound to the piece's source and test program (`AttemptView::bound`), not to what
+  the plan says the piece exports; "Run the plan" task 1 would therefore skip the piece as
+  "waits for your Accept". The fix to design: a green try judged against an older list of
+  functions and variables is not offered for Accept; it says the plan changed since and
+  offers Re-check or a new try. And the piece's card says "14 exported functions" with no
+  word of the variable it shares: one more line on the card.
 
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
