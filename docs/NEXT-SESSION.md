@@ -1048,7 +1048,38 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   step (`Action::Migrate`, `GenDriver`, `MakeFaster`, `AskInChat`), the ending reads
   "— press Enter to send it" (`space_suffix` in `crates/harness-tui/src/next.rs`, used in
   four places); to do after the wall-1 task lands, it touches the same files.
-- **Harness fixes needed for cmark so far: 2** (one being built, one waiting).
+- **Wall 3 (the important one; found by the person's second piece, 2026-12-08): a variable
+  the file shares with the rest of the program.** `src/buffer.c` defines
+  `unsigned char cmark_strbuf__initbuf[1]`; `buffer.h` puts it into every new buffer
+  (`CMARK_BUF_INIT`) and `buffer.c` compares against its address before freeing. The scan
+  records functions only (274 function symbols, no variable); the plan's `symbols` and the
+  judge's "same exports" hold the 14 functions; the Rust of try `a-f3fe83f8672e` (green,
+  5 of 6 checks, whole program not set up then) keeps a private `static mut INITBUF` of its
+  own. In the program that is wrong twice: nothing defines the symbol (the mixed program
+  does not link: `Undefined symbols … _cmark_strbuf__initbuf`, from `blocks.o`, `html.o`,
+  `inlines.o`), and had it linked, the Rust would free a buffer the C set to the C's
+  address. Shown on a scratch copy of `~/cmark-map`: `promote u-cmark_ctype` passes 8 of 8
+  with `[oracle.whole_program] args = []` (three whole-program runs identical), `promote
+  u-buffer` ends `error: cc … Undefined symbols` with exit 1, a raw linker text and not a
+  red check in words. The chat's model had said so itself in its closing note. cmark exports
+  two variables in all (`nm`): this one, and `DEFAULT_MEM_ALLOCATOR` in `cmark.c` (a struct
+  of three function pointers). **The fix (one Opus task, handed off 2026-12-08):** the scan
+  records a file's exported variables, the plan's unit names them, the requests to the model
+  say the Rust must define each under its name and use that one, "same exports" compares
+  variables too, and a mixed program that does not link is a red whole-program check in
+  words. **Told to the person:** accept `u-cmark_ctype`, do not accept `u-buffer` (it needs
+  a new try after the fix), stop doing pieces by hand.
+- **Also seen:** the whole-program check is off until the person adds two lines to the
+  tool's `harness.toml` by hand; the cockpit never asks, so two pieces went green on 5 of 6
+  checks. To fold into the journey (after Plan, before the first piece). The cost measured:
+  `u-cmark_ctype` (38 lines) $0.46 of plan usage and 75 s; `u-buffer` (198 lines) $1.96 and
+  about 8 minutes, its test program needing one repair.
+- **"Run the plan" brought forward the same day** at the person's word (DECISIONS
+  2026-12-08; docs/RUN-THE-PLAN-DESIGN.md): an Opus planner read the chat's code, the design
+  is written, task 1 (the loop) is to be handed off once the wall-1 task has landed (same
+  files). Order of work now: wall 3 (other crates, in parallel), wall 1's review, wall 2's
+  few lines, then the loop.
+- **Harness fixes needed for cmark so far: 3** (two being built, one waiting).
 
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 

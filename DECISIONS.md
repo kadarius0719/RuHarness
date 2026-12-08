@@ -119,6 +119,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-11-30 — **The speed budget: one number per program, three readings, a piece accepted as it is** — an optional budget (2 % at the least) judged on the program as it stands, read as within, over or not sure and never "within" from a stale or noisy row; a slower piece is raised until it is made faster or accepted with the day's figures; a note written by the harness from the measurement alone proven twice on lz4; `unsafe` is not offered and "put it back in C" waits for its own design
 - 2026-12-02 — **An idle cockpit draws nothing: a frame only when something changed** — the loop drew the whole screen on every pass (about 16 a second: 30 to 39 % of a core idle on the person's screen, 21 % measured here); it now draws on a reported change (input, a load, the chat, a child, a command) or when a clock or state on screen moved, at the step it is shown; the input wait is 250 ms when nothing is under way; the tree's widest row is kept for clock-only frames; idle use from 21 % to none measurable
 - 2026-12-03 — **The PHP trial stopped after three steps: yes for a small library, no PHP product now** — hashids moved whole to Rust behind the same PHP class: its own 89 tests, a 2,078-call test program and 329,278 random calls all the same, 210 of 220 planted bugs caught (the library's tests: 192), 4.6 to 26 times faster; Parsedown read and measured, not moved: no piece smaller than the whole conversion pays, and the same output means copying the limits of PHP's pattern engine; the person stopped the trial; the verdict page says where PHP to Rust pays, what a product would be and what would reopen it
+- 2026-12-08 — **"Run the plan" brought forward: one confirmation covers a whole run's expected steps** — the person, on their second piece of the second C program: the key presses per piece will make users give up; the cockpit, never the model, walks every pending piece in plan order and confirms by itself only the step it expects for the current piece; everything else stops the run with the piece selected; design in docs/RUN-THE-PLAN-DESIGN.md
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5425,3 +5426,38 @@ trial's Rust is the first of ours built and run on Linux, though only that small
 **Revisit when** someone brings a PHP code base whose slow part is computation written in
 PHP; or a Rust-written PHP extension is to be tried in place of FFI (the `ext-php-rs`
 crate: vet it and ask first); or the half-day check above is wanted.
+
+## 2026-12-08 — "Run the plan" brought forward: one confirmation covers a whole run's expected steps
+
+**Decided (the person, 2026-12-08, on their second piece of cmark: "remember how we talked
+about making it so we could automatically migrate all files instead of one by one?" and "it
+becomes a lot of button clicks for a user at some point, and they honestly may just give
+up"):** the first step of "Do it All" is built now, ahead of more pieces by hand. The design
+is docs/RUN-THE-PLAN-DESIGN.md.
+
+**What changes in the rules.** Until now nothing ran without its own armed confirmation, and
+a chat try was never accepted by itself. A run changes both, inside limits:
+- One dialog, answered once, covers the run: for each pending piece in the plan's order, its
+  test program, its Rust, and (when the person chose it there) accepting its green try.
+- The loop is the cockpit's. The model never decides the order or what is confirmed. The run
+  confirms by itself only an ask that is exactly the step expected for the current piece,
+  from the run's own chat; any other ask stays on screen for the person and stops the run.
+- The same things that end the chat's continuation permission end the run: Stop, a new chat,
+  a withdrawal, a message that is not the run's. Esc stops it after the current step.
+- A run does only what a person could do by hand in the cockpit, through the same gates. It
+  never edits the C program, the harness or the person's files, and makes no new try with a
+  note (a note is a model's judgement); repairs are the harness's own further turns.
+- A piece that does not go green is left red and the run goes on; two in a row stop it.
+
+**Why now.** The second program's first piece took the person about six key presses and two
+confirmations for 38 lines of C; cmark has 19 pieces. The agreed condition ("build it once one
+target has gone through by hand without a wall") is not met in its letter (cmark's second
+piece found a wall the same day: a variable the file shares with the rest of the program),
+so the run is built while that wall is fixed, and cmark's remaining pieces are its first
+real run.
+
+**Not decided here:** the review page with a risk list and rounds of questions, the run
+record to share, and waves in parallel (the later steps of "Do it All").
+
+**Revisit when** the first real run has finished: what it cost, where it stopped, and whether
+accepting by itself was the right default.

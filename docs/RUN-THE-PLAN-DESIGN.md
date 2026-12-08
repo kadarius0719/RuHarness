@@ -1,0 +1,152 @@
+# Run the plan: every piece in one go (design, 2026-12-08)
+
+Status: **design, being built** (task 1 first). The first step of "Do it All"
+(docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
+2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
+clicks for a user at some point, and they honestly may just give up".
+
+## What the person gets
+
+One key instead of about six per piece. On a tool's screen, while a piece that can move has no
+accepted Rust:
+
+- The tool row's Next line reads `Run the plan — N pieces, one after another — press Space`,
+  and the tool row's Enter menu holds the same act. A piece row keeps its by-hand steps.
+- Space opens **one dialog, the only review stop**. It says what the run does (for each of the
+  N pieces, in the plan's order: its test program, its Rust, the judge on both, up to the
+  harness's own number of repairs each), who does the model's work (the chat's model, on the
+  person's Claude subscription, or their API key when the chat is signed in with one), that the
+  run reports its time and usage as it goes (no figure is known in advance), one warning line
+  when the whole-program check or the person's scenarios are not set up, and what stops it.
+  Buttons: `[Run and accept each green piece  y]` (recommended), `[Run, leave accepting to me
+  l]`, `[Cancel  Esc]`.
+- While it runs, the list shows progress with today's marks, and one status line says
+  `Running the plan: piece 3 of 18 — u-node, its Rust · 2 green · 0 left red · Esc stops after
+  this step`.
+- **It stops only for a reason, the piece selected and the way out on screen:** something the
+  chat asks for that the run did not expect (a question for the person); a refusal; an error of
+  the harness or of the chat's connection; a stale plan; two pieces in a row that did not go
+  green (something may be wrong with the setup); the chat silent for 15 minutes; the person's
+  Esc (after the current step; `[Stop]` and Ctrl-C stay the immediate stop).
+- **A piece that does not go green is left red and the run goes on** to the next piece (a later
+  piece is checked against the C of a piece that is not accepted, so nothing depends on it).
+  The words "set aside" are not used for this: they already mean the plan's `⊘ set aside`.
+- After a stop, Space starts a **new run** over what is still pending; a run is never resumed.
+- A report at every stop and at the end: a card on screen, and a file under the tool's
+  migration folder (pieces done, pieces left red and why in words, where it stopped and why,
+  time and plan usage).
+
+## What a run may and may not do
+
+- It does only acts a person could do by hand in the cockpit, through the same gates.
+- **The loop is the cockpit's, never the model's.** The model does not decide the order, nor
+  what is confirmed. The run confirms an ask by itself only when it is exactly the act expected
+  for the current piece and step, from the run's own chat.
+- It never edits the C program, the harness or the person's files; a wall of the harness is a
+  stop with its report, fixed in a development session.
+- No new try with a note in version 1 (a note is a model's judgement): the repairs are the
+  harness's own further turns inside one try (`max_repairs`, 3 by default).
+- **One armed confirmation now covers a whole run's expected acts** (about three per piece).
+  This extends the continuation permission, and the same causes end it: Stop, New chat, a
+  withdrawal, a message that is not the run's. Recorded in DECISIONS 2026-12-08.
+
+## How one piece goes through today (read 2026-12-08; line numbers of that day)
+
+- **The request:** `App::space` (`app.rs:5051`) → `space_step` → `choose` →
+  `chat_gen_driver_item` / `chat_migrate_item` (`app/asks.rs:2146`, `2120`) type it into
+  `chat.input` and move the focus; Enter → `chat_key` (`asks.rs:1888`) → `chat_send`
+  (`asks.rs:2004`) → `chat.send(text, context_block())` (`chat/mod.rs:830`).
+- **The ask:** the model's `can_use_tool` → `chat::Event::Ask` → `chat_ask` (`asks.rs:489`) →
+  `chat_request` (`asks.rs:562`; `harness_gen_driver` at 619, `harness_migrate` at 602) queues
+  a `Request`; its line ignores keys for 1 s (`REQUEST_SETTLE`, `asks.rs:19`).
+- **Confirming:** Enter → `chat_review` (`asks.rs:1284`) rebuilds the request from a fresh
+  read and opens `Purpose::Act` (`app.rs:3807`); the dialog arms after 300 ms; Run →
+  `close_chat_dialog` (`asks.rs:1404`) → `confirm_gate` (`app.rs:4026`: `question_guard`, the
+  preflight, `chat_gate` at `asks.rs:1201`) → `Command::Spawn` with `tag.epoch`;
+  `on_spawned` (`app.rs:2258`), `chat_spawned` (`asks.rs:1444`).
+- **The model's turns:** `Event::Awaiting` → `chat_hand_off` (`asks.rs:1495`) grants the
+  continuation permission; the model reads the request and answers; a permitted Continue
+  waits in `asks.waiting` and `chat_step` (`asks.rs:1666`, from `main.rs:934-942`) runs it
+  once `chat_waits_why` (`asks.rs:1721`) is clear (no menu, dialog or note open, nothing
+  running, 1 s after the last key).
+- **The outcome:** `on_child_exit` (`app.rs:2359`) → `chat_reaped` (`asks.rs:1552`) queues it
+  as owed; the read lands in `on_loaded` (`app.rs:1708`) → `chat_after_read` → `chat_owed` →
+  `chat.deny(request_id, outcome)`, which is how the model hears it. The word is one of
+  `green|red|awaiting|refused|interrupted|failed|done` (`outcome_word`, `asks.rs:2358`); a
+  test program is ready when the ledger says `unit.driver == Validated`.
+- **Idle and down:** `chat.turn` goes false on a `result` with no queued turn
+  (`chat/mod.rs:1416-1428`), with no event today; `ChatEvent::Ended` / `Unavailable` say the
+  connection is down. Seconds and cost of a turn are known only at `chat/mod.rs:1431-1496`.
+- **Accept:** the try's row → `act_argv(Act::Accept)` (`app.rs:2831`, `promote <unit>
+  <attempt> [--replace]`) → a dialog → `confirm_gate`'s Accept branch (`app.rs:4110`);
+  promote runs the judge once more.
+- **Tests fake the chat** with `Chat::test_live` (`chat/mod.rs:1725`, a `cat` that records
+  what the cockpit writes), inject events with `on_chat_event(ChatEvent::Ask{…})`
+  (`app/asks/tests.rs:165`), pass the settle with `settle()` (`:196`), and play a command with
+  `on_spawned`, `on_child_msg`, `on_child_exit`, `load_now()` (`:480-540`).
+
+## The mechanism
+
+A state machine in `App` (`plan_run: Option<PlanRun>`, new `app/plan_run.rs`), stepped from
+the main loop right after `chat_step` (`plan_run_step(now) -> Command`), moved forward by the
+events the screen already reacts to. It holds: the pieces fixed at start in plan order, an
+index, the current step (send, wait for the ask, act running, wait for the chat to be idle,
+accept), the choice, the results so far, the Esc flag, the chat's generation.
+
+For one piece:
+1. Select it (so the chat's context names it).
+2. Send one message with a new `run_send` that calls `chat.send` directly: the person's draft
+   in `chat.input` is left alone and the focus does not move. The message is `Migrate
+   <piece>` plus a sentence saying the cockpit's plan run sent it and to ask for nothing else;
+   the chat's brief (`chat_brief.md:76-82`) already chains the test program and the Rust.
+3. In `chat_ask`'s not-permitted branch (`asks.rs:525`), an ask that matches exactly is routed
+   to the run: tool `harness_gen_driver` while the piece's test program is not validated,
+   `harness_migrate` once it is; `unit` the run's current piece; the generation the run's.
+4. The run then does what Review and Run do, without the dialog: rebuild the request with
+   `chat_request`, pass `confirm_gate` (with `chat_gate`), set `tag.epoch`, spawn; only when
+   `chat_waits_why` would allow a permitted Continue.
+5. The repairs run under the permission that confirm grants.
+6. The next step is decided from the snapshot (the ledger is the truth), once the chat's turn
+   has ended (a new `chat::Event::TurnEnded {gen, secs, spent, error, stopped}`), nothing
+   runs, nothing is owed, the read has landed, no request is shown and no Continue waits: a
+   validated test program and `acceptable(unit)` (`files.rs:914`) equal to this run's try is
+   green; a try still in progress is a stop; anything else is left red.
+7. Any other ask stays on the request line as today, and the run stops.
+
+Rejected: spawning the commands without the chat (the answers can only come through it);
+typing into the input and pressing Enter (collides with drafts, focus, the typing guard);
+letting the model loop over the pieces (the model must not decide order or confirmation).
+
+Guards: one command at a time (`busy()`, `menu.rs:416`); no start while a question is open
+(`question_guard`, `open_questions`, `menu.rs:438, 523`); the chat's permission and generation
+rules; the same quiet a permitted Continue waits for; the person's own acts during a run are
+greyed and refused in `confirm_gate` with "the plan is running — Esc stops it after this step"
+(the run's own spawns pass an internal gate); Quit, New chat and leaving the screen say in
+their confirm that the run stops.
+
+## Build order
+
+1. **The loop.** Next line, menu item, the dialog (both Run buttons shown; in this task both
+   leave accepting to the person), the status line, the stops, Esc. Green pieces are left for
+   the person to accept; a piece that does not go green is left red and the run goes on; two
+   in a row stop it.
+2. **Accept.** The run accepts its own green try with exactly `promote <unit> <its try>`
+   (never an older try), Accept's gates kept and no dialog; a rolled-back Accept counts as not
+   green; at the end, when pieces need a re-check, the run does the one Re-check.
+3. **A fresh chat per piece, and time and usage per piece** from `TurnEnded`, shown on the
+   status line and kept for the report. A fresh chat costs a start of Claude Code and of the
+   harness's tools per piece and the brief sent again; it keeps the context from carrying
+   every earlier piece's code.
+4. **The report:** the card (`Mode::Explain`) and the file, written by a small `harness`
+   command (the cockpit never writes records itself: docs/COCKPIT-WRAPPER-DESIGN.md §0).
+
+Later, as agreed on 2026-11-17: the review page with a risk list per piece and the questions
+asked in rounds; the run record to share; waves in parallel.
+
+## Not known yet
+
+- What a run of 17 pieces costs: nothing stores a try's time, and a chat-answered try most
+  likely holds no token counts. The first real run (cmark) is the measurement.
+- Whether one chat holds 17 pieces' work without losing its thread before task 3 lands.
+- Whether the whole-program check with `args = []` runs on cmark as it parses (seen parsed on
+  a scratch copy only).
