@@ -1101,13 +1101,22 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   about 8 minutes, its test program needing one repair.
 - **"Run the plan" brought forward the same day** at the person's word (DECISIONS
   2026-12-08; docs/RUN-THE-PLAN-DESIGN.md): an Opus planner read the chat's code, the design
-  is written, and task 1 (the loop) was handed to an Opus builder once walls 1 and 2 were on
-  main (same files). In task 1 the dialog has one run button and every green piece waits for
-  the person's Accept (a button that says "accept" comes with task 2, which does it).
-  **Review its diff and gates before committing; then tasks 2 to 4 in the design's order.**
-  No real run is possible for a builder (the answers come from the chat's model): the first
-  real run is the person's, on cmark, and it is also the first measurement of what a run
-  costs.
+  is written, and **task 1 (the loop) is built and on main** (one Opus task, reviewed by its
+  diff; `crates/harness-tui/src/app/plan_run.rs`, "As built, task 1" in the design page). In
+  task 1 the dialog has one run button and every green piece waits for the person's Accept
+  (a button that says "accept" comes with task 2, which does it). Tested only against the
+  fake chat (ten tests over every stop): **no real run has happened**; the first is the
+  person's, on cmark, and it is also the first measurement of what a run costs. What that
+  run must show, each not knowable without a real chat: that the model, given the run's
+  message, asks for exactly the test program and then the Rust and nothing else (anything
+  else stops the run, by design); that a turn's end arrives where the run expects it (a
+  model that ends its turn after the test program without asking for the Rust would leave
+  the piece red, and two in a row stop the run); the status line and the stop lines on a
+  live screen. Known wrinkles for that run: a piece with an older green try waiting is
+  passed over (`u-cmark_ctype` and `u-buffer` on the person's project until they are dealt
+  with by hand); while a run is offered the tool row's line no longer names a green try
+  waiting for Accept. **Then tasks 2 to 4 in the design's order**, each after reading what
+  the real run showed.
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
   person's cmark, in order: Scan and Plan again; then "Run the plan" once task 1 is on main
   (or, by hand, a new try for `u-buffer`). Still to build beside it: the cockpit asking to
