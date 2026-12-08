@@ -63,6 +63,12 @@ C side failing is `differential-driver` red with "the C side does not link: <fir
 side failing is `rust-build` red with the linker's first line — a model that forgot a callee sees
 a red it can repair.
 
+As built 2026-12-08 (found on cmark, where a piece's Rust lacked a variable other files use): the
+whole program's mixed build follows the same rule — when the all-C program built and the mixed
+one does not link, the verdict carries one red `whole-program` check naming what is missing and
+the C files that use it (SCHEMAS "Oracle checks"), runs no samples, and the judgement goes on;
+the all-C program not building stays an error.
+
 ## 3. What the Rust may call, and how it is told
 
 - **The prompt** (`harness-llm`, the migrate task) gains a section **"Functions of other pieces

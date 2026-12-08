@@ -2947,6 +2947,17 @@ staticlibs, staticlibs callers' first.
   problem on the harness's side, not the Rust's); the Rust side's is `rust-build` red with
   `the unit's Rust does not link into the test program: <the linker's first two lines>` — a
   candidate that forgot or misnamed a callee gets a red it can repair. Either ends the run.
+- **The whole program that does not link with the piece in Rust** (2026-12-08). When the
+  all-C program built and the mixed one's compile or link ran and failed, the whole-program
+  step records ONE check, `whole-program` (no sample suffix), red, and runs no samples; the
+  run goes on (`sanitizers`, the feature step, whose scenarios fail with `the mixed program
+  did not link`). The detail names what is missing when the linker says (Apple's ld, GNU ld
+  and lld are read): ``the program does not link with this piece in Rust: `name` is missing —
+  blocks.c, html.c and inlines.c use it`` — up to 5 names and 5 files, then `and N more`; the
+  files are the C files of the objects the linker named, the clause left out when none can
+  be told. Otherwise it is `the program does not link with this piece in Rust: ` and the
+  linker's first three lines (` / `-joined, cut at 300 characters). The all-C program not
+  building stays an error (the set-up is broken), as does a compiler that cannot be started.
 - **The whole program as it stands.** `whole-program:*` and the feature step's mixed program
   link all C but the unit's `replaces` and the C of every OTHER accepted piece, plus the
   unit's staticlib and each accepted piece's (built only when a whole program is built).

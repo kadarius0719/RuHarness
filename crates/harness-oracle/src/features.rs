@@ -86,36 +86,38 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
     }
 
     // 2. The C program: the whole-program check's build when it ran (a
-    // failure there already ended verify, as today), else built here — a
-    // failure is the C side's (the link decides one `main`), never the
-    // candidate's.
+    // failure of the all-C build there already ended verify, as today),
+    // else built here — a failure is the C side's (the link decides one
+    // `main`), never the candidate's.
     // The C program's bytes as built — taken at the build, before any
     // candidate run (fix check O3: the whole-program check's runs come
     // first when it is configured).
+    // 3. The mixed program does not link (there, when the whole-program
+    // check is red for it, or here): every scenario fails, closed.
     let (c_bin, c_digest, mixed_bin) = match ctx.whole {
-        Some(built) => (
-            built.c.clone(),
-            built.c_digest.clone(),
-            Ok(built.mixed.clone()),
-        ),
+        Some(built) => (built.c.clone(), built.c_digest.clone(), built.mixed.clone()),
         None => match build_whole_c(ctx.prep, ctx.runner, &c_files) {
             Err(Error::Interrupted) => return Err(Error::Interrupted),
             Err(_) => {
                 skip_all(ctx, SkipReason::CSideBuildFailed);
                 return Ok(());
             }
-            Ok(c) => (
-                c.clone(),
-                harness_core::hash::file_hash(&c)?,
-                build_whole_mixed(ctx.prep, ctx.runner, &c_files, ctx.rust_lib, ctx.others),
-            ),
+            Ok(c) => {
+                let digest = harness_core::hash::file_hash(&c)?;
+                let mixed = match build_whole_mixed(
+                    ctx.prep,
+                    ctx.runner,
+                    &c_files,
+                    ctx.rust_lib,
+                    ctx.others,
+                ) {
+                    Ok(Ok(bin)) => Some(bin),
+                    Err(Error::Interrupted) => return Err(Error::Interrupted),
+                    Ok(Err(_)) | Err(_) => None,
+                };
+                (c, digest, mixed)
+            }
         },
-    };
-    let mixed_bin = match mixed_bin {
-        Ok(bin) => Some(bin),
-        Err(Error::Interrupted) => return Err(Error::Interrupted),
-        // 3. The mixed program does not link: every scenario fails, closed.
-        Err(_) => None,
     };
 
     let run_path = ctx
@@ -406,7 +408,7 @@ mod tests {
         let whole = WholePrograms {
             c_digest: harness_core::hash::file_hash(&c).unwrap(),
             c: c.clone(),
-            mixed,
+            mixed: Some(mixed.clone()),
         };
         let (mut inputs, mut checks) = (VerdictInputs::default(), Vec::new());
         feature_step(&mut FeatureStepCtx {
@@ -437,11 +439,11 @@ mod tests {
         script(&c, "#!/bin/sh\necho hi\n");
         let built_digest = harness_core::hash::file_hash(&c).unwrap();
         script(&c, "#!/bin/sh\necho hi # rewritten\n");
-        script(&whole.mixed, "#!/bin/sh\necho hi\n");
+        script(&mixed, "#!/bin/sh\necho hi\n");
         let whole = WholePrograms {
             c_digest: built_digest,
             c: c.clone(),
-            mixed: whole.mixed.clone(),
+            mixed: Some(mixed.clone()),
         };
         let (mut inputs, mut checks) = (VerdictInputs::default(), Vec::new());
         feature_step(&mut FeatureStepCtx {
@@ -470,7 +472,7 @@ mod tests {
     fn step_on_scripts(
         tag: &str,
         c_script: &str,
-        mixed_script: &str,
+        mixed_script: Option<&str>,
         features_text: &str,
     ) -> (VerdictInputs, Vec<Check>) {
         use std::os::unix::fs::PermissionsExt;
@@ -507,7 +509,9 @@ mod tests {
         let c = prep.build.join("whole_c");
         let mixed = prep.build.join("whole_mixed");
         script(&c, c_script);
-        script(&mixed, mixed_script);
+        if let Some(text) = mixed_script {
+            script(&mixed, text);
+        }
         let parsed = features::parse(features_text, Path::new("features.toml"), "migration")
             .expect("features");
         let snapshot = FeatureSnapshot::Valid {
@@ -532,7 +536,7 @@ mod tests {
         let whole = WholePrograms {
             c_digest: harness_core::hash::file_hash(&c).unwrap(),
             c: c.clone(),
-            mixed,
+            mixed: mixed_script.map(|_| mixed),
         };
         let (mut inputs, mut checks) = (VerdictInputs::default(), Vec::new());
         feature_step(&mut FeatureStepCtx {
@@ -551,6 +555,29 @@ mod tests {
         })
         .unwrap();
         (inputs, checks)
+    }
+
+    /// The whole-program check built the C program and the mixed one did
+    /// not link (a red `whole-program` check): every scenario fails, closed,
+    /// in the feature step's usual words.
+    #[test]
+    fn a_mixed_program_that_did_not_link_fails_every_scenario() {
+        let text = "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+                    [[scenario]]\nfeature = \"f\"\nid = \"a\"\nargs = [\"x\"]\n\
+                    [[scenario]]\nfeature = \"f\"\nid = \"b\"\nargs = [\"y\"]\n";
+        let (inputs, checks) = step_on_scripts("feat-nolink", "#!/bin/sh\necho hi\n", None, text);
+        assert!(inputs.features_skipped.is_empty(), "{inputs:?}");
+        let got: Vec<(&str, bool, &str)> = checks
+            .iter()
+            .map(|c| (c.name.as_str(), c.passed, c.detail.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("feature:f/a", false, features::MIXED_LINK_DETAIL),
+                ("feature:f/b", false, features::MIXED_LINK_DETAIL),
+            ]
+        );
     }
 
     /// The files a run leaves in its folder are compared (2026-11-29): the
@@ -592,7 +619,7 @@ mod tests {
                  args = [\"{id}\", \"{{input}}\"]\ninput = \"sample:text\"\n"
             ));
         }
-        let (inputs, checks) = step_on_scripts("feat-files", c, mixed, &text);
+        let (inputs, checks) = step_on_scripts("feat-files", c, Some(mixed), &text);
         assert_eq!(inputs.features_skipped, ["g/random: c-side-unstable"]);
         let got: Vec<(String, bool, String)> = checks
             .iter()
@@ -643,7 +670,7 @@ mod tests {
                     [[scenario]]\nfeature = \"f\"\nid = \"piped\"\nargs = [\"x\"]\n\
                     [[scenario]]\nfeature = \"f\"\nid = \"filed\"\nargs = [\"x\"]\n\
                     stdout = \"file\"\n";
-        let (inputs, checks) = step_on_scripts("feat-stdout", c, mixed, text);
+        let (inputs, checks) = step_on_scripts("feat-stdout", c, Some(mixed), text);
         assert!(inputs.features_skipped.is_empty(), "{inputs:?}");
         assert_eq!(checks.len(), 2, "{checks:?}");
         assert!(!checks[0].passed);

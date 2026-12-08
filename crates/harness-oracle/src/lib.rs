@@ -85,6 +85,7 @@ mod featuremap;
 mod features;
 mod include_rule;
 mod left;
+mod link_failure;
 mod objsyms;
 mod perf;
 mod probebuild;
@@ -1433,14 +1434,33 @@ impl CAbiDifferential {
                         .to_string())
             )));
         }
+        // The all-C program not building is the set-up's problem: an error.
         let c = build_whole_c(prep, confined.runner, &c_files)?;
         // Its bytes right after the build: without the sandbox a candidate
         // run can rewrite it, and every C run after that must fail, never
         // compare the candidate with itself (fix check O3).
         let c_digest = hash::file_hash(&c)?;
+        // The C program built and the program with this Rust in it does
+        // not: a fact about the Rust, one red check and no samples run.
+        let mixed = match build_whole_mixed(prep, confined.runner, &c_files, rust_lib, others)? {
+            Ok(mixed) => mixed,
+            Err(detail) => {
+                let check = Check {
+                    name: "whole-program".into(),
+                    passed: false,
+                    detail,
+                };
+                let built = WholePrograms {
+                    c,
+                    mixed: None,
+                    c_digest,
+                };
+                return Ok((vec![check], built));
+            }
+        };
         let built = WholePrograms {
             c,
-            mixed: build_whole_mixed(prep, confined.runner, &c_files, rust_lib, others)?,
+            mixed: Some(mixed.clone()),
             c_digest,
         };
         let mut checks = Vec::new();
@@ -1467,7 +1487,7 @@ impl CAbiDifferential {
             }
             match (
                 confined.run(&built.c, &argv, inputs)?,
-                confined.run(&built.mixed, &argv, inputs)?,
+                confined.run(&mixed, &argv, inputs)?,
             ) {
                 (Ok(gz_c), Ok(gz_mixed)) => {
                     checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
@@ -1484,8 +1504,9 @@ impl CAbiDifferential {
 pub(crate) struct WholePrograms {
     /// All C.
     pub c: PathBuf,
-    /// The mixed program.
-    pub mixed: PathBuf,
+    /// The mixed program; `None` when it did not build (the
+    /// `whole-program` check is red and says why).
+    pub mixed: Option<PathBuf>,
     /// `c`'s bytes (blake3) right after it was built.
     pub c_digest: String,
 }
@@ -1594,13 +1615,16 @@ pub(crate) fn replace_paths(prep: &Prepared) -> Vec<PathBuf> {
 /// (docs/BEYOND-LEAVES-DESIGN.md §2, last row): `c_files` minus the unit's
 /// `replaces` and minus the C of every other accepted piece `others` links
 /// as Rust, plus `rust_lib` and those pieces' staticlibs.
+/// `Ok(Err(detail))` when the compiler or the linker ran and failed — the
+/// `whole-program` check's detail in plain words ([`link_failure::detail`]);
+/// `Err` when it could not run at all, or for a plan error.
 pub(crate) fn build_whole_mixed(
     prep: &Prepared,
     runner: &Runner,
     c_files: &[PathBuf],
     rust_lib: &Path,
     others: &[deps::Input],
-) -> Result<PathBuf, Error> {
+) -> Result<Result<PathBuf, String>, Error> {
     let kept = perf::build::kept_c_files(c_files, &replace_paths(prep)).map_err(|i| {
         Error::InvalidPlan(format!(
             "replaces entry `{}` does not match any .c file",
@@ -1614,8 +1638,23 @@ pub(crate) fn build_whole_mixed(
         .chain(libs)
         .collect();
     let out = prep.build.join("whole_mixed");
-    whole_cc(prep, runner, &out, &mixed)?;
-    Ok(out)
+    let compile = perf::build::Compile {
+        runner,
+        cflags: &[],
+        strict: false,
+    };
+    let built =
+        perf::build::build_program(&compile, &prep.base, &prep.link_args, &out, &mixed, &|c| {
+            prep.base.file_args(c)
+        })?;
+    // The objects are named by the C files' places in this list.
+    let sources: Vec<PathBuf> = mixed
+        .into_iter()
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("c"))
+        .collect();
+    Ok(built
+        .map(|()| out)
+        .map_err(|words| link_failure::detail(&words, &sources)))
 }
 
 /// The `sanitizers` check from the instrumented driver's run.
