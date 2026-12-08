@@ -279,6 +279,7 @@ fn main_count(ctx: &TargetContext, facts: &Facts) -> usize {
     let mut files: Vec<&str> = facts
         .symbols
         .iter()
+        .filter(|s| s.is_function())
         .filter(|s| s.name == "main")
         .filter(|s| ctx.config.target.is_program_file(&s.file))
         .map(|s| s.file.as_str())

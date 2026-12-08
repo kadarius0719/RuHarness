@@ -1080,8 +1080,13 @@ impl CAbiDifferential {
             &rust_lib,
             panic_abort,
             // The names the link has: a build that renames the unit's
-            // functions (the plan's `link_names`) is matched by them.
-            &unit.link_symbols(),
+            // functions (the plan's `link_names`) is matched by them; and
+            // the exported variables the unit's C defines, which other
+            // files use by name (the cmark run of 2026-12-08).
+            symbols::Expected {
+                functions: &unit.link_symbols(),
+                variables: &unit.variables,
+            },
         )?;
         let symbols_ok = symbol_check.passed;
         checks.push(symbol_check);
@@ -1138,9 +1143,11 @@ impl CAbiDifferential {
                     &unit_header_names(target, &facts, unit),
                 );
                 shape::shape_check(
+                    // The test program may use the unit's exported
+                    // variables as the program's own code does.
                     shape::object_violations(
                         &syms,
-                        &unit.link_symbols(),
+                        &unit.link_exports(),
                         harness_core::grants::file_grant(&facts, unit),
                     ),
                     lint,

@@ -479,6 +479,7 @@ pub fn build(
         .map(|f| {
             f.symbols
                 .iter()
+                .filter(|s| s.is_function())
                 .map(|s| (s.file.clone(), s.name.clone()))
                 .collect()
         })

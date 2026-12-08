@@ -1457,6 +1457,7 @@ pub fn load_map(ledger: &crate::ledger::Ledger, facts: &crate::Facts) -> MapStat
     let known: std::collections::BTreeSet<(&str, &str)> = facts
         .symbols
         .iter()
+        .filter(|s| s.is_function())
         .map(|s| (s.file.as_str(), s.name.as_str()))
         .collect();
     let mut unknown = 0;

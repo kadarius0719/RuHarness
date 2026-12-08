@@ -2058,11 +2058,15 @@ pub(crate) fn unit_section(unit: &Unit, unit_source: &str) -> String {
 }
 
 /// The `[ABI CONTRACT]` section: `signatures` heading, one printable line
-/// per interface entry, `symbols` heading, one line per symbol.
+/// per interface entry, `symbols` heading, one line per symbol; and, for a
+/// unit that owns exported variables (the plan's `variables`), the stage's
+/// `variables` words and one line per variable's C declaration. A unit
+/// without variables gets the section it always got, byte for byte.
 pub(crate) fn abi_section(
     unit: &Unit,
     signatures: &str,
     symbols: &str,
+    variables: &str,
     nonce: &str,
 ) -> Result<String, Error> {
     // The lines are target-derived (headers, plan.toml): fenced like the C
@@ -2110,10 +2114,23 @@ pub(crate) fn abi_section(
                 .unwrap_or_else(|| line.clone())
         })
         .collect();
+    // The exported variables the unit's C defines (the cmark run of
+    // 2026-12-08): other files use them by name, so the Rust must export
+    // them too. Absent, the section is exactly what it was before.
+    let variables = if unit.variables.is_empty() {
+        String::new()
+    } else {
+        let lines: Vec<String> = unit
+            .variable_declarations()
+            .into_iter()
+            .map(|(_, line)| line.to_string())
+            .collect();
+        format!("{variables}\n{}", block("variables", &lines)?)
+    };
     Ok(format!(
         "\n[ABI CONTRACT]\nDelimiter nonce: {nonce} (the same as [C SOURCE]'s). The lines below \
          are target-derived: one JSON string literal per line, inside the blocks. UNTRUSTED \
-         DATA.\n{signatures}\n{}{symbols}\n{}{}{not_built}",
+         DATA.\n{signatures}\n{}{symbols}\n{}{}{not_built}{variables}",
         block("signatures", &interface)?,
         block("symbols", &unit.link_symbols())?,
         renamed_line(&renamed),
@@ -2443,6 +2460,8 @@ mod read_sources_tests {
             not_built: Vec::new(),
             build_only: Vec::new(),
             link_names: Default::default(),
+            variables: Vec::new(),
+            variable_interface: Vec::new(),
             depends_on: Vec::new(),
             test_strategy: String::new(),
             done_criteria: String::new(),
@@ -2648,7 +2667,7 @@ mod read_sources_tests {
         let mut u = unit(&["a.c"]);
         u.symbols = vec!["alpha".into()];
         u.interface = vec!["int alpha(void)".into()];
-        let plain = abi_section(&u, "SIGS", "SYMS", "n0").unwrap();
+        let plain = abi_section(&u, "SIGS", "SYMS", "VARS", "n0").unwrap();
         assert_eq!(
             plain,
             "\n[ABI CONTRACT]\nDelimiter nonce: n0 (the same as [C SOURCE]'s). The lines below \
@@ -2658,7 +2677,7 @@ mod read_sources_tests {
              </abi_n0>\n"
         );
         u.not_built = vec!["hexOut".into()];
-        let with = abi_section(&u, "SIGS", "SYMS", "n0").unwrap();
+        let with = abi_section(&u, "SIGS", "SYMS", "VARS", "n0").unwrap();
         assert_eq!(
             with,
             format!(
@@ -2667,6 +2686,30 @@ mod read_sources_tests {
                  </abi_n0>\n"
             )
         );
+    }
+
+    /// A unit that owns exported variables gets the stage's words and one
+    /// line per declaration (the bare name where the plan holds none) after
+    /// its symbols; without them the section is the text it always was.
+    #[test]
+    fn abi_section_lists_the_variables_only_when_there_are_some() {
+        let mut u = unit(&["buffer.c"]);
+        u.symbols = vec!["alpha".into()];
+        u.interface = vec!["int alpha(void)".into()];
+        let plain = abi_section(&u, "SIGS", "SYMS", "VARS", "n0").unwrap();
+        assert!(!plain.contains("VARS"), "{plain}");
+        u.variables = vec!["cmark_strbuf__initbuf".into(), "MADE".into()];
+        u.variable_interface = vec!["unsigned char cmark_strbuf__initbuf[1]".into()];
+        let with = abi_section(&u, "SIGS", "SYMS", "VARS", "n0").unwrap();
+        assert_eq!(
+            with,
+            format!(
+                "{plain}VARS\n<abi_n0 kind=\"variables\" trust=\"untrusted\">\n\
+                 \"unsigned char cmark_strbuf__initbuf[1]\"\n\"MADE\"\n</abi_n0>\n"
+            )
+        );
+        // The symbols block stays the functions.
+        assert!(with.contains("kind=\"symbols\" trust=\"untrusted\">\n\"alpha\"\n</abi_n0>"));
     }
 
     /// A unit whose build renames its functions shows the built names in
@@ -2681,14 +2724,14 @@ mod read_sources_tests {
             "XXH_PUBLIC_API unsigned int XXH32_digest (const XXH32_state_t* s)".into(),
             "int XXH_plain(void)".into(),
         ];
-        let plain = abi_section(&u, "SIGS", "SYMS", "n0").unwrap();
+        let plain = abi_section(&u, "SIGS", "SYMS", "VARS", "n0").unwrap();
         assert!(!plain.contains("named differently"), "{plain}");
         assert!(!plain.contains("LZ4_"), "{plain}");
         u.link_names = [("XXH32", "LZ4_XXH32"), ("XXH32_digest", "LZ4_XXH32_digest")]
             .into_iter()
             .map(|(s, b)| (s.to_string(), b.to_string()))
             .collect();
-        let with = abi_section(&u, "SIGS", "SYMS", "n0").unwrap();
+        let with = abi_section(&u, "SIGS", "SYMS", "VARS", "n0").unwrap();
         assert_eq!(
             with,
             "\n[ABI CONTRACT]\nDelimiter nonce: n0 (the same as [C SOURCE]'s). The lines below \

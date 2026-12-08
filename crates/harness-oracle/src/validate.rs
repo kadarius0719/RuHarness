@@ -354,8 +354,9 @@ impl Ctx<'_> {
         // The object names the unit's functions as the link does: under
         // the built names when the build renames them.
         let link_symbols = self.unit.link_symbols();
+        // The test program may use the unit's exported variables too.
         gate!(shape::shape_check(
-            shape::object_violations(&syms, &link_symbols, self.file_grant),
+            shape::object_violations(&syms, &self.unit.link_exports(), self.file_grant),
             lint
         ));
 

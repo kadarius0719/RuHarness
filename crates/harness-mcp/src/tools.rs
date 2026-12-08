@@ -183,7 +183,9 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  its verdict's checks (failed first), the attempt's turns and notes, and the \
                  function pairs: each plan symbol's C definition beside the Rust shim and the \
                  logic function it calls (the pair's Rust is those two functions; the crate \
-                 path is given), and its Speed rows worst first (`speed`). A result that does \
+                 path is given), and its Speed rows worst first (`speed`); a unit that owns \
+                 exported variables lists their C declarations (`unit.variables`): its Rust \
+                 exports each under its C name. A result that does \
                  not fit says what it left out; `symbol` shows one pair. Read-only. {untrusted}"
             ),
             read_only: true,

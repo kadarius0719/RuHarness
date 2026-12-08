@@ -48,7 +48,7 @@ pub use probe::{probe_source, PlacedNote, ProbeOptions, Probed};
 
 use harness_core::config::{FolderForm, Form, TargetContext};
 use harness_core::error::Error;
-use harness_core::facts::{Facts, FileRecord, RefRecord, SymbolRecord};
+use harness_core::facts::{Facts, FileRecord, RefRecord, SymbolRecord, GLOBAL_KIND};
 use harness_core::hash::file_hash;
 use harness_core::sources;
 use harness_core::traits::LanguageFrontend;
@@ -453,10 +453,22 @@ impl CFrontend {
                 .collect()
         };
         let mut defs: Vec<FnDef> = Vec::new();
+        let mut globals: Vec<GlobalDef> = Vec::new();
         let mut file_records: Vec<FileRecord> = Vec::with_capacity(files.len());
         for file in files {
             if let Some((tree, src)) = &file.parse {
                 collect_functions(tree.root_node(), src, &file.rel, &mut defs);
+                // A header's variable is a copy (or a clash) in every file
+                // that includes it: only what a `.c` file defines is one.
+                if !harness_core::planner::is_header(&file.rel) {
+                    collect_globals(
+                        tree.root_node(),
+                        src,
+                        &file.rel,
+                        &static_macros,
+                        &mut globals,
+                    );
+                }
             }
             file_records.push(FileRecord {
                 path: file.rel,
@@ -517,6 +529,14 @@ impl CFrontend {
                 signature: d.signature.clone(),
                 span: d.span,
             })
+            .chain(globals.iter().map(|g| SymbolRecord {
+                name: g.name.clone(),
+                kind: GLOBAL_KIND.to_string(),
+                file: g.file.clone(),
+                visibility: "public".to_string(),
+                signature: g.signature.clone(),
+                span: g.span,
+            }))
             .collect();
 
         // Each file's include closure (itself excluded), nearest include
@@ -779,6 +799,180 @@ pub fn file_facts(source: &[u8]) -> Result<FileFacts, Error> {
             .map(|(name, quoted)| Include { name, quoted })
             .collect(),
     })
+}
+
+/// A file-scope variable definition with external linkage (pre-merge).
+#[derive(Debug)]
+struct GlobalDef {
+    /// Its name (always its linkage name: a `static` one is never recorded).
+    name: String,
+    /// Repo-relative path of the defining file.
+    file: String,
+    /// Its C declaration without the initialiser, whitespace collapsed.
+    signature: String,
+    /// 1-based (start_line, end_line) span of the whole declaration.
+    span: (u32, u32),
+}
+
+/// Collect the file-scope variable DEFINITIONS with external linkage of one
+/// `.c` file, in source order, one per name (the same name under several
+/// `#if` branches, or a tentative definition then the real one, is one: the
+/// first): every declarator of a `declaration` at file scope (in `#if`
+/// branches too) that names an object, not a function. Not recorded: a
+/// `static` declaration (or one whose head starts with a macro the project
+/// defines as `static`), an `extern` one with no initialiser (a declaration
+/// only), a prototype, a typedef, a declaration under a parse error, and a
+/// bare `MACRO(name);` (read as `T (x);`, which no one writes for a
+/// variable). A function-pointer variable is a variable.
+fn collect_globals(
+    root: tree_sitter::Node,
+    src: &[u8],
+    file: &str,
+    static_macros: &BTreeSet<String>,
+    out: &mut Vec<GlobalDef>,
+) {
+    let mut seen: BTreeSet<String> = out
+        .iter()
+        .filter(|g| g.file == file)
+        .map(|g| g.name.clone())
+        .collect();
+    // Visited in source order: the root's children, and the branches of a
+    // conditional (file scope too), depth first.
+    let mut stack = vec![root];
+    let mut first = true;
+    while let Some(node) = stack.pop() {
+        let descend = first
+            || matches!(
+                node.kind(),
+                "preproc_if"
+                    | "preproc_ifdef"
+                    | "preproc_else"
+                    | "preproc_elif"
+                    | "preproc_elifdef"
+            );
+        first = false;
+        if descend {
+            let mut cursor = node.walk();
+            let children: Vec<tree_sitter::Node> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+            continue;
+        }
+        if node.kind() == "declaration" && !node.has_error() {
+            for g in globals_of(node, src, file, static_macros) {
+                if seen.insert(g.name.clone()) {
+                    out.push(g);
+                }
+            }
+        }
+    }
+}
+
+/// The variable definitions one file-scope `declaration` makes (see
+/// [`collect_globals`]): one per declarator that names an object.
+fn globals_of(
+    decl: tree_sitter::Node,
+    src: &[u8],
+    file: &str,
+    static_macros: &BTreeSet<String>,
+) -> Vec<GlobalDef> {
+    let mut cursor = decl.walk();
+    let storage: Vec<&str> = decl
+        .children(&mut cursor)
+        .filter(|n| n.kind() == "storage_class_specifier")
+        .map(|n| text(n, src))
+        .collect();
+    if storage.contains(&"static") || storage.contains(&"typedef") {
+        return Vec::new();
+    }
+    let head = text(decl, src);
+    if head
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .find(|w| !w.is_empty())
+        .is_some_and(|w| static_macros.contains(w))
+    {
+        return Vec::new();
+    }
+    let is_extern = storage.contains(&"extern");
+    let mut cursor = decl.walk();
+    let declarators: Vec<tree_sitter::Node> = decl
+        .children_by_field_name("declarator", &mut cursor)
+        .collect();
+    let Some(first) = declarators.first() else {
+        return Vec::new();
+    };
+    let specifiers = String::from_utf8_lossy(&src[decl.start_byte()..first.start_byte()]);
+    let specifiers = specifiers.split_whitespace().collect::<Vec<_>>().join(" ");
+    let span = (
+        decl.start_position().row as u32 + 1,
+        decl.end_position().row as u32 + 1,
+    );
+    let mut out = Vec::new();
+    for d in declarators {
+        let (inner, initialised) = if d.kind() == "init_declarator" {
+            match d.child_by_field_name("declarator") {
+                Some(inner) => (inner, true),
+                None => continue,
+            }
+        } else {
+            (d, false)
+        };
+        if is_extern && !initialised {
+            continue;
+        }
+        // `MACRO(name);` at file scope parses as `MACRO (name);`.
+        if inner.kind() == "parenthesized_declarator" {
+            continue;
+        }
+        let Some((name, function)) = declared_name(inner, src) else {
+            continue;
+        };
+        if function || C_KEYWORDS.contains(&name.as_str()) {
+            continue;
+        }
+        let declarator = text(inner, src).split_whitespace().collect::<Vec<_>>();
+        let signature = if specifiers.is_empty() {
+            declarator.join(" ")
+        } else {
+            format!("{specifiers} {}", declarator.join(" "))
+        };
+        out.push(GlobalDef {
+            name,
+            file: file.to_string(),
+            signature,
+            span,
+        });
+    }
+    out
+}
+
+/// The identifier a declarator declares, and whether it declares a
+/// function: the derivation nearest the name decides (`int *f(void)` is a
+/// function, `void (*hook)(int)` a pointer, `int (*t[3])(void)` an array).
+fn declared_name(declarator: tree_sitter::Node, src: &[u8]) -> Option<(String, bool)> {
+    let mut node = declarator;
+    let mut nearest: Option<&str> = None;
+    loop {
+        match node.kind() {
+            "identifier" => {
+                return Some((
+                    text(node, src).to_string(),
+                    nearest == Some("function_declarator"),
+                ))
+            }
+            kind @ ("pointer_declarator" | "array_declarator" | "function_declarator") => {
+                nearest = Some(kind);
+                node = node.child_by_field_name("declarator")?;
+            }
+            "parenthesized_declarator" | "attributed_declarator" => {
+                let mut c = node.walk();
+                let next = node
+                    .named_children(&mut c)
+                    .find(|n| n.kind() != "comment" && n.kind() != "attribute_declaration");
+                node = next?;
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Collect function definitions with their storage class, signature, span,
@@ -3344,14 +3538,29 @@ mod tests {
         let scanned = std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
-                CFrontend
-                    .scan_reporting(&target)
-                    .map(|(f, _)| f.symbols.len())
+                CFrontend.scan_reporting(&target).map(|(f, _)| {
+                    let mut all: Vec<(String, String)> = f
+                        .symbols
+                        .iter()
+                        .map(|s| (s.name.clone(), s.kind.clone()))
+                        .collect();
+                    all.sort();
+                    all
+                })
             })
             .expect("thread")
             .join()
             .expect("no overflow");
-        assert_eq!(scanned.expect("scanned"), 2);
+        // The two functions, and `x`, the variable the deep line defines.
+        let kinds = |n: &str, k: &str| (n.to_string(), k.to_string());
+        assert_eq!(
+            scanned.expect("scanned"),
+            [
+                kinds("after", "function"),
+                kinds("before", "function"),
+                kinds("x", "global")
+            ]
+        );
     }
 
     /// One name defined several times in one file sits in exclusive `#if`
@@ -3630,5 +3839,169 @@ mod tests {
         // The shape in general: the word right before the parameters names it.
         let ff = file_facts(b"int A B (void) { return 0; }\n").expect("parses");
         assert_eq!(ff.functions, ["B"]);
+    }
+
+    /// The variables of `text` as `src/v.c` (with `header` as `src/v.h`):
+    /// each global record's name and signature, in order.
+    fn globals_in(tag: &str, text: &str, header: &str) -> Vec<(String, String)> {
+        let t = TempTarget::new(tag, "[]");
+        t.write("src/v.c", text);
+        t.write("src/v.h", header);
+        let target = TargetContext::load(&t.0).expect("target loads");
+        let (facts, _) = CFrontend.scan_reporting(&target).expect("scan");
+        facts
+            .symbols
+            .iter()
+            .filter(|s| s.is_global())
+            .inspect(|s| {
+                assert_eq!(s.visibility, "public", "{s:?}");
+                assert_eq!(s.file, "src/v.c", "{s:?}");
+            })
+            .map(|s| (s.name.clone(), s.signature.clone()))
+            .collect()
+    }
+
+    fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(n, s)| ((*n).to_string(), (*s).to_string()))
+            .collect()
+    }
+
+    /// The cmark run of 2026-12-08: a file-scope variable a `.c` file
+    /// defines is a `global` symbol, its declaration without the
+    /// initialiser as its signature, whitespace collapsed.
+    #[test]
+    fn a_defined_variable_is_a_global_with_its_declaration() {
+        let got = globals_in(
+            "glob-def",
+            "typedef struct { void *(*calloc)(unsigned long, unsigned long); } cmark_mem;\n\
+             unsigned char   cmark_strbuf__initbuf[1];\n\
+             cmark_mem DEFAULT_MEM_ALLOCATOR = {0};\n\
+             const char *const names[2] = {\"a\",\n  \"b\"};\n\
+             int f(void) { return cmark_strbuf__initbuf[0]; }\n",
+            "",
+        );
+        assert_eq!(
+            got,
+            pairs(&[
+                (
+                    "cmark_strbuf__initbuf",
+                    "unsigned char cmark_strbuf__initbuf[1]"
+                ),
+                ("DEFAULT_MEM_ALLOCATOR", "cmark_mem DEFAULT_MEM_ALLOCATOR"),
+                ("names", "const char *const names[2]"),
+            ])
+        );
+    }
+
+    /// A `static` variable is the file's own: not recorded (nor one whose
+    /// head starts with a macro the project defines as `static`).
+    #[test]
+    fn a_static_variable_is_not_recorded() {
+        let got = globals_in(
+            "glob-static",
+            "#define LOCAL static\nstatic int hidden = 3;\nLOCAL int also_hidden;\nint shown;\n",
+            "",
+        );
+        assert_eq!(got, pairs(&[("shown", "int shown")]));
+    }
+
+    /// `extern T x;` declares; it defines nothing. With an initialiser it
+    /// is a definition.
+    #[test]
+    fn an_extern_declaration_is_not_recorded() {
+        let got = globals_in(
+            "glob-extern",
+            "extern int elsewhere;\nextern int here = 4;\n",
+            "",
+        );
+        assert_eq!(got, pairs(&[("here", "extern int here")]));
+    }
+
+    /// A prototype declares a function, never a variable — a pointer
+    /// return included.
+    #[test]
+    fn a_prototype_is_not_a_variable() {
+        let got = globals_in(
+            "glob-proto",
+            "int f(int a);\nchar *g(void);\nint (h)(void);\nint f(int a) { return a; }\n",
+            "",
+        );
+        assert_eq!(got, pairs(&[]));
+    }
+
+    /// A typedef names a type.
+    #[test]
+    fn a_typedef_is_not_a_variable() {
+        let got = globals_in(
+            "glob-typedef",
+            "typedef int count_t;\ntypedef void (*hook_t)(int);\ncount_t total;\n",
+            "",
+        );
+        assert_eq!(got, pairs(&[("total", "count_t total")]));
+    }
+
+    /// `int a, b;` defines two variables.
+    #[test]
+    fn two_declarators_are_two_variables() {
+        let got = globals_in("glob-two", "int a = 1, *b;\n", "");
+        assert_eq!(got, pairs(&[("a", "int a"), ("b", "int *b")]));
+    }
+
+    /// A function-pointer variable is a variable, an array of them too.
+    #[test]
+    fn a_function_pointer_variable_is_a_variable() {
+        let got = globals_in(
+            "glob-fnptr",
+            "void (*hook)(int);\nint (*table[3])(void) = {0};\n",
+            "",
+        );
+        assert_eq!(
+            got,
+            pairs(&[
+                ("hook", "void (*hook)(int)"),
+                ("table", "int (*table[3])(void)")
+            ])
+        );
+    }
+
+    /// One name defined under several `#if` branches is one record (the
+    /// first), as a function's is.
+    #[test]
+    fn a_variable_under_several_if_branches_is_one_record() {
+        let got = globals_in(
+            "glob-if",
+            "#if defined(_WIN32)\nlong tick = 1;\n#elif defined(__APPLE__)\nint tick = 2;\n\
+             #else\nshort tick;\n#endif\nint after;\n",
+            "",
+        );
+        assert_eq!(got, pairs(&[("tick", "long tick"), ("after", "int after")]));
+    }
+
+    /// A header's variable is not recorded: only what a `.c` file defines.
+    #[test]
+    fn a_headers_variable_is_not_recorded() {
+        let got = globals_in(
+            "glob-header",
+            "#include \"v.h\"\nint in_c;\n",
+            "int in_header;\nextern int declared;\n",
+        );
+        assert_eq!(got, pairs(&[("in_c", "int in_c")]));
+    }
+
+    /// A global never takes part in call resolution: a call to a
+    /// function-pointer variable stays unresolved, as before.
+    #[test]
+    fn a_call_through_a_global_is_not_a_resolved_call() {
+        let t = TempTarget::new("glob-call", "[]");
+        t.write(
+            "src/v.c",
+            "void (*hook)(int);\nvoid run(void) { hook(1); }\n",
+        );
+        let target = TargetContext::load(&t.0).expect("target loads");
+        let (facts, _) = CFrontend.scan_reporting(&target).expect("scan");
+        let call = facts.refs.iter().find(|r| r.to == "hook").expect("call");
+        assert!(!call.resolved, "{call:?}");
     }
 }

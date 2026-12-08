@@ -516,7 +516,8 @@ pub fn deny_scan_granting(
         ),
         (
             "export_name",
-            "`export_name` — exports come only from `#[no_mangle]` fns named in the ABI contract",
+            "`export_name` — exports come only from `#[no_mangle]` fns (and statics, for the variables) \
+             named in the ABI contract",
         ),
         ("link_section", "`link_section` attribute"),
         ("#[used", "`#[used]` attribute"),

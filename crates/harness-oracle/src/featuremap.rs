@@ -926,7 +926,8 @@ impl PairIndex {
     fn from_facts(facts: &Facts) -> PairIndex {
         let mut pairs: Vec<(String, String)> = Vec::new();
         let mut by_pair = BTreeMap::new();
-        for s in &facts.symbols {
+        // Functions only: a variable is never watched.
+        for s in facts.symbols.iter().filter(|s| s.is_function()) {
             let key = (s.file.clone(), s.name.clone());
             if !by_pair.contains_key(&key) {
                 by_pair.insert(key.clone(), pairs.len() as u32);
@@ -1245,8 +1246,12 @@ fn write_mirror(
              copy that many"
         )));
     }
-    let with_functions: std::collections::BTreeSet<&str> =
-        facts.symbols.iter().map(|s| s.file.as_str()).collect();
+    let with_functions: std::collections::BTreeSet<&str> = facts
+        .symbols
+        .iter()
+        .filter(|s| s.is_function())
+        .map(|s| s.file.as_str())
+        .collect();
     let mut total: u64 = 0;
     let mut times: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
     for path in walked.files {
@@ -1355,8 +1360,12 @@ fn write_mirror_files(
             paths.push((rel, path));
         }
     }
-    let with_functions: std::collections::BTreeSet<&str> =
-        facts.symbols.iter().map(|s| s.file.as_str()).collect();
+    let with_functions: std::collections::BTreeSet<&str> = facts
+        .symbols
+        .iter()
+        .filter(|s| s.is_function())
+        .map(|s| s.file.as_str())
+        .collect();
     let mut total: u64 = 0;
     let mut times: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
     for (rel, path) in &paths {

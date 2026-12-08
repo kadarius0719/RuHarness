@@ -33,7 +33,8 @@ pub fn check_words(name: &str) -> String {
 pub fn check_proves(name: &str) -> Option<&'static str> {
     Some(match name {
         "symbol-set" => {
-            "The Rust offers the same functions, under the same names, as the C it replaces."
+            "The Rust offers the same functions and shared variables, under the same names, as \
+             the C it replaces."
         }
         "capabilities" => {
             "The Rust reaches for nothing the C does not: no files, environment, clock, network \

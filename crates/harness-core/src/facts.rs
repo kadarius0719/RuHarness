@@ -32,7 +32,9 @@ pub struct FileRecord {
 pub struct SymbolRecord {
     /// Canonical unique identifier.
     pub name: String,
-    /// Symbol kind (`function` at v1; `type|global|macro` reserved).
+    /// Symbol kind: `function` ([`FUNCTION_KIND`]) or `global`
+    /// ([`GLOBAL_KIND`], a file-scope variable a `.c` file defines with
+    /// external linkage); `type|macro` reserved.
     pub kind: String,
     /// Defining file, repo-relative.
     pub file: String,
@@ -42,6 +44,25 @@ pub struct SymbolRecord {
     pub signature: String,
     /// 1-based (start_line, end_line) span in the defining file.
     pub span: (u32, u32),
+}
+
+/// The `kind` of a function's symbol record.
+pub const FUNCTION_KIND: &str = "function";
+/// The `kind` of a variable's symbol record: a file-scope variable a `.c`
+/// file defines with external linkage (other files use it by name). Always
+/// `public`; its `signature` is its C declaration without the initialiser.
+pub const GLOBAL_KIND: &str = "global";
+
+impl SymbolRecord {
+    /// A function's record (`kind` is [`FUNCTION_KIND`]).
+    pub fn is_function(&self) -> bool {
+        self.kind == FUNCTION_KIND
+    }
+
+    /// A variable's record (`kind` is [`GLOBAL_KIND`]).
+    pub fn is_global(&self) -> bool {
+        self.kind == GLOBAL_KIND
+    }
 }
 
 /// A reference edge. Field order is canonical.

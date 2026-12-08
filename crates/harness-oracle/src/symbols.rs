@@ -66,6 +66,14 @@ pub(crate) struct SymbolTable {
     pub strong: BTreeMap<String, usize>,
     /// Weak definitions (nm types `W`/`V`/`w`/`v`/`u`).
     pub weak: BTreeSet<String>,
+    /// The names nm lists as code (type `T`/`t`): what a function is
+    /// exported as. Read from the candidate's listing only (the baseline
+    /// cache does not keep it).
+    pub code: BTreeSet<String>,
+    /// The names nm lists as data — initialised, read-only, zero-filled or
+    /// common (types `D` `B` `R` `C` `G` `V`, either case): what a variable
+    /// is exported as. `S` (Mach-O's "another section") is in neither set.
+    pub data: BTreeSet<String>,
 }
 
 impl SymbolTable {
@@ -74,6 +82,20 @@ impl SymbolTable {
             self.weak.insert(name.to_string());
         } else {
             *self.strong.entry(name.to_string()).or_insert(0) += 1;
+        }
+    }
+
+    /// Note what nm's type letter `letter` says `name` is: code, data, or
+    /// neither.
+    fn note_letter(&mut self, letter: char, name: &str) {
+        match letter.to_ascii_uppercase() {
+            'T' => {
+                self.code.insert(name.to_string());
+            }
+            'D' | 'B' | 'R' | 'C' | 'G' | 'V' => {
+                self.data.insert(name.to_string());
+            }
+            _ => {}
         }
     }
 
@@ -125,8 +147,20 @@ pub(crate) struct Baseline {
 pub(crate) struct NmSymbol {
     /// Weak definition (`W`/`V`/`w`/`v`/`u`) rather than a strong one.
     pub weak: bool,
+    /// nm's type letter (`T` code, `D` data, …).
+    pub letter: char,
     /// The raw name exactly as nm printed it.
     pub name: String,
+}
+
+/// What the unit's Rust must export, as the linker names it: its functions
+/// and its exported variables (the plan's `symbols` and `variables`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Expected<'a> {
+    /// The unit's functions ([`harness_core::Unit::link_symbols`]).
+    pub functions: &'a [String],
+    /// The unit's exported variables (the plan's `variables`).
+    pub variables: &'a [String],
 }
 
 /// Everything the check needs from the verify run in progress.
@@ -144,15 +178,15 @@ pub(crate) struct SymbolCtx<'a> {
     pub rustc_version: &'a str,
 }
 
-/// Run the symbol-set check for `staticlib` against the unit's `expected`
-/// symbols. `Err` means the harness could not perform the check (nm or the
+/// Run the symbol-set check for `staticlib` against what the unit's Rust
+/// must export (`expected`: its functions and its exported variables). `Err` means the harness could not perform the check (nm or the
 /// baseline build failed); a mismatch — an unexpected/missing symbol OR a
 /// pre-main constructor section beyond the baseline — is a failed [`Check`].
 pub(crate) fn symbol_set_check(
     ctx: &SymbolCtx<'_>,
     staticlib: &Path,
     panic_abort: bool,
-    expected: &[String],
+    expected: Expected<'_>,
 ) -> Result<Check, Error> {
     let baseline = baseline_table(ctx, panic_abort)?;
     let mut candidate = defined_unmangled(ctx.runner, staticlib)?;
@@ -230,6 +264,8 @@ pub(crate) fn drop_promoted_constants(table: &mut SymbolTable, hidden: Option<&B
         |name: &String| !(is_promoted_constant(name) && hidden.is_none_or(|h| h.contains(name)));
     table.strong.retain(|name, _| keep(name));
     table.weak.retain(keep);
+    table.code.retain(keep);
+    table.data.retain(keep);
 }
 
 /// The normalized names `nm -m` shows as `private external` (Mach-O's
@@ -426,6 +462,7 @@ pub(crate) fn tabulate_unmangled(nm_output: &str, macos: bool) -> SymbolTable {
         let name = normalize(&symbol.name, macos);
         if !is_rust_mangled(name) {
             table.add(symbol.weak, name);
+            table.note_letter(symbol.letter, name);
         }
     }
     table
@@ -465,6 +502,7 @@ pub(crate) fn parse_nm(nm_output: &str) -> Vec<NmSymbol> {
         if !name.is_empty() {
             symbols.push(NmSymbol {
                 weak: matches!(t, 'W' | 'w' | 'V' | 'v' | 'u'),
+                letter: t,
                 name: name.to_string(),
             });
         }
@@ -530,13 +568,18 @@ pub(crate) fn is_rust_mangled(name: &str) -> bool {
     false
 }
 
-/// Compare `(candidate − baseline)` with the unit's symbols. A candidate
-/// name survives the subtraction when it is strongly defined more often than
-/// in the baseline, or weakly defined and unknown to the baseline.
+/// Compare `(candidate − baseline)` with what the unit's Rust must export:
+/// its functions and its exported variables. A candidate name survives the
+/// subtraction when it is strongly defined more often than in the baseline,
+/// or weakly defined and unknown to the baseline. A missing variable is
+/// named as missing like a missing function; any other exported data
+/// symbol is unexpected. Where nm's type letter says so, a variable
+/// exported as code or a function exported as data fails too. With no
+/// variables, the passing detail is the one it always was.
 pub(crate) fn compare(
     candidate: &SymbolTable,
     baseline: &SymbolTable,
-    expected: &[String],
+    expected: Expected<'_>,
 ) -> Check {
     let strong = candidate
         .strong
@@ -549,16 +592,43 @@ pub(crate) fn compare(
         .filter(|name| !baseline.weak.contains(*name) && !baseline.strong.contains_key(*name))
         .map(String::as_str);
     let exported: BTreeSet<&str> = strong.chain(weak).collect();
-    let expected: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
-    let unexpected: Vec<&str> = exported.difference(&expected).copied().collect();
-    let missing: Vec<&str> = expected.difference(&exported).copied().collect();
-    if unexpected.is_empty() && missing.is_empty() {
+    let functions: BTreeSet<&str> = expected.functions.iter().map(String::as_str).collect();
+    let variables: BTreeSet<&str> = expected.variables.iter().map(String::as_str).collect();
+    let all: BTreeSet<&str> = functions.union(&variables).copied().collect();
+    let unexpected: Vec<&str> = exported.difference(&all).copied().collect();
+    let missing: Vec<&str> = all.difference(&exported).copied().collect();
+    // A name exported as the wrong kind of symbol, where the listing's
+    // letter says so: a variable as code, a function as data.
+    fn wrong<'n>(
+        names: &BTreeSet<&'n str>,
+        other: &BTreeSet<&str>,
+        exported: &BTreeSet<&str>,
+        as_kind: &BTreeSet<String>,
+    ) -> Vec<&'n str> {
+        names
+            .iter()
+            .filter(|n| !other.contains(*n) && exported.contains(*n) && as_kind.contains(**n))
+            .copied()
+            .collect()
+    }
+    let as_code = wrong(&variables, &functions, &exported, &candidate.code);
+    let as_data = wrong(&functions, &variables, &exported, &candidate.data);
+    if unexpected.is_empty() && missing.is_empty() && as_code.is_empty() && as_data.is_empty() {
+        let kinds = if variables.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ({} function(s), {} variable(s))",
+                functions.len(),
+                variables.len()
+            )
+        };
         return Check {
             name: CHECK_NAME.into(),
             passed: true,
             detail: format!(
-                "{} exported symbol(s) match the unit's symbols exactly",
-                expected.len()
+                "{} exported symbol(s) match the unit's symbols exactly{kinds}",
+                all.len()
             ),
         };
     }
@@ -568,6 +638,18 @@ pub(crate) fn compare(
     }
     if !missing.is_empty() {
         parts.push(format!("missing: {}", list_limited(&missing)));
+    }
+    if !as_code.is_empty() {
+        parts.push(format!(
+            "exported as a function, but the C defines a variable: {}",
+            list_limited(&as_code)
+        ));
+    }
+    if !as_data.is_empty() {
+        parts.push(format!(
+            "exported as data, but the C defines a function: {}",
+            list_limited(&as_data)
+        ));
     }
     Check {
         name: CHECK_NAME.into(),
@@ -747,6 +829,14 @@ mod tests {
     use crate::testutil::{fixture_crate, TempDir, ToolBench};
     use std::path::PathBuf;
 
+    /// A unit with these functions and no variables.
+    fn fns(functions: &[String]) -> Expected<'_> {
+        Expected {
+            functions,
+            variables: &[],
+        }
+    }
+
     fn baseline_cache_path(build_root: &Path, panic_abort: bool) -> PathBuf {
         build_root
             .join(BASELINE_DIR)
@@ -818,26 +908,31 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
 
     #[test]
     fn both_platform_spellings_normalize_to_the_same_counts() {
+        // The counts and the weak names; the kind sets are checked on their own.
+        let counted = |t: &SymbolTable| (t.strong.clone(), t.weak.clone());
         let mac = tabulate_unmangled(MACOS_NM, true);
-        assert_eq!(
-            mac,
-            with_weak(
-                counts(&[
-                    "ZopfliLengthLimitedCodeLengths",
-                    "rust_eh_personality",
-                    "spaced name",
-                ]),
-                &["__isOSVersionAtLeast"]
-            )
+        let want = with_weak(
+            counts(&[
+                "ZopfliLengthLimitedCodeLengths",
+                "rust_eh_personality",
+                "spaced name",
+            ]),
+            &["__isOSVersionAtLeast"],
         );
+        assert_eq!(counted(&mac), counted(&want));
+        // T is code; S (the "spaced name" line) is neither code nor data.
+        let code: Vec<&str> = mac.code.iter().map(String::as_str).collect();
+        assert_eq!(
+            code,
+            ["ZopfliLengthLimitedCodeLengths", "rust_eh_personality"]
+        );
+        assert!(mac.data.is_empty());
         let linux = tabulate_unmangled(LINUX_NM, false);
-        assert_eq!(
-            linux,
-            with_weak(
-                counts(&["ZopfliLengthLimitedCodeLengths", "rust_eh_personality"]),
-                &["DW.ref.rust_eh_personality"]
-            )
+        let want = with_weak(
+            counts(&["ZopfliLengthLimitedCodeLengths", "rust_eh_personality"]),
+            &["DW.ref.rust_eh_personality"],
         );
+        assert_eq!(counted(&linux), counted(&want));
     }
 
     #[test]
@@ -898,7 +993,7 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
     fn compare_passes_only_on_exact_equality() {
         let base = counts(&["rust_eh_personality", "__udivti3"]);
         let cand = counts(&["rust_eh_personality", "__udivti3", "Foo", "Bar"]);
-        let ok = compare(&cand, &base, &["Foo".into(), "Bar".into()]);
+        let ok = compare(&cand, &base, fns(&["Foo".into(), "Bar".into()]));
         assert!(ok.passed, "{}", ok.detail);
         assert_eq!(ok.name, "symbol-set");
         assert_eq!(
@@ -906,12 +1001,16 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             "2 exported symbol(s) match the unit's symbols exactly"
         );
 
-        let extra = compare(&cand, &base, &["Foo".into()]);
+        let extra = compare(&cand, &base, fns(&["Foo".into()]));
         assert!(!extra.passed);
         assert!(extra.detail.contains("unexpected: Bar"), "{}", extra.detail);
         assert!(!extra.detail.contains("missing"), "{}", extra.detail);
 
-        let missing = compare(&cand, &base, &["Foo".into(), "Bar".into(), "Baz".into()]);
+        let missing = compare(
+            &cand,
+            &base,
+            fns(&["Foo".into(), "Bar".into(), "Baz".into()]),
+        );
         assert!(!missing.passed);
         assert!(
             missing.detail.contains("missing: Baz"),
@@ -919,15 +1018,106 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             missing.detail
         );
 
-        let nothing_expected = compare(&base, &base, &[]);
+        let nothing_expected = compare(&base, &base, fns(&[]));
         assert!(nothing_expected.passed, "{}", nothing_expected.detail);
+    }
+
+    /// The cmark run of 2026-12-08: the expected set is the unit's functions
+    /// AND its exported variables. The variable expected and exported
+    /// passes, with the counts after the old words; missing, it is named;
+    /// an exported static that is no variable of the unit is unexpected; a
+    /// unit with no variables keeps the old words exactly.
+    #[test]
+    fn a_units_variables_are_expected_exports() {
+        let base = counts(&["rust_eh_personality"]);
+        let fns_ = ["buf_init".to_string(), "buf_free".to_string()];
+        let vars = ["cmark_strbuf__initbuf".to_string()];
+        let unit = Expected {
+            functions: &fns_,
+            variables: &vars,
+        };
+        let mut both = counts(&[
+            "rust_eh_personality",
+            "buf_init",
+            "buf_free",
+            "cmark_strbuf__initbuf",
+        ]);
+        both.note_letter('T', "buf_init");
+        both.note_letter('T', "buf_free");
+        both.note_letter('S', "cmark_strbuf__initbuf");
+        let ok = compare(&both, &base, unit);
+        assert!(ok.passed, "{}", ok.detail);
+        assert_eq!(
+            ok.detail,
+            "3 exported symbol(s) match the unit's symbols exactly (2 function(s), 1 variable(s))"
+        );
+
+        // The private copy: the functions exported, the variable not.
+        let private = counts(&["rust_eh_personality", "buf_init", "buf_free"]);
+        let red = compare(&private, &base, unit);
+        assert!(!red.passed);
+        assert_eq!(
+            red.detail,
+            "staticlib exports differ from the unit's symbols — missing: cmark_strbuf__initbuf"
+        );
+
+        // An exported static the unit does not own.
+        let mut extra = both.clone();
+        extra.add(false, "SCRATCH");
+        extra.note_letter('D', "SCRATCH");
+        let red = compare(&extra, &base, unit);
+        assert!(!red.passed);
+        assert!(red.detail.contains("unexpected: SCRATCH"), "{}", red.detail);
+
+        // No variables: the words are the ones they always were.
+        let plain = counts(&["rust_eh_personality", "buf_init", "buf_free"]);
+        let old = compare(&plain, &base, fns(&fns_));
+        assert_eq!(
+            old.detail,
+            "2 exported symbol(s) match the unit's symbols exactly"
+        );
+    }
+
+    /// Where nm's letter says so, a variable exported as code, or a function
+    /// exported as data, is red although the names match.
+    #[test]
+    fn a_name_exported_as_the_wrong_kind_fails() {
+        let base = SymbolTable::default();
+        let fns_ = ["run".to_string()];
+        let vars = ["table".to_string()];
+        let unit = Expected {
+            functions: &fns_,
+            variables: &vars,
+        };
+        let mut swapped = counts(&["run", "table"]);
+        swapped.note_letter('D', "run");
+        swapped.note_letter('T', "table");
+        let red = compare(&swapped, &base, unit);
+        assert!(!red.passed);
+        assert_eq!(
+            red.detail,
+            "staticlib exports differ from the unit's symbols — exported as a function, but the \
+             C defines a variable: table; exported as data, but the C defines a function: run"
+        );
+        // `S` (another section) says neither.
+        let mut other = counts(&["run", "table"]);
+        other.note_letter('T', "run");
+        other.note_letter('S', "table");
+        assert!(compare(&other, &base, unit).passed);
+        // The letters come from the nm listing.
+        let table = tabulate_unmangled(
+            "0000000000000000 T _run\n0000000000000010 S _table\n0000000000000020 D _data\n",
+            true,
+        );
+        assert!(table.code.contains("run") && !table.code.contains("table"));
+        assert!(table.data.contains("data") && !table.data.contains("table"));
     }
 
     #[test]
     fn a_second_definition_of_a_baseline_name_is_still_unexpected() {
         let base = counts(&["memcpy", "rust_eh_personality"]);
         let cand = counts(&["memcpy", "memcpy", "rust_eh_personality", "Foo"]);
-        let check = compare(&cand, &base, &["Foo".into()]);
+        let check = compare(&cand, &base, fns(&["Foo".into()]));
         assert!(!check.passed);
         assert!(
             check.detail.contains("unexpected: memcpy"),
@@ -948,12 +1138,12 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             counts(&["rust_eh_personality", "Foo"]),
             &["DW.ref.rust_eh_personality"],
         );
-        let check = compare(&cand, &base, &["Foo".into()]);
+        let check = compare(&cand, &base, fns(&["Foo".into()]));
         assert!(check.passed, "{}", check.detail);
 
         // A weak name the baseline has never heard of is still an export …
         let cand = with_weak(counts(&["rust_eh_personality", "Foo"]), &["sneaky_weak"]);
-        let check = compare(&cand, &base, &["Foo".into()]);
+        let check = compare(&cand, &base, fns(&["Foo".into()]));
         assert!(
             check.detail.contains("unexpected: sneaky_weak"),
             "{}",
@@ -963,7 +1153,7 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
         // … and a STRONG definition of a name the baseline only defines
         // weakly is an override, not a duplicate.
         let cand = counts(&["rust_eh_personality", "Foo", "DW.ref.rust_eh_personality"]);
-        let check = compare(&cand, &base, &["Foo".into()]);
+        let check = compare(&cand, &base, fns(&["Foo".into()]));
         assert!(
             check
                 .detail
@@ -974,20 +1164,24 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
 
         // The unit's own symbol may be weak or strong.
         let cand = with_weak(counts(&["rust_eh_personality"]), &["Foo"]);
-        assert!(compare(&cand, &base, &["Foo".into()]).passed);
+        assert!(compare(&cand, &base, fns(&["Foo".into()])).passed);
     }
 
     #[test]
     fn failure_detail_lists_at_most_ten_names_per_side() {
         let names: Vec<String> = (0..14).map(|i| format!("sym{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let check = compare(&counts(&refs), &SymbolTable::default(), &[]);
+        let check = compare(&counts(&refs), &SymbolTable::default(), fns(&[]));
         assert!(!check.passed);
         assert!(check.detail.contains("sym09"), "{}", check.detail);
         assert!(!check.detail.contains("sym10"), "{}", check.detail);
         assert!(check.detail.contains("(+4 more)"), "{}", check.detail);
 
-        let check = compare(&SymbolTable::default(), &SymbolTable::default(), &names);
+        let check = compare(
+            &SymbolTable::default(),
+            &SymbolTable::default(),
+            fns(&names),
+        );
         assert!(check.detail.contains("missing: sym00"), "{}", check.detail);
         assert!(check.detail.contains("(+4 more)"), "{}", check.detail);
     }
@@ -1121,7 +1315,7 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             &ctx,
             &lib,
             true,
-            &["tune_a".to_string(), "tune_b".to_string()],
+            fns(&["tune_a".to_string(), "tune_b".to_string()]),
         )
         .expect("check runs");
         assert!(check.passed, "{}", check.detail);
@@ -1141,8 +1335,8 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             "#[no_mangle]\npub extern \"C\" fn unit_add(a: i32, b: i32) -> i32 { a.wrapping_add(b) }\n",
         );
         let lib = bench.build(&good);
-        let check =
-            symbol_set_check(&ctx, &lib, false, &["unit_add".to_string()]).expect("check runs");
+        let check = symbol_set_check(&ctx, &lib, false, fns(&["unit_add".to_string()]))
+            .expect("check runs");
         assert!(check.passed, "{}", check.detail);
 
         // The same lib against a plan that owns a symbol it does not define.
@@ -1150,7 +1344,7 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             &ctx,
             &lib,
             false,
-            &["unit_add".to_string(), "unit_sub".to_string()],
+            fns(&["unit_add".to_string(), "unit_sub".to_string()]),
         )
         .expect("check runs");
         assert!(!check.passed);
@@ -1168,8 +1362,8 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
              #[no_mangle]\npub extern \"C\" fn sneaky_helper() -> i32 { 7 }\n",
         );
         let lib = bench.build(&extra);
-        let check =
-            symbol_set_check(&ctx, &lib, false, &["unit_add".to_string()]).expect("check runs");
+        let check = symbol_set_check(&ctx, &lib, false, fns(&["unit_add".to_string()]))
+            .expect("check runs");
         assert!(!check.passed);
         assert!(
             check.detail.contains("unexpected: sneaky_helper"),
@@ -1186,8 +1380,8 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
              #[export_name = \"malloc\"]\npub extern \"C\" fn forged_alloc(_n: usize) -> *mut u8 { core::ptr::null_mut() }\n",
         );
         let lib = bench.build(&shadow);
-        let check =
-            symbol_set_check(&ctx, &lib, false, &["unit_add".to_string()]).expect("check runs");
+        let check = symbol_set_check(&ctx, &lib, false, fns(&["unit_add".to_string()]))
+            .expect("check runs");
         assert!(!check.passed);
         assert!(
             check.detail.contains("unexpected: malloc, printf"),
@@ -1212,7 +1406,7 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
         assert!(manifest_sets_panic_abort(&manifest));
         let lib = bench.build(&krate);
         let check =
-            symbol_set_check(&ctx, &lib, true, &["unit_neg".to_string()]).expect("check runs");
+            symbol_set_check(&ctx, &lib, true, fns(&["unit_neg".to_string()])).expect("check runs");
         assert!(check.passed, "{}", check.detail);
         assert!(baseline_cache_path(bench.build_root(), true).exists());
         assert!(!baseline_cache_path(bench.build_root(), false).exists());
@@ -1441,11 +1635,11 @@ Idx Name             Size     VMA              Type
         // set is exactly `unit_add` (the initializer is a mangled local).
         let symbols = defined_unmangled(ctx.runner, &lib).expect("nm");
         let base = baseline_table(&ctx, false).expect("baseline");
-        assert!(compare(&symbols, &base.symbols, &["unit_add".to_string()]).passed);
+        assert!(compare(&symbols, &base.symbols, fns(&["unit_add".to_string()])).passed);
 
         // The full check catches the constructor.
-        let check =
-            symbol_set_check(&ctx, &lib, false, &["unit_add".to_string()]).expect("check runs");
+        let check = symbol_set_check(&ctx, &lib, false, fns(&["unit_add".to_string()]))
+            .expect("check runs");
         assert!(!check.passed, "{}", check.detail);
         assert!(
             check

@@ -174,7 +174,9 @@ impl CTreeSitterSuite {
         let mut publics: BTreeSet<&str> = BTreeSet::new();
         let mut statics: BTreeSet<(&str, &str)> = BTreeSet::new();
         let mut symbol_by_name: BTreeMap<&str, &SymbolRecord> = BTreeMap::new();
-        for s in &facts.symbols {
+        // Functions only: a variable (`global` record) is no call's target
+        // and no function passed as a value.
+        for s in facts.symbols.iter().filter(|s| s.is_function()) {
             symbol_by_name.insert(s.name.as_str(), s);
             match s.name.rsplit_once("::") {
                 Some((file, short)) => {

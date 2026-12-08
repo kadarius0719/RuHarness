@@ -100,6 +100,15 @@ fail the driver, and surviving mutants are reported back to you by line and func
 /// The `[DRIVER CONTRACT]` section body.
 const DRIVER_CONTRACT: &str = driver_contract!();
 
+/// The `[ABI CONTRACT]` words before the variables' declarations, for a
+/// unit that owns exported variables (the plan's `variables`); every other
+/// unit's request is byte for byte what it was.
+const DRIVER_VARIABLES: &str = "\
+The unit also owns these exported variables (a bare name means: read its declaration in \
+[C SOURCE]). They are not symbols to call, and the rule that unit symbols may only be called \
+does not apply to them: the driver may use them the way the program's own code does — through \
+the unit's headers and their macros, or by name — and it need not use them at all.";
+
 /// The `[DRIVER FILES]` section body: present ONLY for a unit with the file
 /// grant ([`harness_core::grants::file_grant`]: its C opens files), directly
 /// after `[DRIVER CONTRACT]`, lifting the contract's rule against files for
@@ -344,6 +353,7 @@ fn pinned_sections(
         unit,
         "C signatures of the unit's external functions:",
         "Symbols the driver must call — every one, many times:",
+        DRIVER_VARIABLES,
         &crate::trajectory::source_nonce(&unit.id, sources),
     )?);
     out.push_str(&c_source_section(&unit.id, sources)?);
@@ -1274,6 +1284,29 @@ return 0;\n}\n";
         assert!(source.contains(&format!("<c_source_{nonce} path=\"src/unit.h\"")));
         assert_eq!(source.matches('<').count(), 4, "only the delimiter tags");
         assert_eq!(user.matches("\n[TASK]\n").count(), 1);
+    }
+
+    /// A unit that owns exported variables: the driver writer is told they
+    /// exist and that the test program may use them as the program's own
+    /// code does; without them its request is what it was.
+    #[test]
+    fn the_driver_request_names_the_units_variables_only_when_it_has_some() {
+        let mut fx = fixture("prompt-vars");
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&fx, &provider, &FakeJudge::with(vec![green()]), 0).unwrap();
+        assert!(!seen.borrow()[0].user.contains("exported variables"));
+        fx.plan.units[0].variables = vec!["counter".into()];
+        fx.plan.units[0].variable_interface = vec!["int counter".into()];
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&fx, &provider, &FakeJudge::with(vec![green()]), 0).unwrap();
+        let user = seen.borrow()[0].user.clone();
+        let abi = section(&user, "ABI CONTRACT");
+        assert!(abi.contains(DRIVER_VARIABLES), "{abi}");
+        assert!(abi.contains("the way the program's own code does"), "{abi}");
+        assert!(
+            abi.contains("kind=\"variables\" trust=\"untrusted\">\n\"int counter\"\n"),
+            "{abi}"
+        );
     }
 
     #[test]

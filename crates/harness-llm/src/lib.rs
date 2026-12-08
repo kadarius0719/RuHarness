@@ -60,8 +60,8 @@ pub use emission::{deny_scan, parse_emission, EmissionResult};
 pub use migrate::{
     candidate_lib_rs, candidate_manifest, human_edit_hash, record_human_attempt, run_migration,
     sys_items, validate_note, HumanEdit, MigrateParams, MigrationOutcome, SteerArgs,
-    CANDIDATE_LIB_RS, CANDIDATE_LIB_RS_WITH_SYS, MAX_HUMAN_NOTE_BYTES, MAX_STEER_NOTE_BYTES,
-    SYS_PATH, SYS_RS,
+    CANDIDATE_LIB_RS, CANDIDATE_LIB_RS_WITH_SYS, EXPORTED_STATIC_FORM, MAX_HUMAN_NOTE_BYTES,
+    MAX_STEER_NOTE_BYTES, SYS_PATH, SYS_RS,
 };
 pub use progress::Progress;
 pub use providers::{checked_complete, ProviderProfile, ResolvedProvider};

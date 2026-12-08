@@ -92,6 +92,24 @@ the all-C program not building stays an error.
   compiler-made, not an export, and is not reported (the spike's side finding; any large piece
   can produce one).
 
+**As built 2026-12-08: a piece's exported variables.** cmark showed that a piece's interface is
+not only functions: `buffer.c` defines `unsigned char cmark_strbuf__initbuf[1]`, which a header
+macro hands out to seven other files that compare a buffer's pointer with its address, and
+`cmark.c` defines `cmark_mem DEFAULT_MEM_ALLOCATOR`, used by `blocks.c` and `node.c`. The model
+was told to export the functions only, kept a private copy, every check of the piece went
+green, and the program then did not link. Now the scan records such a variable (`kind =
+"global"`), the plan gives the piece `variables` and `variable_interface` (the build names them
+when the project map holds the piece's files), the Rust request's `[ABI CONTRACT]` lists their
+declarations and prescribes one form — `#[no_mangle] pub static mut NAME: CType = INITIAL;` in
+`src/ffi.rs` beside the exported functions, the address taken with `&raw const` / `&raw mut`,
+never a private copy — and "same exports" expects the functions and the variables, naming a
+missing one. The test program may use the variables as the program's own code does (the
+driver-shape check allows a reference to one). A piece's dependencies are still its callees'
+functions only: a variable of another piece is no dependency, and the import rule does not
+look at it. Known limit: nothing checks that the Rust static has the C variable's size or
+layout — a static too small would pass "same exports" and fail, if at all, only in a run.
+SCHEMAS "Exported variables" is the contract.
+
 ## 4. Freshness: a changed callee makes the caller out of date
 
 A verdict's inputs (`oracle-latest.json`, SCHEMAS "verdict inputs") gain `dependencies`: the

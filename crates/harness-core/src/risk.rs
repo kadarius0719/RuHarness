@@ -73,17 +73,20 @@ pub fn score_units(
     let mut out: Vec<UnitRisk> = Vec::with_capacity(plan.units.len());
     for unit in &plan.units {
         // Signature pointer density: '*' occurrences in the unit's public
-        // symbol signatures (documented proxy until a typed frontend).
+        // function signatures (documented proxy until a typed frontend);
+        // size, its functions' lines. Its variables (`global` records)
+        // count for neither: the scores stay what they were before the scan
+        // recorded them.
         let sig_stars: u32 = facts
             .symbols
             .iter()
-            .filter(|s| unit.files.contains(&s.file) && s.visibility == "public")
+            .filter(|s| s.is_function() && unit.files.contains(&s.file) && s.visibility == "public")
             .map(|s| s.signature.matches('*').count() as u32)
             .sum();
         let loc: u32 = facts
             .symbols
             .iter()
-            .filter(|s| unit.files.contains(&s.file))
+            .filter(|s| s.is_function() && unit.files.contains(&s.file))
             .map(|s| s.span.1.saturating_sub(s.span.0) + 1)
             .sum();
 

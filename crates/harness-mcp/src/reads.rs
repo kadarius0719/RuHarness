@@ -492,6 +492,17 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
     // validated or stale — the chat asks for one before a migrate.
     v["driver"] = json!(u.driver.word());
     v["blind_hand_off_pending"] = Value::Bool(blind_pending(snapshot, u) > 0);
+    // The exported variables the piece owns (the plan's `variables`): its
+    // Rust must export each under its C name. Absent for a piece with none.
+    if !u.unit.variables.is_empty() {
+        v["variables"] = Value::Array(
+            u.unit
+                .variable_declarations()
+                .into_iter()
+                .map(|(_, line)| short("variable declaration", line))
+                .collect(),
+        );
+    }
     // A piece whose C uses what the rules cannot grant stays C: the
     // harness's own sentence (DECISIONS 2026-11-28), so the chat never asks
     // for it. Absent for every other piece.

@@ -59,8 +59,9 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
 Written only by `harness scan` (full regeneration, byte-identical on no-op).
 Non-scanner facts (detector findings, agent annotations) will live in separate files
 when their writers land (M2) — the reserved record kinds `annotation`, and symbol
-kinds `type|global|macro`, ref kinds `type_use|global_read|global_write` are prose
-reservations, not shipped variants.
+kinds `type|macro`, ref kinds `type_use|global_read|global_write` are prose
+reservations, not shipped variants. The symbol kind `global` is written since 2026-12-08
+(below).
 
 Line 1 (frozen version-detection preamble — `k`, `schema`, `schema_version` will
 never move or rename):
@@ -86,6 +87,21 @@ Records (sorted by the per-kind keys, kinds in this order: `file`, `symbol`, `re
   name (libc/externals).
 - Known gap (recorded): calls through function pointers are invisible to the C
   frontend (M2 detector material).
+- `symbol.kind`: `function`, or `global` (2026-12-08, the cmark run: `buffer.c`'s
+  `cmark_strbuf__initbuf`, used by seven other files through a header macro). A `global`
+  record is a file-scope variable DEFINITION with external linkage in a `.c` file:
+  `visibility` is always `public`, `name` its plain name, `signature` its C declaration
+  without the initialiser, whitespace collapsed (`unsigned char cmark_strbuf__initbuf[1]`,
+  `cmark_mem DEFAULT_MEM_ALLOCATOR`), `span` the declaration's lines. Not recorded: a
+  `static` one (or one whose head starts with a macro the project defines as `static`), an
+  `extern T x;` with no initialiser (a declaration), a prototype, a typedef, anything a
+  header defines, a declaration under a parse error, and `MACRO(name);` (it parses as
+  `T (x);`). `int a, b;` is two records; a function-pointer variable (`void (*hook)(int);`)
+  is one; the same name under several `#if` branches is one (the first). A global is never
+  a call's target (`resolved` stays false for a call through a function-pointer variable).
+  Every reader of the symbols that means functions filters to `kind = "function"`: the
+  planner's pieces and dependencies, the detectors, the risk score, the features map and
+  its probe, the cockpit's pairs and lists, the import rule of the capabilities check.
 
 ## plan.toml (committed; multi-writer, reconciled — never regenerated)
 
@@ -110,6 +126,12 @@ build_only = ["LZ4_XXH32"]    # present only when non-empty: functions the build
 link_names = { XXH32 = "LZ4_XXH32" }  # present only when non-empty: the functions this build
                           # compiles under a prefixed name, source name to built name (the
                           # renamed ones only); both sides C names, else the plan is refused
+variables = ["cmark_strbuf__initbuf"]  # present only when non-empty: the exported variables
+                          # the unit's files define (C names, else the plan is refused); its
+                          # Rust must export each
+variable_interface = ["unsigned char cmark_strbuf__initbuf[1]"]  # with `variables` only:
+                          # each one's C declaration, same order; a bare name when the scan
+                          # did not find it (the build defines it through a macro)
 depends_on = []           # unit ids
 test_strategy = "..."
 done_criteria = "..."
@@ -151,6 +173,29 @@ replaces = ["src/zopfli/katajainen.c"]
   linker, a compiled object or the names a model writes its `extern` and `#[no_mangle]`
   from asks `Unit::link_name` / `Unit::link_symbols` ("Renamed functions" under "What the
   Rust may call").
+- **Exported variables (2026-12-08).** `symbols` and `interface` are functions only. A
+  unit's `variables` / `variable_interface` are written and reconciled with them: the
+  scan's `global` records in the unit's files; with a project map whose record holds
+  every file of the unit, the build names them (`planner::keep_built_variables`) — the
+  non-function symbols (`data`, `read-only`, `bss`, `common`) its compiled files define,
+  the scan's order first and then the names only the build has, sorted, each with the
+  scan's declaration or, for a name the scan did not find, the bare name. Every exported
+  variable is listed and required, used elsewhere or not. Both keys are written only when
+  the unit has a variable, so a plan without any keeps its bytes; a change of the names
+  has its line (`unit <id>: owns the exported variable(s) <names> — its Rust must export
+  them too`; gone: `unit <id>: no longer owns exported variables (<names> before)`). A
+  file that defines variables and no function cuts no piece, and a variable makes no
+  dependency. `Unit::link_exports` is the functions (as the link names them) then the
+  variables. The Rust request's `[ABI CONTRACT]` and the test program's carry a
+  `variables` block after the symbols for such a unit only (every other unit's request
+  keeps its bytes): the Rust request prescribes one form,
+  `#[allow(non_upper_case_globals)] #[no_mangle] pub static mut NAME: CType = INITIAL;`
+  in `src/ffi.rs` beside the exported functions (`harness_llm::EXPORTED_STATIC_FORM`,
+  compiled with the harness's own `src/lib.rs` in harness-oracle's
+  `tests/shared_variable.rs`), the address taken with `&raw const` / `&raw mut`, never a
+  private copy; the test program's says it may use them as the program's own code does.
+  `harness_unit` (MCP) lists their declarations as `unit.variables`. Known limit: nothing
+  checks that the Rust static has the C variable's size or layout.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 
@@ -493,8 +538,16 @@ shadowing forging green — all fixed below).
   the candidate staticlib's defined external symbols that are not Rust-mangled, minus
   a baseline captured from an empty harness-owned crate built with the same
   toolchain, must equal the unit's `symbols` exactly (as the link names them: a function
-  in the plan's `link_names` by its built name). A candidate exporting `printf`,
-  `malloc`, or any other extra global cannot go green. The same check rejects
+  in the plan's `link_names` by its built name) plus its `variables` (2026-12-08). A
+  candidate exporting `printf`, `malloc`, or any other extra global — an exported static
+  that is not one of the unit's variables included — cannot go green; a missing variable
+  is named as missing (`staticlib exports differ from the unit's symbols — missing:
+  cmark_strbuf__initbuf`). From the candidate's nm type letter, a variable exported as
+  code (`T`) or a function exported as data (`D` `B` `R` `C` `G` `V`) is red too
+  (`exported as a function, but the C defines a variable: …` / `exported as data, but the
+  C defines a function: …`; `S`, Mach-O's other sections, says neither). Green reads `<n>
+  exported symbol(s) match the unit's symbols exactly`, with ` (<f> function(s), <v>
+  variable(s))` after it only for a unit with variables. The same check rejects
   **pre-main constructors**: symbols placed in `__mod_init_func` / `__mod_term_func` /
   `__init_offsets` (macOS) or `.init_array` / `.fini_array` / `.ctors` / `.dtors`
   (Linux, when `objdump` is allowlisted and available) beyond the baseline's count —
@@ -813,7 +866,9 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   no `asm!`/`global_asm!`/`naked_asm!` anywhere in `src/`. `std::thread::local` is
   exempt (`thread_local!`). No candidate member found → fails closed.
 - **`driver-shape`** (the driver is target-owned or model-written): compiled alone,
-  its object defines exactly `main`; its undefined symbols ⊆ unit symbols ∪ a fixed
+  its object defines exactly `main`; its undefined symbols ⊆ unit symbols ∪ the unit's
+  exported variables (2026-12-08: the test program may use them as the program's own code
+  does; the source lint's callee-only rule is for the functions) ∪ a fixed
   libc allowlist (stdout/stderr printing, pure mem*/str*, malloc family, abs/div,
   libm, ctype, errno, compiler-emitted fortify/stack-protector names — fortify only
   as `__<allowed>_chk`); no weak references; plus a tree-sitter source lint (no asm,

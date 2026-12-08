@@ -58,21 +58,25 @@ fn compute_units_with(
     facts: &Facts,
     closure_of: &mut dyn FnMut(&[String]) -> Vec<String>,
 ) -> Result<Vec<ComputedUnit>, Error> {
-    // Which file defines each symbol (canonical id -> file).
+    // Which file defines each function (canonical id -> file). A variable
+    // (a `global` record) is no call's target and cuts no piece.
     let sym_file: BTreeMap<&str, &str> = facts
         .symbols
         .iter()
+        .filter(|s| s.is_function())
         .map(|s| (s.name.as_str(), s.file.as_str()))
         .collect();
 
-    // Unit-seed files: those defining >= 1 public symbol — never a header,
-    // which no compile builds on its own: a function written in one is a
-    // copy in every file that includes it (docs/HEADER-FUNCTIONS-DESIGN.md
-    // §3), and a piece cut from the header alone has nothing to test.
+    // Unit-seed files: those defining >= 1 public function — never a
+    // header, which no compile builds on its own: a function written in one
+    // is a copy in every file that includes it
+    // (docs/HEADER-FUNCTIONS-DESIGN.md §3), and a piece cut from the header
+    // alone has nothing to test. A file that defines variables and no
+    // function is no piece either: its test program would call nothing.
     let unit_files: BTreeSet<&str> = facts
         .symbols
         .iter()
-        .filter(|s| s.visibility == "public" && !is_header(&s.file))
+        .filter(|s| s.is_function() && s.visibility == "public" && !is_header(&s.file))
         .map(|s| s.file.as_str())
         .collect();
 
@@ -143,10 +147,18 @@ fn compute_units_with(
         let files: Vec<String> = scc.iter().map(|f| f.to_string()).collect();
         let mut symbols = Vec::new();
         let mut interface = Vec::new();
+        let mut variables = Vec::new();
+        let mut variable_interface = Vec::new();
         for s in &facts.symbols {
-            if s.visibility == "public" && scc.iter().any(|f| *f == s.file) {
+            if s.visibility != "public" || !scc.iter().any(|f| *f == s.file) {
+                continue;
+            }
+            if s.is_function() {
                 symbols.push(s.name.clone());
                 interface.push(s.signature.clone());
+            } else if s.is_global() {
+                variables.push(s.name.clone());
+                variable_interface.push(s.signature.clone());
             }
         }
         let closure = closure_of(&files);
@@ -168,6 +180,8 @@ fn compute_units_with(
             not_built: Vec::new(),
             build_only: Vec::new(),
             link_names: BTreeMap::new(),
+            variables,
+            variable_interface,
             depends_on: Vec::new(), // filled below once all ids exist
             source_hash: hash::file_set_hash(&pairs),
         });
@@ -316,6 +330,13 @@ fn prefix_rename(
     fits.next().is_none().then_some(first)
 }
 
+/// One symbol a compiled file defines, as the project map records it.
+#[derive(Deserialize)]
+struct Defined {
+    name: String,
+    kind: String,
+}
+
 /// The largest project map [`built_functions`] reads.
 const MAX_BUILT_MAP_BYTES: u64 = 256 << 20;
 
@@ -326,11 +347,24 @@ const MAX_BUILT_MAP_BYTES: u64 = 256 << 20;
 /// it is left out and its unit planned from the scan alone). `Ok(None)` when
 /// `root` has no map; `Err` with one line when the map cannot be read.
 pub fn built_functions(root: &Path) -> Result<Option<BTreeMap<String, BTreeSet<String>>>, String> {
-    #[derive(Deserialize)]
-    struct Defined {
-        name: String,
-        kind: String,
-    }
+    built_symbols(root).map(|b| b.map(|b| b.functions))
+}
+
+/// What the project map says each compiled file defines, split as the plan
+/// needs it ([`built_symbols`]): file path to names, for the same files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Built {
+    /// The function names each file's object defines ([`keep_built`]).
+    pub functions: BTreeMap<String, BTreeSet<String>>,
+    /// The other names each file's object defines — kinds `data`,
+    /// `read-only`, `bss`, `common`: its exported variables
+    /// ([`keep_built_variables`]).
+    pub variables: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// [`built_functions`], with the variables each compiled file defines
+/// beside its functions, from one read of the map.
+pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
     #[derive(Deserialize)]
     struct File {
         path: String,
@@ -358,7 +392,7 @@ pub fn built_functions(root: &Path) -> Result<Option<BTreeMap<String, BTreeSet<S
     let bytes = crate::ledger::read_regular(&path, MAX_BUILT_MAP_BYTES)
         .map_err(|e| unreadable(e.to_string()))?;
     let map: Map = serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
-    let mut built = BTreeMap::new();
+    let mut built = Built::default();
     for file in map.files {
         if file.compiled.as_ref().and_then(|c| c.as_str()) != Some("ok") {
             continue;
@@ -367,15 +401,69 @@ pub fn built_functions(root: &Path) -> Result<Option<BTreeMap<String, BTreeSet<S
         if on_disk.ok() != Some(file.bytes) {
             continue;
         }
-        let names: BTreeSet<String> = file
+        let (functions, variables): (Vec<Defined>, Vec<Defined>) = file
             .defined_symbols
             .into_iter()
-            .filter(|d| d.kind == "function")
+            .partition(|d| d.kind == "function");
+        let variables: BTreeSet<String> = variables
+            .into_iter()
+            .filter(|d| matches!(d.kind.as_str(), "data" | "read-only" | "bss" | "common"))
             .map(|d| d.name)
             .collect();
-        built.insert(file.path, names);
+        built.functions.insert(
+            file.path.clone(),
+            functions.into_iter().map(|d| d.name).collect(),
+        );
+        built.variables.insert(file.path, variables);
     }
     Ok(Some(built))
+}
+
+/// Let the build be the authority on a unit's exported variables: for a
+/// unit whose files all compiled ([`built_symbols`]), its `variables` are
+/// the non-function names its files' objects define — the scan's order
+/// first, then any name the scan did not find (one a macro makes), sorted —
+/// each with the scan's declaration when the scan found it among the unit's
+/// files, else the bare name. A unit with a file the map does not hold
+/// keeps the scan's public globals.
+pub fn keep_built_variables(
+    units: &mut [ComputedUnit],
+    built: &BTreeMap<String, BTreeSet<String>>,
+    facts: &Facts,
+) {
+    for unit in units.iter_mut() {
+        let mut defined: BTreeSet<&str> = BTreeSet::new();
+        let mut all_built = !unit.files.is_empty();
+        for f in &unit.files {
+            match built.get(f) {
+                Some(names) => defined.extend(names.iter().map(String::as_str)),
+                None => all_built = false,
+            }
+        }
+        if !all_built {
+            continue;
+        }
+        let scanned: Vec<(&str, &str)> = facts
+            .symbols
+            .iter()
+            .filter(|s| s.is_global() && unit.files.contains(&s.file))
+            .map(|s| (s.name.as_str(), s.signature.as_str()))
+            .collect();
+        let mut variables = Vec::new();
+        let mut lines = Vec::new();
+        for (name, line) in &scanned {
+            if defined.remove(name) && !variables.iter().any(|v| v == name) {
+                variables.push(name.to_string());
+                lines.push(line.to_string());
+            }
+        }
+        for name in defined {
+            variables.push(name.to_string());
+            lines.push(name.to_string());
+        }
+        unit.variables = variables;
+        unit.variable_interface = lines;
+    }
 }
 
 /// A header by its extension (`.h`, `.hh`, `.hpp`, `.hxx`): a file no
@@ -555,6 +643,8 @@ mod tests {
             not_built: Vec::new(),
             build_only: Vec::new(),
             link_names: BTreeMap::new(),
+            variables: Vec::new(),
+            variable_interface: Vec::new(),
             depends_on: Vec::new(),
             source_hash: String::new(),
         }
@@ -769,6 +859,129 @@ mod tests {
         let err = built_functions(&root).unwrap_err();
         assert!(err.contains("could not be read"), "{err}");
         assert!(!err.contains('\n'), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn record(name: &str, kind: &str, file: &str, signature: &str) -> crate::facts::SymbolRecord {
+        crate::facts::SymbolRecord {
+            name: name.into(),
+            kind: kind.into(),
+            file: file.into(),
+            visibility: "public".into(),
+            signature: signature.into(),
+            span: (1, 1),
+        }
+    }
+
+    /// cmark's shape (the run of 2026-12-08): buffer.c defines a variable
+    /// and functions, blocks.c calls them. The variable is the unit's, in
+    /// `variables` with its declaration; it is never in `symbols`, never
+    /// cuts a piece of its own and never makes a dependency.
+    fn shared_facts() -> Facts {
+        Facts {
+            frontend: "test".into(),
+            files: ["buffer.c", "blocks.c", "data.c"]
+                .iter()
+                .map(|p| crate::facts::FileRecord {
+                    path: (*p).into(),
+                    hash: String::new(),
+                    includes: Vec::new(),
+                })
+                .collect(),
+            symbols: vec![
+                record("buf_init", "function", "buffer.c", "void buf_init(void)"),
+                record("initbuf", "global", "buffer.c", "unsigned char initbuf[1]"),
+                record("parse", "function", "blocks.c", "int parse(void)"),
+                // A file with variables and no function cuts no piece.
+                record("table", "global", "data.c", "const int table[4]"),
+            ],
+            refs: vec![crate::facts::RefRecord {
+                from: "parse".into(),
+                file: "blocks.c".into(),
+                to: "buf_init".into(),
+                refkind: "call".into(),
+                resolved: true,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_unit_gets_the_variables_its_files_define_and_never_in_symbols() {
+        let units = compute_units(&shared_facts()).unwrap();
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-buffer", "u-blocks"]);
+        let buffer = &units[0];
+        assert_eq!(buffer.symbols, ["buf_init"]);
+        assert_eq!(buffer.interface, ["void buf_init(void)"]);
+        assert_eq!(buffer.variables, ["initbuf"]);
+        assert_eq!(buffer.variable_interface, ["unsigned char initbuf[1]"]);
+        let blocks = &units[1];
+        assert_eq!(blocks.symbols, ["parse"]);
+        assert!(blocks.variables.is_empty());
+        assert_eq!(blocks.depends_on, ["u-buffer"]);
+        for u in &units {
+            assert!(!u.symbols.iter().any(|s| s == "initbuf" || s == "table"));
+        }
+    }
+
+    /// With the built map, the build names a unit's variables: a scanned
+    /// variable the build does not define goes, one only the build defines
+    /// (made through a macro) comes with its bare name; the scan's
+    /// declarations are kept for the rest. A unit with a file the map does
+    /// not hold keeps the scan's.
+    #[test]
+    fn the_built_map_filters_and_adds_a_units_variables() {
+        let facts = Facts {
+            symbols: {
+                let mut s = shared_facts().symbols;
+                s.push(record("unbuilt", "global", "buffer.c", "int unbuilt"));
+                s
+            },
+            ..shared_facts()
+        };
+        let mut units = compute_units(&facts).unwrap();
+        assert_eq!(units[0].variables, ["initbuf", "unbuilt"]);
+        keep_built_variables(
+            &mut units,
+            &built(&[("buffer.c", &["initbuf", "MACRO_made"])]),
+            &facts,
+        );
+        assert_eq!(units[0].variables, ["initbuf", "MACRO_made"]);
+        assert_eq!(
+            units[0].variable_interface,
+            ["unsigned char initbuf[1]", "MACRO_made"]
+        );
+        // blocks.c is not in the map: the scan's (none) stay.
+        assert!(units[1].variables.is_empty());
+        let mut lone = compute_units(&facts).unwrap();
+        keep_built_variables(&mut lone, &built(&[]), &facts);
+        assert_eq!(lone[0].variables, ["initbuf", "unbuilt"]);
+    }
+
+    /// The map's reader puts every data kind with the variables, never a
+    /// function; [`built_functions`] reads the same functions as before.
+    #[test]
+    fn built_symbols_splits_functions_from_variables() {
+        let root = scratch("vars");
+        std::fs::write(root.join("a.c"), "12345").unwrap();
+        let map = r#"{"schema": "ruharness-project-map", "files": [
+            {"path": "a.c", "compiled": "ok", "bytes": 5,
+             "defined_symbols": [{"name": "fa", "kind": "function"},
+                                 {"name": "table", "kind": "read-only"},
+                                 {"name": "counter", "kind": "data"},
+                                 {"name": "zeroed", "kind": "bss"},
+                                 {"name": "shared", "kind": "common"}]}
+        ]}"#;
+        std::fs::write(root.join(crate::ledger::PROJECT_MAP_FILE), map).unwrap();
+        let got = built_symbols(&root).unwrap().unwrap();
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|n| (*n).to_string()).collect()
+        };
+        assert_eq!(got.functions["a.c"], set(&["fa"]));
+        assert_eq!(
+            got.variables["a.c"],
+            set(&["counter", "shared", "table", "zeroed"])
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

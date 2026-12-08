@@ -3841,6 +3841,7 @@ fn features_view(
                 let mut seen = std::collections::BTreeSet::new();
                 f.symbols
                     .iter()
+                    .filter(|s| s.is_function())
                     .map(|s| (s.file.clone(), s.name.clone()))
                     .filter(|p| seen.insert(p.clone()))
                     .filter(|p| !model.by_function.contains_key(p) && !model.unwatched.contains(p))

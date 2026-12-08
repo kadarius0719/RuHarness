@@ -148,7 +148,11 @@ fn c_side(
     symbol: &str,
     texts: &mut BTreeMap<String, Option<String>>,
 ) -> CSide {
-    let Some(sym) = facts.symbols.iter().find(|s| s.name == symbol) else {
+    let Some(sym) = facts
+        .symbols
+        .iter()
+        .find(|s| s.is_function() && s.name == symbol)
+    else {
         return CSide::NotInFacts;
     };
     let stale = || CSide::StaleFacts {

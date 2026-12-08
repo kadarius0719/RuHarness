@@ -81,6 +81,17 @@ pub struct Unit {
     /// meets the linker asks [`Unit::link_name`].
     #[serde(default)]
     pub link_names: BTreeMap<String, String>,
+    /// The exported variables the unit's files define (file-scope, external
+    /// linkage: other files of the program use them by name, some through
+    /// macros in the headers): the unit's Rust must export each under its
+    /// C name, as the "same exports" check requires. Empty for most units.
+    #[serde(default)]
+    pub variables: Vec<String>,
+    /// The C declaration of each of `variables`, in the same order; a bare
+    /// name when the scan did not find its declaration (the build defines it
+    /// through a macro).
+    #[serde(default)]
+    pub variable_interface: Vec<String>,
     /// Unit ids this unit's code depends on.
     #[serde(default)]
     pub depends_on: Vec<String>,
@@ -110,6 +121,32 @@ impl Unit {
         self.symbols
             .iter()
             .map(|s| self.link_name(s).to_string())
+            .collect()
+    }
+
+    /// Everything the unit's Rust exports, as the linker names it: its
+    /// functions ([`Unit::link_symbols`]) then its `variables`.
+    pub fn link_exports(&self) -> Vec<String> {
+        let mut all = self.link_symbols();
+        all.extend(self.variables.iter().cloned());
+        all
+    }
+
+    /// Each of the unit's `variables` with its C declaration (the bare
+    /// name when `variable_interface` holds none for it).
+    pub fn variable_declarations(&self) -> Vec<(&str, &str)> {
+        self.variables
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let line = self
+                    .variable_interface
+                    .get(i)
+                    .map(String::as_str)
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or(name.as_str());
+                (name.as_str(), line)
+            })
             .collect()
     }
 
@@ -220,6 +257,14 @@ impl Plan {
                     return Err(Error::InvalidPlan(format!(
                         "unit `{}`: link_names entry {:?} = {:?} is not a pair of C names",
                         u.id, source, built
+                    )));
+                }
+            }
+            for name in &u.variables {
+                if !is_c_identifier(name) {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: variables entry {:?} is not a C name",
+                        u.id, name
                     )));
                 }
             }
@@ -420,6 +465,13 @@ pub struct ComputedUnit {
     /// The functions the build compiles under a prefixed name, source name
     /// to built name ([`crate::planner::keep_built`]'s rename rule).
     pub link_names: BTreeMap<String, String>,
+    /// The exported variables the cluster's files define: the scan's public
+    /// globals, or, with the built map, the non-function symbols the
+    /// compiled files define ([`crate::planner::keep_built_variables`]).
+    pub variables: Vec<String>,
+    /// The C declaration of each of `variables`, same order (the bare name
+    /// when the scan did not find it).
+    pub variable_interface: Vec<String>,
     /// Unit ids this cluster depends on.
     pub depends_on: Vec<String>,
     /// File-set hash of files + transitive includes.
@@ -521,6 +573,45 @@ fn build_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<S
         t[key] = toml_edit::value(str_array(now));
     }
     link_names_field(t, cu, changes);
+    variable_fields(t, cu, changes);
+}
+
+/// Write a unit's `variables` and `variable_interface` (the exported
+/// variables its files define): written when the unit has any, both keys
+/// removed when it has none, so a plan without variables stays byte for
+/// byte as it was. A change of the names gets a change line in words.
+fn variable_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<String>) {
+    let before: Vec<String> = t
+        .get("variables")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if before != cu.variables {
+        changes.push(if cu.variables.is_empty() {
+            format!(
+                "unit {}: no longer owns exported variables ({} before)",
+                cu.id,
+                before.join(", ")
+            )
+        } else {
+            format!(
+                "unit {}: owns the exported variable(s) {} — its Rust must export them too",
+                cu.id,
+                cu.variables.join(", ")
+            )
+        });
+    }
+    if cu.variables.is_empty() {
+        t.remove("variables");
+        t.remove("variable_interface");
+        return;
+    }
+    t["variables"] = toml_edit::value(str_array(&cu.variables));
+    t["variable_interface"] = toml_edit::value(str_array(&cu.variable_interface));
 }
 
 /// Write a unit's `link_names` (the functions the build compiles under a
@@ -852,6 +943,56 @@ mod tests {
         assert_eq!(ok.units[0].link_name("a"), "NS_a");
         let err = Plan::parse(path, &text("a = \"NS a</abi>\"")).expect_err("refused");
         assert!(err.to_string().contains("not a pair of C names"), "{err}");
+    }
+
+    /// A unit's variables are written with their declarations and a change
+    /// line, read back, and removed with both keys when it has none — so a
+    /// plan without variables keeps its bytes. A variable that is not a C
+    /// name never loads.
+    #[test]
+    fn reconcile_writes_and_clears_a_units_variables() {
+        let path = Path::new("plan.toml");
+        let mut cu = ComputedUnit {
+            id: "u-buffer".into(),
+            files: vec!["src/buffer.c".into()],
+            symbols: vec!["buf_init".into()],
+            interface: vec!["void buf_init(void)".into()],
+            not_built: Vec::new(),
+            build_only: Vec::new(),
+            link_names: BTreeMap::new(),
+            variables: Vec::new(),
+            variable_interface: Vec::new(),
+            depends_on: Vec::new(),
+            source_hash: "blake3:00".into(),
+        };
+        let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
+        assert!(!plain.contains("variable"), "{plain}");
+        cu.variables = vec!["initbuf".into()];
+        cu.variable_interface = vec!["unsigned char initbuf[1]".into()];
+        let (text, changes) = reconcile_to_string(path, Some(&plain), "t", &[cu.clone()]).unwrap();
+        assert_eq!(
+            changes,
+            ["unit u-buffer: owns the exported variable(s) initbuf — its Rust must export them too"]
+        );
+        let plan = Plan::parse(path, &text).unwrap();
+        assert_eq!(plan.units[0].variables, ["initbuf"]);
+        assert_eq!(
+            plan.units[0].variable_declarations(),
+            [("initbuf", "unsigned char initbuf[1]")]
+        );
+        assert_eq!(plan.units[0].link_exports(), ["buf_init", "initbuf"]);
+        assert_eq!(plan.units[0].symbols, ["buf_init"]);
+        cu.variables.clear();
+        cu.variable_interface.clear();
+        let (back, changes) = reconcile_to_string(path, Some(&text), "t", &[cu]).unwrap();
+        assert_eq!(back, plain);
+        assert_eq!(
+            changes,
+            ["unit u-buffer: no longer owns exported variables (initbuf before)"]
+        );
+        let bad = text.replace("variables = [\"initbuf\"]", "variables = [\"a b\"]");
+        let err = Plan::parse(path, &bad).expect_err("refused").to_string();
+        assert!(err.contains("is not a C name"), "{err}");
     }
 
     /// The words of a rename, for the change line and the piece card.

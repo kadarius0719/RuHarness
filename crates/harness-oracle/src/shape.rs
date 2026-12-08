@@ -372,7 +372,9 @@ fn symbols_of(read: &objsyms::External) -> ObjectSymbols {
 /// rule, the undefined-symbol allowlist and the no-weak rule. With
 /// `file_grant` (the unit's C opens files) the test program may call
 /// [`DRIVER_FILE_ALLOWLIST`] too; without, every result is what it always
-/// was.
+/// was. `unit_symbols` is everything the unit exports as the link names it
+/// ([`harness_core::Unit::link_exports`]): its functions and its exported
+/// variables, which the test program may use as the program's own code does.
 pub(crate) fn object_violations(
     syms: &ObjectSymbols,
     unit_symbols: &[String],
@@ -526,6 +528,44 @@ mod tests {
         ] {
             assert!(!a.allows(bad), "{bad}");
         }
+    }
+
+    /// A test program may use the unit's exported variables as the
+    /// program's own code does (the cmark run of 2026-12-08): a driver that
+    /// reads one and takes its address passes the object rules when the
+    /// variable is among the unit's exports, and is refused when it is not.
+    #[test]
+    fn a_driver_reading_the_units_variable_passes() {
+        let tmp = crate::testutil::TempDir::new("shape-variable");
+        let src = tmp.path().join("drv.c");
+        std::fs::write(
+            &src,
+            "#include <stdio.h>\nextern unsigned char unit_buf[1];\nint unit_f(int);\n\
+             int main(void) {\n  unsigned char *p = unit_buf;\n\
+             printf(\"%d %d %d\\n\", unit_f(1), unit_buf[0], p == unit_buf);\n  return 0;\n}\n",
+        )
+        .expect("write");
+        let obj = tmp.path().join("drv.o");
+        let status = std::process::Command::new("cc")
+            .args(["-c", "-O0", "-o"])
+            .arg(&obj)
+            .arg(&src)
+            .status()
+            .expect("cc runs");
+        assert!(status.success(), "compiles");
+        let syms = object_symbols(&obj).expect("reads");
+        assert!(syms.undefined.contains("unit_buf"), "{syms:?}");
+        let exports = vec!["unit_f".to_string(), "unit_buf".to_string()];
+        assert_eq!(
+            object_violations(&syms, &exports, false),
+            Vec::<String>::new()
+        );
+        let functions_only = vec!["unit_f".to_string()];
+        let refused = object_violations(&syms, &functions_only, false);
+        assert!(
+            refused.len() == 1 && refused[0].ends_with(": unit_buf"),
+            "{refused:?}"
+        );
     }
 
     /// The driver object's symbols come from its own table: an `asm` label
