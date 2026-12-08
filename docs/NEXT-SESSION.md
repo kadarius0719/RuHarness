@@ -1003,6 +1003,42 @@ are bytes from GitHub's listing, lines are an estimate):**
   gavinhoward/bc (too big), michaelrsweet/mxml (no real command-line program),
   kristapsdz/lowdown (generated configuration, too big). onetrue-awk: page not reached.
 
+**Step 1 begun, 2026-12-08.** The person cloned cmark to
+`~/code/ruharness-test-downloads/cmark/` (commit `67e0430`, 0.31.2 plus 51 commits, 6.5 MB).
+The session rehearsed the loading on scratch copies, by command and in the headless cockpit
+(130×40), before giving the person their walk on `~/cmark-map`. What it showed:
+- **Wall 1 (a harness gap, being fixed):** `src/cmark.h` includes `cmark_export.h` and
+  `cmark_version.h`, which cmark's CMake build generates (`generate_export_header`;
+  `configure_file` from `src/cmark_version.h.in`) and the tree does not hold. The first Map
+  says `2 did not compile`; the reason (`a header was not found (cmark_export.h) at
+  src/cmark.h:6`) is only in the details log, the two `✗ … did not compile` rows cannot be
+  selected, and the Next line sends the person to the build configuration, which cannot fix
+  it. The fix handed off the same day (one Opus task): the map says the header is not in the
+  project and that its build makes it (evidence: a `.in` template, or a build file naming
+  it), lists the other headers the build makes, and the cockpit's failed rows can be
+  selected, with the reason and the way out on the pane and the card. **Review its diff and
+  gates before committing.**
+- **The way round it in the walk:** two hand-written headers in a top-level `generated/`
+  folder of the working copy (an `-I` under `migration/` is refused by the flag grammar), and
+  `migration/map/config.toml` with `name = "cmake"`, `from = "cmake"`,
+  `flags = ["-Isrc", "-Igenerated", "-DCMARK_STATIC_DEFINE"]`, written after the first Map
+  (a configuration present at first sight counts as "came with the project"). With them:
+  Map, Accept, Open tool, Scan and Plan all pass with Space and `y`, in seconds.
+- **What the plan is:** tool `t-src-main` (named after `src/main.c`; the program is called
+  `cmark`: a naming wart, noted, not fixed); 19 pieces, 18 can move, `u-main` holds `main`;
+  `inlines.c` and `references.c` are one piece (`u-inlines-references`); order
+  `u-cmark_ctype → u-buffer → u-houdini_href_e → u-houdini_html_e → u-node → u-iterator →
+  u-scanners → u-html → u-utf8 → u-houdini_html_u → u-inlines-references → u-blocks →
+  u-cmark → u-render → u-commonmark → u-latex → u-man → u-xml → u-main`.
+  `t-api_test-main` does not link (it needs a C++ file): a test, to ignore.
+- **Seen, to check later:** the menu offered `Write the build configuration (in vi)` in the
+  rehearsal (`EDITOR=vi` in the session's shell; what the person's terminal has is not
+  known); the walk writes the file with one command instead. The whole-program check is off
+  until `[oracle.whole_program]` and scenarios are written (cmark's `test/spec.txt` holds
+  652 examples, `regression.txt` 36, `smart_punct.txt` 20): after the first two pieces, as
+  with lz4.
+- **Harness fixes needed for cmark so far: 1.**
+
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
 The person's shape, kept as stated: three steps. **Load the program** (Map, Configure, Accept
