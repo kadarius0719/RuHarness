@@ -317,6 +317,7 @@ The lasting practice of the sessions that built the harness, moved here from old
 - In a fix pass, add regression tests that fail without the fix, and mutation-check the rule-guarding ones with a script that reverts each fix and runs its test.
 - Real end-to-end runs find what reviews miss (a pty drive found a triple-click bug before the review did; live chat runs found the model writing its answer into the chat). A checker that runs a fix against a real corpus finds what unit tests miss.
 - Tests of a terminal UI read a rendered screen (a VT interpreter), never the raw byte stream: ratatui skips cells that already show the letter.
+- A new or changed dialog, card or status line is drawn in a test at 80 columns and read there, its buttons whole on their one row: comparing the strings is not enough (2026-12-08: a dialog's third button was cut off at its edge, and twelve tests that compared its words never saw it). A brief for a builder asks for that test.
 - Hand off in `DECISIONS.md` (a dated entry, and its line in the index at the top) and `docs/NEXT-SESSION.md`, then commit and push to `main`.
 
 ---

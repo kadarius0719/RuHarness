@@ -236,7 +236,7 @@ fn two_pieces_go_green_one_after_another() {
         }
         other => panic!("no dialog: {other:?} ({})", said(&a)),
     }
-    // Run, leave accepting to me: the third button.
+    // Run, I accept: the third button.
     arm(&mut a);
     press(&mut a, KeyCode::Right);
     press(&mut a, KeyCode::Right);
@@ -841,11 +841,11 @@ fn the_offer_the_menu_item_and_the_dialog() {
              of the Rust.",
             "The chat's model writes them, signed in with your Claude subscription. No time or \
              cost can be told in advance; the chat shows each reply's time and usage.",
-            "y: each piece that goes green is accepted at once, through Accept's own checks (the \
-             judge runs once more). A piece whose Accept does not hold is left red. At the end, \
-             the pieces not yet checked on the program as it then stands are re-checked.",
+            "y: each green piece is accepted at once, through Accept's own checks (left red if \
+             they fail). At the end, the pieces not yet checked on the program as it then \
+             stands are re-checked.",
             "l: each green piece waits for your Accept.",
-            "Either way, a piece that does not go green is left red, and the run goes on.",
+            "A piece that does not go green is left red, and the run goes on.",
             "It stops for a question for you, a refusal, an error, two pieces in a row not \
              green, 15 minutes with no word from the chat, or Esc (after the step in hand).",
         ]
@@ -1025,7 +1025,7 @@ fn two_pieces_go_green_and_are_accepted_one_after_another() {
     let (mut a, log) = run_app("plan-accept", &tmp);
     a.focus = Focus::Files;
     a.chat.input.insert("my own draft");
-    // The dialog: y is Run and accept each green piece.
+    // The dialog: y is Run and accept green pieces.
     press(&mut a, KeyCode::Char(' '));
     assert!(matches!(&a.mode, Mode::Dialog(c) if c.title == "Run the plan?"));
     arm(&mut a);
@@ -1269,14 +1269,14 @@ fn the_dialog_offers_both_runs_and_names_green_tries_left_out() {
         buttons,
         [
             ("Cancel".to_string(), "Esc"),
-            ("Run and accept each green piece".to_string(), "y"),
-            ("Run, leave accepting to me".to_string(), "l"),
+            ("Run and accept green pieces".to_string(), "y"),
+            ("Run, I accept".to_string(), "l"),
         ]
     );
     assert!(c.body.iter().any(|l| l
-        == "y: each piece that goes green is accepted at once, through Accept's own checks (the \
-            judge runs once more). A piece whose Accept does not hold is left red. At the end, \
-            the pieces not yet checked on the program as it then stands are re-checked."));
+        == "y: each green piece is accepted at once, through Accept's own checks (left red if \
+            they fail). At the end, the pieces not yet checked on the program as it then \
+            stands are re-checked."));
     assert!(c
         .body
         .iter()
@@ -1498,6 +1498,33 @@ fn esc_during_the_accept_stops_the_run_after_it() {
             .promoted
     );
     assert_eq!(messages(&log, 1).len(), 1, "no next message");
+}
+
+/// The dialog drawn on an 80-column screen: its three buttons whole on
+/// their one row (a label cut off at the dialog's edge cannot be read),
+/// and every line of its body.
+#[test]
+fn the_dialogs_three_buttons_fit_an_80_column_screen() {
+    let tmp = TmpDir::new("plan-dialog-fits");
+    let (mut a, _log) = run_app("plan-dialog-fits", &tmp);
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    press(&mut a, KeyCode::Char(' '));
+    assert!(matches!(a.mode, Mode::Dialog(_)), "{}", said(&a));
+    for (w, h) in [(80u16, 24u16), (100, 30), (160, 50)] {
+        let screen = crate::view::tests::text(&crate::view::tests::render(&mut a, w, h));
+        assert!(
+            screen.contains(
+                "[ Cancel  Esc ] [ Run and accept green pieces  y ] [ Run, I accept  l ]"
+            ),
+            "{w}x{h}:\n{screen}"
+        );
+        assert!(screen.contains("l: each green piece waits for your Accept."));
+        assert!(
+            screen.contains("or Esc (after the step"),
+            "{w}x{h}:\n{screen}"
+        );
+    }
 }
 
 /// Esc pressed before the run's Accept began (the piece just went green):

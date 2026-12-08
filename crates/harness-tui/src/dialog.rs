@@ -173,18 +173,10 @@ impl Kind {
             ],
             Kind::RunPlan => vec![
                 button("Cancel", "Esc", &[], Choice::Safe),
-                button(
-                    "Run and accept each green piece",
-                    "y",
-                    &['y', 'Y'],
-                    Choice::Run,
-                ),
-                button(
-                    "Run, leave accepting to me",
-                    "l",
-                    &['l', 'L'],
-                    Choice::RunLeave,
-                ),
+                // Short labels: the three buttons must fit the dialog's one
+                // button row (74 columns); the body says what each does.
+                button("Run and accept green pieces", "y", &['y', 'Y'], Choice::Run),
+                button("Run, I accept", "l", &['l', 'L'], Choice::RunLeave),
             ],
         }
     }

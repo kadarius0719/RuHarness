@@ -5501,7 +5501,10 @@ was built at once, and the first real run now proves both tasks. Tasks 3 and 4 w
 - The result is read from the records after the command ended, not from its exit code.
 - **Cancel stays the dialog's first button**, against the design page's order: in every dialog
   the first button is the safe one and holds the focus, so a held or typed-ahead Enter never
-  starts anything. "Run and accept each green piece" (`y`) is the first of the two run buttons.
+  starts anything. "Run and accept green pieces" (`y`) is the first of the two run buttons;
+  the other is "Run, I accept" (`l`). The labels are short because the three must fit one row:
+  the design's longer ones were cut off at the dialog's edge, seen only when the dialog was
+  drawn at a real screen size (no test had drawn it; one does now).
 - **Esc before an Accept began starts no Accept.** The builder had treated the Accept as part
   of the piece's step. A person who presses Esc asked the run to stop; accepting changes the
   program, so the run starts nothing more and the green try waits for them. An Accept already

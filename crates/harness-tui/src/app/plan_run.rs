@@ -391,12 +391,12 @@ impl App {
                  in advance; the chat shows each reply's time and usage.",
                 self.chat.sign_in
             ),
-            "y: each piece that goes green is accepted at once, through Accept's own checks (the \
-             judge runs once more). A piece whose Accept does not hold is left red. At the end, \
-             the pieces not yet checked on the program as it then stands are re-checked."
+            "y: each green piece is accepted at once, through Accept's own checks (left red if \
+             they fail). At the end, the pieces not yet checked on the program as it then \
+             stands are re-checked."
                 .into(),
             "l: each green piece waits for your Accept.".into(),
-            "Either way, a piece that does not go green is left red, and the run goes on.".into(),
+            "A piece that does not go green is left red, and the run goes on.".into(),
             "It stops for a question for you, a refusal, an error, two pieces in a row not \
              green, 15 minutes with no word from the chat, or Esc (after the step in hand)."
                 .into(),

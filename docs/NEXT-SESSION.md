@@ -1120,8 +1120,9 @@ The session rehearsed the loading on scratch copies, by command and in the headl
 - **Task 2 (the run accepts its own green tries) built the same day, before any real run**
   (the person had not started one, and their complaint is the key presses per piece; so the
   first real run now proves two tasks at once, and tasks 3 and 4 do wait for it). The dialog
-  has `[Cancel  Esc]`, `[Run and accept each green piece  y]`, `[Run, leave accepting to me
-  l]`: Cancel first, against the design's order, because every dialog's first button is the
+  has `[Cancel  Esc]`, `[Run and accept green pieces  y]`, `[Run, I accept  l]` (short
+  labels: the design's longer ones were cut off at the dialog's edge, found by drawing it at
+  80 columns; a test draws it now): Cancel first, against the design's order, because every dialog's first button is the
   safe one (a held Enter never runs anything). With `y` the run accepts the try it made for
   the piece (the person's own Accept command through the same gates, never `--replace`,
   never a try from before its message), decides from the ledger as read afterwards, leaves
@@ -1139,7 +1140,10 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   real rolled-back Accept (`u-buffer`'s old try) leaves the piece pending and the try
   unmarked, which the run reads as left red. **Not known without a real run:** that the
   real Re-check's red verdicts are read as red; how long each Accept's judge run takes;
-  the quiet-and-idle wait before the Accept on a live loop. Known
+  the quiet-and-idle wait before the Accept on a live loop. A timing
+  test of the judge (`perf::launcher … stale_launchers_go_but_never_one_in_use`) failed once
+  more in a full run on 2026-12-08 and passed alone and in the suite's second run: the same
+  flake as on 2026-10-30, still not fixed. Known
   small hole: a failed read right after an Accept would count an accepted piece as left red
   (the next read shows the piece right; the run's count stays wrong).
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the

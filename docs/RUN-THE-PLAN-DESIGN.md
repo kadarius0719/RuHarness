@@ -19,8 +19,8 @@ accepted Rust:
   person's Claude subscription, or their API key when the chat is signed in with one), that the
   run reports its time and usage as it goes (no figure is known in advance), one warning line
   when the whole-program check or the person's scenarios are not set up, and what stops it.
-  Buttons: `[Run and accept each green piece  y]` (recommended), `[Run, leave accepting to me
-  l]`, `[Cancel  Esc]`.
+  Buttons (as built they are shorter, see "As built, task 2"): `[Run and accept each green
+  piece  y]` (recommended), `[Run, leave accepting to me  l]`, `[Cancel  Esc]`.
 - While it runs, the list shows progress with today's marks, and one status line says
   `Running the plan: piece 3 of 18 — u-node, its Rust · 2 accepted · 0 left red · Esc stops
   after this step` (the step `accepting it` while the run's Accept runs, `the last re-check` at
@@ -182,16 +182,17 @@ Built in the same file and tested the same way (`app/plan_run/tests.rs`: the Acc
 Re-check played as commands, with the ledger each outcome leaves); never run against a real
 chat. What it does, and what differs from the design above:
 
-- **The dialog's buttons** are `[Cancel  Esc]`, `[Run and accept each green piece  y]`,
-  `[Run, leave accepting to me  l]`: Cancel stays first, against the design's order, because
-  every dialog's focus starts on its first button and that button must be the safe one (a held
-  Enter, or an Enter typed ahead, never runs anything). Of the two Run buttons, the recommended
-  one comes first and has `y`. The dialog says each choice in a line of its own: `y: each piece
-  that goes green is accepted at once, through Accept's own checks (the judge runs once more). A
-  piece whose Accept does not hold is left red. At the end, the pieces not yet checked on the
-  program as it then stands are re-checked.`, `l: each green piece waits for your Accept.`, then
-  `Either way, a piece that does not go green is left red, and the run goes on.` When pieces already
-  have a green try, one line says so: `2 pieces already have a green try waiting for your
+- **The dialog's buttons** are `[Cancel  Esc]`, `[Run and accept green pieces  y]`,
+  `[Run, I accept  l]`. The labels are shorter than the design's: its longer ones did not fit
+  the dialog's one button row, and the third was cut off at the dialog's edge (found by drawing
+  the dialog at 80 columns; a test now draws it). Cancel stays first, against the design's
+  order, because every dialog's focus starts on its first button and that button must be the
+  safe one (a held Enter, or an Enter typed ahead, never runs anything). Of the two Run
+  buttons, the recommended one comes first and has `y`. The dialog says each choice in a line
+  of its own: `y: each green piece is accepted at once, through Accept's own checks (left red
+  if they fail). At the end, the pieces not yet checked on the program as it then stands are
+  re-checked.`, `l: each green piece waits for your Accept.`, then `A piece that does not go
+  green is left red, and the run goes on.` When pieces already have a green try, one line says so: `2 pieces already have a green try waiting for your
   Accept: the run leaves them to you.` (`1 piece already has … the run leaves it to you.`).
 - **The Accept.** Once task 1 decides a piece green with accepting on, the run accepts exactly
   that try (the one it made for this piece, never one from before its message) with the argv a

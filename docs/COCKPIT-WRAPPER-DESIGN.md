@@ -1687,8 +1687,9 @@ at u-hash: two pieces in a row did not go green, u-cache and u-hash — …`. Wh
 GREEN-try line gives way to the run's: after a stop Space starts a new run over what is left.
 
 **As built (k): Run the plan accepts its own green tries (2026-12-08).** docs/RUN-THE-PLAN-DESIGN.md,
-task 2. `Run the plan?` now has `[Cancel  Esc]`, `[Run and accept each green piece  y]` and
-`[Run, leave accepting to me  l]` (the safe button first, as in every dialog), and says each
+task 2. `Run the plan?` now has `[Cancel  Esc]`, `[Run and accept green pieces  y]` and
+`[Run, I accept  l]` (the safe button first, as in every dialog; labels short enough for the
+three to fit the one button row at 80 columns, which a test draws), and says each
 choice in a line of its own; pieces whose green try already waits are counted in one line and
 left to the person. With `y`, each piece that goes green is accepted by the run with the same
 act as the try row's Accept, its gates kept and no dialog; the notice row reads `Running the plan: piece 3 of
