@@ -1131,10 +1131,15 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   finish; Esc before it began starts no Accept and the green try waits for the person (the
   session changed the builder's version here, and split the dialog's one long sentence into
   a line per choice). 22 tests against the fake chat and fixture ledgers ("As built, task
-  2" in the design page; §9.8 "(k)"). **Not known without a real run:** that the real
-  `promote` leaves exactly what the run's decision reads (the piece verified and this try
-  marked accepted); that the real Re-check's red verdicts are read as red; how long each
-  Accept's judge run takes; the quiet-and-idle wait before the Accept on a live loop. Known
+  2" in the design page; §9.8 "(k)"). Checked without a chat, on a scratch copy of the
+  person's cmark project with the merged build: a real Accept of `u-cmark_ctype`'s green
+  try passes all eight checks (the whole program the same on three samples; the person's
+  `harness.toml` already has `[oracle.whole_program] args = []`) and leaves exactly what
+  the run's decision reads (the try marked accepted, the piece `verified` in the plan); a
+  real rolled-back Accept (`u-buffer`'s old try) leaves the piece pending and the try
+  unmarked, which the run reads as left red. **Not known without a real run:** that the
+  real Re-check's red verdicts are read as red; how long each Accept's judge run takes;
+  the quiet-and-idle wait before the Accept on a live loop. Known
   small hole: a failed read right after an Accept would count an accepted piece as left red
   (the next read shows the piece right; the run's count stays wrong).
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
