@@ -1,6 +1,7 @@
 //! The pieces a piece calls, as the program stands
-//! (docs/BEYOND-LEAVES-DESIGN.md §1, §4): which units a unit depends on,
-//! transitively, in the plan's execution order; whether each one is linked
+//! (docs/BEYOND-LEAVES-DESIGN.md §1, §4): which units a unit's builds link
+//! (what it calls and what it needs, [`transitive`]) and which it may call
+//! ([`callees`]), in the plan's execution order; whether each one is linked
 //! as its accepted Rust or as its C; and the digest a verdict records for
 //! it, so that a changed callee makes its callers' verdicts out of date.
 //!
@@ -60,21 +61,53 @@ pub enum Stand {
     OriginalC,
 }
 
-/// Every unit `unit` depends on, transitively, in the plan's execution
-/// order (leaves first). `unit` itself is never in the list. Empty — and
-/// the plan never read — when `unit.depends_on` is empty. A `depends_on`
-/// naming a unit the plan does not hold is an invalid plan.
+/// Every unit a build of `unit` links (docs/BEYOND-LEAVES-DESIGN.md, "a
+/// piece's test links everything the piece needs"): starting from its
+/// `depends_on` and `needs`, each member's own `depends_on` and `needs`
+/// followed in turn, in the plan's execution order (leaves first, ties by
+/// id). `unit` itself and any unit holding `main` are never in the list,
+/// nor followed through: what calls back into the unit is answered by the
+/// unit, as in the program. Terminates on cycles (`needs` may form them).
+/// Empty — and the plan never read — when both lists are empty. An id the
+/// plan does not hold is an invalid plan.
+///
+/// What the unit's Rust may CALL is narrower: [`callees`].
 pub fn transitive<'p>(plan: &'p Plan, unit: &Unit) -> Result<Vec<&'p Unit>, Error> {
+    closure(plan, unit, true)
+}
+
+/// Every unit `unit` calls, transitively — its `depends_on` followed
+/// through each member's `depends_on` only — in the plan's execution
+/// order. `unit` itself is never in the list. What its Rust may call and
+/// declare ([`symbols`]); never widened by `needs`.
+pub fn callees<'p>(plan: &'p Plan, unit: &Unit) -> Result<Vec<&'p Unit>, Error> {
+    closure(plan, unit, false)
+}
+
+/// [`transitive`] (`with_needs`) or [`callees`].
+fn closure<'p>(plan: &'p Plan, unit: &Unit, with_needs: bool) -> Result<Vec<&'p Unit>, Error> {
+    /// A unit's outgoing ids, each with the words of its kind.
+    fn edges(u: &Unit, with_needs: bool) -> impl Iterator<Item = (&str, &'static str)> {
+        let needs: &[String] = if with_needs { &u.needs } else { &[] };
+        u.depends_on
+            .iter()
+            .map(|d| (d.as_str(), "depends on"))
+            .chain(needs.iter().map(|d| (d.as_str(), "needs")))
+    }
     let mut wanted: BTreeSet<&str> = BTreeSet::new();
-    let mut stack: Vec<&str> = unit.depends_on.iter().map(String::as_str).collect();
-    while let Some(id) = stack.pop() {
-        if id == unit.id || !wanted.insert(id) {
+    let mut stack: Vec<(&str, &str)> = edges(unit, with_needs).collect();
+    while let Some((id, how)) = stack.pop() {
+        if id == unit.id || wanted.contains(id) {
             continue;
         }
         let dep = plan.unit(id).map_err(|_| {
-            Error::InvalidPlan(format!("unit `{}` depends on unknown unit `{id}`", unit.id))
+            Error::InvalidPlan(format!("unit `{}` {how} unknown unit `{id}`", unit.id))
         })?;
-        stack.extend(dep.depends_on.iter().map(String::as_str));
+        if with_needs && dep.holds_main() {
+            continue;
+        }
+        wanted.insert(id);
+        stack.extend(edges(dep, with_needs));
     }
     if wanted.is_empty() {
         return Ok(Vec::new());
@@ -87,9 +120,9 @@ pub fn transitive<'p>(plan: &'p Plan, unit: &Unit) -> Result<Vec<&'p Unit>, Erro
 }
 
 /// The plan `unit`'s dependencies are read from: `None` for a unit that
-/// depends on nothing (the plan is then never read).
+/// neither depends on nor needs anything (the plan is then never read).
 pub fn plan_for(ledger: &Ledger, unit: &Unit) -> Result<Option<Plan>, Error> {
-    if unit.depends_on.is_empty() {
+    if unit.depends_on.is_empty() && unit.needs.is_empty() {
         return Ok(None);
     }
     Plan::load(&ledger.plan_path()).map(Some)
@@ -179,13 +212,14 @@ pub fn now_or_none(
     }
 }
 
-/// The symbols of every unit `unit` depends on, transitively, as the
+/// The symbols of every unit `unit` depends on, transitively
+/// ([`callees`]: never a unit reached only through `needs`), as the
 /// linker names them ([`Unit::link_symbols`]): what its Rust may declare in
 /// an `extern "C"` block and import (docs/BEYOND-LEAVES-DESIGN.md §3).
 /// Sorted, without duplicates.
 pub fn symbols(plan: &Plan, unit: &Unit) -> Result<Vec<String>, Error> {
     let mut out: BTreeSet<String> = BTreeSet::new();
-    for dep in transitive(plan, unit)? {
+    for dep in callees(plan, unit)? {
         out.extend(dep.link_symbols());
     }
     Ok(out.into_iter().collect())
@@ -200,7 +234,7 @@ pub fn unfollowed_names<'p>(plan: &'p Plan, unit: &'p Unit) -> Result<Option<&'p
     if !unit.build_only.is_empty() {
         return Ok(Some(unit));
     }
-    Ok(transitive(plan, unit)?
+    Ok(callees(plan, unit)?
         .into_iter()
         .find(|dep| !dep.build_only.is_empty()))
 }
@@ -385,6 +419,90 @@ mod tests {
         assert!(unfollowed_names_refusal(xx, xx)
             .to_string()
             .contains("xx's build gives its functions names"));
+    }
+
+    /// What is linked follows `depends_on` and `needs`, through each
+    /// member's both lists, in execution order; never the unit itself,
+    /// never the unit holding `main`; a cycle through `needs` terminates.
+    /// What may be called follows `depends_on` alone.
+    #[test]
+    fn the_link_set_follows_needs_and_the_callable_set_does_not() {
+        let block = |id: &str, deps: &[&str], needs: &[&str], symbols: &[&str]| {
+            let q = |l: &[&str]| {
+                l.iter()
+                    .map(|d| format!("{d:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!(
+                "[[unit]]\nid = \"{id}\"\nstatus = \"pending\"\nsymbols = [{}]\n\
+                 depends_on = [{}]\nneeds = [{}]\n\n",
+                q(symbols),
+                q(deps),
+                q(needs)
+            )
+        };
+        let p = plan(&format!(
+            "schema_version = 1\n\n{}{}{}{}{}{}",
+            // a reads b's variable, b calls a: a cycle through `needs`.
+            block("a", &[], &["b", "m"], &["a_fn"]),
+            block("b", &["a"], &[], &["b_fn"]),
+            block("c", &["b"], &[], &["c_fn"]),
+            block("d", &[], &["b"], &["d_fn"]),
+            block("e", &[], &["m"], &["e_fn"]),
+            block("m", &["c"], &["a"], &["main"]),
+        ));
+        p.execution_order().expect("a needs cycle is a valid plan");
+        let link = |id: &str| ids(&transitive(&p, p.unit(id).expect(id)).expect("link"));
+        let call = |id: &str| ids(&callees(&p, p.unit(id).expect(id)).expect("calls"));
+        assert_eq!(link("a"), ["b"]);
+        assert_eq!(link("b"), ["a"]);
+        assert_eq!(link("c"), ["a", "b"]);
+        assert_eq!(link("d"), ["a", "b"]);
+        assert!(link("e").is_empty());
+        assert_eq!(link("m"), ["a", "b", "c"]);
+        assert!(call("a").is_empty());
+        assert!(call("d").is_empty());
+        assert_eq!(call("c"), ["a", "b"]);
+        // What may be called is unchanged by `needs`.
+        assert!(symbols(&p, p.unit("d").expect("d"))
+            .expect("syms")
+            .is_empty());
+        assert!(symbols(&p, p.unit("a").expect("a"))
+            .expect("syms")
+            .is_empty());
+        assert_eq!(
+            symbols(&p, p.unit("c").expect("c")).expect("syms"),
+            ["a_fn", "b_fn"]
+        );
+        // Deterministic: the same list every time.
+        assert_eq!(link("d"), link("d"));
+    }
+
+    /// `plan_for` reads the plan for a unit that only needs, and a
+    /// `needs` naming no unit is an invalid plan.
+    #[test]
+    fn a_unit_that_only_needs_reads_the_plan_and_an_unknown_need_is_refused() {
+        let p = plan(
+            "schema_version = 1\n\n[[unit]]\nid = \"a\"\nstatus = \"pending\"\n\
+             needs = [\"ghost\"]\n",
+        );
+        let err = p.execution_order().expect_err("refused").to_string();
+        assert!(err.contains("unit `a` needs unknown unit `ghost`"), "{err}");
+        let err = transitive(&p, p.unit("a").expect("a"))
+            .expect_err("refused")
+            .to_string();
+        assert!(err.contains("unit `a` needs unknown unit `ghost`"), "{err}");
+        let dir = std::env::temp_dir().join(format!("ruharness-deps-needs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let ledger = Ledger::at(&dir, dir.join("migration"));
+        // No plan on disk: a unit with `needs` tries to read it.
+        assert!(plan_for(&ledger, p.unit("a").expect("a")).is_err());
+        let mut alone = p.unit("a").expect("a").clone();
+        alone.needs.clear();
+        assert!(plan_for(&ledger, &alone).expect("none").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The dependency inputs of a unit's builds (docs/BEYOND-LEAVES-DESIGN.md
-//! §1, §2): the pieces it calls, transitively, in the plan's execution
+//! §1, §2): the pieces it calls and the pieces it needs (that define a
+//! symbol its files need), transitively, in the plan's execution
 //! order, each linked **as the program stands** — its promoted Rust
 //! staticlib when its status is verified or merged and its crate builds,
 //! else its C files — or, for driver validation, each one's C. Every build
@@ -34,16 +35,25 @@ pub(crate) struct Planned {
     /// Its accepted crate (canonical folder, `target/` folder), when the
     /// stand links Rust and it has one.
     pub rust: Option<(PathBuf, PathBuf)>,
-    /// Its plan symbols as the linker names them (`Unit::link_symbols`):
-    /// what the unit's Rust may import from it.
-    pub symbols: Vec<String>,
+    /// The unit calls it (it is in the `depends_on` closure); `false` for
+    /// a piece linked only because the unit's files need a symbol it
+    /// defines (`needs`).
+    pub called: bool,
 }
 
-/// A unit's callees, decided ([`plan`]).
+/// A unit's dependencies, decided ([`plan`]). Two things kept apart on
+/// purpose: what every build LINKS (`planned`: the `depends_on` and
+/// `needs` closure, [`core_deps::transitive`]) and what the unit's Rust may
+/// CALL ([`Plan::callable_symbols`]: the functions of the `depends_on`
+/// closure only, [`core_deps::symbols`]). A piece linked only through
+/// `needs` lends its symbols to the link, never to the Rust's calls.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
-    /// In execution order, leaves first.
+    /// What is linked: in execution order, leaves first.
     pub planned: Vec<Planned>,
+    /// What may be called: the link names of every function of the pieces
+    /// the unit calls, transitively, sorted.
+    callable: Vec<String>,
 }
 
 impl Plan {
@@ -59,12 +69,17 @@ impl Plan {
         (dirs, files)
     }
 
-    /// Every symbol of every callee: what the unit's Rust may import.
-    pub(crate) fn symbols(&self) -> Vec<String> {
-        self.planned
-            .iter()
-            .flat_map(|p| p.symbols.iter().cloned())
-            .collect()
+    /// What the unit's Rust may call and import: every function of every
+    /// piece it calls, transitively, as the linker names it — never one of
+    /// a piece linked only because the unit needs a symbol it defines.
+    pub(crate) fn callable_symbols(&self) -> &[String] {
+        &self.callable
+    }
+
+    /// Some linked piece is there only because the unit's files need a
+    /// symbol it defines (not called): the checks' words say "or needs".
+    pub(crate) fn has_needed_only(&self) -> bool {
+        self.planned.iter().any(|p| !p.called)
     }
 }
 
@@ -79,9 +94,11 @@ pub(crate) struct Input {
     pub replaced: Vec<PathBuf>,
 }
 
-/// Decide `unit`'s callees under `stand` — reading the plan only when the
-/// unit depends on something. Every path canonical and inside `root` (the
-/// canonical target root); no subprocess runs.
+/// Decide what `unit`'s builds link under `stand` — the pieces it calls and
+/// the pieces it needs ([`core_deps::transitive`]) — and what its Rust may
+/// call ([`core_deps::symbols`]), reading the plan only when the unit
+/// depends on or needs something. Every path canonical and inside `root`
+/// (the canonical target root); no subprocess runs.
 pub(crate) fn plan(
     target: &TargetContext,
     root: &Path,
@@ -93,6 +110,11 @@ pub(crate) fn plan(
     let Some(plan) = core_deps::plan_for(&ledger, unit)? else {
         return Ok(Plan::default());
     };
+    let called: std::collections::BTreeSet<String> = core_deps::callees(&plan, unit)?
+        .into_iter()
+        .map(|u| u.id.clone())
+        .collect();
+    let callable = core_deps::symbols(&plan, unit)?;
     let mut planned = Vec::new();
     for dep in core_deps::transitive(&plan, unit)? {
         let mut c_files = Vec::new();
@@ -126,10 +148,10 @@ pub(crate) fn plan(
             c_files,
             c_digest: core_deps::c_digest(target, facts, dep),
             rust,
-            symbols: dep.link_symbols(),
+            called: called.contains(&dep.id),
         });
     }
-    Ok(Plan { planned })
+    Ok(Plan { planned, callable })
 }
 
 /// Every renamed function of the program, source name to built name (each
@@ -189,10 +211,13 @@ pub(crate) fn accepted(
             c_files,
             c_digest: core_deps::c_digest(target, facts, other),
             rust: Some((crate_dir, target_dir)),
-            symbols: other.link_symbols(),
+            called: false,
         });
     }
-    Ok(Plan { planned })
+    Ok(Plan {
+        planned,
+        callable: Vec::new(),
+    })
 }
 
 /// The program as it stands, for the whole-program builds: `c_files` (the

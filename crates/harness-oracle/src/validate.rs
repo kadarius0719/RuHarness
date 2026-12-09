@@ -133,6 +133,7 @@ fn run(
         driver: &driver,
         unit_c: &unit_c,
         dep_c: &dep_c,
+        dep_needed: dep_plan.has_needed_only(),
         dv: &dv,
         runner: &runner,
         confined: Confinement {
@@ -440,9 +441,12 @@ struct Ctx<'a> {
     driver: &'a Path,
     /// `(repo-relative, canonical)` of the unit's `.c` files.
     unit_c: &'a [(String, PathBuf)],
-    /// The C files of the pieces the unit calls (canonical): linked into
-    /// every build, never mutated.
+    /// The C files of the pieces the unit calls or needs (canonical):
+    /// linked into every build, never mutated.
     dep_c: &'a [PathBuf],
+    /// Some of `dep_c` is there because the unit needs a symbol a piece
+    /// defines, not because it calls it: the words say "or needs".
+    dep_needed: bool,
     /// Canonical artifact dir `migration/build/<unit>/dv`.
     dv: &'a Path,
     runner: &'a Runner,
@@ -469,7 +473,7 @@ fn fail(name: &str, detail: String) -> Check {
 }
 
 impl Ctx<'_> {
-    /// The unit's C files, then the C of the pieces it calls.
+    /// The unit's C files, then the C of the pieces it calls or needs.
     fn unit_paths(&self) -> Vec<PathBuf> {
         self.unit_c
             .iter()
@@ -570,7 +574,11 @@ impl Ctx<'_> {
                         if self.dep_c.is_empty() {
                             String::new()
                         } else {
-                            format!(" and {} C file(s) of the pieces it calls", self.dep_c.len())
+                            format!(
+                                " and {} C file(s) of the pieces it calls{}",
+                                self.dep_c.len(),
+                                if self.dep_needed { " or needs" } else { "" }
+                            )
                         }
                     ),
                 ),
@@ -765,16 +773,16 @@ impl Ctx<'_> {
                 object: obj,
             });
         }
-        // The pieces the unit calls: compiled once, linked into every
-        // mutant's program, never mutated.
+        // The pieces the unit calls or needs: compiled once, linked into
+        // every mutant's program, never mutated.
         let mut dep_objects: Vec<PathBuf> = Vec::new();
         for (i, path) in self.dep_c.iter().enumerate() {
             let dir = self.dv.join(format!("dep-{i}"));
             std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
             dep_objects.push(self.compile_object(path, &dir)?.ok_or_else(|| {
                 Error::Invariant(format!(
-                    "mutation: {} (a piece the unit calls) does not compile to an object on \
-                     its own",
+                    "mutation: {} (a piece the unit calls or needs) does not compile to an \
+                     object on its own",
                     path.display()
                 ))
             })?);

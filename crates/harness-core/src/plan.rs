@@ -95,6 +95,21 @@ pub struct Unit {
     /// Unit ids this unit's code depends on.
     #[serde(default)]
     pub depends_on: Vec<String>,
+    /// Unit ids of the other pieces that define a symbol this unit's
+    /// compiled files need — a variable it reads, a function it names
+    /// without calling — and that `depends_on`, followed through, does not
+    /// already reach (docs/BEYOND-LEAVES-DESIGN.md, "what a piece needs
+    /// that another piece defines"). Linked into every build the judge
+    /// makes for the unit, never what its Rust may call, never an order:
+    /// it may form cycles. Never the unit itself nor the piece holding
+    /// `main`. Sorted; absent from the file when empty.
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// The variables other pieces own (in their `variables`) that this
+    /// unit's compiled files need: its test is linked with them, and its
+    /// code uses them without defining them. Sorted; absent when empty.
+    #[serde(default)]
+    pub uses_variables: Vec<String>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -268,6 +283,22 @@ impl Plan {
                     )));
                 }
             }
+            for name in &u.uses_variables {
+                if !is_c_identifier(name) {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: uses_variables entry {:?} is not a C name",
+                        u.id, name
+                    )));
+                }
+            }
+            for id in &u.needs {
+                if !is_clean_segment(id) {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: needs entry {:?} is not a unit id",
+                        u.id, id
+                    )));
+                }
+            }
             for r in u.oracle_param_list("replaces") {
                 if !is_clean_relative_path(&r) {
                     return Err(Error::InvalidPlan(format!(
@@ -290,11 +321,20 @@ impl Plan {
 
     /// Topologically derived execution order (docs/SCHEMAS.md: block order is
     /// advisory). Deterministic Kahn's algorithm with unit-id tiebreak.
-    /// Hard-fails on a `depends_on` reference to a missing unit or a cycle.
+    /// Hard-fails on a `depends_on` or `needs` reference to a missing unit,
+    /// or a cycle of `depends_on` (`needs` orders nothing and may form one).
     pub fn execution_order(&self) -> Result<Vec<&Unit>, Error> {
         let ids: BTreeSet<&str> = self.units.iter().map(|u| u.id.as_str()).collect();
         if ids.len() != self.units.len() {
             return Err(Error::InvalidPlan("duplicate unit ids".into()));
+        }
+        for u in &self.units {
+            if let Some(n) = u.needs.iter().find(|n| !ids.contains(n.as_str())) {
+                return Err(Error::InvalidPlan(format!(
+                    "unit `{}` needs unknown unit `{n}`",
+                    u.id
+                )));
+            }
         }
         let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
         let mut dependents: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -474,6 +514,13 @@ pub struct ComputedUnit {
     pub variable_interface: Vec<String>,
     /// Unit ids this cluster depends on.
     pub depends_on: Vec<String>,
+    /// Unit ids of the other clusters defining a symbol its compiled files
+    /// need that `depends_on` does not reach, sorted
+    /// ([`crate::planner::keep_needed`]).
+    pub needs: Vec<String>,
+    /// The variables other clusters own that its compiled files need,
+    /// sorted ([`crate::planner::keep_needed`]).
+    pub uses_variables: Vec<String>,
     /// File-set hash of files + transitive includes.
     pub source_hash: String,
 }
@@ -495,7 +542,8 @@ fn str_array(values: &[String]) -> toml_edit::Value {
 /// computed order, wins) — when a previously-merged cycle unit splits into
 /// several clusters, the remaining clusters keep their fresh planner ids
 /// instead of collapsing onto the same table entry. Self-dependencies that
-/// a rename would create are dropped.
+/// a rename would create are dropped; `needs` is renamed the same way and
+/// stays sorted.
 pub fn adopt_existing_ids(computed: &mut [ComputedUnit], existing: &Plan) {
     let mut rename: BTreeMap<String, String> = BTreeMap::new();
     let mut claimed: BTreeSet<String> = BTreeSet::new();
@@ -520,6 +568,14 @@ pub fn adopt_existing_ids(computed: &mut [ComputedUnit], existing: &Plan) {
         let own = cu.id.clone();
         cu.depends_on.retain(|d| *d != own);
         cu.depends_on.dedup();
+        for need in cu.needs.iter_mut() {
+            if let Some(new) = rename.get(need) {
+                *need = new.clone();
+            }
+        }
+        cu.needs.retain(|d| *d != own);
+        cu.needs.sort();
+        cu.needs.dedup();
     }
 }
 /// Write a unit's `not_built` and `build_only` (what the build said about
@@ -612,6 +668,20 @@ fn variable_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Ve
     }
     t["variables"] = toml_edit::value(str_array(&cu.variables));
     t["variable_interface"] = toml_edit::value(str_array(&cu.variable_interface));
+}
+
+/// Write a unit's `needs` and `uses_variables` (what its compiled files
+/// need that other pieces define, [`crate::planner::keep_needed`]): each
+/// written when non-empty and its key removed when empty, so a plan with
+/// neither stays byte for byte as it was.
+fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit) {
+    for (key, now) in [("needs", &cu.needs), ("uses_variables", &cu.uses_variables)] {
+        if now.is_empty() {
+            t.remove(key);
+        } else {
+            t[key] = toml_edit::value(str_array(now));
+        }
+    }
 }
 
 /// Write a unit's `link_names` (the functions the build compiles under a
@@ -772,6 +842,7 @@ pub fn reconcile_to_string(
                 t["interface"] = toml_edit::value(str_array(&cu.interface));
                 build_fields(t, cu, &mut changes);
                 t["depends_on"] = toml_edit::value(str_array(&cu.depends_on));
+                needs_fields(t, cu);
                 t["source_hash"] = toml_edit::value(cu.source_hash.as_str());
             }
             None => {
@@ -784,6 +855,7 @@ pub fn reconcile_to_string(
                 t["interface"] = toml_edit::value(str_array(&cu.interface));
                 build_fields(&mut t, cu, &mut changes);
                 t["depends_on"] = toml_edit::value(str_array(&cu.depends_on));
+                needs_fields(&mut t, cu);
                 t["test_strategy"] = toml_edit::value("");
                 t["done_criteria"] = toml_edit::value("");
                 changes.push(format!("unit {}: added (pending)", cu.id));
@@ -963,6 +1035,8 @@ mod tests {
             variables: Vec::new(),
             variable_interface: Vec::new(),
             depends_on: Vec::new(),
+            needs: Vec::new(),
+            uses_variables: Vec::new(),
             source_hash: "blake3:00".into(),
         };
         let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
@@ -993,6 +1067,72 @@ mod tests {
         let bad = text.replace("variables = [\"initbuf\"]", "variables = [\"a b\"]");
         let err = Plan::parse(path, &bad).expect_err("refused").to_string();
         assert!(err.contains("is not a C name"), "{err}");
+    }
+
+    /// An old plan (no `needs`, no `uses_variables`) parses with both
+    /// empty and is written back byte for byte; the two lists are written
+    /// when the planner finds them and both keys go again when it does
+    /// not. A `uses_variables` that is not a C name never loads.
+    #[test]
+    fn old_plans_keep_their_bytes_and_the_needs_lists_come_and_go() {
+        let path = Path::new("plan.toml");
+        let old = "schema_version = 1\ntarget = \"t\"\n\n[[unit]]\nid = \"u-a\"\n\
+                   status = \"verified\"\nfiles = [\"a.c\"]\nsource_hash = \"blake3:00\"\n\
+                   symbols = [\"a_get\"]\ninterface = [\"int a_get(int x)\"]\ndepends_on = []\n\
+                   test_strategy = \"\"\ndone_criteria = \"\"\n";
+        let plan = Plan::parse(path, old).unwrap();
+        assert!(plan.units[0].needs.is_empty());
+        assert!(plan.units[0].uses_variables.is_empty());
+        let mut cu = ComputedUnit {
+            id: "u-a".into(),
+            files: vec!["a.c".into()],
+            symbols: vec!["a_get".into()],
+            interface: vec!["int a_get(int x)".into()],
+            not_built: Vec::new(),
+            build_only: Vec::new(),
+            link_names: BTreeMap::new(),
+            variables: Vec::new(),
+            variable_interface: Vec::new(),
+            depends_on: Vec::new(),
+            needs: Vec::new(),
+            uses_variables: Vec::new(),
+            source_hash: "blake3:00".into(),
+        };
+        let other = ComputedUnit {
+            id: "u-b".into(),
+            files: vec!["b.c".into()],
+            symbols: vec!["b_use".into()],
+            interface: vec!["int b_use(int n)".into()],
+            ..cu.clone()
+        };
+        // A plan written before the two lists, by the planner of the day.
+        let (old, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
+        let old = old.as_str();
+        let (same, changes) = reconcile_to_string(path, Some(old), "t", &[cu.clone()]).unwrap();
+        assert_eq!(same, old);
+        assert!(changes.is_empty(), "{changes:?}");
+        cu.needs = vec!["u-b".into()];
+        cu.uses_variables = vec!["shared".into()];
+        let (text, _) =
+            reconcile_to_string(path, Some(old), "t", &[cu.clone(), other.clone()]).unwrap();
+        let plan = Plan::parse(path, &text).unwrap();
+        assert_eq!(plan.units[0].needs, ["u-b"]);
+        assert_eq!(plan.units[0].uses_variables, ["shared"]);
+        plan.execution_order().unwrap();
+        cu.needs.clear();
+        cu.uses_variables.clear();
+        let (back, _) = reconcile_to_string(path, Some(&text), "t", &[cu, other]).unwrap();
+        assert!(
+            !back.contains("needs") && !back.contains("uses_variables"),
+            "{back}"
+        );
+        assert!(back.starts_with(old), "{back}");
+        let bad = text.replace(
+            "uses_variables = [\"shared\"]",
+            "uses_variables = [\"a b\"]",
+        );
+        let err = Plan::parse(path, &bad).expect_err("refused").to_string();
+        assert!(err.contains("uses_variables entry"), "{err}");
     }
 
     /// The words of a rename, for the change line and the piece card.

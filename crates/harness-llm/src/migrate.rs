@@ -1428,7 +1428,7 @@ impl Callees {
         // source name with its built name: the facts know the source's.
         let symbols = harness_core::deps::symbols(plan, unit)?;
         let mut link: BTreeMap<&str, &str> = BTreeMap::new();
-        let deps = harness_core::deps::transitive(plan, unit)?;
+        let deps = harness_core::deps::callees(plan, unit)?;
         for dep in &deps {
             for s in &dep.symbols {
                 link.insert(s.as_str(), dep.link_name(s));

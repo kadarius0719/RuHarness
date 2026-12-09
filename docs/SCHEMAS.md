@@ -133,6 +133,11 @@ variable_interface = ["unsigned char cmark_strbuf__initbuf[1]"]  # with `variabl
                           # each one's C declaration, same order; a bare name when the scan
                           # did not find it (the build defines it through a macro)
 depends_on = []           # unit ids
+needs = ["u-cmark"]       # present only when non-empty: other units that define a symbol
+                          # the unit's compiled files need and `depends_on` does not reach
+                          # (linked, never called, never ordered; may form cycles)
+uses_variables = ["DEFAULT_MEM_ALLOCATOR"]  # present only when non-empty: variables other
+                          # units own that the unit's compiled files need
 test_strategy = "..."
 done_criteria = "..."
 
@@ -196,6 +201,32 @@ replaces = ["src/zopfli/katajainen.c"]
   private copy; the test program's says it may use them as the program's own code does.
   `harness_unit` (MCP) lists their declarations as `unit.variables`. Known limit: nothing
   checks that the Rust static has the C variable's size or layout.
+- **What a unit needs that another defines (2026-12-09).** `depends_on` is calls only; with
+  a project map, `harness plan` also reads each compiled file's `needed_symbols`
+  (`planner::keep_needed`, after `keep_built_variables`). For a unit whose files are all in
+  the map's record (compiled `ok`, size on disk unchanged), with N the names its files need
+  — weak references left out — that none of its own files defines: `needs` is every other
+  unit one of whose files defines a name of N (a function or a variable; each such unit
+  when two define it, as the program's own link takes both) that `depends_on`, followed
+  through every unit's `depends_on`, does not already reach — never the unit itself, never
+  the unit holding `main` (a name only that unit defines records nothing), never for a
+  name no unit defines (libc's); `uses_variables` is the names of N that are in another
+  unit's `variables`, reached through `depends_on` or not, never the `main` unit's. Both
+  sorted; a unit with a file the map does not hold, or a project with no map, gets neither.
+  Both keys are written only when non-empty, so a plan without them keeps its bytes; a
+  re-plan renames `needs` with the ids it adopts. `needs` orders nothing and merges
+  nothing (cmark's `node.c` reads `cmark.c`'s `DEFAULT_MEM_ALLOCATOR`, `cmark.c` calls
+  `node.c`: still two pieces, `u-node` needs `u-cmark`). On load, a `needs` id must name a
+  unit of the plan (else: unit `<id>` needs unknown unit `<x>`) and be a clean segment, each
+  `uses_variables` entry a C name. What every build of the judge links, and what freshness
+  fingerprints, is `harness_core::deps::transitive`: the unit's `depends_on` and `needs`,
+  each member's own followed in turn, in execution order, never the unit itself nor the
+  `main` unit (what calls back into the unit is answered by the unit, as in the program).
+  What the unit's Rust may call stays `deps::callees` / `deps::symbols`: the `depends_on`
+  closure only (the import rule refuses a function of a piece reached only through
+  `needs`: `calls <name>, which belongs to a piece it does not depend on`). `driver-build`'s
+  passing detail reads `… and <n> C file(s) of the pieces it calls or needs` when a piece
+  is linked through `needs`.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 
@@ -2931,9 +2962,12 @@ ledger's lock.
 
 A unit whose `depends_on` is not empty is judged with the pieces it calls linked in — each
 **as the program stands**: its accepted Rust (status `verified` or `merged`, its unit crate
-present and building) else its C. The callees are the unit's `depends_on`, transitively, in
-`Plan::execution_order`; the plan is read only for a unit that depends on something, so a
-leaf's builds, prompts and records are byte for byte what they were.
+present and building) else its C. The pieces linked are the unit's `depends_on` and `needs`
+(2026-12-09, "What a unit needs that another defines" under plan.toml), transitively, in
+`Plan::execution_order`, never the unit itself nor the unit holding `main`; the plan is read
+only for a unit that depends on or needs something, so a leaf's builds, prompts and records
+are byte for byte what they were. `dependencies` below lists every piece linked, needed ones
+too, so a changed needed piece makes the verdict out of date as a changed callee does.
 
 ## Verdict and driver-validation additions
 

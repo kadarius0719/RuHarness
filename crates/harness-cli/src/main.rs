@@ -1212,11 +1212,13 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     // agrees with the scan: the project map (under the project root, which
     // `ctx.root` is for a mapped tool too) says what each file's object
     // defines. No map: plan from the scan alone, silently.
-    // It is the authority on the names of a unit's exported variables too.
+    // It is the authority on the names of a unit's exported variables too,
+    // and on what a unit's objects need that other units define.
     match planner::built_symbols(&ctx.root) {
         Ok(Some(built)) => {
             planner::keep_built(&mut computed, &built.functions);
             planner::keep_built_variables(&mut computed, &built.variables, &facts);
+            planner::keep_needed(&mut computed, &built);
         }
         Ok(None) => {}
         Err(why) => {

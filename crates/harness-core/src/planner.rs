@@ -183,6 +183,8 @@ fn compute_units_with(
             variables,
             variable_interface,
             depends_on: Vec::new(), // filled below once all ids exist
+            needs: Vec::new(),
+            uses_variables: Vec::new(),
             source_hash: hash::file_set_hash(&pairs),
         });
     }
@@ -360,11 +362,20 @@ pub struct Built {
     /// `read-only`, `bss`, `common`: its exported variables
     /// ([`keep_built_variables`]).
     pub variables: BTreeMap<String, BTreeSet<String>>,
+    /// The names each file's object needs from elsewhere (its undefined
+    /// symbols), weak references left out ([`keep_needed`]).
+    pub needed: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// [`built_functions`], with the variables each compiled file defines
-/// beside its functions, from one read of the map.
+/// beside its functions and the names it needs, from one read of the map.
 pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
+    #[derive(Deserialize)]
+    struct Needed {
+        name: String,
+        #[serde(default)]
+        weak: bool,
+    }
     #[derive(Deserialize)]
     struct File {
         path: String,
@@ -373,6 +384,8 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
         bytes: u64,
         #[serde(default)]
         defined_symbols: Vec<Defined>,
+        #[serde(default)]
+        needed_symbols: Vec<Needed>,
     }
     #[derive(Deserialize)]
     struct Map {
@@ -414,9 +427,135 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
             file.path.clone(),
             functions.into_iter().map(|d| d.name).collect(),
         );
+        built.needed.insert(
+            file.path.clone(),
+            file.needed_symbols
+                .into_iter()
+                .filter(|n| !n.weak)
+                .map(|n| n.name)
+                .collect(),
+        );
         built.variables.insert(file.path, variables);
     }
     Ok(Some(built))
+}
+
+/// What each unit's compiled files need that other units define
+/// (docs/BEYOND-LEAVES-DESIGN.md, "what a piece needs that another piece
+/// defines"), from the project map ([`built_symbols`]). Run after
+/// [`keep_built_variables`], so `variables` are final.
+///
+/// For a unit whose files are all in the map, with `N` the names its files
+/// need (weak references left out) that none of its own files defines:
+/// - `needs`: every other unit one of whose files the map says defines a
+///   name of `N` (a function or a variable; each such unit when two define
+///   it, as the program's own link takes both), unless `depends_on`,
+///   followed through every unit's `depends_on`, already reaches it. Never
+///   the unit itself, never the unit holding `main` (a name only that unit
+///   defines records nothing). A name no unit defines (libc's) is left
+///   out. Sorted.
+/// - `uses_variables`: the names of `N` that are in another unit's
+///   `variables` — whether or not `depends_on` reaches that unit — never
+///   one of the unit holding `main`. Sorted.
+///
+/// A unit with a file the map does not hold gets neither; `depends_on`,
+/// the order and the merging of call cycles are never changed.
+pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
+    let holds_main = |u: &ComputedUnit| u.symbols.iter().any(|s| s == "main");
+    // Which units define each name, per the map.
+    let mut definers: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (i, u) in units.iter().enumerate() {
+        if holds_main(u) {
+            continue;
+        }
+        for f in &u.files {
+            for names in [built.functions.get(f), built.variables.get(f)]
+                .into_iter()
+                .flatten()
+            {
+                for n in names {
+                    definers.entry(n.as_str()).or_default().insert(i);
+                }
+            }
+        }
+    }
+    // Which unit owns each variable (the plan's `variables`).
+    let mut owners: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (i, u) in units.iter().enumerate() {
+        if holds_main(u) {
+            continue;
+        }
+        for v in &u.variables {
+            owners.entry(v.as_str()).or_default().insert(i);
+        }
+    }
+    let index: BTreeMap<&str, usize> = units
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.id.as_str(), i))
+        .collect();
+    let mut results: Vec<(Vec<String>, Vec<String>)> = Vec::with_capacity(units.len());
+    for (i, u) in units.iter().enumerate() {
+        let mut needed: BTreeSet<&str> = BTreeSet::new();
+        let mut own: BTreeSet<&str> = BTreeSet::new();
+        let mut all_built = !u.files.is_empty();
+        for f in &u.files {
+            match built.needed.get(f) {
+                Some(names) => needed.extend(names.iter().map(String::as_str)),
+                None => all_built = false,
+            }
+            for names in [built.functions.get(f), built.variables.get(f)]
+                .into_iter()
+                .flatten()
+            {
+                own.extend(names.iter().map(String::as_str));
+            }
+        }
+        if !all_built {
+            results.push((Vec::new(), Vec::new()));
+            continue;
+        }
+        // What `depends_on` already reaches, followed through.
+        let mut reached: BTreeSet<usize> = BTreeSet::new();
+        let mut stack: Vec<usize> = u
+            .depends_on
+            .iter()
+            .filter_map(|d| index.get(d.as_str()).copied())
+            .collect();
+        while let Some(j) = stack.pop() {
+            if reached.insert(j) {
+                stack.extend(
+                    units[j]
+                        .depends_on
+                        .iter()
+                        .filter_map(|d| index.get(d.as_str()).copied()),
+                );
+            }
+        }
+        let mut needs: BTreeSet<&str> = BTreeSet::new();
+        let mut uses: BTreeSet<&str> = BTreeSet::new();
+        for name in needed.difference(&own) {
+            for &j in definers.get(name).into_iter().flatten() {
+                if j != i && !reached.contains(&j) {
+                    needs.insert(units[j].id.as_str());
+                }
+            }
+            if owners
+                .get(name)
+                .is_some_and(|by| by.iter().any(|&j| j != i))
+            {
+                uses.insert(name);
+            }
+        }
+        results.push((
+            needs.into_iter().map(str::to_string).collect(),
+            uses.into_iter().map(str::to_string).collect(),
+        ));
+    }
+    for (u, (needs, uses)) in units.iter_mut().zip(results) {
+        u.needs = needs;
+        u.uses_variables = uses;
+    }
 }
 
 /// Let the build be the authority on a unit's exported variables: for a
@@ -646,6 +785,8 @@ mod tests {
             variables: Vec::new(),
             variable_interface: Vec::new(),
             depends_on: Vec::new(),
+            needs: Vec::new(),
+            uses_variables: Vec::new(),
             source_hash: String::new(),
         }
     }
@@ -982,6 +1123,233 @@ mod tests {
             got.variables["a.c"],
             set(&["counter", "shared", "table", "zeroed"])
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// cmark's `u-node` shape (the plan run of 2026-12-09): `a.c` reads
+    /// `shared`, which `b.c` defines; `b.c` calls `a_get`; `c.c` holds
+    /// `main` and calls `b.c`. A cycle through a variable only.
+    fn cycle_facts() -> Facts {
+        let call = |from: &str, file: &str, to: &str| crate::facts::RefRecord {
+            from: from.into(),
+            file: file.into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved: true,
+        };
+        Facts {
+            frontend: "test".into(),
+            files: ["a.c", "b.c", "c.c", "d.c"]
+                .iter()
+                .map(|p| crate::facts::FileRecord {
+                    path: (*p).into(),
+                    hash: String::new(),
+                    includes: Vec::new(),
+                })
+                .collect(),
+            symbols: vec![
+                record("a_get", "function", "a.c", "int a_get(int x)"),
+                record("shared", "global", "b.c", "int shared"),
+                record("b_use", "function", "b.c", "int b_use(int n)"),
+                record("main", "function", "c.c", "int main(void)"),
+                record("d_cb", "function", "d.c", "int d_cb(int x)"),
+            ],
+            refs: vec![call("b_use", "b.c", "a_get"), call("main", "c.c", "b_use")],
+        }
+    }
+
+    /// The map of [`cycle_facts`]: what each object defines and needs.
+    /// `a.c` also needs `printf` (no unit defines it); `c.c` needs
+    /// `shared` too. (Weak needs never reach this far: the map's reader
+    /// drops them, [`built_symbols_reads_strong_needs_only`].)
+    fn cycle_map() -> Built {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|n| (*n).to_string()).collect()
+        };
+        let map = |entries: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
+            entries
+                .iter()
+                .map(|(f, n)| (f.to_string(), set(n)))
+                .collect()
+        };
+        Built {
+            functions: map(&[
+                ("a.c", &["a_get"]),
+                ("b.c", &["b_use"]),
+                ("c.c", &["main"]),
+                ("d.c", &["d_cb"]),
+            ]),
+            variables: map(&[
+                ("a.c", &[]),
+                ("b.c", &["shared"]),
+                ("c.c", &[]),
+                ("d.c", &[]),
+            ]),
+            needed: map(&[
+                ("a.c", &["shared", "printf"]),
+                ("b.c", &["a_get"]),
+                ("c.c", &["b_use", "shared", "printf"]),
+                ("d.c", &[]),
+            ]),
+        }
+    }
+
+    /// The planning steps `harness plan` runs with a map.
+    fn plan_with(facts: &Facts, built: Option<&Built>) -> Vec<ComputedUnit> {
+        let mut units = compute_units(facts).unwrap();
+        if let Some(built) = built {
+            keep_built(&mut units, &built.functions);
+            keep_built_variables(&mut units, &built.variables, facts);
+            keep_needed(&mut units, built);
+        }
+        units
+    }
+
+    fn by_id<'u>(units: &'u [ComputedUnit], id: &str) -> &'u ComputedUnit {
+        units.iter().find(|u| u.id == id).expect(id)
+    }
+
+    /// The variable cycle merges nothing: `a.c` and `b.c` stay two pieces,
+    /// `a`'s needs `b` and uses its variable, `b` depends on `a` and needs
+    /// nothing more; `main`'s unit reaches `b` through its calls, so it
+    /// needs nothing, yet uses the variable. Libc's names add nothing.
+    #[test]
+    fn a_variable_cycle_merges_nothing_and_the_reader_needs_the_definer() {
+        let facts = cycle_facts();
+        let units = plan_with(&facts, Some(&cycle_map()));
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-a", "u-b", "u-c", "u-d"]);
+        let a = by_id(&units, "u-a");
+        assert!(a.depends_on.is_empty());
+        assert_eq!(a.needs, ["u-b"]);
+        assert_eq!(a.uses_variables, ["shared"]);
+        let b = by_id(&units, "u-b");
+        assert_eq!(b.depends_on, ["u-a"]);
+        assert!(b.needs.is_empty());
+        assert!(b.uses_variables.is_empty());
+        assert_eq!(b.variables, ["shared"]);
+        let c = by_id(&units, "u-c");
+        assert_eq!(c.depends_on, ["u-b"]);
+        assert!(c.needs.is_empty());
+        assert_eq!(c.uses_variables, ["shared"]);
+        assert!(by_id(&units, "u-d").needs.is_empty());
+    }
+
+    /// Written, planned again and adopted onto the plan just written: the
+    /// same bytes. The plan loads and orders; `needs` is read back.
+    #[test]
+    fn a_replan_with_needs_is_stable() {
+        let facts = cycle_facts();
+        let path = Path::new("plan.toml");
+        let first = plan_with(&facts, Some(&cycle_map()));
+        let (text, _) = crate::plan::reconcile_to_string(path, None, "t", &first).unwrap();
+        let plan = crate::Plan::parse(path, &text).unwrap();
+        plan.execution_order().unwrap();
+        assert_eq!(plan.unit("u-a").unwrap().needs, ["u-b"]);
+        assert_eq!(plan.unit("u-a").unwrap().uses_variables, ["shared"]);
+        let mut again = plan_with(&facts, Some(&cycle_map()));
+        crate::plan::adopt_existing_ids(&mut again, &plan);
+        let (twice, changes) =
+            crate::plan::reconcile_to_string(path, Some(&text), "t", &again).unwrap();
+        assert_eq!(twice, text);
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+
+    /// With no map nothing is known: both lists empty, no key written.
+    #[test]
+    fn with_no_map_neither_list_is_written() {
+        let facts = cycle_facts();
+        let units = plan_with(&facts, None);
+        assert!(units
+            .iter()
+            .all(|u| u.needs.is_empty() && u.uses_variables.is_empty()));
+        let (text, _) =
+            crate::plan::reconcile_to_string(Path::new("plan.toml"), None, "t", &units).unwrap();
+        assert!(!text.contains("needs"), "{text}");
+        assert!(!text.contains("uses_variables"), "{text}");
+    }
+
+    /// A unit with a file the map does not hold gets neither list.
+    #[test]
+    fn a_unit_with_a_file_the_map_lacks_gets_neither_list() {
+        let facts = cycle_facts();
+        let mut map = cycle_map();
+        map.needed.remove("a.c");
+        let units = plan_with(&facts, Some(&map));
+        let a = by_id(&units, "u-a");
+        assert!(a.needs.is_empty() && a.uses_variables.is_empty());
+    }
+
+    /// A variable only the `main` unit defines adds nothing: the unit
+    /// holding `main` is never linked into another's test.
+    #[test]
+    fn a_variable_only_main_defines_adds_nothing() {
+        let mut facts = cycle_facts();
+        for s in facts.symbols.iter_mut().filter(|s| s.name == "shared") {
+            s.file = "c.c".into();
+        }
+        let mut map = cycle_map();
+        map.variables.insert("b.c".into(), BTreeSet::new());
+        map.variables
+            .insert("c.c".into(), ["shared".to_string()].into_iter().collect());
+        map.needed.insert(
+            "b.c".into(),
+            ["a_get", "shared"].iter().map(|s| s.to_string()).collect(),
+        );
+        let units = plan_with(&facts, Some(&map));
+        assert_eq!(by_id(&units, "u-c").variables, ["shared"]);
+        for id in ["u-a", "u-b", "u-d"] {
+            let u = by_id(&units, id);
+            assert!(u.needs.is_empty(), "{id}: {:?}", u.needs);
+            assert!(u.uses_variables.is_empty(), "{id}: {:?}", u.uses_variables);
+        }
+    }
+
+    /// A function named without a call (its address taken: the scan saw
+    /// no call, the object needs it) lands in `needs`; a name two units
+    /// define brings both.
+    #[test]
+    fn a_function_named_without_a_call_lands_in_needs() {
+        let facts = cycle_facts();
+        let mut map = cycle_map();
+        let before = plan_with(&facts, Some(&map));
+        assert_eq!(by_id(&before, "u-a").needs, ["u-b"]);
+        map.needed
+            .get_mut("a.c")
+            .unwrap()
+            .insert("d_cb".to_string());
+        let units = plan_with(&facts, Some(&map));
+        let a = by_id(&units, "u-a");
+        assert!(a.depends_on.is_empty());
+        assert_eq!(a.needs, ["u-b", "u-d"]);
+        assert_eq!(a.uses_variables, ["shared"]);
+        // `shared` defined by d.c as well: both definers are needed.
+        map.variables
+            .insert("d.c".into(), ["shared".to_string()].into_iter().collect());
+        map.needed.get_mut("a.c").unwrap().remove("d_cb");
+        let units = plan_with(&facts, Some(&map));
+        assert_eq!(by_id(&units, "u-a").needs, ["u-b", "u-d"]);
+    }
+
+    /// The map's reader keeps a file's strong needs and drops its weak
+    /// ones; a map written before `needed_symbols` reads as needing nothing.
+    #[test]
+    fn built_symbols_reads_strong_needs_only() {
+        let root = scratch("needs");
+        std::fs::write(root.join("a.c"), "12345").unwrap();
+        std::fs::write(root.join("b.c"), "1").unwrap();
+        let map = r#"{"schema": "ruharness-project-map", "files": [
+            {"path": "a.c", "compiled": "ok", "bytes": 5,
+             "defined_symbols": [{"name": "fa", "kind": "function"}],
+             "needed_symbols": [{"name": "shared"}, {"name": "maybe", "weak": true},
+                                {"name": "printf", "weak": false}]},
+            {"path": "b.c", "compiled": "ok", "bytes": 1, "defined_symbols": []}
+        ]}"#;
+        std::fs::write(root.join(crate::ledger::PROJECT_MAP_FILE), map).unwrap();
+        let got = built_symbols(&root).unwrap().unwrap();
+        let want: BTreeSet<String> = ["printf", "shared"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(got.needed["a.c"], want);
+        assert!(got.needed["b.c"].is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

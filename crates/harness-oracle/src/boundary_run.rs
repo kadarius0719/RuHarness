@@ -423,7 +423,7 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
             };
             dep_links.push(build!(
                 dep_cc;
-                "a piece it calls",
+                "a piece it calls or needs",
                 bd.join(format!("dep_{i}.o")),
                 std::slice::from_ref(d),
                 &["-O0", "-c"]

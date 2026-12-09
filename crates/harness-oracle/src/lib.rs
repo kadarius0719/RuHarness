@@ -879,8 +879,9 @@ impl CAbiDifferential {
         }
         let facts = load_facts(target)?;
         let root = &prep.base.root;
-        // The pieces it calls, as the program stands (decided before the
-        // sandbox profile, which must let cargo build their crates).
+        // The pieces it calls or needs, as the program stands (decided
+        // before the sandbox profile, which must let cargo build their
+        // crates).
         let dep_plan = deps::plan(
             target,
             root,
@@ -1109,7 +1110,7 @@ impl CAbiDifferential {
             &capabilities::ProgramFns::of(
                 &facts,
                 unit,
-                &dep_plan.symbols(),
+                dep_plan.callable_symbols(),
                 &deps::program_link_names(target, root),
             ),
         )?;
