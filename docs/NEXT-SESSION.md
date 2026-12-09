@@ -1197,6 +1197,29 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   nothing on screen says before a run which model will answer or what allowance it draws
   on, and a 17-piece run on Fable at 84 % would likely hit the limit. The dialog naming the
   model (and offering the other) is the obvious small step; ask before building it.
+- **The same day, at the person's word ("keep going … we need to think about how we don't
+  stop things from continuing to run, failing gracefully if needed"; and to look at
+  rust-anything again): both designs are written and on main, three Opus builders are at
+  work.** The designs: docs/RUN-THE-PLAN-DESIGN.md "Going on: one piece's trouble never ends
+  the run" (only the person, a run that cannot go on, or three pieces in a row end a run;
+  anything else leaves the piece *not moved* with its reason; a fresh chat per piece; a time
+  limit per piece; the usage limit pauses the run) and docs/BEYOND-LEAVES-DESIGN.md "Design
+  2026-12-09: what a piece needs that another piece defines" (the plan gains `needs` and
+  `uses_variables` from the project map's `needed_symbols`; the test links them; nothing
+  merges; a link check before any model call; a "no test program" answer bound to what the
+  test linked). rust-anything, read on the web only: it has no unattended loop (one function
+  per `go`, any failure ends it); it avoids the variable wall by testing against the whole
+  original program without `main`; what we take is in the run's design page. **In flight
+  (each in its own agent worktree, to review by diff and gates, then cherry-pick):** the run
+  going on (step (a): not moved with a reason, the breaker at three, declining an ask the
+  run does not do, the card's line); the link check before the model call (`harness
+  gen-driver`); `needs` and `uses_variables` in the plan and the link. **After them, in
+  order:** the requests' words for a variable of another piece, and the bound "no test
+  program" answer (so the person's `u-node` is asked again after a new Plan); the Rust source
+  rule for such a variable; the run's step (b) a fresh chat per piece with the time limit and
+  time and usage per piece; (c) the report; (d) the pause at the usage limit. The as-built
+  notes in the two design pages are the session's to write (the builders were told not to
+  touch them).
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
   person's cmark, in order: pull and rebuild; Scan and Plan again; accept `u-cmark_ctype` by
   hand (its green try predates the run, which never accepts a try it did not make; the
