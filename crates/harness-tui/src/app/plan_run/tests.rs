@@ -50,7 +50,9 @@ fn quiet() -> Instant {
 
 /// The user messages the cockpit sent, their text.
 fn messages(log: &Path, at_least: usize) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Generous: each piece's message goes to a new chat process, which
+    // under a full test run can take seconds to be scheduled.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let m: Vec<String> = sent(log, 0)
             .into_iter()
@@ -90,15 +92,21 @@ fn ask(a: &mut App, rid: &str, tool: &str, unit: &str) {
     ask_in(a, gen, rid, tool, json!({ "unit": unit }));
 }
 
-/// The chat's turn ends.
+/// The chat's turn ends, saying no time or usage (the run's lines then
+/// carry no figures).
 fn turn_ends(a: &mut App) {
+    turn_ends_after(a, None, None);
+}
+
+/// The chat's turn ends after `secs`, having used `usd`.
+fn turn_ends_after(a: &mut App, secs: Option<f64>, usd: Option<f64>) {
     a.chat.turn = false;
     let gen = a.chat.gen;
     a.on_chat_event(
         ChatEvent::TurnEnded {
             gen,
-            secs: Some(12.0),
-            spent: None,
+            secs,
+            spent: usd,
             error: None,
             stopped: false,
             account: false,
@@ -556,14 +564,6 @@ fn each_stop_says_what_happened_and_the_way_out() {
             "the chat asked for something the run did not expect",
         ),
         (
-            "chat-ended",
-            |a| {
-                let gen = a.chat.gen;
-                a.on_chat_event(ChatEvent::Ended { gen }, Instant::now());
-            },
-            "the chat ended — Space on the tool row starts a new run over what is left",
-        ),
-        (
             "unavailable",
             |a| {
                 a.on_chat_event(
@@ -578,15 +578,6 @@ fn each_stop_says_what_happened_and_the_way_out() {
                 );
             },
             "the chat cannot be used:",
-        ),
-        (
-            "silent",
-            |a| {
-                a.chat.turn = true;
-                let later = quiet() + SILENCE + Duration::from_secs(1);
-                a.plan_run_step(later);
-            },
-            "the chat said nothing for 15 minutes",
         ),
         (
             "esc",
@@ -913,9 +904,10 @@ fn the_offer_the_menu_item_and_the_dialog() {
              they fail). At the end, the pieces not yet checked on the program as it then \
              stands are re-checked.",
             "l: each green piece waits for your Accept.",
-            "A piece that cannot be moved is left as it is, with the reason, and the run goes on.",
+            "Each piece is given at most an hour; one that cannot be moved is left as it is, \
+             with the reason, and the run goes on.",
             "It stops for three pieces in a row not moved, your Claude subscription's usage \
-             limit, 15 minutes with no word from the chat, or Esc (after the step in hand).",
+             limit, or Esc (after the step in hand).",
         ]
     );
     a.migrate_turns = 4;
@@ -1615,13 +1607,24 @@ fn the_dialogs_three_buttons_fit_an_80_column_screen() {
             "{w}x{h}:\n{screen}"
         );
         assert!(screen.contains("l: each green piece waits for your Accept."));
-        // The last body sentence, from its first words to its last (it
-        // wraps differently at each width).
+        // Every body sentence whole, read across its wrapped rows; the
+        // one that went (15 minutes of silence is no longer a stop) gone.
+        let words = boxed(&screen, "Run the plan?");
+        for line in a.plan_run_body(&a.plan_run_pieces()) {
+            assert!(words.contains(&line), "{w}x{h}: {line}\n{screen}");
+        }
         assert!(
-            screen.contains("It stops for three pieces in a row not moved")
-                && screen.contains("in hand)."),
+            words.contains(
+                "It stops for three pieces in a row not moved, your Claude subscription's usage \
+                 limit, or Esc (after the step in hand)."
+            ),
             "{w}x{h}:\n{screen}"
         );
+        assert!(
+            words.contains("Each piece is given at most an hour;"),
+            "{w}x{h}:\n{screen}"
+        );
+        assert!(!words.contains("15 minutes"), "{w}x{h}:\n{screen}");
     }
 }
 
@@ -2055,9 +2058,10 @@ fn the_dialogs_going_on_words_are_drawn_whole() {
         let screen = screen_of(&mut a, w, h);
         let words = boxed(&screen, "Run the plan?");
         for line in [
-            "A piece that cannot be moved is left as it is, with the reason, and the run goes on.",
+            "Each piece is given at most an hour; one that cannot be moved is left as it is, \
+             with the reason, and the run goes on.",
             "It stops for three pieces in a row not moved, your Claude subscription's usage \
-             limit, 15 minutes with no word from the chat, or Esc (after the step in hand).",
+             limit, or Esc (after the step in hand).",
             "(not moved if they fail)",
         ] {
             assert!(words.contains(line), "{w}x{h}: {line}\n{screen}");
@@ -2065,4 +2069,416 @@ fn the_dialogs_going_on_words_are_drawn_whole() {
         assert!(!words.contains("left red"), "{words}");
         assert!(!words.contains("set aside"), "{words}");
     }
+}
+
+// A fresh chat per piece, the silent or ended chat, the time limit, the
+// time and usage per piece (2026-12-09, step (b)).
+
+/// The chat's process ends by itself: the sink killed, the chat pumped
+/// until it saw its end (its output closed) — the events as they come.
+fn dies_by_itself(a: &mut App) {
+    let pid = a.chat.live.as_ref().expect("a live chat").pid;
+    let killed = std::process::Command::new("/bin/kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while a.chat.alive() {
+        assert!(Instant::now() < deadline, "the chat never saw its end");
+        a.chat_pump(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(a.chat.died_by_itself);
+}
+
+/// Each piece's message goes to a new chat: the old one ended as New chat
+/// ends it (its permissions gone), one line in the pane at each piece's
+/// start (the earlier pieces' lines stay above), one in the diary — and
+/// the run's own new chat never stops the run.
+#[test]
+fn each_piece_goes_to_a_new_chat_and_the_old_ones_permissions_end() {
+    let tmp = TmpDir::new("plan-fresh");
+    let (mut a, log) = started("plan-fresh", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    let g0 = a.chat.gen;
+    // Piece 1: the chat the cockpit had is ended, a new one takes it.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let g1 = a.chat.gen;
+    assert!(g1 > g0, "a new chat for piece 1");
+    assert!(a.chat.alive());
+    assert_eq!(a.plan_run.as_ref().unwrap().gen, g1);
+    assert!(logged(
+        &a,
+        "the plan run started a new chat for u-cache (piece 1 of 2)"
+    ));
+    assert!(transcript(&mut a).contains("— a new chat for u-cache (piece 1 of 2) —"));
+    // Its test program, then its Rust handed to the chat: the permission
+    // to continue it is granted in this chat.
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    ask(&mut a, "r2", "harness_migrate", "u-cache");
+    spawned(&mut a);
+    rust_try(&mut a, "u-cache", TRY, "in-progress");
+    event(
+        &mut a,
+        &format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/x.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+    );
+    assert!(
+        a.asks.permits.get(TRY).is_some_and(|p| p.gen == g1),
+        "the permission granted in the first chat"
+    );
+    reaped(&mut a, 1);
+    assert!(told(&log, "r2", "awaiting"));
+    turn_ends_after(&mut a, Some(114.0), Some(1.45));
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "decided");
+    assert!(logged(
+        &a,
+        "the plan run: u-cache was not moved — the chat ended its reply before answering — its \
+         try is unfinished (open the piece to answer it or drop the try) (1 min 54 s, $1.45)"
+    ));
+    // Piece 2: a new chat — the first one's permissions gone with it.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let g2 = a.chat.gen;
+    assert!(g2 > g1, "a new chat for piece 2");
+    assert!(a.chat.alive());
+    assert!(a.asks.permits.is_empty(), "{:?}", a.asks.permits.keys());
+    assert!(a.plan_run.is_some(), "the run's own new chat: {}", last(&a));
+    let run = a.plan_run.as_ref().unwrap();
+    assert_eq!((run.gen, run.at), (g2, 1));
+    let m = messages(&log, 2);
+    assert!(m[1].starts_with("Migrate u-hash."), "{m:?}");
+    assert!(logged(
+        &a,
+        "the plan run started a new chat for u-hash (piece 2 of 2)"
+    ));
+    let t = transcript(&mut a);
+    assert!(
+        t.contains("— a new chat for u-cache (piece 1 of 2) —"),
+        "{t}"
+    );
+    assert!(
+        t.contains("— a new chat for u-hash (piece 2 of 2) —"),
+        "{t}"
+    );
+    assert!(
+        t.contains("the plan run confirms it"),
+        "the first piece's lines stay: {t}"
+    );
+    assert!(
+        !t.contains("it does not see the conversation above"),
+        "the run's line, not the person's: {t}"
+    );
+    assert!(a.asks.requests.is_empty());
+}
+
+/// A chat silent for 15 minutes: the run stops it, the piece is not moved
+/// with its reason (and the time its cut turn took), and the next piece
+/// goes to a new chat.
+#[test]
+fn a_silent_chat_is_stopped_and_the_run_goes_on() {
+    let tmp = TmpDir::new("plan-silent");
+    let (mut a, log) = started("plan-silent", &tmp);
+    let sent = quiet();
+    assert_eq!(a.plan_run_step(sent), Command::None);
+    let g1 = a.chat.gen;
+    assert!(a.chat.owes_output());
+    // Not before the 15 minutes.
+    a.chat.heard_at(sent);
+    let early = sent + SILENCE - Duration::from_secs(1);
+    assert_eq!(a.plan_run_step(early), Command::None);
+    assert_eq!(a.plan_run.as_ref().unwrap().at, 0);
+    let later = sent + SILENCE + Duration::from_secs(1);
+    assert_eq!(a.plan_run_step(later), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.at, 1);
+    assert_eq!(
+        run.not_moved,
+        [(
+            "u-cache".to_string(),
+            "the chat said nothing for 15 minutes — the run stopped it".to_string()
+        )]
+    );
+    assert!(!a.chat.alive(), "the run stopped that chat");
+    assert!(logged(
+        &a,
+        "the plan run: u-cache was not moved — the chat said nothing for 15 minutes — the run \
+         stopped it (15 min 1 s)"
+    ));
+    // The next piece: a new chat.
+    assert_eq!(a.plan_run_step(later), Command::None);
+    assert!(a.chat.gen > g1);
+    assert!(messages(&log, 2)[1].starts_with("Migrate u-hash."));
+}
+
+/// A chat that ends by itself: the piece is not moved, no walk-through
+/// opens, its problem does not stand in the next chat's way, and the next
+/// piece goes to a new chat; three in a row stop the run. Claude Code
+/// refused at its start (the harness's tools not connected) still stops it.
+#[test]
+fn a_chat_that_ends_by_itself_is_the_pieces_trouble() {
+    let tmp = TmpDir::new("plan-died");
+    let (mut a, log) = started("plan-died", &tmp);
+    a.focus = Focus::Files;
+    for (i, id) in ["u-cache", "u-hash", "u-lz77"].iter().enumerate() {
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{id}: its message");
+        assert!(messages(&log, i + 1)[i].starts_with(&format!("Migrate {id}.")));
+        dies_by_itself(&mut a);
+        assert!(matches!(a.mode, Mode::Normal), "{id}: no walk-through");
+        assert!(a.chat.problem.is_none(), "{id}");
+        assert!(a.chat_unavailable().is_none(), "{id}");
+        assert!(a.plan_run.is_some(), "{id}: {}", last(&a));
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{id}: decided");
+        if i < 2 {
+            let run = a.plan_run.as_ref().expect("the run goes on");
+            assert_eq!(run.at, i + 1, "{id}");
+            assert_eq!(
+                run.not_moved[i],
+                (
+                    id.to_string(),
+                    "the chat ended by itself before the piece was done".to_string()
+                )
+            );
+        }
+    }
+    // The third in a row: the run stops, the three named.
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).starts_with(
+            "The plan run stopped at u-lz77: three pieces in a row could not be moved, u-cache, \
+             u-hash and u-lz77"
+        ),
+        "{}",
+        last(&a)
+    );
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-hash"),
+        Some("the chat ended by itself before the piece was done")
+    );
+    // Refused at its start — the harness's tools not connected: the chat
+    // cannot be used at all, and the run stops.
+    let tmp = TmpDir::new("plan-tools-off");
+    let (mut a, _log) = started("plan-tools-off", &tmp);
+    a.plan_run_step(quiet());
+    let gen = a.chat.gen;
+    let _ = a
+        .chat
+        .end(Instant::now(), Duration::ZERO, Duration::from_millis(300));
+    let problem = Problem {
+        trouble: Trouble::Stopped,
+        seen: "the harness tools did not start: harness-mcp is failed — the chat is off".into(),
+        fix: None,
+    };
+    a.chat.problem = Some(problem.clone());
+    assert!(!a.chat.died_by_itself);
+    a.on_chat_event(ChatEvent::Ended { gen }, Instant::now());
+    a.on_chat_event(ChatEvent::Unavailable { problem }, Instant::now());
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).contains("the chat cannot be used: "),
+        "{}",
+        last(&a)
+    );
+}
+
+/// The time limit: an hour from the piece's message, checked only while
+/// no command runs and no Accept is in hand — then the run stops that
+/// chat, and the piece is not moved with its reason.
+#[test]
+fn a_piece_past_its_hour_is_not_moved_but_a_command_or_an_accept_is_never_cut() {
+    let tmp = TmpDir::new("plan-hour");
+    let (mut a, log) = started("plan-hour", &tmp);
+    let sent = quiet();
+    assert_eq!(a.plan_run_step(sent), Command::None);
+    let late = sent + PIECE_LIMIT + Duration::from_secs(1);
+    // A command of the piece runs: never cut.
+    ask(&mut a, "r1", "harness_gen_driver", "u-cache");
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::GenDriver);
+    assert!(a.running);
+    a.chat.heard_at(late);
+    assert_eq!(a.plan_run_step(late), Command::None);
+    assert!(a.plan_run.as_ref().unwrap().not_moved.is_empty());
+    assert!(a.chat.alive());
+    // It ends; its outcome told, nothing runs: the hour is up.
+    attempt_event(&mut a, "u-cache", "d-0123456789ab", "green");
+    write_test_program(&mut a, "u-cache");
+    reaped(&mut a, 0);
+    assert!(told(&log, "r1", "green"));
+    a.chat.heard_at(late);
+    assert_eq!(
+        a.plan_run_step(late - Duration::from_secs(2)),
+        Command::None
+    );
+    assert!(
+        a.plan_run.as_ref().unwrap().not_moved.is_empty(),
+        "not before the hour"
+    );
+    assert_eq!(a.plan_run_step(late), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.at, 1);
+    assert_eq!(
+        run.not_moved,
+        [(
+            "u-cache".to_string(),
+            "it took longer than 60 minutes — the run stopped its chat (a try left unfinished \
+             waits on the piece)"
+                .to_string()
+        )]
+    );
+    assert!(!a.chat.alive());
+    assert_eq!(a.plan_run_step(late), Command::None);
+    assert!(messages(&log, 2)[1].starts_with("Migrate u-hash."));
+
+    // An Accept in hand is never cut: its piece is accepted.
+    let tmp = TmpDir::new("plan-hour-accept");
+    let (mut a, log) = started_with("plan-hour-accept", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    let late = Instant::now() + PIECE_LIMIT + Duration::from_secs(10);
+    a.chat.heard_at(late);
+    assert_eq!(a.plan_run_step(late), Command::None, "decided green");
+    assert!(a.plan_run.as_ref().unwrap().accepting.is_some());
+    let Command::Spawn(p) = a.plan_run_step(late) else {
+        panic!("the Accept spawns past the hour: {}", said(&a))
+    };
+    assert_eq!(p.act, Act::Accept);
+    a.on_spawned(&p);
+    assert_eq!(a.plan_run_step(late), Command::None, "it runs");
+    promoted(&a, "u-cache", TRY);
+    event(&mut a, r#"{"k":"result","exit":0}"#);
+    reaped(&mut a, 0);
+    assert_eq!(a.plan_run_step(late), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.accepted, ["u-cache"]);
+    assert!(run.not_moved.is_empty());
+}
+
+/// Each piece's time and usage: in the diary at its decision (the time
+/// alone when no usage came), the run's totals in the end line, drawn at
+/// 80 columns and wide, and on a not-moved piece's card.
+#[test]
+fn time_and_usage_per_piece_and_for_the_run() {
+    let tmp = TmpDir::new("plan-spent");
+    let (mut a, log) = started_with("plan-spent", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(3);
+    // u-cache: two turns of its chat, green, accepted.
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    turn_ends_after(&mut a, Some(60.0), Some(1.0));
+    a.chat.turn = true;
+    rust_step(&mut a, &log, "r2", "u-cache", "green");
+    turn_ends_after(&mut a, Some(54.0), Some(0.45));
+    a.plan_run_step(quiet());
+    assert!(logged(
+        &a,
+        "the plan run: u-cache went green — the run accepts its try a-0123 (1 min 54 s, $1.45)"
+    ));
+    accept_step(&mut a, "u-cache", true);
+    a.plan_run_step(quiet());
+    assert!(logged(
+        &a,
+        "the plan run: u-cache is accepted — its Rust is in the program (1 min 54 s, $1.45)"
+    ));
+    // u-hash: nothing asked, 8 min 46 s and $5.42.
+    a.plan_run_step(quiet());
+    turn_ends_after(&mut a, Some(526.0), Some(5.42));
+    a.plan_run_step(quiet());
+    assert!(logged(
+        &a,
+        "the plan run: u-hash was not moved — the chat ended its reply without asking for its \
+         test program or its Rust (8 min 46 s, $5.42)"
+    ));
+    // u-lz77: no usage figure — the time alone.
+    a.plan_run_step(quiet());
+    turn_ends_after(&mut a, Some(40.0), None);
+    let run = a.plan_run.as_ref().unwrap();
+    let spent: Vec<(&str, u64, Option<u64>)> = run
+        .spent
+        .iter()
+        .map(|(id, s)| {
+            (
+                id.as_str(),
+                s.secs.round() as u64,
+                s.usd.map(|d| (d * 100.0).round() as u64),
+            )
+        })
+        .collect();
+    assert_eq!(
+        spent,
+        [
+            ("u-cache", 114, Some(145)),
+            ("u-hash", 526, Some(542)),
+            ("u-lz77", 40, None)
+        ]
+    );
+    a.plan_run_step(quiet());
+    assert!(logged(
+        &a,
+        "the plan run: u-lz77 was not moved — the chat ended its reply without asking for its \
+         test program or its Rust (40 s)"
+    ));
+    assert!(a.plan_run.is_none());
+    let end = "The plan run is done in 11 min, $6.87: 1 piece is in Rust and accepted; 2 were not \
+               moved (u-hash, u-lz77) — each card says why.";
+    assert_eq!(last(&a), end);
+    assert_eq!(a.last_spent.len(), 3);
+    // Drawn: whole on a wide screen; at 80 columns its end whole.
+    a.notice = None;
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    let wide = screen_of(&mut a, 220, 40);
+    assert!(wide.contains(&format!("Ready. Last: {end}")), "{wide}");
+    let narrow = screen_of(&mut a, 80, 24);
+    assert!(
+        narrow.contains("; 2 were not moved (u-hash, u-lz77) — each card says why."),
+        "{narrow}"
+    );
+    // The card: the reason, then the piece's time and usage.
+    a.select(Selection::Unit("u-hash".into()));
+    for (w, h) in [(80u16, 40u16), (160, 50)] {
+        let words = view_words(&screen_of(&mut a, w, h));
+        assert!(
+            words.contains(
+                "The last plan run did not move it: the chat ended its reply without asking for \
+                 its test program or its Rust (8 min 46 s, $5.42)"
+            ),
+            "{w}x{h}: {words}"
+        );
+    }
+    a.select(Selection::Unit("u-lz77".into()));
+    let words = view_words(&screen_of(&mut a, 80, 40));
+    assert!(
+        words.contains("its test program or its Rust (40 s)"),
+        "{words}"
+    );
+}
+
+/// A stop line carries the run's totals too: after the piece, before what
+/// happened.
+#[test]
+fn a_stop_line_says_the_runs_time_and_usage() {
+    let tmp = TmpDir::new("plan-spent-stop");
+    let (mut a, _log) = started("plan-spent-stop", &tmp);
+    a.plan_run_step(quiet());
+    turn_ends_after(&mut a, Some(90.0), Some(0.5));
+    a.plan_run_step(quiet());
+    a.plan_run_step(quiet());
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none());
+    let line = "The plan run stopped at u-hash after 1 min, $0.50: you pressed Esc — Space on the \
+                tool row starts a new run over what is left. No piece went green; 1 was not moved \
+                (u-cache) — its card says why.";
+    assert_eq!(last(&a), line);
+    a.notice = None;
+    a.select(Selection::Project);
+    let narrow = screen_of(&mut a, 80, 24);
+    assert!(
+        narrow.contains("; 1 was not moved (u-cache) — its card says why."),
+        "{narrow}"
+    );
+    let wide = screen_of(&mut a, 260, 40);
+    assert!(wide.contains(line), "{wide}");
 }

@@ -1956,15 +1956,11 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
         unit.unit.status,
         harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
     );
-    if let Some(why) = app
-        .plan_run_not_moved_reason(&unit.unit.id)
+    if let Some(line) = app
+        .plan_run_not_moved_line(&unit.unit.id)
         .filter(|_| !accepted)
     {
-        stands.extend(wrapped(
-            &format!("The last plan run did not move it: {why}"),
-            inner,
-            Style::default(),
-        ));
+        stands.extend(wrapped(&line, inner, Style::default()));
     }
     // What checks a file piece: a test program made since 2026-11-29 makes
     // and reads files in a folder of its own; an older one ran where no file

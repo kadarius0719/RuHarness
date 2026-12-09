@@ -542,7 +542,7 @@ fn a_request_is_reviewed_run_and_answered() {
         "the read was allowed: {stdin}"
     );
     r.wait_screen("the model's reply", "The person declined");
-    r.wait_screen("the turn's end", "of plan usage");
+    r.wait_screen("the turn's end", "of subscription usage");
     let argv = std::fs::read_to_string(r.log.join("argv")).unwrap();
     for flag in [
         "--permission-prompt-tool",
@@ -581,7 +581,7 @@ fn quit_term_and_hup_end_the_chats_group() {
         });
         r.cleanup.pids.push(grandchild);
         assert!(alive(grandchild));
-        r.wait_screen("the turn's end", "of plan usage");
+        r.wait_screen("the turn's end", "of subscription usage");
         match way {
             "quit" => {
                 r.press(CTRL_C);
@@ -637,7 +637,7 @@ fn a_deaf_or_stopped_runtime_is_ended_on_quit() {
         let mut r = Run::start(tag, None, extra, &[]);
         let (pid, dir) = r.chat("hi");
         if tag == "tty" {
-            r.wait_screen("the turn's end", "of plan usage");
+            r.wait_screen("the turn's end", "of subscription usage");
             // Stopped (SIGTTIN) reading the terminal.
             wait_for("the runtime stopped", 10, || {
                 let out = Command::new("ps")
@@ -745,7 +745,7 @@ fn a_stale_chat_directory_is_swept() {
     let (pid, dir) = r.chat("hi");
     wait_for("the sweep", 10, || (!stale.exists()).then_some(()));
     assert!(open.exists() && live.exists());
-    r.wait_screen("the turn's end", "of plan usage");
+    r.wait_screen("the turn's end", "of subscription usage");
     r.press(CTRL_C);
     r.wait_screen("the quit dialog", "conversation is not kept");
     r.confirm();

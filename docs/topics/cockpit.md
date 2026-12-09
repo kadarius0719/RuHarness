@@ -53,14 +53,18 @@ Then the piece reads `✓ done`, and the next piece starts at step 6.
 With the chat on, the tool row offers `Run the plan — N pieces, one after another`: Space and `y`
 run steps 6, 7 and 8 for every piece in turn (each green try accepted through Accept's own
 checks), and re-check at the end the pieces not yet checked on the program as it then stands.
-One piece's trouble never ends the run: a piece that cannot be moved (its test program or its
-Rust could not be made, a request for it was refused, its Accept did not hold) is left as it is,
-with the reason, and the run goes on; the end line names the pieces not moved, and each one's
-card says why (`The last plan run did not move it: …`). The run declines by itself anything the
-chat asks that is not a piece's test program or its Rust. It stops, with the way out, for Esc
-(after the step in hand), your own message to the chat, three pieces in a row not moved, your
-Claude subscription's usage limit or sign-in, or 15 minutes with no word from the chat. Space
-and `l` run steps 6 and 7 only, and leave each green piece for your Accept.
+Each piece gets a new chat (`— a new chat for u-node (piece 4 of 17) —` in the chat pane; the
+earlier pieces' lines stay above it). One piece's trouble never ends the run: a piece that cannot
+be moved (its test program or its Rust could not be made, a request for it was refused, its
+Accept did not hold, its chat ended by itself or said nothing for 15 minutes, or it took longer
+than an hour) is left as it is, with the reason, and the run goes on. The end line gives the
+run's time and usage and names the pieces not moved (`The plan run is done in 16 min, $11.23:
+…`), and each one's card says why, with that piece's time and usage (`The last plan run did not
+move it: … (8 min 46 s, $5.42)`). The run declines by itself anything the chat asks that is not
+a piece's test program or its Rust. It stops, with the way out, for Esc (after the step in
+hand), your own message to the chat, a New chat of yours, three pieces in a row not moved, or
+your Claude subscription's usage limit or sign-in. Space and `l` run steps 6 and 7 only, and
+leave each green piece for your Accept.
 Features and Speed come once pieces are in Rust; Space leads there too. At the
 end the line reads `Nothing to do — every piece that can move is in Rust and checked`.
 

@@ -1,7 +1,7 @@
 //! The chat's live test (docs/CHAT-PANE-DESIGN.md §9 "Live test"): ignored
 //! unless `RUHARNESS_LIVE_CHAT=1`, run by hand at each build's end. The real
 //! cockpit under a pty, your own `claude` on PATH (on haiku: a few US
-//! cents of plan usage a run), the real `harness` next to the cockpit,
+//! cents of subscription usage a run), the real `harness` next to the cockpit,
 //! sandboxed, on a zopfli copy whose u001 is planned again:
 //! - a Migrate asked in chat, confirmed; its hand-off read and answered in
 //!   chat and continued under the permission; GREEN; the outcome told;
@@ -439,7 +439,7 @@ fn a_live_migration_through_the_chat() {
     // cockpit's (a plain run on haiku ended RED, 5 of 8 checks).
     let verdict = l.wait_any("a verdict", &["— GREEN", "— RED"], 600);
     eprintln!("the verdict: {}", ["GREEN", "RED"][verdict]);
-    l.wait("the turn's end", "of plan usage", 300);
+    l.wait("the turn's end", "of subscription usage", 300);
     let added: Vec<String> = cc_socks()
         .into_iter()
         .filter(|s| !socks_before.contains(s))
@@ -499,7 +499,7 @@ fn a_greeting_calls_no_tool() {
     l.type_text("hi");
     l.press(b"\r");
     l.wait("the model's init", "haiku", 60);
-    l.wait("the turn's end", "of plan usage", 120);
+    l.wait("the turn's end", "of subscription usage", 120);
     let screen = l.screen();
     assert!(
         !screen.contains("read the project") && !screen.contains("harness_status"),
@@ -539,7 +539,7 @@ fn new_chat_then_term_mid_turn() {
     l.press(b"\t");
     l.type_text("Say hello in one short line.");
     l.press(b"\r");
-    l.wait("the reply's end", "of plan usage", 120);
+    l.wait("the reply's end", "of subscription usage", 120);
     let first = l.runtime_pid().expect("the first runtime");
     l.press(b"\x0e");
     l.wait("the New chat dialog", "Start a new chat?", 10);

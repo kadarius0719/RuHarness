@@ -1106,6 +1106,9 @@ pub struct App {
     /// The last plan run's pieces not moved, each with its reason (in
     /// memory: each one's card says why until a new run starts).
     pub last_not_moved: Vec<(String, String)>,
+    /// The last plan run's time and usage per piece it sent a message for
+    /// ([`plan_run::PlanRun::spent`], in memory like `last_not_moved`).
+    pub last_spent: Vec<(String, plan_run::Spent)>,
     /// The C source the View shows (a file no unit owns, a header, an
     /// internal function's file).
     pub source: Option<SourceView>,
@@ -1426,6 +1429,7 @@ impl App {
             driver_repairs,
             plan_run: None,
             last_not_moved: Vec::new(),
+            last_spent: Vec::new(),
             source: None,
             code_cols: 0,
             layout: Layout::default(),

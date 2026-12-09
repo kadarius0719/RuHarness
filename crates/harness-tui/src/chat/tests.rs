@@ -159,7 +159,7 @@ fn a_recorded_round_is_played_through() {
         "{t}"
     );
     assert!(t.contains("Translation passed all checks"), "{t}");
-    assert!(t.contains("of plan usage"), "{t}");
+    assert!(t.contains("of subscription usage"), "{t}");
     assert!(!t.contains("did not send"), "{t}");
     // What the cockpit wrote: initialize, the message with its context
     // block, the reads' allows (input unchanged), the two denials.
@@ -233,7 +233,7 @@ fn a_recorded_round_is_played_through() {
         .filter(|w| w.starts_with("the chat's reply ended — "))
         .collect();
     assert_eq!(ended.len(), 1, "{words:#?}");
-    assert!(ended[0].contains("of plan usage"));
+    assert!(ended[0].contains("of subscription usage"));
     assert!(c.reply_started.is_none());
     // Every tool or cockpit line on the screen is in the log (the folded
     // reads' line is the screen's; its reads are rows of their own).
@@ -448,6 +448,47 @@ fn an_unexpected_init_ends_the_chat() {
     pump_until(&mut c, |c, _| !c.turn);
     assert!(c.alive());
     end(&mut c);
+}
+
+/// The reply's end names the usage as the Claude subscription's — never
+/// "the plan's", which on this screen is the migration's plan; signed in
+/// with an API key, the dollars stand alone.
+#[test]
+fn a_replys_end_says_whose_usage_it_is() {
+    for (source, tag) in [("none", "sub"), ("ANTHROPIC_API_KEY", "key")] {
+        let tmp = TmpDir::new(&format!("chat-usage-{tag}"));
+        let mut lines = start_lines();
+        let mut init = init_line(COCKPIT_TOOLS, "connected");
+        init["msg"]["apiKeySource"] = Value::from(source);
+        lines.push(init);
+        lines.push(
+            serde_json::json!({"dir": "out", "msg": {"type": "result", "subtype": "success",
+            "is_error": false, "total_cost_usd": 1.492}}),
+        );
+        let rec = synthetic(&tmp, &lines);
+        let mut c = chat(&tmp, &rec, "");
+        c.send("hi", None, Instant::now()).unwrap();
+        pump_until(&mut c, |c, _| !c.turn);
+        let ended: Vec<String> = c
+            .transcript
+            .cells
+            .iter()
+            .map(|x| x.text.clone())
+            .filter(|t| t.starts_with("— ") && t.contains("$1.492"))
+            .collect();
+        assert_eq!(ended.len(), 1, "{source}: {:#?}", text(&mut c));
+        if source == "none" {
+            assert!(
+                ended[0].ends_with(" · $1.492 of subscription usage"),
+                "{}",
+                ended[0]
+            );
+        } else {
+            assert!(ended[0].ends_with(" · $1.492"), "{}", ended[0]);
+        }
+        assert!(!ended[0].contains("plan"), "{}", ended[0]);
+        end(&mut c);
+    }
 }
 
 /// The runtime's own nudge (§1.3): a reply cut at the output limit brings a
@@ -1142,7 +1183,7 @@ fn a_message_typed_mid_turn_is_its_own_next_turn() {
             .transcript
             .cells
             .iter()
-            .filter(|x| x.text.contains("of plan usage"))
+            .filter(|x| x.text.contains("of subscription usage"))
             .count();
         results == 2 && !c.turn
     });

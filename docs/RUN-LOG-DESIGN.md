@@ -114,7 +114,7 @@ ledger or the runtime gave.
 | what the chat was told | `chat` | "told the chat: <the deny message the cockpit sent>" (`chat_owed`'s message to the model, which differs from the pane's line) | — | the act's |
 | a permission granted / ended | `chat` | "the chat may continue <act> without asking (<attempt>)" / "the chat's permission to continue ended: <why>" (`end_permits`/`end_permit`'s reason) | — | the act's |
 | a chat process starts / ends | `chat` | "chat started (<model>, <sign-in words>)" — the endpoint with any user name and password removed — / "chat ended" or "chat ended: <why>" | — | — |
-| a reply starts / ends | `chat` | "the chat's reply started" (the model begins after the person's message, or after the cockpit hands an outcome back: `released()`) / "the chat's reply ended — <time> · <cost>" (the `— 382.7 s · $1.159 of plan usage` line) — no "turn n": the chat's turns are not the attempt's | — | the running act's piece |
+| a reply starts / ends | `chat` | "the chat's reply started" (the model begins after the person's message, or after the cockpit hands an outcome back: `released()`) / "the chat's reply ended — <time> · <cost>" (the `— 382.7 s · $1.159 of subscription usage` line) — no "turn n": the chat's turns are not the attempt's | — | the running act's piece |
 | every line the chat pane shows | `chat` | the line, as the transcript gets it: a cockpit line, a request's line, an act's line and each change to it, a read's call ("read the request of d-… (page 1)") and separately its result ("… — done" / "— failed"), "stopped", a nudge, a foreign message with its 300 characters, the person's own message ("you: …") | a tool call's name and input, cut at the limit | the running act's piece |
 | Claude Code's own error output | `chat` | the stderr line (today kept only in `stderr_tail`) | — | — |
 | the model's own text | — | not logged (§0) | — | — |
@@ -418,7 +418,7 @@ waiting for things to happen in the logs too.* What was added (`runlog.rs`, `app
   person. `App::log_waits(now)`, called by the loop each pass; the tests drive the clock.
 - **The wait's end.** When the chat's answer goes on (its Continue on the paused piece
   starts), one row: `the chat answered turn 1 after 14 min 42 s`.
-- **The reply's end in words.** `the chat's reply ended — 16 min 52 s · $8.165 of plan usage`
+- **The reply's end in words.** `the chat's reply ended — 16 min 52 s · $8.165 of subscription usage`
   (`elapsed_words`, the status row's helper); the seconds to the tenth are the row's raw.
   The chat pane's own `— 1012.2 s · …` line is unchanged.
 - **A pause for the chat is one plain row.** At the exit of a command paused for the chat,

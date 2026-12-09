@@ -475,6 +475,10 @@ pub struct Chat {
     pub ended_by_itself: bool,
     /// The last turn ended by a Stop (the title says "stopped").
     pub stopped_last: bool,
+    /// The last chat's process ended by itself (its output closed), not
+    /// refused by the cockpit's checks of what it started with: a plan
+    /// run counts it as the piece's trouble and goes on with a new chat.
+    pub died_by_itself: bool,
     /// Interrupt markers a Stop may still bring: kept until the turn it
     /// stopped ends aborted or the runtime is idle — one sent as a turn
     /// ended stops the turn queued behind it (fix check N4).
@@ -515,6 +519,10 @@ pub struct Chat {
     /// A pump read something from the process or changed its state (the
     /// loop draws a frame then; [`Chat::take_stirred`]).
     stirred: bool,
+    /// Tests: every chat started is the sink `cat` appending to this log,
+    /// its `init` seen with this model ([`Chat::test_live`]).
+    #[cfg(test)]
+    test_sink: Option<(PathBuf, String)>,
 }
 
 /// The transcript's line between two chats.
@@ -632,6 +640,7 @@ impl Chat {
             exited_at: None,
             ended_by_itself: false,
             stopped_last: false,
+            died_by_itself: false,
             markers: 0,
             marked: false,
             unechoed: BTreeSet::new(),
@@ -645,6 +654,8 @@ impl Chat {
             drafts_kept: [false; 2],
             proposals: BTreeMap::new(),
             stirred: false,
+            #[cfg(test)]
+            test_sink: None,
         }
     }
 
@@ -819,6 +830,11 @@ impl Chat {
             BRIEF,
             self.model_flag.as_deref(),
         );
+        #[cfg(test)]
+        let argv = match &self.test_sink {
+            Some((log, _)) => sink_argv(log),
+            None => argv,
+        };
         let rt = match Runtime::spawn(self.gen, argv, dir.clone(), &self.env, &self.procs) {
             Ok(rt) => rt,
             Err(e) => {
@@ -847,6 +863,12 @@ impl Chat {
         self.cur_msg = None;
         self.cost = 0.0;
         self.model = None;
+        self.died_by_itself = false;
+        #[cfg(test)]
+        if let Some((_, model)) = &self.test_sink {
+            self.saw_init = true;
+            self.model = Some(model.clone());
+        }
         self.say(
             Tone::Dim,
             format!("starting Claude Code (signed in with {})", self.sign_in),
@@ -963,16 +985,33 @@ impl Chat {
 
     /// New chat (asked first by the app): the old conversation ends.
     pub fn new_chat(&mut self, now: Instant) -> Option<Event> {
+        let ended = self.end_conversation(now);
+        if (ended.is_some() || self.gen > 0) && !self.announced {
+            self.say(Tone::Cockpit, NEW_CHAT);
+            self.announced = true;
+        }
+        ended
+    }
+
+    /// New chat as the plan run starts one for a piece: the old
+    /// conversation ends exactly as with [`Chat::new_chat`], and the pane
+    /// says `line` in place of the person's new-chat line (the earlier
+    /// pieces' lines stay above it).
+    pub fn new_chat_saying(&mut self, now: Instant, line: &str) -> Option<Event> {
+        let ended = self.end_conversation(now);
+        self.say(Tone::Cockpit, line);
+        self.announced = true;
+        ended
+    }
+
+    /// The old conversation ends: its process, and its title's words.
+    fn end_conversation(&mut self, now: Instant) -> Option<Event> {
         let ended = self.end(now, runtime::END_TERM_AFTER, runtime::END_KILL_AFTER);
         // A chat that ended by itself starts afresh too: its title, its
         // line — said once (fix check N3).
         self.ended_by_itself = false;
         self.stopped_last = false;
         self.spoke = false;
-        if (ended.is_some() || self.gen > 0) && !self.announced {
-            self.say(Tone::Cockpit, NEW_CHAT);
-            self.announced = true;
-        }
         ended
     }
 
@@ -1061,6 +1100,7 @@ impl Chat {
                 events.push(e);
             }
             self.ended_by_itself = true;
+            self.died_by_itself = true;
             // Ended by itself: the walk-through, with what was seen (a
             // sign-in failure said before it stands).
             self.trouble(
@@ -1480,8 +1520,11 @@ impl Chat {
                     words.push(format!("{s:.1} s"));
                 }
                 if let Some(d) = spent {
+                    // "The plan" on this screen is the migration's plan:
+                    // the usage is the Claude subscription's (signed in
+                    // with an API key, the dollars alone).
                     let usage = if self.api_key_source.as_deref().is_none_or(|s| s == "none") {
-                        " of plan usage"
+                        " of subscription usage"
                     } else {
                         ""
                     };
@@ -1788,11 +1831,8 @@ impl Chat {
     /// tests drive the chat's side through it. Returns the log's path.
     pub(crate) fn test_live(&mut self, dir: &std::path::Path, model: &str) -> PathBuf {
         let log = dir.join("sent.jsonl");
-        let argv: Vec<OsString> = vec![
-            "/bin/sh".into(),
-            "-c".into(),
-            format!("exec cat >> '{}'", log.display()).into(),
-        ];
+        let argv = sink_argv(&log);
+        self.test_sink = Some((log.clone(), model.to_string()));
         let chat_dir = runtime::create_dir(&self.temp).expect("a chat directory");
         self.gen += 1;
         let env = [(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
@@ -1809,6 +1849,16 @@ impl Chat {
         self.held.clear();
         log
     }
+}
+
+/// Tests: the sink's command line, a `cat` appending to `log`.
+#[cfg(test)]
+fn sink_argv(log: &std::path::Path) -> Vec<OsString> {
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("exec cat >> '{}'", log.display()).into(),
+    ]
 }
 
 /// An attempt id, short (the first 8 characters of the hash).

@@ -447,10 +447,18 @@ impl App {
                 self.plan_run_ends_with(gen, Stop::Foreign);
             }
             ChatEvent::Ended { gen } => {
-                self.plan_run_ends_with(gen, Stop::ChatEnded);
+                // A plan run's piece whose chat ended is not moved, and the
+                // run goes on with a new chat.
+                self.plan_run_chat_ended(gen);
                 self.chat_gen_ended(gen, now);
             }
             ChatEvent::Unavailable { problem } => {
+                // A chat that ended by itself during a plan run is that
+                // piece's trouble, not the run's end (nor a walk-through
+                // the person is not there to read).
+                if self.plan_run_chat_died(&problem) {
+                    return;
+                }
                 self.plan_run_stop(Stop::Unavailable(problem.reason()));
                 self.chat_trouble_seen();
             }
@@ -458,11 +466,12 @@ impl App {
             ChatEvent::ProposalWritten { workloads } => self.chat_proposal_written(workloads),
             ChatEvent::TurnEnded {
                 gen,
+                secs,
+                spent,
                 error,
                 stopped,
                 account,
-                ..
-            } => self.plan_run_turn_ended(gen, error, stopped, account),
+            } => self.plan_run_turn_ended(gen, (secs, spent), error, stopped, account),
         }
     }
 

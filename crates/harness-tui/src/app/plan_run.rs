@@ -18,18 +18,117 @@
 //! three pieces in a row not moved. A run that accepted a piece ends with
 //! the one Re-check of the pieces not yet checked on the program as it now
 //! stands, when the cockpit says some need it.
+//!
+//! Every piece gets a fresh chat (step (b) of "Going on"): whatever state
+//! the last piece left the chat in — mid-turn, a try unanswered, silent,
+//! ended by itself — the next piece starts clean, the old chat ended as
+//! the person's New chat ends it. A chat silent for [`SILENCE`], or a piece
+//! past [`PIECE_LIMIT`], is stopped by the run; that piece is not moved,
+//! and the run goes on. Each piece's chat time and usage are kept
+//! ([`Spent`]) and said in the diary, the end line and its card.
 
 use super::asks::{refused, request_input, Request};
 use super::*;
 use crate::chat::transcript::Tone as T;
+use crate::chat::{runtime as chat_runtime, Event as ChatEvent, Problem, Trouble};
 use crate::model::DriverState;
 
 /// What the person's own acts say while a run is on (greyed and refused).
 pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this step";
 
-/// The chat's silence that stops a run: no output for this long while it
-/// owes some.
+/// The chat's silence the run does not wait past: no output for this long
+/// while it owes some. The run stops that chat; its piece is not moved.
 pub const SILENCE: Duration = Duration::from_secs(15 * 60);
+
+/// The time a piece is given, from its message: an hour. A 1,600-line file
+/// with three repairs can honestly take forty minutes; the limit is for a
+/// runaway, not a pace. Checked only while no command runs and no Accept
+/// is in hand (a judge's run or an Accept is never cut short): then the run
+/// stops that piece's chat, and the piece is not moved.
+pub const PIECE_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+/// What one piece took: the chat's time and usage while the piece was the
+/// run's current one — every turn of that piece's chat, summed from the
+/// chat's turn ends, plus the time so far of a turn the run itself cut
+/// short (a silent chat, the time limit), whose usage the chat never said.
+/// The run keeps one per piece it sent a message for
+/// ([`PlanRun::spent`]); the report (the design's step (c)) reads them.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Spent {
+    /// Seconds of the chat's turns.
+    pub secs: f64,
+    /// Dollars of usage, as the chat reported them; `None` when no turn
+    /// said a figure.
+    pub usd: Option<f64>,
+}
+
+impl Spent {
+    /// Add one turn's time and usage.
+    fn add(&mut self, secs: f64, usd: Option<f64>) {
+        self.secs += secs.max(0.0);
+        if let Some(d) = usd {
+            self.usd = Some(self.usd.unwrap_or(0.0) + d);
+        }
+    }
+
+    /// Nothing known: no time, no usage.
+    fn is_empty(&self) -> bool {
+        self.secs < 0.5 && self.usd.is_none()
+    }
+}
+
+/// Money in words: `$1.45`.
+fn dollars(usd: f64) -> String {
+    format!("${usd:.2}")
+}
+
+/// A piece's time and usage as the tail of a line, ` (1 min 54 s, $1.45)`
+/// (the time alone when no usage figure came); empty when nothing is
+/// known.
+pub fn spent_tail(s: &Spent) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    let time = crate::narrate::elapsed_words(Duration::from_secs(s.secs.round() as u64));
+    match s.usd {
+        Some(d) => format!(" ({time}, {})", dollars(d)),
+        None => format!(" ({time})"),
+    }
+}
+
+/// A run's total time in words, in minutes: `45 s`, `16 min`, `3 h 20 min`.
+fn run_time_words(secs: f64) -> String {
+    let s = secs.round() as u64;
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min", s / 60),
+        _ if s % 3600 < 60 => format!("{} h", s / 3600),
+        _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// The run's totals over its pieces.
+pub fn total_spent(spent: &[(String, Spent)]) -> Spent {
+    let mut t = Spent::default();
+    for (_, s) in spent {
+        t.add(s.secs, s.usd);
+    }
+    t
+}
+
+/// The run's totals as a clause, `16 min, $11.23`; `None` when nothing is
+/// known.
+fn totals_words(spent: &[(String, Spent)]) -> Option<String> {
+    let t = total_spent(spent);
+    if t.is_empty() {
+        return None;
+    }
+    let time = run_time_words(t.secs);
+    Some(match t.usd {
+        Some(d) => format!("{time}, {}", dollars(d)),
+        None => time,
+    })
+}
 
 /// The tool row's Next line for `n` pieces.
 pub fn next_words(n: usize) -> String {
@@ -72,16 +171,13 @@ pub enum Stop {
     Refused(String),
     /// The harness or the chat reported an error (in words).
     Error(String),
-    /// The chat ended.
-    ChatEnded,
-    /// The chat cannot be used (why).
+    /// The chat cannot be used at all (why): not installed, not signed in,
+    /// the harness's tools not connected.
     Unavailable(String),
     /// The plan is stale (what changed).
     Stale(String),
     /// Three pieces in a row were not moved (the last three).
     ThreeInARow([String; 3]),
-    /// The chat said nothing for [`SILENCE`].
-    Silent,
     /// The person's Esc, after the step in hand.
     Esc,
     /// The person stopped the chat ([Stop], Ctrl-C).
@@ -116,7 +212,6 @@ impl Stop {
                 format!("an error: {why}"),
                 format!("read the log (L); then {AGAIN}"),
             ),
-            Stop::ChatEnded => ("the chat ended".into(), again()),
             Stop::Unavailable(why) => (
                 format!("the chat cannot be used: {why}"),
                 "check the chat's connection (the tool row's menu), then Space on the tool row \
@@ -133,10 +228,6 @@ impl Stop {
                      be wrong with the setup"
                 ),
                 format!("open them and read why; then {AGAIN}"),
-            ),
-            Stop::Silent => (
-                "the chat said nothing for 15 minutes".into(),
-                format!("look at the chat, stop it there if it is stuck (Esc); then {AGAIN}"),
             ),
             Stop::Esc => ("you pressed Esc".into(), again()),
             Stop::ChatStopped => ("you stopped the chat".into(), again()),
@@ -199,6 +290,16 @@ pub struct PlanRun {
     pub accepted: Vec<String>,
     /// The pieces not moved, each with its reason in one plain sentence.
     pub not_moved: Vec<(String, String)>,
+    /// Each piece the run sent a message for, in the order tried, with its
+    /// chat's time and usage while it was the current piece (the last
+    /// entry is the current piece's while it is in hand). A piece passed
+    /// over has none.
+    pub spent: Vec<(String, Spent)>,
+    /// When the current piece's message was sent: its time limit
+    /// ([`PIECE_LIMIT`]) counts from here.
+    sent_at: Option<Instant>,
+    /// The current piece's chat ended by itself before the piece was done.
+    chat_gone: bool,
     /// The pieces not moved since the last that went green or was
     /// accepted (three in a row stop).
     in_a_row: Vec<String>,
@@ -240,6 +341,24 @@ impl PlanRun {
     pub fn piece(&self) -> Option<&str> {
         self.pieces.get(self.at).map(String::as_str)
     }
+
+    /// The current piece's time and usage so far, once its message went.
+    fn current_spent(&mut self) -> Option<&mut Spent> {
+        let id = self.pieces.get(self.at)?;
+        self.spent
+            .last_mut()
+            .filter(|(p, _)| p == id && self.sent)
+            .map(|(_, s)| s)
+    }
+}
+
+/// `id`'s time and usage in `spent` (its last entry), as a line's tail.
+fn tail_of(spent: &[(String, Spent)], id: &str) -> String {
+    spent
+        .iter()
+        .rev()
+        .find(|(p, _)| p == id)
+        .map_or_else(String::new, |(_, s)| spent_tail(s))
 }
 
 fn green_words(n: usize) -> String {
@@ -433,10 +552,11 @@ impl App {
              stands are re-checked."
                 .into(),
             "l: each green piece waits for your Accept.".into(),
-            "A piece that cannot be moved is left as it is, with the reason, and the run goes on."
+            "Each piece is given at most an hour; one that cannot be moved is left as it is, with \
+             the reason, and the run goes on."
                 .into(),
             "It stops for three pieces in a row not moved, your Claude subscription's usage \
-             limit, 15 minutes with no word from the chat, or Esc (after the step in hand)."
+             limit, or Esc (after the step in hand)."
                 .into(),
         ];
         match self.plan_run_green_waiting() {
@@ -507,6 +627,7 @@ impl App {
         self.last_stopped = false;
         // The last run's reasons go: this run says its own.
         self.last_not_moved.clear();
+        self.last_spent.clear();
         self.runlog.push(
             runlog::Kind::Cockpit,
             None,
@@ -533,6 +654,9 @@ impl App {
             green: Vec::new(),
             accepted: Vec::new(),
             not_moved: Vec::new(),
+            spent: Vec::new(),
+            sent_at: None,
+            chat_gone: false,
             in_a_row: Vec::new(),
             esc: false,
             gen: self.chat.gen,
@@ -806,12 +930,14 @@ impl App {
         );
     }
 
-    /// The chat's turn ended (generation `gen`): an error of the person's
-    /// account's (`account`: the usage limit, not signed in, credits)
-    /// stops the run; any other is the piece's trouble.
+    /// The chat's turn ended (generation `gen`, after `secs`, having used
+    /// `usd`): its time and usage count for the current piece; an error of
+    /// the person's account's (`account`: the usage limit, not signed in,
+    /// credits) stops the run; any other is the piece's trouble.
     pub(super) fn plan_run_turn_ended(
         &mut self,
         gen: u64,
+        (secs, usd): (Option<f64>, Option<f64>),
         error: Option<String>,
         stopped: bool,
         account: bool,
@@ -821,6 +947,9 @@ impl App {
         };
         if gen != run.gen || !run.sent {
             return;
+        }
+        if let Some(s) = run.current_spent() {
+            s.add(secs.unwrap_or(0.0), usd);
         }
         run.turn_ended = true;
         if let Some(e) = error {
@@ -834,6 +963,71 @@ impl App {
         if stopped {
             self.plan_run_stop(Stop::ChatStopped);
         }
+    }
+
+    /// Generation `gen` of the chat ended by itself: the current piece's
+    /// chat gone is the piece's trouble (decided once nothing of it is in
+    /// hand), never the run's end.
+    pub(super) fn plan_run_chat_ended(&mut self, gen: u64) {
+        if let Some(run) = self.plan_run.as_mut() {
+            if run.gen == gen && run.sent {
+                run.chat_gone = true;
+                // An ask it held went with its chat.
+                run.ask = None;
+            }
+        }
+    }
+
+    /// The chat said it cannot be used: whether the run takes it as one
+    /// piece's trouble — a chat process that ended by itself while a run
+    /// is on (the next piece starts a new chat, and three pieces in a row
+    /// not moved catch a chat that keeps dying). Its walk-through is not
+    /// opened then, nor does its problem stand in the next chat's way. Not
+    /// signed in, not installed, the harness's tools not connected: the
+    /// run's end.
+    pub(super) fn plan_run_chat_died(&mut self, problem: &Problem) -> bool {
+        if self.plan_run.is_none()
+            || problem.trouble != Trouble::Stopped
+            || !self.chat.died_by_itself
+            || self.chat.alive()
+        {
+            return false;
+        }
+        if self.chat.problem.as_ref() == Some(problem) {
+            self.chat.problem = None;
+        }
+        true
+    }
+
+    /// The run stops the current piece's chat (silent too long, or past
+    /// the piece's time limit), as the person's New chat ends it: the
+    /// piece is not moved for `reason`, and the run goes on with a new
+    /// chat. The time of the turn it cut short counts for the piece.
+    fn plan_run_cut(&mut self, id: &str, now: Instant, reason: String) {
+        let so_far = self
+            .chat
+            .turn_since()
+            .map(|t| now.saturating_duration_since(t).as_secs_f64());
+        // An ask it held goes with its chat.
+        if let Some(run) = self.plan_run.as_mut() {
+            run.ask = None;
+        }
+        if let (Some(secs), Some(s)) = (
+            so_far,
+            self.plan_run.as_mut().and_then(PlanRun::current_spent),
+        ) {
+            s.add(secs, None);
+        }
+        self.chat_pause = None;
+        if let Some(ChatEvent::Ended { gen }) = self.chat.end(
+            now,
+            chat_runtime::END_TERM_AFTER,
+            chat_runtime::END_KILL_AFTER,
+        ) {
+            self.chat_gen_ended(gen, now);
+        }
+        self.chat_line(T::Warn, "the plan run stopped this chat");
+        self.plan_run_not_moved(id, reason);
     }
 
     /// Why the current piece cannot be run on the plan as read, if so.
@@ -891,19 +1085,38 @@ impl App {
         if run.accepting.is_some() {
             return self.plan_run_accept_step(&id, now);
         }
-        if self.chat.owes_output() && self.chat.heard_ago(now) >= SILENCE {
-            self.plan_run_stop(Stop::Silent);
-            return Command::None;
-        }
         if !run.sent {
             return self.plan_run_send(&id, now);
         }
-        if run.gen != self.chat.gen || !self.chat.alive() {
-            self.plan_run_stop(Stop::ChatEnded);
+        // The piece's chat ended by itself: the piece's trouble, decided
+        // once nothing of it is in hand (the ledger read last).
+        if run.chat_gone || run.gen != self.chat.gen || !self.chat.alive() {
+            let in_hand =
+                !self.asks.outcome.is_empty() || self.load_request.is_some() || self.loading;
+            if !in_hand {
+                if let Some(run) = self.plan_run.as_mut() {
+                    run.chat_gone = true;
+                    run.ask = None;
+                }
+                self.plan_run_decide(&id);
+            }
             return Command::None;
         }
         if let Some(why) = self.chat_unavailable() {
             self.plan_run_stop(Stop::Unavailable(why));
+            return Command::None;
+        }
+        // Silent too long (no command runs and no Accept is in hand here):
+        // the run stops that chat.
+        if self.chat.owes_output() && self.chat.heard_ago(now) >= SILENCE {
+            self.plan_run_cut(
+                &id,
+                now,
+                format!(
+                    "the chat said nothing for {} minutes — the run stopped it",
+                    SILENCE.as_secs() / 60
+                ),
+            );
             return Command::None;
         }
         if run.ask.is_some() {
@@ -932,21 +1145,39 @@ impl App {
             && self.asks.waiting.is_none()
             && self.chat.held.is_empty();
         if !settled {
+            // Past the piece's time limit, its work not done (no command
+            // runs and no Accept is in hand here): the run stops its chat.
+            let late = run
+                .sent_at
+                .is_some_and(|t| now.saturating_duration_since(t) >= PIECE_LIMIT);
+            if late {
+                self.plan_run_cut(
+                    &id,
+                    now,
+                    format!(
+                        "it took longer than {} minutes — the run stopped its chat (a try left \
+                         unfinished waits on the piece)",
+                        PIECE_LIMIT.as_secs() / 60
+                    ),
+                );
+            }
             return Command::None;
         }
         self.plan_run_decide(&id);
         Command::None
     }
 
-    /// Send the current piece's message (the person's draft and the focus
-    /// untouched), once the chat is idle and nothing holds it.
+    /// Send the current piece's message to a new chat (the person's draft
+    /// and the focus untouched), once nothing holds it: the old chat ends
+    /// as with the person's New chat — whatever state the last piece left
+    /// it in — and the pane says which piece the new one is for.
     fn plan_run_send(&mut self, id: &str, now: Instant) -> Command {
         let esc = self.plan_run.as_ref().is_some_and(|r| r.esc);
         if esc {
             self.plan_run_stop(Stop::Esc);
             return Command::None;
         }
-        if self.chat.turn || self.quiet_why(now).is_some() {
+        if self.quiet_why(now).is_some() {
             return Command::None;
         }
         self.refresh_holder();
@@ -979,6 +1210,27 @@ impl App {
             self.plan_run_next();
             return Command::None;
         }
+        // A new chat for the piece: the old one, if its process is still
+        // there, ends (its requests and permissions with it); the message
+        // starts the new one. The run's own New chat never stops the run.
+        let (i, n) = self
+            .plan_run
+            .as_ref()
+            .map_or((0, 0), |r| (r.at + 1, r.pieces.len()));
+        self.chat_pause = None;
+        if let Some(ChatEvent::Ended { gen }) = self
+            .chat
+            .new_chat_saying(now, &format!("— a new chat for {id} (piece {i} of {n}) —"))
+        {
+            self.chat_gen_ended(gen, now);
+        }
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(id),
+            format!("the plan run started a new chat for {id} (piece {i} of {n})"),
+            None,
+            runlog::Tone::Plain,
+        );
         // Selected: the chat's context names it.
         self.select(Selection::Unit(id.to_string()));
         let tries_before: Vec<String> = self
@@ -1008,6 +1260,9 @@ impl App {
             Some(run) => {
                 run.gen = gen;
                 run.sent = true;
+                run.sent_at = Some(now);
+                run.chat_gone = false;
+                run.spent.push((id.to_string(), Spent::default()));
                 run.turn_ended = false;
                 run.confirmed.clear();
                 run.act_open = false;
@@ -1098,6 +1353,7 @@ impl App {
             self.plan_run_not_moved(id, reason);
             return;
         }
+        let tail = tail_of(&run.spent, id);
         // Accepting on: the green try the run made is accepted next, as
         // part of this piece's step (Esc stops after it).
         if let (RunChoice::Accept, Some(attempt)) = (run.choice, made) {
@@ -1112,7 +1368,7 @@ impl App {
                 runlog::Kind::Cockpit,
                 Some(id),
                 format!(
-                    "the plan run: {id} went green — the run accepts its try {}",
+                    "the plan run: {id} went green — the run accepts its try {}{tail}",
                     short_id(&attempt)
                 ),
                 None,
@@ -1127,7 +1383,7 @@ impl App {
         self.runlog.push(
             runlog::Kind::Cockpit,
             Some(id),
-            format!("the plan run: {id} went green — it waits for your Accept"),
+            format!("the plan run: {id} went green — it waits for your Accept{tail}"),
             None,
             runlog::Tone::Good,
         );
@@ -1145,6 +1401,9 @@ impl App {
         let Some(u) = self.snapshot.unit(id) else {
             return format!("{id} is no longer in the plan");
         };
+        if run.chat_gone {
+            return "the chat ended by itself before the piece was done".into();
+        }
         if !u.waiting.is_empty() {
             return "the chat ended its reply before answering — its try is unfinished (open the \
                     piece to answer it or drop the try)"
@@ -1172,7 +1431,9 @@ impl App {
     /// was pressed.
     fn plan_run_not_moved(&mut self, id: &str, reason: String) {
         let mut three = None;
+        let mut tail = String::new();
         if let Some(run) = self.plan_run.as_mut() {
+            tail = tail_of(&run.spent, id);
             run.green.retain(|g| g != id);
             run.not_moved.push((id.to_string(), reason.clone()));
             run.in_a_row.push(id.to_string());
@@ -1183,7 +1444,7 @@ impl App {
         self.runlog.push(
             runlog::Kind::Cockpit,
             Some(id),
-            format!("the plan run: {id} was not moved — {reason}"),
+            format!("the plan run: {id} was not moved — {reason}{tail}"),
             None,
             runlog::Tone::Warn,
         );
@@ -1217,6 +1478,21 @@ impl App {
             .map(|(_, why)| why.as_str())
     }
 
+    /// The card's line for a piece the run on, or the last run, did not
+    /// move: `The last plan run did not move it: <reason> (8 min 46 s,
+    /// $5.42)`.
+    pub fn plan_run_not_moved_line(&self, id: &str) -> Option<String> {
+        let why = self.plan_run_not_moved_reason(id)?;
+        let spent = match &self.plan_run {
+            Some(run) => &run.spent,
+            None => &self.last_spent,
+        };
+        Some(format!(
+            "The last plan run did not move it: {why}{}",
+            tail_of(spent, id)
+        ))
+    }
+
     /// On to the next piece, or the run's end.
     fn plan_run_next(&mut self) {
         let Some(run) = self.plan_run.as_mut() else {
@@ -1224,6 +1500,8 @@ impl App {
         };
         run.at += 1;
         run.sent = false;
+        run.sent_at = None;
+        run.chat_gone = false;
         run.turn_ended = false;
         run.act_open = false;
         run.ask = None;
@@ -1364,7 +1642,9 @@ impl App {
             );
             return Command::None;
         }
+        let mut tail = String::new();
         if let Some(run) = self.plan_run.as_mut() {
+            tail = tail_of(&run.spent, id);
             run.green.retain(|g| g != id);
             run.accepted.push(id.to_string());
             run.in_a_row.clear();
@@ -1372,7 +1652,7 @@ impl App {
         self.runlog.push(
             runlog::Kind::Cockpit,
             Some(id),
-            format!("the plan run: {id} is accepted — its Rust is in the program"),
+            format!("the plan run: {id} is accepted — its Rust is in the program{tail}"),
             None,
             runlog::Tone::Good,
         );
@@ -1499,8 +1779,13 @@ impl App {
             RunChoice::Accept => in_rust_words(run.accepted.len()),
             RunChoice::LeaveAccepting => green_words(run.green.len()),
         };
-        let mut line = format!("The plan run is done: {}", counted(&count, &run.not_moved));
+        let totals = totals_words(&run.spent).map_or_else(String::new, |t| format!(" in {t}"));
+        let mut line = format!(
+            "The plan run is done{totals}: {}",
+            counted(&count, &run.not_moved)
+        );
         self.last_not_moved = run.not_moved;
+        self.last_spent = run.spent;
         let good = recheck.as_ref().is_none_or(|(_, g)| *g);
         if let Some((words, _)) = &recheck {
             line.push(' ');
@@ -1543,10 +1828,14 @@ impl App {
             }
         }
         let (what, way) = why.words();
+        let at = match totals_words(&run.spent) {
+            Some(t) => format!("{piece} after {t}"),
+            None => piece.clone(),
+        };
         let line = match run.choice {
             RunChoice::Accept => {
                 let mut line = format!(
-                    "The plan run stopped at {piece}: {what} — {way}. {}",
+                    "The plan run stopped at {at}: {what} — {way}. {}",
                     counted(
                         &capitalized(&accepted_words(run.accepted.len())),
                         &run.not_moved
@@ -1563,11 +1852,12 @@ impl App {
                 line
             }
             RunChoice::LeaveAccepting => format!(
-                "The plan run stopped at {piece}: {what} — {way}. {}",
+                "The plan run stopped at {at}: {what} — {way}. {}",
                 counted(&capitalized(&green_words(run.green.len())), &run.not_moved)
             ),
         };
         self.last_not_moved = run.not_moved;
+        self.last_spent = run.spent;
         self.last = Some(line.clone());
         self.last_stopped = true;
         self.last_waiting = false;
