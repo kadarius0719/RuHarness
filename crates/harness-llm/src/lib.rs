@@ -55,7 +55,7 @@ mod trajectory;
 pub mod triage;
 
 pub use adapters::{AnthropicAdapter, TraceAdapter};
-pub use driver_gen::{run_driver_generation, DriverOutcome};
+pub use driver_gen::{run_driver_generation, run_driver_generation_checked, DriverOutcome};
 pub use emission::{deny_scan, parse_emission, EmissionResult};
 pub use migrate::{
     candidate_lib_rs, candidate_manifest, human_edit_hash, record_human_attempt, run_migration,

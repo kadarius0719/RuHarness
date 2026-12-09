@@ -246,6 +246,15 @@ pub(crate) trait Stage {
 
     /// Digest of the candidate at `path`, as `candidate_digest` records it.
     fn candidate_digest(&self, path: &Path) -> Result<String, Error>;
+
+    /// Called once right before a run that will put its first question to
+    /// the model — a live provider's attempt, or a trace-backed attempt
+    /// with no record yet — and never for a replay, a re-verification or
+    /// the resume of an attempt waiting for its answer. An `Err` ends the
+    /// run before the attempt is written.
+    fn before_asking(&self) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 /// How an attempt's first turn is posed (docs/TUI-DESIGN.md §5.1).
@@ -457,7 +466,13 @@ impl<'a> Job<'a> {
             }
         };
 
-        // From here on the attempt dir is a new or a never-finished one.
+        // From here on the attempt dir is a new or a never-finished one. A
+        // live provider asks anew either way; a trace-backed one asks only
+        // when the attempt has no record yet (else it resumes, and the
+        // question was put already).
+        if provider.live || load_record(&self.attempts_dir().join(&id), &id)?.is_none() {
+            self.stage.before_asking()?;
+        }
         let mut record = AttemptRecord {
             features: String::new(),
             program: String::new(),

@@ -264,6 +264,24 @@ pub fn run_driver_generation(
     plan: &Plan,
     unit: &Unit,
 ) -> Result<DriverOutcome, Error> {
+    run_driver_generation_checked(params, judge, &|| Ok(()), target, facts, plan, unit)
+}
+
+/// [`run_driver_generation`] with `before_asking` called once right before
+/// the run puts its first question to the model — never for a replay, a
+/// re-verification of a finished attempt, or the resume of an attempt
+/// waiting for its answer. Its `Err` ends the run before any attempt is
+/// written (`harness gen-driver`'s check that the piece links as its test
+/// program will be linked).
+pub fn run_driver_generation_checked(
+    params: &MigrateParams,
+    judge: &dyn Fn(&Path) -> Result<DriverValidation, Error>,
+    before_asking: &dyn Fn() -> Result<(), Error>,
+    target: &TargetContext,
+    facts: &Facts,
+    plan: &Plan,
+    unit: &Unit,
+) -> Result<DriverOutcome, Error> {
     if params.steer.is_some() {
         return Err(Error::Invariant(
             "internal: a driver-generation attempt cannot be steered".to_string(),
@@ -282,6 +300,7 @@ pub fn run_driver_generation(
 
     let stage = DriverStage {
         judge,
+        before_asking,
         multi_file: unit.files.len() > 1,
     };
     let outcome = Job {
@@ -367,6 +386,8 @@ fn pinned_sections(
 /// The driver stage: the caller's `validate_driver` judges `driver.c`.
 struct DriverStage<'a> {
     judge: &'a dyn Fn(&Path) -> Result<DriverValidation, Error>,
+    /// The caller's check before the first question ([`Stage::before_asking`]).
+    before_asking: &'a dyn Fn() -> Result<(), Error>,
     /// Survivors name their file only when the unit has several.
     multi_file: bool,
 }
@@ -440,6 +461,10 @@ impl Stage for DriverStage<'_> {
 
     fn candidate_digest(&self, path: &Path) -> Result<String, Error> {
         hash::file_hash(path)
+    }
+
+    fn before_asking(&self) -> Result<(), Error> {
+        (self.before_asking)()
     }
 }
 
@@ -1676,6 +1701,100 @@ return 0;\n}\n";
                 .contains("does not match the record's candidate_digest"),
             "{err}"
         );
+    }
+
+    /// [`run_with`] through [`run_driver_generation_checked`].
+    fn run_checked(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        judge: &FakeJudge,
+        before_asking: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<DriverOutcome, Error> {
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let f = |path: &Path| judge.judge(path);
+        run_driver_generation_checked(
+            &params,
+            &f,
+            before_asking,
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+        )
+    }
+
+    /// The check before the first question runs once, before anything is
+    /// written, only when a question is about to be put: its refusal asks
+    /// nothing and writes no attempt; a resume of the handed-off attempt,
+    /// a re-run of the finished one and a replay never run it.
+    #[test]
+    fn the_check_before_asking_runs_only_when_a_question_is_put() {
+        let refuse = || Err(Error::Invariant("`u` cannot be tested yet".into()));
+
+        // A live provider: refused, never called, no attempt.
+        let fx = fixture("check-live");
+        let (provider, seen) = scripted("anthropic", true, vec![live_reply(emit(DRIVER))]);
+        let err = run_checked(&fx, &provider, &FakeJudge::default(), &refuse).unwrap_err();
+        assert_eq!(err.to_string(), "`u` cannot be tested yet");
+        assert!(seen.borrow().is_empty());
+        assert!(!fx.unit_dir().join("driver-attempts").exists());
+
+        // A hand-off: refused before the request is written.
+        let fx = fixture("check-external");
+        let external = || {
+            resolved(
+                Box::new(TraceAdapter::new(&fx.traces, true)),
+                "external",
+                false,
+            )
+        };
+        let err = run_checked(&fx, &external(), &FakeJudge::default(), &refuse).unwrap_err();
+        assert_eq!(err.to_string(), "`u` cannot be tested yet");
+        assert!(!fx.unit_dir().join("driver-attempts").exists());
+        assert!(std::fs::read_dir(&fx.traces).map_or(true, |d| d.count() == 0));
+
+        // Passing: asked once, for the first question only.
+        let calls = std::cell::Cell::new(0);
+        let count = || {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        let err = run_checked(&fx, &external(), &FakeJudge::default(), &count).unwrap_err();
+        assert!(err.to_string().starts_with("awaiting response: "), "{err}");
+        assert_eq!(calls.get(), 1);
+        // Still waiting: the resume asks nothing new.
+        let err = run_checked(&fx, &external(), &FakeJudge::default(), &refuse).unwrap_err();
+        assert!(err.to_string().starts_with("awaiting response: "), "{err}");
+        let pending: Vec<PathBuf> = std::fs::read_dir(&fx.traces)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        let request: CompletionRequest =
+            serde_json::from_str(&std::fs::read_to_string(&pending[0]).unwrap()).unwrap();
+        TraceAdapter::record(&fx.traces, &request, &good().unwrap()).unwrap();
+        let outcome =
+            run_checked(&fx, &external(), &FakeJudge::with(vec![green()]), &refuse).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        // A re-run of the finished attempt, and a replay: never asked.
+        run_checked(&fx, &external(), &FakeJudge::with(vec![green()]), &refuse).unwrap();
+        let replay = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, false)),
+            "replay",
+            false,
+        );
+        run_checked(&fx, &replay, &FakeJudge::with(vec![green()]), &refuse).unwrap();
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

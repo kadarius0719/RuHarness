@@ -81,68 +81,28 @@ fn run(
     scrubber: &Scrubber,
 ) -> Result<DriverValidation, Error> {
     let policy = target.config.driver_policy().map_err(Error::InvalidPlan)?;
-    let base = Base::new(target, unit, &VALIDATE_TOOLS)?;
-    let root = base.root.clone();
-    let driver_raw = if driver.is_absolute() {
-        driver.to_path_buf()
-    } else {
-        root.join(driver)
-    };
-    let driver = crate::inside(&unit.id, "driver", &driver_raw, &root)?;
-    let mut unit_c: Vec<(String, PathBuf)> = Vec::new();
-    for rel in unit.files.iter().filter(|f| f.ends_with(".c")) {
-        unit_c.push((
-            rel.clone(),
-            crate::inside(&unit.id, "unit file", &root.join(rel), &root)?,
+    let Prep {
+        base,
+        root,
+        unit_c,
+        facts,
+        dir: dv,
+        host,
+        runner,
+        driver,
+    } = Prep::new(target, unit, "dv", Some(driver))?;
+    let Some(driver) = driver else {
+        return Err(Error::Invariant(
+            "internal: a driver validation without its driver".to_string(),
         ));
-    }
-    if unit_c.is_empty() {
-        return Err(Error::InvalidPlan(format!(
-            "unit `{}` has no .c file to validate a driver against",
-            unit.id
-        )));
-    }
-    let facts = crate::load_facts(target)?;
+    };
     let unit_source = hash::file_set_hash_on_disk(&root, &facts.include_closure(&unit.files))?;
     let driver_digest = hash::file_hash(&driver)?;
-
-    // A fresh artifact dir per validation (stale mutants must never count).
-    let (_, build) = base.build_dirs(&unit.id)?;
-    let dv_raw = build.join("dv");
-    if dv_raw.exists() {
-        let canon = crate::inside(&unit.id, "validation dir", &dv_raw, &build)?;
-        std::fs::remove_dir_all(&canon).map_err(|e| Error::io(&canon, e))?;
-    }
-    std::fs::create_dir_all(&dv_raw).map_err(|e| Error::io(&dv_raw, e))?;
-    let dv = crate::inside(&unit.id, "validation dir", &dv_raw, &build)?;
-
-    let host = match sandbox::sandbox_mode() {
-        "sandbox-exec" => Some(HostDirs::from_env()?),
-        _ => None,
-    };
-    let tool_profile = match &host {
-        Some(host) => Some(sandbox::render_profile(&ProfileSpec {
-            host,
-            target_root: &root,
-            toolchain: true,
-            write_dirs: std::slice::from_ref(&dv),
-            write_files: &[],
-        })?),
-        None => None,
-    };
-    let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
     let cc_version = crate::tool_first_line(&runner, &["cc", "--version"])?;
     // The pieces the unit calls, as their ORIGINAL C (validation holds the
     // driver to the C program; docs/BEYOND-LEAVES-DESIGN.md §2): linked into
     // every build, never mutated.
-    let dep_plan = crate::deps::plan(
-        target,
-        &root,
-        &facts,
-        unit,
-        harness_core::deps::Stand::OriginalC,
-    )?;
-    let dep_inputs = crate::deps::inputs(target, &runner, &dep_plan)?;
+    let dep_inputs = original_c_deps(target, &root, &facts, unit, &runner)?;
     let dep_c = crate::deps::link_paths(&dep_inputs);
     // A unit whose C opens files: its test program may make, read and
     // remove files in its run's own folder, and what a run leaves there is
@@ -194,6 +154,280 @@ fn run(
         checks,
         mutation,
     ))
+}
+
+/// What every build of a unit's test program starts from: the oracle's
+/// base, the unit's C files, the facts, a fresh artifact folder under the
+/// unit's build folder, and a runner whose tool sandbox may write only
+/// there.
+struct Prep {
+    base: Base,
+    /// Canonical target root.
+    root: PathBuf,
+    /// `(repo-relative, canonical)` of the unit's `.c` files (never empty).
+    unit_c: Vec<(String, PathBuf)>,
+    facts: harness_core::Facts,
+    /// The fresh artifact folder, canonical.
+    dir: PathBuf,
+    host: Option<HostDirs>,
+    runner: Runner,
+    /// The driver, canonical and inside the root, when one was given.
+    driver: Option<PathBuf>,
+}
+
+impl Prep {
+    /// Resolve and check everything, then empty
+    /// `migration/build/<unit>/<dir_name>/` (stale artifacts must never
+    /// count).
+    fn new(
+        target: &TargetContext,
+        unit: &Unit,
+        dir_name: &str,
+        driver: Option<&Path>,
+    ) -> Result<Prep, Error> {
+        let base = Base::new(target, unit, &VALIDATE_TOOLS)?;
+        let root = base.root.clone();
+        let driver = match driver {
+            Some(driver) => {
+                let raw = if driver.is_absolute() {
+                    driver.to_path_buf()
+                } else {
+                    root.join(driver)
+                };
+                Some(crate::inside(&unit.id, "driver", &raw, &root)?)
+            }
+            None => None,
+        };
+        let mut unit_c: Vec<(String, PathBuf)> = Vec::new();
+        for rel in unit.files.iter().filter(|f| f.ends_with(".c")) {
+            unit_c.push((
+                rel.clone(),
+                crate::inside(&unit.id, "unit file", &root.join(rel), &root)?,
+            ));
+        }
+        if unit_c.is_empty() {
+            return Err(Error::InvalidPlan(format!(
+                "unit `{}` has no .c file to validate a driver against",
+                unit.id
+            )));
+        }
+        let facts = crate::load_facts(target)?;
+
+        let (_, build) = base.build_dirs(&unit.id)?;
+        let raw = build.join(dir_name);
+        if raw.exists() {
+            let canon = crate::inside(&unit.id, "validation dir", &raw, &build)?;
+            std::fs::remove_dir_all(&canon).map_err(|e| Error::io(&canon, e))?;
+        }
+        std::fs::create_dir_all(&raw).map_err(|e| Error::io(&raw, e))?;
+        let dir = crate::inside(&unit.id, "validation dir", &raw, &build)?;
+
+        let host = match sandbox::sandbox_mode() {
+            "sandbox-exec" => Some(HostDirs::from_env()?),
+            _ => None,
+        };
+        let tool_profile = match &host {
+            Some(host) => Some(sandbox::render_profile(&ProfileSpec {
+                host,
+                target_root: &root,
+                toolchain: true,
+                write_dirs: std::slice::from_ref(&dir),
+                write_files: &[],
+            })?),
+            None => None,
+        };
+        let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
+        Ok(Prep {
+            base,
+            root,
+            unit_c,
+            facts,
+            dir,
+            host,
+            runner,
+            driver,
+        })
+    }
+}
+
+/// The pieces `unit` calls, transitively, each as its ORIGINAL C (no cargo
+/// runs).
+fn original_c_deps(
+    target: &TargetContext,
+    root: &Path,
+    facts: &harness_core::Facts,
+    unit: &Unit,
+    runner: &Runner,
+) -> Result<Vec<crate::deps::Input>, Error> {
+    let plan = crate::deps::plan(
+        target,
+        root,
+        facts,
+        unit,
+        harness_core::deps::Stand::OriginalC,
+    )?;
+    crate::deps::inputs(target, runner, &plan)
+}
+
+/// The test program [`test_link`] links: it calls nothing, so only what the
+/// piece's own C and the C of the pieces it calls need is asked of the link.
+const EMPTY_TEST_PROGRAM: &str = "int main(void) { return 0; }\n";
+
+/// The folder of [`test_link`]'s build, under `migration/build/<unit>/`.
+const TEST_LINK_DIR: &str = "test-link";
+
+/// How many missing names a refusal lists before "and N more".
+const TEST_LINK_NAMES: usize = 3;
+
+/// How long the quoted linker line of a refusal may be.
+const TEST_LINK_LINE_CHARS: usize = 300;
+
+/// Whether a piece links as its test program will be linked
+/// ([`test_link`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestLink {
+    /// It links: a test program can be asked for.
+    Links,
+    /// A C file did not compile. Not this check's business: the test
+    /// program's own check reports it in its own words.
+    DoesNotCompile,
+    /// The link failed and the linker named what is missing (as the C
+    /// spells the names, in first-seen order).
+    Missing(Vec<String>),
+    /// The link failed and no name could be read: the linker's first
+    /// meaningful line, machine paths scrubbed.
+    DoesNotLink(String),
+}
+
+impl TestLink {
+    /// The one plain sentence that refuses to ask for `unit_id`'s test
+    /// program, made safe for a terminal; `None` when nothing stands in the
+    /// way ([`TestLink::Links`], [`TestLink::DoesNotCompile`]).
+    pub fn refusal(&self, unit_id: &str) -> Option<String> {
+        let sentence = match self {
+            TestLink::Links | TestLink::DoesNotCompile => return None,
+            TestLink::Missing(names) => format!(
+                "`{unit_id}` cannot be tested yet: its C needs {}, which nothing its test links \
+                 defines (its own files and the pieces it calls)",
+                name_list(names)
+            ),
+            TestLink::DoesNotLink(line) => format!(
+                "`{unit_id}` cannot be tested yet: its C does not link with the pieces it calls \
+                 — {line}"
+            ),
+        };
+        Some(
+            sentence
+                .chars()
+                .map(|c| {
+                    if harness_core::text::unsafe_to_show(c) {
+                        '?'
+                    } else {
+                        c
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+/// `` `a` ``, `` `a` and `b` ``, `` `a`, `b` and `c` ``; past
+/// [`TEST_LINK_NAMES`], `` `a`, `b`, `c` and N more ``.
+fn name_list(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    if quoted.len() > TEST_LINK_NAMES {
+        return format!(
+            "{} and {} more",
+            quoted[..TEST_LINK_NAMES].join(", "),
+            quoted.len() - TEST_LINK_NAMES
+        );
+    }
+    match quoted.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+/// What a failed link says, for [`TestLink`]: the missing names when the
+/// linker names them, else its first meaningful line (the compiler
+/// driver's own `cc failed (…)` line left out), cut to a sane length.
+fn read_link_failure(words: &str) -> TestLink {
+    let missing = crate::link_failure::read(words);
+    if !missing.names.is_empty() {
+        return TestLink::Missing(missing.names);
+    }
+    let line = words
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !crate::link_failure::is_driver_line(l))
+        .unwrap_or("the linker said nothing more");
+    let line = match line.char_indices().nth(TEST_LINK_LINE_CHARS) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_string(),
+    };
+    TestLink::DoesNotLink(line)
+}
+
+/// Link `unit` exactly as its test program will be linked in
+/// [`validate_driver`] — its own C files and the ORIGINAL C of every piece
+/// it calls, with the same compiler, flags, include folders and sandbox —
+/// but with a harness-written test program that does nothing
+/// ([`EMPTY_TEST_PROGRAM`]). Run before a model is asked for a test
+/// program: a piece whose C needs what nothing in that link defines (a
+/// variable another piece defines) can never pass, whatever is written.
+///
+/// Builds in `migration/build/<unit>/test-link/` (made fresh). A C file
+/// that does not compile is [`TestLink::DoesNotCompile`]; `Err` is kept
+/// for harness failures, as [`validate_driver`]'s.
+pub fn test_link(target: &TargetContext, unit: &Unit) -> Result<TestLink, Error> {
+    let scrubber = Scrubber::from_env(&target.root);
+    match link_empty_program(target, unit) {
+        Ok(TestLink::DoesNotLink(line)) => Ok(TestLink::DoesNotLink(scrubber.apply(&line))),
+        Ok(other) => Ok(other),
+        Err(e) => Err(scrubber.scrub_error(e)),
+    }
+}
+
+fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, Error> {
+    let prep = Prep::new(target, unit, TEST_LINK_DIR, None)?;
+    let dep_inputs = original_c_deps(target, &prep.root, &prep.facts, unit, &prep.runner)?;
+    let main = prep.dir.join("main.c");
+    std::fs::write(&main, EMPTY_TEST_PROGRAM).map_err(|e| Error::io(&main, e))?;
+    let main = crate::inside(&unit.id, "test program", &main, &prep.dir)?;
+    // Each C file compiled alone with the arguments the test program's
+    // build gives it ([`crate::build_driver`]): the program, a
+    // harness-written file, with the driver's; every other its own.
+    let mut sources = vec![(main, prep.base.unit_args(target, &prep.facts, unit)?)];
+    let mut others: Vec<PathBuf> = Vec::new();
+    let unit_paths = prep.unit_c.iter().map(|(_, p)| p.clone());
+    for input in unit_paths.chain(crate::deps::link_paths(&dep_inputs)) {
+        if input.extension().and_then(|e| e.to_str()) == Some("c") {
+            let args = prep.base.file_args(&input)?;
+            sources.push((input, args));
+        } else {
+            others.push(input);
+        }
+    }
+    let compile = crate::perf::build::Compile {
+        runner: &prep.runner,
+        cflags: &[],
+        strict: false,
+    };
+    let obj_dir = crate::perf::build::sub_folder(&prep.dir, "obj")?;
+    let objects = match crate::perf::build::compile_objects_with(&compile, &sources, &obj_dir)? {
+        Ok(objects) => objects,
+        Err(_) => return Ok(TestLink::DoesNotCompile),
+    };
+    let mut inputs: Vec<PathBuf> = objects.into_iter().map(|o| o.path).collect();
+    inputs.extend(others);
+    let out = prep.dir.join("program");
+    match crate::perf::build::build_program(&compile, &prep.base, &[], &out, &inputs, &|c| {
+        prep.base.file_args(c)
+    })? {
+        Ok(()) => Ok(TestLink::Links),
+        Err(words) => Ok(read_link_failure(&words)),
+    }
 }
 
 /// Everything the checks share.
@@ -805,6 +1039,81 @@ fn first_diff(a: &[u8], b: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An undefined variable, as each of the three linkers says it.
+    const APPLE_DATA: &str = "cc failed (exit status: 1):\n\
+Undefined symbols for architecture arm64:\n  \
+\"_DEFAULT_MEM_ALLOCATOR\", referenced from:\n      \
+_cmark_node_new in 002-node.o\n\
+ld: symbol(s) not found for architecture arm64\n\
+clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+    const GNU_DATA: &str = "cc failed (exit status: 1):\n\
+/usr/bin/ld: /p/migration/build/u-node/test-link/obj/002-node.o: in function `cmark_node_new':\n\
+node.c:(.text+0x11): undefined reference to `DEFAULT_MEM_ALLOCATOR'\n\
+collect2: error: ld returned 1 exit status\n";
+    const LLD_DATA: &str = "cc failed (exit status: 1):\n\
+ld.lld: error: undefined symbol: DEFAULT_MEM_ALLOCATOR\n\
+>>> referenced by node.c\n\
+>>>               /p/migration/build/u-node/test-link/obj/002-node.o:(cmark_node_new)\n\
+clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+
+    #[test]
+    fn a_missing_variable_is_named_from_every_linkers_words() {
+        for words in [APPLE_DATA, GNU_DATA, LLD_DATA] {
+            let link = read_link_failure(words);
+            assert_eq!(
+                link,
+                TestLink::Missing(vec!["DEFAULT_MEM_ALLOCATOR".into()]),
+                "{words}"
+            );
+            assert_eq!(
+                link.refusal("u-node").unwrap(),
+                "`u-node` cannot be tested yet: its C needs `DEFAULT_MEM_ALLOCATOR`, which \
+                 nothing its test links defines (its own files and the pieces it calls)"
+            );
+        }
+    }
+
+    #[test]
+    fn several_names_are_listed_up_to_three() {
+        let names = |n: usize| -> Vec<String> { (1..=n).map(|i| format!("v{i}")).collect() };
+        let words = |n: usize| {
+            TestLink::Missing(names(n))
+                .refusal("u")
+                .unwrap()
+                .split_once("needs ")
+                .unwrap()
+                .1
+                .split_once(", which")
+                .unwrap()
+                .0
+                .to_string()
+        };
+        assert_eq!(words(2), "`v1` and `v2`");
+        assert_eq!(words(3), "`v1`, `v2` and `v3`");
+        assert_eq!(words(5), "`v1`, `v2`, `v3` and 2 more");
+    }
+
+    #[test]
+    fn a_link_with_no_name_to_read_quotes_its_first_line_made_safe() {
+        let link = read_link_failure(
+            "cc failed (exit status: 1):\n\n  ld: library not found for -lno\x1b[31mthere\n\
+             clang: error: linker command failed\n",
+        );
+        assert_eq!(
+            link.refusal("u-x").unwrap(),
+            "`u-x` cannot be tested yet: its C does not link with the pieces it calls — ld: \
+             library not found for -lno?[31mthere"
+        );
+        let long = read_link_failure(&format!("ld: {}\n", "y".repeat(500)));
+        let TestLink::DoesNotLink(line) = &long else {
+            panic!("{long:?}");
+        };
+        assert_eq!(line.chars().count(), TEST_LINK_LINE_CHARS + 1);
+        assert!(line.ends_with('…'));
+        assert_eq!(TestLink::Links.refusal("u"), None);
+        assert_eq!(TestLink::DoesNotCompile.refusal("u"), None);
+    }
 
     fn out(stdout: &[u8], stderr: &[u8]) -> RunOutput {
         RunOutput {

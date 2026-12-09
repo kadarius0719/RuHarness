@@ -116,7 +116,7 @@ pub use probebuild::{
     last_map_most_file_compiles, last_map_pass_compiles, with_map_bounds, MapBounds,
 };
 pub use sandbox::sandbox_mode;
-pub use validate::validate_driver;
+pub use validate::{test_link, validate_driver, TestLink};
 
 use confine::{Confinement, DriverRun};
 use exec::{RunFailure, RunOutput, Runner};

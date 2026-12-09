@@ -187,7 +187,7 @@ pub(crate) fn detail(words: &str, sources: &[PathBuf]) -> String {
 }
 
 /// The harness's own `cc failed (exit status: 1):` line before the output.
-fn is_driver_line(line: &str) -> bool {
+pub(crate) fn is_driver_line(line: &str) -> bool {
     line.contains(" failed (") && line.ends_with("):")
 }
 

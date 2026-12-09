@@ -186,6 +186,16 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     if requester.is_some() {
         components.push(harness_core::attempts::CHAT_TRACES);
     }
+    // The folders this run makes for the traces, deepest last: a run that
+    // ends at the check before asking removes them again (left empty).
+    let made_here: Vec<std::path::PathBuf> = crate::ledger_components(&ctx, &components)
+        .iter()
+        .scan(ctx.root.clone(), |dir, part| {
+            dir.push(part);
+            Some(dir.clone())
+        })
+        .filter(|dir| std::fs::symlink_metadata(dir).is_err())
+        .collect();
     let traces = if answer.is_some() || provider_name == "replay" {
         crate::existing_ledger_dir(&ctx, &components).map_err(|e| {
             if answer.is_some() {
@@ -242,7 +252,43 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         out(checking_line().to_string());
         harness_oracle::validate_driver(&ctx, unit, candidate)
     };
-    let run = harness_llm::run_driver_generation(&params, &judge, &ctx, &facts, &plan_doc, unit);
+    // Before the first question (never on a resume or a replay): the piece
+    // linked as its test program will be, with an empty one. A piece whose
+    // C needs what nothing in that link defines cannot pass whatever the
+    // model writes, so no model is asked (docs/topics/drivers.md).
+    let refused = std::cell::Cell::new(false);
+    // A check that cannot run (a configuration the judge refuses too) says
+    // nothing: the flow goes on as before and the judge reports it in its
+    // own words; only an interrupt stops here.
+    let before_asking = || -> Result<(), harness_core::Error> {
+        let link = match harness_oracle::test_link(&ctx, unit) {
+            Ok(link) => link,
+            Err(harness_core::Error::Interrupted) => return Err(harness_core::Error::Interrupted),
+            Err(_) => return Ok(()),
+        };
+        match link.refusal(&unit_id) {
+            Some(sentence) => {
+                refused.set(true);
+                Err(harness_core::Error::Invariant(sentence))
+            }
+            None => Ok(()),
+        }
+    };
+    let run = harness_llm::run_driver_generation_checked(
+        &params,
+        &judge,
+        &before_asking,
+        &ctx,
+        &facts,
+        &plan_doc,
+        unit,
+    );
+    if refused.get() {
+        // Nothing of this run stays in the unit's records.
+        for dir in made_here.iter().rev() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
     // An answer the run never asked for is refused after the fact, as
     // migrate's (§R4 CE-1): the request it waits on now reported first.
     let unused = slot.as_ref().filter(|s| !s.used()).and_then(|slot| {

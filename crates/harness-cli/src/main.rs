@@ -1286,7 +1286,7 @@ fn existing_ledger_dir(ctx: &TargetContext, components: &[&str]) -> Result<PathB
 
 /// The parts from the target root down to `components` inside its ledger:
 /// the ledger's own (`migration`, or `migration/tools/<id>`), then them.
-fn ledger_components(ctx: &TargetContext, components: &[&str]) -> Vec<String> {
+pub(crate) fn ledger_components(ctx: &TargetContext, components: &[&str]) -> Vec<String> {
     let mut parts = ctx.ledger_parts();
     parts.extend(components.iter().map(|c| c.to_string()));
     parts
