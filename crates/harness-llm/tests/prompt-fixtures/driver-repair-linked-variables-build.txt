@@ -78,7 +78,7 @@ The harness compiles the driver with the ORIGINAL C unit (implicit declarations,
 This unit's C reads variables that other pieces of the program define:
 - DEFAULT_MEM_ALLOCATOR, which piece u-cmark defines
 - stray, which another piece defines
-The driver is linked with those pieces' original C, so each of these variables exists, with its real value, when the driver runs. Do not define any of them in driver.c, and do not name them there: of the program's own names, the driver may name only this unit's functions and variables, so a header macro that expands to one of these variables cannot be used in driver.c either.
+The driver is linked with those pieces' original C, so each of these variables exists, with its real value, when the driver runs. Do not define any of them in driver.c, and do not name them there: the driver may call only this unit's functions and may read or write only this unit's own variables (the types, constants and struct fields the unit's headers declare are free to use), so a header macro that expands to one of these variables cannot be used in driver.c either.
 
 [CURRENT DRIVER]
 driver.c

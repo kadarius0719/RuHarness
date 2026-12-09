@@ -1624,14 +1624,15 @@ const USED_VARIABLES_PARAGRAPH: &str = "\
 This unit's C uses variables that other pieces define (often through a macro in a header). \
 Every build and run links the piece that defines each, with its real value, so your Rust must \
 use that one variable: never define it and never keep a private copy (your library must export \
-exactly the [ABI CONTRACT] symbols). Declare each in src/ffi.rs, in a foreign block, in exactly \
-this form, its C type written as a `#[repr(C)]` Rust type of the same size and layout:
+exactly the [ABI CONTRACT] symbols). Declare each in src/ffi.rs, in a foreign block (one of \
+its own, or one that declares the other foreign names this request allows), in exactly this \
+form, its C type written as a `#[repr(C)]` Rust type of the same size and layout:
 extern \"C\" {
     pub static mut NAME: CType;
 }
 Read or write it only through its address, `&raw const NAME` or `&raw mut NAME`, inside \
 `unsafe` in src/ffi.rs, never through a `&` or `&mut` reference; src/ffi.rs hands src/logic.rs \
-the value.";
+the value, or the address where the C passes its address on.";
 
 /// The `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` section: for
 /// `uses_functions`, [`USED_FUNCTIONS_PARAGRAPH`] and their prototypes; for

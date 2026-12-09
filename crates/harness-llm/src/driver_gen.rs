@@ -147,8 +147,10 @@ unit asks there gets no answer.";
 const LINKED_VARIABLES: &str = "\
 The driver is linked with those pieces' original C, so each of these variables exists, with its \
 real value, when the driver runs. Do not define any of them in driver.c, and do not name them \
-there: of the program's own names, the driver may name only this unit's functions and variables, \
-so a header macro that expands to one of these variables cannot be used in driver.c either.";
+there: the driver may call only this unit's functions and may read or write only this unit's \
+own variables (the types, constants and struct fields the unit's headers declare are free to \
+use), so a header macro that expands to one of these variables cannot be used in driver.c \
+either.";
 
 /// Longest variable name or piece id the `[LINKED VARIABLES]` list shows,
 /// in chars (a valid plan holds them to C names and clean segments).
