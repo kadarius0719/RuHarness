@@ -178,9 +178,8 @@ The new Plan added lines to seven pieces and changed no other byte of the plan f
   and the pieces it calls or needs)". When the linker names nothing, its first line is
   quoted instead. Two choices of the builder kept: a check that cannot run at all (a
   configuration the judge refuses too) says nothing and the flow goes on, so the judge
-  reports it in its own words as before; and C that does not compile is not this check's
-  refusal yet (the model is still asked and every answer fails at the build: to change, with
-  step (3)).
+  reports it in its own words as before; and C that did not compile was not refused at
+  first (it is since step (3), below).
 - *The lists.* The planner's `keep_needed` (after `keep_built_variables`) fills them for a
   piece whose files are all in the map, from the names its files need (weak ones left out)
   that its own files do not define. `needs` holds every other piece that defines one and
@@ -199,6 +198,28 @@ The new Plan added lines to seven pieces and changed no other byte of the plan f
 - *The cockpit's words do not know `needs` yet:* a piece's card lists a needed piece among
   those it is "checked with" (true), has no sentence for a piece it only needs, and "a
   piece it calls changed" also covers a needed one. A words task, after the plan run's.
+
+**As built, (3): the test-program side (2026-12-09).** On main.
+- *The request* for a test program gains a section when the piece has `uses_variables`,
+  in the first request and every repair: `[LINKED VARIABLES]`, one line per variable with
+  the piece that defines it (`- DEFAULT_MEM_ALLOCATOR, which piece u-cmark defines`), then:
+  the driver is linked with those pieces' original C, so each exists with its real value;
+  do not define any of them in driver.c and do not name them there. A piece with no such
+  variable gets the request it got before, byte for byte.
+- *A try records what its test linked:* a test-program try's record has `linked`, the ids
+  of `deps::transitive` (absent when empty). "Stays C (no test found)" needs the newest
+  blocked try's `linked` to equal what the test links today. A record from before today
+  reads as linked with nothing, so an old "no test program" answer for a piece that now
+  links anything is void and the piece is asked again. `state status`, the cockpit and the
+  chat's gates all read the one flag.
+- *C that does not compile* is refused before any model is asked, like the failed link:
+  "`u-x` cannot be tested yet: its C does not compile as its test builds it — <the
+  compiler's first error line>".
+- *Tried on a copy of the person's cmark project as it stood after their run:* `u-node`
+  read "stays C — asked for its test program, the model answered that none can check it";
+  after a new Plan (which added lines to seven pieces and changed nothing else, the four
+  accepted pieces still green and fresh) it is a pending piece, its empty test program
+  links, the request carries the section, and the try records twelve linked pieces.
 
 **Design 2026-12-09, after reading the new plan of cmark: a piece's Rust may name what its C
 names.** The new lists showed a second gap, beside the variable. `blocks.c`, `inlines.c` and
@@ -229,6 +250,32 @@ does not hold them: its Rust would be refused for the very calls its C makes.
   (a header macro that expands to one, like `CMARK_BUF_INIT`, cannot be used there; four
   accepted cmark pieces show a test program can do without). The request says the variables
   exist in the link with their real values, and must be neither defined nor named.
+
+**As built, (4): the Rust side (2026-12-09).** On main.
+- *`uses_functions`* is filled by `keep_needed` for a piece whose files are all in the map:
+  the names its files need (weak ones left out, minus its own) that a file of another piece
+  defines as a function, never the piece that holds `main`, minus what is already callable
+  (compared by link name). On cmark: `u-inlines-references` (10 names), `u-blocks` (12) and
+  `u-latex` (2), all the scanner's.
+- *One answer:* `harness_core::deps::nameable(plan, unit)` gives the functions (those of
+  the pieces it calls, plus `uses_functions`) and the variables (`uses_variables`). The
+  source rule, the import check and the request all read it.
+- *The source rule* (`deny_scan_naming`): a foreign block of `src/ffi.rs` may declare a
+  `static` or `static mut` whose name is in the variables, beside the functions it may
+  name; any other foreign item is refused and the refusal lists what is allowed. A foreign
+  block's items are now cut at `;` outside brackets, so `[u8; 1]` is one type (before, any
+  array type in a foreign declaration was refused with a fragment).
+- *The import check* looked at functions only; it now also refuses a reference to a
+  variable another piece defines that is not in `uses_variables`: "uses the variable NAME,
+  which belongs to another piece and is not one its C uses". A Rust that defines such a
+  variable is refused by "same exports", as before.
+- *The request* gains `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` when either list is not
+  empty: the functions with their C prototypes; the variables with the piece that defines
+  each, the one form (`extern "C" { pub static mut NAME: CType; }` in `src/ffi.rs`, read or
+  written only through `&raw const` / `&raw mut` inside `unsafe`), never a definition or a
+  private copy. Without the lists the request is what it was.
+- *Not checked, known:* the Rust type of a foreign static against the C variable. A wrong
+  size or layout links; only the comparison run can show it.
 
 ## 4. Freshness: a changed callee makes the caller out of date
 

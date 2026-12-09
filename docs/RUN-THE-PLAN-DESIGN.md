@@ -1,9 +1,9 @@
 # Run the plan: every piece in one go (design, 2026-12-08)
 
 Status: **tasks 1 (the loop) and 2 (Accept) built**, 2026-12-08 (see "As built, task 1" and
-"As built, task 2" below); the stop list revised and its steps (a) and (b) built on
-2026-12-09 after the first real run (see "Going on"); its steps (c) and (d) next, and no real
-run has used (a) or (b) yet. The first step of "Do it All"
+"As built, task 2" below); the stop list revised and its steps (a), (b) and (d) built on
+2026-12-09 after the first real run (see "Going on"); its step (c), the report, next, and no
+real run has used (a), (b) or (d) yet. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -356,6 +356,35 @@ chat has run it yet.
 - *What it costs:* a new chat reads its briefing again, so a piece starts without what the
   last one learned and pays for the reading; in return no piece inherits another's long
   conversation, and the 17th piece costs what the first did.
+
+**As built, step (d) (2026-12-09).** Tested against the stand-in chat only; no real limit
+has been met with it.
+- *The chat says which trouble it was:* a turn's end carries `usage_limit` only for the
+  Claude subscription's limit, with the reset time when the chat was told one. Not signed
+  in and credits still end the run.
+- *Near and far:* a reset at most 5 h 30 min away pauses the run (the short window is five
+  hours); one further away or unknown ends it: `The plan run stopped at u-cache: your
+  Claude subscription's usage limit is reached — it resets in 3 days 2 h; Space on the tool
+  row starts a new run then.`
+- *Paused:* the chat is ended, nothing is sent, the piece in hand is not counted as not
+  moved nor for three in a row, and its time and usage go on adding. A piece already green
+  at that moment is decided first (an Accept needs no chat). The status line, by width:
+  `Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 ·
+  Esc ends it`, `Paused at your Claude usage limit — the run goes on at 13:00 · Esc ends
+  it` (the form at 80 columns), `Paused: usage limit — goes on at 13:00 · Esc ends it`.
+  With no local time zone known it counts down (`in 4 h 57 min`), redrawn once a minute.
+  Esc ends the run at once.
+- *Going on:* one minute after the reset, by whichever of the two clocks comes first (the
+  steady clock stands still while a computer sleeps, the wall clock does not), the same
+  piece's message goes to a new chat; its hour starts again.
+- *A try the limit left waiting* is resumed: the run does not pass such a piece over, and
+  the chat's ask for the same step is allowed for a piece that waits only on tries the chat
+  asked for (it was refused, against the chat's own "no key held" advice).
+- *The dialog* says: "It stops for three pieces in a row not moved or Esc (after the step
+  in hand); at your Claude subscription's usage limit it waits for the reset and goes on."
+- *Left:* while paused the person's own acts are refused with the running run's words
+  ("Esc stops it after this step"), though Esc ends a paused run at once; and whether a
+  real chat ends its turn at the limit (which the pause needs) or goes silent is not known.
 
 ## Not known yet
 
