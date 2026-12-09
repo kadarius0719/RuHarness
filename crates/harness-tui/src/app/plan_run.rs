@@ -65,6 +65,11 @@ pub const AFTER_RESET: Duration = Duration::from_secs(60);
 struct Pause {
     /// When the run goes on: the reset and [`AFTER_RESET`].
     until: Instant,
+    /// The same moment on the wall clock. A computer that slept through
+    /// part of the wait wakes with `until` still far off (the monotonic
+    /// clock stood still while it slept): the run goes on at whichever of
+    /// the two comes first.
+    until_wall: std::time::SystemTime,
     /// That time on the person's clock, `13:00`, when the local zone is
     /// known; else the status line counts down ([`Pause::left`]).
     at: Option<String>,
@@ -1511,6 +1516,7 @@ impl App {
         });
         let pause = Pause {
             until,
+            until_wall: wall + wait,
             at,
             left: left_words(until, now),
         };
@@ -1565,6 +1571,7 @@ impl App {
     /// time left kept current, and at the time, the run goes on (the next
     /// step sends the piece's message to a new chat).
     fn plan_run_paused(&mut self, now: Instant) {
+        let wall = self.runlog.wall_now();
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
@@ -1575,8 +1582,12 @@ impl App {
         let Some(p) = run.pause.as_mut() else {
             return;
         };
-        if now < p.until {
-            p.left = left_words(p.until, now);
+        if now < p.until && wall < p.until_wall {
+            // The time left by whichever clock says less (the wall clock
+            // after a sleep).
+            let by_wall = p.until_wall.duration_since(wall).unwrap_or_default();
+            let left = p.until.saturating_duration_since(now).min(by_wall);
+            p.left = left_words(now + left, now);
             return;
         }
         run.pause = None;

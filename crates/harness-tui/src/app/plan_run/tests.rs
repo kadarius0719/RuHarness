@@ -2726,6 +2726,45 @@ fn a_paused_run_counts_down_and_esc_ends_it_at_once() {
     assert!(wide.contains(line), "{wide}");
 }
 
+/// A computer that slept through part of the wait: the monotonic clock
+/// stood still while it slept, the wall clock did not. The countdown and
+/// the moment the run goes on follow whichever clock says less is left.
+#[test]
+fn a_paused_run_goes_on_by_the_wall_clock_after_a_sleep() {
+    let wall = |secs: i64| Some(std::time::UNIX_EPOCH + Duration::from_secs(secs as u64));
+    let tmp = TmpDir::new("plan-limit-sleep");
+    let (mut a, log) = started("plan-limit-sleep", &tmp);
+    at_wall(&mut a, None);
+    a.plan_run_step(quiet());
+    turn_ends_at_limit(&mut a, Some(WALL + 2 * 3600), None);
+    let t0 = quiet();
+    a.plan_run_step(t0);
+    assert!(
+        status(&a).contains("goes on in 2 h 1 min"),
+        "{}",
+        status(&a)
+    );
+    // An hour asleep: the wall clock moved on, the monotonic one by a second.
+    a.runlog.set_wall_clock(wall(WALL + 3600));
+    a.plan_run_step(t0 + Duration::from_secs(1));
+    assert!(
+        status(&a).contains("goes on in 1 h 1 min"),
+        "{}",
+        status(&a)
+    );
+    assert!(!logged(&a, "the plan run goes on after the pause"));
+    // Past the reset on the wall clock, two hours early on the other.
+    a.runlog.set_wall_clock(wall(WALL + 2 * 3600 + 61));
+    a.plan_run_step(t0 + Duration::from_secs(2));
+    assert!(logged(&a, "the plan run goes on after the pause"));
+    assert!(a.plan_run.is_some(), "the run is still on");
+    assert_eq!(
+        messages(&log, 1).len(),
+        1,
+        "the next step sends, not this one"
+    );
+}
+
 /// The usage limit with its reset days away, or with no reset time: the run
 /// ends, saying so in words with the way out — drawn at 80 columns, its
 /// end whole. Not signed in still ends it as before.
