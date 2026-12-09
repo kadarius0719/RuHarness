@@ -1146,6 +1146,33 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   flake as on 2026-10-30, still not fixed. Known
   small hole: a failed read right after an Accept would count an accepted piece as left red
   (the next read shows the piece right; the run's count stays wrong).
+- **The first real run (the person, 2026-12-09, on `~/cmark-map`, the chat on Fable): the
+  loop works.** Read from the project's own diary (`migration/build/cockpit.log`) and two
+  screenshots; the session ran nothing there. After `u-cmark_ctype` accepted by hand and `y`
+  in the dialog, the run moved three pieces to accepted Rust with no key press, in 7 min
+  21 s: `u-buffer` (198 lines of C, its test program already there: 1 min 54 s, $1.45, its
+  Accept 5 s), `u-houdini_href_e` (111 lines, test program and Rust: 3 min 24 s, $2.87,
+  Accept 8 s), `u-houdini_html_e` (73 lines: 1 min 37 s, $1.49, Accept 4 s). $5.81 for
+  three small pieces; the weekly Fable allowance went from 80 % to 84 % over those ten
+  minutes (this session's own use included). What it settled: given the run's message the
+  model asked for exactly the test program and then the Rust; each turn ended where the run
+  expected; the run confirmed each model call and each Accept itself; the wait for a quiet,
+  idle moment before the Accept held on the live loop; an Accept's judge run (eight checks,
+  the whole program on three samples) took 4 to 8 s. Then `u-node` (888 lines): its test
+  program alone was past six minutes and three model turns when this was written. **Still
+  not seen on a real run:** a piece left red, any stop, Esc, the end line, the end's
+  Re-check. What the run showed wrong, all fixed the same day: the chat said "nearing the
+  plan's limit" two lines above "Running the plan" (it means the Claude subscription: now
+  "nearing your Claude subscription's usage limit — it resets in 4 h 57 min", said once per
+  limit and not five times in seven minutes); the card read "No Rust yet" beside "Tries: 2
+  — 1 green" (a green try of an older plan or older C is counted apart now); the diary
+  said "its Rust — green" after each test program (the step is named from the act the run
+  confirmed). Not fixed: the diary's `piece` field on the chat's own "you: Migrate …" line
+  names the piece before. **To decide with the person (a trade-off, theirs):** the run used
+  Fable because the chat runs Claude Code's default model; `--chat-model opus` exists, but
+  nothing on screen says before a run which model will answer or what allowance it draws
+  on, and a 17-piece run on Fable at 84 % would likely hit the limit. The dialog naming the
+  model (and offering the other) is the obvious small step; ask before building it.
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
   person's cmark, in order: pull and rebuild; Scan and Plan again; accept `u-cmark_ctype` by
   hand (its green try predates the run, which never accepts a try it did not make; the
@@ -1172,8 +1199,8 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   unchanged C (only a change to the harness's own scanner can cause it). `harness promote`
   and `bench` bind as before (promote judges again anyway). Beside it: the MCP server's
   list of known out-of-date reasons gained `exports` and `dependencies`, the second missing
-  since the reason was added. One wrinkle left on that card: "Tries: 1 — 1 green" still
-  counts the old try as green, with no word that it is of an older plan (its row says so).
+  since the reason was added. The card's "Tries: 1 — 1 green" counted the old try as green
+  with no word that it is of an older plan: fixed 2026-12-09 ("1 green of an older plan").
 
 ## "Do it All" (the person, 2026-11-17): the milestone after the lz4 run
 
@@ -1280,7 +1307,11 @@ The adoption tokens are not committed, so a fresh checkout or worktree asks once
   `chat::tests::an_exited_leaders_pipes_are_read_first`, `golden_dialog_before_and_after_arming`
   and `the_ready_line_invites_a_click_only_when_one_answers` (harness-tui), chat_e2e's
   `a_deaf_or_stopped_runtime_is_ended_on_quit` and `a_request_is_reviewed_run_and_answered`,
-  harness-core's `a_reader_never_makes_a_writer_fail`.
+  harness-core's `a_reader_never_makes_a_writer_fail`. Seen 2026-12-09 while the person's
+  plan run shared the machine: chat_e2e's `quit_term_and_hup_end_the_chats_group` ("timed
+  out waiting for the chat's runtime"; passed alone). `a_recorded_round_is_played_through`
+  failed once the same way and was a real rounding mismatch (0.97 s: "1.0 s" raw, "0 s" in
+  words): fixed.
 - About 75 merged `worktree-agent-*` branches remain, each checked out in a worktree under
   `.claude/worktrees/` that the desktop app made; the app's own worktree cleanup removes them
   (a plain `git branch -d` refuses a checked-out branch).
