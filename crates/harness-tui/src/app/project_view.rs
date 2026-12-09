@@ -1335,6 +1335,9 @@ impl App {
         next.moved = self.moved;
         next.leftovers = std::mem::take(&mut self.leftovers);
         next.kept_drafts = std::mem::take(&mut self.kept_drafts);
+        // A run cut short is said in the diary once a session.
+        next.plan_report_noticed = self.plan_report_noticed;
+        next.plan_report_notice();
         next.rebuild_rows();
         next.refresh_view(true);
         next.notice = notice(format!(

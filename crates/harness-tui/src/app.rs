@@ -20,6 +20,7 @@ mod connect;
 pub mod faster;
 pub mod features_edit;
 pub mod fix;
+pub mod plan_report;
 pub mod plan_run;
 mod project_view;
 pub mod propose;
@@ -1109,6 +1110,15 @@ pub struct App {
     /// The last plan run's time and usage per piece it sent a message for
     /// ([`plan_run::PlanRun::spent`], in memory like `last_not_moved`).
     pub last_spent: Vec<(String, plan_run::Spent)>,
+    /// The last plan run's record of the open tool (docs/RUN-THE-PLAN-DESIGN.md,
+    /// "Going on", step (c)): read from its file at the start and when a
+    /// tool opens, kept current while a run writes it. The report's card is
+    /// drawn from it.
+    pub plan_report: Option<plan_report::Record>,
+    /// Writing the run's record failed once this run (said once).
+    pub plan_record_failed: bool,
+    /// The diary was told this session that the last run was cut short.
+    pub plan_report_noticed: bool,
     /// The C source the View shows (a file no unit owns, a header, an
     /// internal function's file).
     pub source: Option<SourceView>,
@@ -1374,7 +1384,9 @@ impl App {
     /// A cockpit over what the first read found.
     pub fn new(config: Config, read: Read) -> App {
         let exe = std::env::current_exe().ok();
-        App::new_from(config, read, exe.as_deref())
+        let mut app = App::new_from(config, read, exe.as_deref());
+        app.plan_report_notice();
+        app
     }
 
     /// [`App::new`] for the cockpit binary at `exe` (`None`: not known):
@@ -1430,6 +1442,9 @@ impl App {
             plan_run: None,
             last_not_moved: Vec::new(),
             last_spent: Vec::new(),
+            plan_report: None,
+            plan_record_failed: false,
+            plan_report_noticed: false,
             source: None,
             code_cols: 0,
             layout: Layout::default(),
@@ -1496,6 +1511,7 @@ impl App {
             rows_need: None,
             labels_steady: false,
         };
+        app.plan_report_load();
         app.rebuild_rows();
         app.refresh_view(true);
         app
@@ -4944,6 +4960,10 @@ impl App {
                 self.explain_budget();
                 Command::None
             }
+            Action::PlanReport => {
+                self.open_plan_report();
+                Command::None
+            }
         }
     }
 
@@ -6841,6 +6861,8 @@ impl App {
             self.open_dialog(Purpose::Quit);
             Command::None
         } else {
+            // A plan run between two pieces ends with its record.
+            self.plan_run_stop(plan_run::Stop::Quit);
             Command::Quit
         }
     }

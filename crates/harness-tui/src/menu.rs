@@ -129,6 +129,8 @@ pub enum Action {
     /// Run the plan: every piece with no Rust yet through the chat, one
     /// after another — its dialog (docs/RUN-THE-PLAN-DESIGN.md).
     RunPlan,
+    /// The last run's report: the card of the last plan run.
+    PlanReport,
 }
 
 /// The last item of every Enter menu: the row's card.
@@ -276,6 +278,7 @@ pub fn about(action: &Action, label: &str) -> String {
             "Puts the request in the chat: a model makes a faster try from the numbers."
         }
         Action::RunPlan => "Runs every piece with no Rust yet through the chat, one after another.",
+        Action::PlanReport => "Opens a card: what the last plan run did, and what needs you.",
     }
     .to_string()
 }
@@ -299,6 +302,7 @@ fn starts_something(action: &Action) -> bool {
             | Action::BackToProject
             | Action::Explain
             | Action::ExplainBudget
+            | Action::PlanReport
     )
 }
 
@@ -1241,6 +1245,15 @@ impl App {
                 chat_off(false).or_else(draft)
             };
             items.push(it);
+        }
+        // The last run's report, on the tool row, once a run left a record
+        // (not while one is on).
+        if project && self.plan_run.is_none() && self.plan_report.is_some() {
+            items.push(item(
+                crate::app::plan_report::ITEM,
+                Action::PlanReport,
+                None,
+            ));
         }
         // Run the plan, on the tool row (docs/RUN-THE-PLAN-DESIGN.md).
         let run_pieces = self.plan_run_offered();

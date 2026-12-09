@@ -6904,7 +6904,12 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             let width = DIALOG_COLUMNS.min(area.width.saturating_sub(2));
             let inner_w = width.saturating_sub(2) as usize;
             // Every card the same shape (as built (e) of §9.8).
-            let rows = popup::card_rows(app, &lines, inner_w);
+            // The last plan run's report has a shape of its own.
+            let rows = if title == crate::app::plan_report::TITLE {
+                popup::report_rows(&lines, inner_w)
+            } else {
+                popup::card_rows(app, &lines, inner_w)
+            };
             let height = (rows.len() as u16 + 2)
                 .min(area.height.saturating_sub(2))
                 .max(5);

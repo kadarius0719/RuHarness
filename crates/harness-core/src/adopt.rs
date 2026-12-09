@@ -327,9 +327,16 @@ pub fn holds_no_results(dir: &Path) -> bool {
     names.iter().all(|(name, path)| match name.as_str() {
         ".gitignore" | ".lock" | TOKEN_FILE => is_real_file(path),
         "map" => only_files(path, &["config.toml", ".lock"]),
-        // The cockpit's diary (docs/RUN-LOG-DESIGN.md §1) is the one thing
-        // the cockpit writes here, and no result; anything else built is.
-        "build" => only_files(path, &[crate::ledger::COCKPIT_LOG_FILE]),
+        // The cockpit's diary (docs/RUN-LOG-DESIGN.md §1) and its record of
+        // its last plan run are the things the cockpit writes here, and no
+        // result; anything else built is.
+        "build" => only_files(
+            path,
+            &[
+                crate::ledger::COCKPIT_LOG_FILE,
+                crate::ledger::PLAN_RUN_FILE,
+            ],
+        ),
         "tools" => {
             is_real_dir(path)
                 && names_in(path).is_some_and(|tools| {
@@ -1362,6 +1369,9 @@ mod tests {
         .unwrap();
         assert!(holds_no_results(&m) && !holds_results(&root));
         check(&root).unwrap();
+        // So is the cockpit's record of its last plan run beside it.
+        std::fs::write(m.join("build").join(crate::ledger::PLAN_RUN_FILE), "{}\n").unwrap();
+        assert!(holds_no_results(&m) && !holds_results(&root));
         std::fs::write(m.join("build/u-a.o"), "").unwrap();
         assert!(holds_results(&root));
         assert!(matches!(check(&root), Err(Error::NotAdopted { .. })));

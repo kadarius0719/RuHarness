@@ -2016,6 +2016,9 @@ fn the_end_line_and_each_card_say_why_a_piece_was_not_moved() {
     let end = "The plan run is done: 1 piece is in Rust and accepted; 2 were not moved (u-cache, \
                u-lz77) — each card says why.";
     assert_eq!(last(&a), end);
+    // The run reached its end: its report opened by itself; the person
+    // closes it.
+    report_closed(&mut a);
     // Drawn: on a wide screen whole; at 80 columns its end — the pieces
     // named and where to read why — whole.
     a.notice = None;
@@ -2443,6 +2446,9 @@ fn time_and_usage_per_piece_and_for_the_run() {
     let end = "The plan run is done in 11 min, $6.87: 1 piece is in Rust and accepted; 2 were not \
                moved (u-hash, u-lz77) — each card says why.";
     assert_eq!(last(&a), end);
+    // The run reached its end: its report opened by itself; the person
+    // closes it.
+    report_closed(&mut a);
     assert_eq!(a.last_spent.len(), 3);
     // Drawn: whole on a wide screen; at 80 columns its end whole.
     a.notice = None;
@@ -2903,4 +2909,615 @@ fn a_green_piece_at_the_limit_is_accepted_then_the_run_pauses() {
     a.plan_run_step(goes_on);
     a.plan_run_step(goes_on);
     assert!(messages(&log, 2)[1].starts_with("Migrate u-hash."));
+}
+
+// The report of a plan run (2026-12-09, step (c)).
+
+use crate::app::plan_report::{self, Ended, Outcome, Piece, Record};
+
+/// The report's card is open: its lines.
+fn report_open(a: &App) -> Vec<String> {
+    match &a.mode {
+        Mode::Explain { title, lines, .. } if title == plan_report::TITLE => lines.clone(),
+        other => panic!("no report open: {other:?} ({})", said(a)),
+    }
+}
+
+/// The report's card is open; the person closes it.
+fn report_closed(a: &mut App) {
+    report_open(a);
+    press(a, KeyCode::Esc);
+    assert_eq!(a.mode, Mode::Normal);
+}
+
+/// The record's file, read back.
+fn record_file(a: &App) -> Value {
+    let path = a.config.target.join("migration/build/plan-run.json");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {path:?}"));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Each piece of the record's file with its outcome.
+fn outcomes(a: &App) -> Vec<(String, String)> {
+    record_file(a)["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["id"].as_str().unwrap().to_string(),
+                p["outcome"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The piece in hand: its message, the chat asks for nothing, its turn
+/// ends; decided (not moved).
+fn nothing_asked(a: &mut App) {
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+    turn_ends(a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "decided");
+}
+
+/// The diary's rows that start with these words.
+fn logged_times(a: &App, starts: &str) -> usize {
+    a.runlog
+        .events
+        .iter()
+        .filter(|e| e.words.starts_with(starts))
+        .count()
+}
+
+/// The record is written when the run starts, at each piece decided (not
+/// moved, green, accepted) and at its end — read back from its file each
+/// time — and the card opens by itself at the end.
+#[test]
+fn the_record_follows_the_run_and_its_end_opens_the_report() {
+    let tmp = TmpDir::new("plan-record");
+    let (mut a, log) = started_with("plan-record", &tmp, RunChoice::Accept);
+    // Started: every piece waiting, no end, the wall clock in the diary's
+    // form; no tool on a project without a map.
+    let rec = record_file(&a);
+    assert_eq!(rec["schema"], "ruharness-plan-run");
+    assert_eq!(rec["version"], 1);
+    assert!(rec.get("tool").is_none());
+    assert_eq!(rec["accepting"], true);
+    assert!(rec.get("ended").is_none());
+    let started = rec["started"].as_str().unwrap();
+    assert!(
+        started.len() == 24 && started.ends_with('Z') && started.as_bytes()[10] == b'T',
+        "{started}"
+    );
+    assert_eq!(outcomes(&a).len(), 9);
+    assert!(outcomes(&a).iter().all(|(_, o)| o == "waiting"));
+    a.plan_run.as_mut().unwrap().pieces.truncate(3);
+    // u-cache: its Rust red — not moved, its reason and figures.
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    rust_step(&mut a, &log, "r2", "u-cache", "red");
+    turn_ends_after(&mut a, Some(526.0), Some(5.42));
+    a.plan_run_step(quiet());
+    let rec = record_file(&a);
+    assert_eq!(
+        rec["pieces"][0],
+        json!({"id": "u-cache", "outcome": "not_moved",
+               "reason": "its Rust did not pass the checks", "secs": 526.0, "usd": 5.42})
+    );
+    assert_eq!(
+        rec["pieces"][1],
+        json!({"id": "u-hash", "outcome": "waiting"})
+    );
+    // u-hash: green, then accepted.
+    green_piece(&mut a, &log, ("r3", "r4"), "u-hash");
+    a.plan_run_step(quiet());
+    assert_eq!(outcomes(&a)[1], ("u-hash".into(), "green".into()));
+    accept_step(&mut a, "u-hash", true);
+    a.plan_run_step(quiet());
+    assert_eq!(outcomes(&a)[1], ("u-hash".into(), "accepted".into()));
+    assert!(record_file(&a).get("ended").is_none(), "still on");
+    // u-lz77: nothing asked; the run reaches its end.
+    nothing_asked(&mut a);
+    assert!(a.plan_run.is_none());
+    let rec = record_file(&a);
+    assert_eq!(rec["ended"]["stopped"], false);
+    assert_eq!(rec["ended"]["words"], last(&a));
+    assert!(rec["ended"]["at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(
+        outcomes(&a),
+        [
+            ("u-cache".to_string(), "not_moved".to_string()),
+            ("u-hash".to_string(), "accepted".to_string()),
+            ("u-lz77".to_string(), "not_moved".to_string()),
+        ]
+    );
+    // In memory as in the file.
+    let mem: Value = serde_json::to_value(a.plan_report.as_ref().unwrap()).unwrap();
+    assert_eq!(mem, rec);
+    // Its report opened by itself.
+    let lines = report_open(&a);
+    assert!(
+        lines[0].starts_with("Done in 8 min, $5.42 — "),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"What needs you (2)".to_string()),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"In Rust and accepted (1)".to_string()),
+        "{lines:#?}"
+    );
+    assert!(lines.contains(&"  u-hash".to_string()), "{lines:#?}");
+    assert!(
+        lines.contains(&"  u-cache — its Rust did not pass the checks (8 min 46 s, $5.42)".into()),
+        "{lines:#?}"
+    );
+    // Each piece's row is followed by its card's own Next line.
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("  u-cache"))
+        .unwrap();
+    let next = a.pane_next(&Selection::Unit("u-cache".into())).unwrap();
+    assert_eq!(lines[at + 1], format!("    {}", next.line()));
+    assert_eq!(
+        lines.last().unwrap(),
+        "Space on the tool row starts a new run over what is left."
+    );
+    assert!(!lines
+        .iter()
+        .any(|l| l.starts_with(plan_report::NOT_REACHED)));
+    // Card words only: no file name, no command name.
+    let all = lines.join("\n");
+    for internal in [
+        "plan-run.json",
+        "harness",
+        "migration/",
+        "promote",
+        "gen-driver",
+    ] {
+        assert!(!all.contains(internal), "{internal}: {all}");
+    }
+}
+
+/// Every kind of stop ends the record, its words the stop line; the report
+/// opens by itself only for the stops the run decided itself.
+#[test]
+fn each_stop_ends_the_record_and_only_the_runs_own_open_the_report() {
+    let cases: Vec<(&str, Stop, bool)> = vec![
+        ("asked", Stop::Asked("x".into()), false),
+        ("refused", Stop::Refused("x".into()), false),
+        ("error", Stop::Error("failed (exit 10)".into()), true),
+        (
+            "unavailable",
+            Stop::Unavailable("not signed in".into()),
+            true,
+        ),
+        ("stale", Stop::Stale("1 C file changed".into()), true),
+        (
+            "three",
+            Stop::ThreeInARow(["u-a".into(), "u-b".into(), "u-c".into()]),
+            true,
+        ),
+        ("esc", Stop::Esc, false),
+        ("chat-stopped", Stop::ChatStopped, false),
+        ("cancelled", Stop::Cancelled, false),
+        ("foreign", Stop::Foreign, false),
+        ("you-wrote", Stop::YouWrote, false),
+        ("new-chat", Stop::NewChat, false),
+        ("quit", Stop::Quit, false),
+        ("left", Stop::LeftScreen, false),
+        ("limit", Stop::UsageLimit(Some("3 days 2 h".into())), true),
+        ("limit-unknown", Stop::UsageLimit(None), true),
+    ];
+    for (name, stop, opens) in cases {
+        let tag = format!("plan-record-stop-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, _log) = started(&tag, &tmp);
+        a.focus = Focus::Files;
+        nothing_asked(&mut a);
+        a.plan_run_step(quiet());
+        a.plan_run_stop(stop);
+        assert!(a.plan_run.is_none(), "{name}");
+        let rec = record_file(&a);
+        assert_eq!(rec["ended"]["stopped"], true, "{name}");
+        assert_eq!(rec["ended"]["words"], last(&a), "{name}");
+        assert_eq!(outcomes(&a)[0], ("u-cache".into(), "not_moved".into()));
+        assert_eq!(outcomes(&a)[1], ("u-hash".into(), "waiting".into()));
+        let open = matches!(&a.mode, Mode::Explain { title, .. } if title == plan_report::TITLE);
+        assert_eq!(open, opens, "{name}: {:?}", a.mode);
+        if opens {
+            // The head line is the stop line, then its times.
+            let head = &report_open(&a)[0];
+            let stop_line = last(&a);
+            assert!(
+                head.starts_with(stop_line.trim_end_matches('.')) && head.ends_with('.'),
+                "{name}: {head}"
+            );
+            assert!(head.contains(" to "), "{head}");
+        }
+    }
+}
+
+/// The real ways a run ends, with keys: three in a row opens the report by
+/// itself; Esc does not; nor does an end while a menu is open, or while the
+/// person types in the chat — they keep the keys.
+#[test]
+fn the_report_opens_by_itself_but_never_over_the_persons_keys() {
+    // Three in a row.
+    let tmp = TmpDir::new("plan-report-three");
+    let (mut a, _log) = started("plan-report-three", &tmp);
+    a.focus = Focus::Files;
+    nothing_asked(&mut a);
+    nothing_asked(&mut a);
+    nothing_asked(&mut a);
+    assert!(a.plan_run.is_none());
+    let lines = report_open(&a);
+    assert!(
+        lines[0].starts_with("The plan run stopped at u-lz77: three pieces in a row"),
+        "{lines:#?}"
+    );
+    assert!(lines.contains(&"What needs you (3)".to_string()));
+    assert!(lines.contains(&"Not reached (6)".to_string()), "{lines:#?}");
+    report_closed(&mut a);
+    // Esc: the person ended it.
+    let tmp = TmpDir::new("plan-report-esc");
+    let (mut a, _log) = started("plan-report-esc", &tmp);
+    a.focus = Focus::Files;
+    nothing_asked(&mut a);
+    a.plan_run_step(quiet());
+    press(&mut a, KeyCode::Esc);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    assert_eq!(a.mode, Mode::Normal);
+    // A menu open at the run's end: it stays, with its keys.
+    let tmp = TmpDir::new("plan-report-menu");
+    let (mut a, _log) = started("plan-report-menu", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    a.focus = Focus::Files;
+    a.plan_run_step(quiet());
+    turn_ends(&mut a);
+    a.select(Selection::Project);
+    a.open_menu();
+    assert!(matches!(a.mode, Mode::Menu(_)));
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    assert!(matches!(a.mode, Mode::Menu(_)), "{:?}", a.mode);
+    // The person typing in the chat keeps the keys too.
+    let tmp = TmpDir::new("plan-report-typing");
+    let (mut a, _log) = started("plan-report-typing", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    a.focus = Focus::Chat;
+    a.chat.input.insert("half a sent");
+    nothing_asked(&mut a);
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    assert_eq!(a.mode, Mode::Normal);
+}
+
+/// A record that cannot be written never disturbs the run: one diary line,
+/// then silence; the report is kept in memory. A link in its place is
+/// refused, what it names untouched.
+#[test]
+fn a_record_that_cannot_be_written_leaves_the_run_going() {
+    let tmp = TmpDir::new("plan-record-fails");
+    let (mut a, _log) = run_app("plan-record-fails", &tmp);
+    // A folder where the record goes: never replaced.
+    let path = a.config.target.join("migration/build/plan-run.json");
+    std::fs::create_dir_all(&path).unwrap();
+    let pieces = a.plan_run_pieces();
+    a.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    assert!(a.plan_run.is_some(), "{}", said(&a));
+    let words = "the plan run's record could not be written: migration/build/plan-run.json is \
+                 not a regular file";
+    assert_eq!(logged_times(&a, words), 1);
+    a.focus = Focus::Files;
+    nothing_asked(&mut a);
+    nothing_asked(&mut a);
+    let run = a.plan_run.as_ref().expect("still running");
+    assert_eq!(run.at, 2);
+    assert_eq!(logged_times(&a, words), 1, "said once");
+    assert!(path.is_dir());
+    let rec = a.plan_report.as_ref().unwrap();
+    assert_eq!(rec.pieces[1].outcome, Outcome::NotMoved);
+    // A link there is refused the same way.
+    let tmp2 = TmpDir::new("plan-record-link");
+    let (mut b, _log) = run_app("plan-record-link", &tmp2);
+    let victim = tmp2.0.join("victim");
+    std::fs::write(&victim, "mine").unwrap();
+    std::fs::create_dir_all(b.config.target.join("migration/build")).unwrap();
+    std::os::unix::fs::symlink(
+        &victim,
+        b.config.target.join("migration/build/plan-run.json"),
+    )
+    .unwrap();
+    let pieces = b.plan_run_pieces();
+    b.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    assert!(b.plan_run.is_some());
+    assert_eq!(logged_times(&b, words), 1);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
+}
+
+/// After a restart: each not-moved piece's card says its line again, and
+/// the tool row's menu has the report; a record of another tool, another
+/// schema or version, too large, or not JSON is ignored, nothing said.
+#[test]
+fn after_a_restart_the_record_is_read_back_only_when_it_is_the_tools() {
+    let tmp = TmpDir::new("plan-record-restart");
+    let (mut a, _log) = started("plan-record-restart", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    a.focus = Focus::Files;
+    nothing_asked(&mut a);
+    a.plan_run_step(quiet());
+    turn_ends_after(&mut a, Some(526.0), Some(5.42));
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none());
+    let target = a.config.target.clone();
+    let good = std::fs::read_to_string(target.join("migration/build/plan-run.json")).unwrap();
+    drop(a);
+    // The cockpit started again.
+    let mut b = crate::app::tests::app_of_path(&target);
+    assert_eq!(
+        b.plan_run_not_moved_reason("u-hash"),
+        Some("the chat ended its reply without asking for its test program or its Rust")
+    );
+    b.focus = Focus::Files;
+    b.select(Selection::Unit("u-hash".into()));
+    let words = view_words(&screen_of(&mut b, 80, 40));
+    assert!(
+        words.contains(
+            "The last plan run did not move it: the chat ended its reply without asking for its \
+             test program or its Rust (8 min 46 s, $5.42)"
+        ),
+        "{words}"
+    );
+    // The menu item on the tool row opens the report.
+    b.select(Selection::Project);
+    b.open_menu();
+    let Mode::Menu(m) = &mut b.mode else {
+        panic!("no menu: {:?}", b.mode);
+    };
+    let at = m
+        .items
+        .iter()
+        .position(|i| i.label == plan_report::ITEM)
+        .expect("the report's item");
+    assert!(m.items[at].greyed.is_none());
+    m.focus = at;
+    press(&mut b, KeyCode::Enter);
+    let lines = report_open(&b);
+    assert!(
+        lines[0].starts_with("Done in 8 min, $5.42 — "),
+        "{lines:#?}"
+    );
+    report_closed(&mut b);
+    // Not offered while a run is on.
+    b.chat_on = true;
+    let _log = b.chat.test_live(&tmp.0, MODEL);
+    b.chat.turn = false;
+    let pieces = b.plan_run_pieces();
+    b.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    assert!(b.plan_run.is_some(), "{}", said(&b));
+    b.select(Selection::Project);
+    assert!(!b.menu_items().iter().any(|i| i.label == plan_report::ITEM));
+    b.plan_run_stop(Stop::Quit);
+    drop(b);
+    // Ignored, with nothing on screen: another tool's, another schema's or
+    // version's, too large, not JSON.
+    let rec: Value = serde_json::from_str(&good).unwrap();
+    let with = |key: &str, v: Value| {
+        let mut r = rec.clone();
+        r[key] = v;
+        r.to_string()
+    };
+    let big = with("started", json!("x".repeat(1 << 20)));
+    for (name, text) in [
+        ("another tool", with("tool", json!("t-other"))),
+        (
+            "another schema",
+            with("schema", json!("ruharness-cockpit-log")),
+        ),
+        ("another version", with("version", json!(2))),
+        ("too large", big),
+        ("not JSON", "{\"schema\":".to_string()),
+    ] {
+        std::fs::write(target.join("migration/build/plan-run.json"), text).unwrap();
+        let c = crate::app::tests::app_of_path(&target);
+        assert!(c.plan_report.is_none(), "{name}");
+        assert!(c.last_not_moved.is_empty(), "{name}");
+        assert!(c.notice.is_none(), "{name}: {}", said(&c));
+        assert!(
+            !c.menu_items().iter().any(|i| i.label == plan_report::ITEM),
+            "{name}"
+        );
+    }
+}
+
+/// A cockpit that ended while its run was on leaves a record with no end:
+/// the next start says so once in the diary, and the report's head line
+/// says where it was cut short.
+#[test]
+fn a_run_cut_short_is_said_once_and_its_report_says_so() {
+    let tmp = TmpDir::new("plan-record-cut");
+    let (mut a, _log) = started("plan-record-cut", &tmp);
+    a.focus = Focus::Files;
+    nothing_asked(&mut a);
+    a.plan_run_step(quiet());
+    // The cockpit dies here (killed, the computer restarted): nothing more
+    // is written. Another starts on the same project.
+    let target = a.config.target.clone();
+    let mut b = crate::app::tests::app_of_path(&target);
+    drop(a);
+    let notice = "The last plan run was cut short at u-hash: the cockpit ended while it ran — \
+                  Enter on the tool row has its report";
+    let rows: Vec<&runlog::Event> = b
+        .runlog
+        .events
+        .iter()
+        .filter(|e| e.words == notice)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", b.runlog.events);
+    assert_eq!(rows[0].k, runlog::Kind::Notice);
+    assert_eq!(rows[0].piece.as_deref(), Some("u-hash"));
+    b.plan_report_notice();
+    assert_eq!(logged_times(&b, notice), 1, "once");
+    b.runlog.set_offset(Some(0));
+    b.open_plan_report();
+    let lines = report_open(&b);
+    assert!(
+        lines[0]
+            .starts_with("Cut short at u-hash: the cockpit ended while the run was on — started ")
+            && lines[0].ends_with('.'),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(
+            &"  u-cache — the chat ended its reply without asking for its test program or its \
+              Rust"
+                .to_string()
+        ),
+        "{lines:#?}"
+    );
+    assert!(lines.contains(&"Not reached (8)".to_string()), "{lines:#?}");
+    assert!(b.last_not_moved.iter().any(|(id, _)| id == "u-cache"));
+}
+
+/// A piece not moved but accepted since leaves "What needs you" and is
+/// named under it; with nothing left, the section says so.
+#[test]
+fn a_piece_accepted_since_the_run_and_nothing_needs_you() {
+    let tmp = TmpDir::new("plan-report-since");
+    let (mut a, log) = started("plan-report-since", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    a.focus = Focus::Files;
+    // u-cache: its Rust red; u-hash: nothing asked.
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    rust_step(&mut a, &log, "r2", "u-cache", "red");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    nothing_asked(&mut a);
+    report_closed(&mut a);
+    // The person accepts u-cache's try since.
+    promoted(&a, "u-cache", TRY);
+    assert!(a.reload(true));
+    a.open_plan_report();
+    let lines = report_open(&a);
+    assert!(
+        lines.contains(&"What needs you (1)".to_string()),
+        "{lines:#?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("  u-cache —")),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"  Since the run: u-cache was accepted.".to_string()),
+        "{lines:#?}"
+    );
+    report_closed(&mut a);
+    // A run whose one piece was accepted: nothing needs you, no count.
+    let tmp = TmpDir::new("plan-report-nothing");
+    let (mut a, log) = started_with("plan-report-nothing", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    a.focus = Focus::Files;
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    a.plan_run_step(quiet());
+    accept_step(&mut a, "u-cache", true);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    let lines = report_open(&a);
+    let at = lines
+        .iter()
+        .position(|l| l == "What needs you")
+        .expect("no count");
+    assert_eq!(
+        lines[at + 1],
+        "  Nothing needs you: every piece the run reached is in Rust and accepted."
+    );
+    assert!(lines.contains(&"In Rust and accepted (1)".to_string()));
+}
+
+/// The report drawn at 80 columns by 24 rows, then scrolled: a run stopped
+/// at the usage limit with two pieces not moved (one with a long reason),
+/// three accepted and two not reached. Printed, to be read.
+#[test]
+fn the_report_drawn_at_80_columns() {
+    let tmp = TmpDir::new("plan-report-drawn");
+    let (mut a, _log) = run_app("plan-report-drawn", &tmp);
+    at_wall(&mut a, Some(0));
+    let piece = |id: &str, outcome, reason: Option<&str>, secs: Option<f64>, usd| Piece {
+        id: id.into(),
+        outcome,
+        reason: reason.map(str::to_string),
+        secs,
+        usd,
+    };
+    a.plan_report = Some(Record {
+        schema: plan_report::SCHEMA.into(),
+        version: plan_report::VERSION,
+        tool: None,
+        started: "2026-09-21T09:47:10.000Z".into(),
+        accepting: true,
+        pieces: vec![
+            piece("u-cache", Outcome::Accepted, None, Some(114.0), Some(1.45)),
+            piece(
+                "u-hash",
+                Outcome::NotMoved,
+                Some(
+                    "its test program could not be made: the checks refused it after 3 repairs \
+                     — the test program printed a different hash for the empty input than the C",
+                ),
+                Some(1712.0),
+                Some(9.81),
+            ),
+            piece("u-tree", Outcome::Accepted, None, Some(402.0), Some(3.02)),
+            piece(
+                "u-lz77",
+                Outcome::NotMoved,
+                Some("its Rust did not pass the checks"),
+                Some(526.0),
+                Some(5.42),
+            ),
+            piece("u-util", Outcome::Accepted, None, Some(95.0), Some(0.88)),
+            piece("u-gzip_container", Outcome::Waiting, None, None, None),
+            piece("u-zlib_container", Outcome::Waiting, None, None, None),
+        ],
+        ended: Some(Ended {
+            at: "2026-09-21T10:53:40.000Z".into(),
+            stopped: true,
+            words: "The plan run stopped at u-gzip_container after 47 min, $20.58: your Claude \
+                    subscription's usage limit is reached — it resets in 3 days 2 h; Space on \
+                    the tool row starts a new run then. 3 pieces were accepted; 2 were not moved \
+                    (u-hash, u-lz77) — each card says why."
+                .into(),
+        }),
+    });
+    a.notice = None;
+    a.focus = Focus::Files;
+    a.open_plan_report();
+    let first = screen_of(&mut a, 80, 24);
+    println!("{first}");
+    for _ in 0..12 {
+        press(&mut a, KeyCode::Down);
+    }
+    let rest = screen_of(&mut a, 80, 24);
+    println!("{rest}");
+    let words = format!(
+        "{} {}",
+        boxed(&first, plan_report::TITLE),
+        boxed(&rest, plan_report::TITLE)
+    );
+    for want in [
+        "— 09:47 to 10:53.",
+        "What needs you (2)",
+        "u-hash — its test program could not be made",
+        "(28 min 32 s, $9.81)",
+        "In Rust and accepted (3) — 10 min, $5.35",
+        "u-cache (1 min 54 s, $1.45), u-tree (6 min 42 s, $3.02),",
+        "Not reached (2)",
+        "u-gzip_container, u-zlib_container",
+        "Space on the tool row starts a new run over what is left.",
+    ] {
+        assert!(words.contains(want), "{want}\n{first}\n{rest}");
+    }
 }

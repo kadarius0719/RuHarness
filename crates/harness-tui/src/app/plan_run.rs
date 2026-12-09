@@ -120,7 +120,7 @@ impl Spent {
     }
 
     /// Nothing known: no time, no usage.
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.secs < 0.5 && self.usd.is_none()
     }
 }
@@ -166,7 +166,7 @@ pub fn total_spent(spent: &[(String, Spent)]) -> Spent {
 
 /// The run's totals as a clause, `16 min, $11.23`; `None` when nothing is
 /// known.
-fn totals_words(spent: &[(String, Spent)]) -> Option<String> {
+pub(crate) fn totals_words(spent: &[(String, Spent)]) -> Option<String> {
     let t = total_spent(spent);
     if t.is_empty() {
         return None;
@@ -306,6 +306,23 @@ impl Stop {
         }
     }
 
+    /// The run decided it itself — three in a row, the usage limit, a chat
+    /// that cannot be used, a plan out of date, an error — so its report
+    /// opens by itself. The person's stops (Esc, their message, a new chat,
+    /// stopping the chat or the command, quitting, leaving the screen) do
+    /// not, nor an ask the run did not expect (it waits on the request
+    /// line), a request refused, or a message the cockpit did not send.
+    fn by_the_run(&self) -> bool {
+        matches!(
+            self,
+            Stop::ThreeInARow(_)
+                | Stop::UsageLimit(_)
+                | Stop::Unavailable(_)
+                | Stop::Stale(_)
+                | Stop::Error(_)
+        )
+    }
+
     /// What happened and the way out, in one clause: `what — way`; for the
     /// usage limit `what; way` (its `what` has a dash of its own).
     fn sentence(&self) -> String {
@@ -349,6 +366,8 @@ struct Recheck {
 pub struct PlanRun {
     /// The pieces, fixed at start, in the plan's order.
     pub pieces: Vec<String>,
+    /// When it started, on the wall clock (the diary's form): its record's.
+    pub started: String,
     /// The current piece's index.
     pub at: usize,
     /// What it does with a green piece.
@@ -463,7 +482,7 @@ fn in_rust_words(n: usize) -> String {
 }
 
 /// Pieces named in a sentence: `u-a`, `u-a and u-b`, `u-a, u-b and u-c`.
-fn named(ids: &[String]) -> String {
+pub(crate) fn named(ids: &[String]) -> String {
     match ids {
         [] => String::new(),
         [one] => one.clone(),
@@ -732,8 +751,11 @@ impl App {
             None,
             runlog::Tone::Plain,
         );
+        // Its record says the failure to write it once per run.
+        self.plan_record_failed = false;
         self.plan_run = Some(PlanRun {
             pieces: shown,
+            started: runlog::rfc3339_ms(self.runlog.wall_now()),
             at: 0,
             choice,
             green: Vec::new(),
@@ -760,6 +782,8 @@ impl App {
             limit: None,
             pause: None,
         });
+        // The last run's record goes: this run's replaces it.
+        self.plan_record_now();
     }
 
     /// Esc while a run is on: it stops after the step in hand.
@@ -1641,6 +1665,7 @@ impl App {
                 None,
                 runlog::Tone::Good,
             );
+            self.plan_record_now();
             return;
         }
         if let Some(run) = self.plan_run.as_mut() {
@@ -1654,6 +1679,7 @@ impl App {
             None,
             runlog::Tone::Good,
         );
+        self.plan_record_now();
         self.plan_run_go_on();
     }
 
@@ -1715,6 +1741,7 @@ impl App {
             None,
             runlog::Tone::Warn,
         );
+        self.plan_record_now();
         if let Some(three) = three {
             self.plan_run_stop(Stop::ThreeInARow(three));
             return;
@@ -1924,6 +1951,7 @@ impl App {
             None,
             runlog::Tone::Good,
         );
+        self.plan_record_now();
         self.plan_run_go_on();
         Command::None
     }
@@ -2052,13 +2080,15 @@ impl App {
             "The plan run is done{totals}: {}",
             counted(&count, &run.not_moved)
         );
-        self.last_not_moved = run.not_moved;
-        self.last_spent = run.spent;
         let good = recheck.as_ref().is_none_or(|(_, g)| *g);
         if let Some((words, _)) = &recheck {
             line.push(' ');
             line.push_str(words);
         }
+        self.plan_record_ended(&run, false, &line);
+        let esc = run.esc;
+        self.last_not_moved = run.not_moved;
+        self.last_spent = run.spent;
         self.last = Some(line.clone());
         self.last_stopped = false;
         self.last_waiting = false;
@@ -2074,13 +2104,17 @@ impl App {
             },
         );
         self.say(line);
+        // Its report opens by itself, unless the person's Esc ended it.
+        if !esc {
+            self.plan_report_by_itself();
+        }
     }
 
     /// Stop the run, if one is on: the piece selected, one line saying what
     /// happened and the way out. An ask it held goes to the request line,
     /// as any other.
     pub(crate) fn plan_run_stop(&mut self, why: Stop) {
-        let Some(run) = self.plan_run.take() else {
+        let Some(mut run) = self.plan_run.take() else {
             return;
         };
         let piece = run
@@ -2088,7 +2122,7 @@ impl App {
             .or_else(|| run.pieces.last().map(String::as_str))
             .unwrap_or_default()
             .to_string();
-        if let Some(r) = run.ask {
+        if let Some(r) = run.ask.take() {
             self.chat_line(T::Warn, format!("asks: {}", r.words));
             self.asks.requests.push_back(r);
             if self.asks.requests.len() == 1 {
@@ -2124,6 +2158,7 @@ impl App {
                 counted(&capitalized(&green_words(run.green.len())), &run.not_moved)
             ),
         };
+        self.plan_record_ended(&run, true, &line);
         self.last_not_moved = run.not_moved;
         self.last_spent = run.spent;
         self.last = Some(line.clone());
@@ -2140,6 +2175,11 @@ impl App {
             self.select(Selection::Unit(piece));
         }
         self.say(line);
+        // A stop the run decided itself opens its report; never the
+        // person's own.
+        if why.by_the_run() {
+            self.plan_report_by_itself();
+        }
     }
 }
 

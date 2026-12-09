@@ -70,6 +70,10 @@ the piece in hand is tried again in a new chat (a try the limit left waiting for
 resumed), and it is not counted as not moved. Esc during the pause ends the run at once. A limit
 further away, or one whose reset time is not said, ends the run with when it resets and the way
 out. Space and `l` run steps 6 and 7 only, and leave each green piece for your Accept.
+When a run ends on its own, or stops for a reason of its own, the card `The last plan run` opens:
+what needs you first (each piece with its reason and its Next step), then the pieces in Rust and
+accepted, then those not reached. It is kept on disk, so after closing the cockpit (or if the
+cockpit ended while the run was on) the tool row's Enter menu still has `The last run's report`.
 Features and Speed come once pieces are in Rust; Space leads there too. At the
 end the line reads `Nothing to do — every piece that can move is in Rust and checked`.
 

@@ -402,6 +402,154 @@ pub(super) fn card_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'
     rows
 }
 
+/// The rows of the card "The last plan run" ([`crate::app::plan_report`]):
+/// its head line plain; each section's heading in the section role; under
+/// "What needs you" each piece's row — its name in the label role, the
+/// rows its reason goes on in starting under the reason — and its Next
+/// line, `Next:` in the accent, going on under the sentence; under the
+/// other sections, the pieces as a list that wraps between two pieces,
+/// never inside one; a blank line kept blank.
+pub(super) fn report_rows(lines: &[String], width: usize) -> Vec<Line<'static>> {
+    use crate::app::plan_report::{ACCEPTED, NOT_REACHED};
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut list = false;
+    for (i, l) in lines.iter().enumerate() {
+        let body = l.trim_start_matches(' ');
+        let indent = l.len() - body.len();
+        let follows_blank = i > 0 && lines[i - 1].is_empty();
+        let heads = lines.get(i + 1).is_some_and(|n| n.starts_with("  "));
+        if l.is_empty() {
+            rows.push(Line::from(""));
+        } else if i > 0 && indent == 0 && follows_blank && heads {
+            list = l.starts_with(ACCEPTED) || l.starts_with(NOT_REACHED);
+            rows.extend(
+                word_wrap(l, width)
+                    .into_iter()
+                    .map(|r| Line::from(Span::styled(r, section_role()))),
+            );
+        } else if indent == 0 {
+            rows.extend(wrapped(l, width, Style::default()));
+        } else if body.starts_with("Next:") {
+            rows.extend(hanging(l, "Next:", accent(), width, indent + 6));
+        } else if list {
+            rows.extend(list_rows(body, indent, width));
+        } else {
+            // `piece — reason (time, usage)`; a line with no piece (Since
+            // the run, Nothing needs you) plain.
+            let (lead, hang) = match body.split_once(" — ") {
+                Some((id, _)) => (id, indent + width_of(id) + 3),
+                None => ("", indent),
+            };
+            rows.extend(hanging(l, lead, label_role(), width, hang));
+        }
+    }
+    rows
+}
+
+/// `line` wrapped to `width`: its leading spaces indent its first row,
+/// which fills the width; the rows it goes on in start at column `hang`
+/// (its indent when `hang` would take more than half the width). Its first
+/// words, `lead`, in `lead_style`; the rest plain.
+fn hanging(
+    line: &str,
+    lead: &str,
+    lead_style: Style,
+    width: usize,
+    hang: usize,
+) -> Vec<Line<'static>> {
+    let body = line.trim_start_matches(' ');
+    let indent = (line.len() - body.len()).min(width / 2);
+    let hang = if hang * 2 > width {
+        indent
+    } else {
+        hang.max(indent)
+    };
+    let text = display::line(body);
+    let first = word_wrap(&text, width.saturating_sub(indent).max(1))
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let rest = text
+        .get(first.len()..)
+        .unwrap_or_default()
+        .trim_start_matches(' ');
+    let (head, tail) = split_cells(&first, width_of(&display::line(lead)));
+    let mut spans = vec![Span::raw(" ".repeat(indent))];
+    if !head.is_empty() {
+        spans.push(Span::styled(head, lead_style));
+    }
+    if !tail.is_empty() {
+        spans.push(Span::raw(tail));
+    }
+    let mut rows = vec![Line::from(spans)];
+    if !rest.is_empty() {
+        let pad = " ".repeat(hang);
+        rows.extend(
+            word_wrap(rest, width.saturating_sub(hang).max(1))
+                .into_iter()
+                .map(|r| Line::from(format!("{pad}{r}"))),
+        );
+    }
+    rows
+}
+
+/// Pieces `a (1 min, $0.10), b, c` as rows of `width` indented `indent`:
+/// broken only between two pieces (at a `, ` outside brackets), each row
+/// but the last ending with its comma; a piece wider than a row is
+/// word-wrapped on its own.
+fn list_rows(body: &str, indent: usize, width: usize) -> Vec<Line<'static>> {
+    let mut items: Vec<String> = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    let bytes = body.as_bytes();
+    for (at, c) in body.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 && bytes.get(at + 1) == Some(&b' ') => {
+                items.push(body[start..at].to_string());
+                start = at + 2;
+            }
+            _ => {}
+        }
+    }
+    items.push(body[start..].to_string());
+    let room = width.saturating_sub(indent).max(1);
+    let pad = " ".repeat(indent.min(width / 2));
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    let n = items.len();
+    for (k, item) in items.iter().enumerate() {
+        let piece = if k + 1 < n {
+            format!("{item},")
+        } else {
+            item.clone()
+        };
+        let candidate = if row.is_empty() {
+            piece.clone()
+        } else {
+            format!("{row} {piece}")
+        };
+        if width_of(&display::line(&candidate)) <= room {
+            row = candidate;
+            continue;
+        }
+        if !row.is_empty() {
+            rows.push(std::mem::take(&mut row));
+        }
+        if width_of(&display::line(&piece)) > room {
+            let mut parts = word_wrap(&piece, room);
+            row = parts.pop().unwrap_or_default();
+            rows.extend(parts);
+        } else {
+            row = piece;
+        }
+    }
+    rows.push(row);
+    rows.into_iter()
+        .map(|r| Line::from(format!("{pad}{}", display::line(&r))))
+        .collect()
+}
+
 /// A card's label column holds labels this wide at most.
 const CARD_LABEL_MOST: usize = 20;
 

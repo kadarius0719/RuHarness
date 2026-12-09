@@ -205,7 +205,8 @@ pub fn cap_raw(raw: &str) -> String {
     format!("{} … ({} more bytes)", &raw[..cut], raw.len() - cut)
 }
 
-fn plain_file(meta: &std::fs::Metadata) -> bool {
+/// A regular file with one name: no symbolic link, no hard link.
+pub(crate) fn plain_file(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     meta.file_type().is_file() && meta.nlink() == 1
 }
@@ -215,12 +216,14 @@ fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     (a.dev(), a.ino()) == (b.dev(), b.ino())
 }
 
-/// The file, opened for appending and never through a link; `Ok(None)`
-/// when the target has no ledger folder yet.
-fn open_file(root: &Path) -> Result<Option<std::fs::File>, String> {
-    use std::fs::{symlink_metadata, DirBuilder, OpenOptions};
+/// The ledger's `build/` folder, made (owner-only) when it is missing, never
+/// through a link: a `migration/` or `build/` that is not a real folder is
+/// refused (why, in words); `Ok(None)` when the target has no ledger folder
+/// yet. The diary's file and the plan run's record live in it.
+pub(crate) fn build_dir(root: &Path) -> Result<Option<PathBuf>, String> {
+    use std::fs::{symlink_metadata, DirBuilder};
     use std::io::ErrorKind::NotFound;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let migration = root.join(harness_core::ledger::MIGRATION_DIR);
     match symlink_metadata(&migration) {
         Err(e) if e.kind() == NotFound => return Ok(None),
@@ -240,6 +243,18 @@ fn open_file(root: &Path) -> Result<Option<std::fs::File>, String> {
         Ok(_) => return Err("migration/build is not a directory (symlinks are refused)".into()),
         Err(e) => return Err(format!("migration/build/: {e}")),
     }
+    Ok(Some(build))
+}
+
+/// The file, opened for appending and never through a link; `Ok(None)`
+/// when the target has no ledger folder yet.
+fn open_file(root: &Path) -> Result<Option<std::fs::File>, String> {
+    use std::fs::{symlink_metadata, OpenOptions};
+    use std::io::ErrorKind::NotFound;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(build) = build_dir(root)? else {
+        return Ok(None);
+    };
     let path = build.join(FILE);
     let refuse = || {
         format!(

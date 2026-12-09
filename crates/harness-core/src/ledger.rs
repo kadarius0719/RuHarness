@@ -110,6 +110,12 @@ pub const LOCK_FILE: &str = ".lock";
 /// ledger, a diary and never a result — the adoption check knows it.
 pub const COCKPIT_LOG_FILE: &str = "cockpit.log";
 
+/// File name of the cockpit's record of its last plan run inside the
+/// ledger's `build/` (gitignored; docs/SCHEMAS.md): the cockpit's own
+/// account of its own run, beside its diary, never a result — the adoption
+/// check knows it too.
+pub const PLAN_RUN_FILE: &str = "plan-run.json";
+
 /// Path helpers over a ledger folder. Pure path arithmetic, no I/O.
 #[derive(Debug, Clone)]
 pub struct Ledger {

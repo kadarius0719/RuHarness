@@ -1296,8 +1296,8 @@ symlinked `migration/`, is refused.
 
 ## The cockpit log: `migration/build/cockpit.log` (gitignored)
 
-The cockpit's diary (docs/RUN-LOG-DESIGN.md): the one file the cockpit writes inside the
-ledger, in the scratch folder every ledger's `.gitignore` names, append-only, never read back
+The cockpit's diary (docs/RUN-LOG-DESIGN.md): one of the two files the cockpit writes inside
+the ledger (the other is the plan run's record, below), in the scratch folder every ledger's `.gitignore` names, append-only, never read back
 by the cockpit or by any harness command — nothing in it can steer anything. One JSON object
 per line, escaped like the events stream (`harness_core::text::json_safe`: DEL, the C1
 controls, the bidi and invisible format characters as `\uXXXX`). Each cockpit session opens
@@ -1314,6 +1314,29 @@ folder is made 0700 and the file 0600. Adopting a ledger deletes `migration/buil
 log with it: the cockpit closes the file before and opens it again after, with a new header.
 Tool results, the model's own text and the chat's environment never reach it. To the
 adoption check a `build/` holding this file alone is bookkeeping, not a result.
+
+## The plan run's record: `migration/build/plan-run.json` (gitignored)
+
+The cockpit's own account of its last plan run (docs/RUN-THE-PLAN-DESIGN.md, "Going on", step
+(c)), beside its diary: never the ledger, never read by any harness command, and never read by
+the cockpit as the truth about a piece — only to show the run's report and each not-moved piece's
+card line again after a restart. It holds the last run only (a new run replaces it). One compact
+JSON object, escaped like the diary: `{"schema":"ruharness-plan-run","version":1,"tool":"<the
+mapped tool's id>" (absent for a project without a map),"started":"<RFC 3339 UTC,
+milliseconds>","accepting":<the person chose that the run accepts each green
+piece>,"pieces":[{"id":"<unit id>","outcome":"accepted"|"green"|"not_moved"|"waiting",
+"reason":"<one plain sentence>" (not_moved only),"secs":<seconds of its chat's turns>,
+"usd":<dollars of usage>} (both when the run has them), … in the run's order],"ended":{"at":
+"<RFC 3339 UTC, milliseconds>","stopped":<false: it reached its end>,"words":"<its end or stop
+line, as the status line and the diary got it>"}}`. `ended` is absent while the run is on; a
+record without it, read at the start, is a run the cockpit did not live to finish. It is written
+whole each time — a temporary file in `build/` (created new, owner-only, `O_NOFOLLOW`), then
+renamed over it — when the run starts, whenever a piece is accepted, goes green or is not moved,
+and when the run ends or stops. A symlinked `migration/` or `build/`, or a `plan-run.json` that is
+a link, a hard-linked file or a folder, is refused; a write that fails is said once in the diary
+and never disturbs the run. It is read only as a regular file of at most 1 MiB, of this schema
+and version, whose `tool` is the open tool's; anything else is ignored. To the adoption check it
+is bookkeeping beside the diary, not a result.
 
 ## The events stream: `ruharness-events` (v1, `--json`)
 
@@ -2006,7 +2029,8 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 | `map/` | the project map (`project map`) |
 | `tools/` | mapped tools' ledgers (`project accept`) |
 | `build/` | scratch (gitignored) |
-| `build/cockpit.log` | the cockpit's run log (gitignored; the cockpit's one write into the ledger — below) |
+| `build/cockpit.log` | the cockpit's run log (gitignored; one of the cockpit's two writes into the ledger — below) |
+| `build/plan-run.json` | the cockpit's record of its last plan run (gitignored; beside its run log — below) |
 | `.lock` | the writer lock (gitignored) |
 | `.gitignore` | the ledger's own ignore rules |
 | `.ruharness-adopted` | the adoption token (gitignored, never committed: each checkout writes its own) |
