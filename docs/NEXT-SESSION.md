@@ -1123,8 +1123,9 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   has `[Cancel  Esc]`, `[Run and accept green pieces  y]`, `[Run, I accept  l]` (short
   labels: the design's longer ones were cut off at the dialog's edge, found by drawing it at
   80 columns; a test draws it now): Cancel first, against the design's order, because
-  every dialog's first button is the safe one (a held Enter never runs anything). With `y` the run accepts the try it made for
-  the piece (the person's own Accept command through the same gates, never `--replace`,
+  every dialog's first button is the safe one (a held Enter never runs anything). With `y`
+  the run accepts the try it made for the piece (the person's own Accept command through
+  the same gates, never `--replace`,
   never a try from before its message), decides from the ledger as read afterwards, leaves
   a piece whose Accept did not hold red (it counts toward two in a row), stops when a gate
   refuses, and at its end does the one Re-check of the pieces not yet checked when the
