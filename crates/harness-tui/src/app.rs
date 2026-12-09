@@ -1103,6 +1103,9 @@ pub struct App {
     pub driver_repairs: u32,
     /// The plan run in hand, if any (docs/RUN-THE-PLAN-DESIGN.md).
     pub plan_run: Option<plan_run::PlanRun>,
+    /// The last plan run's pieces not moved, each with its reason (in
+    /// memory: each one's card says why until a new run starts).
+    pub last_not_moved: Vec<(String, String)>,
     /// The C source the View shows (a file no unit owns, a header, an
     /// internal function's file).
     pub source: Option<SourceView>,
@@ -1422,6 +1425,7 @@ impl App {
             migrate_turns,
             driver_repairs,
             plan_run: None,
+            last_not_moved: Vec::new(),
             source: None,
             code_cols: 0,
             layout: Layout::default(),

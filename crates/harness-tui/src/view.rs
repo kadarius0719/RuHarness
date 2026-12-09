@@ -1950,6 +1950,22 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     lines.push(heading("Where it stands".into(), None));
     let mut stands = unit_record(app, unit, inner);
     stands.extend(headed(&attempts_line(unit), inner));
+    // The last plan run's reason for not moving it, until it has accepted
+    // Rust (docs/RUN-THE-PLAN-DESIGN.md, "Going on").
+    let accepted = matches!(
+        unit.unit.status,
+        harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
+    );
+    if let Some(why) = app
+        .plan_run_not_moved_reason(&unit.unit.id)
+        .filter(|_| !accepted)
+    {
+        stands.extend(wrapped(
+            &format!("The last plan run did not move it: {why}"),
+            inner,
+            Style::default(),
+        ));
+    }
     // What checks a file piece: a test program made since 2026-11-29 makes
     // and reads files in a folder of its own; an older one ran where no file
     // could be opened, so the program's own runs, the features, are that
@@ -5288,7 +5304,7 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
         }
     }
     // The plan run's status line (docs/RUN-THE-PLAN-DESIGN.md).
-    if let Some(line) = app.plan_run_line() {
+    if let Some(line) = app.plan_run_line_fit(width.saturating_sub(1)) {
         return Line::from(Span::styled(ellipsis(&format!(" {line}"), width), bold()));
     }
     if let Some(p) = &app.plan_notice {

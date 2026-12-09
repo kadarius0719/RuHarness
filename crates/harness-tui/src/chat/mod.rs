@@ -321,6 +321,10 @@ pub enum Event {
         error: Option<String>,
         /// It was stopped.
         stopped: bool,
+        /// The error is the person's account's — the Claude subscription's
+        /// usage limit, not signed in, or credits needed: no next message
+        /// does better until the person acts (a plan run stops for it).
+        account: bool,
     },
 }
 
@@ -458,6 +462,10 @@ pub struct Chat {
     /// not one per event — the first real plan run said it five times in
     /// seven minutes.
     limit_near_said: Option<Option<i64>>,
+    /// This turn met the person's account's trouble (the usage limit
+    /// reached, not signed in, credits needed): its error is said so at
+    /// its end ([`Event::TurnEnded`]'s `account`).
+    account_hit: bool,
     serial: u64,
     last_error: Option<String>,
     probed: Instant,
@@ -617,6 +625,7 @@ impl Chat {
             reply_started: None,
             unparsed_said: false,
             limit_near_said: None,
+            account_hit: false,
             serial: 0,
             last_error: None,
             probed: Instant::now(),
@@ -1254,6 +1263,12 @@ impl Chat {
                     }
                 }
                 if let Some(e) = error {
+                    if matches!(
+                        e.as_str(),
+                        "rate_limit" | "authentication_failed" | "billing_error"
+                    ) {
+                        self.account_hit = true;
+                    }
                     let words = error_words(&e, self.model_flag.as_deref());
                     self.say(Tone::Bad, words);
                     if e == "authentication_failed" {
@@ -1459,6 +1474,8 @@ impl Chat {
                     .map(|s| now.saturating_duration_since(s).as_secs_f64());
                 let mut words = Vec::new();
                 let mut error = None;
+                let account_hit = std::mem::take(&mut self.account_hit);
+                let mut account = false;
                 if let Some(s) = secs {
                     words.push(format!("{s:.1} s"));
                 }
@@ -1480,6 +1497,7 @@ impl Chat {
                         .or(r.result.clone())
                         .unwrap_or_else(|| r.subtype.clone());
                     let words = result_words(&why, self.model_flag.as_deref());
+                    account = account_hit || account_trouble(&why);
                     // Said once: the turn's own sign-in failure was said
                     // with its message.
                     let said = signed_out(&why)
@@ -1526,6 +1544,7 @@ impl Chat {
                     spent,
                     error,
                     stopped,
+                    account,
                 });
             }
             In::RateLimit {
@@ -1556,6 +1575,7 @@ impl Chat {
                         );
                     }
                     "rejected" => {
+                        self.account_hit = true;
                         self.say(
                             Tone::Bad,
                             match (when, error_code) {
@@ -1855,6 +1875,13 @@ fn signed_out(why: &str) -> bool {
         || lower.contains("/login")
         || lower.contains("authentication")
         || lower.contains("invalid api key")
+}
+
+/// A failed turn's error is the person's account's: not signed in, credits
+/// needed, or the subscription's usage limit reached.
+fn account_trouble(why: &str) -> bool {
+    let lower = why.to_lowercase();
+    signed_out(why) || lower.contains("credit") || lower.contains("usage limit")
 }
 
 /// A failed turn's error in words: the known ones translated.

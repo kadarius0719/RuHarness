@@ -565,6 +565,50 @@ fn a_usage_limit_is_said_as_the_claude_subscriptions() {
     assert_eq!(resets_words(4032), "2 days 19 h");
 }
 
+/// A turn's error is marked the person's account's (a plan run stops for
+/// it) when the usage limit was reached in the turn, or the error says not
+/// signed in or credits; any other error is not (a plan run goes on).
+#[test]
+fn a_turn_ending_in_the_accounts_trouble_says_so() {
+    let ended = |name: &str, before: Option<Value>, why: &str| {
+        let tmp = TmpDir::new(name);
+        let mut lines = start_lines();
+        lines.push(init_line(COCKPIT_TOOLS, "connected"));
+        lines.extend(before);
+        lines.push(serde_json::json!({"dir": "out", "msg": {"type": "result",
+            "subtype": "error_during_execution", "is_error": true, "result": why}}));
+        let rec = synthetic(&tmp, &lines);
+        let mut c = chat(&tmp, &rec, "");
+        c.send("hi", None, Instant::now()).unwrap();
+        let events = pump_until(&mut c, |c, _| !c.turn);
+        events
+            .into_iter()
+            .find_map(|e| match e {
+                Event::TurnEnded { error, account, .. } => Some((error.is_some(), account)),
+                _ => None,
+            })
+            .expect("the turn's end")
+    };
+    let limit = serde_json::json!({"dir": "out", "msg": {"type": "rate_limit_event",
+        "rate_limit_info": {"status": "rejected"}}});
+    assert_eq!(
+        ended("chat-acct-limit", Some(limit), "API Error: 429"),
+        (true, true)
+    );
+    assert_eq!(
+        ended("chat-acct-login", None, "Not logged in · Please run /login"),
+        (true, true)
+    );
+    assert_eq!(
+        ended("chat-acct-credit", None, "Credit balance is too low"),
+        (true, true)
+    );
+    assert_eq!(
+        ended("chat-acct-other", None, "API Error: overloaded"),
+        (true, false)
+    );
+}
+
 /// Mutation-checked rule (§1.1): a user message the cockpit did not send —
 /// not an echo of its own, not the runtime's marker after its interrupt —
 /// is said and reported; a marker with no Stop is foreign too.

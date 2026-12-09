@@ -52,10 +52,15 @@ dialog, then press `y` to run it or `Esc` to back out.
 Then the piece reads `✓ done`, and the next piece starts at step 6.
 With the chat on, the tool row offers `Run the plan — N pieces, one after another`: Space and `y`
 run steps 6, 7 and 8 for every piece in turn (each green try accepted through Accept's own
-checks; a piece whose Accept does not hold is left red), re-check at the end the pieces not yet
-checked on the program as it then stands, and stop with the way out when something needs you
-(Esc stops after the step in hand). Space and `l` run steps 6 and 7 only, and leave each green
-piece for your Accept.
+checks), and re-check at the end the pieces not yet checked on the program as it then stands.
+One piece's trouble never ends the run: a piece that cannot be moved (its test program or its
+Rust could not be made, a request for it was refused, its Accept did not hold) is left as it is,
+with the reason, and the run goes on; the end line names the pieces not moved, and each one's
+card says why (`The last plan run did not move it: …`). The run declines by itself anything the
+chat asks that is not a piece's test program or its Rust. It stops, with the way out, for Esc
+(after the step in hand), your own message to the chat, three pieces in a row not moved, your
+Claude subscription's usage limit or sign-in, or 15 minutes with no word from the chat. Space
+and `l` run steps 6 and 7 only, and leave each green piece for your Accept.
 Features and Speed come once pieces are in Rust; Space leads there too. At the
 end the line reads `Nothing to do — every piece that can move is in Rust and checked`.
 

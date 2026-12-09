@@ -6,7 +6,8 @@
 
 use super::*;
 use crate::app::asks::tests::{
-    no_denial, press, said, sent, transcript, wait_denial, write_test_program, MODEL,
+    no_denial, press, said, sent, test_program_blocked, transcript, wait_denial,
+    write_test_program, MODEL,
 };
 use crate::app::tests::{app_of, arm};
 use crate::chat::{Event as ChatEvent, Problem, Trouble};
@@ -100,6 +101,24 @@ fn turn_ends(a: &mut App) {
             spent: None,
             error: None,
             stopped: false,
+            account: false,
+        },
+        Instant::now(),
+    );
+}
+
+/// The chat's turn ends in `error` (`account`: the person's account's).
+fn turn_ends_in(a: &mut App, error: &str, account: bool) {
+    a.chat.turn = false;
+    let gen = a.chat.gen;
+    a.on_chat_event(
+        ChatEvent::TurnEnded {
+            gen,
+            secs: None,
+            spent: None,
+            error: Some(error.into()),
+            stopped: false,
+            account,
         },
         Instant::now(),
     );
@@ -251,7 +270,7 @@ fn two_pieces_go_green_one_after_another() {
     assert!(m[0].starts_with("Migrate u-cache. The cockpit's plan run sent this message"));
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 9 — u-cache, its test program · 0 green · 0 left red · \
+        "Running the plan: piece 1 of 9 — u-cache, its test program · 0 green · 0 not moved · \
          Esc stops after this step"
     );
     assert!(a
@@ -282,7 +301,7 @@ fn two_pieces_go_green_one_after_another() {
             confirmed)"));
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 9 — u-cache, its Rust · 0 green · 0 left red · Esc stops \
+        "Running the plan: piece 1 of 9 — u-cache, its Rust · 0 green · 0 not moved · Esc stops \
          after this step"
     );
     // The diary names the step that finished — its test program — not the
@@ -348,7 +367,7 @@ fn two_pieces_go_green_one_after_another() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(a.plan_run.as_ref().unwrap().green, ["u-cache"]);
     assert!(status(&a).starts_with(
-        "Running the plan: piece 2 of 9 — u-hash, its test program · 1 green · 0 left red"
+        "Running the plan: piece 2 of 9 — u-hash, its test program · 1 green · 0 not moved"
     ));
     // Piece 2: its message, then straight to green.
     assert_eq!(a.plan_run_step(quiet()), Command::None);
@@ -360,7 +379,7 @@ fn two_pieces_go_green_one_after_another() {
     turn_ends(&mut a);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(status(&a).starts_with(
-        "Running the plan: piece 3 of 9 — u-lz77, its test program · 2 green · 0 left red"
+        "Running the plan: piece 3 of 9 — u-lz77, its test program · 2 green · 0 not moved"
     ));
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(messages(&log, 3)[2].starts_with("Migrate u-lz77."));
@@ -378,10 +397,11 @@ fn two_pieces_go_green_one_after_another() {
     }
 }
 
-/// A piece left red, the next goes on; two in a row stop the run, both
-/// named; Space after it starts a new run over what is left.
+/// A piece not moved, the next goes on, each with its reason kept and
+/// logged; two in a row do not stop the run, three do, all three named;
+/// Space after it starts a new run over what is left.
 #[test]
-fn a_red_piece_goes_on_and_two_in_a_row_stop() {
+fn a_piece_not_moved_goes_on_and_three_in_a_row_stop() {
     let tmp = TmpDir::new("plan-red");
     let (mut a, log) = started("plan-red", &tmp);
     a.plan_run_step(quiet());
@@ -389,25 +409,102 @@ fn a_red_piece_goes_on_and_two_in_a_row_stop() {
     rust_step(&mut a, &log, "r2", "u-cache", "red");
     turn_ends(&mut a);
     a.plan_run_step(quiet());
-    assert_eq!(a.plan_run.as_ref().unwrap().red, ["u-cache"]);
-    assert!(status(&a).contains("piece 2 of 9 — u-hash, its test program · 0 green · 1 left red"));
-    // Piece 2: its test program never goes green — left red, and the run
-    // stops, the two named.
+    assert_eq!(
+        a.plan_run.as_ref().unwrap().not_moved,
+        [(
+            "u-cache".to_string(),
+            "its Rust did not pass the checks".to_string()
+        )]
+    );
+    assert!(logged(
+        &a,
+        "the plan run: u-cache was not moved — its Rust did not pass the checks"
+    ));
+    assert!(status(&a).contains("piece 2 of 9 — u-hash, its test program · 0 green · 1 not moved"));
+    // Piece 2: its test program never goes green — the second in a row, and
+    // the run goes on.
     a.plan_run_step(quiet());
     test_program_step(&mut a, &log, "r3", "u-hash", "red");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_some(), "two in a row go on: {}", last(&a));
+    assert!(logged(
+        &a,
+        "the plan run: u-hash was not moved — its test program did not pass the checks"
+    ));
+    assert!(status(&a).contains("piece 3 of 9 — u-lz77, its test program · 0 green · 2 not moved"));
+    // Piece 3: the chat asks for nothing — the third in a row: the run
+    // stops, the three named.
+    a.plan_run_step(quiet());
     turn_ends(&mut a);
     a.plan_run_step(quiet());
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run stopped at u-hash: two pieces in a row did not go green, u-cache and \
-         u-hash — something may be wrong with the setup — open them and read why; then Space \
-         on the tool row starts a new run over what is left. No piece went green; 2 were left \
-         red."
+        "The plan run stopped at u-lz77: three pieces in a row could not be moved, u-cache, \
+         u-hash and u-lz77 — something may be wrong with the setup — open them and read why; \
+         then Space on the tool row starts a new run over what is left. No piece went green; 3 \
+         were not moved (u-cache, u-hash, u-lz77) — each card says why."
     );
-    assert_eq!(a.selection, Selection::Unit("u-hash".into()));
-    // A new run covers what is still pending (u-cache red is pending).
-    assert_eq!(a.plan_run_pieces().len(), 9);
+    assert_eq!(a.selection, Selection::Unit("u-lz77".into()));
+    // Each one's reason stays for its card after the run.
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-lz77"),
+        Some("the chat ended its reply without asking for its test program or its Rust")
+    );
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-hash"),
+        Some("its test program did not pass the checks")
+    );
+    assert_eq!(a.plan_run_not_moved_reason("u-deflate"), None);
+    // A new run covers what is still pending (u-cache red is pending), and
+    // the last run's reasons go.
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces.len(), 9);
+    a.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    assert!(a.plan_run.is_some(), "{}", said(&a));
+    assert_eq!(a.plan_run_not_moved_reason("u-hash"), None);
+    assert!(a.last_not_moved.is_empty());
+}
+
+/// A piece that goes green resets the count: two not moved, one green,
+/// two more not moved — the run still goes on.
+#[test]
+fn a_green_piece_resets_the_count() {
+    let tmp = TmpDir::new("plan-reset");
+    let (mut a, log) = started("plan-reset", &tmp);
+    let nothing_asked = |a: &mut App| {
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+        turn_ends(a);
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "decided");
+    };
+    nothing_asked(&mut a);
+    nothing_asked(&mut a);
+    assert_eq!(a.plan_run.as_ref().unwrap().at, 2);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-lz77");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(a.plan_run.as_ref().unwrap().green, ["u-lz77"]);
+    nothing_asked(&mut a);
+    nothing_asked(&mut a);
+    let run = a.plan_run.as_ref().expect("still running");
+    assert_eq!(run.at, 5);
+    assert_eq!(run.not_moved.len(), 4);
+    assert!(
+        status(&a).contains("· 1 green · 4 not moved ·"),
+        "{}",
+        status(&a)
+    );
+    // The third in a row since the green one stops it.
+    nothing_asked(&mut a);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).ends_with(
+            "1 piece went green and waits for your Accept; 5 were not moved (u-cache, u-hash, \
+             u-util and 2 more) — each card says why."
+        ),
+        "{}",
+        last(&a)
+    );
 }
 
 /// After a stop, the new run skips a piece whose green try waits; the
@@ -445,45 +542,18 @@ fn each_stop_says_what_happened_and_the_way_out() {
     };
     let cases: Vec<(&str, Cause, &str)> = vec![
         (
-            "another-piece",
-            |a| ask(a, "x1", "harness_gen_driver", "u-hash"),
-            "the chat asked for something the run did not expect (Make u-hash's test program \
-             — a model call, answered here in chat) — answer it on the chat's request line",
-        ),
-        (
-            "another-tool",
-            |a| {
-                // With its test program and a red try, the run expects its
-                // Rust: a Retry is another tool.
-                write_test_program(a, "u-cache");
-                rust_try(a, "u-cache", TRY, "red");
-                assert!(a.reload(true));
-                let gen = a.chat.gen;
-                ask_in(a, gen, "x1", "harness_retry", json!({"unit": "u-cache", "attempt": TRY}));
-            },
-            "the chat asked for something the run did not expect (Retry",
-        ),
-        (
             "older-generation",
             |a| {
                 let gen = a.chat.gen - 1;
-                ask_in(a, gen, "x1", "harness_gen_driver", json!({"unit": "u-cache"}));
+                ask_in(
+                    a,
+                    gen,
+                    "x1",
+                    "harness_gen_driver",
+                    json!({"unit": "u-cache"}),
+                );
             },
             "the chat asked for something the run did not expect",
-        ),
-        (
-            "refused-ask",
-            |a| ask(a, "x1", "harness_frobnicate", "u-cache"),
-            "a request was refused: not available in the cockpit",
-        ),
-        (
-            "refused-at-the-gate",
-            |a| {
-                ask(a, "x1", "harness_gen_driver", "u-cache");
-                a.last_load_error = Some("the plan is torn".into());
-                a.plan_run_step(quiet());
-            },
-            "a request was refused: the ledger could not be re-read (the plan is torn)",
         ),
         (
             "chat-ended",
@@ -536,20 +606,6 @@ fn each_stop_says_what_happened_and_the_way_out() {
             "you stopped the chat",
         ),
         (
-            "withdrawn",
-            |a| {
-                let gen = a.chat.gen;
-                a.on_chat_event(
-                    ChatEvent::Withdrawn {
-                        gen,
-                        request_id: "x9".into(),
-                    },
-                    Instant::now(),
-                );
-            },
-            "the chat withdrew its request",
-        ),
-        (
             "foreign",
             |a| {
                 let gen = a.chat.gen;
@@ -558,23 +614,21 @@ fn each_stop_says_what_happened_and_the_way_out() {
             "a message the cockpit did not send reached the chat",
         ),
         (
-            "turn-error",
+            "usage-limit",
             |a| {
-                a.chat.turn = false;
-                let gen = a.chat.gen;
-                a.on_chat_event(
-                    ChatEvent::TurnEnded {
-                        gen,
-                        secs: None,
-                        spent: None,
-                        error: Some("API Error: overloaded".into()),
-                        stopped: false,
-                    },
-                    Instant::now(),
-                );
+                turn_ends_in(a, "your Claude subscription's usage limit is reached", true);
                 a.plan_run_step(quiet());
             },
-            "an error: the chat's reply ended in an error: API Error: overloaded — read the log (L)",
+            "an error: the chat's reply ended in an error: your Claude subscription's usage \
+             limit is reached — read the log (L)",
+        ),
+        (
+            "not-signed-in",
+            |a| {
+                turn_ends_in(a, "claude is not signed in", true);
+                a.plan_run_step(quiet());
+            },
+            "an error: the chat's reply ended in an error: claude is not signed in",
         ),
     ];
     for (name, cause, words) in cases {
@@ -590,10 +644,7 @@ fn each_stop_says_what_happened_and_the_way_out() {
             "{name}: {line}"
         );
         assert!(line.contains(words), "{name}: {line}");
-        assert!(
-            line.ends_with("No piece went green; none was left red."),
-            "{name}: {line}"
-        );
+        assert!(line.ends_with("No piece went green."), "{name}: {line}");
         assert!(a.last_stopped, "{name}");
         assert_eq!(a.selection, Selection::Unit("u-cache".into()), "{name}");
         assert!(a
@@ -603,17 +654,18 @@ fn each_stop_says_what_happened_and_the_way_out() {
             .any(|e| e.words == line && e.piece.as_deref() == Some("u-cache")));
         // Nothing the run did not expect was confirmed: an ask stays on the
         // request line, unanswered.
-        if name.starts_with("another") || name == "older-generation" {
+        if name == "older-generation" {
             assert!(a.asks.shown().is_some(), "{name}");
             assert!(no_denial(&tmp.0.join("sent.jsonl"), "x1"), "{name}");
         }
     }
 }
 
-/// A stale plan stops the run before its message; so does a try left in
-/// progress at the turn's end.
+/// A stale plan stops the run before its message; a try left in progress
+/// at the turn's end is not moved, its reason the way to finish it, and the
+/// run goes on.
 #[test]
-fn a_stale_plan_and_a_try_in_progress_stop() {
+fn a_stale_plan_stops_and_a_try_in_progress_goes_on() {
     let tmp = TmpDir::new("plan-stale");
     let (mut a, log) = started("plan-stale", &tmp);
     let at = a
@@ -660,12 +712,19 @@ fn a_stale_plan_and_a_try_in_progress_stop() {
     reaped(&mut a, 1);
     turn_ends(&mut a);
     a.plan_run_step(quiet());
-    assert!(a.plan_run.is_none());
-    assert!(
-        last(&a).contains("its try still waits for an answer — open the piece to answer it"),
-        "{}",
-        last(&a)
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.at, 1);
+    assert_eq!(
+        run.not_moved,
+        [(
+            "u-cache".to_string(),
+            "the chat ended its reply before answering — its try is unfinished (open the piece \
+             to answer it or drop the try)"
+                .to_string()
+        )]
     );
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(messages(&log, 2)[1].starts_with("Migrate u-hash."));
 }
 
 /// Esc stops after the step in hand: the act running finishes, its outcome
@@ -850,13 +909,13 @@ fn the_offer_the_menu_item_and_the_dialog() {
              of the Rust.",
             "The chat's model writes them, signed in with your Claude subscription. No time or \
              cost can be told in advance; the chat shows each reply's time and usage.",
-            "y: each green piece is accepted at once, through Accept's own checks (left red if \
+            "y: each green piece is accepted at once, through Accept's own checks (not moved if \
              they fail). At the end, the pieces not yet checked on the program as it then \
              stands are re-checked.",
             "l: each green piece waits for your Accept.",
-            "A piece that does not go green is left red, and the run goes on.",
-            "It stops for a question for you, a refusal, an error, two pieces in a row not \
-             green, 15 minutes with no word from the chat, or Esc (after the step in hand).",
+            "A piece that cannot be moved is left as it is, with the reason, and the run goes on.",
+            "It stops only for three pieces in a row not moved, your Claude subscription's usage \
+             limit, 15 minutes with no word from the chat, or Esc (after the step in hand).",
         ]
     );
     a.migrate_turns = 4;
@@ -1046,13 +1105,13 @@ fn two_pieces_go_green_and_are_accepted_one_after_another() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 9 — u-cache, its test program · 0 accepted · 0 left red · \
+        "Running the plan: piece 1 of 9 — u-cache, its test program · 0 accepted · 0 not moved · \
          Esc stops after this step"
     );
     test_program_step(&mut a, &log, "r1", "u-cache", "green");
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 9 — u-cache, its Rust · 0 accepted · 0 left red · Esc \
+        "Running the plan: piece 1 of 9 — u-cache, its Rust · 0 accepted · 0 not moved · Esc \
          stops after this step"
     );
     rust_step(&mut a, &log, "r2", "u-cache", "green");
@@ -1061,7 +1120,7 @@ fn two_pieces_go_green_and_are_accepted_one_after_another() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 9 — u-cache, accepting it · 0 accepted · 0 left red · Esc \
+        "Running the plan: piece 1 of 9 — u-cache, accepting it · 0 accepted · 0 not moved · Esc \
          stops after this step"
     );
     assert!(logged(
@@ -1093,7 +1152,7 @@ fn two_pieces_go_green_and_are_accepted_one_after_another() {
     assert_eq!(a.plan_run.as_ref().unwrap().accepted, ["u-cache"]);
     assert_eq!(
         status(&a),
-        "Running the plan: piece 2 of 9 — u-hash, its test program · 1 accepted · 0 left red · \
+        "Running the plan: piece 2 of 9 — u-hash, its test program · 1 accepted · 0 not moved · \
          Esc stops after this step"
     );
     // Piece 2, the same way.
@@ -1104,7 +1163,7 @@ fn two_pieces_go_green_and_are_accepted_one_after_another() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(
         status(&a),
-        "Running the plan: piece 3 of 9 — u-lz77, its test program · 2 accepted · 0 left red · \
+        "Running the plan: piece 3 of 9 — u-lz77, its test program · 2 accepted · 0 not moved · \
          Esc stops after this step"
     );
     assert_eq!(a.plan_run_step(quiet()), Command::None);
@@ -1132,7 +1191,7 @@ fn with_l_nothing_is_accepted() {
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run is done: 1 piece went green and waits for your Accept; none was left red."
+        "The plan run is done: 1 piece went green and waits for your Accept."
     );
     assert!(logged(
         &a,
@@ -1147,47 +1206,59 @@ fn with_l_nothing_is_accepted() {
         .any(|e| e.words.starts_with("Accept ")));
 }
 
-/// An Accept rolled back (the judge's check in place was red) leaves the
-/// piece red with its try, and the run goes on; a second in a row stops it.
+/// An Accept rolled back (the judge's check in place was red): the piece
+/// is not moved, its try kept, and the run goes on; a second in a row too;
+/// the third stops it.
 #[test]
-fn a_rolled_back_accept_leaves_the_piece_red_and_two_in_a_row_stop() {
+fn a_rolled_back_accept_is_not_moved_and_three_in_a_row_stop() {
     let tmp = TmpDir::new("plan-rollback");
     let (mut a, log) = started_with("plan-rollback", &tmp, RunChoice::Accept);
     green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     accept_step(&mut a, "u-cache", false);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert_eq!(a.plan_run.as_ref().unwrap().red, ["u-cache"]);
+    assert_eq!(a.plan_run.as_ref().unwrap().not_moved.len(), 1);
+    assert!(a.plan_run.as_ref().unwrap().not_moved[0]
+        .1
+        .starts_with("its Accept did not hold — its try is kept ("));
     assert_eq!(
         status(&a),
-        "Running the plan: piece 2 of 9 — u-hash, its test program · 0 accepted · 1 left red · \
+        "Running the plan: piece 2 of 9 — u-hash, its test program · 0 accepted · 1 not moved · \
          Esc stops after this step"
     );
-    assert!(a.runlog.events.iter().any(|e| e
-        .words
-        .starts_with("the plan run: u-cache's Accept did not hold — left red, its try kept")));
+    assert!(a.runlog.events.iter().any(|e| e.words.starts_with(
+        "the plan run: u-cache was not moved — its Accept did not hold — its try is kept ("
+    )));
     // The try is kept, still green, for the person.
     let u = a.snapshot.unit("u-cache").unwrap();
     assert_eq!(files::acceptable(u), Some(TRY));
-    // Piece 2: its Accept rolled back too — the run stops, both named.
+    // Piece 2: its Accept rolled back too — the run goes on.
     green_piece(&mut a, &log, ("r3", "r4"), "u-hash");
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     accept_step(&mut a, "u-hash", false);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    // Piece 3: rolled back — the third in a row: the run stops, all named.
+    green_piece(&mut a, &log, ("r5", "r6"), "u-lz77");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-lz77", false);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run stopped at u-hash: two pieces in a row were left red, u-cache and u-hash — \
-         something may be wrong with the setup — open them and read why; then Space on the tool \
-         row starts a new run over what is left. No piece was accepted; 2 were left red."
+        "The plan run stopped at u-lz77: three pieces in a row could not be moved, u-cache, \
+         u-hash and u-lz77 — something may be wrong with the setup — open them and read why; \
+         then Space on the tool row starts a new run over what is left. No piece was accepted; 3 \
+         were not moved (u-cache, u-hash, u-lz77) — each card says why."
     );
-    assert_eq!(a.selection, Selection::Unit("u-hash".into()));
+    assert_eq!(a.selection, Selection::Unit("u-lz77".into()));
 }
 
-/// An Accept a gate refuses before it starts stops the run, with the
-/// reason and the way out; the green try waits for the person.
+/// An Accept a gate refuses before it starts: the piece is not moved, the
+/// reason and the way out kept; the green try waits for the person, and
+/// the run goes on.
 #[test]
-fn an_accept_refused_by_a_gate_stops_the_run() {
+fn an_accept_refused_by_a_gate_is_not_moved_and_the_run_goes_on() {
     let tmp = TmpDir::new("plan-accept-refused");
     let (mut a, log) = started_with("plan-accept-refused", &tmp, RunChoice::Accept);
     green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
@@ -1203,21 +1274,29 @@ fn an_accept_refused_by_a_gate_stops_the_run() {
     )
     .unwrap();
     assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing spawned");
-    assert!(a.plan_run.is_none());
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.at, 1);
+    assert!(run.green.is_empty());
     assert_eq!(
-        last(&a),
-        "The plan run stopped at u-cache: its Accept was refused: busy: re-checking u-lib — wait \
-         for it to finish — its green try waits for your Accept on the try's row; then Space on \
-         the tool row starts a new run over what is left. No piece was accepted; none was left \
-         red. u-cache went green and waits for your Accept."
+        run.not_moved,
+        [(
+            "u-cache".to_string(),
+            "the run could not accept it: busy: re-checking u-lib — wait for it to finish — its \
+             green try waits for your Accept"
+                .to_string()
+        )]
     );
-    assert!(a.last_stopped);
+    assert!(logged(
+        &a,
+        "the plan run: u-cache was not moved — the run could not accept it: busy: re-checking \
+         u-lib — wait for it to finish — its green try waits for your Accept"
+    ));
     let u = a.snapshot.unit("u-cache").unwrap();
     assert_eq!(files::acceptable(u), Some(TRY));
 }
 
 /// The run never accepts a try that existed before its message, even once
-/// it is green: the piece is left red, and no Accept is spawned.
+/// it is green: the piece is not moved, and no Accept is spawned.
 #[test]
 fn the_run_never_accepts_a_try_from_before_its_message() {
     const OLD: &str = "a-00000000aaaa";
@@ -1242,7 +1321,13 @@ fn the_run_never_accepts_a_try_from_before_its_message() {
     );
     turn_ends(&mut a);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert_eq!(a.plan_run.as_ref().unwrap().red, ["u-cache"]);
+    assert_eq!(
+        a.plan_run.as_ref().unwrap().not_moved,
+        [(
+            "u-cache".to_string(),
+            "the chat ended its reply without asking for its test program or its Rust".to_string()
+        )]
+    );
     assert!(a.plan_run.as_ref().unwrap().accepting.is_none());
     // The next step is piece 2's message, never an Accept.
     assert_eq!(a.plan_run_step(quiet()), Command::None);
@@ -1283,7 +1368,7 @@ fn the_dialog_offers_both_runs_and_names_green_tries_left_out() {
         ]
     );
     assert!(c.body.iter().any(|l| l
-        == "y: each green piece is accepted at once, through Accept's own checks (left red if \
+        == "y: each green piece is accepted at once, through Accept's own checks (not moved if \
             they fail). At the end, the pieces not yet checked on the program as it then \
             stands are re-checked."));
     assert!(c
@@ -1334,7 +1419,7 @@ fn the_end_re_checks_the_pieces_not_yet_checked() {
     assert!(a.plan_run.is_some(), "{}", last(&a));
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 1 — the last re-check · 1 accepted · 0 left red · Esc \
+        "Running the plan: piece 1 of 1 — the last re-check · 1 accepted · 0 not moved · Esc \
          stops after this step"
     );
     let p = spawned(&mut a);
@@ -1353,7 +1438,7 @@ fn the_end_re_checks_the_pieces_not_yet_checked() {
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The last \
+        "The plan run is done: 1 piece is in Rust and accepted. The last \
          re-check is green: u001-katajainen is checked on the program as it now stands."
     );
     assert!(!a.last_stopped);
@@ -1384,7 +1469,7 @@ fn a_red_end_re_check_is_said() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(
         last(&a),
-        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The last \
+        "The plan run is done: 1 piece is in Rust and accepted. The last \
          re-check found u001-katajainen red on the program as it now stands — open it and read \
          why."
     );
@@ -1407,7 +1492,7 @@ fn a_red_end_re_check_is_said() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(
         last(&a),
-        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The last \
+        "The plan run is done: 1 piece is in Rust and accepted. The last \
          re-check did not finish: failed (exit 2) — read the log (L), then choose Re-check the 1 \
          piece not yet checked in the tool row's menu."
     );
@@ -1429,7 +1514,7 @@ fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run is done: 1 piece is in Rust and accepted; none was left red."
+        "The plan run is done: 1 piece is in Rust and accepted."
     );
     // Nothing accepted (rolled back), pieces behind: no Re-check.
     let tmp = TmpDir::new("plan-recheck-red-only");
@@ -1443,7 +1528,8 @@ fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run is done: no piece was accepted; 1 was left red."
+        "The plan run is done: no piece was accepted; 1 was not moved (u-cache) — its card says \
+         why."
     );
     // Needed, and its gate refuses: still to do, and how.
     let tmp = TmpDir::new("plan-recheck-cannot");
@@ -1464,7 +1550,7 @@ fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run is done: 1 piece is in Rust and accepted; none was left red. The re-check \
+        "The plan run is done: 1 piece is in Rust and accepted. The re-check \
          of the pieces not yet checked is still to do (u001-katajainen has no Rust — press g and \
          look again) — choose Re-check the 1 piece not yet checked in the tool row's menu."
     );
@@ -1485,7 +1571,7 @@ fn esc_during_the_accept_stops_the_run_after_it() {
     assert!(a.plan_run.as_ref().unwrap().esc);
     assert_eq!(
         status(&a),
-        "Running the plan: piece 1 of 9 — u-cache, accepting it · 0 accepted · 0 left red · \
+        "Running the plan: piece 1 of 9 — u-cache, accepting it · 0 accepted · 0 not moved · \
          stopping after this step"
     );
     promoted(&a, "u-cache", TRY);
@@ -1495,7 +1581,7 @@ fn esc_during_the_accept_stops_the_run_after_it() {
     assert_eq!(
         last(&a),
         "The plan run stopped at u-cache: you pressed Esc — Space on the tool row starts a new \
-         run over what is left. 1 piece was accepted; none was left red."
+         run over what is left. 1 piece was accepted."
     );
     assert!(
         a.snapshot
@@ -1530,7 +1616,7 @@ fn the_dialogs_three_buttons_fit_an_80_column_screen() {
         );
         assert!(screen.contains("l: each green piece waits for your Accept."));
         assert!(
-            screen.contains("or Esc (after the step"),
+            screen.contains("(after the step in hand)."),
             "{w}x{h}:\n{screen}"
         );
     }
@@ -1554,8 +1640,8 @@ fn esc_before_the_accept_begins_leaves_the_green_try_to_the_person() {
     assert_eq!(
         last(&a),
         "The plan run stopped at u-cache: you pressed Esc — Space on the tool row starts a new \
-         run over what is left. No piece was accepted; none was left red. u-cache went green and \
-         waits for your Accept."
+         run over what is left. No piece was accepted. u-cache went green and waits for your \
+         Accept."
     );
     let u = a.snapshot.unit("u-cache").unwrap();
     assert!(!u.attempt(TRY).unwrap().record.promoted);
@@ -1582,6 +1668,398 @@ fn an_accept_that_cannot_start_stops_the_run() {
         last(&a),
         "The plan run stopped at u-cache: an error: the Accept could not start: no such file — \
          read the log (L); then Space on the tool row starts a new run over what is left. No \
-         piece was accepted; none was left red. u-cache went green and waits for your Accept."
+         piece was accepted. u-cache went green and waits for your Accept."
     );
+}
+
+// Going on: one piece's trouble never ends the run (2026-12-09).
+
+/// The words inside the box whose top border starts with `┌ {title}`, its
+/// rows joined with one space: a sentence wrapped over rows reads whole.
+fn boxed(screen: &str, title: &str) -> String {
+    let rows: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+    let top = format!("┌ {title}");
+    let (y, x0) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(y, r)| {
+            let line: String = r.iter().collect();
+            let at = line.find(&top)?;
+            Some((y, line[..at].chars().count()))
+        })
+        .unwrap_or_else(|| panic!("no box {title:?}:\n{screen}"));
+    let x1 = (x0 + 1..rows[y].len())
+        .find(|&x| rows[y][x] == '┐')
+        .expect("its right corner");
+    let mut out = Vec::new();
+    for r in &rows[y + 1..] {
+        if r.get(x0) == Some(&'└') {
+            break;
+        }
+        let inner: String = r
+            .iter()
+            .skip(x0 + 1)
+            .take(x1 - x0 - 1)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if !inner.is_empty() {
+            out.push(inner);
+        }
+    }
+    out.join(" ")
+}
+
+/// The View pane's rows, the way the card tests read them, joined with
+/// one space.
+fn view_words(screen: &str) -> String {
+    screen
+        .lines()
+        .filter_map(|l| l.split("││").nth(1))
+        .map(|l| l.trim_end_matches('│').trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn screen_of(a: &mut App, w: u16, h: u16) -> String {
+    crate::view::tests::text(&crate::view::tests::render(a, w, h))
+}
+
+/// The step up to a failed command of the piece's test program: the ask,
+/// confirmed by the run, the command ending with `code` (an error event
+/// with `message` first, when given); its outcome told.
+fn failed_test_program(a: &mut App, log: &Path, message: Option<&str>, code: i32) {
+    ask(a, "r1", "harness_gen_driver", "u-cache");
+    let p = spawned(a);
+    assert_eq!(p.act, Act::GenDriver);
+    if let Some(m) = message {
+        event(
+            a,
+            &format!(r#"{{"k":"error","kind":"build","message":"{m}"}}"#),
+        );
+    }
+    reaped(a, code);
+    assert!(told(log, "r1", "failed"));
+}
+
+/// Each piece's trouble: the piece is not moved, its reason in plain words
+/// (never a bare exit code), logged, and the run goes on to the next piece.
+#[test]
+fn each_pieces_trouble_is_not_moved_and_the_run_goes_on() {
+    type Cause = fn(&mut App, &Path);
+    let cases: Vec<(&str, Cause, &str)> = vec![
+        (
+            "no-test-possible",
+            |a, log| {
+                ask(a, "r1", "harness_gen_driver", "u-cache");
+                spawned(a);
+                test_program_blocked(a, "u-cache", None);
+                reaped(a, 10);
+                assert!(told(log, "r1", "failed"));
+            },
+            "the model answered that no test program can check it",
+        ),
+        (
+            "failed-with-message",
+            |a, log| failed_test_program(a, log, Some("the driver did not build"), 2),
+            "its test program could not be made: the driver did not build",
+        ),
+        (
+            "failed-bare",
+            |a, log| failed_test_program(a, log, None, 10),
+            "its test program was not made (the command ended with exit 10)",
+        ),
+        (
+            "refused-ask",
+            |a, _| ask(a, "x1", "harness_frobnicate", "u-cache"),
+            "a request for it was refused: not available in the cockpit",
+        ),
+        (
+            "refused-at-the-gate",
+            |a, log| {
+                ask(a, "x1", "harness_gen_driver", "u-cache");
+                a.last_load_error = Some("the plan is torn".into());
+                assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing spawned");
+                assert!(wait_denial(log, "x1").contains("the plan is torn"));
+                a.last_load_error = None;
+            },
+            "a request for it was refused: the ledger could not be re-read (the plan is torn)",
+        ),
+        (
+            "withdrawn",
+            |a, _| {
+                let gen = a.chat.gen;
+                a.on_chat_event(
+                    ChatEvent::Withdrawn {
+                        gen,
+                        request_id: "x9".into(),
+                    },
+                    Instant::now(),
+                );
+            },
+            "the chat withdrew its request",
+        ),
+        (
+            "reply-error",
+            |a, _| turn_ends_in(a, "the turn failed: API Error: overloaded", false),
+            "the chat's reply ended in an error: the turn failed: API Error: overloaded",
+        ),
+        (
+            "another-piece",
+            |a, log| {
+                ask(a, "x1", "harness_gen_driver", "u-hash");
+                assert_eq!(wait_denial(log, "x1"), DECLINED_BY_RUN);
+            },
+            "the chat asked for something the run does not do (Make u-hash's test program — a \
+             model call, answered here in chat)",
+        ),
+        (
+            "another-tool",
+            |a, log| {
+                // With its test program and a red try, the run expects its
+                // Rust: a Retry is another tool.
+                write_test_program(a, "u-cache");
+                rust_try(a, "u-cache", TRY, "red");
+                assert!(a.reload(true));
+                let gen = a.chat.gen;
+                ask_in(
+                    a,
+                    gen,
+                    "x1",
+                    "harness_retry",
+                    json!({"unit": "u-cache", "attempt": TRY}),
+                );
+                assert_eq!(wait_denial(log, "x1"), DECLINED_BY_RUN);
+            },
+            "the chat asked for something the run does not do (Retry",
+        ),
+    ];
+    for (name, cause, reason) in cases {
+        let tag = format!("plan-trouble-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        assert_eq!(
+            a.plan_run_step(quiet()),
+            Command::None,
+            "{name}: the message"
+        );
+        cause(&mut a, &log);
+        assert!(a.plan_run.is_some(), "{name}: stopped: {}", last(&a));
+        assert!(
+            a.asks.requests.is_empty(),
+            "{name}: nothing on the request line"
+        );
+        turn_ends(&mut a);
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}: decided");
+        let run = a
+            .plan_run
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name}: {}", last(&a)));
+        assert_eq!(run.at, 1, "{name}: on to the next piece");
+        assert_eq!(run.not_moved.len(), 1, "{name}");
+        let (id, why) = run.not_moved[0].clone();
+        assert_eq!(id, "u-cache", "{name}");
+        assert!(why.starts_with(reason), "{name}: {why}");
+        assert!(
+            logged(&a, &format!("the plan run: u-cache was not moved — {why}")),
+            "{name}"
+        );
+        assert!(
+            status(&a).contains("piece 2 of 9 — u-hash, its test program · 0 green · 1 not moved"),
+            "{name}: {}",
+            status(&a)
+        );
+        // The next piece's message goes out.
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+        assert!(
+            messages(&log, 2)
+                .get(1)
+                .is_some_and(|m| m.starts_with("Migrate u-hash.")),
+            "{name}"
+        );
+    }
+}
+
+/// The run declines an ask it does not do — the chat told what the run
+/// does, nothing on the request line — and the piece can still go green;
+/// with Esc pressed the ask is the person's, and the run stops.
+#[test]
+fn the_run_declines_an_ask_it_does_not_do_and_the_piece_can_still_go_green() {
+    let tmp = TmpDir::new("plan-decline");
+    let (mut a, log) = started("plan-decline", &tmp);
+    a.plan_run_step(quiet());
+    ask(&mut a, "x1", "harness_gen_driver", "u-hash");
+    assert_eq!(wait_denial(&log, "x1"), DECLINED_BY_RUN);
+    assert_eq!(
+        DECLINED_BY_RUN,
+        "declined by the cockpit's plan run, which only makes a piece's test program and its Rust"
+    );
+    assert!(a.asks.shown().is_none());
+    assert!(transcript(&mut a).contains("✗ declined"));
+    assert!(a.runlog.events.iter().any(|e| e
+        .words
+        .starts_with("the plan run declined: Make u-hash's test program")
+        && e.words
+            .ends_with("it only makes a piece's test program and its Rust")));
+    // The piece goes on, and goes green.
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    rust_step(&mut a, &log, "r2", "u-cache", "green");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    let run = a.plan_run.as_ref().expect("the run");
+    assert_eq!(run.green, ["u-cache"]);
+    assert!(run.not_moved.is_empty());
+    // Esc pressed, then an ask the run does not do: the person's, and the
+    // run stops at Esc's word.
+    a.plan_run_step(quiet());
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    ask(&mut a, "x2", "harness_gen_driver", "u-lz77");
+    assert!(a.plan_run.is_none());
+    assert!(last(&a).contains("you pressed Esc"), "{}", last(&a));
+    assert!(a.asks.shown().is_some());
+    assert!(no_denial(&log, "x2"));
+}
+
+/// The chat's reply ending in an error of the person's account's (the
+/// usage limit, not signed in, credits) stops the run; any other goes on.
+#[test]
+fn only_the_accounts_reply_errors_stop_the_run() {
+    let tmp = TmpDir::new("plan-reply-error");
+    let (mut a, _log) = started("plan-reply-error", &tmp);
+    a.plan_run_step(quiet());
+    turn_ends_in(&mut a, "your Claude subscription needs credits", true);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-cache: an error: the chat's reply ended in an error: your \
+         Claude subscription needs credits — read the log (L); then Space on the tool row starts \
+         a new run over what is left. No piece went green."
+    );
+    let tmp = TmpDir::new("plan-reply-error-2");
+    let (mut a, _log) = started("plan-reply-error-2", &tmp);
+    a.plan_run_step(quiet());
+    turn_ends_in(&mut a, "the turn failed: API Error: overloaded", false);
+    a.plan_run_step(quiet());
+    assert_eq!(a.plan_run.as_ref().map(|r| r.at), Some(1), "{}", last(&a));
+}
+
+/// The end line names the pieces not moved, and each one's card says why
+/// — drawn at 80 columns and wide, whole; the card's line goes once the
+/// piece has accepted Rust, and when a new run starts.
+#[test]
+fn the_end_line_and_each_card_say_why_a_piece_was_not_moved() {
+    let tmp = TmpDir::new("plan-why");
+    let (mut a, log) = started_with("plan-why", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(3);
+    // u-cache: its Rust red; u-hash: accepted; u-lz77: nothing asked.
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    rust_step(&mut a, &log, "r2", "u-cache", "red");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    green_piece(&mut a, &log, ("r3", "r4"), "u-hash");
+    a.plan_run_step(quiet());
+    accept_step(&mut a, "u-hash", true);
+    a.plan_run_step(quiet());
+    // The status line, drawn: whole at 80 columns in its short form, the
+    // long form on a wide screen.
+    a.notice = None;
+    let wide = screen_of(&mut a, 200, 40);
+    assert!(
+        wide.contains(
+            "Running the plan: piece 3 of 3 — u-lz77, its test program · 1 accepted · 1 not \
+             moved · Esc stops after this step"
+        ),
+        "{wide}"
+    );
+    let narrow = screen_of(&mut a, 80, 24);
+    assert!(
+        narrow.contains(
+            " Piece 3 of 3: u-lz77, its test program · 1 accepted · 1 not moved · Esc stops\n"
+        ),
+        "{narrow}"
+    );
+    a.plan_run_step(quiet());
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none());
+    let end = "The plan run is done: 1 piece is in Rust and accepted; 2 were not moved (u-cache, \
+               u-lz77) — each card says why.";
+    assert_eq!(last(&a), end);
+    // Drawn: on a wide screen whole; at 80 columns its end — the pieces
+    // named and where to read why — whole.
+    a.notice = None;
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    let wide = screen_of(&mut a, 220, 40);
+    assert!(wide.contains(&format!("Ready. Last: {end}")), "{wide}");
+    let narrow = screen_of(&mut a, 80, 24);
+    assert!(
+        narrow.contains("; 2 were not moved (u-cache, u-lz77) — each card says why."),
+        "{narrow}"
+    );
+    // Each one's card: the line, drawn whole at 80 columns and wide.
+    a.select(Selection::Unit("u-cache".into()));
+    for (w, h) in [(80u16, 40u16), (160, 50)] {
+        let words = view_words(&screen_of(&mut a, w, h));
+        assert!(
+            words.contains("The last plan run did not move it: its Rust did not pass the checks"),
+            "{w}x{h}: {words}"
+        );
+    }
+    a.select(Selection::Unit("u-lz77".into()));
+    let words = view_words(&screen_of(&mut a, 80, 40));
+    assert!(
+        words.contains(
+            "The last plan run did not move it: the chat ended its reply without asking for its \
+             test program or its Rust"
+        ),
+        "{words}"
+    );
+    // Not on the accepted one's card.
+    a.select(Selection::Unit("u-hash".into()));
+    assert!(!view_words(&screen_of(&mut a, 80, 40)).contains("did not move it"));
+    // Accepted Rust since: the line goes.
+    promoted(&a, "u-cache", TRY);
+    assert!(a.reload(true));
+    a.select(Selection::Unit("u-cache".into()));
+    assert!(!view_words(&screen_of(&mut a, 80, 40)).contains("did not move it"));
+    // A new run: the last run's reasons go.
+    a.select(Selection::Unit("u-lz77".into()));
+    assert!(view_words(&screen_of(&mut a, 80, 40)).contains("did not move it"));
+    let pieces = a.plan_run_pieces();
+    a.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    a.plan_run_esc();
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    a.select(Selection::Unit("u-lz77".into()));
+    assert!(!view_words(&screen_of(&mut a, 80, 40)).contains("did not move it"));
+}
+
+/// The dialog's changed words drawn whole at 80 columns and wide.
+#[test]
+fn the_dialogs_going_on_words_are_drawn_whole() {
+    let tmp = TmpDir::new("plan-dialog-words");
+    let (mut a, _log) = run_app("plan-dialog-words", &tmp);
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    press(&mut a, KeyCode::Char(' '));
+    assert!(matches!(a.mode, Mode::Dialog(_)), "{}", said(&a));
+    for (w, h) in [(80u16, 30u16), (160, 50)] {
+        let screen = screen_of(&mut a, w, h);
+        let words = boxed(&screen, "Run the plan?");
+        for line in [
+            "A piece that cannot be moved is left as it is, with the reason, and the run goes on.",
+            "It stops only for three pieces in a row not moved, your Claude subscription's usage \
+             limit, 15 minutes with no word from the chat, or Esc (after the step in hand).",
+            "(not moved if they fail)",
+        ] {
+            assert!(words.contains(line), "{w}x{h}: {line}\n{screen}");
+        }
+        assert!(!words.contains("left red"), "{words}");
+        assert!(!words.contains("set aside"), "{words}");
+    }
 }

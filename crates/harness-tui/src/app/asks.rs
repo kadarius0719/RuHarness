@@ -437,7 +437,7 @@ impl App {
                 // A request of it withdrawn: its permissions end (§3.4) —
                 // and the plan run with them.
                 self.asks.end_permits(gen, "the chat withdrew a request");
-                self.plan_run_ends_with(gen, Stop::Withdrawn);
+                self.plan_run_withdrawn(gen, &request_id);
                 self.withdraw(|t| t.gen == gen && t.request_id == request_id, now);
             }
             ChatEvent::Read { .. } => {}
@@ -460,8 +460,9 @@ impl App {
                 gen,
                 error,
                 stopped,
+                account,
                 ..
-            } => self.plan_run_turn_ended(gen, error, stopped),
+            } => self.plan_run_turn_ended(gen, error, stopped, account),
         }
     }
 
@@ -521,8 +522,9 @@ impl App {
             Err(why) => {
                 self.chat.deny(&request_id, &refused(&why));
                 self.chat_line(T::Bad, format!("refused: {why}"));
-                // A refusal stops the plan run (docs/RUN-THE-PLAN-DESIGN.md).
-                self.plan_run_stop(Stop::Refused(why));
+                // A refusal is the plan run's piece's trouble: not moved,
+                // the run goes on (docs/RUN-THE-PLAN-DESIGN.md, "Going on").
+                self.plan_run_refused(gen, why);
             }
             // One waiting Continue at a time: another permitted one asks
             // (review PRO-3) — never dropped unanswered.
@@ -532,6 +534,10 @@ impl App {
                 }
                 r.continue_asks = true;
                 r.words = format!("{} — review the answer", r.words);
+                // The plan run declines what it does not do.
+                if self.plan_run_declines(&r, now) {
+                    return;
+                }
                 let words = r.words.clone();
                 self.chat_line(T::Warn, format!("asks: {}", r.words));
                 self.asks.requests.push_back(r);
@@ -551,8 +557,12 @@ impl App {
             // Exactly the act the plan run expects: the run confirms it.
             Ok(r) if self.plan_run_takes(&r) => self.plan_run_hold(r),
             Ok(r) => {
-                // Anything else stays on the request line, and stops the
-                // plan run.
+                // Anything else: the plan run declines it (the chat is told
+                // why) and goes on — else it stays on the request line, and
+                // a run on stops (Esc pressed, or an ask it cannot answer).
+                if self.plan_run_declines(&r, now) {
+                    return;
+                }
                 self.plan_run_not_expected(r.words.clone());
                 self.chat_line(T::Warn, format!("asks: {}", r.words));
                 // A new act: its running line comes under its own asks.
@@ -1391,7 +1401,7 @@ impl App {
         self.chat_declined(&tag, &message, now);
     }
 
-    fn chat_declined(&mut self, tag: &ChatTag, message: &str, now: Instant) {
+    pub(super) fn chat_declined(&mut self, tag: &ChatTag, message: &str, now: Instant) {
         // Declining a Continue ends the permission (§3.4) — its attempt
         // rides on the tag (review SAF-5).
         if let Some(a) = &tag.attempt {
@@ -1625,7 +1635,13 @@ impl App {
 
     fn chat_owed(&mut self, owed: Owed, failed: Option<&str>) {
         let (text, line, tone) = outcome_message(&owed, failed);
-        self.plan_run_told(owed.tag.gen, outcome_word(&owed), told_words(&owed));
+        self.plan_run_told(
+            owed.tag.gen,
+            outcome_word(&owed),
+            told_words(&owed),
+            told_message(&owed),
+            owed.exit,
+        );
         // What the model is told differs from the pane's line: the log
         // keeps it (docs/RUN-LOG-DESIGN.md §2).
         // In plain words how it ended; the message sent is the raw.
@@ -2405,6 +2421,22 @@ fn told_words(o: &Owed) -> String {
             },
         },
     }
+}
+
+/// The error message an act ended with, made one safe short line, when it
+/// carried one (the plan run's reason for a piece not moved).
+fn told_message(o: &Owed) -> Option<String> {
+    let (_, message) = o.collect.error.as_ref()?;
+    let first = harness_core::text::safe_line(message.lines().next().unwrap_or(""));
+    let first = first.trim();
+    if first.is_empty() {
+        return None;
+    }
+    let mut cut: String = first.chars().take(120).collect();
+    if cut.len() < first.len() {
+        cut.push('…');
+    }
+    Some(cut)
 }
 
 fn outcome_word(o: &Owed) -> &'static str {
