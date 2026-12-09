@@ -518,6 +518,8 @@ fn a_usage_limit_is_said_as_the_claude_subscriptions() {
     lines.push(init_line(COCKPIT_TOOLS, "connected"));
     for info in [
         serde_json::json!({"status": "allowed_warning"}),
+        serde_json::json!({"status": "allowed_warning"}),
+        serde_json::json!({"status": "allowed_warning", "resetsAt": now + 12_000}),
         serde_json::json!({"status": "allowed_warning", "resetsAt": now + 12_000}),
         serde_json::json!({"status": "rejected", "errorCode": "five_hour"}),
         serde_json::json!({"status": "rejected", "resetsAt": now + 12_000}),
@@ -545,6 +547,8 @@ fn a_usage_limit_is_said_as_the_claude_subscriptions() {
         assert!(t.contains(line), "{line:?} in:\n{t}");
     }
     assert!(!t.contains("the plan"), "{t}");
+    // One line per limit, not one per event.
+    assert_eq!(t.matches("nearing").count(), 2, "{t}");
     assert_eq!(
         error_words("rate_limit", None),
         "your Claude subscription's usage limit is reached"

@@ -453,6 +453,11 @@ pub struct Chat {
     /// cleared at the reply's end (docs/RUN-LOG-DESIGN.md §4).
     pub reply_started: Option<Instant>,
     unparsed_said: bool,
+    /// The reset time of the usage-limit warning already said (`Some(None)`:
+    /// said for a limit the runtime gave no time for): one line per limit,
+    /// not one per event — the first real plan run said it five times in
+    /// seven minutes.
+    limit_near_said: Option<Option<i64>>,
     serial: u64,
     last_error: Option<String>,
     probed: Instant,
@@ -611,6 +616,7 @@ impl Chat {
             turn_started: None,
             reply_started: None,
             unparsed_said: false,
+            limit_near_said: None,
             serial: 0,
             last_error: None,
             probed: Instant::now(),
@@ -1502,7 +1508,11 @@ impl Chat {
                 if let Some(s) = secs {
                     let tenths = format!("{s:.1} s");
                     if let Some(w) = said.iter_mut().find(|w| **w == tenths) {
-                        *w = crate::narrate::elapsed_words(Duration::from_secs_f64(s));
+                        // From the same tenths the raw shows: 0.97 s is
+                        // "1.0 s" raw, so "1 s" in words, never "0 s" (the
+                        // two disagreed once in a full test run, 2026-12-09).
+                        let shown = (s * 10.0).round() / 10.0;
+                        *w = crate::narrate::elapsed_words(Duration::from_secs_f64(shown));
                     }
                 }
                 self.transcript.log_raw(
@@ -1535,7 +1545,8 @@ impl Chat {
                     Some(resets_words(((at - now).max(0) + 59) / 60))
                 });
                 match status.as_str() {
-                    "allowed_warning" => {
+                    "allowed_warning" if self.limit_near_said != Some(resets_at) => {
+                        self.limit_near_said = Some(resets_at);
                         self.say(
                             Tone::Warn,
                             match when {

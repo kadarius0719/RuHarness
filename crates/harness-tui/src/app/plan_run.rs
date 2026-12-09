@@ -647,9 +647,17 @@ impl App {
         if matches!(word, "failed" | "refused" | "interrupted") {
             run.error = Some(words.clone());
         }
-        let step = piece
-            .as_deref()
-            .map_or("", |id| self.plan_run_step_words(id));
+        // The step that finished is the act the run confirmed last — not
+        // what the piece needs now: by this line the project was read
+        // again, and a piece whose test program was just made reads "its
+        // Rust" (the first real run's diary, 2026-12-09).
+        let step = match run.confirmed.last().map(String::as_str) {
+            Some("harness_gen_driver") => "its test program",
+            Some("harness_migrate") => "its Rust",
+            _ => piece
+                .as_deref()
+                .map_or("", |id| self.plan_run_step_words(id)),
+        };
         self.runlog.push(
             runlog::Kind::Cockpit,
             piece.as_deref(),

@@ -285,6 +285,15 @@ fn two_pieces_go_green_one_after_another() {
         "Running the plan: piece 1 of 9 — u-cache, its Rust · 0 green · 0 left red · Esc stops \
          after this step"
     );
+    // The diary names the step that finished — its test program — not the
+    // step the piece has moved on to (the first real run's diary said "its
+    // Rust — green" after each test program, 2026-12-09).
+    assert!(
+        logged(&a, "the plan run: its test program — green"),
+        "{:?}",
+        a.runlog.events.iter().map(|e| &e.words).collect::<Vec<_>>()
+    );
+    assert!(!logged(&a, "the plan run: its Rust — green"));
     // Its Rust: a hand-off, the permission granted, the chat's answer run
     // as a permitted Continue.
     ask(&mut a, "r2", "harness_migrate", "u-cache");
