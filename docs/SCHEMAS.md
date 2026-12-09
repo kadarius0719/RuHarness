@@ -138,6 +138,9 @@ needs = ["u-cmark"]       # present only when non-empty: other units that define
                           # (linked, never called, never ordered; may form cycles)
 uses_variables = ["DEFAULT_MEM_ALLOCATOR"]  # present only when non-empty: variables other
                           # units own that the unit's compiled files need
+uses_functions = ["_scan_at"]  # present only when non-empty: functions other units define
+                          # that the unit's compiled files need and its Rust may not already
+                          # call (named through header macros the scan does not see)
 test_strategy = "..."
 done_criteria = "..."
 
@@ -211,20 +214,29 @@ replaces = ["src/zopfli/katajainen.c"]
   through every unit's `depends_on`, does not already reach — never the unit itself, never
   the unit holding `main` (a name only that unit defines records nothing), never for a
   name no unit defines (libc's); `uses_variables` is the names of N that are in another
-  unit's `variables`, reached through `depends_on` or not, never the `main` unit's. Both
-  sorted; a unit with a file the map does not hold, or a project with no map, gets neither.
-  Both keys are written only when non-empty, so a plan without them keeps its bytes; a
+  unit's `variables`, reached through `depends_on` or not, never the `main` unit's;
+  `uses_functions` (2026-12-09, later) is the names of N that the map says a file of
+  another unit defines as a function — never the `main` unit's — and that are not already
+  callable, that is not the link name (`link_names`) of a function in the `symbols` of a
+  unit `depends_on`, followed through, reaches (cmark's `blocks.c` calls `_scan_at` only
+  through the macros of `scanners.h`). The map's names are link names, the compiled
+  objects' spelling, which is also how the callable names are compared. All three
+  sorted; a unit with a file the map does not hold, or a project with no map, gets none.
+  Each key is written only when non-empty, so a plan without them keeps its bytes; a
   re-plan renames `needs` with the ids it adopts. `needs` orders nothing and merges
   nothing (cmark's `node.c` reads `cmark.c`'s `DEFAULT_MEM_ALLOCATOR`, `cmark.c` calls
   `node.c`: still two pieces, `u-node` needs `u-cmark`). On load, a `needs` id must name a
   unit of the plan (else: unit `<id>` needs unknown unit `<x>`) and be a clean segment, each
-  `uses_variables` entry a C name. What every build of the judge links, and what freshness
+  `uses_variables` and `uses_functions` entry a C name. What every build of the judge links, and what freshness
   fingerprints, is `harness_core::deps::transitive`: the unit's `depends_on` and `needs`,
   each member's own followed in turn, in execution order, never the unit itself nor the
   `main` unit (what calls back into the unit is answered by the unit, as in the program).
-  What the unit's Rust may call stays `deps::callees` / `deps::symbols`: the `depends_on`
-  closure only (the import rule refuses a function of a piece reached only through
-  `needs`: `calls <name>, which belongs to a piece it does not depend on`). `driver-build`'s
+  What the unit's Rust may name is `deps::nameable`, one answer that the source rule, the
+  import rule and the request for the Rust all read: as functions, the symbols of the
+  `depends_on` closure (`deps::symbols`, by link name) and its `uses_functions`; as
+  variables, its `uses_variables`. Any other function of a piece reached only through
+  `needs` is refused by the import rule: `calls <name>, which belongs to a piece it does not
+  depend on` ("What the Rust may call" below). `driver-build`'s
   passing detail reads `… and <n> C file(s) of the pieces it calls or needs` when a piece
   is linked through `needs`.
 
@@ -3083,11 +3095,25 @@ staticlibs, staticlibs callers' first.
   `src/ffi.rs: foreign \`extern { … }\` block declaring <name>, which is not a function of a
   piece this unit calls — such a block may declare only \`fn\`s of those pieces (<symbols>)`.
   Without dependencies the rule and its words are today's.
+- **What its C names (2026-12-09, later).** The functions allowed are `deps::nameable`'s:
+  the dependencies' symbols and the unit's `uses_functions`, both by link name. A foreign
+  block may also declare a `static` or `static mut` item whose name is in the unit's
+  `uses_variables` (in the form the request gives: `extern "C" { pub static mut NAME:
+  CType; }`); any other foreign static stays refused. When the unit has such variables the
+  refusal names them: `… (<symbols>) or \`static\` items of the variables of other pieces
+  its C uses (<names>)`, or, for a unit with no function to name, `src/ffi.rs: foreign
+  \`extern { … }\` block declaring <item>, which is not a variable of another piece this
+  unit's C uses — such a block may declare only \`static\` items of those variables
+  (<names>)`. The Rust never defines such a variable: `symbol-set` refuses the export.
 - **The import rule (`capabilities`).** An undefined symbol of the candidate's own archive
   members that is a public function the facts know in the program's C (not the unit's own)
-  must be a symbol of a piece the unit depends on; otherwise `capabilities` fails with
-  `calls <name>, which belongs to a piece it does not depend on`. Imports of libc and std are
-  judged as before.
+  must be a symbol of a piece the unit depends on or in its `uses_functions`; otherwise
+  `capabilities` fails with `calls <name>, which belongs to a piece it does not depend on`.
+  One that is a variable the facts know another piece defines (a `global` record, not one
+  of the unit's `variables`) must be in its `uses_variables`; otherwise `uses the variable
+  <name>, which belongs to another piece and is not one its C uses`. Imports of libc and
+  std are judged as before. Known gap: nothing checks a foreign static's Rust type against
+  the C variable's type or size.
 - **`symbol-set`** still reads defined symbols only (a candidate may not define a callee).
   A defined symbol shaped `anon.<hex>.<n>.llvm.<n>` — a constant LLVM promoted across the
   crate's codegen units — is not reported when `nm -m` shows it `private external` (macOS);
@@ -3099,7 +3125,14 @@ staticlibs, staticlibs callers' first.
   each prototype is the facts' `symbol` record's signature; every dependency symbol when no
   such ref is recorded), fenced as the `[ABI CONTRACT]` lines are (`<abi_NONCE
   kind="callees" trust="untrusted">`). No other prompt changes, so recorded traces of leaves
-  replay unchanged.
+  replay unchanged. A unit with `uses_functions` or `uses_variables` gains, after it, the
+  section `[WHAT THIS PIECE'S C USES OF OTHER PIECES]`: for the functions a fixed paragraph
+  and their C prototypes (`kind="used-functions"`; a renamed one under its built name); for
+  the variables a fixed paragraph with the one form (`extern "C" { pub static mut NAME:
+  CType; }` in `src/ffi.rs`, read or written only through `&raw const` / `&raw mut` inside
+  `unsafe`, never defined) and one line per variable, `<the piece whose variables hold
+  it>: <its C declaration>` (`kind="used-variables"`). A unit with neither list gets no
+  such section, so its request is byte for byte what it was.
 - **The piece holding `main`** (its plan symbols name `main`) is refused by `migrate`:
   `<id> holds main — stays C in this version`. Every other unit may move whatever it calls.
 - **Pieces no test program can check** (2026-11-29). A pending unit that does not hold `main`,

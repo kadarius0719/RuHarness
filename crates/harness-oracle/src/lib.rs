@@ -1110,7 +1110,7 @@ impl CAbiDifferential {
             &capabilities::ProgramFns::of(
                 &facts,
                 unit,
-                dep_plan.callable_symbols(),
+                dep_plan.nameable(),
                 &deps::program_link_names(target, root),
             ),
         )?;

@@ -225,6 +225,45 @@ pub fn symbols(plan: &Plan, unit: &Unit) -> Result<Vec<String>, Error> {
     Ok(out.into_iter().collect())
 }
 
+/// What a unit's Rust may name of the rest of the program
+/// (docs/BEYOND-LEAVES-DESIGN.md, "a piece's Rust may name what its C
+/// names"): the one answer the capabilities check, the source rule and the
+/// request for the Rust all read, so they cannot drift apart. Link names,
+/// as the compiled objects spell them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Nameable {
+    /// The functions it may declare in a foreign block and call (or pass as
+    /// function pointers): every function of the pieces it calls
+    /// ([`symbols`]) and its `uses_functions`. Sorted, without duplicates.
+    pub functions: Vec<String>,
+    /// The variables of other pieces it may declare as foreign statics and
+    /// use, never define: its `uses_variables`. Sorted, without duplicates.
+    pub variables: Vec<String>,
+}
+
+/// [`Nameable`] for `unit`. `plan` is `None` only for a unit that depends on
+/// nothing (no plan is read for it, [`plan_for`]): its own lists are then
+/// the whole answer.
+pub fn nameable(plan: Option<&Plan>, unit: &Unit) -> Result<Nameable, Error> {
+    let mut functions: BTreeSet<String> = BTreeSet::new();
+    match plan {
+        Some(plan) => functions.extend(symbols(plan, unit)?),
+        None if !unit.depends_on.is_empty() => {
+            return Err(Error::Invariant(format!(
+                "internal: what `{}`'s Rust may name was asked without the plan",
+                unit.id
+            )))
+        }
+        None => {}
+    }
+    functions.extend(unit.uses_functions.iter().cloned());
+    let variables: BTreeSet<String> = unit.uses_variables.iter().cloned().collect();
+    Ok(Nameable {
+        functions: functions.into_iter().collect(),
+        variables: variables.into_iter().collect(),
+    })
+}
+
 /// The first piece, `unit` itself or one it depends on (in execution
 /// order), whose build defines function names the harness could not match
 /// to its source's (`build_only`: a rename the plan step could not
@@ -503,6 +542,35 @@ mod tests {
         alone.needs.clear();
         assert!(plan_for(&ledger, &alone).expect("none").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a unit's Rust may name: the functions of the pieces it calls
+    /// and its `uses_functions` (one sorted list), its `uses_variables`
+    /// apart; never a function of a piece it only needs. Without a plan,
+    /// a unit that calls nothing gets its own lists.
+    #[test]
+    fn what_the_rust_may_name_is_one_answer() {
+        let p = plan(
+            "schema_version = 1\n\n[[unit]]\nid = \"a\"\nstatus = \"pending\"\n\
+             symbols = [\"a_get\"]\ndepends_on = [\"c\"]\nneeds = [\"b\"]\n\
+             uses_variables = [\"shared\"]\nuses_functions = [\"b_scan\"]\n\n\
+             [[unit]]\nid = \"b\"\nstatus = \"pending\"\n\
+             symbols = [\"b_scan\", \"b_other\"]\nvariables = [\"shared\"]\n\n\
+             [[unit]]\nid = \"c\"\nstatus = \"pending\"\nsymbols = [\"c_fn\"]\n\
+             link_names = { c_fn = \"NS_c_fn\" }\n",
+        );
+        let a = p.unit("a").expect("a");
+        let got = nameable(Some(&p), a).expect("nameable");
+        assert_eq!(got.functions, ["NS_c_fn", "b_scan"]);
+        assert_eq!(got.variables, ["shared"]);
+        let mut alone = a.clone();
+        alone.depends_on.clear();
+        let got = nameable(None, &alone).expect("own lists");
+        assert_eq!(got.functions, ["b_scan"]);
+        assert_eq!(got.variables, ["shared"]);
+        assert!(nameable(None, a).is_err());
+        let b = p.unit("b").expect("b");
+        assert_eq!(nameable(Some(&p), b).expect("none"), Nameable::default());
     }
 
     #[test]

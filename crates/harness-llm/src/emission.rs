@@ -493,6 +493,25 @@ pub fn deny_scan_granting(
     callees: &[&str],
     file_grant: bool,
 ) -> Vec<String> {
+    deny_scan_naming(logic, ffi, stdio, callees, &[], file_grant)
+}
+
+/// [`deny_scan_granting`] for a unit whose C uses variables other pieces
+/// define (docs/BEYOND-LEAVES-DESIGN.md, "a piece's Rust may name what its
+/// C names"): a foreign block of `src/ffi.rs` may also declare a `static`
+/// or `static mut` item whose name is in `variables` (the unit's
+/// `uses_variables`); `callees` is every function its Rust may name
+/// ([`harness_core::deps::Nameable`]). Any other foreign static stays
+/// refused, and the refusal names the variables allowed. With `variables`
+/// empty this IS [`deny_scan_granting`], byte for byte.
+pub fn deny_scan_naming(
+    logic: &str,
+    ffi: &str,
+    stdio: &[&str],
+    callees: &[&str],
+    variables: &[&str],
+    file_grant: bool,
+) -> Vec<String> {
     let ffi_externs: Vec<&str> = stdio.iter().chain(callees).copied().collect();
     let ffi_externs = ffi_externs.as_slice();
     /// (needle in the whitespace-free text, what to tell the model).
@@ -545,12 +564,12 @@ pub fn deny_scan_granting(
                     .into(),
             );
         }
-        if path == FFI_PATH && !ffi_externs.is_empty() {
+        if path == FFI_PATH && !(ffi_externs.is_empty() && variables.is_empty()) {
             let bodies = foreign_extern_bodies(&squeezed);
             let stray = bodies
                 .iter()
-                .any(|body| !body.is_some_and(|body| declares_only(body, ffi_externs)));
-            if stray && callees.is_empty() {
+                .any(|body| !body.is_some_and(|body| declares_only(body, ffi_externs, variables)));
+            if stray && callees.is_empty() && variables.is_empty() {
                 hits.push(format!(
                     "foreign `extern {{ … }}` block declaring something other than the C stdio \
                      output functions allowed under [STDOUT] ({}) — only `fn` declarations of \
@@ -561,24 +580,42 @@ pub fn deny_scan_granting(
                 let mut others: Vec<&str> = bodies
                     .iter()
                     .flat_map(|body| match body {
-                        Some(body) => undeclared(body, ffi_externs),
+                        Some(body) => undeclared(body, ffi_externs, variables),
                         None => vec!["(a block that is never closed)"],
                     })
                     .collect();
                 others.sort_unstable();
                 others.dedup();
-                hits.push(format!(
-                    "foreign `extern {{ … }}` block declaring {}, which is not a function of a \
-                     piece this unit calls — such a block may declare only `fn`s of those pieces \
-                     ({}){}",
-                    listed_names(&others),
-                    listed_names(callees),
-                    if stdio.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" or the C stdio output functions ({})", stdio.join(", "))
-                    }
-                ));
+                let stdio_words = if stdio.is_empty() {
+                    String::new()
+                } else {
+                    format!(" or the C stdio output functions ({})", stdio.join(", "))
+                };
+                let variable_words = if variables.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " or `static` items of the variables of other pieces its C uses ({})",
+                        listed_names(variables)
+                    )
+                };
+                hits.push(if callees.is_empty() {
+                    format!(
+                        "foreign `extern {{ … }}` block declaring {}, which is not a variable of \
+                         another piece this unit's C uses — such a block may declare only \
+                         `static` items of those variables ({}){stdio_words}",
+                        listed_names(&others),
+                        listed_names(variables),
+                    )
+                } else {
+                    format!(
+                        "foreign `extern {{ … }}` block declaring {}, which is not a function of \
+                         a piece this unit calls — such a block may declare only `fn`s of those \
+                         pieces ({}){variable_words}{stdio_words}",
+                        listed_names(&others),
+                        listed_names(callees),
+                    )
+                });
             }
         } else if has_foreign_extern_block(&squeezed) {
             hits.push(
@@ -847,16 +884,20 @@ fn foreign_extern_bodies(squeezed: &str) -> Vec<Option<&str>> {
 
 /// True when every item of a whitespace-free foreign-block `body` is a
 /// `fn` declaration (optionally `pub`, then `safe` or `unsafe`) of a name
-/// in `allowed`.
-fn declares_only(body: &str, allowed: &[&str]) -> bool {
-    undeclared(body, allowed).is_empty()
+/// in `allowed`, or a `static` / `static mut` item of a name in `variables`.
+fn declares_only(body: &str, allowed: &[&str], variables: &[&str]) -> bool {
+    undeclared(body, allowed, variables).is_empty()
 }
 
-/// The items of a whitespace-free foreign-block `body` that are not a `fn`
-/// declaration of a name in `allowed`: the function's name, or the item as
-/// written (a `static`, say).
-fn undeclared<'a>(body: &'a str, allowed: &[&str]) -> Vec<&'a str> {
-    body.split(';')
+/// The items of a whitespace-free foreign-block `body` (cut at the `;`s
+/// outside brackets, so `[u8;1]` stays one type) that are not a `fn`
+/// declaration of a name in `allowed` nor a `static` item of a name in
+/// `variables`: the function's name, or the item as written (a `static`,
+/// say). The text has no blanks, so `staticmutNAME` is read both as
+/// `static mut NAME` and as `static mutNAME`.
+fn undeclared<'a>(body: &'a str, allowed: &[&str], variables: &[&str]) -> Vec<&'a str> {
+    items(body)
+        .into_iter()
         .filter(|item| !item.is_empty())
         .filter_map(|whole| {
             let item = whole.strip_prefix("pub").unwrap_or(whole);
@@ -864,6 +905,15 @@ fn undeclared<'a>(body: &'a str, allowed: &[&str]) -> Vec<&'a str> {
                 .strip_prefix("safe")
                 .or_else(|| item.strip_prefix("unsafe"))
                 .unwrap_or(item);
+            if let Some(rest) = item.strip_prefix("static") {
+                let named = rest.split_once(':').is_some_and(|(name, _)| {
+                    variables.contains(&name)
+                        || name
+                            .strip_prefix("mut")
+                            .is_some_and(|bare| variables.contains(&bare))
+                });
+                return (!named).then_some(whole);
+            }
             match item
                 .strip_prefix("fn")
                 .and_then(|rest| rest.split_once('('))
@@ -874,6 +924,27 @@ fn undeclared<'a>(body: &'a str, allowed: &[&str]) -> Vec<&'a str> {
             }
         })
         .collect()
+}
+
+/// A whitespace-free foreign-block `body` cut at each `;` that stands
+/// outside `[…]` and `(…)`: one entry per item.
+fn items(body: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth: usize = 0;
+    let mut start = 0;
+    for (i, c) in body.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => {
+                out.push(&body[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&body[start..]);
+    out
 }
 
 /// The file grant's own hits in one whitespace-free file: Rust's standard
@@ -1856,6 +1927,81 @@ mod tests {
         );
         // logic.rs may never hold one.
         let violations = deny_scan_allowing(&format!("{LOGIC}{block}"), FFI, &[], &callees);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.starts_with("src/logic.rs: foreign `extern")),
+            "{violations:?}"
+        );
+    }
+
+    /// A unit whose C uses a variable of another piece may declare it as a
+    /// foreign `static` (or `static mut`), and only it; any other foreign
+    /// static stays refused, and the refusal names the variables allowed.
+    /// With no variables the rule is what it was, byte for byte.
+    #[test]
+    fn variables_of_other_pieces_may_be_declared_and_nothing_else() {
+        let vars = ["DEFAULT_MEM_ALLOCATOR", "cmark_strbuf__initbuf"];
+        let block = "extern \"C\" {\n    pub static mut DEFAULT_MEM_ALLOCATOR: CMarkMem;\n    \
+                     static cmark_strbuf__initbuf: [u8; 1];\n}\n";
+        let ffi = format!("{FFI}{block}");
+        assert_eq!(
+            deny_scan_naming(LOGIC, &ffi, &[], &[], &vars, false),
+            Vec::<String>::new()
+        );
+        // Without the variables: today's refusal, unchanged.
+        assert_eq!(
+            deny_scan_naming(LOGIC, &ffi, &[], &[], &[], false),
+            deny_scan(LOGIC, &ffi)
+        );
+        // Beside the functions its Rust may name, in one block.
+        let both = format!(
+            "{FFI}extern \"C\" {{\n    fn _scan_at(f: ScanFn, c: *mut u8, n: usize) -> usize;\n    \
+             fn _scan_scheme(p: *const u8) -> usize;\n    \
+             pub static mut DEFAULT_MEM_ALLOCATOR: CMarkMem;\n}}\n"
+        );
+        assert_eq!(
+            deny_scan_naming(
+                LOGIC,
+                &both,
+                &[],
+                &["_scan_at", "_scan_scheme"],
+                &vars,
+                false
+            ),
+            Vec::<String>::new()
+        );
+        // Another static: refused, the allowed variables named.
+        let stray = format!("{FFI}extern \"C\" {{ static mut other_table: [i32; 4]; }}\n");
+        assert_eq!(
+            deny_scan_naming(LOGIC, &stray, &[], &[], &vars, false),
+            [
+                "src/ffi.rs: foreign `extern { … }` block declaring staticmutother_table:[i32;4], \
+                 which is not a variable of another piece this unit's C uses — such a block may \
+                 declare only `static` items of those variables (DEFAULT_MEM_ALLOCATOR, \
+                 cmark_strbuf__initbuf)"
+            ]
+        );
+        let stray = format!(
+            "{FFI}extern \"C\" {{ fn _scan_at() -> usize; static mut other: u8; fn system(); }}\n"
+        );
+        assert_eq!(
+            deny_scan_naming(LOGIC, &stray, &[], &["_scan_at"], &vars, false),
+            [
+                "src/ffi.rs: foreign `extern { … }` block declaring staticmutother:u8, system, \
+                 which is not a function of a piece this unit calls — such a block may declare \
+                 only `fn`s of those pieces (_scan_at) or `static` items of the variables of \
+                 other pieces its C uses (DEFAULT_MEM_ALLOCATOR, cmark_strbuf__initbuf)"
+            ]
+        );
+        // A name of the list as a function is no function it may call.
+        let as_fn = format!("{FFI}extern \"C\" {{ fn DEFAULT_MEM_ALLOCATOR(); }}\n");
+        assert_eq!(
+            deny_scan_naming(LOGIC, &as_fn, &[], &[], &vars, false).len(),
+            1
+        );
+        // logic.rs may never hold one.
+        let violations = deny_scan_naming(&format!("{LOGIC}{block}"), FFI, &[], &[], &vars, false);
         assert!(
             violations
                 .iter()

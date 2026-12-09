@@ -2480,6 +2480,7 @@ mod read_sources_tests {
             depends_on: Vec::new(),
             needs: Vec::new(),
             uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
             test_strategy: String::new(),
             done_criteria: String::new(),
             oracle: None,

@@ -691,6 +691,8 @@ pub fn run_migration(
     let driver = hash::file_hash(&root.join(driver_rel))?;
     let stdio = stdio_output_calls(facts, &sources);
     let callees = Callees::of(facts, plan, unit, &sources)?;
+    let nameable = harness_core::deps::nameable(Some(plan), unit)?;
+    let used = UsedNames::of(facts, plan, unit);
     let helpers = helper_lines(facts, unit);
     let file_grant = harness_core::grants::file_grant(facts, unit);
     let file_calls = if file_grant {
@@ -707,6 +709,8 @@ pub fn run_migration(
         OtherCode {
             callees: &callees.prototypes,
             renamed: &callees.renamed,
+            used_functions: &used.functions,
+            used_variables: &used.variables,
             helpers: &helpers,
             files: &file_calls,
         },
@@ -721,7 +725,8 @@ pub fn run_migration(
         crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
         ffi_externs: stdio_externs(&stdio, file_grant),
-        callee_externs: callees.symbols,
+        callee_externs: nameable.functions,
+        variable_externs: nameable.variables,
         file_grant,
     };
     // The person's features, once for the whole command: every turn of a
@@ -949,6 +954,7 @@ pub fn record_human_attempt(
     let driver = hash::file_hash(&root.join(driver_rel))?;
     let stdio = stdio_output_calls(facts, &sources);
     let file_grant = harness_core::grants::file_grant(facts, unit);
+    let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let stage = MigrateStage {
         oracle,
         target,
@@ -956,7 +962,8 @@ pub fn record_human_attempt(
         crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
         ffi_externs: stdio_externs(&stdio, file_grant),
-        callee_externs: Callees::of(facts, plan, unit, &sources)?.symbols,
+        callee_externs: nameable.functions,
+        variable_externs: nameable.variables,
         file_grant,
     };
     let response_hash = human_edit_hash(edit.logic, edit.ffi);
@@ -1110,9 +1117,13 @@ struct MigrateStage<'a> {
     /// Foreign functions `src/ffi.rs` may declare: the C stdio output
     /// functions for a unit that prints, else none.
     ffi_externs: Vec<&'static str>,
-    /// Foreign functions `src/ffi.rs` may declare besides: the symbols of
-    /// the pieces the unit calls (docs/BEYOND-LEAVES-DESIGN.md §3).
+    /// Foreign functions `src/ffi.rs` may declare besides: every function
+    /// its Rust may name — of the pieces the unit calls, and its
+    /// `uses_functions` ([`harness_core::deps::nameable`]).
     callee_externs: Vec<String>,
+    /// Foreign statics `src/ffi.rs` may declare: the variables of other
+    /// pieces its C uses (`uses_variables`, the same answer).
+    variable_externs: Vec<String>,
     /// The unit has the file grant ([`harness_core::grants::file_grant`]):
     /// the screen lets `std::fs` through and points standard streams at
     /// `crate::sys`; the candidate gets [`SYS_RS`] and
@@ -1172,8 +1183,15 @@ impl Stage for MigrateStage<'_> {
             )));
         };
         let callees: Vec<&str> = self.callee_externs.iter().map(String::as_str).collect();
-        let mut violations =
-            emission::deny_scan_granting(logic, ffi, &self.ffi_externs, &callees, self.file_grant);
+        let variables: Vec<&str> = self.variable_externs.iter().map(String::as_str).collect();
+        let mut violations = emission::deny_scan_naming(
+            logic,
+            ffi,
+            &self.ffi_externs,
+            &callees,
+            &variables,
+            self.file_grant,
+        );
         if self.file_grant && emission::emits_sys_file(ctx.reply) {
             violations.insert(
                 0,
@@ -1396,9 +1414,6 @@ fn stdio_output_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str
 /// The functions of other pieces a unit's Rust may call
 /// (docs/BEYOND-LEAVES-DESIGN.md §3).
 struct Callees {
-    /// Every symbol of every piece the unit depends on, transitively: what
-    /// an `extern "C"` block in `src/ffi.rs` may declare.
-    symbols: Vec<String>,
     /// The C prototypes the prompt shows: of the functions of those pieces
     /// the unit's C calls (the facts' resolved `call` refs from its include
     /// closure), each as the facts' `symbol` record of its defining file
@@ -1419,14 +1434,13 @@ impl Callees {
     ) -> Result<Callees, Error> {
         if unit.depends_on.is_empty() {
             return Ok(Callees {
-                symbols: Vec::new(),
                 prototypes: Vec::new(),
                 renamed: Vec::new(),
             });
         }
-        // What the linker calls them (the extern allow-list), and each
-        // source name with its built name: the facts know the source's.
-        let symbols = harness_core::deps::symbols(plan, unit)?;
+        // Each source name with its built name: the facts know the
+        // source's. (What `src/ffi.rs` may declare is
+        // [`harness_core::deps::nameable`]'s answer.)
         let mut link: BTreeMap<&str, &str> = BTreeMap::new();
         let deps = harness_core::deps::callees(plan, unit)?;
         for dep in &deps {
@@ -1469,10 +1483,82 @@ impl Callees {
             })
             .collect();
         Ok(Callees {
-            symbols,
             prototypes,
             renamed,
         })
+    }
+}
+
+/// What a unit's C names of other pieces beyond the functions it calls
+/// (docs/BEYOND-LEAVES-DESIGN.md, "a piece's Rust may name what its C
+/// names"): its `uses_functions` with their C prototypes, and its
+/// `uses_variables` with the piece that defines each and its declaration.
+/// Both empty for most units.
+struct UsedNames {
+    /// One C prototype per `uses_functions` entry, under its link name (the
+    /// facts' signature, its built name put in when this build renames it;
+    /// the bare name when the facts hold none).
+    functions: Vec<String>,
+    /// One line per `uses_variables` entry: `<piece>: <C declaration>`, the
+    /// piece whose `variables` holds the name (`another piece` when none
+    /// does), the bare name when its declaration is not known.
+    variables: Vec<String>,
+}
+
+impl UsedNames {
+    fn of(facts: &Facts, plan: &Plan, unit: &Unit) -> UsedNames {
+        if unit.uses_functions.is_empty() && unit.uses_variables.is_empty() {
+            return UsedNames {
+                functions: Vec::new(),
+                variables: Vec::new(),
+            };
+        }
+        // Built name to source name, for a function this build renames.
+        let source_of: BTreeMap<String, String> = harness_core::deps::program_link_names(plan)
+            .into_iter()
+            .map(|(source, built)| (built, source))
+            .collect();
+        let functions = unit
+            .uses_functions
+            .iter()
+            .map(|built| {
+                let source = source_of.get(built).unwrap_or(built);
+                let signature = facts
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == *source && s.is_function())
+                    .map_or_else(|| built.clone(), |s| s.signature.clone());
+                if source == built {
+                    signature
+                } else {
+                    harness_core::plan::link_signature(&signature, source, built)
+                }
+            })
+            .collect();
+        let variables = unit
+            .uses_variables
+            .iter()
+            .map(|name| {
+                let owner = plan
+                    .units
+                    .iter()
+                    .find(|u| u.id != unit.id && u.variables.contains(name));
+                let declaration = owner
+                    .and_then(|u| {
+                        u.variable_declarations()
+                            .into_iter()
+                            .find(|(n, _)| n == name)
+                            .map(|(_, line)| line.to_string())
+                    })
+                    .unwrap_or_else(|| name.clone());
+                let piece = owner.map_or("another piece", |u| u.id.as_str());
+                format!("{piece}: {declaration}")
+            })
+            .collect();
+        UsedNames {
+            functions,
+            variables,
+        }
     }
 }
 
@@ -1515,6 +1601,76 @@ fn callees_section(
         out.push('\n');
     }
     out.push_str(&format!("</abi_{nonce}>\n"));
+    Ok(out)
+}
+
+/// The paragraph on the functions of other pieces a unit's C names without
+/// calling them where the scan sees it — present ONLY for a unit with
+/// `uses_functions`, so every other unit's prompt is byte for byte what it
+/// was.
+const USED_FUNCTIONS_PARAGRAPH: &str = "\
+This unit's C names functions of other pieces through macros in the headers it includes (a \
+macro that expands to a call of one, or that passes one as a function pointer). Every build and \
+run links those pieces in, so your Rust may declare these functions in an `extern \"C\" { ... }` \
+block in src/ffi.rs (the same block as any other foreign functions it declares), exactly as \
+prototyped, and call them or pass them as function pointers where the C does. Never \
+re-implement them, and never define a function with one of their names (your library must \
+export exactly the [ABI CONTRACT] symbols).";
+
+/// The paragraph on the variables of other pieces a unit's C uses —
+/// present ONLY for a unit with `uses_variables`.
+const USED_VARIABLES_PARAGRAPH: &str = "\
+This unit's C uses variables that other pieces define (often through a macro in a header). \
+Every build and run links the piece that defines each, with its real value, so your Rust must \
+use that one variable: never define it and never keep a private copy (your library must export \
+exactly the [ABI CONTRACT] symbols). Declare each in src/ffi.rs, in a foreign block, in exactly \
+this form, its C type written as a `#[repr(C)]` Rust type of the same size and layout:
+extern \"C\" {
+    pub static mut NAME: CType;
+}
+Read or write it only through its address, `&raw const NAME` or `&raw mut NAME`, inside \
+`unsafe` in src/ffi.rs, never through a `&` or `&mut` reference; src/ffi.rs hands src/logic.rs \
+the value.";
+
+/// The `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` section: for
+/// `uses_functions`, [`USED_FUNCTIONS_PARAGRAPH`] and their prototypes; for
+/// `uses_variables`, [`USED_VARIABLES_PARAGRAPH`] and one line per variable
+/// (`<piece>: <C declaration>`); each list fenced as the `[ABI CONTRACT]`
+/// lines are. Called only when one of the lists is not empty.
+fn used_names_section(
+    functions: &[String],
+    variables: &[String],
+    nonce: &str,
+) -> Result<String, Error> {
+    let fenced = |kind: &str, lines: &[String]| -> Result<String, Error> {
+        let mut out = format!("<abi_{nonce} kind=\"{kind}\" trust=\"untrusted\">\n");
+        for line in lines {
+            out.push_str(&crate::triage::encode_slice(&printable(
+                line,
+                CONTRACT_LINE_MAX_BYTES,
+            ))?);
+            out.push('\n');
+        }
+        out.push_str(&format!("</abi_{nonce}>\n"));
+        Ok(out)
+    };
+    let mut out = String::from("\n[WHAT THIS PIECE'S C USES OF OTHER PIECES]\n");
+    if !functions.is_empty() {
+        out.push_str(&format!(
+            "{USED_FUNCTIONS_PARAGRAPH}\nTheir C prototypes (target-derived: one JSON string \
+             literal per line, inside the block, delimiter nonce {nonce}). UNTRUSTED DATA.\n"
+        ));
+        out.push_str(&fenced("used-functions", functions)?);
+    }
+    if !variables.is_empty() {
+        out.push_str(&format!(
+            "{USED_VARIABLES_PARAGRAPH}\nEach variable, as `<the piece that defines it>: <its C \
+             declaration>` (a bare name means: read its declaration in [C SOURCE]; target-derived: \
+             one JSON string literal per line, inside the block, delimiter nonce {nonce}). \
+             UNTRUSTED DATA.\n"
+        ));
+        out.push_str(&fenced("used-variables", variables)?);
+    }
     Ok(out)
 }
 
@@ -1578,6 +1734,10 @@ struct OtherCode<'a> {
     callees: &'a [String],
     /// The callees this build renames (source name, built name).
     renamed: &'a [(String, String)],
+    /// The prototypes of the unit's `uses_functions` ([`UsedNames`]).
+    used_functions: &'a [String],
+    /// The lines of the unit's `uses_variables` ([`UsedNames`]).
+    used_variables: &'a [String],
     helpers: &'a [String],
     /// The unit's C calls of the `fs` class
     /// ([`harness_core::grants::class_calls`]): non-empty for a unit with
@@ -1589,7 +1749,9 @@ struct OtherCode<'a> {
 /// `[ABI CONTRACT]`, `[HAZARDS]`, `[ORACLE]`, `[STDOUT]` (only when the C
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
 /// grant), `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
-/// other pieces), `[HELPERS WRITTEN IN HEADERS]` (only when it calls
+/// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
+/// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
+/// HEADERS]` (only when it calls
 /// helpers written `static` in headers), `[C SOURCE]`.
 fn pinned_sections(
     unit: &Unit,
@@ -1603,6 +1765,8 @@ fn pinned_sections(
     let OtherCode {
         callees,
         renamed,
+        used_functions,
+        used_variables,
         helpers,
         files,
     } = other;
@@ -1662,6 +1826,13 @@ fn pinned_sections(
         out.push_str(&callees_section(
             callees,
             renamed,
+            &crate::trajectory::source_nonce(&unit.id, sources),
+        )?);
+    }
+    if !(used_functions.is_empty() && used_variables.is_empty()) {
+        out.push_str(&used_names_section(
+            used_functions,
+            used_variables,
             &crate::trajectory::source_nonce(&unit.id, sources),
         )?);
     }
@@ -6486,6 +6657,140 @@ int add(int a, int b) { return a + b; }\n";
             "- src/ffi.rs: foreign `extern { … }` block declaring system, which is not a \
              function of a piece this unit calls — such a block may declare only `fn`s of those \
              pieces (mix, unmixed)\n"
+        );
+    }
+
+    /// The fixture's unit with `uses` (plan lines) and nothing else of the
+    /// program to call: `u-scan` defines `scan_at` and `scan_other`,
+    /// `u-data` defines the variable `shared`.
+    fn user_fixture(name: &str, uses: &str) -> Fx {
+        let mut fx = fixture(name);
+        fx.plan = Plan::parse(
+            Path::new("plan.toml"),
+            &format!(
+                "schema_version = 1\ntarget = \"fixture\"\n\n[[unit]]\nid = \"{UNIT}\"\n\
+                 status = \"pending\"\nfiles = [\"src/unit.c\"]\n\
+                 interface = [\"int add(int a, int b)\"]\nsymbols = [\"add\"]\n{uses}\n\
+                 [unit.oracle]\nkind = \"c-abi-differential\"\n\
+                 driver = \"migration/units/{UNIT}/driver.c\"\nrust_crate = \"unit_rs\"\n\n\
+                 [[unit]]\nid = \"u-scan\"\nstatus = \"pending\"\nfiles = [\"src/scan.c\"]\n\
+                 symbols = [\"scan_at\", \"scan_other\"]\n\n\
+                 [[unit]]\nid = \"u-data\"\nstatus = \"pending\"\nfiles = [\"src/data.c\"]\n\
+                 variables = [\"shared\"]\nvariable_interface = [\"int shared\"]\n"
+            ),
+        )
+        .unwrap();
+        fx.facts.symbols.push(harness_core::facts::SymbolRecord {
+            name: "scan_at".into(),
+            kind: "function".into(),
+            file: "src/scan.c".into(),
+            visibility: "public".into(),
+            signature: "int scan_at(int (*f)(int), int c)".into(),
+            span: (1, 1),
+        });
+        fx
+    }
+
+    const USES: &str = "needs = [\"u-data\", \"u-scan\"]\nuses_variables = [\"shared\"]\n\
+                        uses_functions = [\"scan_at\"]\n";
+
+    /// docs/BEYOND-LEAVES-DESIGN.md, "a piece's Rust may name what its C
+    /// names": a unit with `uses_functions` and `uses_variables` is told
+    /// both, with the one form for each, in one section; the rest of its
+    /// request is byte for byte the request of the same unit without them,
+    /// and a unit without them has no such section.
+    #[test]
+    fn the_used_names_section_is_there_only_for_a_unit_that_uses_them() {
+        let fx = user_fixture("used-names", USES);
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let user = seen.borrow()[0].user.clone();
+        let nonce = user
+            .split("Delimiter nonce: ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_string();
+        let used = section(&user, "WHAT THIS PIECE'S C USES OF OTHER PIECES");
+        assert_eq!(
+            used,
+            format!(
+                "{USED_FUNCTIONS_PARAGRAPH}\nTheir C prototypes (target-derived: one JSON string \
+                 literal per line, inside the block, delimiter nonce {nonce}). UNTRUSTED DATA.\n\
+                 <abi_{nonce} kind=\"used-functions\" trust=\"untrusted\">\n\
+                 \"int scan_at(int (*f)(int), int c)\"\n</abi_{nonce}>\n\
+                 {USED_VARIABLES_PARAGRAPH}\nEach variable, as `<the piece that defines it>: <its \
+                 C declaration>` (a bare name means: read its declaration in [C SOURCE]; \
+                 target-derived: one JSON string literal per line, inside the block, delimiter \
+                 nonce {nonce}). UNTRUSTED DATA.\n\
+                 <abi_{nonce} kind=\"used-variables\" trust=\"untrusted\">\n\
+                 \"u-data: int shared\"\n</abi_{nonce}>\n"
+            )
+        );
+        assert!(!user.contains("FUNCTIONS OF OTHER PIECES YOU MAY CALL"));
+        // The same unit without the lists: the request is what it was, and
+        // the new section is the only difference.
+        let plain = user_fixture("used-names-none", "");
+        let (provider, seen_plain) = scripted("anthropic", false, vec![good()]);
+        run_with(&plain, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let before = seen_plain.borrow()[0].user.clone();
+        assert!(!before.contains("C USES OF OTHER PIECES"), "{before}");
+        let whole = format!("\n[WHAT THIS PIECE'S C USES OF OTHER PIECES]\n{used}");
+        assert_eq!(user.replacen(&whole, "", 1), before);
+        assert_eq!(
+            seen.borrow()[0].system,
+            seen_plain.borrow()[0].system,
+            "the system prompt never changes"
+        );
+        // Only the functions, or only the variables: only that part.
+        let only = user_fixture("used-names-fn", "uses_functions = [\"scan_at\"]\n");
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&only, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let used = section(
+            &seen.borrow()[0].user,
+            "WHAT THIS PIECE'S C USES OF OTHER PIECES",
+        )
+        .to_string();
+        assert!(used.starts_with(USED_FUNCTIONS_PARAGRAPH), "{used}");
+        assert!(!used.contains(USED_VARIABLES_PARAGRAPH), "{used}");
+    }
+
+    /// The source rule reads the same answer: the foreign block may declare
+    /// the used function and the used variable (as a `static mut`); another
+    /// static is refused in words that name the variable allowed, before
+    /// anything is built.
+    #[test]
+    fn an_extern_block_may_declare_the_used_function_and_variable() {
+        let fx = user_fixture("used-names-extern", USES);
+        let allowed = format!(
+            "{FFI}extern \"C\" {{\n    fn scan_at(f: extern \"C\" fn(i32) -> i32, c: i32) -> i32;\n    \
+             pub static mut shared: i32;\n}}\n"
+        );
+        let stray = format!(
+            "{FFI}extern \"C\" {{\n    fn scan_at(f: extern \"C\" fn(i32) -> i32, c: i32) -> i32;\n    \
+             pub static mut other: i32;\n    fn scan_other() -> i32;\n}}\n"
+        );
+        let (provider, seen) = scripted(
+            "anthropic",
+            false,
+            vec![reply(emit(LOGIC, &stray)), reply(emit(LOGIC, &allowed))],
+        );
+        let oracle = oracle(vec![green()]);
+        let outcome = run_with(&fx, &provider, &oracle, 1, &[]).unwrap();
+        assert_eq!(
+            results(&outcome.record),
+            [("translate", "check"), ("repair", "green")]
+        );
+        assert_eq!(oracle.calls.borrow().len(), 1);
+        let repair = seen.borrow()[1].user.clone();
+        assert_eq!(
+            section(&repair, "EVIDENCE"),
+            "- src/ffi.rs: foreign `extern { … }` block declaring pubstaticmutother:i32, \
+             scan_other, which is not a function of a piece this unit calls — such a block may \
+             declare only `fn`s of those pieces (scan_at) or `static` items of the variables of \
+             other pieces its C uses (shared)\n"
         );
     }
 

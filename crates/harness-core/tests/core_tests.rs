@@ -256,6 +256,7 @@ fn reconcile_preserves_human_state() {
         depends_on: vec![],
         needs: vec![],
         uses_variables: vec![],
+        uses_functions: vec![],
         source_hash: "blake3:v1".into(),
     }];
     plan::reconcile(&path, "demo", &computed).unwrap();
@@ -287,6 +288,7 @@ fn reconcile_preserves_human_state() {
         depends_on: vec![],
         needs: vec![],
         uses_variables: vec![],
+        uses_functions: vec![],
         source_hash: "blake3:bb".into(),
     });
     let changes = plan::reconcile(&path, "demo", &computed).unwrap();
@@ -355,6 +357,7 @@ fn lz4hc_unit() -> ComputedUnit {
         depends_on: vec![],
         needs: vec![],
         uses_variables: vec![],
+        uses_functions: vec![],
         source_hash: "blake3:v1".into(),
     }
 }
@@ -547,6 +550,7 @@ fn adopt_existing_ids_matches_by_file_overlap() {
             depends_on: vec![],
             needs: vec![],
             uses_variables: vec![],
+            uses_functions: vec![],
             source_hash: "blake3:x".into(),
         },
         ComputedUnit {
@@ -562,6 +566,7 @@ fn adopt_existing_ids_matches_by_file_overlap() {
             depends_on: vec!["u-a".into()],
             needs: vec![],
             uses_variables: vec![],
+            uses_functions: vec![],
             source_hash: "blake3:y".into(),
         },
     ];
@@ -633,6 +638,7 @@ fn split_cycle_keeps_both_units() {
             depends_on: vec![],
             needs: vec![],
             uses_variables: vec![],
+            uses_functions: vec![],
             source_hash: "blake3:b".into(),
         },
         ComputedUnit {
@@ -648,6 +654,7 @@ fn split_cycle_keeps_both_units() {
             depends_on: vec!["u-b".into()],
             needs: vec![],
             uses_variables: vec![],
+            uses_functions: vec![],
             source_hash: "blake3:a".into(),
         },
     ];
@@ -686,6 +693,7 @@ fn reconcile_rejects_duplicate_computed_ids() {
         depends_on: vec![],
         needs: vec![],
         uses_variables: vec![],
+        uses_functions: vec![],
         source_hash: "blake3:x".into(),
     };
     let err = plan::reconcile(&path, "demo", &[cu.clone(), cu]).unwrap_err();

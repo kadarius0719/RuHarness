@@ -185,6 +185,7 @@ fn compute_units_with(
             depends_on: Vec::new(), // filled below once all ids exist
             needs: Vec::new(),
             uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
             source_hash: hash::file_set_hash(&pairs),
         });
     }
@@ -457,6 +458,13 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
 /// - `uses_variables`: the names of `N` that are in another unit's
 ///   `variables` — whether or not `depends_on` reaches that unit — never
 ///   one of the unit holding `main`. Sorted.
+/// - `uses_functions`: the names of `N` that the map says a file of another
+///   unit defines as a function (never the unit holding `main`), and that
+///   are not already callable: not the link name of a function in the
+///   `symbols` of a unit `depends_on`, followed through, reaches
+///   ([`crate::deps::callees`]). What the unit's C names through header
+///   macros the scan does not see. Link names, as the map spells them.
+///   Sorted.
 ///
 /// A unit with a file the map does not hold gets neither; `depends_on`,
 /// the order and the merging of call cycles are never changed.
@@ -479,6 +487,18 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
             }
         }
     }
+    // Which units define each name as a function, per the map.
+    let mut function_definers: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (i, u) in units.iter().enumerate() {
+        if holds_main(u) {
+            continue;
+        }
+        for f in &u.files {
+            for n in built.functions.get(f).into_iter().flatten() {
+                function_definers.entry(n.as_str()).or_default().insert(i);
+            }
+        }
+    }
     // Which unit owns each variable (the plan's `variables`).
     let mut owners: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for (i, u) in units.iter().enumerate() {
@@ -494,7 +514,7 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
         .enumerate()
         .map(|(i, u)| (u.id.as_str(), i))
         .collect();
-    let mut results: Vec<(Vec<String>, Vec<String>)> = Vec::with_capacity(units.len());
+    let mut results: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::with_capacity(units.len());
     for (i, u) in units.iter().enumerate() {
         let mut needed: BTreeSet<&str> = BTreeSet::new();
         let mut own: BTreeSet<&str> = BTreeSet::new();
@@ -512,7 +532,7 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
             }
         }
         if !all_built {
-            results.push((Vec::new(), Vec::new()));
+            results.push((Vec::new(), Vec::new(), Vec::new()));
             continue;
         }
         // What `depends_on` already reaches, followed through.
@@ -532,8 +552,20 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
                 );
             }
         }
+        // What the unit's Rust may already call: the link names of the
+        // functions of every unit `depends_on` reaches.
+        let callable: BTreeSet<&str> = reached
+            .iter()
+            .flat_map(|&j| {
+                let r = &units[j];
+                r.symbols
+                    .iter()
+                    .map(|s| r.link_names.get(s).map_or(s.as_str(), String::as_str))
+            })
+            .collect();
         let mut needs: BTreeSet<&str> = BTreeSet::new();
         let mut uses: BTreeSet<&str> = BTreeSet::new();
+        let mut uses_functions: BTreeSet<&str> = BTreeSet::new();
         for name in needed.difference(&own) {
             for &j in definers.get(name).into_iter().flatten() {
                 if j != i && !reached.contains(&j) {
@@ -546,15 +578,24 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
             {
                 uses.insert(name);
             }
+            if !callable.contains(name)
+                && function_definers
+                    .get(name)
+                    .is_some_and(|by| by.iter().any(|&j| j != i))
+            {
+                uses_functions.insert(name);
+            }
         }
         results.push((
             needs.into_iter().map(str::to_string).collect(),
             uses.into_iter().map(str::to_string).collect(),
+            uses_functions.into_iter().map(str::to_string).collect(),
         ));
     }
-    for (u, (needs, uses)) in units.iter_mut().zip(results) {
+    for (u, (needs, uses, functions)) in units.iter_mut().zip(results) {
         u.needs = needs;
         u.uses_variables = uses;
+        u.uses_functions = functions;
     }
 }
 
@@ -787,6 +828,7 @@ mod tests {
             depends_on: Vec::new(),
             needs: Vec::new(),
             uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
             source_hash: String::new(),
         }
     }
@@ -1233,6 +1275,8 @@ mod tests {
         assert!(c.needs.is_empty());
         assert_eq!(c.uses_variables, ["shared"]);
         assert!(by_id(&units, "u-d").needs.is_empty());
+        // Every function named is a call the scan saw, or none at all.
+        assert!(units.iter().all(|u| u.uses_functions.is_empty()));
     }
 
     /// Written, planned again and adopted onto the plan just written: the
@@ -1323,12 +1367,91 @@ mod tests {
         assert!(a.depends_on.is_empty());
         assert_eq!(a.needs, ["u-b", "u-d"]);
         assert_eq!(a.uses_variables, ["shared"]);
+        assert_eq!(a.uses_functions, ["d_cb"]);
         // `shared` defined by d.c as well: both definers are needed.
         map.variables
             .insert("d.c".into(), ["shared".to_string()].into_iter().collect());
         map.needed.get_mut("a.c").unwrap().remove("d_cb");
         let units = plan_with(&facts, Some(&map));
         assert_eq!(by_id(&units, "u-a").needs, ["u-b", "u-d"]);
+    }
+
+    /// cmark's scanners (2026-12-09): `a.c` calls `d_cb` only through a
+    /// header macro, so the scan gives it no dependency and the map says
+    /// its object needs `d_cb`: the function is in `uses_functions`. A
+    /// function the unit may already call (`c.c` calls `b_use`, `b.c`
+    /// calls `a_get`) is not; nor is one only the unit holding `main`
+    /// defines; nor a name of the unit's own; nor a variable.
+    #[test]
+    fn a_function_named_through_a_macro_is_one_the_unit_uses() {
+        let facts = cycle_facts();
+        let mut map = cycle_map();
+        map.functions
+            .get_mut("c.c")
+            .unwrap()
+            .insert("c_only".to_string());
+        for name in ["d_cb", "c_only", "a_get"] {
+            map.needed.get_mut("a.c").unwrap().insert(name.to_string());
+        }
+        let units = plan_with(&facts, Some(&map));
+        let a = by_id(&units, "u-a");
+        assert!(a.depends_on.is_empty());
+        assert_eq!(a.uses_functions, ["d_cb"]);
+        assert_eq!(a.uses_variables, ["shared"]);
+        assert_eq!(a.needs, ["u-b", "u-d"]);
+        for id in ["u-b", "u-c", "u-d"] {
+            let u = by_id(&units, id);
+            assert!(u.uses_functions.is_empty(), "{id}: {:?}", u.uses_functions);
+        }
+        // Written and planned again: the same bytes, the list read back.
+        let path = Path::new("plan.toml");
+        let (text, _) = crate::plan::reconcile_to_string(path, None, "t", &units).unwrap();
+        assert!(text.contains("uses_functions = [\"d_cb\"]"), "{text}");
+        let plan = crate::Plan::parse(path, &text).unwrap();
+        assert_eq!(plan.unit("u-a").unwrap().uses_functions, ["d_cb"]);
+        let mut again = plan_with(&facts, Some(&map));
+        crate::plan::adopt_existing_ids(&mut again, &plan);
+        let (twice, changes) =
+            crate::plan::reconcile_to_string(path, Some(&text), "t", &again).unwrap();
+        assert_eq!(twice, text);
+        assert!(changes.is_empty(), "{changes:?}");
+        // With no map, nothing is known and no key is written.
+        let bare = plan_with(&facts, None);
+        assert!(bare.iter().all(|u| u.uses_functions.is_empty()));
+        let (text, _) = crate::plan::reconcile_to_string(path, None, "t", &bare).unwrap();
+        assert!(!text.contains("uses_functions"), "{text}");
+    }
+
+    /// Callable names and the map's names meet in one spelling, the link's:
+    /// a build that renames `b_use` to `NS_b_use` gives `u-c` (which calls
+    /// it) nothing to use, as its object needs `NS_b_use`, the name its Rust
+    /// may already call; a unit that names it only through a macro uses
+    /// `NS_b_use`, never the source's name.
+    #[test]
+    fn a_renamed_function_is_compared_by_its_link_name() {
+        let facts = cycle_facts();
+        let mut map = cycle_map();
+        map.functions
+            .insert("b.c".into(), ["NS_b_use".to_string()].into_iter().collect());
+        map.needed.insert(
+            "c.c".into(),
+            ["NS_b_use", "shared", "printf"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        map.needed
+            .get_mut("d.c")
+            .unwrap()
+            .insert("NS_b_use".to_string());
+        let units = plan_with(&facts, Some(&map));
+        let b = by_id(&units, "u-b");
+        assert_eq!(
+            b.link_names.get("b_use").map(String::as_str),
+            Some("NS_b_use")
+        );
+        assert!(by_id(&units, "u-c").uses_functions.is_empty());
+        assert_eq!(by_id(&units, "u-d").uses_functions, ["NS_b_use"]);
     }
 
     /// The map's reader keeps a file's strong needs and drops its weak

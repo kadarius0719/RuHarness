@@ -110,6 +110,15 @@ pub struct Unit {
     /// code uses them without defining them. Sorted; absent when empty.
     #[serde(default)]
     pub uses_variables: Vec<String>,
+    /// The functions other pieces define that this unit's compiled files
+    /// need and that the pieces it calls ([`crate::deps::callees`]) do not
+    /// already make callable: its C names them through header macros the
+    /// scan does not see. Its Rust may declare and call them (or pass them
+    /// as function pointers) as its C does ([`crate::deps::nameable`]).
+    /// Link names, as the compiled objects spell them. Sorted; absent when
+    /// empty.
+    #[serde(default)]
+    pub uses_functions: Vec<String>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -287,6 +296,14 @@ impl Plan {
                 if !is_c_identifier(name) {
                     return Err(Error::InvalidPlan(format!(
                         "unit `{}`: uses_variables entry {:?} is not a C name",
+                        u.id, name
+                    )));
+                }
+            }
+            for name in &u.uses_functions {
+                if !is_c_identifier(name) {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: uses_functions entry {:?} is not a C name",
                         u.id, name
                     )));
                 }
@@ -521,6 +538,10 @@ pub struct ComputedUnit {
     /// The variables other clusters own that its compiled files need,
     /// sorted ([`crate::planner::keep_needed`]).
     pub uses_variables: Vec<String>,
+    /// The functions other clusters define that its compiled files need and
+    /// that its `depends_on` closure does not make callable, sorted
+    /// ([`crate::planner::keep_needed`]).
+    pub uses_functions: Vec<String>,
     /// File-set hash of files + transitive includes.
     pub source_hash: String,
 }
@@ -670,12 +691,16 @@ fn variable_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Ve
     t["variable_interface"] = toml_edit::value(str_array(&cu.variable_interface));
 }
 
-/// Write a unit's `needs` and `uses_variables` (what its compiled files
-/// need that other pieces define, [`crate::planner::keep_needed`]): each
-/// written when non-empty and its key removed when empty, so a plan with
-/// neither stays byte for byte as it was.
+/// Write a unit's `needs`, `uses_variables` and `uses_functions` (what its
+/// compiled files need that other pieces define,
+/// [`crate::planner::keep_needed`]): each written when non-empty and its key
+/// removed when empty, so a plan with none stays byte for byte as it was.
 fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit) {
-    for (key, now) in [("needs", &cu.needs), ("uses_variables", &cu.uses_variables)] {
+    for (key, now) in [
+        ("needs", &cu.needs),
+        ("uses_variables", &cu.uses_variables),
+        ("uses_functions", &cu.uses_functions),
+    ] {
         if now.is_empty() {
             t.remove(key);
         } else {
@@ -1037,6 +1062,7 @@ mod tests {
             depends_on: Vec::new(),
             needs: Vec::new(),
             uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
             source_hash: "blake3:00".into(),
         };
         let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
@@ -1069,10 +1095,11 @@ mod tests {
         assert!(err.contains("is not a C name"), "{err}");
     }
 
-    /// An old plan (no `needs`, no `uses_variables`) parses with both
-    /// empty and is written back byte for byte; the two lists are written
-    /// when the planner finds them and both keys go again when it does
-    /// not. A `uses_variables` that is not a C name never loads.
+    /// An old plan (no `needs`, no `uses_variables`, no `uses_functions`)
+    /// parses with all three empty and is written back byte for byte; the
+    /// lists are written when the planner finds them and the keys go again
+    /// when it does not. A `uses_variables` or `uses_functions` entry that
+    /// is not a C name never loads.
     #[test]
     fn old_plans_keep_their_bytes_and_the_needs_lists_come_and_go() {
         let path = Path::new("plan.toml");
@@ -1083,6 +1110,7 @@ mod tests {
         let plan = Plan::parse(path, old).unwrap();
         assert!(plan.units[0].needs.is_empty());
         assert!(plan.units[0].uses_variables.is_empty());
+        assert!(plan.units[0].uses_functions.is_empty());
         let mut cu = ComputedUnit {
             id: "u-a".into(),
             files: vec!["a.c".into()],
@@ -1096,6 +1124,7 @@ mod tests {
             depends_on: Vec::new(),
             needs: Vec::new(),
             uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
             source_hash: "blake3:00".into(),
         };
         let other = ComputedUnit {
@@ -1113,17 +1142,22 @@ mod tests {
         assert!(changes.is_empty(), "{changes:?}");
         cu.needs = vec!["u-b".into()];
         cu.uses_variables = vec!["shared".into()];
+        cu.uses_functions = vec!["_b_scan".into()];
         let (text, _) =
             reconcile_to_string(path, Some(old), "t", &[cu.clone(), other.clone()]).unwrap();
         let plan = Plan::parse(path, &text).unwrap();
         assert_eq!(plan.units[0].needs, ["u-b"]);
         assert_eq!(plan.units[0].uses_variables, ["shared"]);
+        assert_eq!(plan.units[0].uses_functions, ["_b_scan"]);
         plan.execution_order().unwrap();
         cu.needs.clear();
         cu.uses_variables.clear();
+        cu.uses_functions.clear();
         let (back, _) = reconcile_to_string(path, Some(&text), "t", &[cu, other]).unwrap();
         assert!(
-            !back.contains("needs") && !back.contains("uses_variables"),
+            !back.contains("needs")
+                && !back.contains("uses_variables")
+                && !back.contains("uses_functions"),
             "{back}"
         );
         assert!(back.starts_with(old), "{back}");
@@ -1133,6 +1167,12 @@ mod tests {
         );
         let err = Plan::parse(path, &bad).expect_err("refused").to_string();
         assert!(err.contains("uses_variables entry"), "{err}");
+        let bad = text.replace(
+            "uses_functions = [\"_b_scan\"]",
+            "uses_functions = [\"b(\"]",
+        );
+        let err = Plan::parse(path, &bad).expect_err("refused").to_string();
+        assert!(err.contains("uses_functions entry"), "{err}");
     }
 
     /// The words of a rename, for the change line and the piece card.

@@ -44,16 +44,18 @@ pub(crate) struct Planned {
 /// A unit's dependencies, decided ([`plan`]). Two things kept apart on
 /// purpose: what every build LINKS (`planned`: the `depends_on` and
 /// `needs` closure, [`core_deps::transitive`]) and what the unit's Rust may
-/// CALL ([`Plan::callable_symbols`]: the functions of the `depends_on`
-/// closure only, [`core_deps::symbols`]). A piece linked only through
-/// `needs` lends its symbols to the link, never to the Rust's calls.
+/// NAME ([`Plan::nameable`], [`core_deps::nameable`]: the functions of the
+/// `depends_on` closure, the unit's `uses_functions` and its
+/// `uses_variables`). A piece linked only through `needs` lends the link
+/// its symbols, and the Rust only those its C names.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
     /// What is linked: in execution order, leaves first.
     pub planned: Vec<Planned>,
-    /// What may be called: the link names of every function of the pieces
-    /// the unit calls, transitively, sorted.
-    callable: Vec<String>,
+    /// What may be named: the link names of every function of the pieces
+    /// the unit calls, transitively, and of its `uses_functions`; its
+    /// `uses_variables`.
+    nameable: core_deps::Nameable,
 }
 
 impl Plan {
@@ -69,11 +71,13 @@ impl Plan {
         (dirs, files)
     }
 
-    /// What the unit's Rust may call and import: every function of every
-    /// piece it calls, transitively, as the linker names it — never one of
-    /// a piece linked only because the unit needs a symbol it defines.
-    pub(crate) fn callable_symbols(&self) -> &[String] {
-        &self.callable
+    /// What the unit's Rust may name and import: every function of every
+    /// piece it calls, transitively, and the functions and variables of
+    /// other pieces its C names (`uses_functions`, `uses_variables`), as the
+    /// linker names them — never any other symbol of a piece linked only
+    /// because the unit needs one it defines.
+    pub(crate) fn nameable(&self) -> &core_deps::Nameable {
+        &self.nameable
     }
 
     /// Some linked piece is there only because the unit's files need a
@@ -96,7 +100,7 @@ pub(crate) struct Input {
 
 /// Decide what `unit`'s builds link under `stand` — the pieces it calls and
 /// the pieces it needs ([`core_deps::transitive`]) — and what its Rust may
-/// call ([`core_deps::symbols`]), reading the plan only when the unit
+/// name ([`core_deps::nameable`]), reading the plan only when the unit
 /// depends on or needs something. Every path canonical and inside `root`
 /// (the canonical target root); no subprocess runs.
 pub(crate) fn plan(
@@ -108,13 +112,16 @@ pub(crate) fn plan(
 ) -> Result<Plan, Error> {
     let ledger = Ledger::of_under(target, root.to_path_buf());
     let Some(plan) = core_deps::plan_for(&ledger, unit)? else {
-        return Ok(Plan::default());
+        return Ok(Plan {
+            planned: Vec::new(),
+            nameable: core_deps::nameable(None, unit)?,
+        });
     };
     let called: std::collections::BTreeSet<String> = core_deps::callees(&plan, unit)?
         .into_iter()
         .map(|u| u.id.clone())
         .collect();
-    let callable = core_deps::symbols(&plan, unit)?;
+    let nameable = core_deps::nameable(Some(&plan), unit)?;
     let mut planned = Vec::new();
     for dep in core_deps::transitive(&plan, unit)? {
         let mut c_files = Vec::new();
@@ -151,7 +158,7 @@ pub(crate) fn plan(
             called: called.contains(&dep.id),
         });
     }
-    Ok(Plan { planned, callable })
+    Ok(Plan { planned, nameable })
 }
 
 /// Every renamed function of the program, source name to built name (each
@@ -216,7 +223,7 @@ pub(crate) fn accepted(
     }
     Ok(Plan {
         planned,
-        callable: Vec::new(),
+        nameable: core_deps::Nameable::default(),
     })
 }
 

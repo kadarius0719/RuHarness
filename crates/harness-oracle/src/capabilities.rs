@@ -42,30 +42,41 @@ const DETAIL_LIMIT: usize = 10;
 /// `std::thread` sub-module that is storage, not a capability.
 const THREAD_LOCAL_MODULE: &str = "6thread5local";
 
-/// The program's own functions a candidate may and may not import
-/// (docs/BEYOND-LEAVES-DESIGN.md §3, the import rule): an undefined symbol
-/// of the candidate's own members that is a function defined in the
-/// program's C must be one of the pieces the unit depends on.
+/// The program's own functions and variables a candidate may and may not
+/// import (docs/BEYOND-LEAVES-DESIGN.md §3, the import rule, and "a piece's
+/// Rust may name what its C names"): an undefined symbol of the candidate's
+/// own members that is a function defined in the program's C must be one of
+/// the pieces the unit depends on or one its C names (`uses_functions`); one
+/// that is a variable another piece defines must be one its C uses
+/// (`uses_variables`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ProgramFns {
     /// Every public function the facts know in the program's C, but the
     /// unit's own.
     pub defined: BTreeSet<String>,
-    /// The symbols of the pieces the unit depends on, transitively.
+    /// The functions the unit's Rust may name
+    /// ([`harness_core::deps::Nameable::functions`]).
     pub callable: BTreeSet<String>,
+    /// Every variable the facts know the program's C defines, but the
+    /// unit's own.
+    pub variables: BTreeSet<String>,
+    /// The variables of other pieces the unit's Rust may name
+    /// ([`harness_core::deps::Nameable::variables`]).
+    pub usable_variables: BTreeSet<String>,
 }
 
 impl ProgramFns {
     /// From the facts (`symbol` records of kind `function`, public — a
-    /// file-local static has no linkable name) and the dependencies'
-    /// symbols as the linker names them. `renamed` is the program's renamed
+    /// file-local static has no linkable name — and of kind `global`) and
+    /// what the unit's Rust may name, as the linker names it. `renamed` is
+    /// the program's renamed
     /// functions (source name to built name): a function the build renames
     /// is the program's under both names, so importing it by its built name
     /// from a piece the unit does not call is refused as by any other.
     pub(crate) fn of(
         facts: &Facts,
         unit: &Unit,
-        callable: &[String],
+        nameable: &harness_core::deps::Nameable,
         renamed: &BTreeMap<String, String>,
     ) -> ProgramFns {
         ProgramFns {
@@ -80,7 +91,14 @@ impl ProgramFns {
                 })
                 .flat_map(|s| std::iter::once(s.name.clone()).chain(renamed.get(&s.name).cloned()))
                 .collect(),
-            callable: callable.iter().cloned().collect(),
+            callable: nameable.functions.iter().cloned().collect(),
+            variables: facts
+                .symbols
+                .iter()
+                .filter(|s| s.is_global() && !unit.variables.contains(&s.name))
+                .map(|s| s.name.clone())
+                .collect(),
+            usable_variables: nameable.variables.iter().cloned().collect(),
         }
     }
 }
@@ -339,6 +357,7 @@ pub(crate) fn capabilities_check(
     let mut own_members = BTreeSet::new();
     let mut offending: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut foreign_calls: BTreeSet<String> = BTreeSet::new();
+    let mut foreign_variables: BTreeSet<String> = BTreeSet::new();
     for (member, raw) in &pairs {
         if !member.starts_with(&own_prefix) {
             continue;
@@ -347,6 +366,10 @@ pub(crate) fn capabilities_check(
         let name = normalize(raw, macos);
         if program.defined.contains(name) && !program.callable.contains(name) {
             foreign_calls.insert(name.to_string());
+            continue;
+        }
+        if program.variables.contains(name) && !program.usable_variables.contains(name) {
+            foreign_variables.insert(name.to_string());
             continue;
         }
         if is_runtime_name(name) {
@@ -403,6 +426,17 @@ pub(crate) fn capabilities_check(
         problems.push(format!(
             "+{} more such calls",
             foreign_calls.len() - DETAIL_LIMIT
+        ));
+    }
+    problems.extend(foreign_variables.iter().take(DETAIL_LIMIT).map(|name| {
+        format!(
+            "uses the variable {name}, which belongs to another piece and is not one its C uses"
+        )
+    }));
+    if foreign_variables.len() > DETAIL_LIMIT {
+        problems.push(format!(
+            "+{} more such variables",
+            foreign_variables.len() - DETAIL_LIMIT
         ));
     }
 
