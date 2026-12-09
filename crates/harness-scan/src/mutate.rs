@@ -5,7 +5,8 @@
 //! oracle samples from this list ([`harness_core::driver::sample_mutants`])
 //! and runs the sampled mutants against a generated driver.
 //!
-//! Operator classes (the `operator` field of [`Mutant`]):
+//! Operator classes (the `operator` field of [`Mutant`]); raise
+//! `harness_core::driver::DRIVER_RULES` when an operator changes:
 //!
 //! | operator | site | replacement |
 //! |---|---|---|

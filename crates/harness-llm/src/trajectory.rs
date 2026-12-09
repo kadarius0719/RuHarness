@@ -262,6 +262,13 @@ pub(crate) trait Stage {
     fn linked(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// The record's `driver_rules` when it is first written: the version of
+    /// the rules its test programs are checked by. Only the driver stage
+    /// records it; every other stage writes 0 (omitted).
+    fn driver_rules(&self) -> u32 {
+        0
+    }
 }
 
 /// How an attempt's first turn is posed (docs/TUI-DESIGN.md §5.1).
@@ -487,12 +494,13 @@ impl<'a> Job<'a> {
         if resumed.is_none() {
             self.stage.before_asking()?;
         }
-        let linked = match resumed {
-            Some(earlier) => earlier.linked,
-            None => self.stage.linked(),
+        let (linked, driver_rules) = match resumed {
+            Some(earlier) => (earlier.linked, earlier.driver_rules),
+            None => (self.stage.linked(), self.stage.driver_rules()),
         };
         let mut record = AttemptRecord {
             linked,
+            driver_rules,
             features: String::new(),
             program: String::new(),
             schema: ATTEMPT_SCHEMA_NAME.to_string(),

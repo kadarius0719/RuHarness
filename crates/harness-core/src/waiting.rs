@@ -310,6 +310,7 @@ mod tests {
     fn record(id: &str, unit: &str, outcome: &str) -> AttemptRecord {
         AttemptRecord {
             linked: Vec::new(),
+            driver_rules: 0,
             schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
             schema_version: attempts::ATTEMPT_SCHEMA_VERSION,
             id: id.into(),

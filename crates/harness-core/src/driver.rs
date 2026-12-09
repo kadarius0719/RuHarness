@@ -26,6 +26,14 @@ pub const RATIO_RULE_MIN_COMPILED: u32 = 10;
 /// opens files, from 2026-11-29 on); every other validation ends with
 /// `observable: stdout+stderr`.
 pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+files";
+/// The version of the rules a test program is checked by — what a
+/// test-program try records as its `driver_rules`. It is raised whenever a
+/// change to those rules could turn a refusal into an acceptance: an answer
+/// that no test program can check a piece, given after the check had
+/// refused the model's test programs under older rules, then no longer
+/// binds ([`crate::status::no_test_possible`]). 1: before the field
+/// existed; 2: a table entry is changed by flipping every bit (2026-12-09).
+pub const DRIVER_RULES: u32 = 2;
 
 /// One mutation of the unit's C source: replace bytes `start..end` of `file`
 /// with `replacement`.

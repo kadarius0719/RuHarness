@@ -537,6 +537,10 @@ impl Stage for DriverStage<'_> {
     fn linked(&self) -> Vec<String> {
         self.linked.clone()
     }
+
+    fn driver_rules(&self) -> u32 {
+        harness_core::driver::DRIVER_RULES
+    }
 }
 
 /// The first failed check of a validation, if any.
@@ -1456,6 +1460,8 @@ return 0;\n}\n";
         assert_eq!(outcome.record.linked, ["u-cmark"]);
         let stored = AttemptRecord::load(&outcome.attempt_dir).unwrap();
         assert_eq!(stored.linked, ["u-cmark"]);
+        // The rules its test programs were checked by go with it.
+        assert_eq!(stored.driver_rules, harness_core::driver::DRIVER_RULES);
     }
 
     /// A unit that reads no other piece's variables asks byte for byte what

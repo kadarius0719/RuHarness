@@ -263,11 +263,17 @@ pub fn linked_ids(plan: &Plan, unit: &Unit) -> Option<Vec<String>> {
 /// today's C (its `unit_source` is the plan's `source_hash`) and with the
 /// test linked as it is linked today (its `linked` is `linked_now`, see
 /// [`linked_ids`]; `None`, not known, binds nothing): the model, asked for
-/// its test program, answered that none can check it. Read from what is
-/// recorded, never written: once the C changes, the plan gives the piece
-/// other pieces to link with, or a test program appears, it is an ordinary
-/// piece again. (A record from before `linked` existed reads as linked
-/// with nothing: it holds only while the piece's test links nothing else.)
+/// its test program, answered that none can check it. That answer binds
+/// only when it was the model's first (the try has at most one turn: no
+/// check had refused anything) or the try was checked by today's rules (its
+/// `driver_rules` is [`crate::driver::DRIVER_RULES`]): an answer given
+/// after the check refused its test programs under older rules may have
+/// been about those rules, not the piece. Read from what is recorded, never
+/// written: once the C changes, the plan gives the piece other pieces to
+/// link with, the rules change under a later answer, or a test program
+/// appears, it is an ordinary piece again. (A record from before `linked`
+/// existed reads as linked with nothing: it holds only while the piece's
+/// test links nothing else.)
 pub fn no_test_possible(
     ledger: &Ledger,
     unit: &Unit,
@@ -298,6 +304,7 @@ fn blocked_on_today(
             a.outcome == "blocked"
                 && !unit.source_hash.is_empty()
                 && a.unit_source == unit.source_hash
+                && (a.turns.len() <= 1 || a.driver_rules == crate::driver::DRIVER_RULES)
                 && linked_now().is_some_and(|now| now == a.linked)
         })
 }
@@ -1369,8 +1376,43 @@ mod tests {
         at: u64,
         linked: &[&str],
     ) {
+        driver_try_ruled(ledger, unit, id, outcome, source, at, linked, &[], 0);
+    }
+
+    /// [`driver_try_linked`] with its turns (their kinds, the last one
+    /// ended as `outcome`, the others refused by the check) and its
+    /// `driver_rules`.
+    #[allow(clippy::too_many_arguments)]
+    fn driver_try_ruled(
+        ledger: &Ledger,
+        unit: &str,
+        id: &str,
+        outcome: &str,
+        source: &str,
+        at: u64,
+        linked: &[&str],
+        turns: &[&str],
+        driver_rules: u32,
+    ) {
+        let turns = turns
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| attempts::Turn {
+                kind: (*kind).into(),
+                result: if i + 1 == turns.len() {
+                    outcome.into()
+                } else {
+                    "oracle".into()
+                },
+                request_key: format!("0000000{i}"),
+                response_hash: "blake3:x".into(),
+                input_tokens: None,
+                output_tokens: None,
+            })
+            .collect();
         let record = attempts::AttemptRecord {
             linked: linked.iter().map(|s| s.to_string()).collect(),
+            driver_rules,
             features: String::new(),
             program: String::new(),
             schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
@@ -1386,7 +1428,7 @@ mod tests {
             driver: String::new(),
             toolchain: vec![],
             outcome: outcome.into(),
-            turns: vec![],
+            turns,
             candidate_digest: String::new(),
             promoted: false,
             seeded_from: None,
@@ -1613,6 +1655,51 @@ mod tests {
             Some(&["u-cmark".to_string()])
         ));
         assert!(!no_test_possible(&ledger, unit, false, &records, None));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The answer binds when it was the model's first (lz4's u-bench:
+    /// nothing had been refused), or when the check that refused its test
+    /// programs was today's (cmark's u-scanners, 2026-12-09: refused twice
+    /// by a mutation check since made fairer, the answer was about the
+    /// check, not the piece).
+    #[test]
+    fn an_answer_after_refusals_binds_only_under_todays_rules() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-notest-rules-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let plain = bench("pending", "bench", "blake3:today", "");
+        let rules = crate::driver::DRIVER_RULES;
+        let mut at = 1_000;
+        let mut answer = |turns: &[&str], driver_rules: u32| {
+            at += 1_000;
+            driver_try_ruled(
+                &ledger,
+                "u-bench",
+                &format!("d-{at:012}"),
+                "blocked",
+                "blake3:today",
+                at,
+                &[],
+                turns,
+                driver_rules,
+            );
+            no_test_possible_now(&ledger, &plain)
+        };
+        let after_refusals = ["generate", "repair", "repair"];
+        // An old record, the model's first answer: binds.
+        assert!(answer(&["generate"], 0));
+        // An old record, blocked after two refused turns: does not.
+        assert!(!answer(&after_refusals, 0));
+        // The same after refusals under today's rules: binds.
+        assert!(answer(&after_refusals, rules));
+        // Under the rules one lower: does not.
+        assert!(!answer(&after_refusals, rules - 1));
+        // A first answer binds whatever rules it records.
+        assert!(answer(&["generate"], rules - 1));
         let _ = std::fs::remove_dir_all(&root);
     }
 

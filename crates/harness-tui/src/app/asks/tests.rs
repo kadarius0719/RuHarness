@@ -53,6 +53,7 @@ pub(crate) fn test_program_blocked(a: &mut App, unit: &str, source: Option<&str>
     );
     let record = attempts::AttemptRecord {
         linked: Vec::new(),
+        driver_rules: 0,
         features: String::new(),
         program: String::new(),
         schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
@@ -2190,6 +2191,7 @@ fn a_finished_test_program_try_makes_the_run_a_retry() {
     let id = "d-00000000beef";
     let rec = AttemptRecord {
         linked: Vec::new(),
+        driver_rules: 0,
         schema: "ruharness-attempt".into(),
         schema_version: 2,
         id: id.into(),

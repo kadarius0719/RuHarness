@@ -1028,6 +1028,14 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   Omitted when empty (a piece linked alone); never written by a migrate attempt; a record
   without it reads as an empty list. Not an input of the id. It binds a `blocked` answer to
   what was linked ("Pieces no test program can check", below).
+- *Since 2026-12-09:* attempt record: additive, optional **`driver_rules`** — for a driver
+  attempt, the version of the rules its test programs were checked by
+  (`harness_core::driver::DRIVER_RULES`, raised whenever a change to those rules could turn a
+  refusal into an acceptance: 1 before the field existed; 2 since a table entry is changed by
+  flipping every bit), recorded when the record is first written (a resumed attempt keeps
+  it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
+  Not an input of the id. A `blocked` answer given after a refused turn binds only under
+  these same rules ("Pieces no test program can check", below).
 - *Since 2026-12-09:* **the request names the variables of other pieces.** For a unit whose
   plan entry has `uses_variables`, the generate request and every repair request gain a
   `[LINKED VARIABLES]` section after `[DRIVER CONTRACT]` (and `[DRIVER FILES]`): one line per
@@ -3197,7 +3205,10 @@ staticlibs, staticlibs callers' first.
   (the one whose `attempt.json` was written last) ended `blocked` with its `unit_source` equal to
   the plan's `source_hash` and (since 2026-12-09) its `linked` equal to the pieces its test
   links under today's plan (a record without `linked` holds only while the test links no other
-  piece; a plan whose links cannot be worked out binds nothing), stays C: `migrate` refuses it before any request with `<id> stays in
+  piece; a plan whose links cannot be worked out binds nothing), and (since 2026-12-09) either
+  at most one turn (the model's first answer: no check had refused anything) or its
+  `driver_rules` equal to today's `DRIVER_RULES` (an answer given after refusals under older
+  rules may have been about those rules), stays C: `migrate` refuses it before any request with `<id> stays in
   C for now: asked for its test program, the model answered that none can check it — nothing
   else is affected (to ask again: harness gen-driver <id> [--tool …] [--target …])`; harness-mcp's
   `stays_c` carries the same sentence. `gen-driver` is not refused. Nothing is recorded for it:

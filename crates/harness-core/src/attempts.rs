@@ -212,6 +212,21 @@ pub struct AttemptRecord {
     /// an input of the attempt's id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<String>,
+    /// A driver attempt's rules: the [`crate::driver::DRIVER_RULES`] its
+    /// test programs were checked by, recorded when the record is first
+    /// written (a resumed attempt keeps it). An answer that no test program
+    /// can be written, given after a refused turn, holds only under these
+    /// same rules ([`crate::status::no_test_possible`]). Additive and
+    /// optional: omitted when 0 (every migrate attempt, and every record
+    /// written before it existed, which reads as 0). Not an input of the
+    /// attempt's id.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub driver_rules: u32,
+}
+
+/// `skip_serializing_if` for [`AttemptRecord::driver_rules`].
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Content-derived attempt id: `a-` + 12 hex of blake3(unit ‖ NUL ‖ unit_source
@@ -1032,6 +1047,7 @@ mod tests {
         let key = "abcd1234";
         let base = AttemptRecord {
             linked: Vec::new(),
+            driver_rules: 0,
             features: String::new(),
             program: String::new(),
             schema: "ruharness-attempt".into(),
@@ -1102,6 +1118,7 @@ mod tests {
     fn migrate_records_omit_stage() {
         let rec = AttemptRecord {
             linked: Vec::new(),
+            driver_rules: 0,
             features: String::new(),
             program: String::new(),
             requester: None,
@@ -1157,6 +1174,7 @@ mod tests {
     fn prov_rec(id: &str, kind: &str, outcome: &str, digest: &str) -> AttemptRecord {
         AttemptRecord {
             linked: Vec::new(),
+            driver_rules: 0,
             features: String::new(),
             program: String::new(),
             requester: None,
@@ -1466,6 +1484,57 @@ mod tests {
         let back: AttemptRecord =
             serde_json::from_str(&serde_json::to_string(&steer).unwrap()).unwrap();
         assert_eq!(back, steer);
+    }
+
+    /// A record without `driver_rules` (every one written before it existed)
+    /// reads as 0 and is written back byte for byte; a Rust try never
+    /// carries it; a test-program try's rules are written and read back.
+    #[test]
+    fn driver_rules_are_omitted_at_zero_and_kept_otherwise() {
+        let root =
+            std::env::temp_dir().join(format!("ruharness-driver-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old_dir, again_dir) = (root.join("old"), root.join("again"));
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::create_dir_all(&again_dir).unwrap();
+        let old = AttemptRecord {
+            stage: Some(DRIVER_STAGE.into()),
+            ..prov_rec("d-000000000001", "external", "blocked", "")
+        };
+        old.store(&old_dir).unwrap();
+        let old_bytes = std::fs::read(old_dir.join("attempt.json")).unwrap();
+        assert!(!String::from_utf8_lossy(&old_bytes).contains("driver_rules"));
+        let read = AttemptRecord::load(&old_dir).unwrap();
+        assert_eq!(read.driver_rules, 0);
+        read.store(&again_dir).unwrap();
+        assert_eq!(
+            std::fs::read(again_dir.join("attempt.json")).unwrap(),
+            old_bytes
+        );
+
+        // A Rust try: none written.
+        let rust = prov_rec("a-000000000001", "external", "green", "blake3:c");
+        assert_eq!(rust.driver_rules, 0);
+        assert!(!serde_json::to_string(&rust)
+            .unwrap()
+            .contains("driver_rules"));
+
+        // A test-program try of today's rules: written, and read back.
+        let today = AttemptRecord {
+            driver_rules: crate::driver::DRIVER_RULES,
+            ..old
+        };
+        today.store(&again_dir).unwrap();
+        let text = std::fs::read_to_string(again_dir.join("attempt.json")).unwrap();
+        assert!(
+            text.contains(&format!(
+                "\"driver_rules\": {}",
+                crate::driver::DRIVER_RULES
+            )) || text.contains(&format!("\"driver_rules\":{}", crate::driver::DRIVER_RULES)),
+            "{text}"
+        );
+        assert_eq!(AttemptRecord::load(&again_dir).unwrap(), today);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// docs/CHAT-PANE-DESIGN.md §4.1: an unlabelled record stays version 1

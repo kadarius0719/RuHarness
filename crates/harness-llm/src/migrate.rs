@@ -1004,6 +1004,7 @@ pub fn record_human_attempt(
         .unwrap_or_default();
     let mut record = AttemptRecord {
         linked: Vec::new(),
+        driver_rules: 0,
         features: features.digest().to_string(),
         program,
         schema: attempts::ATTEMPT_SCHEMA_NAME.to_string(),
@@ -3921,6 +3922,9 @@ int add(int a, int b) { return a + b; }\n";
         let (first_provider, first_seen) = handoff(&fx, script());
         let first = run_with(&fx, &first_provider, &oracle(verdicts()), 3, &[]).unwrap();
         let on_disk = std::fs::read(first.attempt_dir.join("attempt.json")).unwrap();
+        // A Rust try never carries the test-program rules.
+        assert_eq!(first.record.driver_rules, 0);
+        assert!(!String::from_utf8_lossy(&on_disk).contains("driver_rules"));
 
         let (second_provider, second_seen) = scripted("external", false, vec![]);
         let second = run_with(&fx, &second_provider, &oracle(verdicts()), 3, &[]).unwrap();

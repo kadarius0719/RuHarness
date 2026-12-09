@@ -113,6 +113,12 @@ fn a_piece_whose_c_starts_programs_is_refused_before_any_question() {
 /// linked with the pieces it links under today's plan (the try's `linked`:
 /// the answer holds only for that link).
 fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
+    zopfli_where_lz77_was_answered(tag, source, "[]", "")
+}
+
+/// [`zopfli_where_lz77_cannot_be_tested`] with the try's `turns` (JSON)
+/// and `extra` fields (JSON members, each with a leading comma).
+fn zopfli_where_lz77_was_answered(tag: &str, source: &str, turns: &str, extra: &str) -> PathBuf {
     let t = std::env::temp_dir().join(format!("harness-no-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     copy_dir(
@@ -134,9 +140,9 @@ fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
              \"d-0123456789ab\", \"unit\": \"u-lz77\", \"stage\": \"driver\", \"provider\": \
              \"external\", \"provider_kind\": \"external\", \"model\": \"m\", \
              \"prompt_digest\": \"\", \"unit_source\": \"{source}\", \"driver\": \"\", \
-             \"toolchain\": [], \"outcome\": \"blocked\", \"turns\": [], \
+             \"toolchain\": [], \"outcome\": \"blocked\", \"turns\": {turns}, \
              \"candidate_digest\": \"\", \"promoted\": false, \"requester\": \"chat\", \
-             \"linked\": {linked}}}\n"
+             \"linked\": {linked}{extra}}}\n"
         ),
     )
     .unwrap();
@@ -240,4 +246,91 @@ fn a_piece_no_test_program_can_check_stays_c_and_says_so() {
     assert_eq!(r.code, 1, "{}", r.stderr);
     assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
     let _ = std::fs::remove_dir_all(&t);
+}
+
+/// One turn of a recorded try, as JSON.
+fn turn(kind: &str, result: &str, key: &str) -> String {
+    format!(
+        "{{\"kind\": \"{kind}\", \"result\": \"{result}\", \"request_key\": \"{key}\", \
+         \"response_hash\": \"blake3:x\", \"input_tokens\": null, \"output_tokens\": null}}"
+    )
+}
+
+/// The answer "no test program can check it", given after the check had
+/// refused the model's test programs under older rules (cmark's
+/// u-scanners, 2026-12-09: the mutation check was made fairer since), no
+/// longer binds: the piece is offered its test program again. Given under
+/// today's rules it still binds; and a try `harness gen-driver` starts
+/// records today's rules.
+#[test]
+fn an_answer_after_refusals_under_older_rules_no_longer_binds() {
+    let rules = harness_core::driver::DRIVER_RULES;
+    let turns = format!(
+        "[{}, {}, {}]",
+        turn("generate", "oracle", "00000001"),
+        turn("repair", "oracle", "00000002"),
+        turn("repair", "blocked", "00000003")
+    );
+    let line_of = |target: &str| {
+        let r = harness(&["state", "status", "--target", target]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        r.stdout
+            .lines()
+            .find(|l| l.starts_with("status: u-lz77 "))
+            .unwrap_or_else(|| panic!("{}", r.stdout))
+            .to_string()
+    };
+    for (tag, extra, binds) in [
+        ("old-rules", String::new(), false),
+        (
+            "lower-rules",
+            format!(", \"driver_rules\": {}", rules - 1),
+            false,
+        ),
+        ("todays-rules", format!(", \"driver_rules\": {rules}"), true),
+    ] {
+        let t = zopfli_where_lz77_was_answered(tag, &lz77_source(), &turns, &extra);
+        let target = t.to_str().unwrap();
+        let line = line_of(target);
+        assert_eq!(line.contains("stays C"), binds, "{tag}: {line}");
+        let r = harness(&[
+            "migrate",
+            "u-lz77",
+            "--target",
+            target,
+            "--provider=external",
+            "--model=m",
+        ]);
+        assert_eq!(
+            r.stderr.contains("stays in C"),
+            binds,
+            "{tag}: {}",
+            r.stderr
+        );
+        if !binds {
+            // Asked again, the new try records today's rules.
+            let r = harness(&[
+                "gen-driver",
+                "u-lz77",
+                "--target",
+                target,
+                "--provider=external",
+                "--model=m",
+            ]);
+            let tries = t.join("migration/units/u-lz77/driver-attempts");
+            let fresh: Vec<_> = std::fs::read_dir(&tries)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| !p.ends_with("d-0123456789ab"))
+                .collect();
+            assert_eq!(fresh.len(), 1, "{tag}: {fresh:?} {}", r.stderr);
+            let record: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(fresh[0].join("attempt.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(record["driver_rules"], rules, "{tag}: {record}");
+            assert!(!line_of(target).contains("stays C"), "{tag}");
+        }
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }
