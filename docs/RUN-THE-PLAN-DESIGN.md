@@ -390,6 +390,38 @@ has been met with it.
   ("Esc stops it after this step"), though Esc ends a paused run at once; and whether a
   real chat ends its turn at the limit (which the pause needs) or goes silent is not known.
 
+**Step (c), the report: the design (2026-12-09, being built).** The person comes back to
+the screen after hours. One card must say what happened and what needs them, and it must
+still be there after the cockpit was closed, or died while the run was on.
+
+- *The record.* `migration/build/plan-run.json`, beside the diary, holds the last run only:
+  the tool, when it started, each piece in the run's order with what became of it (accepted,
+  green, not moved with its reason, or still waiting) and its time and usage, and the end
+  (when, done or stopped, the end line as shown). The cockpit writes it whole, by a
+  temporary file and a rename, at the start, at each piece's outcome and at the end. This
+  revises "written by a small `harness` command" above: the run's facts (the reasons, the
+  time, the usage) exist only in the cockpit, a command taking them as arguments would be a
+  command nobody types and a second writer of the same thing, and the diary is the
+  precedent, the cockpit's own account of its own acts. It is not the ledger and is never
+  read as the truth about a piece: it is read back to show the report and each not-moved
+  piece's line on its card. A write that fails does not disturb the run.
+- *A run cut short.* A record with no end means the cockpit ended while the run was on. The
+  report says so ("Cut short at u-blocks: the cockpit ended while the run was on"), and one
+  notice says it at the next start. Nothing is resumed: Space starts a new run over what is
+  left, as after any stop.
+- *The card,* "The last plan run": the head line (done or stopped, time and usage, from
+  when to when); **What needs you**, one row per piece that is green and waits for the
+  person's Accept and per piece not moved, each with its reason and, under it, the Next step
+  the cockpit already computes for that piece (no second set of advice); the pieces in Rust
+  and accepted with their time and usage; the pieces not reached; and the way on. A piece
+  not moved by the run and accepted since is left out of "What needs you" and named in one
+  last line.
+- *Reaching it.* It opens by itself when a run ends that the person did not end (the end of
+  the plan, three in a row, the usage limit, a chat that cannot be used, a plan out of
+  date). It does not open when the person ended the run, nor over an open menu or dialog:
+  nothing takes the keys from under the person's fingers. The tool row's menu has "The last
+  run's report" whenever a record of that tool exists.
+
 ## Not known yet
 
 - What a run of 17 pieces costs: nothing stores a try's time, and a chat-answered try most
