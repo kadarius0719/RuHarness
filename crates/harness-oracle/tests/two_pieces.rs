@@ -155,10 +155,12 @@ fn accepting_the_callees_rust_makes_the_callers_verdict_out_of_date() {
     let ledger = harness_core::ledger::Ledger::of(&target);
     let facts = harness_core::Facts::load(&ledger.facts_path()).expect("facts");
     let report = |id: &str| {
+        let plan = harness_core::plan::Plan::load(&ledger.plan_path()).expect("plan");
         harness_core::status::unit_report(
             &target,
             &ledger,
             &facts,
+            &plan,
             &two::unit(tmp.path(), id),
             None,
         )

@@ -107,8 +107,9 @@ impl ToolProgress {
                 p.stay_c += 1;
                 continue;
             }
-            if harness_core::status::no_test_possible_now(
+            if harness_core::status::no_test_possible_in(
                 &harness_core::ledger::Ledger::at(root, &dir),
+                &plan,
                 u,
             ) {
                 p.no_test += 1;

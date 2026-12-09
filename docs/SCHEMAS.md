@@ -1021,6 +1021,34 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   Id: `d-` + 12 hex of blake3(`driver` ‖ NUL ‖ unit ‖ NUL ‖ unit_source ‖ NUL ‖
   provider_kind ‖ NUL ‖ model ‖ NUL ‖ generate request_key). Migrate ids are frozen
   (golden test). `Turn.kind` is OPEN, display-only: `translate | generate | repair`.
+- *Since 2026-12-09:* attempt record: additive, optional **`linked`** — for a driver attempt,
+  the ids of every other piece its test program is linked with (`deps::transitive` of the
+  plan when the record is first written: `depends_on` and `needs`, each followed through, in
+  the plan's execution order; a resumed attempt keeps the list it was first written with).
+  Omitted when empty (a piece linked alone); never written by a migrate attempt; a record
+  without it reads as an empty list. Not an input of the id. It binds a `blocked` answer to
+  what was linked ("Pieces no test program can check", below).
+- *Since 2026-12-09:* **the request names the variables of other pieces.** For a unit whose
+  plan entry has `uses_variables`, the generate request and every repair request gain a
+  `[LINKED VARIABLES]` section after `[DRIVER CONTRACT]` (and `[DRIVER FILES]`): one line per
+  name, `- NAME, which piece <id> defines` (the unit whose `variables` holds it; `another
+  piece` when none does), then a fixed paragraph: the driver is linked with those pieces'
+  original C, so the variables exist with their real values; it must neither define nor name
+  them (a header macro that expands to one cannot be used either). Every other unit's request
+  is byte for byte what it was (fixture `driver-generate-linked-variables.txt`).
+- *Since 2026-12-09:* **the check before the first question** (`harness_oracle::test_link`,
+  never on a resume, a replay or a re-check) links the unit as its driver will be linked,
+  with an empty `main`, in `migration/build/<unit>/test-link/` (made fresh). When that fails,
+  no model is asked, no attempt is written, nothing is left in the unit's folder, and the
+  command ends with exit 1 and an `error` event of kind `harness`, its message one sentence:
+  `` `<id>` cannot be tested yet: its C needs `NAME`, which nothing its test links defines
+  (its own files and the pieces it calls or needs) `` (up to three names, then "and N
+  more"); when the linker names nothing, `` `<id>` cannot be tested yet: its C does not link
+  with the pieces it calls or needs — <its first line> ``; when a C file does not compile,
+  `` `<id>` cannot be tested yet: its C does not compile as its test builds it — <the
+  compiler's first error line> ``. A quoted line has machine paths scrubbed, is cut at 300
+  characters (`…`), and shows control characters as `?`. A check that cannot run at all says
+  nothing and the flow goes on.
 - **Emission**: the path `driver.c` alone on a line, a ```c fence (```C or an
   untagged fence with the path label tolerated), the entire file, closing fence,
   final line `RUHARNESS_END_OF_OUTPUT`; or `<blocked>reason</blocked>`. Under
@@ -1191,6 +1219,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 | File | Writer |
 |---|---|
 | `units/<id>/driver-attempts/**`, `driver-traces/**` | `gen-driver` |
+| `migration/build/<unit>/test-link/**` (fresh each check, gitignored) | `gen-driver` (the check before the first question) |
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |
 | `suite.toml` `[[case]]`/`[[excluded]]`, `corpus.lock` | `bench vendor` |
@@ -2609,7 +2638,7 @@ known to have made is "✓ done" too, its card saying "origin not recorded"), "�
 (its plan symbols name `main`; its View and card: "It holds the program's starting point (its main function), which stays in C in this version: its
 test program would have to replace main"), "· stays C (no test found)" (pending, no test
 program, none of its test-program tries in progress, and the newest of them — by when its
-`attempt.json` was written — `blocked` on the plan's `source_hash`: the model answered that none
+`attempt.json` was written — `blocked` on the plan's `source_hash` and on what its test links today (its `linked`): the model answered that none
 can check it; counted like "holds main", never the next step; Migrate greyed "it stays in C: no
 test program can check it", Make the test program still offered), besides "✗ failing", "⚠ needs
 attention" and "⊘ set aside" (its card and step line say the plan's reason); under about 36 columns the short forms "no test", "outdated",
@@ -3138,11 +3167,14 @@ staticlibs, staticlibs callers' first.
 - **Pieces no test program can check** (2026-11-29). A pending unit that does not hold `main`,
   has no test program, has no test-program try in progress, and whose newest test-program try
   (the one whose `attempt.json` was written last) ended `blocked` with its `unit_source` equal to
-  the plan's `source_hash`, stays C: `migrate` refuses it before any request with `<id> stays in
+  the plan's `source_hash` and (since 2026-12-09) its `linked` equal to the pieces its test
+  links under today's plan (a record without `linked` holds only while the test links no other
+  piece; a plan whose links cannot be worked out binds nothing), stays C: `migrate` refuses it before any request with `<id> stays in
   C for now: asked for its test program, the model answered that none can check it — nothing
   else is affected (to ask again: harness gen-driver <id> [--tool …] [--target …])`; harness-mcp's
   `stays_c` carries the same sentence. `gen-driver` is not refused. Nothing is recorded for it:
-  a changed C or a test program written since makes it an ordinary piece again.
+  a changed C, a plan that changes what its test links, or a test program written since makes
+  it an ordinary piece again.
 - **Renamed functions (2026-11-27).** A unit whose plan entry has `link_names` (a build flag
   that puts a prefix in front of its functions, lz4's `-DXXH_NAMESPACE=LZ4_`) is judged
   under the built names: `symbol-set` wants them exported; `driver-shape` lets the test

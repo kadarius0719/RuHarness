@@ -660,7 +660,7 @@ impl Snapshot {
         for unit in &plan.units {
             snapshot
                 .units
-                .push(unit_view(&ctx, &ledger, &facts, unit, now.as_ref())?);
+                .push(unit_view(&ctx, &ledger, &facts, &plan, unit, now.as_ref())?);
         }
         link_callees(&plan, &mut snapshot.units);
         // The program's digest for perf's currency: the features' when
@@ -769,10 +769,11 @@ fn unit_view(
     ctx: &TargetContext,
     ledger: &Ledger,
     facts: &Facts,
+    plan: &Plan,
     unit: &Unit,
     features: Option<&FeaturesNow>,
 ) -> Result<UnitView, Error> {
-    let report = status::unit_report(ctx, ledger, facts, unit, features)?;
+    let report = status::unit_report(ctx, ledger, facts, plan, unit, features)?;
     let records = attempts::load_unit_attempts(ledger, &unit.id)?;
     // A source or driver deleted since the scan binds nothing — as `state
     // status` reads it ("unreadable") — rather than making the whole ledger

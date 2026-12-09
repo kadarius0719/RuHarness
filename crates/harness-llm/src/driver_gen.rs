@@ -140,6 +140,20 @@ most 64 of them, 256 MiB in all. Remove the files the driver no longer needs bef
 it that input: nothing after it would be printed. Standard input is empty: a question the \
 unit asks there gets no answer.";
 
+/// The `[LINKED VARIABLES]` words after the list of variables other pieces
+/// define ([`linked_variables_section`]): present ONLY for a unit whose
+/// `uses_variables` is not empty, so every other unit's request is byte for
+/// byte what it was.
+const LINKED_VARIABLES: &str = "\
+The driver is linked with those pieces' original C, so each of these variables exists, with its \
+real value, when the driver runs. Do not define any of them in driver.c, and do not name them \
+there: of the program's own names, the driver may name only this unit's functions and variables, \
+so a header macro that expands to one of these variables cannot be used in driver.c either.";
+
+/// Longest variable name or piece id the `[LINKED VARIABLES]` list shows,
+/// in chars (a valid plan holds them to C names and clean segments).
+const LINKED_NAME_MAX: usize = 200;
+
 /// The fixed system prompt of every driver-generation turn.
 const DRIVER_SYSTEM_PROMPT: &str = concat!(
     "\
@@ -296,12 +310,19 @@ pub fn run_driver_generation_checked(
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
     let file_grant = harness_core::grants::file_grant(facts, unit);
-    let pinned = pinned_sections(unit, &unit_source, &sources, file_grant)?;
+    let pinned = pinned_sections(plan, unit, &unit_source, &sources, file_grant)?;
+    // What the test program is linked with, recorded with the attempt: an
+    // answer that none can be written holds only for this link.
+    let linked = harness_core::deps::transitive(plan, unit)?
+        .into_iter()
+        .map(|u| u.id.clone())
+        .collect();
 
     let stage = DriverStage {
         judge,
         before_asking,
         multi_file: unit.files.len() > 1,
+        linked,
     };
     let outcome = Job {
         params,
@@ -359,9 +380,13 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 }
 
 /// The sections every turn shares verbatim: `[UNIT]`, `[ABI CONTRACT]`,
-/// `[C SOURCE]`, `[DRIVER CONTRACT]`, and `[DRIVER FILES]` only for a unit
-/// with the file grant (`file_grant`): absent, not empty, for every other.
+/// `[C SOURCE]`, `[DRIVER CONTRACT]`, `[DRIVER FILES]` only for a unit
+/// with the file grant (`file_grant`), and `[LINKED VARIABLES]` only for a
+/// unit whose C reads variables other pieces define (its
+/// `uses_variables`): each absent, not empty, for every other unit, whose
+/// request is byte for byte what it was.
 fn pinned_sections(
+    plan: &Plan,
     unit: &Unit,
     unit_source: &str,
     sources: &[SourceFile],
@@ -380,7 +405,44 @@ fn pinned_sections(
     if file_grant {
         out.push_str(&format!("\n[DRIVER FILES]\n{DRIVER_FILES}\n"));
     }
+    if let Some(section) = linked_variables_section(plan, unit) {
+        out.push_str(&section);
+    }
     Ok(out)
+}
+
+/// The `[LINKED VARIABLES]` section of a unit whose C reads variables that
+/// other pieces define (its `uses_variables`; docs/BEYOND-LEAVES-DESIGN.md,
+/// the u-node run of 2026-12-09): each name with the piece that defines it
+/// (the plan unit whose `variables` holds it), and that the driver is
+/// linked with them and must neither define nor name them. `None` for a
+/// unit that reads none. Names and ids are the plan's, which a valid plan
+/// holds to C names and clean segments.
+fn linked_variables_section(plan: &Plan, unit: &Unit) -> Option<String> {
+    if unit.uses_variables.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "\n[LINKED VARIABLES]\nThis unit's C reads variables that other pieces of the program \
+         define:\n",
+    );
+    for name in &unit.uses_variables {
+        let owner = plan
+            .units
+            .iter()
+            .find(|u| u.id != unit.id && u.variables.contains(name))
+            .map_or_else(
+                || "another piece".to_string(),
+                |u| format!("piece {}", printable(&u.id, LINKED_NAME_MAX)),
+            );
+        out.push_str(&format!(
+            "- {}, which {owner} defines\n",
+            printable(name, LINKED_NAME_MAX)
+        ));
+    }
+    out.push_str(LINKED_VARIABLES);
+    out.push('\n');
+    Some(out)
 }
 
 /// The driver stage: the caller's `validate_driver` judges `driver.c`.
@@ -390,6 +452,9 @@ struct DriverStage<'a> {
     before_asking: &'a dyn Fn() -> Result<(), Error>,
     /// Survivors name their file only when the unit has several.
     multi_file: bool,
+    /// The ids of the other pieces the driver is linked with, recorded
+    /// with the attempt ([`Stage::linked`]).
+    linked: Vec<String>,
 }
 
 impl Stage for DriverStage<'_> {
@@ -465,6 +530,10 @@ impl Stage for DriverStage<'_> {
 
     fn before_asking(&self) -> Result<(), Error> {
         (self.before_asking)()
+    }
+
+    fn linked(&self) -> Vec<String> {
+        self.linked.clone()
     }
 }
 
@@ -1176,6 +1245,7 @@ return 0;\n}\n";
             ("DRIVER_SYSTEM_PROMPT", DRIVER_SYSTEM_PROMPT),
             ("DRIVER_CONTRACT", DRIVER_CONTRACT),
             ("DRIVER_FILES", DRIVER_FILES),
+            ("LINKED_VARIABLES", LINKED_VARIABLES),
             ("GENERATE_TASK", GENERATE_TASK),
             ("DRIVER_REPAIR_TASK", DRIVER_REPAIR_TASK),
             ("build", explanation("build", &first_failed("driver-build"))),
@@ -1332,6 +1402,90 @@ return 0;\n}\n";
             abi.contains("kind=\"variables\" trust=\"untrusted\">\n\"int counter\"\n"),
             "{abi}"
         );
+    }
+
+    /// The plan of the u-node case: the unit needs `u-cmark`, whose
+    /// `DEFAULT_MEM_ALLOCATOR` its C reads, and reads `stray`, which no
+    /// piece's `variables` holds.
+    fn linked_plan(uses: &str) -> Plan {
+        plan(&format!(
+            "symbols = [\"add\"]\nneeds = [\"u-cmark\"]\n{uses}\n\
+             [[unit]]\nid = \"u-cmark\"\nstatus = \"pending\"\nfiles = [\"src/cmark.c\"]\n\
+             symbols = [\"cmark_new\"]\nvariables = [\"DEFAULT_MEM_ALLOCATOR\"]\n"
+        ))
+    }
+
+    /// A unit whose C reads variables other pieces define is told, in the
+    /// generate request and in every repair request, which piece defines
+    /// each, that the driver is linked with them, and that it must neither
+    /// define nor name them (HEAD's renders, byte for byte); its attempt
+    /// records what the driver was linked with.
+    #[test]
+    fn a_unit_reading_other_pieces_variables_is_told_they_are_linked() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let mut fx = fixture("pf-driver-linked-variables");
+        fx.plan = linked_plan("uses_variables = [\"DEFAULT_MEM_ALLOCATOR\", \"stray\"]\n");
+        let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
+        let judge = FakeJudge::with(vec![failing_at(Some("driver-build"), "error: x"), green()]);
+        let outcome = run_with(&fx, &provider, &judge, 1).unwrap();
+        let requests = seen.borrow().clone();
+        assert_eq!(requests.len(), 2);
+        check_prompt_fixture(
+            "driver-generate-linked-variables.txt",
+            &fixture_text(&requests[0]),
+        );
+        check_prompt_fixture(
+            "driver-repair-linked-variables-build.txt",
+            &fixture_text(&requests[1]),
+        );
+        let listed = "This unit's C reads variables that other pieces of the program define:\n\
+                      - DEFAULT_MEM_ALLOCATOR, which piece u-cmark defines\n\
+                      - stray, which another piece defines\n";
+        for request in &requests {
+            let user = &request.user;
+            assert_eq!(request.system, DRIVER_SYSTEM_PROMPT);
+            assert_eq!(user.matches("\n[LINKED VARIABLES]\n").count(), 1, "{user}");
+            assert_eq!(
+                section(user, "LINKED VARIABLES"),
+                format!("{listed}{LINKED_VARIABLES}\n")
+            );
+        }
+        assert!(requests[1].user.contains("[EVIDENCE]"));
+        assert_eq!(outcome.record.linked, ["u-cmark"]);
+        let stored = AttemptRecord::load(&outcome.attempt_dir).unwrap();
+        assert_eq!(stored.linked, ["u-cmark"]);
+    }
+
+    /// A unit that reads no other piece's variables asks byte for byte what
+    /// it asked before, even when its test links another piece (the pinned
+    /// digest of `driver-generate.txt`); its attempt records the pieces
+    /// linked, and a unit linked with none records none (the field is not
+    /// written at all).
+    #[test]
+    fn a_unit_reading_no_other_variables_asks_what_it_asked_before() {
+        let mut fx = fixture("no-linked-variables");
+        fx.plan = linked_plan("");
+        let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
+        let judge = FakeJudge::with(vec![failing_at(Some("driver-build"), "error: x"), green()]);
+        let outcome = run_with(&fx, &provider, &judge, 1).unwrap();
+        let seen = seen.borrow();
+        assert_eq!(prompt_digest(&seen[0]), PINNED_GENERATE_DIGEST);
+        for request in seen.iter() {
+            assert!(
+                !request.user.contains("LINKED VARIABLES"),
+                "{}",
+                request.user
+            );
+            assert!(!request.user.contains(LINKED_VARIABLES));
+        }
+        assert_eq!(outcome.record.linked, ["u-cmark"]);
+
+        let fx = fixture("nothing-linked");
+        let (provider, _) = scripted("anthropic", false, vec![good()]);
+        let outcome = run_with(&fx, &provider, &FakeJudge::with(vec![green()]), 0).unwrap();
+        assert!(outcome.record.linked.is_empty());
+        let json = std::fs::read_to_string(outcome.attempt_dir.join("attempt.json")).unwrap();
+        assert!(!json.contains("linked"), "{json}");
     }
 
     #[test]

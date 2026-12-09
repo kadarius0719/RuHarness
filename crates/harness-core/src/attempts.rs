@@ -201,6 +201,17 @@ pub struct AttemptRecord {
     /// file.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub program: String,
+    /// A driver attempt's link: the ids of every other piece its test
+    /// program was linked with ([`crate::deps::transitive`] of the plan as
+    /// it stood when the record was first written, in that order). An
+    /// answer that no test program can be written holds only while the
+    /// piece's test links these same pieces
+    /// ([`crate::status::no_test_possible`]). Additive and optional:
+    /// omitted when empty (a piece linked alone, every migrate attempt, and
+    /// every record written before it existed, which reads as empty). Not
+    /// an input of the attempt's id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked: Vec<String>,
 }
 
 /// Content-derived attempt id: `a-` + 12 hex of blake3(unit ‖ NUL ‖ unit_source
@@ -1020,6 +1031,7 @@ mod tests {
     fn a_driver_attempts_first_request_is_recognised() {
         let key = "abcd1234";
         let base = AttemptRecord {
+            linked: Vec::new(),
             features: String::new(),
             program: String::new(),
             schema: "ruharness-attempt".into(),
@@ -1089,6 +1101,7 @@ mod tests {
     #[test]
     fn migrate_records_omit_stage() {
         let rec = AttemptRecord {
+            linked: Vec::new(),
             features: String::new(),
             program: String::new(),
             requester: None,
@@ -1143,6 +1156,7 @@ mod tests {
 
     fn prov_rec(id: &str, kind: &str, outcome: &str, digest: &str) -> AttemptRecord {
         AttemptRecord {
+            linked: Vec::new(),
             features: String::new(),
             program: String::new(),
             requester: None,

@@ -175,7 +175,7 @@ fn select(
             });
             continue;
         }
-        let report = harness_core::status::unit_report(target, ledger, facts, unit, None)?;
+        let report = harness_core::status::unit_report(target, ledger, facts, plan, unit, None)?;
         if !report.fresh_green() {
             out.push(Selected::NotVerified {
                 id: unit.id.clone(),

@@ -109,7 +109,9 @@ fn a_piece_whose_c_starts_programs_is_refused_before_any_question() {
 }
 
 /// A temp copy of zopfli where `u-lz77`'s one try at its test program was
-/// answered `<blocked>` on today's C (`source` its `unit_source`).
+/// answered `<blocked>` on today's C (`source` its `unit_source`), its test
+/// linked with the pieces it links under today's plan (the try's `linked`:
+/// the answer holds only for that link).
 fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
     let t = std::env::temp_dir().join(format!("harness-no-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
@@ -117,6 +119,12 @@ fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
         &t,
     );
+    let plan =
+        harness_core::plan::Plan::load(&t.join("migration/plan.toml")).expect("zopfli's plan");
+    let linked = harness_core::status::linked_ids(&plan, plan.unit("u-lz77").expect("u-lz77"))
+        .expect("u-lz77's link");
+    assert!(!linked.is_empty(), "u-lz77 calls other pieces");
+    let linked = serde_json::to_string(&linked).unwrap();
     let dir = t.join("migration/units/u-lz77/driver-attempts/d-0123456789ab");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -127,7 +135,8 @@ fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
              \"external\", \"provider_kind\": \"external\", \"model\": \"m\", \
              \"prompt_digest\": \"\", \"unit_source\": \"{source}\", \"driver\": \"\", \
              \"toolchain\": [], \"outcome\": \"blocked\", \"turns\": [], \
-             \"candidate_digest\": \"\", \"promoted\": false, \"requester\": \"chat\"}}\n"
+             \"candidate_digest\": \"\", \"promoted\": false, \"requester\": \"chat\", \
+             \"linked\": {linked}}}\n"
         ),
     )
     .unwrap();

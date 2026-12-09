@@ -1547,6 +1547,7 @@ mod tests {
 
     fn rec(id: &str, kind: &str) -> AttemptRecord {
         AttemptRecord {
+            linked: Vec::new(),
             features: String::new(),
             program: String::new(),
             requester: None,

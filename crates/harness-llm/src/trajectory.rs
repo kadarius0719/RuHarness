@@ -255,6 +255,13 @@ pub(crate) trait Stage {
     fn before_asking(&self) -> Result<(), Error> {
         Ok(())
     }
+
+    /// The record's `linked` when it is first written: the ids of the other
+    /// pieces the candidate is built with. Only the driver stage records
+    /// them; every other stage writes none.
+    fn linked(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// How an attempt's first turn is posed (docs/TUI-DESIGN.md §5.1).
@@ -470,10 +477,22 @@ impl<'a> Job<'a> {
         // live provider asks anew either way; a trace-backed one asks only
         // when the attempt has no record yet (else it resumes, and the
         // question was put already).
-        if provider.live || load_record(&self.attempts_dir().join(&id), &id)?.is_none() {
+        // A resumed attempt keeps the link its record was first written
+        // with: the question was put about that one.
+        let resumed = if provider.live {
+            None
+        } else {
+            load_record(&self.attempts_dir().join(&id), &id)?
+        };
+        if resumed.is_none() {
             self.stage.before_asking()?;
         }
+        let linked = match resumed {
+            Some(earlier) => earlier.linked,
+            None => self.stage.linked(),
+        };
         let mut record = AttemptRecord {
+            linked,
             features: String::new(),
             program: String::new(),
             schema: ATTEMPT_SCHEMA_NAME.to_string(),

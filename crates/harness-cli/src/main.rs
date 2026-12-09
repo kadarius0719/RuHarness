@@ -1369,7 +1369,8 @@ fn behind_units(target: &TargetArg) -> Result<Vec<String>> {
     };
     let mut picked = Vec::new();
     for unit in &plan_doc.units {
-        let r = harness_core::status::unit_report(&ctx, &ledger, &facts, unit, Some(&now))?;
+        let r =
+            harness_core::status::unit_report(&ctx, &ledger, &facts, &plan_doc, unit, Some(&now))?;
         if harness_core::status::needs_features_recheck(&ledger, unit, &r) {
             picked.push(unit.id.clone());
         }
@@ -1620,8 +1621,14 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     let mut no_test: Vec<String> = Vec::new();
     for unit in &plan_doc.units {
         // One computation renders both surfaces (docs/CLI-HARDENING.md §4).
-        let r =
-            harness_core::status::unit_report(&ctx, &ledger, &facts, unit, features_now.as_ref())?;
+        let r = harness_core::status::unit_report(
+            &ctx,
+            &ledger,
+            &facts,
+            &plan_doc,
+            unit,
+            features_now.as_ref(),
+        )?;
         out(r.render_line());
         if let Some(line) = r.render_attempts_line() {
             out(line);

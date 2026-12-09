@@ -275,7 +275,9 @@ fn a_changed_needed_piece_makes_the_verdict_out_of_date() {
         .expect("stored");
     let facts = harness_core::Facts::load(&ledger.facts_path()).expect("facts");
     let report = || {
-        harness_core::status::unit_report(&target, &ledger, &facts, &unit, None).expect("report")
+        let plan = harness_core::plan::Plan::load(&ledger.plan_path()).expect("plan");
+        harness_core::status::unit_report(&target, &ledger, &facts, &plan, &unit, None)
+            .expect("report")
     };
     assert!(!report().verdict.stale.iter().any(|s| s == "dependencies"));
     write(

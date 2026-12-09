@@ -52,6 +52,7 @@ pub(crate) fn test_program_blocked(a: &mut App, unit: &str, source: Option<&str>
         str::to_string,
     );
     let record = attempts::AttemptRecord {
+        linked: Vec::new(),
         features: String::new(),
         program: String::new(),
         schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
@@ -2188,6 +2189,7 @@ fn a_finished_test_program_try_makes_the_run_a_retry() {
     let ledger = Ledger::new(&a.config.target);
     let id = "d-00000000beef";
     let rec = AttemptRecord {
+        linked: Vec::new(),
         schema: "ruharness-attempt".into(),
         schema_version: 2,
         id: id.into(),

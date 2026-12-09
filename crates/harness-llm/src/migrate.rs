@@ -1003,6 +1003,7 @@ pub fn record_human_attempt(
         .map(|now| now.program)
         .unwrap_or_default();
     let mut record = AttemptRecord {
+        linked: Vec::new(),
         features: features.digest().to_string(),
         program,
         schema: attempts::ATTEMPT_SCHEMA_NAME.to_string(),

@@ -293,9 +293,10 @@ const TEST_LINK_LINE_CHARS: usize = 300;
 pub enum TestLink {
     /// It links: a test program can be asked for.
     Links,
-    /// A C file did not compile. Not this check's business: the test
-    /// program's own check reports it in its own words.
-    DoesNotCompile,
+    /// A C file did not compile as the test program's build compiles it:
+    /// the compiler's first meaningful line (its first error when it names
+    /// one), machine paths scrubbed. No test program could build either.
+    DoesNotCompile(String),
     /// The link failed and the linker named what is missing (as the C
     /// spells the names, in first-seen order).
     Missing(Vec<String>),
@@ -307,10 +308,14 @@ pub enum TestLink {
 impl TestLink {
     /// The one plain sentence that refuses to ask for `unit_id`'s test
     /// program, made safe for a terminal; `None` when nothing stands in the
-    /// way ([`TestLink::Links`], [`TestLink::DoesNotCompile`]).
+    /// way ([`TestLink::Links`]).
     pub fn refusal(&self, unit_id: &str) -> Option<String> {
         let sentence = match self {
-            TestLink::Links | TestLink::DoesNotCompile => return None,
+            TestLink::Links => return None,
+            TestLink::DoesNotCompile(line) => format!(
+                "`{unit_id}` cannot be tested yet: its C does not compile as its test builds it \
+                 — {line}"
+            ),
             TestLink::Missing(names) => format!(
                 "`{unit_id}` cannot be tested yet: its C needs {}, which nothing its test links \
                  defines (its own files and the pieces it calls or needs)",
@@ -367,11 +372,33 @@ fn read_link_failure(words: &str) -> TestLink {
         .map(str::trim)
         .find(|l| !l.is_empty() && !crate::link_failure::is_driver_line(l))
         .unwrap_or("the linker said nothing more");
-    let line = match line.char_indices().nth(TEST_LINK_LINE_CHARS) {
+    TestLink::DoesNotLink(bounded(line))
+}
+
+/// What a failed compile says, for [`TestLink::DoesNotCompile`]: its first
+/// line that names an error (`error:`), else its first meaningful line —
+/// the compiler driver's own `cc failed (…)` line left out — cut to a sane
+/// length.
+fn read_compile_failure(words: &str) -> TestLink {
+    let meaningful = || {
+        words
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !crate::link_failure::is_driver_line(l))
+    };
+    let line = meaningful()
+        .find(|l| l.contains("error:"))
+        .or_else(|| meaningful().next())
+        .unwrap_or("the compiler said nothing more");
+    TestLink::DoesNotCompile(bounded(line))
+}
+
+/// `line` cut to [`TEST_LINK_LINE_CHARS`] chars, `…` marking a cut.
+fn bounded(line: &str) -> String {
+    match line.char_indices().nth(TEST_LINK_LINE_CHARS) {
         Some((at, _)) => format!("{}…", &line[..at]),
         None => line.to_string(),
-    };
-    TestLink::DoesNotLink(line)
+    }
 }
 
 /// Link `unit` exactly as its test program will be linked in
@@ -383,12 +410,14 @@ fn read_link_failure(words: &str) -> TestLink {
 /// variable another piece defines) can never pass, whatever is written.
 ///
 /// Builds in `migration/build/<unit>/test-link/` (made fresh). A C file
-/// that does not compile is [`TestLink::DoesNotCompile`]; `Err` is kept
-/// for harness failures, as [`validate_driver`]'s.
+/// that does not compile is [`TestLink::DoesNotCompile`] (no test program
+/// could build either); `Err` is kept for harness failures, as
+/// [`validate_driver`]'s.
 pub fn test_link(target: &TargetContext, unit: &Unit) -> Result<TestLink, Error> {
     let scrubber = Scrubber::from_env(&target.root);
     match link_empty_program(target, unit) {
         Ok(TestLink::DoesNotLink(line)) => Ok(TestLink::DoesNotLink(scrubber.apply(&line))),
+        Ok(TestLink::DoesNotCompile(line)) => Ok(TestLink::DoesNotCompile(scrubber.apply(&line))),
         Ok(other) => Ok(other),
         Err(e) => Err(scrubber.scrub_error(e)),
     }
@@ -422,7 +451,7 @@ fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, E
     let obj_dir = crate::perf::build::sub_folder(&prep.dir, "obj")?;
     let objects = match crate::perf::build::compile_objects_with(&compile, &sources, &obj_dir)? {
         Ok(objects) => objects,
-        Err(_) => return Ok(TestLink::DoesNotCompile),
+        Err(words) => return Ok(read_compile_failure(&words)),
     };
     let mut inputs: Vec<PathBuf> = objects.into_iter().map(|o| o.path).collect();
     inputs.extend(others);
@@ -1124,7 +1153,45 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         assert_eq!(line.chars().count(), TEST_LINK_LINE_CHARS + 1);
         assert!(line.ends_with('…'));
         assert_eq!(TestLink::Links.refusal("u"), None);
-        assert_eq!(TestLink::DoesNotCompile.refusal("u"), None);
+    }
+
+    /// C that does not compile as the test builds it is refused too, with
+    /// the compiler's first error line (or its first line when it names no
+    /// error), bounded and made safe as the linker's is.
+    #[test]
+    fn c_that_does_not_compile_is_refused_with_its_first_error() {
+        let words = "cc failed (exit status: 1):\n\
+                     In file included from src/d.c:1:\n\
+                     src/d.h:2:1: warning: something minor\n\
+                     src/d.c:3:30: error: use of undeclared identifier 'no\x1b[1mpe'\n\
+                     src/d.c:4:1: error: a second one\n\
+                     2 errors generated.\n";
+        let compile = read_compile_failure(words);
+        assert_eq!(
+            compile,
+            TestLink::DoesNotCompile(
+                "src/d.c:3:30: error: use of undeclared identifier 'no\x1b[1mpe'".into()
+            )
+        );
+        assert_eq!(
+            compile.refusal("u-x").unwrap(),
+            "`u-x` cannot be tested yet: its C does not compile as its test builds it — \
+             src/d.c:3:30: error: use of undeclared identifier 'no?[1mpe'"
+        );
+        assert_eq!(
+            read_compile_failure("cc failed (exit status: 1):\n\n  cc: fatal thing\n"),
+            TestLink::DoesNotCompile("cc: fatal thing".into())
+        );
+        assert_eq!(
+            read_compile_failure("cc failed (exit status: 1):\n"),
+            TestLink::DoesNotCompile("the compiler said nothing more".into())
+        );
+        let long = read_compile_failure(&format!("x.c:1:1: error: {}\n", "y".repeat(500)));
+        let TestLink::DoesNotCompile(line) = &long else {
+            panic!("{long:?}");
+        };
+        assert_eq!(line.chars().count(), TEST_LINK_LINE_CHARS + 1);
+        assert!(line.ends_with('…'));
     }
 
     fn out(stdout: &[u8], stderr: &[u8]) -> RunOutput {

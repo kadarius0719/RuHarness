@@ -39,6 +39,12 @@ fn write(path: &Path, text: &str) {
 
 /// The program, scanned and planned.
 fn program(tag: &str) -> PathBuf {
+    program_with(tag, &[])
+}
+
+/// The program with `extra` source files beside its own, scanned and
+/// planned.
+fn program_with(tag: &str, extra: &[(&str, &str)]) -> PathBuf {
     let t = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("test-link-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
@@ -68,7 +74,10 @@ fn program(tag: &str) -> PathBuf {
             "#include <stdio.h>\n#include \"a.h\"\n#include \"c.h\"\n\
              int main(void) { printf(\"%d\\n\", a_read(c_next(2))); return 0; }\n",
         ),
-    ] {
+    ]
+    .iter()
+    .chain(extra)
+    {
         write(&t.join("src").join(name), text);
     }
     let target = t.to_str().unwrap();
@@ -176,5 +185,148 @@ fn a_piece_that_links_is_asked_as_before() {
             "{unit}"
         );
     }
+    let _ = std::fs::remove_dir_all(&t);
+}
+
+/// C that does not compile as the test builds it: refused before any
+/// question too, with the compiler's first error line (machine paths
+/// scrubbed), the same exit and event as the link refusal, and nothing
+/// left in the piece's records.
+#[test]
+fn a_piece_whose_c_does_not_compile_is_refused_before_any_question() {
+    let t = program_with(
+        "nocompile",
+        &[
+            ("d.h", "int d_bad(int x);\n"),
+            (
+                "d.c",
+                "#include \"d.h\"\nint d_bad(int x) { return x + not_declared_anywhere; }\n",
+            ),
+        ],
+    );
+    let target = t.to_str().unwrap();
+    let lead = "`u-d` cannot be tested yet: its C does not compile as its test builds it — ";
+    let check = |sentence: &str| {
+        assert!(sentence.starts_with(lead), "{sentence}");
+        assert!(sentence.contains("error:"), "{sentence}");
+        assert!(sentence.contains("not_declared_anywhere"), "{sentence}");
+        assert!(!sentence.contains(target), "a machine path: {sentence}");
+        assert!(!sentence.contains('\n'), "{sentence}");
+    };
+    let r = gen_driver(target, "u-d", false);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    let sentence = r
+        .stderr
+        .trim_end()
+        .strip_prefix("error: ")
+        .unwrap_or_else(|| panic!("{}", r.stderr));
+    check(sentence);
+    assert!(!t.join("migration/units/u-d").exists());
+
+    let r = gen_driver(target, "u-d", true);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    let evs = events(&r);
+    let error = evs.iter().find(|e| e["k"] == "error").expect("error event");
+    assert_eq!(error["kind"], "harness", "{error}");
+    check(error["message"].as_str().unwrap());
+    assert_eq!(evs.last().unwrap()["exit"], 1);
+    assert!(!evs.iter().any(|e| e["k"] == "awaiting"), "{}", r.stdout);
+    assert!(!t.join("migration/units/u-d").exists());
+    let _ = std::fs::remove_dir_all(&t);
+}
+
+/// The chat's request for `unit`'s test program, answered "no test program
+/// can be written": the try ends blocked.
+fn answer_blocked(t: &Path, unit: &str) {
+    let target = t.to_str().unwrap();
+    let args = |extra: &[String]| {
+        let mut args: Vec<String> = [
+            "gen-driver",
+            unit,
+            "--target",
+            target,
+            "--provider=external",
+            "--model=m",
+            "--requester=chat",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        args.extend_from_slice(extra);
+        args
+    };
+    let run = |args: Vec<String>| harness(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let r = run(args(&[]));
+    assert!(r.stderr.contains("awaiting response"), "{}", r.stderr);
+    let chat = t
+        .join("migration/units")
+        .join(unit)
+        .join("driver-traces/chat");
+    let key = std::fs::read_dir(&chat)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .find_map(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .strip_suffix(".request.json")
+                .map(str::to_string)
+        })
+        .expect("a request");
+    let answer = t.join(format!("answer-{unit}.txt"));
+    std::fs::write(&answer, "<blocked>no test program can check it</blocked>\n").unwrap();
+    let r = run(args(&[
+        format!("--answer={}", answer.display()),
+        format!("--answer-key={key}"),
+    ]));
+    assert!(
+        r.stdout.contains("blocked") || r.stderr.contains("blocked"),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+}
+
+/// Which pieces `state status` says stay C for lack of a test program.
+fn stays_c(t: &Path) -> Vec<String> {
+    let r = harness(&["--json", "state", "status", "--target", t.to_str().unwrap()]);
+    events(&r)
+        .into_iter()
+        .filter(|e| e["k"] == "unit" && e["no_test_possible"] == true)
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Through the real commands: an answer "no test program can be written"
+/// holds only for what the piece's test was linked with. `u-b` links
+/// nothing else and `u-c` links `u-b` (recorded with the try); a plan that
+/// gives `u-b` a piece it needs makes both ordinary pieces again (`u-c`'s
+/// test now links `u-a` too, through `u-b`).
+#[test]
+fn a_blocked_answer_holds_only_for_what_the_test_linked() {
+    let t = program("bound");
+    answer_blocked(&t, "u-b");
+    answer_blocked(&t, "u-c");
+    let record = |unit: &str| -> serde_json::Value {
+        let dir = t.join("migration/units").join(unit).join("driver-attempts");
+        let entry = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+        serde_json::from_str(&std::fs::read_to_string(entry.path().join("attempt.json")).unwrap())
+            .unwrap()
+    };
+    assert_eq!(record("u-b")["outcome"], "blocked");
+    assert!(record("u-b").get("linked").is_none());
+    assert_eq!(record("u-c")["outcome"], "blocked");
+    assert_eq!(record("u-c")["linked"], serde_json::json!(["u-b"]));
+    assert_eq!(stays_c(&t), ["u-b", "u-c"]);
+
+    // A new plan gives u-b a piece it needs: both are asked again.
+    let plan_path = t.join("migration/plan.toml");
+    let plan = std::fs::read_to_string(&plan_path).unwrap();
+    let edited = plan.replacen("id = \"u-b\"\n", "id = \"u-b\"\nneeds = [\"u-a\"]\n", 1);
+    assert_ne!(plan, edited);
+    std::fs::write(&plan_path, edited).unwrap();
+    assert_eq!(stays_c(&t), Vec::<String>::new());
+    // The plan as it was: both answers hold again.
+    std::fs::write(&plan_path, plan).unwrap();
+    assert_eq!(stays_c(&t), ["u-b", "u-c"]);
     let _ = std::fs::remove_dir_all(&t);
 }

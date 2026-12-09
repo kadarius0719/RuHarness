@@ -244,20 +244,51 @@ pub fn newest_driver_attempt<'a>(
     })
 }
 
+/// The ids of the other pieces `unit`'s test program links today
+/// ([`crate::deps::transitive`] under `plan`, in its order) — what a driver
+/// attempt records as its `linked`. `None` when it cannot be worked out (an
+/// invalid plan). The plan is not consulted for a unit that neither
+/// depends on nor needs anything: that list is empty.
+pub fn linked_ids(plan: &Plan, unit: &Unit) -> Option<Vec<String>> {
+    crate::deps::transitive(plan, unit)
+        .ok()
+        .map(|units| units.into_iter().map(|u| u.id.clone()).collect())
+}
+
 /// The unit stays C for lack of a test program: it is `pending`, does not
 /// hold `main` (that state wins), has no test program today
 /// (`test_program`, see [`test_program_present`]), none of its driver
 /// attempts (`driver_attempts`) is in progress (a waiting question wins),
 /// and the newest of them ([`newest_driver_attempt`]) ended `blocked` on
-/// today's C (its `unit_source` is the plan's `source_hash`): the model,
-/// asked for its test program, answered that none can check it. Read from
-/// what is recorded, never written: once the C changes or a test program
-/// appears, it is an ordinary piece again.
+/// today's C (its `unit_source` is the plan's `source_hash`) and with the
+/// test linked as it is linked today (its `linked` is `linked_now`, see
+/// [`linked_ids`]; `None`, not known, binds nothing): the model, asked for
+/// its test program, answered that none can check it. Read from what is
+/// recorded, never written: once the C changes, the plan gives the piece
+/// other pieces to link with, or a test program appears, it is an ordinary
+/// piece again. (A record from before `linked` existed reads as linked
+/// with nothing: it holds only while the piece's test links nothing else.)
 pub fn no_test_possible(
     ledger: &Ledger,
     unit: &Unit,
     test_program: bool,
     driver_attempts: &[attempts::AttemptRecord],
+    linked_now: Option<&[String]>,
+) -> bool {
+    blocked_on_today(ledger, unit, test_program, driver_attempts, || {
+        linked_now.map(<[String]>::to_vec)
+    })
+}
+
+/// [`no_test_possible`] with today's link worked out (`linked_now`) only
+/// when everything else already says yes: a refresh asks it of every piece,
+/// and only a blocked one needs it.
+fn blocked_on_today(
+    ledger: &Ledger,
+    unit: &Unit,
+    test_program: bool,
+    driver_attempts: &[attempts::AttemptRecord],
+    linked_now: impl FnOnce() -> Option<Vec<String>>,
 ) -> bool {
     unit.status == UnitStatus::Pending
         && !unit.holds_main()
@@ -267,19 +298,41 @@ pub fn no_test_possible(
             a.outcome == "blocked"
                 && !unit.source_hash.is_empty()
                 && a.unit_source == unit.source_hash
+                && linked_now().is_some_and(|now| now == a.linked)
         })
 }
 
-/// [`no_test_possible`] from the ledger: the unit's driver attempts read
-/// (an unreadable one reads as none, as the cockpit shows it) and its test
-/// program looked for under the ledger's target root.
-pub fn no_test_possible_now(ledger: &Ledger, unit: &Unit) -> bool {
+/// [`no_test_possible`] from the ledger under `plan` (what the caller
+/// already holds): the unit's driver attempts read (an unreadable one reads
+/// as none, as the cockpit shows it), its test program looked for under
+/// the ledger's target root, and today's link worked out from `plan`.
+pub fn no_test_possible_in(ledger: &Ledger, plan: &Plan, unit: &Unit) -> bool {
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
-    no_test_possible(
+    blocked_on_today(
         ledger,
         unit,
         test_program_present(ledger.target_root(), unit),
         &driver_attempts,
+        || linked_ids(plan, unit),
+    )
+}
+
+/// [`no_test_possible_in`] for a caller that holds no plan: the plan file
+/// is read only when it matters — the newest try was blocked and the unit
+/// depends on or needs another piece (else its test links nothing else).
+/// A plan that cannot be read binds nothing.
+pub fn no_test_possible_now(ledger: &Ledger, unit: &Unit) -> bool {
+    let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
+    blocked_on_today(
+        ledger,
+        unit,
+        test_program_present(ledger.target_root(), unit),
+        &driver_attempts,
+        || match crate::deps::plan_for(ledger, unit) {
+            Ok(None) => Some(Vec::new()),
+            Ok(Some(plan)) => linked_ids(&plan, unit),
+            Err(_) => None,
+        },
     )
 }
 
@@ -458,20 +511,23 @@ impl UnitReport {
 /// (docs/CLI-HARDENING.md §1 "What a lock-free reader can see").
 ///
 /// `features` is today's digests ([`crate::features::FeaturesNow::compute`],
-/// once per read), `None` without a features file.
+/// once per read), `None` without a features file. `plan` is the plan
+/// `unit` was read from (the caller's, read once for every unit): what its
+/// test links today is worked out from it.
 pub fn unit_report(
     ctx: &TargetContext,
     ledger: &Ledger,
     facts: &crate::Facts,
+    plan: &Plan,
     unit: &Unit,
     features: Option<&crate::features::FeaturesNow>,
 ) -> Result<UnitReport, Error> {
-    let mut report = compute(ctx, ledger, facts, unit, features)?;
+    let mut report = compute(ctx, ledger, facts, plan, unit, features)?;
     if report.contradiction || !report.verdict.stale.is_empty() {
         // Phase two: the plan entry and the verdict, re-read.
         let plan = Plan::load(&ledger.plan_path())?;
         let again = match plan.units.iter().find(|u| u.id == unit.id) {
-            Some(fresh_unit) => compute(ctx, ledger, facts, fresh_unit, features)?,
+            Some(fresh_unit) => compute(ctx, ledger, facts, &plan, fresh_unit, features)?,
             None => report.clone(),
         };
         report = again;
@@ -556,6 +612,7 @@ fn compute(
     ctx: &TargetContext,
     ledger: &Ledger,
     facts: &crate::Facts,
+    plan: &Plan,
     unit: &Unit,
     features: Option<&crate::features::FeaturesNow>,
 ) -> Result<UnitReport, Error> {
@@ -682,7 +739,7 @@ fn compute(
         holds_main: unit.holds_main(),
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
-        no_test_possible: source_fresh && no_test_possible_now(ledger, unit),
+        no_test_possible: source_fresh && no_test_possible_in(ledger, plan, unit),
     })
 }
 
@@ -778,6 +835,11 @@ fn changed(
 mod tests {
     use super::*;
 
+    /// A plan with no units: what a unit that links nothing is read under.
+    fn empty_plan() -> Plan {
+        Plan::parse(std::path::Path::new("plan.toml"), "schema_version = 1\n").expect("plan")
+    }
+
     /// A target over `root` with this `harness.toml` text.
     fn target(root: &std::path::Path, body: &str) -> TargetContext {
         let config: crate::TargetConfig = toml::from_str(&format!("{body}\n")).expect("config");
@@ -847,7 +909,7 @@ mod tests {
                 .expect("stored");
         };
         let stale = |ctx: &TargetContext| -> Vec<String> {
-            compute(ctx, &ledger, &facts, &unit, None)
+            compute(ctx, &ledger, &facts, &empty_plan(), &unit, None)
                 .expect("report")
                 .verdict
                 .stale
@@ -920,7 +982,7 @@ mod tests {
                 .expect("stored");
         };
         let exports = |unit: &Unit| -> bool {
-            compute(&ctx, &ledger, &facts, unit, None)
+            compute(&ctx, &ledger, &facts, &empty_plan(), unit, None)
                 .expect("report")
                 .verdict
                 .stale
@@ -1063,7 +1125,7 @@ mod tests {
         Verdict::new("u", inputs, Vec::new())
             .store(&ledger.verdict_latest_path("u"))
             .expect("stored");
-        let now = || compute(&ctx, &ledger, &facts, &unit, None).expect("report");
+        let now = || compute(&ctx, &ledger, &facts, &empty_plan(), &unit, None).expect("report");
         assert!(now().source_fresh);
         assert!(now().verdict.stale.is_empty(), "{:?}", now().verdict.stale);
         // b.c's header moves nothing of a's; a's moves both.
@@ -1294,7 +1356,21 @@ mod tests {
     /// A driver attempt of `unit` stored under the ledger, its
     /// `attempt.json` written at `at` seconds past the epoch.
     fn driver_try(ledger: &Ledger, unit: &str, id: &str, outcome: &str, source: &str, at: u64) {
+        driver_try_linked(ledger, unit, id, outcome, source, at, &[]);
+    }
+
+    /// [`driver_try`] whose test was linked with `linked`.
+    fn driver_try_linked(
+        ledger: &Ledger,
+        unit: &str,
+        id: &str,
+        outcome: &str,
+        source: &str,
+        at: u64,
+        linked: &[&str],
+    ) {
         let record = attempts::AttemptRecord {
+            linked: linked.iter().map(|s| s.to_string()).collect(),
             features: String::new(),
             program: String::new(),
             schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
@@ -1437,6 +1513,106 @@ mod tests {
             500,
         );
         assert!(!no_test_possible_now(&ledger, &plain));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The answer "no test program can be written" holds only while the
+    /// piece's test links what it linked when the model answered
+    /// (docs/BEYOND-LEAVES-DESIGN.md, the u-node run of 2026-12-09): an old
+    /// answer, recorded before tries said what they linked, holds while the
+    /// test links nothing else; a plan that gives the piece a piece it
+    /// needs makes it an ordinary piece again, to be asked anew.
+    #[test]
+    fn a_blocked_answer_holds_only_for_what_the_test_linked() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-notest-linked-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let plan_of = |bench_extra: &str, cmark_extra: &str| -> Plan {
+            let text = format!(
+                "schema_version = 1\n\n\
+                 [[unit]]\nid = \"u-bench\"\nstatus = \"pending\"\nfiles = [\"bench.c\"]\n\
+                 symbols = [\"bench\"]\nsource_hash = \"blake3:today\"\n{bench_extra}\n\
+                 [[unit]]\nid = \"u-cmark\"\nstatus = \"pending\"\nfiles = [\"cmark.c\"]\n\
+                 symbols = [\"cmark\"]\n{cmark_extra}\n\
+                 [[unit]]\nid = \"u-alloc\"\nstatus = \"pending\"\nfiles = [\"alloc.c\"]\n\
+                 symbols = [\"alloc\"]\n"
+            );
+            std::fs::create_dir_all(ledger.plan_path().parent().expect("dir")).expect("dir");
+            std::fs::write(ledger.plan_path(), &text).expect("plan written");
+            Plan::parse(std::path::Path::new("plan.toml"), &text).expect("plan")
+        };
+        let holds = |plan: &Plan| {
+            let unit = plan.unit("u-bench").expect("u-bench");
+            let in_plan = no_test_possible_in(&ledger, plan, unit);
+            // The plan file holds the same plan: both read it alike.
+            assert_eq!(no_test_possible_now(&ledger, unit), in_plan);
+            in_plan
+        };
+
+        // Linked with nothing, answered before tries recorded their link.
+        let alone = plan_of("", "");
+        driver_try(
+            &ledger,
+            "u-bench",
+            "d-000000000001",
+            "blocked",
+            "blake3:today",
+            1_000,
+        );
+        assert!(
+            holds(&alone),
+            "an old answer holds while nothing else is linked"
+        );
+
+        // A new plan: the piece needs u-cmark (a variable it reads).
+        let needs = plan_of("needs = [\"u-cmark\"]\n", "");
+        assert_eq!(
+            linked_ids(&needs, needs.unit("u-bench").expect("unit")),
+            Some(vec!["u-cmark".to_string()])
+        );
+        assert!(
+            !holds(&needs),
+            "asked again after the plan changed its link"
+        );
+
+        // Asked again under that plan, the model answered blocked again.
+        driver_try_linked(
+            &ledger,
+            "u-bench",
+            "d-000000000002",
+            "blocked",
+            "blake3:today",
+            2_000,
+            &["u-cmark"],
+        );
+        assert!(holds(&needs));
+        // …which no longer holds under the old plan either.
+        assert!(!holds(&alone));
+
+        // The link changes again: u-cmark now calls u-alloc, which the
+        // piece's test therefore links too.
+        let deeper = plan_of("needs = [\"u-cmark\"]\n", "depends_on = [\"u-alloc\"]\n");
+        assert_eq!(
+            linked_ids(&deeper, deeper.unit("u-bench").expect("unit")),
+            Some(vec!["u-alloc".to_string(), "u-cmark".to_string()])
+        );
+        assert!(!holds(&deeper));
+
+        // What it links now unknown (an invalid plan): the answer binds
+        // nothing.
+        let records = attempts::load_unit_driver_attempts(&ledger, "u-bench").expect("records");
+        let unit = needs.unit("u-bench").expect("unit");
+        assert!(no_test_possible(
+            &ledger,
+            unit,
+            false,
+            &records,
+            Some(&["u-cmark".to_string()])
+        ));
+        assert!(!no_test_possible(&ledger, unit, false, &records, None));
         let _ = std::fs::remove_dir_all(&root);
     }
 
