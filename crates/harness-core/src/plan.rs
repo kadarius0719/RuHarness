@@ -694,18 +694,59 @@ fn variable_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Ve
 /// Write a unit's `needs`, `uses_variables` and `uses_functions` (what its
 /// compiled files need that other pieces define,
 /// [`crate::planner::keep_needed`]): each written when non-empty and its key
-/// removed when empty, so a plan with none stays byte for byte as it was.
-fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit) {
+/// removed when empty, so a plan with none stays byte for byte as it was. A
+/// list that changed gets a change line in words: these lists decide what a
+/// piece's test links and what its Rust may name, so a Plan that changed
+/// only them must not read "no changes".
+fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<String>) {
     for (key, now) in [
         ("needs", &cu.needs),
         ("uses_variables", &cu.uses_variables),
         ("uses_functions", &cu.uses_functions),
     ] {
+        let before: Vec<String> = t
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if &before != now {
+            changes.push(needs_change_words(&cu.id, key, now));
+        }
         if now.is_empty() {
             t.remove(key);
         } else {
             t[key] = toml_edit::value(str_array(now));
         }
+    }
+}
+
+/// The change line of one of [`needs_fields`]'s lists, in words.
+fn needs_change_words(id: &str, key: &str, now: &[String]) -> String {
+    let names = now.join(", ");
+    match (key, now.is_empty()) {
+        ("needs", false) => format!(
+            "unit {id}: its C needs a name that {names} define(s) — its test and its Rust are \
+             linked with it"
+        ),
+        ("needs", true) => format!("unit {id}: its C no longer needs another piece linked in"),
+        ("uses_variables", false) => format!(
+            "unit {id}: its C uses the variable(s) {names} of other pieces — its Rust may name \
+             them"
+        ),
+        ("uses_variables", true) => {
+            format!("unit {id}: its C no longer uses a variable of another piece")
+        }
+        (_, false) => format!(
+            "unit {id}: its C uses function(s) of other pieces through its headers ({names}) — \
+             its Rust may call them"
+        ),
+        (_, true) => format!(
+            "unit {id}: its C no longer uses a function of another piece through its headers"
+        ),
     }
 }
 
@@ -867,7 +908,7 @@ pub fn reconcile_to_string(
                 t["interface"] = toml_edit::value(str_array(&cu.interface));
                 build_fields(t, cu, &mut changes);
                 t["depends_on"] = toml_edit::value(str_array(&cu.depends_on));
-                needs_fields(t, cu);
+                needs_fields(t, cu, &mut changes);
                 t["source_hash"] = toml_edit::value(cu.source_hash.as_str());
             }
             None => {
@@ -880,7 +921,8 @@ pub fn reconcile_to_string(
                 t["interface"] = toml_edit::value(str_array(&cu.interface));
                 build_fields(&mut t, cu, &mut changes);
                 t["depends_on"] = toml_edit::value(str_array(&cu.depends_on));
-                needs_fields(&mut t, cu);
+                // A new unit's one line is "added": its lists are not news.
+                needs_fields(&mut t, cu, &mut Vec::new());
                 t["test_strategy"] = toml_edit::value("");
                 t["done_criteria"] = toml_edit::value("");
                 changes.push(format!("unit {}: added (pending)", cu.id));
@@ -1143,8 +1185,25 @@ mod tests {
         cu.needs = vec!["u-b".into()];
         cu.uses_variables = vec!["shared".into()];
         cu.uses_functions = vec!["_b_scan".into()];
-        let (text, _) =
+        let (text, said) =
             reconcile_to_string(path, Some(old), "t", &[cu.clone(), other.clone()]).unwrap();
+        // A Plan that changed only these lists says so, in words.
+        assert_eq!(
+            said,
+            [
+                "unit u-a: its C needs a name that u-b define(s) — its test and its Rust are \
+                 linked with it",
+                "unit u-a: its C uses the variable(s) shared of other pieces — its Rust may \
+                 name them",
+                "unit u-a: its C uses function(s) of other pieces through its headers \
+                 (_b_scan) — its Rust may call them",
+                "unit u-b: added (pending)",
+            ]
+        );
+        let (again, said) =
+            reconcile_to_string(path, Some(&text), "t", &[cu.clone(), other.clone()]).unwrap();
+        assert_eq!(again, text);
+        assert!(said.is_empty(), "{said:?}");
         let plan = Plan::parse(path, &text).unwrap();
         assert_eq!(plan.units[0].needs, ["u-b"]);
         assert_eq!(plan.units[0].uses_variables, ["shared"]);
@@ -1153,7 +1212,15 @@ mod tests {
         cu.needs.clear();
         cu.uses_variables.clear();
         cu.uses_functions.clear();
-        let (back, _) = reconcile_to_string(path, Some(&text), "t", &[cu, other]).unwrap();
+        let (back, said) = reconcile_to_string(path, Some(&text), "t", &[cu, other]).unwrap();
+        assert_eq!(
+            said,
+            [
+                "unit u-a: its C no longer needs another piece linked in",
+                "unit u-a: its C no longer uses a variable of another piece",
+                "unit u-a: its C no longer uses a function of another piece through its headers",
+            ]
+        );
         assert!(
             !back.contains("needs")
                 && !back.contains("uses_variables")
