@@ -192,8 +192,9 @@ chat. What it does, and what differs from the design above:
   of its own: `y: each green piece is accepted at once, through Accept's own checks (left red
   if they fail). At the end, the pieces not yet checked on the program as it then stands are
   re-checked.`, `l: each green piece waits for your Accept.`, then `A piece that does not go
-  green is left red, and the run goes on.` When pieces already have a green try, one line says so: `2 pieces already have a green try waiting for your
-  Accept: the run leaves them to you.` (`1 piece already has … the run leaves it to you.`).
+  green is left red, and the run goes on.` When pieces already have a green try, one line
+  says so: `2 pieces already have a green try waiting for your Accept: the run leaves them to
+  you.` (`1 piece already has … the run leaves it to you.`).
 - **The Accept.** Once task 1 decides a piece green with accepting on, the run accepts exactly
   that try (the one it made for this piece, never one from before its message) with the argv a
   person's Accept builds (`act_argv(Act::Accept)`: `promote <piece> <try>`), refused if that argv
@@ -224,6 +225,77 @@ chat. What it does, and what differs from the design above:
   pieces are in Rust and accepted; M were left red.`; a stop line ends `N pieces were accepted;
   M were left red.`, plus `u-x went green and waits for your Accept.` when the run stopped before
   the Accept of a green piece began. With `l`, every word of task 1 is unchanged.
+
+## Going on: one piece's trouble never ends the run (revision, 2026-12-09)
+
+The first real run (cmark, 2026-12-09) accepted three pieces and then ended at the fourth with
+"an error: failed (exit 10)": the model had answered that no test program could be written for
+that piece, which is an ordinary result for one piece, and thirteen pieces were left untried.
+The person's word the same day: "we need to think about how we don't stop things from
+continuing to run, failing gracefully if needed". This section replaces the stop list above.
+
+**The rule.** A run ends for one of three kinds of reason, and for nothing else:
+
+1. *The person:* Esc; their own message to the chat; New chat; `[Stop]` or Ctrl-C; Quit;
+   leaving the tool's screen.
+2. *The run itself cannot go on:* the chat cannot be used at all (not installed, not signed
+   in, the harness's tools not connected); the plan is out of date; a message the cockpit did
+   not send reached the chat. The Claude subscription's usage limit is of this kind too, but
+   it pauses the run instead of ending it (below).
+3. *The breaker:* three pieces in a row not moved after the model worked on them ("something
+   may be wrong with the setup"). Three, not two as built: with one piece in four or five
+   failing for its own reasons, two in a row happens by chance in most long runs.
+
+**Everything else is one piece's trouble.** The piece is *not moved*, its reason is kept in
+plain words, and the run goes on with the next piece:
+
+- its test program could not be made (the checks refused it after the harness's repairs, the
+  model answered that none can be written, it did not build);
+- its Rust did not go green, or its Accept did not hold or was refused by a gate;
+- any command of the piece failed (a harness error is a reason, never a bare exit code);
+- the chat asked for something the run does not do (the run declines it and the chat is told
+  so), a gate refused what it asked, it withdrew its ask, its reply ended in an error, it
+  ended its turn with the try unanswered, or it said nothing for 15 minutes (the run stops
+  that chat);
+- the chat ended by itself.
+
+"Left red" becomes **not moved** everywhere (the status line, the end line, the report): a
+piece with no test program has no Rust to be red. `set aside` stays the plan's own word.
+
+**A fresh chat per piece** (task 3, now part of this): whatever state a piece left the chat
+in, the next piece starts a new one, so recovery is one mechanism and not one per cause. The
+real run gave the second reason: the fourth piece's reply cost $5.42 in a chat that already
+carried three pieces.
+
+**Nothing is asked of the model that the harness already knows cannot work.** A piece the
+harness can see it cannot test (today: its C reads a variable that no file in its test's link
+defines) is passed over before any model call, with the reason, at no cost, and does not count
+for the breaker.
+
+**The usage limit pauses the run.** When the chat reports that the Claude subscription's
+limit is reached and says when it resets, the run waits and goes on by itself at that time:
+`Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 · Esc
+ends it`. The piece in hand is not moved and is tried again first. With no reset time the run
+ends with the words and the way out.
+
+**What the person reads at the end.** One line (`The plan run is done: 12 pieces accepted; 5
+not moved — r opens the report`) and the report (task 4): one row per piece not moved, its
+reason in one sentence and its way out. Each piece's own card says the same about itself.
+
+**What rust-anything does (read on the web, 2026-12-09), and what we take.** It has no
+unattended loop: its `go` ports one function, and on any failure leaves it off and ends; going
+on to the next is the agent's or the person's job, from a map file with three states (open,
+claimed, done). What it does well around a single item is what we copy: every item it cannot
+port gets exactly one stated reason before anything runs, and is never picked; every attempt
+is bounded (three rounds, a stall rule, a timeout that kills the whole process group and
+names what hung); a crash is a recorded result, not the end of the run; records are written
+whole or not at all; each run ends by saying what needs the person and why. From that: a
+piece has a time limit of its own (30 minutes: the run stops that chat, the piece is not
+moved, the reason says so), and the report's first section is "what needs you".
+
+Build order from here: (a) not moved and go on, the breaker at three, the run declining an
+ask it does not do, the words; (b) a fresh chat per piece, the silent or ended chat, the time
+limit, time and usage per piece; (c) the report; (d) the pause at the usage limit.
 
 ## Not known yet
 

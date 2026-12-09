@@ -123,6 +123,48 @@ last check never looked at, with Re-check. Its card counts and names its shared 
 `harness promote`, `bench` and the other users of the try binding are unchanged: promote judges
 the try again anyway. SCHEMAS "Verdict and driver-validation additions" is the contract.
 
+**Design 2026-12-09: what a piece needs that another piece defines.** The first real plan run
+stopped at cmark's `u-node`: `node.c` reads `DEFAULT_MEM_ALLOCATOR`, which `cmark.c` defines.
+The plan gave the piece no dependency (dependencies are calls), its test linked `node.c` alone,
+the variable was missing, the model defined it in the test program, the shape check rightly
+refused that, and the model answered that no test program can be written: eight minutes and
+$5.42 for a wall the harness could have seen. rust-anything (read again that day, on the web
+only) never meets this wall: it builds the whole original program without `main` into one
+library and tests every function against it. We take the idea and keep it narrow, because
+"a piece is out of date when something it links changed" must stay true and cheap:
+
+- **The rule becomes: a piece's test links everything the piece needs.** Beside `depends_on`
+  (the pieces it calls, which also orders the plan and merges call cycles), the plan gives a
+  piece `needs`: the other pieces that define a symbol its compiled files need and that
+  `depends_on` does not already bring — a variable it reads, a function it names without
+  calling. The source is the project map's `needed_symbols` per compiled file (the linker's
+  own truth: it sees through macros, which the scan's call refs cannot). Every build the
+  judge makes for the piece links `depends_on` and `needs`, each followed through its own
+  `depends_on` and `needs`; the piece itself and the piece that holds `main` are never added
+  (what calls back into the piece under test is answered by the piece under test, as in the
+  program). A cycle through a variable therefore merges nothing: `node.c`, `blocks.c` and
+  `cmark.c` stay three pieces.
+- **`uses_variables`** names the variables of other pieces a piece's files need (`u-node`:
+  `DEFAULT_MEM_ALLOCATOR`; seven cmark pieces: `cmark_strbuf__initbuf`). The test-program
+  request says the test is linked with them and must not define them. The Rust request gives
+  their declarations and one form: `extern "C" { pub static mut NAME: CType; }` in
+  `src/ffi.rs`, the address taken with `&raw const` / `&raw mut`, never a definition; the
+  source rule allows exactly these names in a foreign block, and "same exports" already
+  refuses a piece that defines one.
+- **With no project map** (an older project) nothing is known, and nothing changes.
+- **A check before any model call**, for this wall and any like it: before a test program is
+  asked for, the judge links the piece as its test will be linked, with an empty `main`. If
+  that does not link, no model is asked and the command says what is missing: `u-node cannot
+  be tested yet: its C needs DEFAULT_MEM_ALLOCATOR, which nothing its test links defines`.
+- **An answer "no test program can be written" is bound to what the test was linked with.**
+  The piece reads `stays C (no test found)` only while its `depends_on`, `needs` and
+  `uses_variables` are what they were when the model answered; after a plan that changes
+  them it is asked again.
+
+Order of work: (1) the check before the model call; (2) `needs` and `uses_variables` in the
+plan and the link; (3) the requests' words and the bound answer; (4) the Rust source rule for
+a variable of another piece.
+
 ## 4. Freshness: a changed callee makes the caller out of date
 
 A verdict's inputs (`oracle-latest.json`, SCHEMAS "verdict inputs") gain `dependencies`: the
