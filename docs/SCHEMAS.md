@@ -1080,8 +1080,12 @@ differs from the pinned run, or it fails/times out).
 
 **Mutation adequacy.** Sites: every operator site in function bodies of the unit's
 `.c` files (outside preprocessor conditionals) — `arith relational logical bitwise
-shift literal not-delete cast-delete signedness string-literal` — plus
-`table-element` in file-scope initializer lists. Sampling (no RNG): each unit symbol
+shift literal literal-zero not-delete cast-delete signedness string-literal` — plus
+`table-element`: an integer literal that is an entry of an initializer list, at file
+scope or in a function's own table, with every bit of its value flipped (`0` → `255`,
+`128` → `127`; since 2026-12-09, it was `n+1` and file scope only: a table is read
+through masks as often as by value, and `n+1` changes a bit such code may never read).
+A function's table entry gets that one mutant, not `literal` and `literal-zero`. Sampling (no RNG): each unit symbol
 first gets up to `ceil((max/2)/|symbols|)` of its own body's mutants in
 blake3-key order, the rest of the budget fills from all mutants. **Trivial Compiler
 Equivalence**: a mutant whose `-c` object is byte-identical to the original file's is

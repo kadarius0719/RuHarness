@@ -349,7 +349,11 @@ Result: `DriverValidation` record (below). Green iff all pass.
   function bodies of the unit's `.c` files only; operators: arithmetic `+ - * / %`
   swaps, relational `< <= > >= == !=` swaps, logical `&& ||` swap, bitwise `& | ^`
   swaps, shift `<< >>` swap, integer-literal `n → n+1` and, since 2026-10-27, `n → 0` for a nonzero literal (a flag passed as `1` is only flipped by zero), unary `!`
-  deletion. Each mutant = (file, byte range, replacement, operator, line, enclosing
+  deletion. Since 2026-12-09 an entry of an initializer list (a table, in a function or
+  at file scope) is one `table-element` mutant with every bit of its value flipped, not
+  `n+1`: cmark's `scanners.c` (re2c's bitmaps, read as `yybm[c] & 64`) had ten of eleven
+  survivors that no test program could kill, `128` → `129` in a bit nothing reads; with
+  the flip the same test program killed 22 of 23. Each mutant = (file, byte range, replacement, operator, line, enclosing
   function). Ordered by blake3(file ‖ start ‖ operator ‖ replacement); the first
   `max_mutants` (default 24, clamp ≤ 64) are sampled — deterministic, no RNG.
 - Each mutant: the mutated file is written to the build dir, compiled with `-I` the

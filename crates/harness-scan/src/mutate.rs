@@ -19,12 +19,13 @@
 //! | `not-delete` | unary `!x` | `x` |
 //! | `cast-delete` | `(T)x` | `x` |
 //! | `signedness` | `unsigned`/`signed` keyword of a body declaration; plain `char` there | `unsigned`↔`signed`; `char`→`unsigned char` |
-//! | `table-element` | integer literal in a FILE-SCOPE initializer list | `n`→`n+1` (`function` = `""`) |
+//! | `table-element` | integer literal that is an entry of an initializer list: any literal in a FILE-SCOPE list (`function` = `""`), and in a function body the entries themselves | every bit of `n` flipped, within the 8, 16, 32 or 64 bits the value needs (`0`→`255`, `128`→`127`); format and suffix kept. A body's entry gets this one mutant, not `literal` and `literal-zero`: a table is read through masks as often as by value, and `n+1` changes one low bit such code may never read (re2c's `yybm[c] & 64`; the cmark run of 2026-12-09) |
 //! | `string-literal` | first content byte of a body string literal, when ASCII alphanumeric | next alnum, wrapping `z`→`a`, `Z`→`A`, `9`→`0` |
 //!
 //! Scope rules:
-//! - every class except `table-element` applies only inside function bodies,
-//!   and such sites carry the enclosing function's (raw) name;
+//! - every class applies inside function bodies, and such sites carry the
+//!   enclosing function's (raw) name; at file scope only `table-element`
+//!   applies;
 //! - nothing inside a preprocessor construct is mutated — directive lines
 //!   AND the bodies of `#if`/`#ifdef` blocks, since without preprocessing it
 //!   is unknowable whether a conditional branch is compiled at all (a
@@ -190,6 +191,17 @@ impl Sites<'_> {
                     );
                 }
             }
+            "number_literal" if is_table_element(node) => {
+                if let Some(flipped) = flip_int_literal(self.text(node)) {
+                    self.push(
+                        node.start_byte(),
+                        node.end_byte(),
+                        &flipped,
+                        "table-element",
+                        function,
+                    );
+                }
+            }
             "number_literal" => {
                 if let Some(bumped) = bump_int_literal(self.text(node)) {
                     self.push(
@@ -297,11 +309,11 @@ impl Sites<'_> {
             return;
         }
         if kind == "number_literal" {
-            if let Some(bumped) = bump_int_literal(self.text(node)) {
+            if let Some(flipped) = flip_int_literal(self.text(node)) {
                 self.push(
                     node.start_byte(),
                     node.end_byte(),
-                    &bumped,
+                    &flipped,
                     "table-element",
                     "",
                 );
@@ -350,6 +362,74 @@ fn next_alnum(b: u8) -> Option<u8> {
         b'a'..=b'y' | b'A'..=b'Y' | b'0'..=b'8' => Some(b + 1),
         _ => None,
     }
+}
+
+/// Whether the integer literal `node`, inside a function body, is an entry
+/// of an initializer list (a table the function declares: `static const
+/// unsigned char yybm[] = { 0, 128, … }`): the literal itself, or under a
+/// sign, parentheses or a cast, directly in the list. A designator's index
+/// selects a slot and is not an entry.
+fn is_table_element(node: tree_sitter::Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "initializer_list" => return true,
+            "initializer_pair" => {
+                // `[3] = 5`, `.x = 5`: only the value side is an entry.
+                if parent.child_by_field_name("value") != Some(at) {
+                    return false;
+                }
+            }
+            "unary_expression" | "parenthesized_expression" | "cast_expression" => {}
+            _ => return false,
+        }
+        at = parent;
+    }
+    false
+}
+
+/// The `table-element` replacement of an integer literal: every bit of its
+/// value flipped, within the narrowest of 8, 16, 32 or 64 bits that holds
+/// the value (`0` → `255`, `128` → `127`, `0x8000` → `0x7fff`), the sign,
+/// prefix, hex-digit case and suffix kept. `None` for a literal
+/// [`bump_int_literal`] would not take.
+///
+/// Why a flip and not `n+1`: a table entry is read through whatever its
+/// code makes of it, often a mask (`yybm[c] & 64`, re2c's bitmaps). `n+1`
+/// changes one low bit, which such code may never read: the mutant then
+/// behaves exactly as the original and no test program can tell them apart
+/// (the cmark run of 2026-12-09, `scanners.c`: 10 of 11 survivors were
+/// `128` → `129` in such tables). A flip changes every bit any reader of the
+/// entry can look at, so a test program that reaches the entry sees it.
+pub(crate) fn flip_int_literal(text: &str) -> Option<String> {
+    bump_int_literal(text)?;
+    let (sign, rest) = match text.strip_prefix('-') {
+        Some(r) => ("-", r.trim_start()),
+        None => ("", text),
+    };
+    let digits_end = rest.trim_end_matches(['u', 'U', 'l', 'L']).len();
+    let (body, suffix) = rest.split_at(digits_end);
+    let (prefix, digits, radix) = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X"))
+    {
+        Some(h) => (&body[..2], h, 16),
+        None => ("", body, 10),
+    };
+    let value = u64::from_str_radix(digits, radix).ok()?;
+    let mask = [0xFF_u64, 0xFFFF, 0xFFFF_FFFF]
+        .into_iter()
+        .find(|m| value <= *m)
+        .unwrap_or(u64::MAX);
+    let flipped = value ^ mask;
+    let rendered = if radix == 16 {
+        if digits.chars().any(|c| c.is_ascii_uppercase()) {
+            format!("{flipped:X}")
+        } else {
+            format!("{flipped:x}")
+        }
+    } else {
+        flipped.to_string()
+    };
+    Some(format!("{sign}{prefix}{rendered}{suffix}"))
 }
 
 /// `n` → `n+1` for a decimal or hex integer literal, keeping a leading sign,
@@ -560,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn table_elements_are_file_scope_initializer_literals() {
+    fn table_elements_are_initializer_literals_and_every_bit_flips() {
         let src = "static const int t[2][2] = {{1, 0x10}, {[1] = 5, -3}};\nstatic int x = 4;\n\
                    int f(void) { static const int local[] = {9}; return t[0][0] + local[0] + x; }\n";
         let tables: Vec<(String, String, String)> = describe(src)
@@ -571,16 +651,67 @@ mod tests {
         assert_eq!(
             tables,
             vec![
-                (String::new(), "1".to_string(), "2".to_string()),
-                (String::new(), "0x10".to_string(), "0x11".to_string()),
-                (String::new(), "5".to_string(), "6".to_string()),
-                (String::new(), "-3".to_string(), "-4".to_string()),
+                (String::new(), "1".to_string(), "254".to_string()),
+                (String::new(), "0x10".to_string(), "0xef".to_string()),
+                (String::new(), "5".to_string(), "250".to_string()),
+                (String::new(), "-3".to_string(), "-252".to_string()),
+                // A function's own table is a table too, attributed to it.
+                ("f".to_string(), "9".to_string(), "246".to_string()),
             ]
         );
-        // A function-local table is an ordinary `literal` site of `f`.
+        // ... and its entry is that one site: no `n+1`, no `n → 0`.
+        assert!(!describe(src)
+            .iter()
+            .any(|d| d.0.starts_with("literal") && d.3 == "9"));
+        // The index of `t[0][0]` and `local[0]` is an ordinary literal.
         assert!(describe(src)
             .iter()
-            .any(|d| d.0 == "literal" && d.2 == "f" && d.3 == "9"));
+            .any(|d| d.0 == "literal" && d.2 == "f" && d.3 == "0"));
+    }
+
+    /// The cmark run of 2026-12-09: re2c writes each scanner's character
+    /// classes as a bitmap in the function (`yybm[c] & 64`), and `128` →
+    /// `129` changed a bit no code reads. Every bit of an entry flips; what
+    /// is not an entry (a slot's index, an operand, an argument, the mask in
+    /// the code) keeps its own operators.
+    #[test]
+    fn a_functions_bitmap_entries_flip_and_only_entries_do() {
+        let src = "int g(int);\nint f(int c) {\n  static const unsigned char yybm[] = \
+                   {0, 128, 0x40, [3] = 64, (unsigned char)7, -2};\n  \
+                   int a[2] = {1 + 2, g(5)};\n  return (yybm[c] & 64) + a[0];\n}\n";
+        assert_eq!(
+            ops(src, "table-element"),
+            pairs(&[
+                ("0", "255"),
+                ("128", "127"),
+                ("0x40", "0xbf"),
+                ("64", "191"),
+                ("7", "248"),
+                ("-2", "-253"),
+            ])
+        );
+        let plain: Vec<String> = ops(src, "literal").into_iter().map(|d| d.0).collect();
+        assert_eq!(plain, ["3", "2", "1", "2", "5", "64", "0"]);
+    }
+
+    #[test]
+    fn a_flip_stays_within_the_width_the_value_needs() {
+        for (from, to) in [
+            ("0", "255"),
+            ("255", "0"),
+            ("1u", "254u"),
+            ("256", "65279"),
+            ("0x8000", "0x7fff"),
+            ("0XFFFF", "0X0"),
+            ("0x10000", "0xfffeffff"),
+            ("0x100000000ULL", "0xfffffffeffffffffULL"),
+            ("-1", "-254"),
+        ] {
+            assert_eq!(flip_int_literal(from).as_deref(), Some(to), "{from}");
+        }
+        for not in ["017", "1.5", "0b1", "1'000", "x"] {
+            assert_eq!(flip_int_literal(not), None, "{not}");
+        }
     }
 
     #[test]
