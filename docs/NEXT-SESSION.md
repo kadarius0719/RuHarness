@@ -1234,6 +1234,19 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     read "stays C"; after a new Plan (lines added to seven pieces, the four accepted pieces
     still green and fresh) it is a pending piece again, its empty test program links, its
     request carries `[LINKED VARIABLES]`, and the try records twelve linked pieces.
+  - *Proved there through the hand-off, each answered by one Opus subagent from the request
+    alone:* `u-node`'s test program went green on the first turn (926 lines, about five
+    minutes), and then its Rust went green on the first turn and was verified (five of 19
+    pieces in Rust on the copy). The Rust declares `extern "C" { pub static mut
+    DEFAULT_MEM_ALLOCATOR: CmarkMem; }` and passes `&raw mut DEFAULT_MEM_ALLOCATOR` on, as
+    the C passes its address. What the two found unclear in the new sections was fixed the
+    same day (three sentences). What they found unclear in the older text, not changed
+    (changing it changes every request): the structure rule ("`ffi.rs` holds only wrappers,
+    `logic.rs` works over slices and owned values") does not say what a piece that is all
+    pointer work on a linked tree may do, and a literal reader could answer "blocked"; the
+    test program's contract does not warn against two state-changing calls in one
+    `printf`'s arguments (C leaves their order open); nothing says what to pass for a
+    `FILE *` parameter. Not proved on real code: `uses_functions` (the fixture test only).
   **Next, in order:** (1) Tell the person the steps for their next run: pull, build, Plan
   (no new Scan is needed: the lists come from the project map they already have), the
   cockpit, Space on the tool row, `y`. (2) The run's step (c), the report: a card and a
