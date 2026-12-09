@@ -291,8 +291,10 @@ port gets exactly one stated reason before anything runs, and is never picked; e
 is bounded (three rounds, a stall rule, a timeout that kills the whole process group and
 names what hung); a crash is a recorded result, not the end of the run; records are written
 whole or not at all; each run ends by saying what needs the person and why. From that: a
-piece has a time limit of its own (30 minutes: the run stops that chat, the piece is not
-moved, the reason says so), and the report's first section is "what needs you".
+piece has a time limit of its own (60 minutes from its message, checked between commands:
+the run stops that chat, the piece is not moved, the reason says so; an hour because a
+1,600-line file with three repairs can honestly take forty minutes, and the limit is there
+for a runaway, not as a pace), and the report's first section is "what needs you".
 
 Build order from here: (a) not moved and go on, the breaker at three, the run declining an
 ask it does not do, the words; (b) a fresh chat per piece, the silent or ended chat, the time
