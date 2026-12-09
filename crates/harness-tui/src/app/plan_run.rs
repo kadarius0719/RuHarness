@@ -1369,7 +1369,8 @@ impl App {
         let text = format!(
             "Migrate {id}. The cockpit's plan run sent this message: make its test program \
              first if it has none, then its Rust, as your steps say. Ask for nothing else; if it \
-             does not go green, say so and stop."
+             does not go green, say so and stop. If it goes green, say so and stop too: this \
+             run accepts it by itself, so do not tell the person to accept it."
         );
         let context = self.context_block();
         if let Err(why) = self.chat.send(&text, Some(&context), now) {

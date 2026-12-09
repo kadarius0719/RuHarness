@@ -163,7 +163,11 @@ It was never run against a real chat. What differs from the design above:
   they agree, both when they differ.
 - **The message** is `Migrate <piece>. The cockpit's plan run sent this message: make its test
   program first if it has none, then its Rust, as your steps say. Ask for nothing else; if it
-  does not go green, say so and stop.`, sent with the context block, the piece selected first.
+  does not go green, say so and stop. If it goes green, say so and stop too: this run accepts
+  it by itself, so do not tell the person to accept it.`, sent with the context block, the
+  piece selected first. (The last sentence is from the person's second real run, 2026-12-09:
+  the chat ended a green piece with "select the attempt and press a to accept it" while the
+  run was already accepting it.)
 - **Each expected tool is confirmed once per piece.** A second ask for the same tool (the model
   trying again by itself) is unexpected: it goes to the request line and the run stops.
 - **Esc** stops after the act in hand has told its outcome; an ask the run holds but has not
