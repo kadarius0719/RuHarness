@@ -444,7 +444,9 @@ impl App {
             ChatEvent::Foreign { gen } => {
                 self.asks
                     .end_permits(gen, "a message the cockpit did not send reached the chat");
-                self.plan_run_ends_with(gen, Stop::Foreign);
+                // In a plan run, the current piece's trouble: the run stops
+                // that chat and goes on.
+                self.plan_run_foreign(gen);
             }
             ChatEvent::Ended { gen } => {
                 // A plan run's piece whose chat ended is not moved, and the

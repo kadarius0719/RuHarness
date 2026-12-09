@@ -208,6 +208,14 @@ pub enum RunChoice {
 pub const DECLINED_BY_RUN: &str = "declined by the cockpit's plan run, which only makes a piece's \
                                    test program and its Rust";
 
+/// Why a piece is not moved when a message the cockpit did not send
+/// reached its chat before this run made it green.
+pub const FOREIGN_REASON: &str =
+    "a message the cockpit did not send reached its chat — the run stopped that chat";
+
+/// The same trouble, as the diary says it of a piece accepted all the same.
+const FOREIGN_TROUBLE: &str = "a message the cockpit did not send reached it";
+
 /// Why a run stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
@@ -232,8 +240,6 @@ pub enum Stop {
     ChatStopped,
     /// The person stopped the running command.
     Cancelled,
-    /// A message the cockpit did not send reached the chat.
-    Foreign,
     /// The person sent the chat a message.
     YouWrote,
     /// The person started a new chat.
@@ -284,10 +290,6 @@ impl Stop {
             Stop::Esc => ("you pressed Esc".into(), again()),
             Stop::ChatStopped => ("you stopped the chat".into(), again()),
             Stop::Cancelled => ("you stopped the running command".into(), again()),
-            Stop::Foreign => (
-                "a message the cockpit did not send reached the chat".into(),
-                again(),
-            ),
             Stop::YouWrote => ("you sent the chat a message".into(), again()),
             Stop::NewChat => ("you started a new chat".into(), again()),
             Stop::Quit => ("you quit".into(), "start the cockpit again".into()),
@@ -311,7 +313,7 @@ impl Stop {
     /// opens by itself. The person's stops (Esc, their message, a new chat,
     /// stopping the chat or the command, quitting, leaving the screen) do
     /// not, nor an ask the run did not expect (it waits on the request
-    /// line), a request refused, or a message the cockpit did not send.
+    /// line) or a request refused.
     fn by_the_run(&self) -> bool {
         matches!(
             self,
@@ -419,6 +421,15 @@ pub struct PlanRun {
     /// The current piece's other trouble, the first: a request for it
     /// refused, withdrawn or declined, its reply ending in an error.
     trouble: Option<String>,
+    /// The current piece's chat's reply ended in an error (in words): a
+    /// piece this run made green is accepted all the same, its chat
+    /// stopped, and the diary says why.
+    turn_error: Option<String>,
+    /// A message the cockpit did not send reached the current piece's
+    /// chat: the run stops that chat once nothing of the piece is in hand,
+    /// and the piece is decided — accepted if this run made it green, else
+    /// not moved ([`FOREIGN_REASON`]).
+    foreign: bool,
     /// The Accept in hand (accepting on).
     accepting: Option<Accepting>,
     /// The end's Re-check in hand.
@@ -777,6 +788,8 @@ impl App {
             error: None,
             act_trouble: None,
             trouble: None,
+            turn_error: None,
+            foreign: false,
             accepting: None,
             recheck: None,
             limit: None,
@@ -951,6 +964,20 @@ impl App {
         }
     }
 
+    /// A message the cockpit did not send reached generation `gen`: the
+    /// current piece's trouble when it is that piece's chat, never the
+    /// run's end — the run stops that chat at its next step, once nothing
+    /// of the piece is in hand. A chat the run is done with (its piece
+    /// decided, the next message not sent) is replaced by the next piece's
+    /// new chat anyway.
+    pub(super) fn plan_run_foreign(&mut self, gen: u64) {
+        if let Some(run) = self.plan_run.as_mut() {
+            if run.gen == gen && run.sent {
+                run.foreign = true;
+            }
+        }
+    }
+
     /// A request of generation `gen` was withdrawn by the chat: a held ask
     /// of the run's with it; the piece's trouble if it does not go green.
     pub(super) fn plan_run_withdrawn(&mut self, gen: u64, request_id: &str) {
@@ -1051,7 +1078,10 @@ impl App {
     /// limit reached (`usage_limit`: when it resets, if said) pauses the run
     /// or ends it (decided at the run's next step); another error of the
     /// person's account's (`account`: not signed in, credits) stops the
-    /// run; any other is the piece's trouble.
+    /// run — unless this run already made the piece green: then, as any
+    /// other error, it is the piece's trouble, and its green try is
+    /// accepted all the same (the next piece's chat meets the account's
+    /// trouble again, and the run stops there).
     pub(super) fn plan_run_turn_ended(
         &mut self,
         gen: u64,
@@ -1060,6 +1090,12 @@ impl App {
         stopped: bool,
         (account, usage_limit): (bool, Option<Option<i64>>),
     ) {
+        let green = self
+            .plan_run
+            .as_ref()
+            .and_then(PlanRun::piece)
+            .map(str::to_string)
+            .is_some_and(|id| self.plan_run_green_try(&id).is_some());
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
@@ -1074,9 +1110,11 @@ impl App {
             let words = format!("the chat's reply ended in an error: {e}");
             if let Some(reset) = usage_limit {
                 run.limit = Some(reset);
-            } else if account {
+            } else if account && !green {
                 run.error = Some(words);
             } else {
+                run.turn_error
+                    .get_or_insert(format!("its reply ended in an error: {e}"));
                 run.trouble.get_or_insert(words);
             }
         }
@@ -1119,11 +1157,48 @@ impl App {
         true
     }
 
-    /// The run stops the current piece's chat (silent too long, or past
-    /// the piece's time limit), as the person's New chat ends it: the
-    /// piece is not moved for `reason`, and the run goes on with a new
-    /// chat. The time of the turn it cut short counts for the piece.
-    fn plan_run_cut(&mut self, id: &str, now: Instant, reason: String) {
+    /// The run stops the current piece's chat (silent too long, past the
+    /// piece's time limit, a message the cockpit did not send, a reply
+    /// that ended in an error after green), as the person's New chat ends
+    /// it, and decides the piece: one this run made green is accepted all
+    /// the same (or counts as green), the diary saying why (`trouble`, in
+    /// words); any other is not moved for `reason`. The run goes on with a
+    /// new chat.
+    fn plan_run_cut(&mut self, id: &str, now: Instant, trouble: &str, reason: String) {
+        self.plan_run_stop_chat(now);
+        if self.plan_run_green_try(id).is_some() {
+            self.plan_run_green_kept(id, trouble);
+            self.plan_run_decide(id);
+            return;
+        }
+        self.plan_run_not_moved(id, reason);
+    }
+
+    /// The diary's line for a piece this run made green whose chat then
+    /// ended badly (`trouble`): its green try is kept and decided as it
+    /// would have been.
+    fn plan_run_green_kept(&mut self, id: &str, trouble: &str) {
+        let then = match self.plan_run.as_ref().map(|r| r.choice) {
+            Some(RunChoice::LeaveAccepting) => "it counts as green and waits for your Accept",
+            _ => "the run accepts the green try",
+        };
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(id),
+            format!(
+                "the plan run: {id}'s chat ended badly after its Rust went green ({trouble}) — \
+                 {then}"
+            ),
+            None,
+            runlog::Tone::Plain,
+        );
+    }
+
+    /// The run ends the current chat as the person's New chat ends it (its
+    /// process, its permissions, an ask it held); the time of the turn it
+    /// cut short counts for the piece. The pane says so when it was there.
+    fn plan_run_stop_chat(&mut self, now: Instant) {
+        let was_there = self.chat.alive();
         let so_far = self
             .chat
             .turn_since()
@@ -1146,8 +1221,9 @@ impl App {
         ) {
             self.chat_gen_ended(gen, now);
         }
-        self.chat_line(T::Warn, "the plan run stopped this chat");
-        self.plan_run_not_moved(id, reason);
+        if was_there {
+            self.chat_line(T::Warn, "the plan run stopped this chat");
+        }
     }
 
     /// Why the current piece cannot be run on the plan as read, if so.
@@ -1212,6 +1288,29 @@ impl App {
             self.plan_run_stop(Stop::Error(e));
             return Command::None;
         }
+        // A message the cockpit did not send reached the piece's chat: once
+        // nothing of the piece is in hand (the ledger read last), the run
+        // stops that chat; a piece it made green is accepted all the same
+        // (its Accept, if already in hand, goes on), any other is not
+        // moved — and the run goes on.
+        if run.foreign {
+            let in_hand =
+                !self.asks.outcome.is_empty() || self.load_request.is_some() || self.loading;
+            if in_hand {
+                return Command::None;
+            }
+            let accepting = run.accepting.is_some();
+            if let Some(run) = self.plan_run.as_mut() {
+                run.foreign = false;
+            }
+            if !accepting {
+                self.plan_run_cut(&id, now, FOREIGN_TROUBLE, FOREIGN_REASON.into());
+                return Command::None;
+            }
+            self.plan_run_stop_chat(now);
+            self.plan_run_green_kept(&id, FOREIGN_TROUBLE);
+            return Command::None;
+        }
         if run.accepting.is_some() {
             return self.plan_run_accept_step(&id, now);
         }
@@ -1232,6 +1331,9 @@ impl App {
                     run.chat_gone = true;
                     run.ask = None;
                 }
+                if self.plan_run_green_try(&id).is_some() {
+                    self.plan_run_green_kept(&id, "it ended by itself");
+                }
                 self.plan_run_decide(&id);
             }
             return Command::None;
@@ -1243,13 +1345,12 @@ impl App {
         // Silent too long (no command runs and no Accept is in hand here):
         // the run stops that chat.
         if self.chat.owes_output() && self.chat.heard_ago(now) >= SILENCE {
+            let minutes = SILENCE.as_secs() / 60;
             self.plan_run_cut(
                 &id,
                 now,
-                format!(
-                    "the chat said nothing for {} minutes — the run stopped it",
-                    SILENCE.as_secs() / 60
-                ),
+                &format!("it said nothing for {minutes} minutes"),
+                format!("the chat said nothing for {minutes} minutes — the run stopped it"),
             );
             return Command::None;
         }
@@ -1280,22 +1381,35 @@ impl App {
             && self.chat.held.is_empty();
         if !settled {
             // Past the piece's time limit, its work not done (no command
-            // runs and no Accept is in hand here): the run stops its chat.
+            // runs and no Accept is in hand here, and the ledger was read
+            // last): the run stops its chat.
             let late = run
                 .sent_at
-                .is_some_and(|t| now.saturating_duration_since(t) >= PIECE_LIMIT);
+                .is_some_and(|t| now.saturating_duration_since(t) >= PIECE_LIMIT)
+                && self.asks.outcome.is_empty()
+                && self.load_request.is_none()
+                && !self.loading;
             if late {
+                let minutes = PIECE_LIMIT.as_secs() / 60;
                 self.plan_run_cut(
                     &id,
                     now,
+                    &format!("the piece took longer than {minutes} minutes"),
                     format!(
-                        "it took longer than {} minutes — the run stopped its chat (a try left \
-                         unfinished waits on the piece)",
-                        PIECE_LIMIT.as_secs() / 60
+                        "it took longer than {minutes} minutes — the run stopped its chat (a try \
+                         left unfinished waits on the piece)"
                     ),
                 );
             }
             return Command::None;
+        }
+        // Its reply ended in an error after this run made it green: the run
+        // stops that chat and accepts the green try all the same.
+        if let Some(e) = run.turn_error.clone() {
+            if self.plan_run_green_try(&id).is_some() {
+                self.plan_run_cut(&id, now, &e, String::new());
+                return Command::None;
+            }
         }
         self.plan_run_decide(&id);
         Command::None
@@ -1423,6 +1537,8 @@ impl App {
                 run.act_open = false;
                 run.act_trouble = None;
                 run.trouble = None;
+                run.turn_error = None;
+                run.foreign = false;
                 (run.at + 1, run.pieces.len())
             }
             None => return Command::None,
@@ -1585,6 +1701,8 @@ impl App {
                 run.error = None;
                 run.act_trouble = None;
                 run.trouble = None;
+                run.turn_error = None;
+                run.foreign = false;
             }
         }
         if green {
@@ -1805,6 +1923,8 @@ impl App {
         run.error = None;
         run.act_trouble = None;
         run.trouble = None;
+        run.turn_error = None;
+        run.foreign = false;
         run.accepting = None;
         run.limit = None;
         if run.at >= run.pieces.len() {

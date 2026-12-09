@@ -543,6 +543,140 @@ fn the_runtimes_own_output_limit_nudge_ends_nothing() {
     assert_eq!(t.matches("did not send").count(), 2, "{t}");
 }
 
+/// A compaction (synthetic: none was recorded, so which of its two lines
+/// comes first and the summary's flags are not known): the runtime's own
+/// summary and its `compact_boundary`, in either order or the summary
+/// alone, flagged synthetic or not, say one line and end nothing — never a
+/// message the cockpit did not send, and the summary's text is not shown.
+#[test]
+fn a_compaction_says_one_line_and_ends_nothing() {
+    let summary_text = format!(
+        "{}\n\nSUMMARY-BODY the earlier work on u-utf8 went green.",
+        stream::COMPACT_SUMMARY_START
+    );
+    let summary = |flagged: bool| {
+        let mut msg = serde_json::json!({"type": "user", "uuid": "summary-uuid",
+            "message": {"role": "user", "content": [{"type": "text", "text": summary_text}]}});
+        if flagged {
+            msg["isSynthetic"] = Value::Bool(true);
+        }
+        serde_json::json!({"dir": "out", "msg": msg})
+    };
+    let boundary = serde_json::json!({"dir": "out", "msg": {"type": "system",
+        "subtype": "compact_boundary", "uuid": "b-uuid",
+        "compact_metadata": {"trigger": "auto", "pre_tokens": 167012}}});
+    for flagged in [true, false] {
+        for order in ["summary-first", "boundary-first", "summary-alone"] {
+            let name = format!("{order}-{flagged}");
+            let tmp = TmpDir::new(&format!("chat-compact-{name}"));
+            let mut lines = start_lines();
+            lines.push(init_line(COCKPIT_TOOLS, "connected"));
+            match order {
+                "summary-first" => {
+                    lines.push(summary(flagged));
+                    lines.push(boundary.clone());
+                }
+                "boundary-first" => {
+                    lines.push(boundary.clone());
+                    lines.push(summary(flagged));
+                }
+                _ => lines.push(summary(flagged)),
+            }
+            lines.push(
+                serde_json::json!({"dir": "out", "msg": {"type": "assistant",
+                "message": {"id": "m1", "role": "assistant", "model": "claude-haiku-4-5-20251001",
+                "content": [{"type": "text", "text": "It went green."}]}}}),
+            );
+            lines.push(
+                serde_json::json!({"dir": "out", "msg": {"type": "result", "subtype": "success",
+                "is_error": false}}),
+            );
+            let rec = synthetic(&tmp, &lines);
+            let mut c = chat(&tmp, &rec, "");
+            c.send("hi", None, Instant::now()).unwrap();
+            let ev = pump_until(&mut c, |c, _| !c.turn);
+            assert!(
+                !ev.iter().any(|e| matches!(e, Event::Foreign { .. })),
+                "{name}: {ev:?}"
+            );
+            let t = text(&mut c);
+            assert_eq!(t.matches(COMPACTED).count(), 1, "{name}: {t}");
+            assert!(!t.contains("SUMMARY-BODY"), "{name}: {t}");
+            assert!(!t.contains("did not send"), "{name}: {t}");
+            assert!(
+                t.contains("It went green."),
+                "{name}: the turn goes on: {t}"
+            );
+            let logged: Vec<&str> = c.transcript.log.iter().map(|l| l.words.as_str()).collect();
+            assert_eq!(
+                logged.iter().filter(|w| **w == COMPACTED).count(),
+                1,
+                "{name}: {logged:#?}"
+            );
+            assert!(!logged.iter().any(|w| w.contains("SUMMARY-BODY")), "{name}");
+            end(&mut c);
+        }
+    }
+}
+
+/// The summary's sentences further down a message do not make it the
+/// runtime's: it stays a message the cockpit did not send. And such a
+/// message's diary row keeps the flags its line had (the words on screen
+/// stay as they were).
+#[test]
+fn a_foreign_message_keeps_its_flags_in_the_diary() {
+    let tmp = TmpDir::new("chat-foreign-flags");
+    let mut lines = start_lines();
+    lines.push(init_line(COCKPIT_TOOLS, "connected"));
+    let later = format!("Read this first. {}", stream::COMPACT_SUMMARY_START);
+    lines.push(
+        serde_json::json!({"dir": "out", "msg": {"type": "user", "isSynthetic": true,
+        "uuid": "x-1", "message": {"role": "user", "content": [{"type": "text", "text": later}]}}}),
+    );
+    lines.push(
+        serde_json::json!({"dir": "out", "msg": {"type": "user", "isReplay": true,
+        "message": {"role": "user", "content": "from the inbox"}}}),
+    );
+    lines.push(
+        serde_json::json!({"dir": "out", "msg": {"type": "result", "subtype": "success",
+        "is_error": false}}),
+    );
+    let rec = synthetic(&tmp, &lines);
+    let mut c = chat(&tmp, &rec, "");
+    c.send("hi", None, Instant::now()).unwrap();
+    let ev = pump_until(&mut c, |c, _| !c.turn);
+    let foreign = ev
+        .iter()
+        .filter(|e| matches!(e, Event::Foreign { gen: 1 }))
+        .count();
+    assert_eq!(foreign, 2, "{ev:?}");
+    let t = text(&mut c);
+    assert!(!t.contains(COMPACTED), "{t}");
+    assert_eq!(t.matches("did not send").count(), 2, "{t}");
+    let rows: Vec<(String, Option<String>)> = c
+        .transcript
+        .log
+        .iter()
+        .filter(|l| l.words.starts_with("a message the cockpit did not send"))
+        .map(|l| (l.words.clone(), l.raw.clone()))
+        .collect();
+    assert_eq!(rows.len(), 2, "one row each, not two: {rows:#?}");
+    assert!(
+        rows[0].0.contains("“Read this first. This session"),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        rows[0].1.as_deref(),
+        Some("replay: false; synthetic: true; uuid: yes")
+    );
+    assert!(rows[1].0.contains("“from the inbox”"), "{rows:#?}");
+    assert_eq!(
+        rows[1].1.as_deref(),
+        Some("replay: true; synthetic: false; uuid: none")
+    );
+    end(&mut c);
+}
+
 /// The runtime's usage-limit events are said as the person's Claude
 /// subscription's, with when the limit resets — never "the plan's limit":
 /// on the cockpit's screen the plan is the migration's, and the first real

@@ -104,8 +104,9 @@ pub enum In {
     ToolResults(Vec<ToolResult>),
     /// A `user` line of text: an echo of the cockpit's message (`isReplay`
     /// with its `uuid`), the runtime's interrupt marker, one of the
-    /// runtime's own nudges (`isSynthetic`, [`runtime_nudge`]), or a
-    /// message the cockpit did not send.
+    /// runtime's own nudges (`isSynthetic`, [`runtime_nudge`]), its own
+    /// summary after a compaction ([`is_compact_summary`]), or a message
+    /// the cockpit did not send.
     UserText {
         /// The message's `uuid`.
         uuid: Option<String>,
@@ -172,6 +173,17 @@ pub enum In {
         resets_at: Option<i64>,
         /// An error code, if any.
         error_code: Option<String>,
+    },
+    /// `system/compact_boundary`: the runtime's memory of the chat was
+    /// full, and it went on from its own summary of the conversation
+    /// (whether this line comes before or after the summary's `user` line
+    /// is not known: no compaction was recorded).
+    CompactBoundary {
+        /// `compact_metadata.trigger`: `auto` or `manual`, when said.
+        trigger: Option<String>,
+        /// `compact_metadata.pre_tokens`: the conversation's size before,
+        /// when said.
+        pre_tokens: Option<u64>,
     },
     /// A line the pane has nothing to do with (status, thinking tokens,
     /// other stream events).
@@ -261,6 +273,13 @@ pub fn parse(line: &str) -> In {
                 .unwrap_or_default(),
             api_key_source: text(&v, "apiKeySource"),
         },
+        "system" if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
+            let meta = v.get("compact_metadata").unwrap_or(&Value::Null);
+            In::CompactBoundary {
+                trigger: text(meta, "trigger"),
+                pre_tokens: meta.get("pre_tokens").and_then(Value::as_u64),
+            }
+        }
         "stream_event" => {
             let ev = v.get("event").unwrap_or(&Value::Null);
             match ev.get("type").and_then(Value::as_str) {
@@ -494,6 +513,21 @@ pub fn runtime_nudge(text: &str) -> Option<&'static str> {
     })
 }
 
+/// How the runtime's own summary of the conversation begins, exactly: the
+/// `user` message Claude Code writes itself when the chat's memory is full
+/// and it compacts the conversation (the words seen in a real plan run,
+/// 2026-12-09; the line's flags were not recorded).
+pub const COMPACT_SUMMARY_START: &str = "This session is being continued from a previous \
+conversation that ran out of context. The summary below covers the earlier portion of the \
+conversation.";
+
+/// Whether `text` is the runtime's own summary after a compaction: it
+/// starts with [`COMPACT_SUMMARY_START`] (leading blank space aside). The
+/// same sentences further down a message do not make it one.
+pub fn is_compact_summary(text: &str) -> bool {
+    text.trim_start().starts_with(COMPACT_SUMMARY_START)
+}
+
 /// The runtime's own marker after an interrupt ("[Request interrupted by
 /// user]", "… for tool use]").
 pub fn is_interrupt_marker(text: &str) -> bool {
@@ -713,6 +747,48 @@ pub(crate) mod tests {
             "Your tool call was malformed and could not be parsed. Please retry."
         )
         .is_some());
+    }
+
+    /// A compaction's own line (synthetic: no compaction was recorded; the
+    /// shape is Claude Code's documented `compact_boundary`): read with its
+    /// trigger and size, and without them; the summary's opening words are
+    /// known only at the start of a message.
+    #[test]
+    fn a_compaction_is_read() {
+        assert_eq!(
+            parse(
+                r#"{"type":"system","subtype":"compact_boundary","session_id":"s","uuid":"u","compact_metadata":{"trigger":"auto","pre_tokens":167012}}"#
+            ),
+            In::CompactBoundary {
+                trigger: Some("auto".into()),
+                pre_tokens: Some(167012),
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"system","subtype":"compact_boundary"}"#),
+            In::CompactBoundary {
+                trigger: None,
+                pre_tokens: None,
+            }
+        );
+        assert_eq!(
+            parse(
+                r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}"#
+            ),
+            In::CompactBoundary {
+                trigger: Some("manual".into()),
+                pre_tokens: None,
+            }
+        );
+        let summary = format!("{COMPACT_SUMMARY_START}\n\nAnalysis: the person asked …");
+        assert!(is_compact_summary(&summary));
+        assert!(is_compact_summary(&format!("\n{summary}")));
+        assert!(!is_compact_summary(&format!(
+            "Please read this: {COMPACT_SUMMARY_START}"
+        )));
+        assert!(!is_compact_summary(
+            "This session is being continued from a previous conversation."
+        ));
     }
 
     /// Synthetic lines — shapes no recording shows (marked here: they come

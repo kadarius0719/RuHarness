@@ -246,6 +246,21 @@ pub const ACT_TOOLS: &[&str] = &[
     "harness_answer",
 ];
 
+/// What the pane says, once, when the runtime compacted the conversation.
+pub const COMPACTED: &str = "Claude Code says: this chat's memory was full — it goes on from its \
+                             own summary of the conversation";
+
+/// Which of a compaction's two lines (its `compact_boundary` and the
+/// runtime's own summary) came first and was said: the other one, when it
+/// comes, says nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compacted {
+    /// The `compact_boundary` line.
+    Boundary,
+    /// The summary's `user` line.
+    Summary,
+}
+
 /// What the chat tells the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -495,6 +510,9 @@ pub struct Chat {
     markers: u32,
     /// A marker came in this turn.
     marked: bool,
+    /// One of a compaction's two lines came and was said, the other not
+    /// yet: it is said once, whichever comes first ([`Compacted`]).
+    compacted: Option<Compacted>,
     /// The cockpit's messages not yet echoed: a turn is queued while one is
     /// (Claude Code 2.1.274 says `queued_turn_count` 0 all the same — fix
     /// check 2, finding 1).
@@ -654,6 +672,7 @@ impl Chat {
             died_by_itself: false,
             markers: 0,
             marked: false,
+            compacted: None,
             unechoed: BTreeSet::new(),
             announced: false,
             spoke: false,
@@ -780,6 +799,19 @@ impl Chat {
         self.transcript.line(tone, text)
     }
 
+    /// One of a compaction's two lines came (`which`): the first says
+    /// [`COMPACTED`]; the other, when it follows, says nothing. A second
+    /// line of the same kind is a new compaction, said again.
+    fn compaction(&mut self, which: Compacted) {
+        match self.compacted {
+            Some(seen) if seen != which => self.compacted = None,
+            _ => {
+                self.compacted = Some(which);
+                self.say(Tone::Cockpit, COMPACTED);
+            }
+        }
+    }
+
     /// [`Chat::say`] without its log row (the folded reads log their own).
     fn say_quiet(&mut self, tone: Tone, text: impl Into<String>) -> u64 {
         self.unseen = true;
@@ -863,6 +895,7 @@ impl Chat {
         self.stopping = false;
         self.markers = 0;
         self.marked = false;
+        self.compacted = None;
         self.unechoed.clear();
         self.exited_at = None;
         self.held.clear();
@@ -1411,15 +1444,29 @@ impl Chat {
                         return;
                     }
                 }
-                self.say(
-                    Tone::Warn,
-                    format!(
-                        "a message the cockpit did not send reached the chat: “{}” — its \
-                         permission to continue a migration is withdrawn; New chat (Ctrl-N) \
-                         starts over",
-                        text.chars().take(300).collect::<String>()
-                    ),
+                // The runtime's own summary after its memory of the chat
+                // was full (whatever its flags: none was recorded): said
+                // once with its `compact_boundary`, its text not shown, and
+                // the turn keeps its permissions, as for a nudge.
+                if stream::is_compact_summary(&text) {
+                    self.compaction(Compacted::Summary);
+                    return;
+                }
+                let words = format!(
+                    "a message the cockpit did not send reached the chat: “{}” — its \
+                     permission to continue a migration is withdrawn; New chat (Ctrl-N) \
+                     starts over",
+                    text.chars().take(300).collect::<String>()
                 );
+                // The diary keeps the line's flags, to tell later what the
+                // runtime had marked it as (the words on screen do not).
+                let raw = format!(
+                    "replay: {replay}; synthetic: {synthetic}; uuid: {}",
+                    if uuid.is_some() { "yes" } else { "none" }
+                );
+                self.transcript
+                    .log_raw(Tone::Warn, words.clone(), Some(raw));
+                self.say_quiet(Tone::Warn, words);
                 events.push(Event::Foreign { gen });
             }
             In::CanUseTool {
@@ -1661,6 +1708,7 @@ impl Chat {
                     _ => {}
                 }
             }
+            In::CompactBoundary { .. } => self.compaction(Compacted::Boundary),
             In::Ignored => {}
             In::Unparsed => {
                 if !self.unparsed_said {
@@ -1854,6 +1902,14 @@ impl Chat {
     /// "heard N s ago" on a fixed clock).
     pub(crate) fn heard_at(&mut self, t: Instant) {
         self.last_out = t;
+    }
+
+    /// Tests: one line as the runtime printed it, read as the pump reads
+    /// it; the events it brings.
+    pub(crate) fn test_line(&mut self, line: &str, now: Instant) -> Vec<Event> {
+        let mut events = Vec::new();
+        self.handle(stream::parse(line), now, &mut events);
+        events
     }
 
     /// A live chat whose runtime appends what the cockpit writes to

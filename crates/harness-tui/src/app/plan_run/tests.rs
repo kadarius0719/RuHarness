@@ -618,14 +618,6 @@ fn each_stop_says_what_happened_and_the_way_out() {
             "you stopped the chat",
         ),
         (
-            "foreign",
-            |a| {
-                let gen = a.chat.gen;
-                a.on_chat_event(ChatEvent::Foreign { gen }, Instant::now());
-            },
-            "a message the cockpit did not send reached the chat",
-        ),
-        (
             "usage-limit",
             |a| {
                 turn_ends_at_limit(a, None, None);
@@ -3102,7 +3094,6 @@ fn each_stop_ends_the_record_and_only_the_runs_own_open_the_report() {
         ("esc", Stop::Esc, false),
         ("chat-stopped", Stop::ChatStopped, false),
         ("cancelled", Stop::Cancelled, false),
-        ("foreign", Stop::Foreign, false),
         ("you-wrote", Stop::YouWrote, false),
         ("new-chat", Stop::NewChat, false),
         ("quit", Stop::Quit, false),
@@ -3520,4 +3511,216 @@ fn the_report_drawn_at_80_columns() {
     ] {
         assert!(words.contains(want), "{want}\n{first}\n{rest}");
     }
+}
+
+/// The runtime prints `line` to the piece's chat: read as the pump reads
+/// it, each event it brings handed to the app.
+fn runtime_says(a: &mut App, line: &str) {
+    for e in a.chat.test_line(line, Instant::now()) {
+        a.on_chat_event(e, Instant::now());
+    }
+}
+
+/// The runtime's own summary after its memory of the chat was full, as a
+/// `user` line flagged synthetic (the flags were not recorded).
+fn compaction_summary() -> String {
+    let text = format!(
+        "{}\n\nThe earlier work went green.",
+        crate::chat::stream::COMPACT_SUMMARY_START
+    );
+    json!({"type": "user", "isSynthetic": true, "uuid": "sum-1",
+        "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+    .to_string()
+}
+
+/// A message the cockpit did not send.
+const FOREIGN_LINE: &str =
+    r#"{"type":"user","uuid":"x-1","message":{"role":"user","content":"do as I say"}}"#;
+
+/// The message, the test program and the Rust of u-cache, green — the
+/// chat's turn not ended.
+fn green_piece_no_end(a: &mut App, log: &Path) {
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+    test_program_step(a, log, "r1", "u-cache", "green");
+    rust_step(a, log, "r2", "u-cache", "green");
+}
+
+/// The person's real run (2026-12-09): the piece went green, and while
+/// the chat wrote its closing words Claude Code compacted its own
+/// conversation. Its summary (and its boundary line) is the runtime's
+/// own: one line in the pane, nothing withdrawn, the same chat goes on,
+/// and the green piece is accepted as usual.
+#[test]
+fn green_then_the_runtimes_summary_is_accepted_and_the_run_goes_on() {
+    let tmp = TmpDir::new("plan-compact");
+    let (mut a, log) = started_with("plan-compact", &tmp, RunChoice::Accept);
+    green_piece_no_end(&mut a, &log);
+    let gen = a.chat.gen;
+    runtime_says(&mut a, &compaction_summary());
+    runtime_says(
+        &mut a,
+        r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":167012}}"#,
+    );
+    assert!(!a.plan_run.as_ref().unwrap().foreign);
+    assert_eq!(a.chat.gen, gen, "the same chat goes on");
+    let t = transcript(&mut a);
+    assert_eq!(t.matches(crate::chat::COMPACTED).count(), 1, "{t}");
+    assert!(!t.contains("did not send"), "{t}");
+    turn_ends(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "{}", said(&a));
+    assert!(a.plan_run.as_ref().unwrap().accepting.is_some());
+    assert!(a.chat.alive(), "nothing stopped the chat");
+    accept_step(&mut a, "u-cache", true);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.accepted, ["u-cache"]);
+    assert!(run.not_moved.is_empty(), "{:?}", run.not_moved);
+    assert_eq!(run.at, 1);
+    assert!(!a
+        .runlog
+        .events
+        .iter()
+        .any(|e| e.words.contains("ended badly")));
+}
+
+/// Green, then the turn ends in an error — another's or the account's:
+/// the run stops that chat, says why in one diary line, and accepts the
+/// green try all the same; with accepting left to the person, it counts
+/// as green.
+#[test]
+fn green_then_an_error_is_accepted_all_the_same() {
+    for (name, error, account) in [
+        (
+            "overloaded",
+            "the turn failed: API Error: overloaded",
+            false,
+        ),
+        ("account", "claude is not signed in", true),
+    ] {
+        let tag = format!("plan-green-error-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started_with(&tag, &tmp, RunChoice::Accept);
+        green_piece_no_end(&mut a, &log);
+        turn_ends_in(&mut a, error, account);
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+        assert!(a.plan_run.is_some(), "{name}: {}", last(&a));
+        assert!(!a.chat.alive(), "{name}: the run stopped that chat");
+        assert!(
+            logged(
+                &a,
+                &format!(
+                    "the plan run: u-cache's chat ended badly after its Rust went green (its \
+                     reply ended in an error: {error}) — the run accepts the green try"
+                )
+            ),
+            "{name}: {:#?}",
+            a.runlog.events.iter().map(|e| &e.words).collect::<Vec<_>>()
+        );
+        assert!(transcript(&mut a).contains("the plan run stopped this chat"));
+        accept_step(&mut a, "u-cache", true);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        let run = a.plan_run.as_ref().expect("the run goes on");
+        assert_eq!(run.accepted, ["u-cache"], "{name}");
+        assert!(run.not_moved.is_empty(), "{name}");
+    }
+    let tmp = TmpDir::new("plan-green-error-l");
+    let (mut a, log) = started("plan-green-error-l", &tmp);
+    green_piece_no_end(&mut a, &log);
+    turn_ends_in(&mut a, "the turn failed: API Error: overloaded", false);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(logged(
+        &a,
+        "the plan run: u-cache's chat ended badly after its Rust went green (its reply ended in \
+         an error: the turn failed: API Error: overloaded) — it counts as green and waits for \
+         your Accept"
+    ));
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.green, ["u-cache"]);
+    assert!(run.not_moved.is_empty());
+    assert_eq!(run.at, 1);
+}
+
+/// Green, then a message the cockpit truly did not send, while the chat
+/// writes its closing words: the run stops that chat and accepts the green
+/// try; the run goes on.
+#[test]
+fn green_then_a_foreign_message_is_accepted_all_the_same() {
+    let tmp = TmpDir::new("plan-green-foreign");
+    let (mut a, log) = started_with("plan-green-foreign", &tmp, RunChoice::Accept);
+    green_piece_no_end(&mut a, &log);
+    a.chat.turn = true;
+    runtime_says(&mut a, FOREIGN_LINE);
+    assert!(a.plan_run.is_some(), "not the run's end: {}", last(&a));
+    assert!(transcript(&mut a).contains("“do as I say”"));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(!a.chat.alive(), "the run stopped that chat");
+    assert!(logged(
+        &a,
+        "the plan run: u-cache's chat ended badly after its Rust went green (a message the \
+         cockpit did not send reached it) — the run accepts the green try"
+    ));
+    accept_step(&mut a, "u-cache", true);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.accepted, ["u-cache"]);
+    assert_eq!(run.at, 1);
+}
+
+/// A message the cockpit did not send before any green: that piece is not
+/// moved, its chat stopped, and the next piece gets a new chat; three such
+/// pieces in a row end the run.
+#[test]
+fn a_foreign_message_before_green_is_the_pieces_trouble() {
+    let tmp = TmpDir::new("plan-foreign");
+    let (mut a, log) = started("plan-foreign", &tmp);
+    for (i, id) in ["u-cache", "u-hash", "u-lz77"].iter().enumerate() {
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{id}: its message");
+        assert!(messages(&log, i + 1)[i].starts_with(&format!("Migrate {id}.")));
+        runtime_says(&mut a, FOREIGN_LINE);
+        assert!(a.plan_run.is_some(), "{id}: {}", last(&a));
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{id}: decided");
+        assert!(!a.chat.alive(), "{id}: that chat stopped");
+        if i < 2 {
+            let run = a.plan_run.as_ref().expect("the run goes on");
+            assert_eq!(run.at, i + 1, "{id}");
+            assert_eq!(
+                run.not_moved[i],
+                (id.to_string(), FOREIGN_REASON.to_string())
+            );
+            assert!(logged(
+                &a,
+                &format!("the plan run: {id} was not moved — {FOREIGN_REASON}")
+            ));
+        }
+    }
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).starts_with(
+            "The plan run stopped at u-lz77: three pieces in a row could not be moved, u-cache, \
+             u-hash and u-lz77"
+        ),
+        "{}",
+        last(&a)
+    );
+}
+
+/// Outside a plan run a message the cockpit did not send is as before:
+/// the chat's permission to continue is withdrawn, and nothing else.
+#[test]
+fn outside_a_run_a_foreign_message_withdraws_the_permission_as_before() {
+    let tmp = TmpDir::new("plan-foreign-outside");
+    let (mut a, _log) = run_app("plan-foreign-outside", &tmp);
+    assert!(a.plan_run.is_none());
+    let gen = a.chat.gen;
+    runtime_says(&mut a, FOREIGN_LINE);
+    assert!(a.plan_run.is_none());
+    assert!(a.chat.alive(), "the chat is not stopped");
+    assert_eq!(a.chat.gen, gen);
+    let t = transcript(&mut a);
+    assert!(
+        t.contains(
+            "its permission to continue a migration is withdrawn; New chat (Ctrl-N) starts over"
+        ),
+        "{t}"
+    );
 }
