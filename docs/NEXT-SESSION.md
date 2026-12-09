@@ -1258,12 +1258,14 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      is being continued from a previous conversation that ran out of context." The cockpit
      took it for a message it did not send and the run ended ("a message the cockpit did not
      send reached the chat"), with a green piece not accepted. Larger pieces will compact
-     more often. **Being built (Opus):** the summary (and Claude Code's `compact_boundary`
-     line) is the runtime's own, said in one pane line, permissions kept; a piece whose Rust
-     the run made green is accepted whatever becomes of the chat afterwards; a truly foreign
-     message is that piece's trouble, not the run's end (this revises "a foreign message
-     ends the run": with a chat per piece its reach is one piece, and three in a row still
-     ends the run).
+     more often. **Built the same day (1772dfa):** the summary (and Claude Code's
+     `compact_boundary` line) is the runtime's own, said in one pane line, permissions
+     kept; a piece whose Rust the run made green is accepted whatever becomes of the chat
+     afterwards; a truly foreign message is that piece's trouble, not the run's end (this
+     revises "a foreign message ends the run": with a chat per piece its reach is one
+     piece, and three in a row still ends the run). No recording of a real compaction
+     exists: the order of its two lines and the summary's flags are not known, and the
+     code takes either.
   2. *`u-scanners` (9,264 lines, re2c output).* Its test program killed 10 of 21 changed
      copies, twice, and the model then answered that none could do better. It was right: the
      survivors were `128` → `129` in each scanner's bitmap table, read as `yybm[c] & 64`, a
@@ -1271,17 +1273,21 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      function or at file scope, is one `table-element` mutant with every bit flipped. On a
      scratch copy the very test program the chat wrote kills 22 of 23 and is accepted.
      **Owed: `bench check --replay` on a quiet machine** (units with tables draw other
-     mutants now; expect divergences there and read each). **Being built (Opus):** the
-     recorded "no test program" answer binds only under the rules it was given under
-     (`DRIVER_RULES`, in the try's record) unless it was the model's first answer, so
-     `u-scanners` is asked again and lz4's `u-bench` (first answer) is not.
+     mutants now; expect divergences there and read each; started 2026-12-09 about
+     15:35 PST, its log is `bench-replay.log` in that session's scratch folder, which a
+     later session will not have: run it again if the result is not written below).
+     **Built the same day (5c12199):** the recorded "no test program" answer binds only
+     under the rules it was given under (`DRIVER_RULES`, in the try's record) unless it was
+     the model's first answer, so `u-scanners` is asked again (seen on a copy of the
+     person's project: it reads pending) and lz4's `u-bench` (first answer) is not.
   3. *"⚠ needs attention" on pieces the run had just accepted.* After `u-html`'s Accept,
      `u-node` and `u-iterator` read "needs attention": their checks link `u-html` (through
      `needs`), so they are out of date; the harness's own line still counts them in Rust.
      With the link rule this now happens to many pieces at every Accept, and the run's end
-     Re-check cures it (this run never reached its end). **Being built (Opus):** a state of
-     its own, `✓ done · re-check due`, counted as in Rust, and "a piece it is checked with
-     changed" in place of "a piece it calls changed".
+     Re-check cures it (this run never reached its end). **Built the same day (7aca2e6):**
+     a state of its own, `✓ done · re-check due` (`recheck` where the pane is narrow),
+     counted as in Rust, and "a piece it is checked with changed" in place of "a piece it
+     calls changed".
   4. *The chat told the person to press `a`* for a piece the run was accepting. Fixed in the
      run's message (43b375a).
   5. *Cost.* About $3.30 to $7.30 of subscription usage per piece on Fable; `u-utf8` (428
@@ -1289,10 +1295,11 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   **On main since that run's build:** the report of a run (step (c): a record beside the
   diary, the card "The last plan run", opening by itself at a run's own end; 3181fde), Plan
   saying in words when a piece's links changed (dd2a36a), the mutation fix.
-  **Next, in order:** (1) Merge the three builders (review each diff and the gates), then
-  run `bench check --replay` on a quiet machine. (2) Tell the person the steps: quit the
-  cockpit, pull, build, start it, accept `u-utf8` if they have not (Space on it), Space on
-  the tool row, `y`. No new Plan is needed. (3) The report's head line for a stopped run
+  **Next, in order:** (1) Read the replay's result (above). (2) The person was given the
+  steps on 2026-12-09: quit the cockpit, pull, build, start it, accept `u-utf8` (Space on
+  it: its green try is from the stopped run, and a run leaves such a piece to the person),
+  Space on the tool row, `y`. No new Plan is needed. Their third run is the proof of
+  everything above; read the diary and what they send. (3) The report's head line for a stopped run
   repeats the whole stop line; shorten it once a real run has shown it. (4) A card
   sentence for a piece that only `needs` another. (5) A piece the harness knows cannot be
   tested passed over before the chat is asked. (6) While a run is paused, the person's own
