@@ -186,7 +186,7 @@ fn accepting_the_callees_rust_makes_the_callers_verdict_out_of_date() {
     // out of date, not in contradiction (the live proof's fourth gap).
     let line = stale.render_line();
     assert!(
-        line.contains("verdict=green (out of date: a piece it calls changed)"),
+        line.contains("verdict=green (out of date: a piece it is checked with changed)"),
         "{line}"
     );
     assert!(!line.contains("CONTRADICTION"), "{line}");

@@ -34,8 +34,8 @@ pub struct VerdictReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub green: Option<bool>,
     /// Which of its inputs no longer match the tree: `source`, `rust-crate`,
-    /// `driver`, `configuration`, `dependencies` (a piece it calls changed,
-    /// or its accepted Rust replaced its C — docs/BEYOND-LEAVES-DESIGN.md
+    /// `driver`, `configuration`, `dependencies` (a piece it is checked with
+    /// changed, or its accepted Rust replaced its C — docs/BEYOND-LEAVES-DESIGN.md
     /// §4) (present only; empty = fresh).
     pub stale: Vec<String>,
 }
@@ -187,8 +187,13 @@ pub struct UnitReport {
 }
 
 /// What the line says of a verdict out of date only because a piece the
-/// unit calls changed — the cockpit's words (the live proof's fourth gap).
-pub const CALLEE_CHANGED_WORDS: &str = "out of date: a piece it calls changed";
+/// unit is checked with changed (a piece it calls, or one its C needs for
+/// a variable or a function, linked as the program stands) — the cockpit's
+/// words (the live proof's fourth gap).
+pub const CALLEE_CHANGED_WORDS: &str = "out of date: a piece it is checked with changed";
+
+/// [`CALLEE_CHANGED_WORDS`]'s reason alone, among other reasons.
+pub const CHECKED_WITH_CHANGED: &str = "a piece it is checked with changed";
 
 /// What the line says after the status of the piece holding `main`.
 pub const HOLDS_MAIN_WORDS: &str = "holds main — stays C in this version";
@@ -395,7 +400,8 @@ impl UnitReport {
             && self.verdict.stale.is_empty()
     }
 
-    /// Its verdict is out of date only because a piece it calls changed.
+    /// Its verdict is out of date only because a piece it is checked with
+    /// changed.
     pub fn only_callees_changed(&self) -> bool {
         self.verdict.state == VerdictState::Present
             && !self.verdict.stale.is_empty()
@@ -424,7 +430,7 @@ impl UnitReport {
                         .iter()
                         .map(|s| {
                             if s == "dependencies" {
-                                "a piece it calls changed"
+                                CHECKED_WITH_CHANGED
                             } else {
                                 s.as_str()
                             }
@@ -1177,8 +1183,8 @@ mod tests {
         r.changed_callees = vec!["u-checksum".into()];
         assert_eq!(
             r.render_line(),
-            "status: u1 [verified] plan=fresh verdict=green (out of date: a piece it calls \
-             changed)"
+            "status: u1 [verified] plan=fresh verdict=green (out of date: a piece it is \
+             checked with changed)"
         );
         let mut r = report(
             VerdictState::Present,
@@ -1188,8 +1194,8 @@ mod tests {
         r.contradiction = true;
         assert_eq!(
             r.render_line(),
-            "status: u1 [verified] plan=fresh verdict=green (STALE: rust-crate, a piece it calls \
-             changed)  << CONTRADICTION: status and verdict evidence disagree"
+            "status: u1 [verified] plan=fresh verdict=green (STALE: rust-crate, a piece it is \
+             checked with changed)  << CONTRADICTION: status and verdict evidence disagree"
         );
         let mut r = report(VerdictState::Missing, None, &[]);
         r.status = "pending".into();

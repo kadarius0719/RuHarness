@@ -302,13 +302,15 @@ pub fn exports_changed(gained: bool) -> &'static str {
     }
 }
 
-/// "a piece it calls changed: u-checksum" — which callee, when known
-/// (docs/BEYOND-LEAVES-DESIGN.md §5: the hint and the card say which).
+/// "a piece it is checked with changed: u-checksum" — which one, when known
+/// (docs/BEYOND-LEAVES-DESIGN.md §5: the hint and the card say which). A
+/// piece is checked with the pieces it calls and with those its C needs for
+/// a variable or a function, so "calls" is not always true.
 pub fn callee_changed(changed: &[String]) -> String {
     match changed {
-        [] => "a piece it calls changed".into(),
-        [one] => format!("a piece it calls changed: {one}"),
-        many => format!("pieces it calls changed: {}", many.join(", ")),
+        [] => harness_core::status::CHECKED_WITH_CHANGED.into(),
+        [one] => format!("{}: {one}", harness_core::status::CHECKED_WITH_CHANGED),
+        many => format!("pieces it is checked with changed: {}", many.join(", ")),
     }
 }
 
@@ -328,11 +330,13 @@ pub fn stale_callees_words(stale: &[String]) -> Option<String> {
 
 /// The callees to name as out of date themselves beside `state`: the
 /// unit's [`crate::model::UnitView::stale_callees`], less those its own
-/// "a piece it calls changed" already names (one sentence per callee),
-/// none for the piece holding main.
+/// "a piece it is checked with changed" already names (one sentence per
+/// callee), none for the piece holding main, none for a piece whose re-check
+/// is due ([`UnitState::RecheckDue`]: [`build`] leaves it so only when each
+/// of them is due a re-check too, which its state already says).
 pub fn unsure_callees(stale: &[String], state: &UnitState) -> Vec<String> {
     match state {
-        UnitState::HoldsMain | UnitState::NoTestPossible => Vec::new(),
+        UnitState::HoldsMain | UnitState::NoTestPossible | UnitState::RecheckDue(_) => Vec::new(),
         UnitState::Attention(Cause::CalleeChanged(changed)) => stale
             .iter()
             .filter(|id| !changed.contains(id))
@@ -372,7 +376,11 @@ pub const NO_TEST_POSSIBLE_WORD: &str = "stays C (no test found)";
 /// was "blocked").
 pub const SET_ASIDE_WORD: &str = "set aside";
 
-/// Why it does, for its card and its View.
+/// The row word of a piece in Rust whose check is out of date only because
+/// a piece it is checked with changed ([`UnitState::RecheckDue`]).
+pub const RECHECK_DUE_WORD: &str = "done · re-check due";
+
+/// Why the piece holding `main` stays C, for its card and its View.
 pub const HOLDS_MAIN_WHY: &str = "It holds the program's starting point (its main function), \
                                   which stays in C in this version: its test program would have \
                                   to replace it";
@@ -589,6 +597,15 @@ pub enum UnitState {
     /// 10 `✓ done`, verified with no attempt known to have produced it (the
     /// card says "origin not recorded").
     OriginUnknown,
+    /// `✓ done · re-check due`: accepted (verified or merged), its last
+    /// check green, and out of date ONLY because a piece it is checked with
+    /// changed since (which ones, in the plan's order; empty when the plan
+    /// cannot say). Nothing is wrong and nothing is the person's to fix: a
+    /// Re-check brings it up to date, and a plan run does it by itself at
+    /// its end. Counted in Rust, never as needing attention. Any other
+    /// cause wins ([`UnitState::Attention`]), and so does a piece it is
+    /// checked with that is out of date itself in another way ([`build`]).
+    RecheckDue(Vec<String>),
     /// `⚑ waiting for your answer`: pending, an attempt in progress that
     /// stopped at a hand-off (a run of the command line's, or the
     /// cockpit's).
@@ -636,7 +653,7 @@ impl UnitState {
             UnitState::Busy(_) => "…",
             UnitState::Attention(_) => "⚠",
             UnitState::Failing => "✗",
-            UnitState::Migrated(_) | UnitState::OriginUnknown => "✓",
+            UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => "✓",
             UnitState::RustGreen => "✓?",
             UnitState::RustTried => "◐",
             UnitState::Waiting | UnitState::ChatAnswering => "⚑",
@@ -661,6 +678,7 @@ impl UnitState {
             // to know at a glance.
             UnitState::Migrated(Origin::Human) => "done (edited by hand)".into(),
             UnitState::Migrated(_) | UnitState::OriginUnknown => "done".into(),
+            UnitState::RecheckDue(_) => RECHECK_DUE_WORD.into(),
             UnitState::Waiting => "waiting for your answer".into(),
             UnitState::ChatAnswering => "the chat is answering".into(),
             // Why it stays C is said on its card and in the greyed items,
@@ -689,6 +707,9 @@ impl UnitState {
             UnitState::Attention(_) => "attention".into(),
             UnitState::Busy(b) => b.short_word().into(),
             UnitState::Migrated(_) | UnitState::OriginUnknown => "done".into(),
+            // Seven letters: it fits beside six of the name in the Files
+            // pane at 80 columns, where "re-check due" does not.
+            UnitState::RecheckDue(_) => "recheck".into(),
             UnitState::Waiting => "waiting".into(),
             UnitState::ChatAnswering => "in chat".into(),
             // Its whole word, "holds main", does not fit beside six
@@ -720,6 +741,15 @@ impl UnitState {
     /// it. Neither is counted among the pieces that can move.
     pub fn stays_c(&self) -> bool {
         matches!(self, UnitState::HoldsMain | UnitState::NoTestPossible)
+    }
+
+    /// Its Rust is accepted and counted in Rust: done, or done with a
+    /// re-check due ([`UnitState::RecheckDue`]).
+    pub fn in_rust(&self) -> bool {
+        matches!(
+            self,
+            UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_)
+        )
     }
 
     /// A pending unit whose test program is missing or out of date.
@@ -800,8 +830,12 @@ pub struct Rollup {
     pub new: usize,
     /// Files missing.
     pub missing: usize,
-    /// Files migrated.
+    /// Files migrated (those due a re-check among them).
     pub migrated: usize,
+    /// Of the migrated, files whose piece is due a re-check
+    /// ([`UnitState::RecheckDue`]): said apart in words, never as needing
+    /// attention.
+    pub recheck: usize,
     /// Files verified with no recorded origin.
     pub origin_unknown: usize,
     /// Files that can be migrated (owned, or with exports but not planned).
@@ -841,6 +875,7 @@ impl Rollup {
         for (n, one, many) in [
             (self.failing, "failing", "failing"),
             (self.attention, "needs attention", "need attention"),
+            (self.recheck, "to re-check", "to re-check"),
             (
                 self.changed,
                 "changed since the scan",
@@ -909,6 +944,10 @@ impl Files {
                         Some(UnitState::Failing) => r.failing += 1,
                         Some(UnitState::Attention(_)) => r.attention += 1,
                         Some(UnitState::Migrated(_)) => r.migrated += 1,
+                        Some(UnitState::RecheckDue(_)) => {
+                            r.migrated += 1;
+                            r.recheck += 1;
+                        }
                         Some(UnitState::OriginUnknown) => r.origin_unknown += 1,
                         _ => {}
                     }
@@ -1017,9 +1056,16 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         });
     }
     if present && !r.verdict.stale.is_empty() {
-        // Out of date only because a piece it calls changed: said so.
+        // Out of date only because a piece it is checked with changed: said
+        // so — calmly on an accepted green piece, where nothing is the
+        // person's to fix (a Re-check, or a plan run's end, brings it up to
+        // date).
         if r.verdict.stale.iter().all(|s| s == "dependencies") {
-            return UnitState::Attention(Cause::CalleeChanged(r.changed_callees.clone()));
+            let changed = r.changed_callees.clone();
+            if matches!(status, "verified" | "merged") && r.verdict.green == Some(true) {
+                return UnitState::RecheckDue(changed);
+            }
+            return UnitState::Attention(Cause::CalleeChanged(changed));
         }
         // Out of date only because the plan changed the variables its Rust
         // must define: said so.
@@ -1084,13 +1130,43 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     UnitState::Other(status.to_string())
 }
 
+/// Each unit's state ([`unit_state`]), less the calm of
+/// [`UnitState::RecheckDue`] where a piece it is checked with, linked as its
+/// accepted Rust, is out of date itself in another way (red, its record
+/// missing, its own C or Rust changed…): that piece needs attention as it
+/// did before. A piece it is checked with that is only due a re-check
+/// itself leaves it calm. One pass is enough: the list is transitive.
+pub fn unit_states(snapshot: &Snapshot) -> Vec<UnitState> {
+    let first: Vec<UnitState> = snapshot.units.iter().map(unit_state).collect();
+    let due: BTreeSet<&str> = snapshot
+        .units
+        .iter()
+        .zip(&first)
+        .filter(|(_, s)| matches!(s, UnitState::RecheckDue(_)))
+        .map(|(u, _)| u.unit.id.as_str())
+        .collect();
+    let calm = |id: &str| due.contains(id);
+    snapshot
+        .units
+        .iter()
+        .zip(&first)
+        .map(|(u, s)| match s {
+            UnitState::RecheckDue(changed) if !u.stale_callees.iter().all(|c| calm(c)) => {
+                UnitState::Attention(Cause::CalleeChanged(changed.clone()))
+            }
+            s => s.clone(),
+        })
+        .collect()
+}
+
 /// The states of every file, function and unit (see the module docs).
 pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
     let units: Vec<UnitInfo> = snapshot
         .units
         .iter()
-        .map(|u| UnitInfo {
-            state: unit_state(u),
+        .zip(unit_states(snapshot))
+        .map(|(u, state)| UnitInfo {
+            state,
             known_code: known_code(u),
         })
         .collect();
@@ -1759,20 +1835,25 @@ mod tests {
             .position(|u| u.unit.id == "u-lib")
             .unwrap();
         assert_eq!(snap.units[i].report.verdict.stale, ["dependencies"]);
-        // Which piece changed is said (docs/BEYOND-LEAVES-DESIGN.md §5).
+        // u-lib is accepted and its last check green: nothing is wrong, a
+        // re-check is due — which piece changed is said
+        // (docs/BEYOND-LEAVES-DESIGN.md §5).
+        assert_eq!(
+            files.units[i].state,
+            UnitState::RecheckDue(vec!["u-dep".into()])
+        );
         let cause = Cause::CalleeChanged(vec!["u-dep".into()]);
-        assert_eq!(files.units[i].state, UnitState::Attention(cause.clone()));
         assert_eq!(
             cause.short(),
-            "out of date (a piece it calls changed: u-dep) — Re-check with the judge"
+            "out of date (a piece it is checked with changed: u-dep) — Re-check with the judge"
         );
         assert_eq!(
             cause.lead(),
-            "its last check is out of date (a piece it calls changed: u-dep)"
+            "its last check is out of date (a piece it is checked with changed: u-dep)"
         );
         assert_eq!(
             Cause::CalleeChanged(vec!["u-a".into(), "u-b".into()]).lead(),
-            "its last check is out of date (pieces it calls changed: u-a, u-b)"
+            "its last check is out of date (pieces it is checked with changed: u-a, u-b)"
         );
         assert_eq!(
             crate::next::cause_action(&cause),
@@ -1782,6 +1863,132 @@ mod tests {
         // concern of u-lib's (its C is what u-lib is checked with).
         assert_eq!(snap.units[i].callees, ["u-dep"]);
         assert!(snap.units[i].stale_callees.is_empty());
+    }
+
+    /// An accepted green piece whose ONLY cause is that a piece it is
+    /// checked with changed is `✓ done · re-check due`: counted in Rust,
+    /// never as needing attention, said apart in words. Red, not accepted,
+    /// or with a second cause, it needs attention as before; so it does
+    /// when a piece it is checked with is out of date itself in another way.
+    #[test]
+    fn an_accepted_green_piece_whose_partner_changed_is_due_a_recheck() {
+        let t = Copy::of(CASE, "recheck-due");
+        t.write("test_case/src/dep.c", "int dep(void) { return 1; }\n");
+        t.scanned("test_case/src/dep.c", &[("dep", "public", 1)]);
+        t.edit("migration/plan.toml", |s| {
+            format!(
+                "{}\n[[unit]]\nid = \"u-dep\"\nstatus = \"pending\"\n\
+                 files = [\"test_case/src/dep.c\"]\nsymbols = [\"dep\"]\n",
+                s.replace("depends_on = []", "depends_on = [\"u-dep\"]")
+            )
+        });
+        let lib = |snap: &Snapshot| {
+            snap.units
+                .iter()
+                .position(|u| u.unit.id == "u-lib")
+                .unwrap()
+        };
+        let (snap, files) = t.read();
+        let i = lib(&snap);
+        let due = UnitState::RecheckDue(vec!["u-dep".into()]);
+        assert_eq!(files.units[i].state, due);
+        assert_eq!(
+            (due.glyph(), due.word().as_str()),
+            ("✓", "done · re-check due")
+        );
+        assert!(due.in_rust());
+        // Counted in Rust (✓1 of the 2 files that can move), never in ⚠
+        // (the ⚠1 is u-dep's own, a piece added by hand to the plan); said
+        // apart in words.
+        let dep = snap
+            .units
+            .iter()
+            .position(|u| u.unit.id == "u-dep")
+            .unwrap();
+        assert!(
+            matches!(files.units[dep].state, UnitState::Attention(_)),
+            "{:?}",
+            files.units[dep].state
+        );
+        let r = files.rollup("");
+        assert_eq!((r.attention, r.migrated, r.recheck), (1, 1, 1));
+        assert_eq!(r.text(), "⚠1 ✓1/2");
+        assert_eq!(
+            r.words(),
+            "1 needs attention · 1 to re-check · 1 of 2 C files in Rust"
+        );
+        // The words for the cause.
+        assert_eq!(
+            callee_changed(&["u-html".into()]),
+            "a piece it is checked with changed: u-html"
+        );
+        assert_eq!(
+            callee_changed(&["u-html".into(), "u-utf8".into()]),
+            "pieces it is checked with changed: u-html, u-utf8"
+        );
+        assert_eq!(callee_changed(&[]), "a piece it is checked with changed");
+
+        // A piece it is checked with, accepted and out of date itself in
+        // another way (here: red), takes the calm away; one only due a
+        // re-check itself does not.
+        let mut other = snap.clone();
+        let dep = other
+            .units
+            .iter()
+            .position(|u| u.unit.id == "u-dep")
+            .unwrap();
+        other.units[i].stale_callees = vec!["u-dep".into()];
+        other.units[dep].report.status = "verified".into();
+        // Added by hand, its plan records no source hash: made fresh here.
+        other.units[dep].report.source_fresh = true;
+        other.units[dep].report.verdict = harness_core::status::VerdictReport {
+            state: VerdictState::Present,
+            green: Some(false),
+            stale: Vec::new(),
+        };
+        assert_eq!(
+            unit_states(&other)[i],
+            UnitState::Attention(Cause::CalleeChanged(vec!["u-dep".into()]))
+        );
+        other.units[dep].report.verdict = harness_core::status::VerdictReport {
+            state: VerdictState::Present,
+            green: Some(true),
+            stale: vec!["dependencies".into()],
+        };
+        assert!(matches!(unit_states(&other)[dep], UnitState::RecheckDue(_)));
+        assert_eq!(unit_states(&other)[i], due);
+
+        // Not accepted: needs attention, as before.
+        let mut pending = snap.clone();
+        pending.units[i].report.status = "pending".into();
+        assert_eq!(
+            unit_state(&pending.units[i]),
+            UnitState::Attention(Cause::CalleeChanged(vec!["u-dep".into()]))
+        );
+
+        // Red: needs attention, as before.
+        t.edit("migration/units/u-lib/oracle-latest.json", |s| {
+            s.replacen("\"green\": true", "\"green\": false", 1)
+        });
+        let (snap, files) = t.read();
+        assert_eq!(
+            files.units[lib(&snap)].state,
+            UnitState::Attention(Cause::CalleeChanged(vec!["u-dep".into()]))
+        );
+        assert_eq!(files.rollup("").text(), "⚠2 ✓0/2");
+        t.edit("migration/units/u-lib/oracle-latest.json", |s| {
+            s.replacen("\"green\": false", "\"green\": true", 1)
+        });
+        assert_eq!(t.read().1.units[i].state, due);
+
+        // A second cause wins: its Rust changed outside the harness.
+        t.edit("migration/units/u-lib/u_lib_rs/src/logic.rs", |s| {
+            format!("{s}\n// by someone\n")
+        });
+        assert_eq!(
+            t.read().1.units[i].state,
+            UnitState::Attention(Cause::ChangedOutside)
+        );
     }
 
     /// The live proof's first gap: a piece whose callee is linked as its

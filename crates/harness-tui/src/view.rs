@@ -797,6 +797,13 @@ fn project_count_words(app: &App) -> String {
         })
         .sum();
     r.attention = r.attention.saturating_sub(elsewhere);
+    // The pieces due a re-check, counted in pieces as the moved words are.
+    r.recheck = app
+        .files
+        .units
+        .iter()
+        .filter(|i| matches!(i.state, UnitState::RecheckDue(_)))
+        .count();
     let rest = r.words();
     // How far it is, first: a narrow title cuts the end.
     let moved = crate::explain::moved_words_of(app);
@@ -1471,6 +1478,14 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         if let UnitState::Attention(cause) = &s {
             spans.push(Span::raw(format!(": {}", cause.lead())));
         }
+        // A re-check due says which piece it is checked with changed,
+        // plainly: nothing is wrong.
+        if let UnitState::RecheckDue(changed) = &s {
+            spans.push(Span::raw(format!(
+                " — {}",
+                crate::files::callee_changed(changed)
+            )));
+        }
         // A callee linked as its Rust whose own check is out of date (the
         // live proof's first gap): said beside the state.
         if let Some(more) =
@@ -1627,7 +1642,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                         .stale
                         .iter()
                         .map(|s| match s.as_str() {
-                            "dependencies" => "a piece it calls changed",
+                            "dependencies" => harness_core::status::CHECKED_WITH_CHANGED,
                             "exports" => "the plan's shared variables changed",
                             _ => s.as_str(),
                         })
@@ -5701,6 +5716,12 @@ const HELP_LEGEND: &[(&str, &str)] = &[
          says which try made it)",
     ),
     (
+        "✓",
+        "done · re-check due — in Rust and accepted; a piece it is checked with has changed \
+         since its last check. Re-check brings it up to date; a plan run does it by itself at \
+         its end.",
+    ),
+    (
         "✓?",
         "Rust green — accept it: a try passed every check and waits for you",
     ),
@@ -7515,6 +7536,9 @@ pub(crate) mod tests {
     mod project;
     /// The guards while a question is open (2026-11-27).
     mod question_guards;
+    /// A piece in Rust whose check is due again because a piece it is
+    /// checked with changed: calm, not needing attention (2026-12-09).
+    mod recheck_due;
     /// A piece that owns exported variables: a try judged before the plan
     /// gave it one, and its card (2026-12-08).
     mod shared_variables;

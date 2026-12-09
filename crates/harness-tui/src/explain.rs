@@ -177,7 +177,7 @@ pub(crate) fn piece_counts(app: &App) -> (usize, usize, usize) {
         match &info.state {
             UnitState::Blocked => {}
             UnitState::HoldsMain | UnitState::NoTestPossible => stay += 1,
-            UnitState::Migrated(_) | UnitState::OriginUnknown => {
+            UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => {
                 pieces += 1;
                 done += 1;
             }
@@ -777,6 +777,11 @@ fn unit_state_clause(s: &UnitState) -> String {
         UnitState::Migrated(_) | UnitState::OriginUnknown => {
             "its Rust is done and passed the judge's check".into()
         }
+        UnitState::RecheckDue(changed) => format!(
+            "in Rust and accepted. Its last check is out of date: {} — Re-check brings it up to \
+             date",
+            crate::files::callee_changed(changed)
+        ),
         UnitState::Waiting => "a try stopped to wait for your answer".into(),
         UnitState::ChatAnswering => "the chat is answering its question".into(),
         UnitState::HoldsMain => HOLDS_START_CLAUSE.into(),
@@ -916,6 +921,30 @@ fn unit(app: &App, id: &str) -> Explained {
             format!("{id} stays in C: asked for its test program, the model answered that none can check this piece."),
             format!("{id} stays in C: no test program can check it."),
         ]),
+        // In Rust and accepted, its check out of date only because a piece
+        // it is checked with changed: the facts and the Re-check, in one
+        // line, which piece kept before the shortest form drops it.
+        UnitState::RecheckDue(changed) => {
+            let which = crate::files::callee_changed(changed);
+            fit(&[
+                format!(
+                    "{id} is in Rust and accepted; its last check is out of date: {which} — \
+                     Re-check brings it up to date."
+                ),
+                format!("{id} is in Rust and accepted; its last check is out of date: {which}."),
+                format!("{id}: in Rust; re-check due — {which}."),
+                format!(
+                    "{id}: {} ({} changed).",
+                    state.word(),
+                    if changed.is_empty() {
+                        "a piece it is checked with".to_string()
+                    } else {
+                        changed.join(", ")
+                    }
+                ),
+                format!("{id}: {}.", state.word()),
+            ])
+        }
         s => {
             let clause = match &unsure {
                 Some(more) => format!("{}; {more}", unit_state_clause(s)),
@@ -932,9 +961,9 @@ fn unit(app: &App, id: &str) -> Explained {
                 ),
                 format!("{id}: one piece of the program; {clause}."),
             ];
-            // Which piece it calls changed, or is out of date itself, is
-            // kept before the shortest form drops it (§5: the hint says
-            // which).
+            // Which piece it is checked with changed, or is out of date
+            // itself, is kept before the shortest form drops it (§5: the
+            // hint says which).
             if unsure.is_some() || matches!(s, UnitState::Attention(Cause::CalleeChanged(_))) {
                 forms.push(format!("{id}: {clause}."));
             }
@@ -1972,15 +2001,57 @@ mod tests {
         .is_empty());
         let h = hint(&app, &sel);
         assert!(
-            h.contains("the judge's check is out of date: a piece it calls changed: u-checksum"),
+            h.contains(
+                "the judge's check is out of date: a piece it is checked with changed: u-checksum"
+            ),
             "{h}"
         );
         let card = explain(&app, &sel).card;
         assert_eq!(
             card[1],
-            "Now: it needs attention: the judge's check is out of date: a piece it calls \
-             changed: u-checksum."
+            "Now: it needs attention: the judge's check is out of date: a piece it is checked \
+             with changed: u-checksum."
         );
+    }
+
+    /// A piece in Rust and accepted whose check is out of date only because
+    /// a piece it is checked with changed: calm words on the hint, the card
+    /// and its Next line — the facts and the Re-check that already exists.
+    #[test]
+    fn a_piece_due_a_recheck_is_said_calmly() {
+        let mut app = app_of(crate::testutil::READ_SCALEFACTORS, "explain-recheck-due");
+        let sel = Selection::Unit("u-lib".into());
+        app.files.units[0].state = UnitState::RecheckDue(vec!["u-html".into()]);
+        assert_eq!(
+            hint(&app, &sel),
+            "u-lib is in Rust and accepted; its last check is out of date: a piece it is checked \
+             with changed: u-html — Re-check brings it up to date."
+        );
+        let card = explain(&app, &sel).card;
+        assert_eq!(
+            card[1],
+            "Now: in Rust and accepted. Its last check is out of date: a piece it is checked \
+             with changed: u-html — Re-check brings it up to date."
+        );
+        assert!(
+            !card.iter().any(|l| l.contains("needs attention")),
+            "{card:#?}"
+        );
+        let next = app.unit_advice(0).expect("a Next line");
+        assert_eq!(
+            next.text,
+            "in Rust and accepted; its last check is out of date: a piece it is checked with \
+             changed: u-html — Re-check it"
+        );
+        assert_eq!(
+            next.action,
+            Some(crate::menu::Action::Act(crate::app::Act::Verify))
+        );
+        // Two of them, named.
+        app.files.units[0].state = UnitState::RecheckDue(vec!["u-html".into(), "u-utf8".into()]);
+        assert!(explain(&app, &sel).card[1].contains(
+            "pieces it is checked with changed: u-html, u-utf8 — Re-check brings it up to date."
+        ));
     }
 
     #[test]

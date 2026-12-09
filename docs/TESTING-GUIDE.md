@@ -4686,11 +4686,11 @@ harness state status --target targets/lzg
 
 ```text
 status: u-checksum [verified] plan=fresh verdict=green (STALE: rust-crate)  << CONTRADICTION: status and verdict evidence disagree
-status: u-encode [verified] plan=fresh verdict=green (out of date: a piece it calls changed)
+status: u-encode [verified] plan=fresh verdict=green (out of date: a piece it is checked with changed)
 status: the program as it stands: 3 of 5 pieces in Rust (u-lzg holds main)
 ```
 
-**What it means.** `u-checksum`'s own verdict no longer matches its Rust (Part 10 explains `CONTRADICTION`). And `u-encode`'s verdict was made with the old `u-checksum` Rust, so it is out of date too, though nothing of `u-encode` changed. The cockpit says the same on `u-encode`: `needs attention: its verdict is out of date (a piece it calls changed: u-checksum)`, with Re-check as its next step.
+**What it means.** `u-checksum`'s own verdict no longer matches its Rust (Part 10 explains `CONTRADICTION`). And `u-encode`'s verdict was made with the old `u-checksum` Rust, so it is out of date too, though nothing of `u-encode` changed. The cockpit says the same on `u-encode`: `needs attention: its last check is out of date (a piece it is checked with changed: u-checksum)`, with Re-check as its next step. It needs attention here because `u-checksum` is out of date itself; when the piece it is checked with is fine (its Rust just accepted, say), the cockpit shows the calm `✓ done · re-check due` instead, counts it in Rust, and a Re-check (or a plan run's end) brings it up to date.
 
 **If you do not see that.** `u-encode … (fresh)`: the edit of Step 7.15 did not happen; do it again.
 
@@ -4774,7 +4774,7 @@ Can a piece that calls another piece move? Yes, after the pieces it calls: `u-en
 - [ ] Step 7.8 showed `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` with `_LZG_CalcChecksum`.
 - [ ] Step 7.11 printed 8 `[PASS]` lines; Step 7.12 showed `"kind": "rust"`.
 - [ ] Step 7.14 printed `error: u-lzg holds main — stays C in this version`.
-- [ ] Step 7.16 showed `u-encode`'s `verdict=green (out of date: a piece it calls changed)`.
+- [ ] Step 7.16 showed `u-encode`'s `verdict=green (out of date: a piece it is checked with changed)`.
 - [ ] Step 7.18 showed `2 of 5 pieces in Rust` on `practice-lzg`.
 
 ### If you need to start this part again
@@ -5579,7 +5579,7 @@ status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 | `` facts STALE — run `harness scan` `` | A C file changed since the scan. | `harness scan --target targets/lzg`, then `harness plan --target targets/lzg`, then read `git diff targets/lzg/migration/plan.toml`. |
 | `plan=SOURCE-STALE` | This unit's C changed since planning. | The same as the row above, then `harness verify u-checksum --target targets/lzg`. |
 | `verdict=green (STALE: rust-crate)` (or `source`, `driver`) | Something the verdict tested has changed since. | `harness verify u-checksum --target targets/lzg` |
-| `verdict=green (out of date: a piece it calls changed)` | A piece this unit calls has new Rust, or its Rust was accepted, since the verdict (Part 7). | Re-verify this unit, as in Step 7.17: `harness verify u-encode --target targets/lzg` for `u-encode`. |
+| `verdict=green (out of date: a piece it is checked with changed)` | A piece this unit is checked with (one it calls, or one its C needs for a variable or a function) has new Rust, or its Rust was accepted, since the verdict (Part 7). The cockpit shows it as `✓ done · re-check due` when nothing else is wrong. | Re-verify this unit, as in Step 7.17: `harness verify u-encode --target targets/lzg` for `u-encode`. |
 | `<< CONTRADICTION: status and verdict evidence disagree` | The status says verified, but there is no fresh GREEN verdict (or the other way round). | `harness verify u-checksum --target targets/lzg` |
 | `features=behind(…)` | The verdict was not made with your current features. | `harness verify u-checksum --target targets/lzg` (the words in brackets are explained under "For the curious"). |
 | `<< promotion of … interrupted — the next writing command recovers it` | An Accept was cut off, for example by closing the window. | `harness verify u-checksum --target targets/lzg`. It first prints a `recover: …` line. |

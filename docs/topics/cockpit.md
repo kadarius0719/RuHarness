@@ -80,6 +80,9 @@ end the line reads `Nothing to do — every piece that can move is in Rust and c
 ## When something needs you
 
 - `⚠ needs attention`: the middle pane says why in one line; Space does the fix.
+- `✓ done · re-check due` is not one of them: the piece is in Rust and accepted,
+  and a piece it is checked with changed since its last check. Re-check brings it
+  up to date; a plan run does it by itself at its end.
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
   chat (`Tab`), or drop the waiting try from the piece's menu.
 - `✗ failing`: the judge's last check failed; `v` shows each check, the failed

@@ -148,6 +148,15 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
     }
 }
 
+/// The Next line of a piece whose re-check is due
+/// ([`UnitState::RecheckDue`]): the facts and its Re-check, in one line.
+pub fn recheck_due_next(changed: &[String]) -> String {
+    format!(
+        "in Rust and accepted; its last check is out of date: {} — Re-check it",
+        crate::files::callee_changed(changed)
+    )
+}
+
 pub use crate::files::acceptable;
 
 impl App {
@@ -313,6 +322,11 @@ impl App {
                  migrate it again",
                 Some(Action::Migrate),
             ),
+            // In Rust and accepted, its check out of date only because a
+            // piece it is checked with changed: its own Re-check.
+            UnitState::RecheckDue(changed) => {
+                advice(recheck_due_next(changed), Some(Action::Act(Act::Verify)))
+            }
             // Why is the line above it on the card.
             UnitState::HoldsMain => idle("nothing to do on it in this version"),
             // Asked for its test program, the model answered that none can
@@ -1120,7 +1134,9 @@ impl App {
             .iter()
             .zip(&self.files.units)
             .filter(|(_, i)| {
-                matches!(&i.state, UnitState::Attention(Cause::CalleeChanged(changed))
+                matches!(&i.state,
+                    UnitState::Attention(Cause::CalleeChanged(changed))
+                    | UnitState::RecheckDue(changed)
                     if changed.iter().any(|c| c == id))
             })
             .map(|(u, _)| u.unit.id.clone())

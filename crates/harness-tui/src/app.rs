@@ -5438,6 +5438,33 @@ impl App {
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
+        // Pieces in Rust whose check is out of date only because a piece
+        // they are checked with changed: the one Re-check of every piece
+        // behind when it takes them all, else the first of them opened (its
+        // own Re-check is its Next step).
+        let due: Vec<&str> = states
+            .iter()
+            .filter(|(_, s)| matches!(s, UnitState::RecheckDue(_)))
+            .map(|(id, _)| *id)
+            .collect();
+        if let Some(first) = due.first() {
+            let behind = self.behind_pieces();
+            let facts = match due.len() {
+                1 => format!("{first} is in Rust with a check that is out of date"),
+                n => format!("{n} pieces are in Rust with a check that is out of date"),
+            };
+            return if due.iter().all(|id| behind.iter().any(|b| b == id)) {
+                say(
+                    format!("{facts} — {}", recheck_behind_next(behind.len())),
+                    Some(Action::Act(Act::RecheckBehind)),
+                )
+            } else {
+                say(
+                    format!("{facts} — Re-check {first}"),
+                    Some(Action::OpenUnit(first.to_string())),
+                )
+            };
+        }
         // 5. The person's features, not mapped (or the map out of date).
         let scenarios = match &self.snapshot.features {
             harness_core::features::FeatureSnapshot::Valid { features, .. } => {

@@ -242,7 +242,8 @@ pub fn unit_stage(unit: &UnitView, state: &UnitState) -> Option<usize> {
     let verified = matches!(unit.report.status.as_str(), "verified" | "merged");
     Some(match state {
         UnitState::HoldsMain | UnitState::NoTestPossible | UnitState::Blocked => return None,
-        UnitState::Migrated(_) | UnitState::OriginUnknown => 9,
+        // A piece due a re-check is in Rust: done, as the counts say.
+        UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => 9,
         UnitState::RustGreen => 8,
         UnitState::NoTestProgram | UnitState::TestProgramStale => 6,
         // A test program's try that waits is still at the test program.
