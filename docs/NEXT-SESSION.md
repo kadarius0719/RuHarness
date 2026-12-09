@@ -1247,23 +1247,61 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     test program's contract does not warn against two state-changing calls in one
     `printf`'s arguments (C leaves their order open); nothing says what to pass for a
     `FILE *` parameter. Not proved on real code: `uses_functions` (the fixture test only).
-  **Next, in order:** (1) Tell the person the steps for their next run: pull, build, Plan
-  (no new Scan is needed: the lists come from the project map they already have), the
-  cockpit, Space on the tool row, `y`. (2) The run's step (c), the report: a card and a
-  file, its first section "what needs you", written by a small `harness` command; the run
-  already keeps each piece's reason, time and usage (`last_not_moved`, `last_spent`).
-  (3) The cockpit's words for `needs` (a card sentence for a piece it only needs; "a piece
-  it calls or needs changed"; `harness plan` says "no changes" when only these lists
-  changed). (4) A piece the harness knows cannot be tested should be passed over by the
-  run before the chat is asked at all: today the command refuses before any model answers
-  for the test program, but the chat's own turn is still spent and the piece counts for
-  three in a row. (5) While a run is paused, the person's own acts are refused with the
-  running run's words.
-  **Not seen on a real run yet:** everything built today. The first run with it is the
-  proof; read the diary and what the person sends, and expect surprises in: a real chat
-  ended and restarted per piece (tested against the stand-in only), the real cost of a new
-  chat per piece, `u-node`'s Rust (a struct of three function pointers read from C), and
-  `u-cmark` (`DEFAULT_MEM_ALLOCATOR` holds libc's `free`).
+  **The person's second real run (2026-12-09, 12:56 to 13:51 PST, the build of that
+  morning): 37 minutes, $19.96, five pieces.** `u-node`, `u-iterator` and `u-html` were
+  accepted with no key press (11 min/$5.90, 7 min/$3.47, 7 min/$3.32: a new chat per piece
+  works, and the run started four minutes before the weekly reset and went on through it);
+  `u-scanners` was not moved and the run went on, as designed; `u-utf8` went green and then
+  the run STOPPED. What it showed, each read from the diary and the files, none guessed:
+  1. *The stop.* Claude Code ran out of context in `u-utf8`'s chat while writing its closing
+     words and compacted itself: it writes itself a `user` message beginning "This session
+     is being continued from a previous conversation that ran out of context." The cockpit
+     took it for a message it did not send and the run ended ("a message the cockpit did not
+     send reached the chat"), with a green piece not accepted. Larger pieces will compact
+     more often. **Being built (Opus):** the summary (and Claude Code's `compact_boundary`
+     line) is the runtime's own, said in one pane line, permissions kept; a piece whose Rust
+     the run made green is accepted whatever becomes of the chat afterwards; a truly foreign
+     message is that piece's trouble, not the run's end (this revises "a foreign message
+     ends the run": with a chat per piece its reach is one piece, and three in a row still
+     ends the run).
+  2. *`u-scanners` (9,264 lines, re2c output).* Its test program killed 10 of 21 changed
+     copies, twice, and the model then answered that none could do better. It was right: the
+     survivors were `128` → `129` in each scanner's bitmap table, read as `yybm[c] & 64`, a
+     bit nothing reads. **Fixed on main (3743e61):** an entry of an initializer list, in a
+     function or at file scope, is one `table-element` mutant with every bit flipped. On a
+     scratch copy the very test program the chat wrote kills 22 of 23 and is accepted.
+     **Owed: `bench check --replay` on a quiet machine** (units with tables draw other
+     mutants now; expect divergences there and read each). **Being built (Opus):** the
+     recorded "no test program" answer binds only under the rules it was given under
+     (`DRIVER_RULES`, in the try's record) unless it was the model's first answer, so
+     `u-scanners` is asked again and lz4's `u-bench` (first answer) is not.
+  3. *"⚠ needs attention" on pieces the run had just accepted.* After `u-html`'s Accept,
+     `u-node` and `u-iterator` read "needs attention": their checks link `u-html` (through
+     `needs`), so they are out of date; the harness's own line still counts them in Rust.
+     With the link rule this now happens to many pieces at every Accept, and the run's end
+     Re-check cures it (this run never reached its end). **Being built (Opus):** a state of
+     its own, `✓ done · re-check due`, counted as in Rust, and "a piece it is checked with
+     changed" in place of "a piece it calls changed".
+  4. *The chat told the person to press `a`* for a piece the run was accepting. Fixed in the
+     run's message (43b375a).
+  5. *Cost.* About $3.30 to $7.30 of subscription usage per piece on Fable; `u-utf8` (428
+     lines of C, a 69 KB answer) took 16 minutes and $10.41 and filled the chat's context.
+  **On main since that run's build:** the report of a run (step (c): a record beside the
+  diary, the card "The last plan run", opening by itself at a run's own end; 3181fde), Plan
+  saying in words when a piece's links changed (dd2a36a), the mutation fix.
+  **Next, in order:** (1) Merge the three builders (review each diff and the gates), then
+  run `bench check --replay` on a quiet machine. (2) Tell the person the steps: quit the
+  cockpit, pull, build, start it, accept `u-utf8` if they have not (Space on it), Space on
+  the tool row, `y`. No new Plan is needed. (3) The report's head line for a stopped run
+  repeats the whole stop line; shorten it once a real run has shown it. (4) A card
+  sentence for a piece that only `needs` another. (5) A piece the harness knows cannot be
+  tested passed over before the chat is asked. (6) While a run is paused, the person's own
+  acts refused with the run's words. (7) A piece too large for one chat's context (the
+  request's pages plus the answer): `u-utf8` came close at 428 lines with large tables;
+  `u-inlines-references` and `u-blocks` will show whether a summary mid-answer still gets a
+  piece through, and what to do when it does not.
+  **Not seen on a real run yet:** the pause at the usage limit; a run reaching its end and
+  its Re-check; the report card; a compaction survived.
   **Known and left:** a foreign static's type or size is not checked against the C; the
   diary's `piece` field on the chat's own "you: Migrate …" line names the piece before; the
   cockpit never asks to set up the whole-program check after Plan.
