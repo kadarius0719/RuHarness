@@ -117,7 +117,7 @@ fn gen_driver(target: &str, unit: &str, json: bool) -> Run {
 }
 
 const REFUSAL: &str = "`u-a` cannot be tested yet: its C needs `shared`, which nothing its \
-                       test links defines (its own files and the pieces it calls)";
+                       test links defines (its own files and the pieces it calls or needs)";
 
 /// A piece whose C reads a variable no piece it links defines: refused
 /// before the request is written, as the other refusals before a question

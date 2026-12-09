@@ -102,7 +102,7 @@ fn run(
     // The pieces the unit calls, as their ORIGINAL C (validation holds the
     // driver to the C program; docs/BEYOND-LEAVES-DESIGN.md §2): linked into
     // every build, never mutated.
-    let dep_inputs = original_c_deps(target, &root, &facts, unit, &runner)?;
+    let (dep_inputs, dep_needed) = original_c_deps(target, &root, &facts, unit, &runner)?;
     let dep_c = crate::deps::link_paths(&dep_inputs);
     // A unit whose C opens files: its test program may make, read and
     // remove files in its run's own folder, and what a run leaves there is
@@ -133,7 +133,7 @@ fn run(
         driver: &driver,
         unit_c: &unit_c,
         dep_c: &dep_c,
-        dep_needed: dep_plan.has_needed_only(),
+        dep_needed,
         dv: &dv,
         runner: &runner,
         confined: Confinement {
@@ -251,15 +251,16 @@ impl Prep {
     }
 }
 
-/// The pieces `unit` calls, transitively, each as its ORIGINAL C (no cargo
-/// runs).
+/// The pieces `unit` calls or needs, transitively, each as its ORIGINAL C
+/// (no cargo runs), and whether one of them is linked only because the
+/// unit needs a symbol it defines.
 fn original_c_deps(
     target: &TargetContext,
     root: &Path,
     facts: &harness_core::Facts,
     unit: &Unit,
     runner: &Runner,
-) -> Result<Vec<crate::deps::Input>, Error> {
+) -> Result<(Vec<crate::deps::Input>, bool), Error> {
     let plan = crate::deps::plan(
         target,
         root,
@@ -267,7 +268,10 @@ fn original_c_deps(
         unit,
         harness_core::deps::Stand::OriginalC,
     )?;
-    crate::deps::inputs(target, runner, &plan)
+    // Whether some piece is linked only because the unit needs a symbol
+    // it defines: the checks' words then say "calls or needs".
+    let needed = plan.has_needed_only();
+    Ok((crate::deps::inputs(target, runner, &plan)?, needed))
 }
 
 /// The test program [`test_link`] links: it calls nothing, so only what the
@@ -309,11 +313,11 @@ impl TestLink {
             TestLink::Links | TestLink::DoesNotCompile => return None,
             TestLink::Missing(names) => format!(
                 "`{unit_id}` cannot be tested yet: its C needs {}, which nothing its test links \
-                 defines (its own files and the pieces it calls)",
+                 defines (its own files and the pieces it calls or needs)",
                 name_list(names)
             ),
             TestLink::DoesNotLink(line) => format!(
-                "`{unit_id}` cannot be tested yet: its C does not link with the pieces it calls \
+                "`{unit_id}` cannot be tested yet: its C does not link with the pieces it calls or needs \
                  — {line}"
             ),
         };
@@ -392,7 +396,7 @@ pub fn test_link(target: &TargetContext, unit: &Unit) -> Result<TestLink, Error>
 
 fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, Error> {
     let prep = Prep::new(target, unit, TEST_LINK_DIR, None)?;
-    let dep_inputs = original_c_deps(target, &prep.root, &prep.facts, unit, &prep.runner)?;
+    let (dep_inputs, _) = original_c_deps(target, &prep.root, &prep.facts, unit, &prep.runner)?;
     let main = prep.dir.join("main.c");
     std::fs::write(&main, EMPTY_TEST_PROGRAM).map_err(|e| Error::io(&main, e))?;
     let main = crate::inside(&unit.id, "test program", &main, &prep.dir)?;
@@ -1077,7 +1081,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
             assert_eq!(
                 link.refusal("u-node").unwrap(),
                 "`u-node` cannot be tested yet: its C needs `DEFAULT_MEM_ALLOCATOR`, which \
-                 nothing its test links defines (its own files and the pieces it calls)"
+                 nothing its test links defines (its own files and the pieces it calls or needs)"
             );
         }
     }
@@ -1110,7 +1114,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         );
         assert_eq!(
             link.refusal("u-x").unwrap(),
-            "`u-x` cannot be tested yet: its C does not link with the pieces it calls — ld: \
+            "`u-x` cannot be tested yet: its C does not link with the pieces it calls or needs — ld: \
              library not found for -lno?[31mthere"
         );
         let long = read_link_failure(&format!("ld: {}\n", "y".repeat(500)));
