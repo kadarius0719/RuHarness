@@ -157,9 +157,10 @@ library and tests every function against it. We take the idea and keep it narrow
   that does not link, no model is asked and the command says what is missing: `u-node cannot
   be tested yet: its C needs DEFAULT_MEM_ALLOCATOR, which nothing its test links defines`.
 - **An answer "no test program can be written" is bound to what the test was linked with.**
-  The piece reads `stays C (no test found)` only while its `depends_on`, `needs` and
-  `uses_variables` are what they were when the model answered; after a plan that changes
-  them it is asked again.
+  The piece reads `stays C (no test found)` only while its test links the same pieces as
+  when the model answered (the try records their ids); an answer from before tries recorded
+  them binds only while the test links nothing else. After a plan that changes what is
+  linked, the piece is asked again.
 
 Order of work: (1) the check before the model call; (2) `needs` and `uses_variables` in the
 plan and the link; (3) the requests' words and the bound answer; (4) what the Rust may name.

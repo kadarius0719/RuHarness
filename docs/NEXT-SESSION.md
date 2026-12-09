@@ -1199,27 +1199,62 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   model (and offering the other) is the obvious small step; ask before building it.
 - **The same day, at the person's word ("keep going … we need to think about how we don't
   stop things from continuing to run, failing gracefully if needed"; and to look at
-  rust-anything again): both designs are written and on main, three Opus builders are at
-  work.** The designs: docs/RUN-THE-PLAN-DESIGN.md "Going on: one piece's trouble never ends
-  the run" (only the person, a run that cannot go on, or three pieces in a row end a run;
-  anything else leaves the piece *not moved* with its reason; a fresh chat per piece; a time
-  limit per piece; the usage limit pauses the run) and docs/BEYOND-LEAVES-DESIGN.md "Design
-  2026-12-09: what a piece needs that another piece defines" (the plan gains `needs` and
-  `uses_variables` from the project map's `needed_symbols`; the test links them; nothing
-  merges; a link check before any model call; a "no test program" answer bound to what the
-  test linked). rust-anything, read on the web only: it has no unattended loop (one function
-  per `go`, any failure ends it); it avoids the variable wall by testing against the whole
-  original program without `main`; what we take is in the run's design page. **In flight
-  (each in its own agent worktree, to review by diff and gates, then cherry-pick):** the run
-  going on (step (a): not moved with a reason, the breaker at three, declining an ask the
-  run does not do, the card's line); the link check before the model call (`harness
-  gen-driver`); `needs` and `uses_variables` in the plan and the link. **After them, in
-  order:** the requests' words for a variable of another piece, and the bound "no test
-  program" answer (so the person's `u-node` is asked again after a new Plan); the Rust source
-  rule for such a variable; the run's step (b) a fresh chat per piece with the time limit and
-  time and usage per piece; (c) the report; (d) the pause at the usage limit. The as-built
-  notes in the two design pages are the session's to write (the builders were told not to
-  touch them).
+  rust-anything again): two designs, four builders' work on main, three more builders at
+  work.** DECISIONS has the entry of 2026-12-09 with every choice and what was rejected.
+  rust-anything was read on the web only: it has no unattended loop (one function per `go`,
+  any failure ends it) and avoids the variable wall by testing against the whole original
+  program without `main`; what we took is in the run's design page.
+  **On main and checked (every crate's tests, lints, the guide's gates):**
+  - *The run goes on* (docs/RUN-THE-PLAN-DESIGN.md "Going on", as-built notes (a) and (b)).
+    A piece's trouble leaves it *not moved* with one sentence of reason, on its card too; the
+    run declines an ask it does not do; three in a row end a run. Every piece gets a new
+    chat; a silent chat (15 min), a chat that died, or a piece past its hour (60 min) is that
+    piece's trouble. Time and usage are kept per piece and said in the diary, the end line
+    and the card. The chat's own line says "of subscription usage".
+  - *A piece's test links what the piece needs* (docs/BEYOND-LEAVES-DESIGN.md "what a piece
+    needs", as-built note). `harness plan` writes `needs` and `uses_variables` from the
+    project map; every build of the judge links them; what the Rust may call is unchanged.
+    Before any model is asked for a test program, `harness gen-driver` links the piece with
+    an empty `main` and refuses in one sentence when that cannot link.
+  - *Tried on a copy of the person's cmark:* a new Plan added lines to seven pieces and
+    changed no other byte; `u-node` has `needs = ["u-cmark"]`, its empty test program links
+    (fifteen C files), and its test program is asked for.
+  **Found by reading that new plan, designed, in flight:** `blocks.c`, `inlines.c` and
+  `latex.c` call the scanner through header macros, which the scan does not see; their
+  tests link now (through `needs`), but their Rust would be refused for the calls its own C
+  makes. The plan will name them (`uses_functions`); a piece's Rust may name exactly what
+  its C names (BEYOND-LEAVES-DESIGN, "a piece's Rust may name what its C names").
+  **In flight, three Opus builders, each in its own agent worktree, to review by diff and
+  gates, then cherry-pick (each worktree started from `bcf8e3a`):**
+  1. *The test-program side:* the request names a variable of another piece (linked, not to
+     be defined or named in the test program); a "no test program" answer is bound to what
+     the test linked (a try records `linked`), so the person's `u-node` is asked again after
+     a new Plan; C that does not compile is refused before any model is asked.
+  2. *The Rust side:* `uses_functions` in the plan; one answer to "what may this piece's
+     Rust name" read by the capabilities check, the source rule and the request; a foreign
+     `static` allowed for exactly the names in `uses_variables`.
+  3. *The pause at the usage limit* (the run's step (d)): the run waits for the reset when
+     it is at most 5 h 30 min away and goes on by itself; otherwise it ends with the words.
+  **After them, in order:** (1) write the two as-built notes (BEYOND-LEAVES for the first
+  two builders, RUN-THE-PLAN for step (d)). (2) Try the whole chain on the scratch copy of
+  cmark: Plan, then `gen-driver u-node` through the hand-off, read the request. (3) Tell the
+  person the steps for their next run: pull, build, Scan, Plan, the cockpit, Space on the
+  tool row, `y`. They were asked to hold off until then. (4) The run's step (c), the
+  report: a card and a file, its first section "what needs you", written by a small
+  `harness` command; the run already keeps each piece's reason, time and usage
+  (`last_not_moved`, `last_spent`). (5) The cockpit's words for `needs` (a card sentence
+  for a piece it only needs; "a piece it calls or needs changed"). (6) A piece the harness
+  knows cannot be tested should be passed over by the run before the chat is asked at all:
+  today the command refuses before any model answers for the test program, but the chat's
+  own turn is still spent and the piece counts for three in a row.
+  **Not seen on a real run yet:** everything built today. The first run with it is the
+  proof; read the diary and what the person sends, and expect surprises in: a real chat
+  ended and restarted per piece (tested against the stand-in only), the real cost of a new
+  chat per piece, `u-node`'s Rust (a struct of three function pointers read from C), and
+  `u-cmark` (`DEFAULT_MEM_ALLOCATOR` holds libc's `free`).
+  **Known and left:** a foreign static's type or size is not checked against the C; the
+  diary's `piece` field on the chat's own "you: Migrate …" line names the piece before; the
+  cockpit never asks to set up the whole-program check after Plan.
 - **Harness fixes needed for cmark so far: 3, all three built on 2026-12-08.** Next for the
   person's cmark, in order: pull and rebuild; Scan and Plan again; accept `u-cmark_ctype` by
   hand (its green try predates the run, which never accepts a try it did not make; the
