@@ -2117,18 +2117,28 @@ fn attempts_line(unit: &UnitView) -> String {
     if n == 0 {
         return "Tries: none yet".into();
     }
-    let count = |pick: &dyn Fn(&str) -> bool| {
-        unit.attempts
-            .iter()
-            .filter(|a| pick(a.record.outcome.as_str()))
-            .count()
+    let count = |pick: &dyn Fn(&crate::model::AttemptView) -> bool| {
+        unit.attempts.iter().filter(|a| pick(a)).count()
     };
-    let green = count(&|o| o == "green");
-    let running = count(&|o| o == "in-progress");
-    let red = n - green - running;
+    let is_green = |a: &crate::model::AttemptView| a.record.outcome == "green";
+    // A green try judged for C, or a plan, that has changed since is not
+    // one Accept can take: it is counted apart, in its tag's words (the
+    // tree's row for it carries the same tag), so "1 green" beside "No
+    // Rust yet" never reads as a contradiction.
+    let green = count(&|a| is_green(a) && a.bound);
+    let old_plan = count(&|a| is_green(a) && a.older_plan);
+    let old_c = count(&|a| is_green(a) && !a.bound && !a.older_plan);
+    let running = count(&|a| a.record.outcome == "in-progress");
+    let red = n - green - old_plan - old_c - running;
     let mut parts = Vec::new();
     if green > 0 {
         parts.push(format!("{green} green"));
+    }
+    if old_plan > 0 {
+        parts.push(format!("{old_plan} green of an older plan"));
+    }
+    if old_c > 0 {
+        parts.push(format!("{old_c} green of older C"));
     }
     if red > 0 {
         parts.push(format!("{red} red"));

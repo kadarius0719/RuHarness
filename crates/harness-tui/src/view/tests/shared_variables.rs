@@ -174,6 +174,23 @@ fn a_green_try_from_before_the_variable_is_not_offered_for_accept() {
     app.select(Selection::Attempt("u-lib".into(), green.clone()));
     let screen = text(&render(&mut app, 200, 50));
     assert!(screen.contains("of an older plan"), "{screen}");
+    // The piece's own card counts such a try apart from a green one Accept
+    // can take ("1 green" beside "No Rust yet" read as a contradiction in
+    // the first real plan run, 2026-12-09).
+    app.select(Selection::Unit("u-lib".into()));
+    let card = text(&render(&mut app, 200, 50));
+    assert!(
+        card.contains(
+            "Tries: 3 — 2 green of an older plan, 1 red (listed under its row in the tree)"
+        ),
+        "{card}"
+    );
+    // At 80 columns the line wraps, nothing cut.
+    let narrow = text(&render(&mut app, 80, 40));
+    assert!(
+        narrow.contains("Tries: 3 — 2 green of an older plan, 1 red (listed"),
+        "{narrow}"
+    );
 
     // The same tries judged with the variable: acceptable as before.
     tries_judged_with(&mut app, &[VAR]);
@@ -183,6 +200,9 @@ fn a_green_try_from_before_the_variable_is_not_offered_for_accept() {
     assert!(app
         .act_argv(Act::Accept, Some("u-lib"), Some(&green), None)
         .is_ok());
+    app.select(Selection::Unit("u-lib".into()));
+    let card = text(&render(&mut app, 200, 50));
+    assert!(card.contains("Tries: 3 — 2 green, 1 red (listed"), "{card}");
     // A try with no stored verdict keeps the old rule: bound by its C and
     // test program alone.
     std::fs::remove_file(short.join("attempt-verdict.json")).unwrap();

@@ -1522,31 +1522,41 @@ impl Chat {
                 status,
                 resets_at,
                 error_code,
-            } => match status.as_str() {
-                "allowed_warning" => {
-                    self.say(Tone::Warn, "nearing the plan's limit");
+            } => {
+                // "The plan" on this screen is the migration's plan (the
+                // run's status line says "Running the plan"); the limit is
+                // the person's Claude subscription's, so it is named so —
+                // with when it resets, whenever the runtime says.
+                let when = resets_at.and_then(|at| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs() as i64;
+                    Some(resets_words(((at - now).max(0) + 59) / 60))
+                });
+                match status.as_str() {
+                    "allowed_warning" => {
+                        self.say(
+                            Tone::Warn,
+                            match when {
+                                Some(w) => format!("{LIMIT_NEAR} — it resets in {w}"),
+                                None => LIMIT_NEAR.to_string(),
+                            },
+                        );
+                    }
+                    "rejected" => {
+                        self.say(
+                            Tone::Bad,
+                            match (when, error_code) {
+                                (Some(w), _) => format!("{LIMIT_REACHED} — it resets in {w}"),
+                                (None, Some(code)) => format!("{LIMIT_REACHED} ({code})"),
+                                (None, None) => LIMIT_REACHED.to_string(),
+                            },
+                        );
+                    }
+                    _ => {}
                 }
-                "rejected" => {
-                    let when = resets_at.and_then(|at| {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .ok()?
-                            .as_secs() as i64;
-                        Some(((at - now).max(0) + 59) / 60)
-                    });
-                    self.say(
-                        Tone::Bad,
-                        match (when, error_code) {
-                            (Some(m), _) => {
-                                format!("the plan's limit is reached — resets in {m} min")
-                            }
-                            (None, Some(code)) => format!("the plan's limit is reached ({code})"),
-                            (None, None) => "the plan's limit is reached".to_string(),
-                        },
-                    );
-                }
-                _ => {}
-            },
+            }
             In::Ignored => {}
             In::Unparsed => {
                 if !self.unparsed_said {
@@ -1789,6 +1799,26 @@ fn last_page(text: &str, key: &str) -> bool {
         && v.get("request_key").and_then(Value::as_str) == Some(key)
 }
 
+/// The chat's warning that the person's Claude subscription is close to
+/// its usage limit. Never "the plan's limit": on this screen the plan is
+/// the migration's.
+const LIMIT_NEAR: &str = "nearing your Claude subscription's usage limit";
+
+/// The same limit, reached: the chat answers no more until it resets.
+const LIMIT_REACHED: &str = "your Claude subscription's usage limit is reached";
+
+/// Minutes until a limit resets, in words: "12 min", "3 h", "4 h 57 min",
+/// "2 days 3 h" (a weekly limit is days away, never "4032 min").
+fn resets_words(mins: i64) -> String {
+    match (mins / (24 * 60), (mins / 60) % 24, mins % 60) {
+        (0, 0, m) => format!("{m} min"),
+        (0, h, 0) => format!("{h} h"),
+        (0, h, m) => format!("{h} h {m} min"),
+        (1, h, _) => format!("1 day {h} h"),
+        (d, h, _) => format!("{d} days {h} h"),
+    }
+}
+
 /// A runtime error value in words (§1.3).
 fn error_words(error: &str, model_flag: Option<&str>) -> String {
     match error {
@@ -1800,8 +1830,8 @@ fn error_words(error: &str, model_flag: Option<&str>) -> String {
             "unknown model {} (--chat-model)",
             model_flag.unwrap_or("(the default)")
         ),
-        "billing_error" => "the plan needs credits".to_string(),
-        "rate_limit" => "the plan's limit is reached".to_string(),
+        "billing_error" => "your Claude subscription needs credits".to_string(),
+        "rate_limit" => LIMIT_REACHED.to_string(),
         other => format!("the runtime reported an error: {other}"),
     }
 }

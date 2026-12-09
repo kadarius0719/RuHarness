@@ -502,6 +502,65 @@ fn the_runtimes_own_output_limit_nudge_ends_nothing() {
     assert_eq!(t.matches("did not send").count(), 2, "{t}");
 }
 
+/// The runtime's usage-limit events are said as the person's Claude
+/// subscription's, with when the limit resets — never "the plan's limit":
+/// on the cockpit's screen the plan is the migration's, and the first real
+/// plan run (2026-12-09) showed "nearing the plan's limit" two lines above
+/// "Running the plan".
+#[test]
+fn a_usage_limit_is_said_as_the_claude_subscriptions() {
+    let tmp = TmpDir::new("chat-limit");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut lines = start_lines();
+    lines.push(init_line(COCKPIT_TOOLS, "connected"));
+    for info in [
+        serde_json::json!({"status": "allowed_warning"}),
+        serde_json::json!({"status": "allowed_warning", "resetsAt": now + 12_000}),
+        serde_json::json!({"status": "rejected", "errorCode": "five_hour"}),
+        serde_json::json!({"status": "rejected", "resetsAt": now + 12_000}),
+    ] {
+        lines.push(
+            serde_json::json!({"dir": "out", "msg": {"type": "rate_limit_event",
+            "rate_limit_info": info}}),
+        );
+    }
+    lines.push(
+        serde_json::json!({"dir": "out", "msg": {"type": "result", "subtype": "success",
+        "is_error": false}}),
+    );
+    let rec = synthetic(&tmp, &lines);
+    let mut c = chat(&tmp, &rec, "");
+    c.send("hi", None, Instant::now()).unwrap();
+    pump_until(&mut c, |c, _| !c.turn);
+    let t = text(&mut c);
+    for line in [
+        "nearing your Claude subscription's usage limit\n",
+        "nearing your Claude subscription's usage limit — it resets in 3 h 20 min",
+        "your Claude subscription's usage limit is reached (five_hour)",
+        "your Claude subscription's usage limit is reached — it resets in 3 h 20 min",
+    ] {
+        assert!(t.contains(line), "{line:?} in:\n{t}");
+    }
+    assert!(!t.contains("the plan"), "{t}");
+    assert_eq!(
+        error_words("rate_limit", None),
+        "your Claude subscription's usage limit is reached"
+    );
+    assert_eq!(
+        error_words("billing_error", None),
+        "your Claude subscription needs credits"
+    );
+    // A weekly limit is days away: never "4032 min".
+    assert_eq!(resets_words(12), "12 min");
+    assert_eq!(resets_words(180), "3 h");
+    assert_eq!(resets_words(297), "4 h 57 min");
+    assert_eq!(resets_words(24 * 60 + 185), "1 day 3 h");
+    assert_eq!(resets_words(4032), "2 days 19 h");
+}
+
 /// Mutation-checked rule (§1.1): a user message the cockpit did not send —
 /// not an echo of its own, not the runtime's marker after its interrupt —
 /// is said and reported; a marker with no Stop is foreign too.
