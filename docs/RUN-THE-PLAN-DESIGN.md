@@ -2,8 +2,10 @@
 
 Status: **tasks 1 (the loop) and 2 (Accept) built**, 2026-12-08 (see "As built, task 1" and
 "As built, task 2" below); the stop list revised and its steps (a), (b) and (d) built on
-2026-12-09 after the first real run (see "Going on"); its step (c), the report, next, and no
-real run has used (a), (b) or (d) yet. The first step of "Do it All"
+2026-12-09 after the first real run (see "Going on"); the second real run, the same day,
+used (a) and (b) and showed three more faults, all fixed that day with step (c), the report
+(see "After the second real run"). No real run has yet reached its end, paused at the usage
+limit, or shown the report. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -245,8 +247,9 @@ continuing to run, failing gracefully if needed". This section replaces the stop
 1. *The person:* Esc; their own message to the chat; New chat; `[Stop]` or Ctrl-C; Quit;
    leaving the tool's screen.
 2. *The run itself cannot go on:* the chat cannot be used at all (not installed, not signed
-   in, the harness's tools not connected); the plan is out of date; a message the cockpit did
-   not send reached the chat. The Claude subscription's usage limit is of this kind too, but
+   in, the harness's tools not connected); the plan is out of date. (A message the cockpit did not
+   send was of this kind until the second real run; it is now that piece's trouble, see
+   "After the second real run".) The Claude subscription's usage limit is of this kind too, but
    it pauses the run instead of ending it (below).
 3. *The breaker:* three pieces in a row not moved after the model worked on them ("something
    may be wrong with the setup"). Three, not two as built: with one piece in four or five
@@ -390,7 +393,7 @@ has been met with it.
   ("Esc stops it after this step"), though Esc ends a paused run at once; and whether a
   real chat ends its turn at the limit (which the pause needs) or goes silent is not known.
 
-**Step (c), the report: the design (2026-12-09, being built).** The person comes back to
+**Step (c), the report: the design (2026-12-09, built the same day).** The person comes back to
 the screen after hours. One card must say what happened and what needs them, and it must
 still be there after the cockpit was closed, or died while the run was on.
 
@@ -421,6 +424,39 @@ still be there after the cockpit was closed, or died while the run was on.
   date). It does not open when the person ended the run, nor over an open menu or dialog:
   nothing takes the keys from under the person's fingers. The tool row's menu has "The last
   run's report" whenever a record of that tool exists.
+
+**As built, step (c) (2026-12-09).** As designed above, in
+`crates/harness-tui/src/app/plan_report.rs`. The record is written on the screen's own
+thread (a small file, a few times per piece, and on quit it must be finished). The
+adoption check counts it as bookkeeping, like the diary. The card is the explanation card
+with a layout of its own; a stopped run's head line is the whole stop line and the times,
+which reads long (to shorten once a real run has shown it). Known and left: a second
+cockpit opened on the same project during a live run would call that run "cut short".
+Quitting while a run was between two pieces used to leave the run unended; it now ends it
+with its record.
+
+**After the second real run (2026-12-09): what is the piece's, what is nobody's.** The run
+stopped at its fifth piece because Claude Code compacted its own conversation (DECISIONS,
+the second entry of 2026-12-09, has the whole account). Built the same day:
+
+- *The chat's own summary.* The runtime's `compact_boundary` line and the summary message it
+  writes itself are known: one pane line ("Claude Code says: this chat's memory was full —
+  it goes on from its own summary of the conversation"), nothing withdrawn, the turn goes
+  on.
+- *Green is green.* Once this run's try of a piece's Rust is green, the piece is accepted
+  (or counts as green) whatever becomes of the chat afterwards: an error at the end of its
+  reply, a foreign message, a chat that died or went silent, the piece's hour. The diary
+  says `the plan run: u-utf8's chat ended badly after its Rust went green (<the trouble>) —
+  the run accepts the green try`.
+- *A foreign message is the piece's trouble.* Before green: the run stops that chat, the
+  piece is not moved ("a message the cockpit did not send reached its chat — the run
+  stopped that chat"), the next piece gets its new chat, and three in a row still end the
+  run. Outside a run nothing changed.
+- *The message* now ends "If it goes green, say so and stop too: this run accepts it by
+  itself, so do not tell the person to accept it."
+- Still ending a run, on purpose or not yet looked at: the chat reported unusable after a
+  piece went green (the green try is then not accepted: to fix); a command of the chat's
+  that could not start; an ask from an older chat arriving after the run moved on.
 
 ## Not known yet
 

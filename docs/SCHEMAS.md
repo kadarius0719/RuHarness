@@ -2684,7 +2684,7 @@ stage words like any other (docs/BEYOND-LEAVES-DESIGN.md §5); the tool's Next n
 piece in the plan's execution order that can move. A caller's card says what it is checked
 with ("It calls u-checksum: its test program and its Rust are checked with u-checksum as the
 program stands — its Rust once accepted, else its C"); a verdict out of date only for its
-callees names which ("its verdict is out of date (a piece it calls changed: u-checksum)", from
+callees names which ("its verdict is out of date (a piece it is checked with changed: u-checksum)", from
 the report's `changed_callees`); and a callee linked as its accepted Rust whose own verdict is
 not fresh and green is named on the caller's state line, hint and card ("a piece it calls is
 out of date itself (u-checksum)"), unless the caller's own cause already names it. The
@@ -3088,7 +3088,9 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   none can check it plan=… verdict=…`, and the program line leaves it out of the count and
   names it: `(u-lz4cli holds main; u-bench has no test program that can check it)`. The
   cockpit's read model words a verdict stale on `dependencies`
-  alone as `out of date (a piece it calls changed: <ids>)`, with Re-check as its step.
+  alone as `out of date (a piece it is checked with changed: <ids>)`, with Re-check as its step
+  (since 2026-12-09 "is checked with", not "calls": a piece's check also links the pieces its C
+  needs; and an accepted green piece in this state reads `✓ done · re-check due` in the cockpit).
 - **`inputs.variables` and the `exports` reason (2026-12-08).** A verdict that judged a Rust
   crate records the exported variables its "same exports" check expected beside the
   functions — the unit's plan `variables`, sorted, each once:

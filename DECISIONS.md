@@ -122,6 +122,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-08 — **"Run the plan" brought forward: one confirmation covers a whole run's expected steps** — the person, on their second piece of the second C program: the key presses per piece will make users give up; the cockpit, never the model, walks every pending piece in plan order and confirms by itself only the step it expects for the current piece; everything else stops the run with the piece selected; design in docs/RUN-THE-PLAN-DESIGN.md
 - 2026-12-08 — **A try is made for a plan too: the judge records the shared variables it expected; and the run's own Accept as built** — a green try judged before the plan listed a piece's shared variable was still offered for Accept and then refused; the verdict now records the variables, and a try or an accepted piece judged under another list is out of date; the run accepts only the try it made, Cancel stays the dialog's first button, and Esc before an Accept begins starts none
 - 2026-12-09 — **A plan run goes on past one piece's trouble; a piece's test links what the piece needs** — the first real run stopped at a variable another piece defines: the run's new stop rule, a new chat per piece, `needs` / `uses_variables` / `uses_functions`, the check before any model is asked.
+- 2026-12-09 — **What the second real run showed: the chat's own summary, a mutation check unfair to tables, and "needs attention" on pieces just accepted** — the runtime's compaction is its own message; a green piece is accepted whatever its chat does next; a table entry is mutated by flipping every bit; a "no test program" answer binds only under the rules it was given under; `done · re-check due`; the run's report is the cockpit's own record.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5590,3 +5591,79 @@ a new Plan, `u-node`'s empty test program links and its test program is asked fo
 **Revisit when** a real run has used the new rules: whether three in a row is the right
 breaker, what a new chat per piece costs against one long chat, whether an hour is ever
 reached, and whether any program closes a cycle through `needs` that the link cannot take.
+
+## 2026-12-09 — What the second real run showed: the chat's own summary, a mutation check unfair to tables, and "needs attention" on pieces just accepted
+
+**What happened.** The person's second "Run the plan" on cmark, with that morning's build:
+37 minutes, $19.96. `u-node`, `u-iterator` and `u-html` accepted with no key press;
+`u-scanners` not moved and the run went on, as designed; `u-utf8` green; then the whole run
+stopped with "a message the cockpit did not send reached the chat". Five things were read
+from the diary and the files, and each got a decision.
+
+**1. The runtime's own summary is the runtime's, not a stranger's.** When its context is
+full, Claude Code compacts the conversation and writes itself a `user` message that begins
+with two fixed sentences ("This session is being continued from a previous conversation
+that ran out of context. …"), with a `compact_boundary` line of its own beside it. The
+cockpit now knows both: one pane line, the chat's permissions kept, the turn goes on.
+- Recognised by the exact opening and by not being an echo of the cockpit's own message,
+  whatever flags the line carries: no recording of a real compaction exists, so the code is
+  right for either order of the two lines. A foreign message's diary line now keeps its
+  flags, so the next unknown one can be read afterwards.
+- What it does not open: the chat can still do nothing the cockpit's gates refuse. A
+  summary can carry words from the C it read; the run confirms only the two acts of the
+  piece in hand, as before.
+- Not known: how well a chat that compacted in the middle of an answer still answers. The
+  larger cmark pieces will show; a piece it fails is not moved, which is the graceful end.
+
+**2. A piece the run made green is accepted whatever becomes of its chat afterwards; a
+foreign message costs one piece, not the run.** `u-utf8` had passed all eight checks when
+the run stopped; the chat's closing words are not part of the result. An error at the end of
+the reply, a chat that died or went silent, the piece's hour, a foreign message: after green
+the run stops that chat and accepts as it would have. Before green the piece is not moved.
+- This revises decision 1 of the entry above, where a foreign message ended the run. With a
+  chat per piece its reach is one piece, and three in a row still end the run, which is
+  what catches something in the machine writing into every chat.
+
+**3. The mutation check changes a table entry by flipping every bit, not by adding one.**
+`scanners.c` is re2c output: each scanner keeps its character classes as a bitmap in the
+function and reads it as `yybm[c] & 64`. `128` → `129` changes a bit nothing reads, so the
+changed copy behaves as the original and no test program can tell them apart: ten of the
+eleven survivors were such entries, and the model's answer that no test program could pass
+was correct. An entry of an initializer list, in a function or at file scope, is now one
+`table-element` mutant with every bit of its value flipped (within 8, 16, 32 or 64 bits).
+- Proved on a scratch copy with the very test program the chat wrote in the person's run:
+  22 of 23 killed (it was 10 of 21), accepted.
+- Why not leave table entries out of the sample: a mistyped table entry is exactly what a
+  translation gets wrong. The check should ask "does the test reach this entry", and a flip
+  asks that of every reader of the entry, mask or value.
+- Why not lower the threshold for generated code: the judge would then pass weaker test
+  programs everywhere to excuse its own unfair question in one place.
+- Cost: units with tables draw other mutants than before. `bench check --replay` must be
+  run on a quiet machine and each divergence read.
+
+**4. A "no test program can check it" answer binds only under the rules it was given
+under.** The answer about `u-scanners` came after the check had refused two test programs:
+it was about the check of that day. A test-program try now records `driver_rules` (2 since
+decision 3), and an answer given after refusals binds only while the rules are the same. An
+answer that was the model's first (lz4's `u-bench`: nothing had been refused) is about the
+piece and keeps binding.
+- Rejected: forget every such answer whenever the judge changes. It would reopen `u-bench`
+  on a finished project for no reason.
+- The weak point, known: someone must raise the number when a rule changes. A comment at
+  the mutation operators asks for it; nothing enforces it.
+
+**5. An accepted piece whose check is only behind the program reads `✓ done · re-check
+due`, not `⚠ needs attention`.** Since the link rule a piece's check is built with the
+pieces it calls and the pieces its C needs, so every Accept leaves others behind; a run
+cures it with one Re-check at its end. The warning sign on pieces the run had just accepted
+read as a failure (the person sent the screenshot). They count as in Rust, as the command
+line's own summary always counted them; the cause reads "a piece it is checked with
+changed", because `u-node` does not call `u-html`. Any other cause keeps the warning.
+
+**6. The report of a run is the cockpit's own record, beside its diary.** The design had "a
+small `harness` command writes it". The run's facts (the reasons, the time, the usage)
+exist only in the cockpit; a command taking them as arguments would be one nobody types and
+a second writer of the same thing. `migration/build/plan-run.json` holds the last run,
+written whole at each piece's outcome; the card "The last plan run" opens by itself when a
+run ends on its own, never over the person's keys; a record with no end means the cockpit
+ended while the run was on, and the report says so.

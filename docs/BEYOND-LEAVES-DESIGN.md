@@ -282,7 +282,9 @@ does not hold them: its Rust would be refused for the very calls its C makes.
 A verdict's inputs (`oracle-latest.json`, SCHEMAS "verdict inputs") gain `dependencies`: the
 list of (piece id, kind `c` | `rust`, digest) the build linked. The driver-validation record gains
 the same. `state status` and the cockpit compare them as they compare `unit_source`: a
-mismatch is **`out of date (a piece it calls changed)`**, in the attention colour, with Re-check
+mismatch is **`out of date (a piece it calls changed)`** (since 2026-12-09: "a piece it is
+checked with changed", and on an accepted green piece the calm `✓ done · re-check due`, not the
+attention colour: the person's second cmark run showed it on every piece just accepted), with Re-check
 as the Next step. So accepting u-checksum's Rust makes u-encode's verdict out of date: the next
 Re-check tests u-encode against u-checksum's Rust, which is what the program now runs.
 
