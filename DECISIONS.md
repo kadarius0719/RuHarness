@@ -121,6 +121,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-03 — **The PHP trial stopped after three steps: yes for a small library, no PHP product now** — hashids moved whole to Rust behind the same PHP class: its own 89 tests, a 2,078-call test program and 329,278 random calls all the same, 210 of 220 planted bugs caught (the library's tests: 192), 4.6 to 26 times faster; Parsedown read and measured, not moved: no piece smaller than the whole conversion pays, and the same output means copying the limits of PHP's pattern engine; the person stopped the trial; the verdict page says where PHP to Rust pays, what a product would be and what would reopen it
 - 2026-12-08 — **"Run the plan" brought forward: one confirmation covers a whole run's expected steps** — the person, on their second piece of the second C program: the key presses per piece will make users give up; the cockpit, never the model, walks every pending piece in plan order and confirms by itself only the step it expects for the current piece; everything else stops the run with the piece selected; design in docs/RUN-THE-PLAN-DESIGN.md
 - 2026-12-08 — **A try is made for a plan too: the judge records the shared variables it expected; and the run's own Accept as built** — a green try judged before the plan listed a piece's shared variable was still offered for Accept and then refused; the verdict now records the variables, and a try or an accepted piece judged under another list is out of date; the run accepts only the try it made, Cancel stays the dialog's first button, and Esc before an Accept begins starts none
+- 2026-12-09 — **A plan run goes on past one piece's trouble; a piece's test links what the piece needs** — the first real run stopped at a variable another piece defines: the run's new stop rule, a new chat per piece, `needs` / `uses_variables` / `uses_functions`, the check before any model is asked.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5515,3 +5516,77 @@ was built at once, and the first real run now proves both tasks. Tasks 3 and 4 w
 **Revisit when** the first real run has finished: whether a real Accept leaves what the run
 reads, what the judge's extra run per piece costs in time, and whether `y` is the right
 default.
+
+## 2026-12-09 — A plan run goes on past one piece's trouble; a piece's test links what the piece needs
+
+**What happened.** The person's first real "Run the plan" (cmark, 17 pieces, the chat on Fable)
+moved three pieces to accepted Rust with no key press in 7 min 21 s for $5.81, then spent
+8 min 46 s and $5.42 on `u-node`, made nothing, and stopped the whole run with "an error:
+failed (exit 10)". `node.c` reads `DEFAULT_MEM_ALLOCATOR`, which `cmark.c` defines; the plan
+knew calls only, the test linked `node.c` alone, and no test program could ever link. The
+person: "we need to think about how we don't stop things from continuing to run, failing
+gracefully if needed", and to read rust-anything again (done on the web only; nothing of it
+was run).
+
+**1. A run ends only for the person, for a run that cannot go on, or for three pieces in a
+row.** Everything else is one piece's trouble: the piece is *not moved*, with one sentence of
+reason read from the project or the act's own message (never a bare exit code), and the run
+goes on. The run declines an ask it does not do instead of stopping for it.
+- "Not moved" replaces "left red" everywhere; "set aside" stays the plan's own word for a
+  piece the person takes out.
+- Three in a row, not two: two unrelated hard pieces side by side are ordinary, three
+  usually mean the setup is wrong (the chat, the compiler, the plan).
+- Rejected: stop at the first trouble and let the person restart (what was built first). It
+  makes a 17-piece run a morning of restarts; the person said so in one sentence.
+- rust-anything has no unattended loop to copy (one function per `go`, any failure ends
+  it). Taken from it: every piece that cannot move gets one stated reason, and the end of a
+  run says what needs the person.
+
+**2. A new chat for every piece; an hour per piece.** Whatever state a piece left the chat
+in, the next starts clean, and a silent chat, a chat that died, or a piece past its hour is
+that piece's trouble. One recovery mechanism instead of one per way a chat can go wrong.
+- An hour, not thirty minutes as first written: a 1,600-line file with three repairs can
+  honestly take forty. The limit catches a runaway; it is not a pace.
+- The cost, accepted: each chat reads its briefing again. In return the last piece costs
+  what the first did, and no piece inherits another's conversation.
+- The run now keeps time and usage per piece and says them where the piece's outcome is
+  said. (Three small pieces cost $5.81; nobody could have known before the run.)
+
+**3. A piece's test links everything the piece needs, and nothing merges.** The plan gains
+`needs` (other pieces that define a name the piece's compiled files need and that
+`depends_on` does not bring) and `uses_variables`, both from the project map, which holds
+the linker's own truth per file. Every build of the judge links `depends_on` and `needs`,
+followed through; what the Rust may call stays the `depends_on` closure.
+- Rejected: count a variable as a dependency. `node.c`, `blocks.c` and `cmark.c` would be
+  one cycle, so one piece of 3,000 lines.
+- Rejected: rust-anything's way, every test against the whole program without `main`. Then
+  any accepted piece makes every other verdict out of date; "out of date when something it
+  links changed" must stay narrow and cheap.
+- With no project map nothing is known and nothing changes. A plan made before today gains
+  lines and loses none.
+
+**4. The harness asks no model for what cannot pass.** Before a test program is asked for,
+the judge links the piece with an empty `main`, as its test will be linked. If that fails,
+the command says what is missing and no model is asked. Eight minutes and $5.42 for a wall
+the linker shows in a second.
+
+**5. A piece's Rust may name what its C names (decided after reading cmark's new plan; not
+built yet).** Three cmark pieces call the scanner's functions through header macros, which
+the scan does not see; they now arrive through `needs`, so the tests link, but the Rust
+would be refused for the calls its own C makes. The plan will name them: `uses_functions`
+beside `uses_variables`, and the Rust may name exactly the functions of the pieces it calls,
+its `uses_functions`, and its `uses_variables`.
+- Rejected: make such a need a dependency. It can close a cycle, a cycle merges, a merge
+  renames pieces, and a re-plan would orphan a person's accepted work. Nothing a re-plan
+  learns from the map may rename a piece.
+- Rejected: let the Rust call whatever its build links (`u-node` links most of cmark for
+  one variable).
+
+**As built** (all on main; each design page has its note): the run's steps (a) and (b)
+(docs/RUN-THE-PLAN-DESIGN.md, "Going on"), the check and the two lists
+(docs/BEYOND-LEAVES-DESIGN.md, "what a piece needs"). On a copy of the person's cmark, after
+a new Plan, `u-node`'s empty test program links and its test program is asked for.
+
+**Revisit when** a real run has used the new rules: whether three in a row is the right
+breaker, what a new chat per piece costs against one long chat, whether an hour is ever
+reached, and whether any program closes a cycle through `needs` that the link cannot take.

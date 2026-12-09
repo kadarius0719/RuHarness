@@ -1,8 +1,9 @@
 # Run the plan: every piece in one go (design, 2026-12-08)
 
 Status: **tasks 1 (the loop) and 2 (Accept) built**, 2026-12-08 (see "As built, task 1" and
-"As built, task 2" below); the stop list revised and its step (a) built on 2026-12-09 after
-the first real run (see "Going on"); its steps (b) to (d) next. The first step of "Do it All"
+"As built, task 2" below); the stop list revised and its steps (a) and (b) built on
+2026-12-09 after the first real run (see "Going on"); its steps (c) and (d) next, and no real
+run has used (a) or (b) yet. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -318,11 +319,49 @@ card says `The last plan run did not move it: <reason>` until a new run starts o
 is accepted (kept in memory only; the report of step (c) is the lasting record). Not built
 here: steps (b), (c), (d).
 
+**As built, step (b) (2026-12-09).** Tested against the tests' stand-in chat only; no real
+chat has run it yet.
+- *A new chat for every piece, the first included.* Before a piece's message the old chat is
+  ended as the person's New chat ends it (its process, its permissions, an ask it held),
+  whatever state it was in. The pane keeps every earlier line and says `— a new chat for
+  u-node (piece 4 of 17) —`; the diary says the same in a sentence. The run's own new chat
+  never stops the run; the person's still does.
+- *A silent chat:* after 15 minutes without a word while it owes one, the run stops that
+  chat. The piece is not moved ("the chat said nothing for 15 minutes — the run stopped
+  it") and the run goes on.
+- *A chat that ends by itself* is the piece's trouble too, but the piece is judged from the
+  project first: one that is green when its chat dies is green, and with `y` it is accepted.
+  Otherwise "the chat ended by itself before the piece was done". Its walk-through does not
+  open (nobody is there to close it). A chat the cockpit refuses at its start (the harness's
+  tools not connected, the permission mode) still ends the run; a chat that keeps dying is
+  caught by three in a row.
+- *The hour.* A piece is given 60 minutes from its message. Past it, while its work is not
+  settled, the run stops its chat: "it took longer than 60 minutes — the run stopped its
+  chat (a try left unfinished waits on the piece)". Never while a command runs or an Accept
+  is in hand, and never a piece already green.
+- *Time and usage.* Per piece: the sum of its chat's turns (a turn the run cut short counts
+  its time, and no usage, since the chat never said one). For the run: the sum of its
+  pieces' chat time, not the clock, so an Accept's own seconds are not in it. The diary's
+  lines end `(1 min 54 s, $1.45)`; the card's line ends the same way; the end line reads
+  `The plan run is done in 11 min, $6.87: 1 piece is in Rust and accepted; 2 were not moved
+  (u-hash, u-lz77) — each card says why.` and a stop line `The plan run stopped at u-hash
+  after 1 min, $0.50: you pressed Esc — …`. The run keeps the figures per piece for the
+  report of step (c).
+- *Words.* The chat ends each reply with `— 97.8 s · $1.492 of subscription usage` (it said
+  "of plan usage", and on this screen the plan is the migration's). The dialog says "Each
+  piece is given at most an hour; one that cannot be moved is left as it is, with the
+  reason, and the run goes on." and "It stops for three pieces in a row not moved, your
+  Claude subscription's usage limit, or Esc (after the step in hand)."; read drawn at 80 by
+  24, every sentence and the three buttons whole.
+- *What it costs:* a new chat reads its briefing again, so a piece starts without what the
+  last one learned and pays for the reading; in return no piece inherits another's long
+  conversation, and the 17th piece costs what the first did.
+
 ## Not known yet
 
 - What a run of 17 pieces costs: nothing stores a try's time, and a chat-answered try most
   likely holds no token counts. The first real run (cmark) is the measurement.
-- Whether one chat holds 17 pieces' work without losing its thread before task 3 lands.
+- (Settled 2026-12-09 by a new chat per piece: no one chat holds 17 pieces' work.)
 - How much time the judge's run inside each Accept adds to a piece, and whether an Accept that
   holds in the fake ledger of the tests holds the same way in a real one.
 - Whether the whole-program check with `args = []` runs on cmark as it parses (seen parsed on

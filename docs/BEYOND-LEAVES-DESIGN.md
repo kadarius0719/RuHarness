@@ -162,8 +162,72 @@ library and tests every function against it. We take the idea and keep it narrow
   them it is asked again.
 
 Order of work: (1) the check before the model call; (2) `needs` and `uses_variables` in the
-plan and the link; (3) the requests' words and the bound answer; (4) the Rust source rule for
-a variable of another piece.
+plan and the link; (3) the requests' words and the bound answer; (4) what the Rust may name.
+
+**As built, (1) and (2) (2026-12-09).** Both are on main, and were tried on a copy of the
+person's cmark project: after a new Plan `u-node` has `needs = ["u-cmark"]` and
+`uses_variables = ["DEFAULT_MEM_ALLOCATOR"]`, its empty test program links (fifteen C files:
+`cmark.c` brings `blocks.c`, `html.c` and what they call), and a test program is asked for.
+The new Plan added lines to seven pieces and changed no other byte of the plan file.
+- *The check* is `harness_oracle::test_link`, called by `harness gen-driver` right before
+  the first question is put (never on a resume, a replay or a re-check of a finished try).
+  It builds in `migration/build/<unit>/test-link/`. Its refusal ends the command with exit 1,
+  writes no try and leaves nothing in the piece's folder: "`u-node` cannot be tested yet:
+  its C needs `DEFAULT_MEM_ALLOCATOR`, which nothing its test links defines (its own files
+  and the pieces it calls or needs)". When the linker names nothing, its first line is
+  quoted instead. Two choices of the builder kept: a check that cannot run at all (a
+  configuration the judge refuses too) says nothing and the flow goes on, so the judge
+  reports it in its own words as before; and C that does not compile is not this check's
+  refusal yet (the model is still asked and every answer fails at the build: to change, with
+  step (3)).
+- *The lists.* The planner's `keep_needed` (after `keep_built_variables`) fills them for a
+  piece whose files are all in the map, from the names its files need (weak ones left out)
+  that its own files do not define. `needs` holds every other piece that defines one and
+  that `depends_on`, followed through, does not reach; `uses_variables` holds the names
+  that are in another piece's `variables`, whether or not `depends_on` reaches that piece.
+  Never the piece itself, never the piece that holds `main`.
+- *Linked and callable are two sets now.* `deps::transitive` is what a build links
+  (`depends_on` and `needs`, each followed through both); `deps::callees` and
+  `deps::symbols` are what the Rust may call (`depends_on` alone, as before). The
+  dependency fingerprint of a verdict covers what was linked, so a needed piece that
+  changes makes the piece out of date. A plan with no `needs` gives every piece the
+  fingerprint it had.
+- *One thing changed for every plan:* the piece that holds `main` is never linked into
+  another piece's build, even when `depends_on` reaches it. Such a build had two `main`s
+  and could not link before.
+- *The cockpit's words do not know `needs` yet:* a piece's card lists a needed piece among
+  those it is "checked with" (true), has no sentence for a piece it only needs, and "a
+  piece it calls changed" also covers a needed one. A words task, after the plan run's.
+
+**Design 2026-12-09, after reading the new plan of cmark: a piece's Rust may name what its C
+names.** The new lists showed a second gap, beside the variable. `blocks.c`, `inlines.c` and
+`latex.c` call the scanner's functions through macros of `scanners.h`
+(`#define scan_scheme(c, n) _scan_at(&_scan_scheme, c, n)`); the scan reads the source and
+does not expand macros, so the plan has no dependency there, and `u-scanners` now arrives
+through `needs`. The test links. But the Rust of `u-blocks` must call `_scan_at` and pass
+`_scan_html_block_start`, and "what the Rust may call" is the `depends_on` closure, which
+does not hold them: its Rust would be refused for the very calls its C makes.
+- **Rejected: turn such a need into a dependency.** It is the tidy answer (one list, the
+  order follows it), but a dependency found this way can close a cycle, cycles merge, and a
+  merge renames pieces: accepted work in a person's project would be orphaned by a re-plan.
+  Nothing a re-plan learns from the map may rename a piece.
+- **Rejected: let the Rust call anything its build links.** `u-node`'s build links most of
+  the program for one variable; its Rust has no business calling `cmark_parser_new`.
+- **Chosen: the plan names them.** Beside `uses_variables` a piece gets `uses_functions`:
+  the functions of other pieces its files need (per the map) that the `depends_on` closure
+  does not already make callable. What the Rust may name is then exactly: the functions of
+  the pieces it calls (as before), its `uses_functions` as foreign functions, and its
+  `uses_variables` as foreign statics. Never more than its own C names. The order does not
+  change and nothing merges: a piece may be moved before or after a piece it only uses,
+  since each is linked as it stands.
+- The Rust request lists both, with the one form for each; the source rule and the
+  capabilities check allow exactly those names; "same exports" already refuses a piece that
+  defines one.
+- **The test program stays strict.** It may name the piece's own functions and variables
+  and nothing else of the program, so it never names a variable of another piece either
+  (a header macro that expands to one, like `CMARK_BUF_INIT`, cannot be used there; four
+  accepted cmark pieces show a test program can do without). The request says the variables
+  exist in the link with their real values, and must be neither defined nor named.
 
 ## 4. Freshness: a changed callee makes the caller out of date
 
