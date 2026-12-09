@@ -1122,8 +1122,8 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   first real run now proves two tasks at once, and tasks 3 and 4 do wait for it). The dialog
   has `[Cancel  Esc]`, `[Run and accept green pieces  y]`, `[Run, I accept  l]` (short
   labels: the design's longer ones were cut off at the dialog's edge, found by drawing it at
-  80 columns; a test draws it now): Cancel first, against the design's order, because every dialog's first button is the
-  safe one (a held Enter never runs anything). With `y` the run accepts the try it made for
+  80 columns; a test draws it now): Cancel first, against the design's order, because
+  every dialog's first button is the safe one (a held Enter never runs anything). With `y` the run accepts the try it made for
   the piece (the person's own Accept command through the same gates, never `--replace`,
   never a try from before its message), decides from the ledger as read afterwards, leaves
   a piece whose Accept did not hold red (it counts toward two in a row), stops when a gate
@@ -1158,10 +1158,33 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   model asked for exactly the test program and then the Rust; each turn ended where the run
   expected; the run confirmed each model call and each Accept itself; the wait for a quiet,
   idle moment before the Accept held on the live loop; an Accept's judge run (eight checks,
-  the whole program on three samples) took 4 to 8 s. Then `u-node` (888 lines): its test
-  program alone was past six minutes and three model turns when this was written. **Still
-  not seen on a real run:** a piece left red, any stop, Esc, the end line, the end's
-  Re-check. What the run showed wrong, all fixed the same day: the chat said "nearing the
+  the whole program on three samples) took 4 to 8 s. **Then it stopped itself at the fourth
+  piece, `u-node` (888 lines), after 8 min 46 s and $5.42 with nothing made** (the run in
+  all: 16 min, $11.23, three pieces; Fable 80 % to about 85 %). The cause is the harness's,
+  not the model's: `node.c` reads `DEFAULT_MEM_ALLOCATOR`, a variable `cmark.c` defines
+  (`blocks.c` reads it too); the plan counts function calls as dependencies and "a variable
+  of another piece is no dependency" (BEYOND-LEAVES-DESIGN, as built 2026-12-08), so
+  `u-node` has `depends_on = []`, its test builds `node.c` alone and the variable is missing
+  at the link. The model defined the variable in the test program to make it link, the
+  shape check refused that (a test program may define only `main`), and on the fourth turn
+  it answered that no test program can meet both rules. The piece now reads `stays C (no
+  test found)`; the run's stop line was "The plan run stopped at u-node: an error: failed
+  (exit 10) — read the log (L); … 3 pieces were accepted; none was left red". **The work
+  this leaves, in this order:** (1) *a variable another piece defines* — a design question
+  first: count the use as a dependency (which makes `node.c`, `blocks.c` and `cmark.c` one
+  cycle and so one very large piece), or let a piece's test link the rest of the program's
+  C for what the piece does not define (which keeps pieces small); and what the piece's
+  Rust may then say to read a C variable. Read the judge's link step and the import rule
+  before choosing. Either way the harness should refuse such a piece *before* any model
+  call, since the missing variable is known from the scan. Until then `u-node`, `u-blocks`
+  and what depends on them cannot move: of the 13 pieces left a run would get through few.
+  (2) *The run should not stop here*: a test program the model answers cannot be made is an
+  ordinary outcome, not an error; the piece is set aside, the count says so, the run goes
+  on (two in a row still stop), and the line says it in words, never "failed (exit 10)".
+  (3) After (1), a way back for a piece marked `stays C (no test found)` by a harness gap
+  (first check what the cockpit offers on such a row today). **Still not seen on a real
+  run:** a piece left red, Esc, a run that reaches its end, the end's Re-check. What the
+  run showed wrong on screen, all fixed the same day: the chat said "nearing the
   plan's limit" two lines above "Running the plan" (it means the Claude subscription: now
   "nearing your Claude subscription's usage limit — it resets in 4 h 57 min", said once per
   limit and not five times in seven minutes); the card read "No Rust yet" beside "Tries: 2
