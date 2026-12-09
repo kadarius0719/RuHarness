@@ -30,7 +30,7 @@
 use super::asks::{refused, request_input, Request};
 use super::*;
 use crate::chat::transcript::Tone as T;
-use crate::chat::{runtime as chat_runtime, Event as ChatEvent, Problem, Trouble};
+use crate::chat::{runtime as chat_runtime, Event as ChatEvent, Problem, Trouble, LIMIT_REACHED};
 use crate::model::DriverState;
 
 /// What the person's own acts say while a run is on (greyed and refused).
@@ -46,6 +46,49 @@ pub const SILENCE: Duration = Duration::from_secs(15 * 60);
 /// is in hand (a judge's run or an Accept is never cut short): then the run
 /// stops that piece's chat, and the piece is not moved.
 pub const PIECE_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+/// How near the usage limit's reset must be for a run to wait for it: five
+/// and a half hours. The Claude subscription's short window is five hours,
+/// so its reset is always this near; a weekly limit can be days away, and a
+/// terminal is not left waiting for days — the run ends then, saying when
+/// the limit resets and how to start a new run.
+pub const PAUSE_NEAR: Duration = Duration::from_secs(5 * 3600 + 30 * 60);
+
+/// How long after the usage limit's reset a paused run goes on: a minute,
+/// so its first message does not meet a limit that has not quite reset.
+pub const AFTER_RESET: Duration = Duration::from_secs(60);
+
+/// A run waiting for the usage limit's reset (the design's step (d)): no
+/// message is sent, its chat is ended, and the piece in hand is tried again
+/// first when it goes on.
+#[derive(Debug, Clone)]
+struct Pause {
+    /// When the run goes on: the reset and [`AFTER_RESET`].
+    until: Instant,
+    /// That time on the person's clock, `13:00`, when the local zone is
+    /// known; else the status line counts down ([`Pause::left`]).
+    at: Option<String>,
+    /// The time left, in words (`4 h 57 min`), kept current by the run's
+    /// step: the status line changes once a minute, so the screen is drawn
+    /// once a minute while the run waits.
+    left: String,
+}
+
+impl Pause {
+    /// When the run goes on, in words: `at 13:00`, or `in 4 h 57 min`.
+    fn goes_on(&self) -> String {
+        match &self.at {
+            Some(at) => format!("at {at}"),
+            None => format!("in {}", self.left),
+        }
+    }
+}
+
+/// The time left until `until` at `now`, in words, rounded up to the minute.
+fn left_words(until: Instant, now: Instant) -> String {
+    let secs = until.saturating_duration_since(now).as_secs() as i64;
+    crate::chat::resets_words((secs + 59) / 60)
+}
 
 /// What one piece took: the chat's time and usage while the piece was the
 /// run's current one — every turn of that piece's chat, summed from the
@@ -194,6 +237,10 @@ pub enum Stop {
     Quit,
     /// The person left the tool's screen.
     LeftScreen,
+    /// The Claude subscription's usage limit was reached and its reset is
+    /// not near ([`PAUSE_NEAR`]): when it resets, in words (`2 days 3 h`),
+    /// when the chat said.
+    UsageLimit(Option<String>),
 }
 
 const AGAIN: &str = "Space on the tool row starts a new run over what is left";
@@ -243,6 +290,24 @@ impl Stop {
                 "you left the tool's screen".into(),
                 "open the tool again, then Space on the tool row starts a new run".into(),
             ),
+            Stop::UsageLimit(Some(w)) => (
+                format!("{LIMIT_REACHED} — it resets in {w}"),
+                "Space on the tool row starts a new run then".into(),
+            ),
+            Stop::UsageLimit(None) => (
+                LIMIT_REACHED.into(),
+                "Space on the tool row starts a new run when it resets".into(),
+            ),
+        }
+    }
+
+    /// What happened and the way out, in one clause: `what — way`; for the
+    /// usage limit `what; way` (its `what` has a dash of its own).
+    fn sentence(&self) -> String {
+        let (what, way) = self.words();
+        match self {
+            Stop::UsageLimit(_) => format!("{what}; {way}"),
+            _ => format!("{what} — {way}"),
         }
     }
 }
@@ -334,6 +399,11 @@ pub struct PlanRun {
     accepting: Option<Accepting>,
     /// The end's Re-check in hand.
     recheck: Option<Recheck>,
+    /// The current piece's chat reached the usage limit: when it resets
+    /// (seconds since the epoch), if the chat said.
+    limit: Option<Option<i64>>,
+    /// The run waits for the usage limit's reset.
+    pause: Option<Pause>,
 }
 
 impl PlanRun {
@@ -475,6 +545,16 @@ impl App {
     /// The status line's forms, longest first.
     fn plan_run_lines(&self) -> Option<Vec<String>> {
         let run = self.plan_run.as_ref()?;
+        // Waiting for the reset (a green piece's Accept, in hand, says
+        // its own step).
+        if let Some(p) = run.pause.as_ref().filter(|_| run.accepting.is_none()) {
+            let on = p.goes_on();
+            return Some(vec![
+                format!("Paused: {LIMIT_REACHED} — the run goes on {on} · Esc ends it"),
+                format!("Paused at your Claude usage limit — the run goes on {on} · Esc ends it"),
+                format!("Paused: usage limit — goes on {on} · Esc ends it"),
+            ]);
+        }
         let (end, short_end) = if run.esc {
             ("stopping after this step", "stopping")
         } else {
@@ -555,8 +635,8 @@ impl App {
             "Each piece is given at most an hour; one that cannot be moved is left as it is, with \
              the reason, and the run goes on."
                 .into(),
-            "It stops for three pieces in a row not moved, your Claude subscription's usage \
-             limit, or Esc (after the step in hand)."
+            "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
+             your Claude subscription's usage limit it waits for the reset and goes on."
                 .into(),
         ];
         match self.plan_run_green_waiting() {
@@ -672,6 +752,8 @@ impl App {
             trouble: None,
             accepting: None,
             recheck: None,
+            limit: None,
+            pause: None,
         });
     }
 
@@ -680,6 +762,11 @@ impl App {
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
+        // Paused: no step is in hand, so the run ends at once.
+        if run.pause.is_some() {
+            self.plan_run_stop(Stop::Esc);
+            return;
+        }
         if run.esc {
             self.say(
                 "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) stops \
@@ -931,16 +1018,18 @@ impl App {
     }
 
     /// The chat's turn ended (generation `gen`, after `secs`, having used
-    /// `usd`): its time and usage count for the current piece; an error of
-    /// the person's account's (`account`: the usage limit, not signed in,
-    /// credits) stops the run; any other is the piece's trouble.
+    /// `usd`): its time and usage count for the current piece; the usage
+    /// limit reached (`usage_limit`: when it resets, if said) pauses the run
+    /// or ends it (decided at the run's next step); another error of the
+    /// person's account's (`account`: not signed in, credits) stops the
+    /// run; any other is the piece's trouble.
     pub(super) fn plan_run_turn_ended(
         &mut self,
         gen: u64,
         (secs, usd): (Option<f64>, Option<f64>),
         error: Option<String>,
         stopped: bool,
-        account: bool,
+        (account, usage_limit): (bool, Option<Option<i64>>),
     ) {
         let Some(run) = self.plan_run.as_mut() else {
             return;
@@ -954,7 +1043,9 @@ impl App {
         run.turn_ended = true;
         if let Some(e) = error {
             let words = format!("the chat's reply ended in an error: {e}");
-            if account {
+            if let Some(reset) = usage_limit {
+                run.limit = Some(reset);
+            } else if account {
                 run.error = Some(words);
             } else {
                 run.trouble.get_or_insert(words);
@@ -1078,12 +1169,26 @@ impl App {
             self.plan_run_end();
             return Command::None;
         };
+        // The usage limit reached: once nothing of the piece is in hand,
+        // the run pauses for a reset that is near, else ends.
+        if let Some(reset) = run.limit {
+            let in_hand =
+                !self.asks.outcome.is_empty() || self.load_request.is_some() || self.loading;
+            if !in_hand {
+                self.plan_run_limit(&id, reset, now);
+            }
+            return Command::None;
+        }
         if let Some(e) = run.error.clone() {
             self.plan_run_stop(Stop::Error(e));
             return Command::None;
         }
         if run.accepting.is_some() {
             return self.plan_run_accept_step(&id, now);
+        }
+        if run.pause.is_some() {
+            self.plan_run_paused(now);
+            return Command::None;
         }
         if !run.sent {
             return self.plan_run_send(&id, now);
@@ -1198,8 +1303,20 @@ impl App {
             return Command::None;
         }
         // Its piece taken meanwhile (accepted, or now with a green try):
-        // passed over, said in the log.
-        if !self.plan_run_pieces().iter().any(|p| p == id) {
+        // passed over, said in the log. A piece tried again after the usage
+        // limit's pause may hold a try the limit left waiting for its
+        // answer: it is not passed over (the chat's ask for that step
+        // resumes the try and poses its request again).
+        let again = self
+            .plan_run
+            .as_ref()
+            .is_some_and(|r| r.spent.last().is_some_and(|(p, _)| p == id));
+        let waits = again
+            && self
+                .snapshot
+                .unit(id)
+                .is_some_and(|u| !u.waiting.is_empty() && files::acceptable(u).is_none());
+        if !waits && !self.plan_run_pieces().iter().any(|p| p == id) {
             self.runlog.push(
                 runlog::Kind::Cockpit,
                 Some(id),
@@ -1258,17 +1375,24 @@ impl App {
         self.asks.unsent.retain(|(g, _)| *g != gen);
         let (i, n) = match self.plan_run.as_mut() {
             Some(run) => {
+                // Tried again after the usage limit's pause: its time and
+                // usage go on adding up, and the tries it had before the
+                // run's first message for it stay the ones that are not the
+                // run's (a try the run made before the pause is its own).
+                let again = run.spent.last().is_some_and(|(p, _)| p == id);
                 run.gen = gen;
                 run.sent = true;
                 run.sent_at = Some(now);
                 run.chat_gone = false;
-                run.spent.push((id.to_string(), Spent::default()));
+                if !again {
+                    run.spent.push((id.to_string(), Spent::default()));
+                    run.tries_before = tries_before;
+                }
                 run.turn_ended = false;
                 run.confirmed.clear();
                 run.act_open = false;
                 run.act_trouble = None;
                 run.trouble = None;
-                run.tries_before = tries_before;
                 (run.at + 1, run.pieces.len())
             }
             None => return Command::None,
@@ -1334,21 +1458,152 @@ impl App {
         }
     }
 
+    /// The green try this run made for piece `id`, from the ledger as read:
+    /// its test program validated, no try waiting for an answer, and a try
+    /// ready for Accept that was not there before the run's message.
+    fn plan_run_green_try(&self, id: &str) -> Option<String> {
+        let run = self.plan_run.as_ref()?;
+        let u = self.snapshot.unit(id)?;
+        if !u.waiting.is_empty() || u.driver != DriverState::Validated {
+            return None;
+        }
+        files::acceptable(u)
+            .filter(|a| !run.tries_before.iter().any(|b| b == a))
+            .map(str::to_string)
+    }
+
+    /// The usage limit reached in the current piece's chat (`reset`: when
+    /// it resets, seconds since the epoch, if said). A reset at most
+    /// [`PAUSE_NEAR`] away: the run pauses — the chat ended as a new chat
+    /// for a piece ends it, nothing sent — and goes on [`AFTER_RESET`]
+    /// after it, the piece tried again first (not counted as not moved);
+    /// a piece already green is decided as usual (its Accept needs no
+    /// chat). A reset further away or not said: the run ends, saying when
+    /// it resets and how to start again. Esc pressed: the run stops.
+    fn plan_run_limit(&mut self, id: &str, reset: Option<i64>, now: Instant) {
+        if self.plan_run.as_ref().is_some_and(|r| r.esc) {
+            self.plan_run_stop(Stop::Esc);
+            return;
+        }
+        let wall = self.runlog.wall_now();
+        let wall_secs = wall
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let left = match reset.map(|r| r - wall_secs) {
+            Some(left) if left <= PAUSE_NEAR.as_secs() as i64 => left.max(0) as u64,
+            Some(left) => {
+                let words = crate::chat::resets_words((left + 59) / 60);
+                self.plan_run_stop(Stop::UsageLimit(Some(words)));
+                return;
+            }
+            None => {
+                self.plan_run_stop(Stop::UsageLimit(None));
+                return;
+            }
+        };
+        let wait = Duration::from_secs(left) + AFTER_RESET;
+        let until = now + wait;
+        // The clock time on the person's clock, when the zone is known.
+        let at = self.runlog.offset().map(|o| {
+            let mut hm = runlog::hms(wall + wait, Some(o));
+            hm.truncate(5);
+            hm
+        });
+        let pause = Pause {
+            until,
+            at,
+            left: left_words(until, now),
+        };
+        let words = format!(
+            "the plan run paused: {LIMIT_REACHED} — it goes on {}",
+            pause.goes_on()
+        );
+        // Its chat ends, as a new chat for a piece ends it: nothing of it
+        // is left running while the run waits.
+        self.chat_pause = None;
+        if let Some(ChatEvent::Ended { gen }) = self.chat.end(
+            now,
+            chat_runtime::END_TERM_AFTER,
+            chat_runtime::END_KILL_AFTER,
+        ) {
+            self.chat_gen_ended(gen, now);
+        }
+        self.chat_line(T::Warn, words.clone());
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(id),
+            words,
+            None,
+            runlog::Tone::Warn,
+        );
+        let green = self.plan_run_green_try(id).is_some();
+        if let Some(run) = self.plan_run.as_mut() {
+            run.limit = None;
+            run.pause = Some(pause);
+            if !green {
+                // Tried again first when the run goes on: its message not
+                // sent yet, nothing of its step in hand.
+                run.sent = false;
+                run.sent_at = None;
+                run.chat_gone = false;
+                run.turn_ended = false;
+                run.act_open = false;
+                run.ask = None;
+                run.spawning = None;
+                run.confirmed.clear();
+                run.error = None;
+                run.act_trouble = None;
+                run.trouble = None;
+            }
+        }
+        if green {
+            self.plan_run_decide(id);
+        }
+    }
+
+    /// The run's step while it waits for the usage limit's reset: the
+    /// time left kept current, and at the time, the run goes on (the next
+    /// step sends the piece's message to a new chat).
+    fn plan_run_paused(&mut self, now: Instant) {
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        if run.esc {
+            self.plan_run_stop(Stop::Esc);
+            return;
+        }
+        let Some(p) = run.pause.as_mut() else {
+            return;
+        };
+        if now < p.until {
+            p.left = left_words(p.until, now);
+            return;
+        }
+        run.pause = None;
+        let piece = run.piece().map(str::to_string);
+        let words = "the plan run goes on after the pause";
+        self.chat_line(T::Dim, words);
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            piece.as_deref(),
+            words,
+            None,
+            runlog::Tone::Plain,
+        );
+    }
+
     /// The current piece's result, from the ledger as read: green, or not
     /// moved with its reason.
     fn plan_run_decide(&mut self, id: &str) {
-        let Some(u) = self.snapshot.unit(id) else {
+        if self.snapshot.unit(id).is_none() {
             self.plan_run_stop(Stop::Stale(format!("{id} is no longer in the plan")));
             return;
-        };
+        }
+        let made = self.plan_run_green_try(id);
         let Some(run) = self.plan_run.as_ref() else {
             return;
         };
-        let made = files::acceptable(u)
-            .filter(|a| !run.tries_before.iter().any(|b| b == a))
-            .map(str::to_string);
-        let green = u.waiting.is_empty() && u.driver == DriverState::Validated && made.is_some();
-        if !green {
+        if made.is_none() {
             let reason = self.plan_run_reason(id);
             self.plan_run_not_moved(id, reason);
             return;
@@ -1512,6 +1767,7 @@ impl App {
         run.act_trouble = None;
         run.trouble = None;
         run.accepting = None;
+        run.limit = None;
         if run.at >= run.pieces.len() {
             self.plan_run_end();
         }
@@ -1827,7 +2083,7 @@ impl App {
                 self.asks.show_next(self.now);
             }
         }
-        let (what, way) = why.words();
+        let what = why.sentence();
         let at = match totals_words(&run.spent) {
             Some(t) => format!("{piece} after {t}"),
             None => piece.clone(),
@@ -1835,7 +2091,7 @@ impl App {
         let line = match run.choice {
             RunChoice::Accept => {
                 let mut line = format!(
-                    "The plan run stopped at {at}: {what} — {way}. {}",
+                    "The plan run stopped at {at}: {what}. {}",
                     counted(
                         &capitalized(&accepted_words(run.accepted.len())),
                         &run.not_moved
@@ -1852,7 +2108,7 @@ impl App {
                 line
             }
             RunChoice::LeaveAccepting => format!(
-                "The plan run stopped at {at}: {what} — {way}. {}",
+                "The plan run stopped at {at}: {what}. {}",
                 counted(&capitalized(&green_words(run.green.len())), &run.not_moved)
             ),
         };

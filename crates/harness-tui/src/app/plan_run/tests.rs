@@ -110,6 +110,7 @@ fn turn_ends_after(a: &mut App, secs: Option<f64>, usd: Option<f64>) {
             error: None,
             stopped: false,
             account: false,
+            usage_limit: None,
         },
         Instant::now(),
     );
@@ -127,6 +128,26 @@ fn turn_ends_in(a: &mut App, error: &str, account: bool) {
             error: Some(error.into()),
             stopped: false,
             account,
+            usage_limit: None,
+        },
+        Instant::now(),
+    );
+}
+
+/// The chat's turn ends at the usage limit, after `secs`: the limit
+/// resets at `reset` (seconds since the epoch), or at a time not said.
+fn turn_ends_at_limit(a: &mut App, reset: Option<i64>, secs: Option<f64>) {
+    a.chat.turn = false;
+    let gen = a.chat.gen;
+    a.on_chat_event(
+        ChatEvent::TurnEnded {
+            gen,
+            secs,
+            spent: None,
+            error: Some("your Claude subscription's usage limit is reached".into()),
+            stopped: false,
+            account: true,
+            usage_limit: Some(reset),
         },
         Instant::now(),
     );
@@ -607,11 +628,11 @@ fn each_stop_says_what_happened_and_the_way_out() {
         (
             "usage-limit",
             |a| {
-                turn_ends_in(a, "your Claude subscription's usage limit is reached", true);
+                turn_ends_at_limit(a, None, None);
                 a.plan_run_step(quiet());
             },
-            "an error: the chat's reply ended in an error: your Claude subscription's usage \
-             limit is reached — read the log (L)",
+            "your Claude subscription's usage limit is reached; Space on the tool row starts a \
+             new run when it resets.",
         ),
         (
             "not-signed-in",
@@ -906,8 +927,8 @@ fn the_offer_the_menu_item_and_the_dialog() {
             "l: each green piece waits for your Accept.",
             "Each piece is given at most an hour; one that cannot be moved is left as it is, \
              with the reason, and the run goes on.",
-            "It stops for three pieces in a row not moved, your Claude subscription's usage \
-             limit, or Esc (after the step in hand).",
+            "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
+             your Claude subscription's usage limit it waits for the reset and goes on.",
         ]
     );
     a.migrate_turns = 4;
@@ -1615,8 +1636,8 @@ fn the_dialogs_three_buttons_fit_an_80_column_screen() {
         }
         assert!(
             words.contains(
-                "It stops for three pieces in a row not moved, your Claude subscription's usage \
-                 limit, or Esc (after the step in hand)."
+                "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
+                 your Claude subscription's usage limit it waits for the reset and goes on."
             ),
             "{w}x{h}:\n{screen}"
         );
@@ -2060,8 +2081,8 @@ fn the_dialogs_going_on_words_are_drawn_whole() {
         for line in [
             "Each piece is given at most an hour; one that cannot be moved is left as it is, \
              with the reason, and the run goes on.",
-            "It stops for three pieces in a row not moved, your Claude subscription's usage \
-             limit, or Esc (after the step in hand).",
+            "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
+             your Claude subscription's usage limit it waits for the reset and goes on.",
             "(not moved if they fail)",
         ] {
             assert!(words.contains(line), "{w}x{h}: {line}\n{screen}");
@@ -2481,4 +2502,366 @@ fn a_stop_line_says_the_runs_time_and_usage() {
     );
     let wide = screen_of(&mut a, 260, 40);
     assert!(wide.contains(line), "{wide}");
+}
+
+// The usage limit pauses the run (2026-12-09, step (d)).
+
+/// The tests' wall clock: a day at 10:59:30 UTC. A reset two hours on is
+/// at 12:59:30, and the run goes on a minute after it: at 13:00.
+const WALL: i64 = 1_789_948_800 + 10 * 3600 + 59 * 60 + 30;
+
+/// The run's wall clock fixed at [`WALL`], the local zone `offset` seconds
+/// east of UTC (`None`: not known).
+fn at_wall(a: &mut App, offset: Option<i32>) {
+    a.runlog.set_wall_clock(Some(
+        std::time::UNIX_EPOCH + Duration::from_secs(WALL as u64),
+    ));
+    a.runlog.set_offset(offset);
+}
+
+/// The screen drawn `w` columns wide (24 rows), the notice gone: the
+/// status row under the panes shows the run's line.
+fn status_drawn(a: &mut App, w: u16) -> String {
+    a.notice = None;
+    screen_of(a, w, 24)
+}
+
+/// The usage limit reached with its reset two hours away: the run pauses —
+/// its chat ended, nothing sent, the piece not counted as not moved — and
+/// says so on the status line (drawn whole at 80 columns and wide), in the
+/// diary and in the pane. A minute after the reset it goes on: the same
+/// piece's message to a new chat. The try the limit left waiting for its
+/// answer is resumed by the new chat's ask for its Rust (the run's own try,
+/// so its green is the run's), the piece's time adds up across the pause,
+/// and the run finishes.
+#[test]
+fn the_usage_limit_pauses_the_run_and_it_goes_on_after_the_reset() {
+    let tmp = TmpDir::new("plan-limit");
+    let (mut a, log) = started("plan-limit", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    at_wall(&mut a, Some(0));
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    // Its Rust handed to the chat; the limit cuts the reply before it
+    // answers: the try waits for its answer.
+    ask(&mut a, "r2", "harness_migrate", "u-cache");
+    spawned(&mut a);
+    rust_try(&mut a, "u-cache", TRY, "in-progress");
+    event(
+        &mut a,
+        &format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/x.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+    );
+    reaped(&mut a, 1);
+    assert!(told(&log, "r2", "awaiting"));
+    let g1 = a.chat.gen;
+    turn_ends_at_limit(&mut a, Some(WALL + 2 * 3600), Some(30.0));
+    let t0 = quiet();
+    assert_eq!(a.plan_run_step(t0), Command::None);
+    let run = a.plan_run.as_ref().expect("paused, not ended");
+    assert!(run.pause.is_some());
+    assert_eq!(run.at, 0);
+    assert!(run.not_moved.is_empty(), "{:?}", run.not_moved);
+    assert!(run.in_a_row.is_empty());
+    assert!(!a.chat.alive(), "its chat is ended");
+    assert_eq!(
+        status(&a),
+        "Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 · \
+         Esc ends it"
+    );
+    let paused =
+        "the plan run paused: your Claude subscription's usage limit is reached — it goes \
+                  on at 13:00";
+    assert!(logged(&a, paused));
+    assert!(transcript(&mut a).contains(paused));
+    // Drawn: whole at 80 columns in its shorter form, and whole when wide.
+    let narrow = status_drawn(&mut a, 80);
+    assert!(
+        narrow.contains(
+            " Paused at your Claude usage limit — the run goes on at 13:00 · Esc ends it\n"
+        ),
+        "{narrow}"
+    );
+    let wide = status_drawn(&mut a, 200);
+    assert!(
+        wide.contains(
+            " Paused: your Claude subscription's usage limit is reached — the run goes on at \
+             13:00 · Esc ends it"
+        ),
+        "{wide}"
+    );
+    // Nothing is sent while it waits, up to a minute after the reset.
+    let goes_on = t0 + Duration::from_secs(2 * 3600) + AFTER_RESET;
+    assert_eq!(
+        a.plan_run_step(goes_on - Duration::from_secs(1)),
+        Command::None
+    );
+    assert!(a.plan_run.as_ref().unwrap().pause.is_some());
+    assert_eq!(messages(&log, 1).len(), 1, "nothing sent while paused");
+    // Then it goes on: the same piece, a new chat.
+    assert_eq!(a.plan_run_step(goes_on), Command::None);
+    assert!(logged(&a, "the plan run goes on after the pause"));
+    assert!(transcript(&mut a).contains("the plan run goes on after the pause"));
+    assert!(a.plan_run.as_ref().unwrap().pause.is_none());
+    assert_eq!(a.plan_run_step(goes_on), Command::None);
+    assert!(a.chat.gen > g1, "a new chat");
+    assert!(a.chat.alive());
+    let m = messages(&log, 2);
+    assert!(m[1].starts_with("Migrate u-cache."), "{m:?}");
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 2 — u-cache, its Rust · 0 green · 0 not moved · Esc stops \
+         after this step"
+    );
+    // The try left waiting: the new chat asks for the piece's Rust again,
+    // the run confirms it (the harness resumes the waiting try and poses
+    // its request again), and it goes green. (The piece is not passed over
+    // for waiting, and the chat's Migrate is not refused for it.)
+    assert!(!a.snapshot.unit("u-cache").unwrap().waiting.is_empty());
+    ask(&mut a, "r3", "harness_migrate", "u-cache");
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::Migrate);
+    assert_eq!(p.unit.as_deref(), Some("u-cache"));
+    assert!(
+        p.argv.iter().any(|a| a == "--requester=chat"),
+        "{:?}",
+        p.argv
+    );
+    rust_try(&mut a, "u-cache", TRY, "green");
+    attempt_event(&mut a, "u-cache", TRY, "green");
+    reaped(&mut a, 0);
+    assert!(told(&log, "r3", "green"));
+    turn_ends_after(&mut a, Some(40.0), Some(0.5));
+    assert_eq!(a.plan_run_step(goes_on), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.green, ["u-cache"]);
+    assert_eq!(run.at, 1);
+    assert_eq!(run.spent.len(), 1, "one piece, its time across the pause");
+    assert_eq!(run.spent[0].1.secs.round() as u64, 70);
+    assert!(logged(
+        &a,
+        "the plan run: u-cache went green — it waits for your Accept (1 min 10 s, $0.50)"
+    ));
+    // The last piece, and the end.
+    assert_eq!(a.plan_run_step(goes_on), Command::None);
+    assert!(messages(&log, 3)[2].starts_with("Migrate u-hash."));
+    turn_ends(&mut a);
+    assert_eq!(a.plan_run_step(goes_on), Command::None);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).starts_with("The plan run is done in 1 min, $0.50: 1 piece went green"),
+        "{}",
+        last(&a)
+    );
+}
+
+/// With the local zone not known, the paused line counts down instead,
+/// kept current as time passes — changed at most once a minute, so the
+/// screen is drawn once a minute while the run waits. Esc during the pause
+/// ends the run at once (there is no step in hand), with the usual stop
+/// line, drawn at 80 columns.
+#[test]
+fn a_paused_run_counts_down_and_esc_ends_it_at_once() {
+    let tmp = TmpDir::new("plan-limit-esc");
+    let (mut a, log) = started("plan-limit-esc", &tmp);
+    at_wall(&mut a, None);
+    a.plan_run_step(quiet());
+    turn_ends_at_limit(&mut a, Some(WALL + 2 * 3600), None);
+    let t0 = quiet();
+    a.plan_run_step(t0);
+    assert_eq!(
+        status(&a),
+        "Paused: your Claude subscription's usage limit is reached — the run goes on in 2 h 1 \
+         min · Esc ends it"
+    );
+    assert!(logged(
+        &a,
+        "the plan run paused: your Claude subscription's usage limit is reached — it goes on in \
+         2 h 1 min"
+    ));
+    let face = a.plan_run_face();
+    a.plan_run_step(t0 + Duration::from_secs(30));
+    assert_eq!(a.plan_run_face(), face, "the same minute: nothing to draw");
+    a.plan_run_step(t0 + Duration::from_secs(61 * 60));
+    assert_ne!(a.plan_run_face(), face, "a minute later: drawn again");
+    assert_eq!(
+        status(&a),
+        "Paused: your Claude subscription's usage limit is reached — the run goes on in 1 h · Esc \
+         ends it"
+    );
+    let narrow = status_drawn(&mut a, 80);
+    assert!(
+        narrow
+            .contains(" Paused at your Claude usage limit — the run goes on in 1 h · Esc ends it"),
+        "{narrow}"
+    );
+    // A countdown with hours and minutes still fits 80 columns whole.
+    a.plan_run_step(t0 + Duration::from_secs(3 * 60));
+    assert!(status(&a).contains("in 1 h 58 min"), "{}", status(&a));
+    let narrow = status_drawn(&mut a, 80);
+    assert!(
+        narrow.contains(
+            " Paused at your Claude usage limit — the run goes on in 1 h 58 min · Esc ends it"
+        ),
+        "{narrow}"
+    );
+    // Esc: the run ends at once, no step needed.
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert!(a.plan_run.is_none(), "ended at once");
+    let line = "The plan run stopped at u-cache: you pressed Esc — Space on the tool row starts a \
+                new run over what is left. No piece went green.";
+    assert_eq!(last(&a), line);
+    assert_eq!(messages(&log, 1).len(), 1, "nothing more sent");
+    a.select(Selection::Project);
+    // At 80 columns the status row shows its head (as every stop line with
+    // nothing after a `; `); whole on a wide screen.
+    let narrow = status_drawn(&mut a, 80);
+    assert!(
+        narrow.contains(" Ready. Last: The plan run stopped at u-cache: you pressed Esc — Space"),
+        "{narrow}"
+    );
+    let wide = status_drawn(&mut a, 220);
+    assert!(wide.contains(line), "{wide}");
+}
+
+/// The usage limit with its reset days away, or with no reset time: the run
+/// ends, saying so in words with the way out — drawn at 80 columns, its
+/// end whole. Not signed in still ends it as before.
+#[test]
+fn a_far_or_unknown_reset_ends_the_run_with_the_words() {
+    let far = WALL + 3 * 86_400 + 2 * 3600;
+    let cases = [
+        (
+            "plan-limit-far",
+            Some(far),
+            "The plan run stopped at u-cache: your Claude subscription's usage limit is reached \
+             — it resets in 3 days 2 h; Space on the tool row starts a new run then. No piece \
+             went green.",
+            "Space on the tool row starts a new run then. No piece went green.",
+        ),
+        (
+            "plan-limit-unknown",
+            None,
+            "The plan run stopped at u-cache: your Claude subscription's usage limit is reached; \
+             Space on the tool row starts a new run when it resets. No piece went green.",
+            "Space on the tool row starts a new run when it resets. No piece went green.",
+        ),
+    ];
+    for (tag, reset, line, end) in cases {
+        let tmp = TmpDir::new(tag);
+        let (mut a, log) = started(tag, &tmp);
+        at_wall(&mut a, Some(0));
+        a.plan_run_step(quiet());
+        turn_ends_at_limit(&mut a, reset, None);
+        a.plan_run_step(quiet());
+        assert!(a.plan_run.is_none(), "{tag}: ended");
+        assert_eq!(last(&a), line, "{tag}");
+        assert!(logged(&a, line), "{tag}");
+        assert_eq!(messages(&log, 1).len(), 1, "{tag}");
+        a.focus = Focus::Files;
+        a.select(Selection::Project);
+        let narrow = status_drawn(&mut a, 80);
+        assert!(narrow.contains(end), "{tag}:\n{narrow}");
+        let wide = status_drawn(&mut a, 220);
+        assert!(wide.contains(line), "{tag}:\n{wide}");
+    }
+    // Not signed in: the run ends, as before.
+    let tmp = TmpDir::new("plan-limit-login");
+    let (mut a, _log) = started("plan-limit-login", &tmp);
+    at_wall(&mut a, Some(0));
+    a.plan_run_step(quiet());
+    turn_ends_in(&mut a, "claude is not signed in", true);
+    a.plan_run_step(quiet());
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).contains("an error: the chat's reply ended in an error: claude is not signed in"),
+        "{}",
+        last(&a)
+    );
+}
+
+/// The limit reached twice: the run pauses again for a near reset, and the
+/// piece is never counted as not moved; reached a third time with the reset
+/// days away, the run ends with the words.
+#[test]
+fn the_limit_reached_twice_pauses_twice() {
+    let tmp = TmpDir::new("plan-limit-twice");
+    let (mut a, log) = started("plan-limit-twice", &tmp);
+    at_wall(&mut a, Some(0));
+    let mut now = quiet();
+    a.plan_run_step(now);
+    for (round, reset) in [(1, WALL + 3600), (2, WALL + 4 * 3600)] {
+        turn_ends_at_limit(&mut a, Some(reset), Some(10.0));
+        a.plan_run_step(now);
+        let run = a.plan_run.as_ref().expect("paused");
+        assert!(run.pause.is_some(), "round {round}");
+        assert!(run.not_moved.is_empty(), "round {round}");
+        now += Duration::from_secs((reset - WALL) as u64) + AFTER_RESET;
+        a.plan_run_step(now);
+        a.plan_run_step(now);
+        assert_eq!(
+            messages(&log, round + 1)[round],
+            messages(&log, 1)[0],
+            "round {round}: the same message again"
+        );
+    }
+    assert_eq!(
+        a.runlog
+            .events
+            .iter()
+            .filter(|e| e.words == "the plan run goes on after the pause")
+            .count(),
+        2
+    );
+    let run = a.plan_run.as_ref().unwrap();
+    assert_eq!(run.at, 0);
+    assert_eq!(run.spent.len(), 1);
+    assert_eq!(run.spent[0].1.secs.round() as u64, 20);
+    turn_ends_at_limit(&mut a, Some(WALL + 3 * 86_400), None);
+    a.plan_run_step(now);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a)
+            .contains("— it resets in 3 days 0 h; Space on the tool row starts a new run then."),
+        "{}",
+        last(&a)
+    );
+}
+
+/// The limit reached after the piece went green, accepting on: the piece is
+/// decided green and accepted as usual (the Accept needs no chat), then the
+/// run pauses before the next piece's message.
+#[test]
+fn a_green_piece_at_the_limit_is_accepted_then_the_run_pauses() {
+    let tmp = TmpDir::new("plan-limit-green");
+    let (mut a, log) = started_with("plan-limit-green", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    at_wall(&mut a, Some(0));
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    rust_step(&mut a, &log, "r2", "u-cache", "green");
+    turn_ends_at_limit(&mut a, Some(WALL + 3600), None);
+    let t0 = quiet();
+    a.plan_run_step(t0);
+    assert!(a.plan_run.as_ref().unwrap().accepting.is_some());
+    assert!(
+        status(&a).contains("u-cache, accepting it"),
+        "{}",
+        status(&a)
+    );
+    accept_step(&mut a, "u-cache", true);
+    a.plan_run_step(t0);
+    let run = a.plan_run.as_ref().expect("the run waits");
+    assert_eq!(run.accepted, ["u-cache"]);
+    assert_eq!(run.at, 1);
+    assert!(run.pause.is_some());
+    assert!(status(&a).starts_with("Paused: "), "{}", status(&a));
+    a.plan_run_step(t0);
+    assert_eq!(messages(&log, 1).len(), 1, "no message while paused");
+    let goes_on = t0 + Duration::from_secs(3600) + AFTER_RESET;
+    a.plan_run_step(goes_on);
+    a.plan_run_step(goes_on);
+    assert!(messages(&log, 2)[1].starts_with("Migrate u-hash."));
 }

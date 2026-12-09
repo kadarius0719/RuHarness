@@ -325,6 +325,13 @@ pub enum Event {
         /// usage limit, not signed in, or credits needed: no next message
         /// does better until the person acts (a plan run stops for it).
         account: bool,
+        /// The account's trouble was the Claude subscription's usage limit,
+        /// reached: `Some(resets_at)`, the time it resets in seconds since
+        /// the epoch when the runtime said it (`Some(None)` when it did
+        /// not). `None` for every other end, the account's other troubles
+        /// included (not signed in, credits). A plan run pauses until a
+        /// reset that is near, and ends for one far away or not known.
+        usage_limit: Option<Option<i64>>,
     },
 }
 
@@ -466,6 +473,9 @@ pub struct Chat {
     /// reached, not signed in, credits needed): its error is said so at
     /// its end ([`Event::TurnEnded`]'s `account`).
     account_hit: bool,
+    /// This turn reached the usage limit: when it resets, if said
+    /// ([`Event::TurnEnded`]'s `usage_limit`).
+    limit_hit: Option<Option<i64>>,
     serial: u64,
     last_error: Option<String>,
     probed: Instant,
@@ -634,6 +644,7 @@ impl Chat {
             unparsed_said: false,
             limit_near_said: None,
             account_hit: false,
+            limit_hit: None,
             serial: 0,
             last_error: None,
             probed: Instant::now(),
@@ -864,6 +875,9 @@ impl Chat {
         self.cost = 0.0;
         self.model = None;
         self.died_by_itself = false;
+        // A new process: the last one's account trouble is not this one's.
+        self.account_hit = false;
+        self.limit_hit = None;
         #[cfg(test)]
         if let Some((_, model)) = &self.test_sink {
             self.saw_init = true;
@@ -1309,6 +1323,9 @@ impl Chat {
                     ) {
                         self.account_hit = true;
                     }
+                    if e == "rate_limit" {
+                        self.limit_hit.get_or_insert(None);
+                    }
                     let words = error_words(&e, self.model_flag.as_deref());
                     self.say(Tone::Bad, words);
                     if e == "authentication_failed" {
@@ -1515,7 +1532,9 @@ impl Chat {
                 let mut words = Vec::new();
                 let mut error = None;
                 let account_hit = std::mem::take(&mut self.account_hit);
+                let limit_hit = self.limit_hit.take();
                 let mut account = false;
+                let mut usage_limit = None;
                 if let Some(s) = secs {
                     words.push(format!("{s:.1} s"));
                 }
@@ -1541,6 +1560,13 @@ impl Chat {
                         .unwrap_or_else(|| r.subtype.clone());
                     let words = result_words(&why, self.model_flag.as_deref());
                     account = account_hit || account_trouble(&why);
+                    // The usage limit, and no other trouble of the
+                    // account's: when it resets, if the runtime said.
+                    let lower = why.to_lowercase();
+                    if account && !signed_out(&why) && !lower.contains("credit") {
+                        usage_limit =
+                            limit_hit.or_else(|| lower.contains("usage limit").then_some(None));
+                    }
                     // Said once: the turn's own sign-in failure was said
                     // with its message.
                     let said = signed_out(&why)
@@ -1588,6 +1614,7 @@ impl Chat {
                     error,
                     stopped,
                     account,
+                    usage_limit,
                 });
             }
             In::RateLimit {
@@ -1619,6 +1646,9 @@ impl Chat {
                     }
                     "rejected" => {
                         self.account_hit = true;
+                        // The latest reset time said wins; one not said
+                        // keeps an earlier one.
+                        self.limit_hit = Some(resets_at.or(self.limit_hit.flatten()));
                         self.say(
                             Tone::Bad,
                             match (when, error_code) {
@@ -1886,11 +1916,11 @@ fn last_page(text: &str, key: &str) -> bool {
 const LIMIT_NEAR: &str = "nearing your Claude subscription's usage limit";
 
 /// The same limit, reached: the chat answers no more until it resets.
-const LIMIT_REACHED: &str = "your Claude subscription's usage limit is reached";
+pub(crate) const LIMIT_REACHED: &str = "your Claude subscription's usage limit is reached";
 
 /// Minutes until a limit resets, in words: "12 min", "3 h", "4 h 57 min",
 /// "2 days 3 h" (a weekly limit is days away, never "4032 min").
-fn resets_words(mins: i64) -> String {
+pub(crate) fn resets_words(mins: i64) -> String {
     match (mins / (24 * 60), (mins / 60) % 24, mins % 60) {
         (0, 0, m) => format!("{m} min"),
         (0, h, 0) => format!("{h} h"),

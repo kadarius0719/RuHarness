@@ -608,10 +608,12 @@ fn a_usage_limit_is_said_as_the_claude_subscriptions() {
 
 /// A turn's error is marked the person's account's (a plan run stops for
 /// it) when the usage limit was reached in the turn, or the error says not
-/// signed in or credits; any other error is not (a plan run goes on).
+/// signed in or credits; any other error is not (a plan run goes on). The
+/// usage limit alone is said as such, with when it resets when the runtime
+/// said (a plan run pauses for a reset that is near).
 #[test]
 fn a_turn_ending_in_the_accounts_trouble_says_so() {
-    let ended = |name: &str, before: Option<Value>, why: &str| {
+    let ended = |name: &str, before: Vec<Value>, why: &str| {
         let tmp = TmpDir::new(name);
         let mut lines = start_lines();
         lines.push(init_line(COCKPIT_TOOLS, "connected"));
@@ -625,28 +627,65 @@ fn a_turn_ending_in_the_accounts_trouble_says_so() {
         events
             .into_iter()
             .find_map(|e| match e {
-                Event::TurnEnded { error, account, .. } => Some((error.is_some(), account)),
+                Event::TurnEnded {
+                    error,
+                    account,
+                    usage_limit,
+                    ..
+                } => Some((error.is_some(), account, usage_limit)),
                 _ => None,
             })
             .expect("the turn's end")
     };
-    let limit = serde_json::json!({"dir": "out", "msg": {"type": "rate_limit_event",
-        "rate_limit_info": {"status": "rejected"}}});
+    let limit = |info: Value| {
+        serde_json::json!({"dir": "out", "msg": {"type": "rate_limit_event",
+        "rate_limit_info": info}})
+    };
     assert_eq!(
-        ended("chat-acct-limit", Some(limit), "API Error: 429"),
-        (true, true)
+        ended(
+            "chat-acct-limit",
+            vec![limit(serde_json::json!({"status": "rejected"}))],
+            "API Error: 429"
+        ),
+        (true, true, Some(None))
+    );
+    // Its reset time, when said: the latest said wins, one not said keeps
+    // an earlier one.
+    assert_eq!(
+        ended(
+            "chat-acct-limit-at",
+            vec![
+                limit(serde_json::json!({"status": "rejected", "resetsAt": 1_790_620_200})),
+                limit(serde_json::json!({"status": "rejected"})),
+            ],
+            "API Error: 429"
+        ),
+        (true, true, Some(Some(1_790_620_200)))
+    );
+    // The result's own words say it.
+    assert_eq!(
+        ended(
+            "chat-acct-limit-words",
+            vec![],
+            "Claude AI usage limit reached"
+        ),
+        (true, true, Some(None))
     );
     assert_eq!(
-        ended("chat-acct-login", None, "Not logged in · Please run /login"),
-        (true, true)
+        ended(
+            "chat-acct-login",
+            vec![],
+            "Not logged in · Please run /login"
+        ),
+        (true, true, None)
     );
     assert_eq!(
-        ended("chat-acct-credit", None, "Credit balance is too low"),
-        (true, true)
+        ended("chat-acct-credit", vec![], "Credit balance is too low"),
+        (true, true, None)
     );
     assert_eq!(
-        ended("chat-acct-other", None, "API Error: overloaded"),
-        (true, false)
+        ended("chat-acct-other", vec![], "API Error: overloaded"),
+        (true, false, None)
     );
 }
 

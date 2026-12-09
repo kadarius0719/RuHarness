@@ -471,7 +471,10 @@ impl App {
                 error,
                 stopped,
                 account,
-            } => self.plan_run_turn_ended(gen, (secs, spent), error, stopped, account),
+                usage_limit,
+            } => {
+                self.plan_run_turn_ended(gen, (secs, spent), error, stopped, (account, usage_limit))
+            }
         }
     }
 
@@ -871,7 +874,10 @@ impl App {
         if state == UnitState::NoTestPossible {
             return Err(harness_core::status::no_test_possible_refusal(unit));
         }
-        if !(state.before_rust() || state == UnitState::Failing) {
+        if !(state.before_rust()
+            || state == UnitState::Failing
+            || (state == UnitState::Waiting && waits_on_chat_tries(u, false)))
+        {
             return Err(format!(
                 "piece {unit} is {} — Migrate is for a piece with no Rust accepted yet, or failing",
                 state.word()
@@ -956,7 +962,8 @@ impl App {
         // out (the same question to the same model replays its answer).
         if !(state.before_rust()
             || state == UnitState::Failing
-            || state == UnitState::NoTestPossible)
+            || state == UnitState::NoTestPossible
+            || (state == UnitState::Waiting && waits_on_chat_tries(u, true)))
         {
             return Err(format!(
                 "piece {unit} is {} — a test program is made for a piece with no Rust accepted yet",
@@ -2368,6 +2375,20 @@ fn chat_shape(argv: &mut Vec<OsString>, model: &str, external: bool) {
         .position(|a| a == "--allow-unsandboxed")
         .unwrap_or(argv.len());
     argv.insert(at, os("--requester=chat"));
+}
+
+/// Piece `u` waits only on tries the chat asked for, all at its test program
+/// (`driver`) or all at its Rust: the chat's same ask again resumes such a
+/// try (its id comes from its inputs) and poses its request again — the way
+/// "no key held" names, and how a plan run's piece goes on in a new chat
+/// after the usage limit's pause. A try asked for by hand waits for the
+/// person's answer instead.
+fn waits_on_chat_tries(u: &crate::model::UnitView, driver: bool) -> bool {
+    !u.waiting.is_empty()
+        && u.waiting.iter().all(|w| {
+            w.is_driver() == driver
+                && w.record.requester.as_deref() == Some(harness_core::attempts::REQUESTER_CHAT)
+        })
 }
 
 /// "No key held" (§3.4): the act that resumes the attempt and re-poses its
