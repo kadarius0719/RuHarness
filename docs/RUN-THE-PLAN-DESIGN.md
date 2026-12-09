@@ -1,7 +1,8 @@
 # Run the plan: every piece in one go (design, 2026-12-08)
 
 Status: **tasks 1 (the loop) and 2 (Accept) built**, 2026-12-08 (see "As built, task 1" and
-"As built, task 2" below); tasks 3–4 next. The first step of "Do it All"
+"As built, task 2" below); the stop list revised and its step (a) built on 2026-12-09 after
+the first real run (see "Going on"); its steps (b) to (d) next. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -296,6 +297,24 @@ moved, the reason says so), and the report's first section is "what needs you".
 Build order from here: (a) not moved and go on, the breaker at three, the run declining an
 ask it does not do, the words; (b) a fresh chat per piece, the silent or ended chat, the time
 limit, time and usage per piece; (c) the report; (d) the pause at the usage limit.
+
+**As built, step (a) (2026-12-09).** A piece's trouble leaves it *not moved* with one
+sentence of reason, and the run goes on: a command of it failed or was refused, a gate
+refused a request for it, the chat withdrew, the reply ended in an error that is not the
+account's, the try was left unanswered, the Accept was refused or did not hold. The reason is
+read from the project first ("the model answered that no test program can check it"), then
+from the act's own error message, never a bare exit code. An ask the run does not do is
+declined by the run ("declined by the cockpit's plan run, which only makes a piece's test
+program and its Rust") and the piece may still go green. The breaker is three in a row. The
+account's troubles (the usage limit, not signed in, credits) still stop the run; so do the
+chat ending, 15 minutes of silence, an ask from before the run's message or from another
+chat, and a command that could not start. Status line: `Running the plan: piece 3 of 17 —
+u-node, its Rust · 2 accepted · 1 not moved · Esc stops after this step`, with two shorter
+forms chosen by the screen's width. End line: `The plan run is done: 12 pieces are in Rust
+and accepted; 2 were not moved (u-node, u-iterator) — each card says why.` Each such piece's
+card says `The last plan run did not move it: <reason>` until a new run starts or the piece
+is accepted (kept in memory only; the report of step (c) is the lasting record). Not built
+here: steps (b), (c), (d).
 
 ## Not known yet
 

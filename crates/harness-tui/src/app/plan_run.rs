@@ -435,7 +435,7 @@ impl App {
             "l: each green piece waits for your Accept.".into(),
             "A piece that cannot be moved is left as it is, with the reason, and the run goes on."
                 .into(),
-            "It stops only for three pieces in a row not moved, your Claude subscription's usage \
+            "It stops for three pieces in a row not moved, your Claude subscription's usage \
              limit, 15 minutes with no word from the chat, or Esc (after the step in hand)."
                 .into(),
         ];

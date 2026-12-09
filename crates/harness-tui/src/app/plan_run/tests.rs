@@ -914,7 +914,7 @@ fn the_offer_the_menu_item_and_the_dialog() {
              stands are re-checked.",
             "l: each green piece waits for your Accept.",
             "A piece that cannot be moved is left as it is, with the reason, and the run goes on.",
-            "It stops only for three pieces in a row not moved, your Claude subscription's usage \
+            "It stops for three pieces in a row not moved, your Claude subscription's usage \
              limit, 15 minutes with no word from the chat, or Esc (after the step in hand).",
         ]
     );
@@ -1615,8 +1615,11 @@ fn the_dialogs_three_buttons_fit_an_80_column_screen() {
             "{w}x{h}:\n{screen}"
         );
         assert!(screen.contains("l: each green piece waits for your Accept."));
+        // The last body sentence, from its first words to its last (it
+        // wraps differently at each width).
         assert!(
-            screen.contains("(after the step in hand)."),
+            screen.contains("It stops for three pieces in a row not moved")
+                && screen.contains("in hand)."),
             "{w}x{h}:\n{screen}"
         );
     }
@@ -2053,7 +2056,7 @@ fn the_dialogs_going_on_words_are_drawn_whole() {
         let words = boxed(&screen, "Run the plan?");
         for line in [
             "A piece that cannot be moved is left as it is, with the reason, and the run goes on.",
-            "It stops only for three pieces in a row not moved, your Claude subscription's usage \
+            "It stops for three pieces in a row not moved, your Claude subscription's usage \
              limit, 15 minutes with no word from the chat, or Esc (after the step in hand).",
             "(not moved if they fail)",
         ] {
