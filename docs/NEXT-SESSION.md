@@ -1274,7 +1274,7 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      scratch copy the very test program the chat wrote kills 22 of 23 and is accepted.
      **Owed: `bench check --replay` on a quiet machine** (units with tables draw other
      mutants now; expect divergences there and read each; started 2026-12-09 about
-     15:35 PST, its log is `bench-replay.log` in that session's scratch folder, which a
+     14:55 PST, its log is `bench-replay.log` in that session's scratch folder, which a
      later session will not have: run it again if the result is not written below).
      **Built the same day (5c12199):** the recorded "no test program" answer binds only
      under the rules it was given under (`DRIVER_RULES`, in the try's record) unless it was
