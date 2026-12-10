@@ -1475,6 +1475,22 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     program calls `fmemopen` and never hands the piece `stdout`. The piece's Rust is being
     answered through the same hand-off (the question: 92 KB, with `[STREAMS]` naming
     `fread`). lz4 checked too: no piece marked.
+  - **Where cmark's model turns went (counted 2026-12-10 from every stored question of
+    the project; 66 turns in all, 35 of them green).** 21 turns were answers a harness
+    rule turned down before or instead of the judge: 11 on form (`&amp;` and the words;
+    all false alarms; fixed, above); 6 test programs refused by the shape check for
+    calling functions of OTHER pieces to build their inputs (`cmark_node_new`,
+    `cmark_node_append_child`, `cmark_strbuf_init`, …: `u-commonmark`, `u-latex`,
+    `u-man`, `u-houdini_href_e`, `u-houdini_html_u`, `u-utf8`), after which the model
+    builds trees and buffers by poking at struct fields and frees them by hand; 2 for a
+    variable another piece defines (fixed 2026-12-09); 2 on `u-blocks`'s Rust (`fread`:
+    fixed; a lint attribute before an allowed item of the foreign block: fixed, below).
+    **A design question this raises, for high effort, not built:** may a test program
+    call the functions of the pieces its piece is already linked with, to build its
+    inputs? Both builds under comparison hold the same other pieces, so a difference in
+    output still comes from the piece under test, and the mutation step still plants
+    its bugs in that piece alone. It would have saved six turns here and makes the test
+    programs of renderers and writers far simpler (parse a document, render it).
   **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
   pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
   not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:

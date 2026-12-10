@@ -977,13 +977,15 @@ fn declares_only(body: &str, allowed: &[&str], variables: &[&str]) -> bool {
 /// declaration of a name in `allowed` nor a `static` item of a name in
 /// `variables`: the function's name, or the item as written (a `static`,
 /// say). The text has no blanks, so `staticmutNAME` is read both as
-/// `static mut NAME` and as `static mutNAME`.
+/// `static mut NAME` and as `static mutNAME`. Lint attributes before an
+/// item are read past ([`without_lint_attributes`]).
 fn undeclared<'a>(body: &'a str, allowed: &[&str], variables: &[&str]) -> Vec<&'a str> {
     items(body)
         .into_iter()
         .filter(|item| !item.is_empty())
         .filter_map(|whole| {
-            let item = whole.strip_prefix("pub").unwrap_or(whole);
+            let item = without_lint_attributes(whole);
+            let item = item.strip_prefix("pub").unwrap_or(item);
             let item = item
                 .strip_prefix("safe")
                 .or_else(|| item.strip_prefix("unsafe"))
@@ -1007,6 +1009,31 @@ fn undeclared<'a>(body: &'a str, allowed: &[&str], variables: &[&str]) -> Vec<&'
             }
         })
         .collect()
+}
+
+/// The whitespace-free `item` without the `#[allow(…)]` attributes written
+/// before it, any number of them, each holding lint names only. They change
+/// what the compiler warns about (a C variable's name is not upper case)
+/// and nothing about what the item is or what it links to, and a model
+/// writes them on the item as readily as on the block. Every other
+/// attribute stays where it is, so its item is still refused —
+/// `#[link_name…]` above all, which would bind an allowed name to any
+/// symbol.
+fn without_lint_attributes(mut item: &str) -> &str {
+    while let Some(rest) = item.strip_prefix("#[allow(") {
+        match rest.split_once(")]") {
+            Some((lints, after))
+                if !lints.is_empty()
+                    && lints
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | ',')) =>
+            {
+                item = after;
+            }
+            _ => break,
+        }
+    }
+    item
 }
 
 /// A whitespace-free foreign-block `body` cut at each `;` that stands
@@ -1646,6 +1673,44 @@ mod tests {
     /// The words alone are ordinary English or the program's own data: the
     /// four lines the older, wider rule refused on real work (cmark's
     /// pieces and a benchmark case), none of them an elision.
+    /// A lint attribute before an item of a foreign block is read past
+    /// (the first Rust answer for cmark's block parser was refused for
+    /// `#[allow(non_upper_case_globals)]` on a variable the same sentence
+    /// named as allowed); any other attribute keeps its item refused.
+    #[test]
+    fn a_lint_attribute_before_a_foreign_item_is_read_past() {
+        let fns = ["cmark_node_free"];
+        let vars = ["cmark_strbuf__initbuf"];
+        for body in [
+            "#[allow(non_upper_case_globals)]pubstaticmutcmark_strbuf__initbuf:[u8;1];",
+            "#[allow(non_upper_case_globals,dead_code)]staticcmark_strbuf__initbuf:[u8;1];",
+            "#[allow(dead_code)]#[allow(clippy::missing_safety_doc)]pubfncmark_node_free(n:*mutc_void);",
+            "pubstaticmutcmark_strbuf__initbuf:[u8;1];fncmark_node_free(n:*mutc_void);",
+        ] {
+            assert!(declares_only(body, &fns, &vars), "{body}");
+        }
+        for body in [
+            // An allowed name bound to another symbol.
+            "#[link_name=\"fopen\"]fncmark_node_free(n:*mutc_void);",
+            "#[allow(dead_code)]#[link_name=\"fopen\"]fncmark_node_free(n:*mutc_void);",
+            "#[allow(dead_code)]#[link_name=\"environ\"]staticmutcmark_strbuf__initbuf:[u8;1];",
+            // Not lint names inside the attribute, or never closed.
+            "#[allow(dead_code)]#[link_name=\"x\")]fncmark_node_free();",
+            "#[allow()]fncmark_node_free();",
+            "#[allow(dead_codefncmark_node_free();",
+            // A lint attribute does not make another name allowed.
+            "#[allow(dead_code)]fnfopen(p:*constu8,m:*constu8)->*mutc_void;",
+            "#[allow(non_upper_case_globals)]staticmutenviron:*mut*mutu8;",
+        ] {
+            assert!(!declares_only(body, &fns, &vars), "{body}");
+        }
+        assert_eq!(
+            without_lint_attributes("#[allow(a,b::c)]#[allow(d)]fnf()"),
+            "fnf()"
+        );
+        assert_eq!(without_lint_attributes("#[cfg(x)]fnf()"), "#[cfg(x)]fnf()");
+    }
+
     #[test]
     fn the_words_alone_are_not_an_elision() {
         for line in [
