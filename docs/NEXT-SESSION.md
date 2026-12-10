@@ -1368,6 +1368,17 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     `fmemopen` and `fclose` (memory only, nothing for the sandbox to refuse) with a
     paragraph saying so; a test program accepted before then must be made again for the
     piece to count as checked there.
+  - **The run reached its own end (11:40 PST): "The plan run is done in 2 h 23 min,
+    $81.77: 8 pieces are in Rust and accepted; 2 were not moved (u-houdini_html_u,
+    u-blocks) — each card says why."** The first real run to end by itself. Accepted:
+    `u-scanners`, `u-inlines-references`, `u-cmark`, `u-render`, `u-commonmark`,
+    `u-latex`, `u-man`, `u-xml` ($2.38 to $13.41 each, 3 to 23 minutes). cmark stands at
+    15 of the 18 pieces that can move, with `u-utf8` green and waiting for the person's
+    Accept. The live cockpit's end made no Re-check (the old rule); on a scratch copy of
+    the finished project, today's main re-checked the four pieces due (`u-node`,
+    `u-iterator`, `u-html`, `u-inlines-references`) with one `verify --behind` in 28
+    seconds, all green, no features file. Not yet seen from a real run: the report card
+    itself (asked the person for a screenshot), the pause at the usage limit.
   - *Usage (10:50 PST):* weekly all models 15 %, Fable 26 %, one day after the reset
     (2 % and 3 %): the person's runs put the chat on Fable. At this pace Fable's week is
     gone in about four days. Said to the person with the figure; the open question (the
@@ -1399,10 +1410,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     record: a try must say which tables the harness supplied, and a replay must rebuild
     them the same; (vi) a hand edit and Accept's checks with a third file in the crate.
 
-  **Next, in order:** (0) When the person's third run ends: read its diary and its
-  report with them; their steps then are quit, pull, build, start, and one Re-check from
-  the tool row for the pieces that read `re-check due`. Then the design of tables carried
-  by the harness (above), at high effort: ask the person for the switch in one line.
+  **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
+  pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
+  not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:
+  (a) the test program of a unit that reads a handed stream gets `fmemopen` (the blind
+  spot above; `u-blocks` waits for it); (b) tables carried by the harness (designed at
+  high effort: ask the person for the switch in one line; `u-houdini_html_u` waits for
+  it, and its unanswered try is dropped then).
   (1) On a quiet machine (not during the person's run): bring the
   bench's records up to the machine and the judge. Case 017: a fresh test-program try and
   then its Rust through the Opus hand-off, the old try `d-1661921e6f10` marked superseded
