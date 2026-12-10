@@ -5815,6 +5815,34 @@ was a false alarm as well ("R/G/B pass through unchanged").
 - Bookkeeping this leaves for a quiet machine: the benchmark case `colourblind_lib`
   recorded a refusal that would now pass, so its replay will differ from its record.
 
+**9. A lint attribute before an allowed item of the foreign block is read past.** The
+first Rust answer of the same proof was refused for `#[allow(non_upper_case_globals)]`
+written on the declaration of `cmark_strbuf__initbuf`, a variable the refusal's own
+sentence named as allowed; accepted pieces had happened to write the attribute on the
+block. The screen now reads past `#[allow(…)]` holding lint names only. Every other
+attribute keeps its item refused, `#[link_name]` above all: it would bind an allowed
+name to any symbol of the C library, and tests hold that line.
+
+**The proof of decisions 4, 5, 8 and 9, on a scratch copy of the person's cmark, answered
+through the Opus hand-off.** `u-blocks`, the largest piece (1 375 lines of C): its new
+test program green on the second turn (1 574 lines, 17 streams made in memory into
+`cmark_parse_file`, mutation 13 of 20, 138 127 bytes of output); its Rust GREEN ON THE
+FIRST TRANSLATION (1 840 + 261 lines; all eight checks: the test program's 138 127 bytes
+identical, the whole program identical on its three samples, sanitizers clean; the
+judge's run 16 seconds). The morning's real run had spent 31 minutes and $16.48 on this
+piece and not moved it. Three of the four answers in the proof were first turned down by
+a harness rule that had nothing to find, which is how decisions 8 and 9 were found.
+
+**Where cmark's model turns went, and a question it raises.** Of the 66 model turns stored
+in the person's project, 35 were green and 21 were answers a harness rule turned down
+before or instead of the judge: 11 by decision 8's rule, 2 by a rule fixed the day
+before, 2 on `u-blocks`'s Rust (decisions 4 and 9), and 6 test programs refused for
+calling functions of other pieces (`cmark_node_new`, `cmark_strbuf_init`, …) to build
+their inputs. Not decided: whether a test program may call the functions of the pieces
+its piece is already linked with. Both builds under comparison hold the same other
+pieces, so a difference in output would still come from the piece under test. It is a
+change to a rule of the judge, to be designed at high effort.
+
 **What a run costs, and the order from here (proposed, not yet agreed).** $81.77 for ten
 pieces took the Fable week from 26 % to 33 %. Open with the person: whether the "Run the
 plan?" dialog names the model, offers a cheaper one and says the likely cost. The person

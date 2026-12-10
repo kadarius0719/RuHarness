@@ -1472,9 +1472,15 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     turns, the judge's run 77 s):** 1 574 lines, all seven checks, 138 127 bytes of
     output identical over three runs and two optimisation levels, sanitizers clean,
     mutation 13 of 20, the record ends with `driver streams: made in memory`; the test
-    program calls `fmemopen` and never hands the piece `stdout`. The piece's Rust is being
-    answered through the same hand-off (the question: 92 KB, with `[STREAMS]` naming
-    `fread`). lz4 checked too: no piece marked.
+    program calls `fmemopen` and never hands the piece `stdout`. **Its Rust went GREEN ON THE FIRST TRANSLATION (14:37 PST):**
+    1 840 + 261 lines from an Opus subagent answering the 92 KB question; all eight
+    checks (138 127 bytes of the test program's output identical, the whole program
+    identical on three samples, sanitizers clean), the judge's run 16 s; the scratch
+    copy stands at 16 of 19. The answer was first refused for a lint attribute on an
+    allowed variable of the foreign block (a7640a6: `#[allow(…)]` with lint names only is
+    read past; `#[link_name]` still refuses), then replayed from the store. So `u-blocks`
+    is expected to move on the person's project with today's main. lz4 checked too: no
+    piece marked.
   - **Where cmark's model turns went (counted 2026-12-10 from every stored question of
     the project; 66 turns in all, 35 of them green).** 21 turns were answers a harness
     rule turned down before or instead of the judge: 11 on form (`&amp;` and the words;
@@ -1491,13 +1497,17 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     output still comes from the piece under test, and the mutation step still plants
     its bugs in that piece alone. It would have saved six turns here and makes the test
     programs of renderers and writers far simpler (parse a document, render it).
-  **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
-  pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
-  not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:
-  (a) the test program of a unit that reads a handed stream gets `fmemopen` (the blind
-  spot above; `u-blocks` waits for it); (b) tables carried by the harness (designed at
-  high effort: ask the person for the switch in one line; `u-houdini_html_u` waits for
-  it, and its unanswered try is dropped then).
+  **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST, repeated
+  14:40): quit, pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check
+  the … pieces not yet checked"; no new run yet (it would spend about $14 on
+  `u-houdini_html_u` and fail again; `u-blocks` alone can be done from its row: Space for
+  the test program, Space for the Rust, Space to accept). Then, to finish cmark at 18 of
+  18 with one more run: (a) DONE 2026-12-10: test programs that make a stream, proved on
+  `u-blocks`; (b) tables carried by the harness (designed at high effort: the person was
+  asked for the switch four times on 2026-12-10 and has not answered; do not ask again
+  unprompted, start when they say; `u-houdini_html_u` waits for it, and its unanswered
+  try is dropped then); (c) for high effort too: may a test program call the pieces its
+  piece is linked with (the count above).
   (1) On a quiet machine (not during the person's run): bring the
   bench's records up to the machine and the judge. Case 017: a fresh test-program try and
   then its Rust through the Opus hand-off, the old try `d-1661921e6f10` marked superseded
