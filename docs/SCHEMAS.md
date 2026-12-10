@@ -3176,6 +3176,13 @@ staticlibs, staticlibs callers' first.
   `src/ffi.rs: foreign \`extern { … }\` block declaring <name>, which is not a function of a
   piece this unit calls — such a block may declare only \`fn\`s of those pieces (<symbols>)`.
   Without dependencies the rule and its words are today's.
+- **A stream it is handed (2026-12-10).** For a unit whose C calls a C stream-reading
+  function (`fread`, `fgetc`, `getc`, `fgets`, `ungetc`, `feof`, `ferror`, `clearerr`, the
+  list `STDIO_STREAM_READ_FNS`), with or without the file grant, `src/ffi.rs` may also
+  declare those eight, and its prompt has a `[STREAMS]` section saying so; `fopen` and the
+  `stdin` variable stay refused, and the refusal names them as `the C stream-reading
+  functions (<names>)` beside what else is allowed. None of the eight is in a capability
+  class, so `capabilities` passes them.
 - **What its C names (2026-12-09, later).** The functions allowed are `deps::nameable`'s:
   the dependencies' symbols and the unit's `uses_functions`, both by link name. A foreign
   block may also declare a `static` or `static mut` item whose name is in the unit's

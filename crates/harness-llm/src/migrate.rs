@@ -22,7 +22,7 @@
 //!   and `src/ffi.rs` of a FRESH candidate directory whose `Cargo.toml` and
 //!   `src/lib.rs` the harness owns.
 
-use crate::emission::{self, MIGRATE_SPEC, STDIO_OUTPUT_FNS};
+use crate::emission::{self, MIGRATE_SPEC, STDIO_OUTPUT_FNS, STDIO_STREAM_READ_FNS};
 use crate::providers::ResolvedProvider;
 use crate::trajectory::{
     abi_section, c_source_section, fresh_candidate_dir, prepare_dir, printable, quote,
@@ -450,6 +450,44 @@ fn files_section(file_calls: &[&str]) -> String {
     out
 }
 
+/// The fixed body of the `[STREAMS]` section — present ONLY for a unit whose
+/// C calls a C stream-reading function ([`STDIO_STREAM_READ_FNS`], each named
+/// here in that constant's order), so every other unit's prompt is byte for
+/// byte what it was.
+const STREAMS_PARAGRAPH: &str = "\
+Keep the stream an opaque pointer (`*mut c_void`) and never look into it. Rust's std::io and \
+std::fs cannot read a C stream. As an exception to the ban on foreign extern blocks, src/ffi.rs \
+may declare in its one `extern \"C\" { ... }` block the C stream-reading functions (fread, \
+fgetc, getc, fgets, ungetc, feof, ferror, clearerr), each with its C prototype mapped to Rust \
+types (for example `fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) \
+-> usize;`), and nothing else of the C library. src/logic.rs may not contain `unsafe`, so call \
+them only from src/ffi.rs, or hand src/logic.rs a small safe wrapper as a function value or \
+closure (for example an argument of type `&mut dyn FnMut(&mut [u8]) -> usize`) that it calls. \
+Read in the same sizes and the same order as the C does, so the stream is left exactly where \
+the C leaves it.";
+
+/// The clause `[STREAMS]` ends with for a unit that also has the file grant.
+const STREAMS_FILES_CLAUSE: &str = "\
+Standard input is not such a stream: it still goes through crate::sys, as [FILES] says.";
+
+/// The `[STREAMS]` section of a unit whose C reads a C stdio stream it is
+/// handed: the calls found (in the harness's order), the rule, and for a
+/// unit with the file grant the clause that keeps standard input where
+/// `[FILES]` puts it.
+fn streams_section(reads: &[&str], file_grant: bool) -> String {
+    let mut out = format!(
+        "\n[STREAMS]\nThis unit's C reads from a C stdio stream it is handed (a `FILE *`), \
+         calling: {}.\n{STREAMS_PARAGRAPH}",
+        reads.join(", ")
+    );
+    if file_grant {
+        out.push(' ');
+        out.push_str(STREAMS_FILES_CLAUSE);
+    }
+    out.push('\n');
+    out
+}
+
 /// The `[TASK]` line of a translate turn.
 const TRANSLATE_TASK: &str = "\
 Translate the unit now. Reply in the emission contract layout, or with \
@@ -666,7 +704,9 @@ pub struct MigrationOutcome {
 /// unit, of which only category, file and span ever reach a prompt. A unit
 /// whose C calls a C stdio output function (per the facts' unresolved call
 /// refs from its include closure) gets a `[STDOUT]` section, and its
-/// `src/ffi.rs` may then declare those functions ([`emission::deny_scan_with`]).
+/// `src/ffi.rs` may then declare those functions ([`emission::deny_scan_with`]);
+/// one whose C calls a C stream-reading function gets a `[STREAMS]` section,
+/// and may declare those ([`emission::STDIO_STREAM_READ_FNS`]).
 pub fn run_migration(
     params: &MigrateParams,
     oracle: &dyn OracleStrategy,
@@ -690,6 +730,7 @@ pub fn run_migration(
     let unit_source = unit_source_hash(&sources);
     let driver = hash::file_hash(&root.join(driver_rel))?;
     let stdio = stdio_output_calls(facts, &sources);
+    let reads = stream_read_calls(facts, &sources);
     let callees = Callees::of(facts, plan, unit, &sources)?;
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let used = UsedNames::of(facts, plan, unit);
@@ -713,6 +754,7 @@ pub fn run_migration(
             used_variables: &used.variables,
             helpers: &helpers,
             files: &file_calls,
+            reads: &reads,
         },
         target.tool.as_deref(),
     )?;
@@ -724,7 +766,7 @@ pub fn run_migration(
         unit,
         crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
-        ffi_externs: stdio_externs(&stdio, file_grant),
+        ffi_externs: stdio_externs(&stdio, &reads, file_grant),
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
@@ -953,6 +995,7 @@ pub fn record_human_attempt(
     let unit_source = unit_source_hash(&sources);
     let driver = hash::file_hash(&root.join(driver_rel))?;
     let stdio = stdio_output_calls(facts, &sources);
+    let reads = stream_read_calls(facts, &sources);
     let file_grant = harness_core::grants::file_grant(facts, unit);
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let stage = MigrateStage {
@@ -961,7 +1004,7 @@ pub fn record_human_attempt(
         unit,
         crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
-        ffi_externs: stdio_externs(&stdio, file_grant),
+        ffi_externs: stdio_externs(&stdio, &reads, file_grant),
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
@@ -1116,8 +1159,10 @@ struct MigrateStage<'a> {
     crate_name: &'a str,
     /// The oracle's build dir for this unit (driver outputs).
     build_dir: PathBuf,
-    /// Foreign functions `src/ffi.rs` may declare: the C stdio output
-    /// functions for a unit that prints, else none.
+    /// Foreign C library functions `src/ffi.rs` may declare
+    /// ([`stdio_externs`]): the C stdio output functions for a unit that
+    /// prints, the C stream-reading functions for one that reads a stream it
+    /// is handed, else none.
     ffi_externs: Vec<&'static str>,
     /// Foreign functions `src/ffi.rs` may declare besides: every function
     /// its Rust may name — of the pieces the unit calls, and its
@@ -1133,17 +1178,26 @@ struct MigrateStage<'a> {
     file_grant: bool,
 }
 
-/// The foreign functions `src/ffi.rs` may declare for a unit whose C calls
-/// the C stdio output functions `stdio`: those functions — unless the unit
-/// has the file grant, whose standard output goes through `crate::sys`
-/// (its prompt has `[FILES]`, never `[STDOUT]`, so the screen does not allow
-/// what the prompt does not offer).
-fn stdio_externs(stdio: &[&str], file_grant: bool) -> Vec<&'static str> {
-    if stdio.is_empty() || file_grant {
-        Vec::new()
-    } else {
-        STDIO_OUTPUT_FNS.to_vec()
+/// The foreign C library functions `src/ffi.rs` may declare for a unit
+/// whose C calls the C stdio output functions `stdio` and the C
+/// stream-reading functions `reads`: every output function when it prints —
+/// unless the unit has the file grant, whose standard output goes through
+/// `crate::sys` (its prompt has `[FILES]`, never `[STDOUT]`, so the screen
+/// does not allow what the prompt does not offer) — then every
+/// stream-reading function when it reads a stream it is handed, with or
+/// without the grant (its prompt has `[STREAMS]` either way). Every caller
+/// of the screen (a live or replayed run, the repair turn, a chat's answer
+/// through `harness migrate --answer`, `harness override`) reads this one
+/// list.
+fn stdio_externs(stdio: &[&str], reads: &[&str], file_grant: bool) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if !(stdio.is_empty() || file_grant) {
+        out.extend(STDIO_OUTPUT_FNS);
     }
+    if !reads.is_empty() {
+        out.extend(STDIO_STREAM_READ_FNS);
+    }
+    out
 }
 
 impl Stage for MigrateStage<'_> {
@@ -1399,7 +1453,25 @@ fn preconditions<'u>(
 /// that constant's order (so the `[STDOUT]` text is harness-chosen and
 /// deterministic, whatever the facts hold).
 fn stdio_output_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str> {
-    STDIO_OUTPUT_FNS
+    unresolved_calls_of(&STDIO_OUTPUT_FNS, facts, sources)
+}
+
+/// The C stream-reading functions the unit's C calls: unresolved `call`
+/// refs from a file of its include closure to a name in
+/// [`STDIO_STREAM_READ_FNS`], in that constant's order (so the `[STREAMS]`
+/// text is harness-chosen and deterministic, whatever the facts hold).
+fn stream_read_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str> {
+    unresolved_calls_of(&STDIO_STREAM_READ_FNS, facts, sources)
+}
+
+/// The names of `names` the unit's C calls: unresolved `call` refs from a
+/// file of its include closure, in `names`' order.
+fn unresolved_calls_of(
+    names: &[&'static str],
+    facts: &Facts,
+    sources: &[SourceFile],
+) -> Vec<&'static str> {
+    names
         .iter()
         .copied()
         .filter(|name| {
@@ -1746,12 +1818,16 @@ struct OtherCode<'a> {
     /// ([`harness_core::grants::class_calls`]): non-empty for a unit with
     /// the file grant, which gets `[FILES]` instead of `[STDOUT]`.
     files: &'a [&'static str],
+    /// The C stream-reading functions the unit's C calls
+    /// ([`stream_read_calls`]): non-empty for a unit that gets `[STREAMS]`.
+    reads: &'a [&'static str],
 }
 
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
 /// `[ABI CONTRACT]`, `[HAZARDS]`, `[ORACLE]`, `[STDOUT]` (only when the C
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
-/// grant), `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
+/// grant), `[STREAMS]` (only when it reads a C stdio stream it is handed),
+/// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
 /// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
 /// HEADERS]` (only when it calls
@@ -1772,6 +1848,7 @@ fn pinned_sections(
         used_variables,
         helpers,
         files,
+        reads,
     } = other;
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -1824,6 +1901,9 @@ fn pinned_sections(
             "\n[STDOUT]\nThis unit's C calls C stdio output functions: {}.\n{STDOUT_PARAGRAPH}\n",
             stdio.join(", ")
         ));
+    }
+    if !reads.is_empty() {
+        out.push_str(&streams_section(reads, !files.is_empty()));
     }
     if !callees.is_empty() {
         out.push_str(&callees_section(
@@ -5760,6 +5840,25 @@ int add(int a, int b) { return a + b; }\n";
             &crate::trajectory::fixture_text(&r[0]),
         );
 
+        // A unit that reads a C stdio stream it is handed gets [STREAMS];
+        // with the file grant too, the clause that keeps stdin in crate::sys.
+        let fx = fixture("pf-streams");
+        let mut streams = fx.facts.clone();
+        streams.refs = vec![call_ref("src/unit.c", "fread", false)];
+        let r = requests_of(&fx, &streams, &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-streams.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+        let fx = fixture("pf-streams-files");
+        let mut streams = file_facts(&fx);
+        streams.refs.push(call_ref("src/unit.c", "fgetc", false));
+        let r = requests_of(&fx, &streams, &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-streams-files.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+
         let fx = fixture("pf-stderr");
         std::fs::write(
             fx.target.root.join("src/unit.c"),
@@ -5951,6 +6050,8 @@ int add(int a, int b) { return a + b; }\n";
             ("STDOUT_PARAGRAPH", STDOUT_PARAGRAPH),
             ("FILES_PARAGRAPH", FILES_PARAGRAPH),
             ("FILES_RULES", FILES_RULES),
+            ("STREAMS_PARAGRAPH", STREAMS_PARAGRAPH),
+            ("STREAMS_FILES_CLAUSE", STREAMS_FILES_CLAUSE),
             ("TRANSLATE_TASK", TRANSLATE_TASK),
             ("REPAIR_TASK", REPAIR_TASK),
             ("FORMAT_EXPLANATION", FORMAT_EXPLANATION),
@@ -8297,5 +8398,313 @@ int add(int a, int b) { return a + b; }\n";
         assert!(requests.is_empty());
         assert!(fake.calls.borrow().is_empty());
         assert_eq!(snapshot(&fx.target.root.join("migration")), before);
+    }
+
+    /// `src/ffi.rs` with one foreign block declaring `decls`.
+    fn ffi_declaring(decls: &str) -> String {
+        format!("{FFI}extern \"C\" {{\n{decls}}}\n")
+    }
+
+    /// C's `fread`, as a candidate declares it.
+    const FREAD_DECL: &str =
+        "    fn fread(ptr: *mut core::ffi::c_void, size: usize, nmemb: usize, \
+                              stream: *mut core::ffi::c_void) -> usize;\n";
+
+    /// Facts of a unit whose C reads a stream it is handed, as cmark's
+    /// `cmark_parse_file` does.
+    fn stream_facts(fx: &Fx) -> Facts {
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![
+            call_ref("src/unit.c", "feof", false),
+            call_ref("src/unit.c", "fread", false),
+        ];
+        facts
+    }
+
+    /// The list: the eight C stream-reading functions, none of them in a
+    /// capability class of the judge (so it never refuses what the screen
+    /// allows), every one named in the prompt's text in the list's order;
+    /// and which a unit's screen allows, with and without the file grant.
+    #[test]
+    fn the_stream_reading_functions_are_one_list() {
+        assert_eq!(
+            STDIO_STREAM_READ_FNS,
+            ["fread", "fgetc", "getc", "fgets", "ungetc", "feof", "ferror", "clearerr"]
+        );
+        for name in STDIO_STREAM_READ_FNS {
+            assert_eq!(harness_core::grants::libc_class(name), None, "{name}");
+            assert!(!STDIO_OUTPUT_FNS.contains(&name), "{name}");
+        }
+        assert!(STREAMS_PARAGRAPH.contains(&format!("({})", STDIO_STREAM_READ_FNS.join(", "))));
+        // Neither a way to open a file nor standard input is on it.
+        assert!(!STDIO_STREAM_READ_FNS.contains(&"fopen"));
+        assert!(!STDIO_STREAM_READ_FNS.contains(&"getchar"));
+
+        let all: Vec<&str> = STDIO_OUTPUT_FNS
+            .iter()
+            .chain(&STDIO_STREAM_READ_FNS)
+            .copied()
+            .collect();
+        assert_eq!(stdio_externs(&[], &[], false), Vec::<&str>::new());
+        assert_eq!(stdio_externs(&[], &["fread"], false), STDIO_STREAM_READ_FNS);
+        assert_eq!(stdio_externs(&[], &["fread"], true), STDIO_STREAM_READ_FNS);
+        assert_eq!(stdio_externs(&["printf"], &["getc"], false), all);
+        assert_eq!(
+            stdio_externs(&["printf"], &["getc"], true),
+            STDIO_STREAM_READ_FNS
+        );
+        assert_eq!(stdio_externs(&["printf"], &[], false), STDIO_OUTPUT_FNS);
+        assert_eq!(stdio_externs(&["printf"], &[], true), Vec::<&str>::new());
+    }
+
+    /// A unit whose C reads a stream it is handed gets `[STREAMS]`, naming
+    /// the calls its own C makes in the list's order, and its `src/ffi.rs`
+    /// may declare `fread`: the reply reaches the judge.
+    #[test]
+    fn a_unit_reading_a_handed_stream_gets_streams_and_may_declare_fread() {
+        let fx = fixture("streams");
+        let mut facts = stream_facts(&fx);
+        facts.refs.extend([
+            call_ref("src/other.c", "fgets", false), // not the unit's
+            call_ref("src/unit.c", "fgetc", true),   // a project function
+        ]);
+        let (user, fake) = translate_user_under(&fx, &facts, &ffi_declaring(FREAD_DECL));
+        let streams = section(&user, "STREAMS");
+        assert!(
+            streams.starts_with(
+                "This unit's C reads from a C stdio stream it is handed (a `FILE *`), calling: \
+                 fread, feof.\n"
+            ),
+            "{streams}"
+        );
+        assert!(
+            streams.ends_with(&format!("{STREAMS_PARAGRAPH}\n")),
+            "{streams}"
+        );
+        assert!(
+            !user.contains("[STDOUT]") && !user.contains("[FILES]"),
+            "{user}"
+        );
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("ORACLE") < at("STREAMS") && at("STREAMS") < at("C SOURCE"));
+        assert_eq!(fake.calls.borrow().len(), 1, "fread passed the screen");
+
+        // A unit that also prints gets both sections, [STDOUT] first, and
+        // may declare both lists.
+        let fx = fixture("streams-stdout");
+        let mut facts = stream_facts(&fx);
+        facts.refs.push(call_ref("src/unit.c", "putchar", false));
+        let ffi = ffi_declaring(&format!("{FREAD_DECL}    fn putchar(c: i32) -> i32;\n"));
+        let (user, fake) = translate_user_under(&fx, &facts, &ffi);
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("STDOUT") < at("STREAMS"), "{user}");
+        assert_eq!(fake.calls.borrow().len(), 1);
+
+        // A unit whose C reads no stream: its prompt is exactly the plain one.
+        let (plain, _) = translate_user_under(&fixture("streams-plain"), &fx.facts, FFI);
+        let fx = fixture("streams-none");
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![
+            call_ref("src/other.c", "fread", false),
+            call_ref("src/unit.c", "fread", true),
+        ];
+        let (user, _) = translate_user_under(&fx, &facts, FFI);
+        assert!(!user.contains("[STREAMS]"), "{user}");
+        assert_eq!(user, plain);
+    }
+
+    /// The screen for a unit that reads a stream: `fread` in `src/logic.rs`,
+    /// `fopen` and a `static stdin` in `src/ffi.rs` are refused, and the
+    /// refusal names what is allowed; a unit whose C reads no stream may not
+    /// declare `fread` at all.
+    #[test]
+    fn a_stream_reading_unit_is_screened_to_the_stream_functions() {
+        let fx = fixture("streams-screen");
+        let facts = stream_facts(&fx);
+        let fopen = ffi_declaring(&format!(
+            "{FREAD_DECL}    fn fopen(path: *const u8, mode: *const u8) -> *mut core::ffi::c_void;\n"
+        ));
+        let stdin = ffi_declaring("    static mut stdin: *mut core::ffi::c_void;\n");
+        let in_logic = format!("{LOGIC}extern \"C\" {{\n{FREAD_DECL}}}\n");
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &facts,
+            vec![
+                reply(emit(LOGIC, &fopen)),
+                reply(emit(LOGIC, &stdin)),
+                reply(emit(&in_logic, FFI)),
+                reply(emit(LOGIC, &ffi_declaring(FREAD_DECL))),
+            ],
+            vec![green()],
+            3,
+        );
+        assert_eq!(
+            results(&outcome.unwrap().record),
+            [
+                ("translate", "check"),
+                ("repair", "check"),
+                ("repair", "check"),
+                ("repair", "green")
+            ]
+        );
+        let allowed = "src/ffi.rs: foreign `extern { … }` block declaring something other than \
+                       the C stream-reading functions allowed under [STREAMS] (fread, fgetc, \
+                       getc, fgets, ungetc, feof, ferror, clearerr) — only `fn` declarations of \
+                       those functions";
+        for turn in [1, 2] {
+            let evidence = section(&requests[turn].user, "EVIDENCE");
+            assert!(evidence.contains(allowed), "{evidence}");
+        }
+        let evidence = section(&requests[3].user, "EVIDENCE");
+        assert!(
+            evidence.contains("src/logic.rs: foreign `extern { … }` block — declaring"),
+            "{evidence}"
+        );
+        assert_eq!(fake.calls.borrow().len(), 1);
+
+        // Ungranted: a unit whose C reads no stream may not declare fread.
+        let fx = fixture("streams-ungranted");
+        let (provider, _) = scripted(
+            "anthropic",
+            false,
+            vec![reply(emit(LOGIC, &ffi_declaring(FREAD_DECL)))],
+        );
+        let outcome = run_with(&fx, &provider, &oracle(vec![]), 0, &[]).unwrap();
+        assert_eq!(results(&outcome.record), [("translate", "check")]);
+
+        // A unit that prints and reads: the refusal names both lists.
+        let both: Vec<&str> = STDIO_OUTPUT_FNS
+            .iter()
+            .chain(&STDIO_STREAM_READ_FNS)
+            .copied()
+            .collect();
+        let hits = emission::deny_scan_naming(LOGIC, &fopen, &both, &[], &[], false);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(
+            hits[0].contains(
+                "the C stdio output functions allowed under [STDOUT] (printf, puts, putchar, \
+                 fputs, fputc, putc, fwrite, fprintf, vprintf) or the C stream-reading \
+                 functions allowed under [STREAMS] (fread,"
+            ),
+            "{hits:?}"
+        );
+        // A unit that also calls other pieces: the stream functions are named
+        // beside them.
+        let hits = emission::deny_scan_naming(
+            LOGIC,
+            &fopen,
+            &STDIO_STREAM_READ_FNS,
+            &["other_piece"],
+            &[],
+            false,
+        );
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(
+            hits[0].ends_with(
+                "declaring fopen, which is not a function of a piece this unit calls — such a \
+                 block may declare only `fn`s of those pieces (other_piece) or the C \
+                 stream-reading functions (fread, fgetc, getc, fgets, ungetc, feof, ferror, \
+                 clearerr)"
+            ),
+            "{hits:?}"
+        );
+    }
+
+    /// With the file grant, `[STREAMS]` follows `[FILES]` and keeps
+    /// standard input in `crate::sys`; `fread` is still allowed, the C
+    /// stdio output functions are not.
+    #[test]
+    fn a_granted_unit_reading_a_stream_keeps_stdin_in_the_module() {
+        let fx = fixture("streams-files");
+        let mut facts = file_facts(&fx);
+        facts.refs.push(call_ref("src/unit.c", "fread", false));
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &facts,
+            vec![
+                reply(emit(
+                    LOGIC,
+                    &ffi_declaring(&format!("{FREAD_DECL}    fn putchar(c: i32) -> i32;\n")),
+                )),
+                reply(emit(LOGIC, &ffi_declaring(FREAD_DECL))),
+            ],
+            vec![green()],
+            1,
+        );
+        assert_eq!(
+            results(&outcome.unwrap().record),
+            [("translate", "check"), ("repair", "green")]
+        );
+        let user = &requests[0].user;
+        let streams = section(user, "STREAMS");
+        assert!(
+            streams.ends_with(&format!("{STREAMS_PARAGRAPH} {STREAMS_FILES_CLAUSE}\n")),
+            "{streams}"
+        );
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("FILES") < at("STREAMS") && at("STREAMS") < at("C SOURCE"));
+        assert_eq!(fake.calls.borrow().len(), 1);
+    }
+
+    /// A chat's answer (the `external` hand-off, which `harness_answer`
+    /// files through `harness migrate --answer`) and a hand edit
+    /// (`harness override`) are screened with the same list.
+    #[test]
+    fn a_chats_answer_and_a_hand_edit_may_declare_fread_too() {
+        let fx = fixture("streams-handoff");
+        let facts = stream_facts(&fx);
+        let ffi = ffi_declaring(FREAD_DECL);
+        let (provider, _) = handoff(&fx, vec![reply(emit(LOGIC, &ffi))]);
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "m",
+            max_tokens: 4096,
+            max_repairs: 0,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let outcome = run_migration(
+            &params,
+            &oracle(vec![green()]),
+            &fx.target,
+            &facts,
+            &fx.plan,
+            fx.unit(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(results(&outcome.record), [("translate", "green")]);
+
+        let edit = HumanEdit {
+            logic: LOGIC,
+            ffi: &ffi,
+            note: None,
+        };
+        let fx = fixture("streams-human");
+        let green_run = record_human_attempt(
+            &oracle(vec![green()]),
+            &fx.target,
+            &stream_facts(&fx),
+            &fx.plan,
+            fx.unit(),
+            &edit,
+        )
+        .unwrap();
+        assert_eq!(green_run.record.turns[0].result, "green");
+        let fx = fixture("streams-human-none");
+        let denied = record_human_attempt(
+            &oracle(vec![]),
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+            &edit,
+        )
+        .unwrap();
+        assert_eq!(denied.record.turns[0].result, "check");
     }
 }

@@ -68,6 +68,18 @@ pub const DRIVER_SPEC: FileSpec = FileSpec {
 pub const STDIO_OUTPUT_FNS: [&str; 9] = [
     "printf", "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "fprintf", "vprintf",
 ];
+
+/// The C stream-reading functions, each of which takes a `FILE *`: a C unit
+/// calling any of them reads from a stream it is handed, and a migrate
+/// candidate's `src/ffi.rs` may then declare them in a foreign block
+/// ([`deny_scan_naming`]), so its Rust reads that stream as the C does.
+/// Neither `fopen` nor the `stdin` variable is here: this opens no file and
+/// reaches no standard stream. None of them is in a capability class of the
+/// judge ([`harness_core::grants::CLASSES`]), so the judge never refuses
+/// what the screen allows.
+pub const STDIO_STREAM_READ_FNS: [&str; 8] = [
+    "fread", "fgetc", "getc", "fgets", "ungetc", "feof", "ferror", "clearerr",
+];
 /// A reply whose reported output tokens come within this many tokens of the
 /// budget is treated as truncated.
 const TOKEN_CAP_MARGIN: u32 = 8;
@@ -471,8 +483,10 @@ fn listed_names(names: &[&str]) -> String {
 /// [`deny_scan_with`] for a unit that also calls other pieces of the
 /// program (docs/BEYOND-LEAVES-DESIGN.md §3): `src/ffi.rs` may hold foreign
 /// blocks that declare nothing but `fn`s named in `stdio` (the C stdio
-/// output functions, for a unit that prints) or in `callees` (the symbols
-/// of the pieces the unit depends on). Any other foreign declaration stays
+/// output functions, for a unit that prints, and the C stream-reading
+/// functions [`STDIO_STREAM_READ_FNS`], for a unit that reads a stream it is
+/// handed; a refusal names each group in words of its own) or in `callees`
+/// (the symbols of the pieces the unit depends on). Any other foreign declaration stays
 /// refused; with both lists empty this IS [`deny_scan`].
 pub fn deny_scan_allowing(logic: &str, ffi: &str, stdio: &[&str], callees: &[&str]) -> Vec<String> {
     deny_scan_granting(logic, ffi, stdio, callees, false)
@@ -569,12 +583,27 @@ pub fn deny_scan_naming(
             let stray = bodies
                 .iter()
                 .any(|body| !body.is_some_and(|body| declares_only(body, ffi_externs, variables)));
+            let (reads, output): (Vec<&str>, Vec<&str>) = stdio
+                .iter()
+                .partition(|name| STDIO_STREAM_READ_FNS.contains(*name));
             if stray && callees.is_empty() && variables.is_empty() {
+                let mut allowed: Vec<String> = Vec::new();
+                if !output.is_empty() {
+                    allowed.push(format!(
+                        "the C stdio output functions allowed under [STDOUT] ({})",
+                        output.join(", ")
+                    ));
+                }
+                if !reads.is_empty() {
+                    allowed.push(format!(
+                        "the C stream-reading functions allowed under [STREAMS] ({})",
+                        reads.join(", ")
+                    ));
+                }
                 hits.push(format!(
-                    "foreign `extern {{ … }}` block declaring something other than the C stdio \
-                     output functions allowed under [STDOUT] ({}) — only `fn` declarations of \
-                     those functions",
-                    ffi_externs.join(", ")
+                    "foreign `extern {{ … }}` block declaring something other than {} — only \
+                     `fn` declarations of those functions",
+                    allowed.join(" or ")
                 ));
             } else if stray {
                 let mut others: Vec<&str> = bodies
@@ -586,11 +615,19 @@ pub fn deny_scan_naming(
                     .collect();
                 others.sort_unstable();
                 others.dedup();
-                let stdio_words = if stdio.is_empty() {
-                    String::new()
-                } else {
-                    format!(" or the C stdio output functions ({})", stdio.join(", "))
-                };
+                let mut stdio_words = String::new();
+                if !output.is_empty() {
+                    stdio_words.push_str(&format!(
+                        " or the C stdio output functions ({})",
+                        output.join(", ")
+                    ));
+                }
+                if !reads.is_empty() {
+                    stdio_words.push_str(&format!(
+                        " or the C stream-reading functions ({})",
+                        reads.join(", ")
+                    ));
+                }
                 let variable_words = if variables.is_empty() {
                     String::new()
                 } else {
