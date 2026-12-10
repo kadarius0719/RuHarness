@@ -1130,6 +1130,17 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     UnitState::Other(status.to_string())
 }
 
+/// Whether a partner in state `s` leaves a piece that is due a re-check
+/// calm: the partner is only due a re-check itself, or a harness command is
+/// at work on it right now (its own re-check, or its Accept). The second
+/// matters for the seconds a Re-check runs: the piece being re-checked is
+/// still out of date until its new verdict is written, and without it every
+/// piece checked with it would read "needs attention" for those seconds
+/// (the third real run, 2026-12-10).
+fn partner_is_calm(s: &UnitState) -> bool {
+    matches!(s, UnitState::RecheckDue(_) | UnitState::Busy(_))
+}
+
 /// Each unit's state ([`unit_state`]), less the calm of
 /// [`UnitState::RecheckDue`] where a piece it is checked with, linked as its
 /// accepted Rust, is out of date itself in another way (red, its record
@@ -1142,7 +1153,7 @@ pub fn unit_states(snapshot: &Snapshot) -> Vec<UnitState> {
         .units
         .iter()
         .zip(&first)
-        .filter(|(_, s)| matches!(s, UnitState::RecheckDue(_)))
+        .filter(|(_, s)| partner_is_calm(s))
         .map(|(u, _)| u.unit.id.as_str())
         .collect();
     let calm = |id: &str| due.contains(id);
@@ -2088,6 +2099,23 @@ mod tests {
     /// A live writer at work on a piece (`write_in_flight`) is said as what
     /// it does, never as needing attention: over a stale, a contradictory
     /// and a plain green report alike.
+    /// A partner being re-checked (or only due a re-check) keeps a piece
+    /// that is due a re-check calm; a failing one, or one that needs
+    /// attention, does not.
+    #[test]
+    fn a_partner_being_re_checked_keeps_a_due_piece_calm() {
+        let busy = Busy::of_command("verify u-node", "u-node").expect("busy");
+        assert!(partner_is_calm(&UnitState::Busy(busy)));
+        assert!(partner_is_calm(&UnitState::RecheckDue(vec![
+            "u-html".into()
+        ])));
+        assert!(!partner_is_calm(&UnitState::Failing));
+        assert!(!partner_is_calm(&UnitState::Attention(
+            Cause::CalleeChanged(vec!["u-html".into()])
+        )));
+        assert!(!partner_is_calm(&UnitState::Migrated(Origin::Human)));
+    }
+
     #[test]
     fn a_piece_being_written_is_busy_not_needing_attention() {
         let t = Copy::of(CASE, "busy");

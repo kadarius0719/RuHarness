@@ -1379,6 +1379,12 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     `u-iterator`, `u-html`, `u-inlines-references`) with one `verify --behind` in 28
     seconds, all green, no features file. Not yet seen from a real run: the report card
     itself (asked the person for a screenshot), the pause at the usage limit.
+  - *After the run (12:07 PST), still on the morning's build:* the person re-checked
+    `u-node` by hand, and for the nine seconds it ran its three partners read "⚠ needs
+    attention" (their screenshot). Cause: a piece due a re-check stays calm only while
+    its partners are due a re-check too, and a partner being re-checked was neither.
+    **Fixed on main the same hour (mine, a few lines in `files.rs`, `partner_is_calm`):**
+    a partner a harness command is at work on counts as calm.
   - *Usage (10:50 PST):* weekly all models 15 %, Fable 26 %, one day after the reset
     (2 % and 3 %): the person's runs put the chat on Fable. At this pace Fable's week is
     gone in about four days. Said to the person with the figure; the open question (the
