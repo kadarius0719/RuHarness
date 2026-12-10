@@ -1337,17 +1337,37 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     quote them (` — it said: “…”`, at most 120), so the report says why in the chat's own
     words. Not in the person's live cockpit: this run's pieces will not have them.
   - **The design question this run puts first: data tables should not go through the
-    model.** `u-utf8` (69 KB answer, $10.41, the chat's memory full) and
-    `u-houdini_html_u` (output limit, wrong copy, $13.71) are the same case: a piece that
-    is mostly a constant table, which a model copies slowly, dearly and sometimes wrongly,
-    and a program copies exactly. Candidate: the harness converts a piece's large
-    initializers to Rust itself (a file of its own in the piece's crate, like the
-    Cargo.toml it already owns), shows the model the table's name, type and a few rows
-    instead of its body, and the model writes only the logic. To be designed (which
-    initializers convert mechanically, how the types map, what the model is shown) and
-    spiked on `u-houdini_html_u` first; high effort for the design.
+    model.** `u-houdini_html_u` is the case: a piece that is mostly constant tables, which
+    a model copies slowly, dearly and here wrongly, and a program copies exactly.
+    (`u-utf8`, 69 KB answer and $10.41, is a different case: its bulk is a generated
+    `switch` of 1,400 cases, code and not a table.)
+    **Proved the same morning on a scratch copy of the person's project, before any
+    design:** a 60-line script found the piece's two arrays of plain integers
+    (`cmark_entities[2125]` of `uint32_t`, `cmark_entity_text[20220]` of `unsigned char`),
+    wrote them as Rust `static` arrays value for value, replaced their bodies in the
+    migrate request by a comment and added a paragraph naming the Rust tables. The
+    request went from 182 KB to 34 KB. Opus (plain subagent, the hand-off) wrote the
+    logic alone, 5.2 KB, in under a minute; the tables were appended to its
+    `src/logic.rs`; the judge passed it on the first translation in 7 seconds, all eight
+    checks, on the very test program the chat had made (the chat's own Rust differed on
+    1,739 of its lines). Against 25 minutes, $13.71 and no result in the run.
+    **To design (high effort), then build:** (i) where the tables live: a file of the
+    harness's own in the piece's crate (`src/tables.rs`, like the `Cargo.toml` and
+    `lib.rs` it already owns) rather than appended to the model's file, so a try stays
+    "exactly `logic.rs` and `ffi.rs`"; (ii) which initializers are carried: arrays of
+    integer literals above a size first (found with the scanner's syntax tree, which
+    already knows a table entry: `mutate.rs`), then strings and arrays of structs, each
+    only when the conversion is exact; (iii) what the model is shown (the declaration,
+    the count, perhaps the first rows) and under which Rust names; (iv) whether the
+    test-program request hides them too (the chat read the same 190 KB there); (v) the
+    record: a try must say which tables the harness supplied, and a replay must rebuild
+    them the same; (vi) a hand edit and Accept's checks with a third file in the crate.
 
-  **Next, in order:** (1) On a quiet machine (not during the person's run): bring the
+  **Next, in order:** (0) When the person's third run ends: read its diary and its
+  report with them; their steps then are quit, pull, build, start, and one Re-check from
+  the tool row for the pieces that read `re-check due`. Then the design of tables carried
+  by the harness (above), at high effort: ask the person for the switch in one line.
+  (1) On a quiet machine (not during the person's run): bring the
   bench's records up to the machine and the judge. Case 017: a fresh test-program try and
   then its Rust through the Opus hand-off, the old try `d-1661921e6f10` marked superseded
   with its reason as the two expected divergences are; then `bench score --write` on the
