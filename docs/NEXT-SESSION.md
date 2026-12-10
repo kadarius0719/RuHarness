@@ -1343,6 +1343,25 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     u-x: “…”`, at most 600 characters), and the two "the chat ended its reply" reasons
     quote them (` — it said: “…”`, at most 120), so the report says why in the chat's own
     words. Not in the person's live cockpit: this run's pieces will not have them.
+  - *`u-blocks` not moved (10:45 PST, 31 min, $16.48), and the run went on.* Its Rust:
+    the first answer elided ("rest of the", refused as incomplete), the second declared
+    C's `fread` in `ffi.rs` (refused: only other pieces' functions may be declared), then
+    the chat's memory filled, and the third answer was `<blocked>`:
+    `cmark_parse_file(FILE *f, …)` reads the stream its caller passes with `fread`, and
+    the rules gave Rust no way to read a C stream. The model was right; the gap is the
+    harness's. The run's reason read "its Rust was not made (the command ended with exit
+    10)": a bare exit code, which the design forbids. **Two Opus builders at work
+    (from 132ac43):** (1) a unit whose C calls C's stream-reading functions (`fread`,
+    `fgetc`, `getc`, `fgets`, `ungetc`, `feof`, `ferror`, `clearerr`) may declare them in
+    `ffi.rs`, with a `[STREAMS]` section in its prompt only (capability parity: no way to
+    open a file or reach standard input comes with it); (2) a blocked try's reason reads
+    "the model answered that it cannot translate it — it said: “…”", the diary keeps the
+    model's reason in full, and the test-program reason gets the same quote. Review each
+    diff and the gates, merge, push.
+  - *Usage (10:50 PST):* weekly all models 15 %, Fable 26 %, one day after the reset
+    (2 % and 3 %): the person's runs put the chat on Fable. At this pace Fable's week is
+    gone in about four days. Said to the person with the figure; the open question (the
+    "Run the plan?" dialog naming the chat's model and offering Opus) is theirs.
   - **The design question this run puts first: data tables should not go through the
     model.** `u-houdini_html_u` is the case: a piece that is mostly constant tables, which
     a model copies slowly, dearly and here wrongly, and a program copies exactly.
