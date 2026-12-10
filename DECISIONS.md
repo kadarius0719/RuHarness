@@ -123,6 +123,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-08 — **A try is made for a plan too: the judge records the shared variables it expected; and the run's own Accept as built** — a green try judged before the plan listed a piece's shared variable was still offered for Accept and then refused; the verdict now records the variables, and a try or an accepted piece judged under another list is out of date; the run accepts only the try it made, Cancel stays the dialog's first button, and Esc before an Accept begins starts none
 - 2026-12-09 — **A plan run goes on past one piece's trouble; a piece's test links what the piece needs** — the first real run stopped at a variable another piece defines: the run's new stop rule, a new chat per piece, `needs` / `uses_variables` / `uses_functions`, the check before any model is asked.
 - 2026-12-09 — **What the second real run showed: the chat's own summary, a mutation check unfair to tables, and "needs attention" on pieces just accepted** — the runtime's compaction is its own message; a green piece is accepted whatever its chat does next; a table entry is mutated by flipping every bit; a "no test program" answer binds only under the rules it was given under; `done · re-check due`; the run's report is the cockpit's own record.
+- 2026-12-10 — **What the third real run showed: one Re-check for everything behind, the model's own words on a piece not moved, a stream a piece is handed, tables the harness should carry** — the first run to reach its own end (8 accepted, 2 not moved, $81.77); both failures traced to the harness, each with its decision; the order proposed for getting to other people
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5675,3 +5676,114 @@ a second writer of the same thing. `migration/build/plan-run.json` holds the las
 written whole at each piece's outcome; the card "The last plan run" opens by itself when a
 run ends on its own, never over the person's keys; a record with no end means the cockpit
 ended while the run was on, and the report says so.
+
+## 2026-12-10 — What the third real run showed: one Re-check for everything behind, the model's own words on a piece not moved, a stream a piece is handed, tables the harness should carry
+
+**What happened.** The person's third "Run the plan" on cmark, the chat on Fable, with the
+build of the evening before (so none of this day's fixes): 2 hours 23 minutes, $81.77, ten
+pieces. Eight accepted with no key press (`u-scanners`, `u-inlines-references`, `u-cmark`,
+`u-render`, `u-commonmark`, `u-latex`, `u-man`, `u-xml`: 3 to 23 minutes and $2.38 to
+$13.41 each); two not moved (`u-houdini_html_u`, `u-blocks`) and the run went on both
+times; the first real run to end by itself. Claude Code compacted its conversation twice
+(on `u-inlines-references`, seconds before its green, and on `u-blocks`) and the run went
+on both times: the fix of the day before, seen on the real thing. cmark stands at 15 of
+the 18 pieces that can move, with `u-utf8` green and waiting for the person's Accept.
+Both failures were traced to the harness, not to the chat. Each fault got a decision.
+
+**1. "Behind" is one rule, with or without features, and a run on offer comes before any
+Re-check.** Before the run the cockpit asked "Re-check u-node with the judge?" and then the
+same for `u-iterator`: two dialogs between the person and the run they came for. And the
+Re-check a run makes at its end did nothing in a project without features, though the
+entry of the day before said it would.
+- A piece is behind when its features need a re-check, or when it is accepted, its verdict
+  is green, and that verdict is out of date only because a piece it is checked with changed
+  (`status::needs_recheck`). The command line's `verify --behind`, the cockpit's menu item
+  and Next step, and a run's end all read that one rule.
+- With a run on offer, the tool row's Next step is the run; the run re-checks what is
+  behind when it ends. Why: an accepted piece whose partner changed is a fact about the
+  program, not about features; and the person should be asked once.
+- Proved on a scratch copy of the finished project: four pieces re-checked by one command
+  in 28 seconds, all green, no features file. Not yet seen on the person's own project.
+- Left: when the person chose to accept by hand, the Re-check is in the menu only while a
+  run is on offer.
+
+**2. A piece not moved keeps the chat's last words.** `u-houdini_html_u` read "the chat
+ended its reply before answering", and nothing on record said what the chat had been
+saying when it ended. The cause had to be dug out of Claude Code's own files: the answer
+is one large table, the chat reached its output limit and copied the table wrongly.
+- The diary now gets the chat's last words on a piece (up to 600 characters) before its
+  "was not moved" line, and the two reasons where the chat itself chose to stop carry a
+  short quote (up to 120). Why: the report has to teach the cause without anyone opening
+  another program's files.
+- Left: a chat that writes more than 2 MiB on one piece can lose them.
+
+**3. A piece the model says it cannot translate is not moved for the model's reason, never
+for an exit code.** `u-blocks` read "its Rust was not made (the command ended with exit
+10)". The record held the real reason all along: the model had answered, in the form the
+rules give it, that the piece reads a `FILE *` with `fread` and the rules allowed it no
+way to. It was right, and it pointed at a gap in the harness.
+- The reason now reads "the model answered that it cannot translate it — it said: “…”";
+  the diary keeps the model's reason whole; the piece's card has the line "The model's
+  reason: …". A recorded outcome (red, blocked, cut short, wrong form) wins over a bare
+  exit code, which remains only when nothing better is known.
+- Why: a refusal must offer the way out, and here the way out was in the model's own words.
+
+**4. A piece may read from a C stream it is handed, and gets nothing more than that.** The
+gap of decision 3. A unit whose C calls `fread`, `fgetc`, `getc`, `fgets`, `ungetc`,
+`feof`, `ferror` or `clearerr` may declare those eight in `ffi.rs`; its request alone
+gets a `[STREAMS]` section; every other request is byte for byte what it was.
+- Why C's own functions and not Rust's: the stream belongs to the caller and its position
+  and buffer live inside the C library. Rust's own file reading cannot read it, and the
+  caller must find the stream exactly where the C would have left it.
+- What does not come with it: opening a file, standard input. The Rust can reach no more
+  of the outside than the C piece does. None of the eight is in a capability class of the
+  judge, so the screen on the model's reply is the gate, and a test fails if one is ever
+  added to a class.
+
+**5. The test program of such a piece must make a stream, in memory.** Found while reading
+the diff of decision 4: the test program the run had accepted for `u-blocks` calls
+`cmark_parse_file(stdout, …)`, with a comment that its own output is the only stream it
+holds. The reading loop was never run by the judge, and the mutation step (13 of 20
+killed, enough) did not notice.
+- For a unit that reads a handed stream and has no file grant, the test program may call
+  `fmemopen`, `fclose`, `ftell` and the eight reading functions, and it must call
+  `fmemopen`: a test program that feeds nothing checks nothing. Its request gets a
+  `[DRIVER STREAMS]` section; a validation made before, for those units only, reads out
+  of date; `DRIVER_RULES` goes to 3.
+- Why memory and not a file: nothing for the sandbox to open, and the file grant is not
+  widened for a piece that opens no file. A unit with the file grant changes in nothing:
+  it can already write a file and open it.
+- Known limit: a stream of no bytes cannot be made this way on this system.
+
+**6. Data that can be copied mechanically is carried by the harness, not written by the
+model: proved, to be designed.** `u-houdini_html_u` is a table of some two thousand
+entries with a few lines of logic. Asked to write it out, a model spends its whole answer
+copying and can miscopy. On a scratch copy: the arrays of plain integer literals were
+turned into Rust `static` arrays by a script, left out of the request with one paragraph
+saying they are provided, and the model wrote the logic only. The request fell from 182
+KB to 34 KB, the answer was 5 234 bytes, and the judge said green on the first translation
+in 7 seconds, all eight checks.
+- Decided: build it, after a design at high effort (the points to settle are in the
+  kickoff). Not covered by it: `u-utf8`, whose bulk is a generated `switch`, code and not
+  a table.
+- Why prove first: the person's rule. One afternoon's spike showed the saving and that the
+  judge needs no change to accept such a piece.
+
+**7. While a piece is re-checked, the pieces checked with it stay calm.** The person
+re-checked `u-node` by hand after the run; for the nine seconds it took, its three
+partners read "⚠ needs attention" (their screenshot). A piece due a re-check was calm only
+while its partners were due one too; a partner in the middle of its own re-check was
+neither. A partner a harness command is at work on now counts as calm.
+
+**What a run costs, and the order from here (proposed, not yet agreed).** $81.77 for ten
+pieces took the Fable week from 26 % to 33 %. Open with the person: whether the "Run the
+plan?" dialog names the model, offers a cheaper one and says the likely cost. The person
+asked how this becomes usable by others; the order proposed is in the kickoff: finish
+cmark; the price before a run; a third program started cold with every wall counted (the
+number of harness fixes a new program needs is the measure, and it has to reach zero);
+what the person is handed (the whole program checked on real inputs, the count of what
+the compiler cannot check, a folder that builds with `cargo build`); other people
+(install, a check-up, Linux, a stranger); Rust that reads like Rust throughout.
+
+**Not seen on a real run yet:** the pause at the usage limit; the report card on the
+person's screen; the one Re-check on their own project.

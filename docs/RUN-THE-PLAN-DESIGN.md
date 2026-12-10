@@ -4,8 +4,9 @@ Status: **tasks 1 (the loop) and 2 (Accept) built**, 2026-12-08 (see "As built, 
 "As built, task 2" below); the stop list revised and its steps (a), (b) and (d) built on
 2026-12-09 after the first real run (see "Going on"); the second real run, the same day,
 used (a) and (b) and showed three more faults, all fixed that day with step (c), the report
-(see "After the second real run"). No real run has yet reached its end, paused at the usage
-limit, or shown the report. The first step of "Do it All"
+(see "After the second real run"). The third real run (2026-12-10) reached its own end: 8
+of 10 pieces accepted, 2 not moved, two compactions survived (see "After the third real
+run"). No real run has yet paused at the usage limit. The first step of "Do it All"
 (docs/NEXT-SESSION.md, the section of that name, agreed 2026-11-17), brought forward on
 2026-12-08 at the person's word, on their second piece of cmark: "it becomes a lot of button
 clicks for a user at some point, and they honestly may just give up".
@@ -457,6 +458,20 @@ the second entry of 2026-12-09, has the whole account). Built the same day:
 - Still ending a run, on purpose or not yet looked at: the chat reported unusable after a
   piece went green (the green try is then not accepted: to fix); a command of the chat's
   that could not start; an ask from an older chat arriving after the run moved on.
+
+**After the third real run (2026-12-10): the reason is the model's, and "behind" is one
+rule.** Ten pieces in 2 h 23 min for $81.77; the run ended by itself. What it changed here
+(DECISIONS of that date has the why): (1) a piece not moved because the model answered
+that it cannot translate it says so in the model's words, in the reason, in the diary
+(`the model's reason for u-x: “…”`) and on the piece's card; a recorded outcome wins over
+an exit code. (2) The chat's last words on a piece go to the diary before its "was not
+moved" line, and the two reasons where the chat chose to stop carry a short quote. (3) A
+run's end re-checks every accepted piece whose check is out of date because a partner
+changed, with or without features (`status::needs_recheck`), and while a run is on offer
+no Re-check step stands before it on the tool row. (4) While a piece is re-checked the
+pieces checked with it keep their calm state. The run's message to the chat and its stop
+rule are unchanged. Seen and left: the head line of a stopped run's report repeats the
+whole stop line; with accepting left to the person, the Re-check is in the menu only.
 
 ## Not known yet
 
