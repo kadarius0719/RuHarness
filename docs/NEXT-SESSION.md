@@ -1331,9 +1331,11 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     table into hex strings to fit and the copy was wrong (1,739 lines of the test differ,
     `&amp;` not found). Asked for the repair, the chat ended its reply after ten seconds
     without answering; its try waits unanswered. The chat's own closing words are not in
-    the diary, so why it gave up is not known. **Being built (Opus):** the diary keeps
-    the chat's last words for a piece not moved, and the two "the chat ended its reply"
-    reasons quote them.
+    the diary, so why it gave up is not known. **Built during the run (fc78917, Opus):**
+    the diary keeps the chat's last words for a piece not moved (`the chat's last words on
+    u-x: “…”`, at most 600 characters), and the two "the chat ended its reply" reasons
+    quote them (` — it said: “…”`, at most 120), so the report says why in the chat's own
+    words. Not in the person's live cockpit: this run's pieces will not have them.
   - **The design question this run puts first: data tables should not go through the
     model.** `u-utf8` (69 KB answer, $10.41, the chat's memory full) and
     `u-houdini_html_u` (output limit, wrong copy, $13.71) are the same case: a piece that
