@@ -1327,11 +1327,14 @@ apart. It is never written through a link: a symlinked `migration/`, `build/` or
 `cockpit.log`, or a hard-linked file, is refused and the cockpit's Log view says why; the
 folder is made 0700 and the file 0600. Adopting a ledger deletes `migration/build/`, and the
 log with it: the cockpit closes the file before and opens it again after, with a new header.
-Tool results, the model's own text and the chat's environment never reach it, with one
-exception: when a plan run does not move a piece and its chat said something for that piece, one
-`chat` line just before the "was not moved" line keeps the chat's last message, made plain
-(whitespace runs one space, control characters `?`) and cut at 600 characters:
-`the chat's last words on <unit id>: “…”`. To the
+Tool results, the model's own text and the chat's environment never reach it, with two
+exceptions, both when a plan run does not move a piece. When its chat said something for that
+piece, one `chat` line keeps the chat's last message, made plain (whitespace runs one space,
+control characters `?`) and cut at 600 characters: `the chat's last words on <unit id>: “…”`.
+When the model gave its own reason — the newest Rust try the run made ended blocked, or the piece
+stays C because the model answered that no test program can check it — one `chat` line keeps
+that reason, made plain and cut the same way: `the model's reason for <unit id>: “…”`. Both come
+just before the "was not moved" line, in that order. To the
 adoption check a `build/` holding this file alone is bookkeeping, not a result.
 
 ## The plan run's record: `migration/build/plan-run.json` (gitignored)
@@ -1346,7 +1349,9 @@ milliseconds>","accepting":<the person chose that the run accepts each green
 piece>,"pieces":[{"id":"<unit id>","outcome":"accepted"|"green"|"not_moved"|"waiting",
 "reason":"<one plain sentence>" (not_moved only; when the chat ended its reply before
 answering or without asking for anything, it ends with ` — it said: “…”`, the chat's last words
-cut at 120 characters),"secs":<seconds of its chat's turns>,
+cut at 120 characters; when the model answered that it cannot translate it, or that no test
+program can check it, it ends the same way with the model's own reason, when it can be read;
+a bare exit code is said only when the project records nothing better of the act's try),"secs":<seconds of its chat's turns>,
 "usd":<dollars of usage>} (both when the run has them), … in the run's order],"ended":{"at":
 "<RFC 3339 UTC, milliseconds>","stopped":<false: it reached its end>,"words":"<its end or stop
 line, as the status line and the diary got it>"}}`. `ended` is absent while the run is on; a

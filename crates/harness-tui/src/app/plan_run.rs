@@ -227,6 +227,15 @@ pub const UNANSWERED_REASON: &str = "the chat ended its reply before answering �
 pub const NOTHING_ASKED_REASON: &str =
     "the chat ended its reply without asking for its test program or its Rust";
 
+/// Why a piece is not moved when the model answered that no test program
+/// can check it (with its own words after it when they are known).
+pub const NO_TEST_REASON: &str = "the model answered that no test program can check it";
+
+/// Why a piece is not moved when the newest Rust try the run made ended
+/// blocked: the model answered it cannot translate the piece (with its own
+/// words after it when they are known).
+pub const CANNOT_TRANSLATE_REASON: &str = "the model answered that it cannot translate it";
+
 /// The most characters of the chat's last words the diary keeps.
 pub const LAST_WORDS_MAX: usize = 600;
 
@@ -274,6 +283,31 @@ pub(crate) fn quoted(words: &str) -> String {
     };
     let kept: String = kept[..end].iter().collect();
     format!("{}…", kept.trim_end())
+}
+
+/// ` — it said: “…”` quoting the model's `words` ([`plain_words`], then
+/// [`quoted`]); empty when they are unknown or nothing is left of them.
+fn it_said(words: Option<&str>) -> String {
+    words
+        .map(plain_words)
+        .filter(|w| !w.is_empty())
+        .map_or_else(String::new, |w| format!(" — it said: “{}”", quoted(&w)))
+}
+
+/// What a try the run made for `step` (`its Rust`, `its test program`)
+/// says, by the `outcome` its record holds, when that says more than the
+/// command's bare exit. `None` for green and for an outcome not known.
+fn outcome_reason(step: &str, outcome: &str) -> Option<String> {
+    Some(match outcome {
+        "red" => format!("{step} did not pass the checks"),
+        "blocked" => format!("{step} was not made: the model answered that it cannot make it"),
+        "truncated" => format!("{step} was not made: the model's answer was cut short"),
+        "format" => {
+            format!("{step} was not made: the model's answers were not in the form asked for")
+        }
+        "in-progress" => format!("{step} was not made: its try stopped before it finished"),
+        _ => return None,
+    })
 }
 
 /// Why a run stopped.
@@ -483,6 +517,9 @@ pub struct PlanRun {
     /// Why the current piece's last act did not make it (its outcome:
     /// failed, refused, red), the latest.
     act_trouble: Option<String>,
+    /// That trouble is only the command's exit (no message came with it):
+    /// what the project records of the try the act made says more.
+    act_bare: bool,
     /// The current piece's other trouble, the first: a request for it
     /// refused, withdrawn or declined, its reply ending in an error.
     trouble: Option<String>,
@@ -853,6 +890,7 @@ impl App {
             tries_before: Vec::new(),
             error: None,
             act_trouble: None,
+            act_bare: false,
             trouble: None,
             turn_error: None,
             foreign: false,
@@ -1129,6 +1167,7 @@ impl App {
         if word == "interrupted" {
             run.error = Some(words.clone());
         }
+        run.act_bare = matches!(word, "failed" | "refused") && message.is_none();
         run.act_trouble = trouble;
         self.runlog.push(
             runlog::Kind::Cockpit,
@@ -1604,6 +1643,7 @@ impl App {
                 run.confirmed.clear();
                 run.act_open = false;
                 run.act_trouble = None;
+                run.act_bare = false;
                 run.trouble = None;
                 run.turn_error = None;
                 run.foreign = false;
@@ -1769,6 +1809,7 @@ impl App {
                 run.confirmed.clear();
                 run.error = None;
                 run.act_trouble = None;
+                run.act_bare = false;
                 run.trouble = None;
                 run.turn_error = None;
                 run.foreign = false;
@@ -1870,10 +1911,59 @@ impl App {
         self.plan_run_go_on();
     }
 
+    /// The newest Rust try of piece `id` this run made (not one of the
+    /// tries before its message), newest by
+    /// [`crate::model::UnitView::tries_newest_first`].
+    fn plan_run_new_rust_try(&self, id: &str) -> Option<&crate::model::AttemptView> {
+        let run = self.plan_run.as_ref()?;
+        self.snapshot
+            .unit(id)?
+            .tries_newest_first()
+            .into_iter()
+            .find(|a| !run.tries_before.contains(&a.record.id))
+    }
+
+    /// The outcome of the newest test-program try of piece `id` this run
+    /// made ([`harness_core::status::newest_driver_attempt`] among them).
+    fn plan_run_new_test_outcome(&self, id: &str) -> Option<String> {
+        let run = self.plan_run.as_ref()?;
+        let made: Vec<AttemptRecord> = self
+            .snapshot
+            .unit(id)?
+            .driver_attempts
+            .iter()
+            .filter(|a| !run.tries_before.contains(&a.id))
+            .cloned()
+            .collect();
+        harness_core::status::newest_driver_attempt(&self.snapshot.ledger(), &made)
+            .map(|a| a.outcome.clone())
+    }
+
+    /// The model's own reason for not moving piece `id`, made plain
+    /// ([`plain_words`]), when it gave one: the piece stays C for lack of a
+    /// test program (its answer), else the newest Rust try this run made
+    /// ended blocked (that try's answer). `None` otherwise, or when its
+    /// words cannot be read.
+    fn plan_run_model_words(&self, id: &str) -> Option<String> {
+        let u = self.snapshot.unit(id)?;
+        let words = if u.no_test_possible() {
+            u.no_test_reason.as_deref()?
+        } else {
+            self.plan_run_new_rust_try(id)
+                .filter(|a| a.record.outcome == "blocked")?
+                .blocked_reason
+                .as_deref()?
+        };
+        Some(plain_words(words)).filter(|w| !w.is_empty())
+    }
+
     /// Why the current piece did not go green, in one plain sentence: what
     /// the project says first (a try still waiting for an answer, a piece
-    /// that stays C for lack of a test program), then its last act's
-    /// outcome, then the step's other trouble, then what was (not) made.
+    /// that stays C for lack of a test program, a Rust try this run made
+    /// that the model answered it cannot translate — the model's words
+    /// quoted), then its last act's outcome (a bare exit gives way to the
+    /// outcome the act's try recorded), then the step's other trouble, then
+    /// what was (not) made.
     fn plan_run_reason(&self, id: &str) -> String {
         let Some(run) = self.plan_run.as_ref() else {
             return String::new();
@@ -1892,9 +1982,33 @@ impl App {
             return format!("{UNANSWERED_REASON}{}", quote());
         }
         if u.no_test_possible() {
-            return "the model answered that no test program can check it".into();
+            return format!("{NO_TEST_REASON}{}", it_said(u.no_test_reason.as_deref()));
         }
-        if let Some(t) = run.act_trouble.clone().or_else(|| run.trouble.clone()) {
+        if let Some(t) = self
+            .plan_run_new_rust_try(id)
+            .filter(|a| a.record.outcome == "blocked")
+        {
+            return format!(
+                "{CANNOT_TRANSLATE_REASON}{}",
+                it_said(t.blocked_reason.as_deref())
+            );
+        }
+        if let Some(t) = run.act_trouble.clone() {
+            // The command's exit alone: the try it made says more.
+            let recorded = run
+                .act_bare
+                .then(|| match run.confirmed.last().map(String::as_str) {
+                    Some("harness_gen_driver") => self
+                        .plan_run_new_test_outcome(id)
+                        .and_then(|o| outcome_reason("its test program", &o)),
+                    Some("harness_migrate") => self
+                        .plan_run_new_rust_try(id)
+                        .and_then(|a| outcome_reason("its Rust", &a.record.outcome)),
+                    _ => None,
+                });
+            return recorded.flatten().unwrap_or(t);
+        }
+        if let Some(t) = run.trouble.clone() {
             return t;
         }
         if run.confirmed.is_empty() {
@@ -1917,6 +2031,18 @@ impl App {
                 Some(id),
                 format!(
                     "the chat's last words on {id}: “{}”",
+                    cut_words(&words, LAST_WORDS_MAX)
+                ),
+                None,
+                runlog::Tone::Plain,
+            );
+        }
+        if let Some(words) = self.plan_run_model_words(id) {
+            self.runlog.push(
+                runlog::Kind::Chat,
+                Some(id),
+                format!(
+                    "the model's reason for {id}: “{}”",
                     cut_words(&words, LAST_WORDS_MAX)
                 ),
                 None,
@@ -2013,6 +2139,7 @@ impl App {
         run.tries_before.clear();
         run.error = None;
         run.act_trouble = None;
+        run.act_bare = false;
         run.trouble = None;
         run.turn_error = None;
         run.foreign = false;

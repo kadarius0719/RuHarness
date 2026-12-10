@@ -61,7 +61,11 @@ be moved (its test program or its Rust could not be made, a request for it was r
 Accept did not hold, its chat ended by itself or said nothing for 15 minutes, or it took longer
 than an hour) is left as it is, with the reason, and the run goes on. When the chat itself ended its reply
 before answering, or without asking for anything, the reason quotes what it said last (`— it
-said: “…”`), and the diary keeps those last words longer for any piece not moved. The end line gives the
+said: “…”`), and the diary keeps those last words longer for any piece not moved. When the model
+answered that it cannot translate the piece, or that no test program can check it, the reason says
+so and quotes the model's own reason (`the model answered that it cannot translate it — it said:
+“…”`), the diary keeps that reason whole, and the piece's card shows it — never a bare exit code
+when the project records what the try did. The end line gives the
 run's time and usage and names the pieces not moved (`The plan run is done in 16 min, $11.23:
 …`), and each one's card says why, with that piece's time and usage (`The last plan run did not
 move it: … (8 min 46 s, $5.42)`). The run declines by itself anything the chat asks that is not

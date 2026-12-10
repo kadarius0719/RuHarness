@@ -4072,3 +4072,334 @@ fn the_report_drawn_with_the_chats_quote() {
         assert!(words.contains(want), "{want}\n{screen}");
     }
 }
+
+// The model's own reason (2026-12-10): a Rust try that ended blocked, or a
+// test program the model answered cannot be written, is not moved for the
+// model's answer — quoted in the reason, whole in the diary — never for
+// the command's bare exit.
+
+/// `record`'s one turn answered with `reply`: its request and reply
+/// written in the try's traces (`result` the turn's result), so the read
+/// after finds them as a real try's.
+fn record_reply(a: &App, record: &mut AttemptRecord, result: &str, reply: &str) {
+    use harness_core::traits::{CompletionRequest, CompletionResponse};
+    let ledger = Ledger::new(&a.config.target);
+    let request = CompletionRequest {
+        model: MODEL.into(),
+        system: "the rules".into(),
+        user: format!("translate {}", record.id),
+        max_tokens: 1000,
+    };
+    let key = harness_core::traces::request_key(&request).unwrap();
+    let dir = harness_core::waiting::traces_dir(&ledger, record);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{key}.request.json")),
+        serde_json::to_string(&request).unwrap(),
+    )
+    .unwrap();
+    let response = CompletionResponse {
+        text: reply.into(),
+        input_tokens: 1,
+        output_tokens: 1,
+        stop_reason: "end_turn".into(),
+    };
+    std::fs::write(
+        dir.join(format!("{key}.response.json")),
+        serde_json::to_string(&response).unwrap(),
+    )
+    .unwrap();
+    record.turns = vec![attempts::Turn {
+        kind: "translate".into(),
+        result: result.into(),
+        request_key: key,
+        response_hash: harness_core::hash::bytes_hash(reply.as_bytes()),
+        input_tokens: None,
+        output_tokens: None,
+    }];
+}
+
+/// A Rust try `id` of `unit` that ended `outcome`, its last turn answered
+/// with `reply` (none: no turn recorded).
+fn rust_try_saying(a: &mut App, unit: &str, id: &str, outcome: &str, reply: Option<&str>) {
+    rust_try(a, unit, id, outcome);
+    let ledger = Ledger::new(&a.config.target);
+    let dir = attempts::attempt_dir(&ledger, unit, id);
+    let mut r = AttemptRecord::load(&dir).unwrap();
+    match reply {
+        Some(reply) => record_reply(a, &mut r, outcome, reply),
+        None => r.turns.clear(),
+    }
+    r.store(&dir).unwrap();
+}
+
+/// u-cache's Rust asked for, confirmed by the run, its try ending
+/// `outcome` with `reply`, the command ending with exit 10 and no message.
+fn rust_step_saying(a: &mut App, rid: &str, outcome: &str, reply: Option<&str>) {
+    ask(a, rid, "harness_migrate", "u-cache");
+    let p = spawned(a);
+    assert_eq!(p.act, Act::Migrate);
+    rust_try_saying(a, "u-cache", TRY, outcome, reply);
+    attempt_event(a, "u-cache", TRY, outcome);
+    reaped(a, 10);
+}
+
+/// What the model said in the real run (2026-12-10), with a newline, a
+/// tab and control characters added.
+const BLOCKED_SAID: &str = "cmark_parse_file reads its input with the C library's fread on a \
+     caller-supplied FILE *.\n\nThe rules allow src/ffi.rs to declare only functions of the \
+     program's other pieces,\tand fread is not one of them; \u{1b}[1mso\u{7} the Rust cannot \
+     read the file without a rule that lets it call the C library.";
+
+/// The diary's rows of the model's reason.
+fn model_reason_rows(a: &App) -> Vec<&runlog::Event> {
+    a.runlog
+        .events
+        .iter()
+        .filter(|e| e.words.starts_with("the model's reason for "))
+        .collect()
+}
+
+/// Where `id`'s not-moved line is in the diary, and its words.
+fn not_moved_row(a: &App, id: &str) -> (usize, String) {
+    let at = a
+        .runlog
+        .events
+        .iter()
+        .position(|e| {
+            e.words
+                .starts_with(&format!("the plan run: {id} was not moved — "))
+        })
+        .expect("the not-moved line");
+    (at, a.runlog.events[at].words.clone())
+}
+
+/// A Rust try that ended blocked, the command ending with exit 10 and no
+/// message (the third real run's u-blocks): the reason is the model's
+/// answer with its words quoted, the diary keeps them whole just before the
+/// not-moved line, the record's reason is the same, and no control
+/// character or newline reaches any of them; never the bare exit. The
+/// piece's card says the model's reason too.
+#[test]
+fn a_blocked_rust_try_is_not_moved_for_the_models_reason() {
+    let tmp = TmpDir::new("plan-blocked-reason");
+    let (mut a, log) = started("plan-blocked-reason", &tmp);
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    let reply = format!("<blocked>\n{BLOCKED_SAID}\n</blocked>");
+    rust_step_saying(&mut a, "r2", "blocked", Some(&reply));
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    let plain = plain_words(BLOCKED_SAID);
+    assert!(
+        plain.starts_with("cmark_parse_file reads its input"),
+        "{plain}"
+    );
+    let reason = format!("{CANNOT_TRANSLATE_REASON} — it said: “{}”", quoted(&plain));
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(run.not_moved, [("u-cache".to_string(), reason.clone())]);
+    assert!(!reason.contains("exit"), "{reason}");
+    let (at, line) = not_moved_row(&a, "u-cache");
+    assert_eq!(
+        line,
+        format!("the plan run: u-cache was not moved — {reason}")
+    );
+    let before = &a.runlog.events[at - 1];
+    assert_eq!(before.k, runlog::Kind::Chat);
+    assert_eq!(before.piece.as_deref(), Some("u-cache"));
+    assert_eq!(
+        before.words,
+        format!(
+            "the model's reason for u-cache: “{}”",
+            cut_words(&plain, LAST_WORDS_MAX)
+        )
+    );
+    assert!(before
+        .words
+        .contains("a rule that lets it call the C library.”"));
+    for row in [&before.words, &reason] {
+        assert!(
+            !row.chars().any(char::is_control),
+            "no control character: {row:?}"
+        );
+    }
+    assert_eq!(
+        record_file(&a)["pieces"][0]["reason"].as_str(),
+        Some(reason.as_str())
+    );
+    let card = crate::explain::explain(&a, &Selection::Unit("u-cache".into())).card;
+    assert!(
+        card.iter()
+            .any(|l| l.starts_with("The model's reason: cmark_parse_file reads")),
+        "{card:#?}"
+    );
+}
+
+/// A blocked try whose words cannot be read — no reply recorded, or a
+/// `<blocked>` with nothing in it — gives the sentence alone, and no
+/// diary row of the model's reason.
+#[test]
+fn a_blocked_rust_try_with_no_words_has_the_sentence_alone() {
+    for (name, reply) in [("none", None), ("empty", Some("<blocked>  \n </blocked>"))] {
+        let tag = format!("plan-blocked-bare-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        a.plan_run_step(quiet());
+        test_program_step(&mut a, &log, "r1", "u-cache", "green");
+        rust_step_saying(&mut a, "r2", "blocked", reply);
+        turn_ends(&mut a);
+        a.plan_run_step(quiet());
+        assert_eq!(
+            a.plan_run_not_moved_reason("u-cache"),
+            Some(CANNOT_TRANSLATE_REASON),
+            "{name}"
+        );
+        assert!(model_reason_rows(&a).is_empty(), "{name}");
+    }
+}
+
+/// A blocked try from before the run's message is not this run's: the
+/// piece is not moved for what this run's own try did.
+#[test]
+fn a_blocked_try_from_before_the_run_is_not_its_reason() {
+    let tmp = TmpDir::new("plan-blocked-before");
+    let (mut a, log) = started("plan-blocked-before", &tmp);
+    write_test_program(&mut a, "u-cache");
+    let reply = format!("<blocked>{BLOCKED_SAID}</blocked>");
+    rust_try_saying(&mut a, "u-cache", "a-000000000001", "blocked", Some(&reply));
+    assert!(a.reload(true));
+    assert!(a
+        .snapshot
+        .unit("u-cache")
+        .and_then(|u| u.attempt("a-000000000001"))
+        .is_some_and(|t| t.blocked_reason.is_some()));
+    a.plan_run_step(quiet());
+    rust_step(&mut a, &log, "r2", "u-cache", "red");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-cache"),
+        Some("its Rust did not pass the checks")
+    );
+    assert!(model_reason_rows(&a).is_empty());
+}
+
+/// The test program the model answered cannot be written: its reason
+/// quotes the model's words, and the diary keeps them whole.
+#[test]
+fn no_test_program_possible_quotes_the_models_words() {
+    let tmp = TmpDir::new("plan-no-test-quote");
+    let (mut a, log) = started("plan-no-test-quote", &tmp);
+    a.plan_run_step(quiet());
+    ask(&mut a, "r1", "harness_gen_driver", "u-cache");
+    spawned(&mut a);
+    test_program_blocked(&mut a, "u-cache", None);
+    let said = "It only prints\ntimings, \u{1b}[2Jnothing a test can compare.";
+    let ledger = Ledger::new(&a.config.target);
+    let dir = attempts::driver_attempt_dir(&ledger, "u-cache", "d-0123456789ab");
+    let mut r = AttemptRecord::load(&dir).unwrap();
+    record_reply(&a, &mut r, "blocked", &format!("<blocked>{said}</blocked>"));
+    r.store(&dir).unwrap();
+    reaped(&mut a, 10);
+    assert!(told(&log, "r1", "failed"));
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    let plain = plain_words(said);
+    let reason = format!("{NO_TEST_REASON} — it said: “{plain}”");
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-cache"),
+        Some(reason.as_str())
+    );
+    assert!(!reason.chars().any(char::is_control), "{reason:?}");
+    let (at, _) = not_moved_row(&a, "u-cache");
+    assert_eq!(
+        a.runlog.events[at - 1].words,
+        format!("the model's reason for u-cache: “{plain}”")
+    );
+}
+
+/// A bare exit gives way to what the act's try recorded: a reply cut
+/// short, replies never in the form asked for.
+#[test]
+fn a_bare_exit_gives_way_to_the_tries_outcome() {
+    for (outcome, want) in [
+        (
+            "truncated",
+            "its Rust was not made: the model's answer was cut short",
+        ),
+        (
+            "format",
+            "its Rust was not made: the model's answers were not in the form asked for",
+        ),
+    ] {
+        let tag = format!("plan-bare-{outcome}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        a.plan_run_step(quiet());
+        test_program_step(&mut a, &log, "r1", "u-cache", "green");
+        rust_step_saying(&mut a, "r2", outcome, None);
+        turn_ends(&mut a);
+        a.plan_run_step(quiet());
+        assert_eq!(
+            a.plan_run_not_moved_reason("u-cache"),
+            Some(want),
+            "{outcome}"
+        );
+    }
+}
+
+/// The report at 80 columns with a piece not moved because the model
+/// answered it cannot translate it, quoting it at its longest: the quote
+/// is read whole and the time and usage stay in sight. Printed, to be
+/// read.
+#[test]
+fn the_report_drawn_with_the_models_reason() {
+    let tmp = TmpDir::new("plan-report-blocked");
+    let (mut a, _log) = run_app("plan-report-blocked", &tmp);
+    at_wall(&mut a, Some(0));
+    let quote = quoted(&plain_words(BLOCKED_SAID));
+    assert!(quote.ends_with('…'), "{quote}");
+    let reason = format!("{CANNOT_TRANSLATE_REASON} — it said: “{quote}”");
+    a.plan_report = Some(Record {
+        schema: plan_report::SCHEMA.into(),
+        version: plan_report::VERSION,
+        tool: None,
+        started: "2026-12-10T09:47:10.000Z".into(),
+        accepting: true,
+        pieces: vec![
+            Piece {
+                id: "u-cache".into(),
+                outcome: Outcome::Accepted,
+                reason: None,
+                secs: Some(114.0),
+                usd: Some(1.45),
+            },
+            Piece {
+                id: "u-hash".into(),
+                outcome: Outcome::NotMoved,
+                reason: Some(reason),
+                secs: Some(1884.0),
+                usd: Some(16.48),
+            },
+        ],
+        ended: Some(Ended {
+            at: "2026-12-10T10:21:58.000Z".into(),
+            stopped: false,
+            words: "The plan run reached its end.".into(),
+        }),
+    });
+    a.notice = None;
+    a.focus = Focus::Files;
+    a.open_plan_report();
+    let screen = screen_of(&mut a, 80, 30);
+    println!("{screen}");
+    let words = boxed(&screen, plan_report::TITLE);
+    assert!(
+        words.contains(&format!("— it said: “{quote}” (31 min 24 s, $16.48)")),
+        "the quote whole, the figures after it\n{screen}"
+    );
+    assert!(
+        words.contains("u-hash — the model answered that it cannot translate it"),
+        "{screen}"
+    );
+}

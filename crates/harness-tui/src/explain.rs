@@ -1035,6 +1035,15 @@ fn unit(app: &App, id: &str) -> Explained {
         )),
         None => {}
     }
+    // Its newest try ended blocked: the model said why it cannot write it.
+    if let Some(reason) = u
+        .tries_newest_first()
+        .first()
+        .filter(|a| a.record.outcome == "blocked")
+        .and_then(|a| a.blocked_reason.as_ref())
+    {
+        card.push(format!("The model's reason: {reason}"));
+    }
     if let Some(driver) = u
         .unit
         .oracle_param_str("driver")
