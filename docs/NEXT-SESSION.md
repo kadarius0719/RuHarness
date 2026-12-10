@@ -1440,6 +1440,19 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     command, Linux with the sandbox, the first-hour page redone, a real stranger;
     (6) throughout and last: Rust that reads like Rust, under the same judge. Steps after
     (3) are re-ordered by what (3) shows.
+  - **Test programs that make a stream: built and on main 2026-12-10 (4d51d48, 578c57e;
+    an Opus builder, reviewed, gates green: core 334, llm 294, oracle 566, cli 153, mcp
+    96, tui 746).** As the brief above; as built: `grants::driver_grant` gives `Plain`,
+    `Files` or `Streams` (the file grant wins); the validation's last toolchain entry
+    `driver streams: made in memory`; `state status` adds
+    `test-program=out-of-date(made before test programs could make streams)`; the cockpit
+    shows "test program out of date" and "Make the test program again — ask in chat" (old
+    words; also now for a piece with earlier Rust tries, which was sent to Migrate
+    before). On a scratch copy of the person's cmark only `u-blocks` is marked.
+    **Known and left:** an accepted stream piece with an old test program reads "done"
+    until its next re-check refuses it (none on cmark or lz4 as far as checked: cmark
+    yes, lz4 not checked); `fmemopen` under a strict C99 build on Linux; a unit that
+    reads `stdin` with no file grant would be told its test program makes no stream.
   **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
   pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
   not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:

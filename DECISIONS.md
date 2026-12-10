@@ -5754,6 +5754,21 @@ killed, enough) did not notice.
   widened for a piece that opens no file. A unit with the file grant changes in nothing:
   it can already write a file and open it.
 - Known limit: a stream of no bytes cannot be made this way on this system.
+- Built the same day (an Opus builder; 4d51d48 and 578c57e). The rule and the list of
+  eight live once, in harness-core, and both the translate request and the test-program
+  side read them; the record of a validation made this way ends with the entry `driver
+  streams: made in memory`, and one made before reads out of date for those units alone
+  (`state status` marks it: "made before test programs could make streams"). Found and
+  fixed with it: a piece with earlier Rust tries and a test program out of date was told
+  to migrate again, which the chat refuses; its Next step is now the test program.
+- Because the judge's own run uses the same shape check, an ACCEPTED piece that reads a
+  handed stream and whose test program never made one is refused at its next re-check and
+  is no longer counted as done. That is the honest result: such a piece went green
+  without its reading ever being run. On the person's cmark no accepted piece is in that
+  state (`u-blocks`, not yet moved, is the only piece marked).
+- The refusal sentence is written with a colon, not a dash: what a check says is handed
+  to the model in plain ASCII, and a dash would be dropped.
+- Left: on Linux, a strict C99 build hides `fmemopen`; nothing here was run on Linux.
 
 **6. Data that can be copied mechanically is carried by the harness, not written by the
 model: proved, to be designed.** `u-houdini_html_u` is a table of some two thousand
