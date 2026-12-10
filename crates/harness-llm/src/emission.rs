@@ -84,10 +84,16 @@ const PATH_LOOKBACK_LINES: usize = 2;
 const BLOCKED_REASON_MAX_CHARS: usize = 2000;
 /// Most lint hits quoted in one [`EmissionResult::Format`] message.
 const MAX_LINT_HITS: usize = 5;
-/// Phrases that mark an elided ("the rest is as before") file.
+/// Phrases that mark an elided ("the rest is as before") file, when they
+/// stand in a comment line that also holds an ellipsis ([`elision_phrase`]).
 const ELISION_PHRASES: [&str; 4] = ["rest of the", "unchanged", "omitted", "same as before"];
-/// HTML entities that mark an HTML-escaped (hence corrupted) file.
+/// HTML entities that mark an HTML-escaped (hence corrupted) file, when the
+/// file has no `<`, `>` or `&` of its own left ([`html_escaped`]).
 const HTML_ENTITIES: [&str; 3] = ["&lt;", "&gt;", "&amp;"];
+/// What else an HTML escaper writes for a character of the source: set
+/// aside with [`HTML_ENTITIES`] before a file is searched for a `<`, `>` or
+/// `&` of its own.
+const OTHER_ESCAPES: [&str; 4] = ["&quot;", "&#39;", "&#x27;", "&apos;"];
 
 /// What one model reply amounted to under the emission contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,10 +200,18 @@ pub fn parse_emission(
 ///    block for a path wins;
 /// 8. a missing or blank file → [`ParsedEmission::Format`] (the first such
 ///    path in spec order is reported);
-/// 9. elision lints → `Format`: a line that is exactly `// ...`, or one
-///    containing `rest of the`, `unchanged`, `omitted` or `same as before`
-///    (ASCII case-insensitive); likewise the HTML entities `&lt;`, `&gt;`,
-///    `&amp;`.
+/// 9. elision lints → `Format`: a line that is exactly `// ...`, or a
+///    comment line holding an ellipsis and one of `rest of the`,
+///    `unchanged`, `omitted`, `same as before` (ASCII case-insensitive);
+///    likewise the HTML entities `&lt;`, `&gt;`, `&amp;` in a file that has
+///    no `<`, `>` or `&` of its own left, which is what an HTML escaper
+///    leaves. The words alone, or an entity in a file that is plainly not
+///    escaped, are the program's own text (a Markdown parser's test inputs
+///    hold `&amp;`; a comment may say "left unchanged"): on the first whole
+///    program that handles HTML, every one of thirteen refusals under the
+///    older, wider rule was such a false alarm, each costing a model turn
+///    (DECISIONS 2026-12-10). A file that really is incomplete fails its
+///    build or the judge.
 pub fn parse_spec(
     text: &str,
     stop: StopKind,
@@ -856,6 +870,7 @@ fn first_line_path(spec: &FileSpec, line: &str) -> Option<&'static str> {
 fn lint_files(files: &[(&str, &str)]) -> Vec<String> {
     let mut hits = Vec::new();
     for (path, file) in files {
+        let escaped = html_escaped(file);
         for (index, line) in file.lines().enumerate() {
             let at = format!("{path} line {}", index + 1);
             let squeezed: String = line.chars().filter(|c| !c.is_whitespace()).collect();
@@ -863,15 +878,51 @@ fn lint_files(files: &[(&str, &str)]) -> Vec<String> {
                 hits.push(format!("{at} is an elision marker (`// ...`)"));
                 continue;
             }
-            let lower = line.to_ascii_lowercase();
-            if let Some(phrase) = ELISION_PHRASES.iter().find(|p| lower.contains(**p)) {
+            if let Some(phrase) = elision_phrase(line) {
                 hits.push(format!("{at} contains the elision phrase \"{phrase}\""));
-            } else if let Some(entity) = HTML_ENTITIES.iter().find(|e| line.contains(**e)) {
+            } else if let Some(entity) =
+                HTML_ENTITIES.iter().find(|e| escaped && line.contains(**e))
+            {
                 hits.push(format!("{at} contains the HTML entity `{entity}`"));
             }
         }
     }
     hits
+}
+
+/// The elision phrase of a line that stands in for code: a comment line
+/// (`//`, `/*` or a block comment's `*`) that holds an ellipsis (`...` or
+/// `…`) and one of [`ELISION_PHRASES`]. The words alone are ordinary
+/// English ("the rest of the program", "left unchanged") and, in a string,
+/// the program's own data.
+fn elision_phrase(line: &str) -> Option<&'static str> {
+    let comment = line.trim_start();
+    if !["//", "/*", "*"]
+        .iter()
+        .any(|open| comment.starts_with(open))
+    {
+        return None;
+    }
+    if !(comment.contains("...") || comment.contains('…')) {
+        return None;
+    }
+    let lower = comment.to_ascii_lowercase();
+    ELISION_PHRASES.iter().copied().find(|p| lower.contains(p))
+}
+
+/// Whether `file` went through an HTML escaper: it holds one of
+/// [`HTML_ENTITIES`] and, every escape set aside, not one `<`, `>` or `&`
+/// of its own. A file with such characters left was not escaped, and an
+/// entity in it is its own text.
+fn html_escaped(file: &str) -> bool {
+    if !HTML_ENTITIES.iter().any(|e| file.contains(e)) {
+        return false;
+    }
+    let mut rest = file.to_string();
+    for escape in HTML_ENTITIES.iter().chain(&OTHER_ESCAPES) {
+        rest = rest.replace(escape, "");
+    }
+    !rest.contains(['<', '>', '&'])
 }
 
 /// True when the whitespace-free `squeezed` text holds `extern`, an optional
@@ -1573,10 +1624,10 @@ mod tests {
             ("    // ...", "elision marker"),
             ("//...", "elision marker"),
             ("// …", "elision marker"),
-            ("// Rest of the function as above", "rest of the"),
-            ("// (helpers UNCHANGED)", "unchanged"),
-            ("/* body omitted for brevity */", "omitted"),
-            ("// same as before", "same as before"),
+            ("// ... Rest of the function as above", "rest of the"),
+            ("// (helpers UNCHANGED...)", "unchanged"),
+            ("/* … body omitted for brevity */", "omitted"),
+            (" * ... same as before", "same as before"),
         ] {
             let logic = format!("{LOGIC}{line}\n");
             let text = format!("{}{END_SENTINEL}\n", render_files(&logic, FFI));
@@ -1592,17 +1643,75 @@ mod tests {
         assert!(matches!(parse(&text), EmissionResult::Files { .. }));
     }
 
+    /// The words alone are ordinary English or the program's own data: the
+    /// four lines the older, wider rule refused on real work (cmark's
+    /// pieces and a benchmark case), none of them an elision.
     #[test]
-    fn html_entities_are_format_failures() {
-        for entity in ["&lt;", "&gt;", "&amp;"] {
-            let ffi = format!("{FFI}fn g(v: Vec{entity}u8>) {{}}\n");
-            let text = format!("{}{END_SENTINEL}\n", render_files(LOGIC, &ffi));
-            let message = format_message(&text);
+    fn the_words_alone_are_not_an_elision() {
+        for line in [
+            "/// What the renderer needs from the rest of the program. The lifetime `'a`",
+            "// What the block parser needs from the rest of the program.",
+            "    show(\"chain unchanged\", 21);",
+            "    /* Out-of-range value: no case matches, R/G/B pass through unchanged. */",
+            "// the rest of the line is omitted by the C too, same as before the fix",
+            "    let s = \"... the rest of the story\";",
+        ] {
+            assert_eq!(elision_phrase(line), None, "{line:?}");
+            let logic = format!("{LOGIC}{line}\n");
+            let text = format!("{}{END_SENTINEL}\n", render_files(&logic, FFI));
             assert!(
-                message.contains(entity) && message.contains("src/ffi.rs line 5"),
-                "{entity}: {message}"
+                matches!(parse(&text), EmissionResult::Files { .. }),
+                "{line:?}"
             );
         }
+    }
+
+    /// A file that went through an HTML escaper has no `<`, `>` or `&` of
+    /// its own left: refused, each entity line named.
+    #[test]
+    fn an_html_escaped_file_is_a_format_failure() {
+        let escape = |s: &str| {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+        };
+        let ffi = escape(&format!("{FFI}fn g(v: &Vec<u8>) {{}}\n"));
+        assert!(html_escaped(&ffi), "{ffi}");
+        let text = format!("{}{END_SENTINEL}\n", render_files(LOGIC, &ffi));
+        let message = format_message(&text);
+        assert!(
+            message.contains("src/ffi.rs line 2 contains the HTML entity `&gt;`")
+                && message.contains("src/ffi.rs line 5 contains the HTML entity `&lt;`"),
+            "{message}"
+        );
+        assert!(message.contains("no HTML escaping"), "{message}");
+    }
+
+    /// An entity in a file that is plainly not escaped is the program's own
+    /// text: a Markdown parser's test inputs hold `&amp;`, an HTML writer's
+    /// Rust holds `"&lt;"`. The older rule refused every such answer.
+    #[test]
+    fn an_entity_in_a_file_that_is_not_escaped_is_its_own_text() {
+        for entity in ["&lt;", "&gt;", "&amp;"] {
+            let logic = format!(
+                "{LOGIC}pub fn esc(c: u8) -> &'static str {{\n    if c == 0 {{ \"{entity}\" }} \
+                 else {{ \"\" }}\n}}\n"
+            );
+            assert!(!html_escaped(&logic), "{entity}");
+            let text = format!("{}{END_SENTINEL}\n", render_files(&logic, FFI));
+            assert!(
+                matches!(parse(&text), EmissionResult::Files { .. }),
+                "{entity}"
+            );
+        }
+        let driver =
+            "#include <stdio.h>\nint main(void) {\n    feed(\"a &amp; b &lt;c&gt;\");\n    \
+                      return 0;\n}\n";
+        assert!(!html_escaped(driver));
+        assert!(lint_files(&[("driver.c", driver)]).is_empty());
+        // No entity at all: never "escaped", whatever else the file holds.
+        assert!(!html_escaped("int main(void) { return 0; }\n"));
     }
 
     #[test]
