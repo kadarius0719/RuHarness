@@ -5660,7 +5660,10 @@ piece and keeps binding.
 **5. An accepted piece whose check is only behind the program reads `✓ done · re-check
 due`, not `⚠ needs attention`.** Since the link rule a piece's check is built with the
 pieces it calls and the pieces its C needs, so every Accept leaves others behind; a run
-cures it with one Re-check at its end. The warning sign on pieces the run had just accepted
+cures it with one Re-check at its end (true only since the next day: until faaaf5f that
+Re-check picked pieces by the features rule alone and took nothing in a project without a
+features file; the third real run showed it, and "behind" is now one rule that knows both
+reasons). The warning sign on pieces the run had just accepted
 read as a failure (the person sent the screenshot). They count as in Rust, as the command
 line's own summary always counted them; the cause reads "a piece it is checked with
 changed", because `u-node` does not call `u-html`. Any other cause keeps the warning.

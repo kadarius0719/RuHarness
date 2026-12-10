@@ -1306,6 +1306,45 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   **On main since that run's build:** the report of a run (step (c): a record beside the
   diary, the card "The last plan run", opening by itself at a run's own end; 3181fde), Plan
   saying in words when a piece's links changed (dd2a36a), the mutation fix.
+  **The person's third real run (2026-12-10, started 09:15 PST, on main at 37c9029; 10
+  pieces; `u-utf8` not accepted before it, so the run leaves it).** Being followed from the
+  diary; written here as it happens, so a stop is clean.
+  - *Two extra dialogs before "Run the plan?".* Space on the tool row asked "Re-check
+    u-node with the judge?" and then the same for `u-iterator` (the two `re-check due`
+    pieces), one dialog each, before it offered the run. Behind it a larger gap: the one
+    Re-check of everything behind, and so a run's end Re-check, picked pieces by the
+    features rule only and took nothing in a project without a features file (cmark has
+    none). **Fixed on main during the run (faaaf5f, Opus):** one rule for "behind"
+    (`status::needs_recheck`: the features rule, or accepted Rust whose check is out of
+    date only because a piece it is checked with changed); `verify --behind`, the tool
+    row's Re-check and the run's end use it, with or without features; a run that chose
+    Accept re-checks at its end even if it accepted nothing itself; with a run on offer
+    no Re-check step comes before it on the tool row (the menu keeps it). The person's
+    live cockpit has the old build: at this run's end its accepted pieces will read
+    `done · re-check due`; after pull and build one Re-check clears them.
+  - *`u-scanners` moved.* Its test program (yesterday's answer, replayed at no cost)
+    accepted by the fixed judge in 30 s; its Rust green on the first translation, 10 min,
+    $6.55; accepted by the run.
+  - *`u-houdini_html_u` not moved, and the run went on* (the first real use of "going
+    on"): 25 min, $13.71. The piece is the table of 2,125 HTML entities. The chat's first
+    Rust came after 19 minutes and one "the reply hit the output limit"; it had packed the
+    table into hex strings to fit and the copy was wrong (1,739 lines of the test differ,
+    `&amp;` not found). Asked for the repair, the chat ended its reply after ten seconds
+    without answering; its try waits unanswered. The chat's own closing words are not in
+    the diary, so why it gave up is not known. **Being built (Opus):** the diary keeps
+    the chat's last words for a piece not moved, and the two "the chat ended its reply"
+    reasons quote them.
+  - **The design question this run puts first: data tables should not go through the
+    model.** `u-utf8` (69 KB answer, $10.41, the chat's memory full) and
+    `u-houdini_html_u` (output limit, wrong copy, $13.71) are the same case: a piece that
+    is mostly a constant table, which a model copies slowly, dearly and sometimes wrongly,
+    and a program copies exactly. Candidate: the harness converts a piece's large
+    initializers to Rust itself (a file of its own in the piece's crate, like the
+    Cargo.toml it already owns), shows the model the table's name, type and a few rows
+    instead of its body, and the model writes only the logic. To be designed (which
+    initializers convert mechanically, how the types map, what the model is shown) and
+    spiked on `u-houdini_html_u` first; high effort for the design.
+
   **Next, in order:** (1) On a quiet machine (not during the person's run): bring the
   bench's records up to the machine and the judge. Case 017: a fresh test-program try and
   then its Rust through the Opus hand-off, the old try `d-1661921e6f10` marked superseded
