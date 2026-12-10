@@ -411,6 +411,36 @@ impl Transcript {
         }
     }
 
+    /// A mark of where the transcript stands now: the id the next cell
+    /// gets. Ids only grow and are never reused, so the cells from a mark
+    /// on are exactly the ones added after it (a new chat's divider and
+    /// message included), whatever was dropped since.
+    pub fn mark(&self) -> u64 {
+        self.next_id
+    }
+
+    /// The model's last words since `mark` ([`Transcript::mark`]): the
+    /// newest assistant message added after it that holds any non-blank
+    /// text, its text blocks joined in index order with a space (raw, not
+    /// yet filtered). `None` when the model said nothing since.
+    pub fn last_words(&self, mark: u64) -> Option<String> {
+        self.cells
+            .iter()
+            .rev()
+            .take_while(|c| c.id >= mark)
+            .find_map(|c| match &c.kind {
+                Kind::Claude { blocks, .. } => {
+                    let words: Vec<&str> = blocks
+                        .iter()
+                        .map(|(_, t)| t.as_str())
+                        .filter(|t| !t.trim().is_empty())
+                        .collect();
+                    (!words.is_empty()).then(|| words.join(" "))
+                }
+                _ => None,
+            })
+    }
+
     /// Every row at `width` (the whole transcript: tests, and the view's
     /// row count).
     pub fn all_rows(&mut self, width: usize) -> Vec<(Tone, String)> {
@@ -612,6 +642,46 @@ mod tests {
         assert_eq!(t.window(20, 3)[1].1, "streaming");
         t.to_top(20);
         assert_eq!(t.window(20, 2)[0].1, "  line 0");
+    }
+
+    /// The model's last words are the newest assistant message's with any
+    /// text since the mark: never one from before it (an older chat's, an
+    /// earlier piece's), never a blank one, `None` when it said nothing.
+    #[test]
+    fn the_last_words_are_the_newest_since_the_mark() {
+        let mut t = Transcript::default();
+        // An earlier piece's chat said something.
+        let first = t.mark();
+        t.you("u1", "Migrate u-a.");
+        t.block("m1", Some(0), "u-a went green.");
+        assert_eq!(t.last_words(first).as_deref(), Some("u-a went green."));
+        // A new chat for the next piece: nothing said yet.
+        t.line(Tone::Cockpit, "— a new chat for u-b (piece 2 of 2) —");
+        let second = t.mark();
+        t.you("u2", "Migrate u-b.");
+        assert_eq!(t.last_words(second), None, "never the earlier piece's");
+        // A message of blank text, then tool lines only: still nothing.
+        t.block("m2", Some(0), "  \n\t");
+        t.line(Tone::Dim, "· read the project status");
+        assert_eq!(t.last_words(second), None, "blank is nothing");
+        // Two messages: the newest, its blocks in index order with a space.
+        t.block("m3", Some(0), "First try.");
+        t.block("m4", Some(2), "ends here.");
+        t.block("m4", Some(0), "I give up:");
+        t.block("m4", Some(1), "  ");
+        t.line(Tone::Dim, "· a tool line after it");
+        assert_eq!(
+            t.last_words(second).as_deref(),
+            Some("I give up: ends here.")
+        );
+        // A newer blank message does not hide the words before it.
+        t.message_start("m5");
+        assert_eq!(
+            t.last_words(second).as_deref(),
+            Some("I give up: ends here.")
+        );
+        // A mark taken now sees nothing.
+        assert_eq!(t.last_words(t.mark()), None);
     }
 
     #[test]

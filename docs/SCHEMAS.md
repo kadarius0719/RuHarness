@@ -1327,7 +1327,11 @@ apart. It is never written through a link: a symlinked `migration/`, `build/` or
 `cockpit.log`, or a hard-linked file, is refused and the cockpit's Log view says why; the
 folder is made 0700 and the file 0600. Adopting a ledger deletes `migration/build/`, and the
 log with it: the cockpit closes the file before and opens it again after, with a new header.
-Tool results, the model's own text and the chat's environment never reach it. To the
+Tool results, the model's own text and the chat's environment never reach it, with one
+exception: when a plan run does not move a piece and its chat said something for that piece, one
+`chat` line just before the "was not moved" line keeps the chat's last message, made plain
+(whitespace runs one space, control characters `?`) and cut at 600 characters:
+`the chat's last words on <unit id>: “…”`. To the
 adoption check a `build/` holding this file alone is bookkeeping, not a result.
 
 ## The plan run's record: `migration/build/plan-run.json` (gitignored)
@@ -1340,7 +1344,9 @@ JSON object, escaped like the diary: `{"schema":"ruharness-plan-run","version":1
 mapped tool's id>" (absent for a project without a map),"started":"<RFC 3339 UTC,
 milliseconds>","accepting":<the person chose that the run accepts each green
 piece>,"pieces":[{"id":"<unit id>","outcome":"accepted"|"green"|"not_moved"|"waiting",
-"reason":"<one plain sentence>" (not_moved only),"secs":<seconds of its chat's turns>,
+"reason":"<one plain sentence>" (not_moved only; when the chat ended its reply before
+answering or without asking for anything, it ends with ` — it said: “…”`, the chat's last words
+cut at 120 characters),"secs":<seconds of its chat's turns>,
 "usd":<dollars of usage>} (both when the run has them), … in the run's order],"ended":{"at":
 "<RFC 3339 UTC, milliseconds>","stopped":<false: it reached its end>,"words":"<its end or stop
 line, as the status line and the diary got it>"}}`. `ended` is absent while the run is on; a

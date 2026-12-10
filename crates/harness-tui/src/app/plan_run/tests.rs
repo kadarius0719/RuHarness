@@ -3837,3 +3837,238 @@ fn outside_a_run_a_foreign_message_withdraws_the_permission_as_before() {
         "{t}"
     );
 }
+
+// The chat's last words (2026-12-10): a piece not moved keeps what its
+// chat said last in the diary, and the two reasons that are the chat's own
+// choice quote it.
+
+/// The chat says `text` in its message `id`, as the runtime prints it.
+fn chat_says(a: &mut App, id: &str, text: &str) {
+    runtime_says(
+        a,
+        &json!({"type": "assistant", "message": {"id": id, "model": MODEL,
+            "content": [{"type": "text", "text": text}]}})
+        .to_string(),
+    );
+}
+
+/// The diary's rows of the chat's last words.
+fn last_words_rows(a: &App) -> Vec<&runlog::Event> {
+    a.runlog
+        .events
+        .iter()
+        .filter(|e| e.words.starts_with("the chat's last words on "))
+        .collect()
+}
+
+#[test]
+fn words_are_made_plain_and_cut() {
+    assert_eq!(
+        plain_words("  I stop\nhere:\r\n\tthe \u{1b}[31mjudge\u{7} said\u{202e} no.  "),
+        "I stop here: the ?[31mjudge? said? no."
+    );
+    assert_eq!(cut_words("short", 600), "short");
+    let long = "é".repeat(700);
+    let cut = cut_words(&long, LAST_WORDS_MAX);
+    assert_eq!(cut.chars().count(), 600);
+    assert!(cut.ends_with("é…"));
+    // A quote ends after a whole word when one ends near the cut…
+    let words = format!("{} tail of words", "word ".repeat(30));
+    let q = quoted(&words);
+    assert!(q.chars().count() <= QUOTE_MAX, "{q}");
+    assert!(q.ends_with("word…"), "{q}");
+    assert!(words.starts_with(q.trim_end_matches('…')));
+    // …else mid-word, at the most characters.
+    let q = quoted(&"x".repeat(300));
+    assert_eq!(q.chars().count(), QUOTE_MAX);
+    assert!(q.ends_with("x…"));
+    assert_eq!(quoted("all of it"), "all of it");
+}
+
+/// A piece not moved because its chat ended its reply before answering:
+/// the diary keeps the chat's last words (plain, cut at 600 characters),
+/// its reason quotes them (cut at 120); the next piece, whose chat says
+/// nothing, has neither — never the earlier piece's words.
+#[test]
+fn a_piece_not_moved_keeps_the_chats_last_words() {
+    let tmp = TmpDir::new("plan-last-words");
+    let (mut a, log) = started("plan-last-words", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(3);
+    // Words of the chat the cockpit had before the run: never a piece's.
+    chat_says(&mut a, "msg_before", "Words from before the run.");
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    ask(&mut a, "r2", "harness_migrate", "u-cache");
+    spawned(&mut a);
+    rust_try(&mut a, "u-cache", TRY, "in-progress");
+    event(
+        &mut a,
+        &format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/x.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+    );
+    reaped(&mut a, 1);
+    chat_says(&mut a, "msg_1", "An earlier message of this piece.");
+    let said = format!(
+        "I cannot repair this:\n\nthe \u{1b}[31mjudge\u{7} keeps refusing the table code. {}",
+        "Again and again. ".repeat(60)
+    );
+    chat_says(&mut a, "msg_2", &said);
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    let plain = plain_words(&said);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    let reason = format!("{UNANSWERED_REASON} — it said: “{}”", quoted(&plain));
+    assert_eq!(run.not_moved, [("u-cache".to_string(), reason.clone())]);
+    assert!(quoted(&plain).starts_with("I cannot repair this: the ?[31mjudge? keeps"));
+    assert!(quoted(&plain).chars().count() <= QUOTE_MAX);
+    // The diary: the words, then the line that says it was not moved.
+    let at = a
+        .runlog
+        .events
+        .iter()
+        .position(|e| e.words == format!("the plan run: u-cache was not moved — {reason}"))
+        .expect("the not-moved line");
+    let words = &a.runlog.events[at - 1];
+    assert_eq!(words.k, runlog::Kind::Chat);
+    assert_eq!(words.piece.as_deref(), Some("u-cache"));
+    assert_eq!(
+        words.words,
+        format!(
+            "the chat's last words on u-cache: “{}”",
+            cut_words(&plain, LAST_WORDS_MAX)
+        )
+    );
+    let quote = words.words.split('“').nth(1).unwrap().trim_end_matches('”');
+    assert_eq!(quote.chars().count(), LAST_WORDS_MAX);
+    assert!(quote.ends_with('…'));
+    for row in [&words.words, &reason] {
+        assert!(
+            !row.chars().any(char::is_control),
+            "no control character: {row:?}"
+        );
+    }
+    assert!(!a
+        .runlog
+        .events
+        .iter()
+        .any(|e| e.words.contains("Words from before the run")
+            || e.words.contains("An earlier message")));
+    // The status line, the card and the record carry the reason whole.
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-cache"),
+        Some(reason.as_str())
+    );
+    assert_eq!(
+        record_file(&a)["pieces"][0]["reason"].as_str(),
+        Some(reason.as_str())
+    );
+    // u-hash: its chat says nothing — the plain reason, no words row.
+    nothing_asked(&mut a);
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-hash"),
+        Some(NOTHING_ASKED_REASON)
+    );
+    assert_eq!(last_words_rows(&a).len(), 1, "only u-cache's");
+    // u-lz77: it asks for nothing and says why — the quote, short whole.
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+    chat_says(&mut a, "msg_3", "Nothing\nto do here.");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-lz77"),
+        Some(format!("{NOTHING_ASKED_REASON} — it said: “Nothing to do here.”").as_str())
+    );
+    assert!(logged(
+        &a,
+        "the chat's last words on u-lz77: “Nothing to do here.”"
+    ));
+}
+
+/// A reason of another kind keeps its words as they were: the chat's last
+/// words go to the diary only.
+#[test]
+fn another_reason_has_the_words_in_the_diary_but_no_quote() {
+    let tmp = TmpDir::new("plan-last-words-red");
+    let (mut a, log) = started("plan-last-words-red", &tmp);
+    a.plan_run_step(quiet());
+    test_program_step(&mut a, &log, "r1", "u-cache", "green");
+    rust_step(&mut a, &log, "r2", "u-cache", "red");
+    chat_says(&mut a, "msg_1", "The Rust went red; I stop here.");
+    turn_ends(&mut a);
+    a.plan_run_step(quiet());
+    assert_eq!(
+        a.plan_run_not_moved_reason("u-cache"),
+        Some("its Rust did not pass the checks")
+    );
+    assert!(logged(
+        &a,
+        "the chat's last words on u-cache: “The Rust went red; I stop here.”"
+    ));
+    assert!(logged(
+        &a,
+        "the plan run: u-cache was not moved — its Rust did not pass the checks"
+    ));
+}
+
+/// The report at 80 columns with a piece not moved for a reason that
+/// quotes the chat at its longest (120 characters): the quote is read
+/// whole, and the row's time and usage stay in sight. Printed, to be read.
+#[test]
+fn the_report_drawn_with_the_chats_quote() {
+    let tmp = TmpDir::new("plan-report-quote");
+    let (mut a, _log) = run_app("plan-report-quote", &tmp);
+    at_wall(&mut a, Some(0));
+    let said = "I could not repair the Rust: the judge keeps refusing the table code because \
+                its constants differ from the C, so I stop here and leave the try.";
+    let quote = quoted(said);
+    assert_eq!(quote.chars().count(), QUOTE_MAX, "{quote}");
+    let reason = format!("{UNANSWERED_REASON} — it said: “{quote}”");
+    a.plan_report = Some(Record {
+        schema: plan_report::SCHEMA.into(),
+        version: plan_report::VERSION,
+        tool: None,
+        started: "2026-12-10T09:47:10.000Z".into(),
+        accepting: true,
+        pieces: vec![
+            Piece {
+                id: "u-cache".into(),
+                outcome: Outcome::Accepted,
+                reason: None,
+                secs: Some(114.0),
+                usd: Some(1.45),
+            },
+            Piece {
+                id: "u-hash".into(),
+                outcome: Outcome::NotMoved,
+                reason: Some(reason),
+                secs: Some(526.0),
+                usd: Some(5.42),
+            },
+        ],
+        ended: Some(Ended {
+            at: "2026-12-10T10:03:40.000Z".into(),
+            stopped: false,
+            words: "The plan run reached its end.".into(),
+        }),
+    });
+    a.notice = None;
+    a.focus = Focus::Files;
+    a.open_plan_report();
+    let screen = screen_of(&mut a, 80, 30);
+    println!("{screen}");
+    let words = boxed(&screen, plan_report::TITLE);
+    assert!(
+        words.contains(&format!("— it said: “{quote}” (8 min 46 s, $5.42)")),
+        "the quote whole, the figures after it\n{screen}"
+    );
+    for want in [
+        "What needs you (1)",
+        "u-hash — the chat ended its reply before answering",
+        "Next: Make the test program — ask in chat",
+        "In Rust and accepted (1)",
+        "u-cache (1 min 54 s, $1.45)",
+    ] {
+        assert!(words.contains(want), "{want}\n{screen}");
+    }
+}

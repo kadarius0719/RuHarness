@@ -216,6 +216,66 @@ pub const FOREIGN_REASON: &str =
 /// The same trouble, as the diary says it of a piece accepted all the same.
 const FOREIGN_TROUBLE: &str = "a message the cockpit did not send reached it";
 
+/// Why a piece is not moved when its chat ended its reply with a try still
+/// waiting for its answer (with the chat's words after it when it said
+/// any: ` — it said: “…”`).
+pub const UNANSWERED_REASON: &str = "the chat ended its reply before answering — its try is \
+                                     unfinished (open the piece to answer it or drop the try)";
+
+/// Why a piece is not moved when its chat asked for nothing (with the
+/// chat's words after it when it said any).
+pub const NOTHING_ASKED_REASON: &str =
+    "the chat ended its reply without asking for its test program or its Rust";
+
+/// The most characters of the chat's last words the diary keeps.
+pub const LAST_WORDS_MAX: usize = 600;
+
+/// The most characters of the chat's words a reason quotes.
+pub const QUOTE_MAX: usize = 120;
+
+/// How far back from a quote's cut a word boundary is looked for.
+const QUOTE_WORD_BACK: usize = 30;
+
+/// The model's words made plain for one line: every run of whitespace
+/// (newlines included) one space, then the display filter (no control or
+/// reordering character is left).
+pub(crate) fn plain_words(raw: &str) -> String {
+    let joined = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::display::line(&joined).trim().to_string()
+}
+
+/// `words` cut to at most `max` characters (the `…` included) on a
+/// character boundary, `…` when cut.
+pub(crate) fn cut_words(words: &str, max: usize) -> String {
+    if words.chars().count() <= max {
+        return words.to_string();
+    }
+    let kept: String = words.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// `words` as a reason quotes them: at most [`QUOTE_MAX`] characters (the
+/// `…` included), cut after the last whole word when one ends within the
+/// last [`QUOTE_WORD_BACK`] characters, else on a character boundary.
+pub(crate) fn quoted(words: &str) -> String {
+    if words.chars().count() <= QUOTE_MAX {
+        return words.to_string();
+    }
+    let kept: Vec<char> = words.chars().take(QUOTE_MAX - 1).collect();
+    // The cut falls between two words when the next character is a space.
+    let next_is_space = words.chars().nth(QUOTE_MAX - 1) == Some(' ');
+    let end = if next_is_space {
+        kept.len()
+    } else {
+        kept.iter()
+            .rposition(|c| *c == ' ')
+            .filter(|&at| at > 0 && kept.len() - at <= QUOTE_WORD_BACK)
+            .unwrap_or(kept.len())
+    };
+    let kept: String = kept[..end].iter().collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// Why a run stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
@@ -400,6 +460,11 @@ pub struct PlanRun {
     pub gen: u64,
     /// The current piece's message was sent.
     sent: bool,
+    /// Where the pane's transcript stood when the current piece's message
+    /// was sent ([`crate::chat::transcript::Transcript::mark`]): the
+    /// chat's words for this piece are the ones after it, never an
+    /// earlier piece's.
+    words_from: Option<u64>,
     /// The ask the run will confirm, once quiet.
     ask: Option<Request>,
     /// An act the run confirmed has not told its final outcome yet.
@@ -779,6 +844,7 @@ impl App {
             esc: false,
             gen: self.chat.gen,
             sent: false,
+            words_from: None,
             ask: None,
             act_open: false,
             spawning: None,
@@ -1511,6 +1577,7 @@ impl App {
              run accepts it by itself, so do not tell the person to accept it."
         );
         let context = self.context_block();
+        let words_from = self.chat.transcript.mark();
         if let Err(why) = self.chat.send(&text, Some(&context), now) {
             self.plan_run_stop(Stop::Error(format!("the message could not be sent: {why}")));
             return Command::None;
@@ -1526,6 +1593,7 @@ impl App {
                 let again = run.spent.last().is_some_and(|(p, _)| p == id);
                 run.gen = gen;
                 run.sent = true;
+                run.words_from = Some(words_from);
                 run.sent_at = Some(now);
                 run.chat_gone = false;
                 if !again {
@@ -1691,6 +1759,7 @@ impl App {
                 // Tried again first when the run goes on: its message not
                 // sent yet, nothing of its step in hand.
                 run.sent = false;
+                run.words_from = None;
                 run.sent_at = None;
                 run.chat_gone = false;
                 run.turn_ended = false;
@@ -1815,10 +1884,12 @@ impl App {
         if run.chat_gone {
             return "the chat ended by itself before the piece was done".into();
         }
+        let quote = || {
+            self.plan_run_last_words()
+                .map_or_else(String::new, |w| format!(" — it said: “{}”", quoted(&w)))
+        };
         if !u.waiting.is_empty() {
-            return "the chat ended its reply before answering — its try is unfinished (open the \
-                    piece to answer it or drop the try)"
-                .into();
+            return format!("{UNANSWERED_REASON}{}", quote());
         }
         if u.no_test_possible() {
             return "the model answered that no test program can check it".into();
@@ -1827,8 +1898,7 @@ impl App {
             return t;
         }
         if run.confirmed.is_empty() {
-            return "the chat ended its reply without asking for its test program or its Rust"
-                .into();
+            return format!("{NOTHING_ASKED_REASON}{}", quote());
         }
         if u.driver == DriverState::Validated {
             "its Rust did not pass the checks".into()
@@ -1841,6 +1911,18 @@ impl App {
     /// run goes on — unless it is the third in a row (the breaker) or Esc
     /// was pressed.
     fn plan_run_not_moved(&mut self, id: &str, reason: String) {
+        if let Some(words) = self.plan_run_last_words() {
+            self.runlog.push(
+                runlog::Kind::Chat,
+                Some(id),
+                format!(
+                    "the chat's last words on {id}: “{}”",
+                    cut_words(&words, LAST_WORDS_MAX)
+                ),
+                None,
+                runlog::Tone::Plain,
+            );
+        }
         let mut three = None;
         let mut tail = String::new();
         if let Some(run) = self.plan_run.as_mut() {
@@ -1865,6 +1947,14 @@ impl App {
             return;
         }
         self.plan_run_go_on();
+    }
+
+    /// What the current piece's chat said last, made plain ([`plain_words`]),
+    /// when it said anything since the run sent the piece its message.
+    fn plan_run_last_words(&self) -> Option<String> {
+        let mark = self.plan_run.as_ref()?.words_from?;
+        let words = plain_words(&self.chat.transcript.last_words(mark)?);
+        (!words.is_empty()).then_some(words)
     }
 
     /// The piece is decided: the run stops if Esc was pressed, else goes on
@@ -1912,6 +2002,7 @@ impl App {
         };
         run.at += 1;
         run.sent = false;
+        run.words_from = None;
         run.sent_at = None;
         run.chat_gone = false;
         run.turn_ended = false;

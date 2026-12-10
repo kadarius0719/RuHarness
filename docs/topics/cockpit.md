@@ -59,7 +59,9 @@ Each piece gets a new chat (`— a new chat for u-node (piece 4 of 17) —` in t
 earlier pieces' lines stay above it). One piece's trouble never ends the run: a piece that cannot
 be moved (its test program or its Rust could not be made, a request for it was refused, its
 Accept did not hold, its chat ended by itself or said nothing for 15 minutes, or it took longer
-than an hour) is left as it is, with the reason, and the run goes on. The end line gives the
+than an hour) is left as it is, with the reason, and the run goes on. When the chat itself ended its reply
+before answering, or without asking for anything, the reason quotes what it said last (`— it
+said: “…”`), and the diary keeps those last words longer for any piece not moved. The end line gives the
 run's time and usage and names the pieces not moved (`The plan run is done in 16 min, $11.23:
 …`), and each one's card says why, with that piece's time and usage (`The last plan run did not
 move it: … (8 min 46 s, $5.42)`). The run declines by itself anything the chat asks that is not
