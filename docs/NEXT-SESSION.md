@@ -1350,14 +1350,24 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     `cmark_parse_file(FILE *f, …)` reads the stream its caller passes with `fread`, and
     the rules gave Rust no way to read a C stream. The model was right; the gap is the
     harness's. The run's reason read "its Rust was not made (the command ended with exit
-    10)": a bare exit code, which the design forbids. **Two Opus builders at work
-    (from 132ac43):** (1) a unit whose C calls C's stream-reading functions (`fread`,
+    10)": a bare exit code, which the design forbids. **Both fixed on main during the run (Opus builders, reviewed, gates
+    green):** (1) 8677650: a blocked try's reason reads "the model answered that it
+    cannot translate it — it said: “…”", the diary keeps the model's reason in full
+    (`the model's reason for u-x: “…”`), the test-program reason gets the same quote, a
+    recorded outcome wins over a bare exit code, and the piece's card shows "The model's
+    reason". (2) eae748e: a unit whose C calls C's stream-reading functions (`fread`,
     `fgetc`, `getc`, `fgets`, `ungetc`, `feof`, `ferror`, `clearerr`) may declare them in
-    `ffi.rs`, with a `[STREAMS]` section in its prompt only (capability parity: no way to
-    open a file or reach standard input comes with it); (2) a blocked try's reason reads
-    "the model answered that it cannot translate it — it said: “…”", the diary keeps the
-    model's reason in full, and the test-program reason gets the same quote. Review each
-    diff and the gates, merge, push.
+    `ffi.rs`; its prompt alone gets a `[STREAMS]` section (every other prompt is byte for
+    byte what it was); no way to open a file or reach standard input comes with it. The
+    question changed, so the next run asks `u-blocks` anew.
+    **A blind spot this leaves, to close next (a judge change, `DRIVER_RULES` 3):** a test
+    program cannot make a stream. The accepted test program of `u-blocks` calls
+    `cmark_parse_file(stdout, …)` ("the only stream this program holds is its own
+    output"), so the reading loop is never run by the judge, and cmark has no features to
+    catch it either. Give the test program of a unit that reads a handed stream
+    `fmemopen` and `fclose` (memory only, nothing for the sandbox to refuse) with a
+    paragraph saying so; a test program accepted before then must be made again for the
+    piece to count as checked there.
   - *Usage (10:50 PST):* weekly all models 15 %, Fable 26 %, one day after the reset
     (2 % and 3 %): the person's runs put the chat on Fable. At this pace Fable's week is
     gone in about four days. Said to the person with the figure; the open question (the
