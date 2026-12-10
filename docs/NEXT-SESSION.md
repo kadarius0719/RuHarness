@@ -1272,10 +1272,21 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      bit nothing reads. **Fixed on main (3743e61):** an entry of an initializer list, in a
      function or at file scope, is one `table-element` mutant with every bit flipped. On a
      scratch copy the very test program the chat wrote kills 22 of 23 and is accepted.
-     **Owed: `bench check --replay` on a quiet machine** (units with tables draw other
-     mutants now; expect divergences there and read each; started 2026-12-09 about
-     14:55 PST, its log is `bench-replay.log` in that session's scratch folder, which a
-     later session will not have: run it again if the result is not written below).
+     **`bench check --replay` run the same afternoon (14:55 to 15:44 PST, the person's
+     cockpit open but idle):** all 100 cases score as recorded (hidden 16 of 17, public 70
+     of 77, the same vectors); 197 tries reproduce, the same 2 expected divergences; no
+     `table-element` mutant decided anything, so the flip changed no recorded result. Two
+     things it did show, neither from that day's work. (i) The check ends "INCOMPARABLE":
+     the recorded scores are from September's compiler and macOS (clang 2100.1.1.101,
+     macOS 26.5.2) and this Mac now has clang 2100.4.1.1 and macOS 27.0.1. (ii) One
+     recorded try no longer replays: case `017_signed_length_confusion_lib`, test-program
+     try `d-1661921e6f10` (September: three test programs refused, then "no test program
+     can pass", so the case scores unverified). Today its first test program is accepted.
+     Cause, read from the numbers on a scratch copy: the zero the judge plants since
+     2026-10-27 (`literal-zero`) adds one mutant per number, 13 sites become 20, the case
+     leaves the small-number rule (it needed 8 of 9 with three changes no test can
+     notice: writes past the end of a local array) and passes on the ratio, 10 of 15. No
+     replay had been run since 2026-10-21, so this is the first one to see it.
      **Built the same day (5c12199):** the recorded "no test program" answer binds only
      under the rules it was given under (`DRIVER_RULES`, in the try's record) unless it was
      the model's first answer, so `u-scanners` is asked again (seen on a copy of the
@@ -1295,7 +1306,12 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   **On main since that run's build:** the report of a run (step (c): a record beside the
   diary, the card "The last plan run", opening by itself at a run's own end; 3181fde), Plan
   saying in words when a piece's links changed (dd2a36a), the mutation fix.
-  **Next, in order:** (1) Read the replay's result (above). (2) The person was given the
+  **Next, in order:** (1) On a quiet machine (not during the person's run): bring the
+  bench's records up to the machine and the judge. Case 017: a fresh test-program try and
+  then its Rust through the Opus hand-off, the old try `d-1661921e6f10` marked superseded
+  with its reason as the two expected divergences are; then `bench score --write` on the
+  updated compiler and a `bench check --replay` that ends clean. Expect public 71 of 77 if
+  017's Rust goes green. (2) The person was given the
   steps on 2026-12-09: quit the cockpit, pull, build, start it, accept `u-utf8` (Space on
   it: its green try is from the stopped run, and a run leaves such a piece to the person),
   Space on the tool row, `y`. No new Plan is needed. Their third run is the proof of

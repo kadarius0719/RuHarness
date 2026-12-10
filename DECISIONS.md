@@ -5638,8 +5638,13 @@ was correct. An entry of an initializer list, in a function or at file scope, is
   asks that of every reader of the entry, mask or value.
 - Why not lower the threshold for generated code: the judge would then pass weaker test
   programs everywhere to excuse its own unfair question in one place.
-- Cost: units with tables draw other mutants than before. `bench check --replay` must be
-  run on a quiet machine and each divergence read.
+- Cost: units with tables draw other mutants than before. `bench check --replay`, run the
+  same afternoon: all 100 cases score as recorded and no recorded try changed because of
+  the flip. It did show that the bench's records are behind twice over, from before that
+  day: the compiler and macOS were updated since September's scores, and one September try
+  (case 017, a test program refused three times) is accepted by the judge as it has been
+  since 2026-10-27, when it began planting a zero as well as n+1. Both are bookkeeping to
+  redo on a quiet machine (the kickoff has the steps).
 
 **4. A "no test program can check it" answer binds only under the rules it was given
 under.** The answer about `u-scanners` came after the check had refused two test programs:
