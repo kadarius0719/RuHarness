@@ -294,7 +294,7 @@ const STREAM_MAKER: &str = "fmemopen";
 /// symbols): one that hands the unit `stdout` or a null pointer checks
 /// nothing of its reading.
 pub(crate) const NO_STREAM_MADE: &str = "the unit reads a stream it is handed, and this test \
-                                         program never makes one — it must make its input \
+                                         program never makes one: it must make its input \
                                          streams in memory with fmemopen";
 
 impl LibcAllowlist {
@@ -868,7 +868,7 @@ mod tests {
         assert_eq!(v, [NO_STREAM_MADE], "{v:?}");
         assert_eq!(
             NO_STREAM_MADE,
-            "the unit reads a stream it is handed, and this test program never makes one — it \
+            "the unit reads a stream it is handed, and this test program never makes one: it \
              must make its input streams in memory with fmemopen"
         );
         let check = shape_check(v, Vec::new());

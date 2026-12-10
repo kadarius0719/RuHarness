@@ -1339,13 +1339,13 @@ return 0;\n}\n";
         }
         // The shape check's refusal reaches the model in the repair turn,
         // quoted under [EVIDENCE] as every other check's detail is: printable
-        // ASCII only, so its dash is dropped, as in every quoted detail.
+        // ASCII only, which is why the sentence is written without a dash.
         let repair = &requests[1].user;
         assert!(repair.contains("[EVIDENCE]"), "{repair}");
         assert!(
             repair.contains(
                 "check `driver-shape` failed:\n| the unit reads a stream it is handed, and this \
-                 test program never makes one  it must make its input streams in memory with \
+                 test program never makes one: it must make its input streams in memory with \
                  fmemopen\n"
             ),
             "{repair}"
@@ -1379,7 +1379,7 @@ return 0;\n}\n";
     /// The `driver-shape` detail of a stream unit's test program that makes
     /// no stream (harness-oracle's sentence, as the check records it).
     fn shape_refusal_detail() -> &'static str {
-        "the unit reads a stream it is handed, and this test program never makes one — it must \
+        "the unit reads a stream it is handed, and this test program never makes one: it must \
          make its input streams in memory with fmemopen"
     }
 

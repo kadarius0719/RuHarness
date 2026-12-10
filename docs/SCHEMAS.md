@@ -927,7 +927,7 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   ftell` and the eight stream-reading functions (`fread fgetc getc fgets ungetc feof ferror
   clearerr`) undefined — no `fopen`, `tmpfile`, `fdopen`, `freopen`, `open_memstream`,
   `fseek`, `rewind` or `stdin` — and must call `fmemopen`; a test program that does not is
-  refused: `the unit reads a stream it is handed, and this test program never makes one — it
+  refused: `the unit reads a stream it is handed, and this test program never makes one: it
   must make its input streams in memory with fmemopen`. Its test-program request gains a
   `[DRIVER STREAMS]` section directly after `[DRIVER CONTRACT]` (where a file unit's
   `[DRIVER FILES]` stands; fixture `driver-generate-streams.txt`); every other unit's request

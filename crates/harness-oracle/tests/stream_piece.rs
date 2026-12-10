@@ -200,7 +200,7 @@ fn describe_validation(v: &DriverValidation) -> String {
 /// The refusal `driver-shape` gives a test program of a unit handed a
 /// stream that never makes one.
 const NO_STREAM_MADE: &str = "the unit reads a stream it is handed, and this test program never \
-                              makes one — it must make its input streams in memory with fmemopen";
+                              makes one: it must make its input streams in memory with fmemopen";
 
 #[test]
 fn a_piece_reading_a_handed_stream_is_tested_on_streams_made_in_memory_and_judged_green() {
