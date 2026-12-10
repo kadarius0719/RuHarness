@@ -3,7 +3,9 @@
 //! u-util through `harness verify`): nothing behind without a features
 //! file; both behind after one is written, re-checked in plan order with
 //! their "(1 of 2)" lines; a red piece stops the sweep with verify's own
-//! exit code; and a piece together with `--behind`, or neither, refused.
+//! exit code; without a features file, a piece whose partner changed is
+//! re-checked all the same; and a piece together with `--behind`, or
+//! neither, refused.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -287,4 +289,50 @@ fn verify_takes_a_piece_or_behind_exactly_one() {
         r.stderr
     );
     assert!(r.stdout.is_empty(), "{}", r.stdout);
+}
+
+/// With NO features file: a piece in Rust whose check is out of date only
+/// because a piece it is checked with changed is behind all the same —
+/// `verify --behind` re-checks it, and it reads fresh afterwards; then
+/// nothing is behind and the "nothing to do" line prints.
+#[test]
+fn behind_re_checks_a_piece_whose_partner_changed_without_features() {
+    let t = two_pieces("partner");
+    let target = t.to_str().unwrap();
+    assert!(!t.join("migration/features").exists());
+    // u-util's check recorded a partner that has changed since (as one
+    // accepted later would): out of date for that reason alone.
+    let latest = t.join("migration/units/u-util/oracle-latest.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&latest).unwrap()).unwrap();
+    v["inputs"]["dependencies"] = serde_json::json!([
+        {"unit": "u001-katajainen", "kind": "c", "digest": "blake3:before"}
+    ]);
+    std::fs::write(&latest, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    let line = status_line(target, "u-util");
+    assert!(
+        line.contains("verdict=green (out of date: a piece it is checked with changed)"),
+        "{line}"
+    );
+    let r = harness(&["verify", "--behind", "--target", target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.starts_with("verify: u-util (1 of 1)\n"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        r.stdout.ends_with(
+            "verify: u-util GREEN — status set to verified\n\
+             verify: 1 piece re-checked on the program as it stands — green\n"
+        ),
+        "{}",
+        r.stdout
+    );
+    let line = status_line(target, "u-util");
+    assert!(line.contains("verdict=green (fresh)"), "{line}");
+    let r = harness(&["verify", "--behind", "--target", target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(r.stdout, NOTHING);
+    let _ = std::fs::remove_dir_all(&t);
 }

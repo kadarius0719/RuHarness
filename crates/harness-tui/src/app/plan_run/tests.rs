@@ -21,7 +21,17 @@ const TRY: &str = "a-0123456789ab";
 
 /// A cockpit over zopfli whose chat is live (a sink) and idle: its log.
 fn run_app(tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
-    let mut a = app_of(ZOPFLI, tag);
+    live(app_of(ZOPFLI, tag), tmp)
+}
+
+/// [`run_app`] over a copy without the person's features, as the person's
+/// real project is.
+fn run_app_without_features(tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
+    live(crate::app::tests::app_of_without_features(ZOPFLI, tag), tmp)
+}
+
+/// `a` with its chat live (a sink) and idle: its log.
+fn live(mut a: App, tmp: &TmpDir) -> (App, PathBuf) {
     a.chat_on = true;
     let log = a.chat.test_live(&tmp.0, MODEL);
     a.chat.turn = false;
@@ -37,6 +47,19 @@ fn started(tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
 /// A run started over what is pending now, with `choice`.
 fn started_with(tag: &str, tmp: &TmpDir, choice: RunChoice) -> (App, PathBuf) {
     let (mut a, log) = run_app(tag, tmp);
+    let pieces = a.plan_run_pieces();
+    a.plan_run_start(pieces, choice);
+    assert!(a.plan_run.is_some(), "{}", said(&a));
+    (a, log)
+}
+
+/// [`started_with`] in a copy without the person's features.
+fn started_without_features(tag: &str, tmp: &TmpDir, choice: RunChoice) -> (App, PathBuf) {
+    let (mut a, log) = run_app_without_features(tag, tmp);
+    assert!(matches!(
+        a.snapshot.features,
+        harness_core::features::FeatureSnapshot::None
+    ));
     let pieces = a.plan_run_pieces();
     a.plan_run_start(pieces, choice);
     assert!(a.plan_run.is_some(), "{}", said(&a));
@@ -1089,6 +1112,99 @@ fn u001_behind(a: &mut App) {
     assert_eq!(a.behind_pieces(), ["u001-katajainen"]);
 }
 
+/// u001-katajainen, whose Rust is accepted, with no features: its green
+/// check out of date only because a piece it is checked with changed (a
+/// re-check due) — behind all the same.
+fn u001_due(a: &mut App) {
+    let u = a
+        .snapshot
+        .units
+        .iter_mut()
+        .find(|u| u.unit.id == "u001-katajainen")
+        .unwrap();
+    assert!(u.report.features.is_none(), "no features");
+    u.report.verdict.state = harness_core::status::VerdictState::Present;
+    u.report.verdict.green = Some(true);
+    u.report.verdict.stale = vec!["dependencies".into()];
+    assert_eq!(a.behind_pieces(), ["u001-katajainen"]);
+}
+
+/// In a project without features: a run that accepts re-checks, at its
+/// end, the pieces whose check went out of date.
+#[test]
+fn without_features_the_end_re_checks_the_pieces_due() {
+    let tmp = TmpDir::new("plan-due-nofeat");
+    let (mut a, log) = started_without_features("plan-due-nofeat", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    u001_due(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::RecheckBehind);
+    assert_eq!(
+        crate::app::tests::strs(&p.argv)[2..4],
+        ["verify".to_string(), "--behind".to_string()]
+    );
+    recheck_ends(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted. The last \
+         re-check is green: u001-katajainen is checked on the program as it now stands."
+    );
+}
+
+/// A run that chose Accept but accepted nothing still re-checks the
+/// pieces due from before it; a run with the other choice re-checks
+/// nothing.
+#[test]
+fn a_run_that_accepted_nothing_still_re_checks_the_pieces_due() {
+    let tmp = TmpDir::new("plan-due-none");
+    let (mut a, log) = started_without_features("plan-due-none", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", false);
+    u001_due(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::RecheckBehind);
+    recheck_ends(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).starts_with("The plan run is done: no piece was accepted; 1 was not moved"),
+        "{}",
+        last(&a)
+    );
+    assert!(
+        last(&a).ends_with(
+            "The last re-check is green: u001-katajainen is checked on the program as it now \
+             stands."
+        ),
+        "{}",
+        last(&a)
+    );
+    // The other choice: the green piece left for the person, no Re-check.
+    let tmp = TmpDir::new("plan-due-leave");
+    let (mut a, log) = started_without_features("plan-due-leave", &tmp, RunChoice::LeaveAccepting);
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    u001_due(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece went green and waits for your Accept."
+    );
+    assert_eq!(a.behind_pieces(), ["u001-katajainen"], "still due");
+}
+
 /// Two pieces go green and the run accepts each, one after another, with
 /// exactly the Accept a person's runs (no dialog); the status line at each
 /// stage, the log's who-allowed-it, the draft and focus untouched.
@@ -1503,8 +1619,8 @@ fn a_red_end_re_check_is_said() {
     );
 }
 
-/// No Re-check when none is needed, nor after a run that accepted nothing;
-/// and when it cannot start, the end line says it is still to do and how.
+/// No Re-check when none is needed; one after a run that chose Accept but
+/// accepted nothing, when pieces are behind; and when it cannot start, the end line says it is still to do and how.
 #[test]
 fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
     // Accepted, nothing behind: the end at once.
@@ -1521,7 +1637,8 @@ fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
         last(&a),
         "The plan run is done: 1 piece is in Rust and accepted."
     );
-    // Nothing accepted (rolled back), pieces behind: no Re-check.
+    // Nothing accepted (rolled back), pieces behind from before: the run
+    // chose Accept, so its end re-checks them all the same.
     let tmp = TmpDir::new("plan-recheck-red-only");
     let (mut a, log) = started_with("plan-recheck-red-only", &tmp, RunChoice::Accept);
     a.plan_run.as_mut().unwrap().pieces.truncate(1);
@@ -1530,12 +1647,8 @@ fn the_end_re_check_runs_only_when_needed_and_says_when_it_cannot_start() {
     accept_step(&mut a, "u-cache", false);
     u001_behind(&mut a);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert!(a.plan_run.is_none());
-    assert_eq!(
-        last(&a),
-        "The plan run is done: no piece was accepted; 1 was not moved (u-cache) — its card says \
-         why."
-    );
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    assert_eq!(spawned(&mut a).act, Act::RecheckBehind);
     // Needed, and its gate refuses: still to do, and how.
     let tmp = TmpDir::new("plan-recheck-cannot");
     let (mut a, log) = started_with("plan-recheck-cannot", &tmp, RunChoice::Accept);

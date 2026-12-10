@@ -1039,7 +1039,7 @@ fn the_callers_are_re_checked_together_from_the_piece() {
         );
         assert!(!flat.contains("then Re-check with the judge"), "{flat}");
     }
-    // Without the act taking them (no features file to re-check): each
+    // Without the act taking them (their Rust not accepted): each
     // caller opened, as before — Space goes to the first of them.
     let mut app = slower("faster-callers-alone");
     callers_out_of_date(&mut app, false);

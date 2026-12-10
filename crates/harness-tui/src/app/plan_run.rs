@@ -15,8 +15,8 @@
 //! chat's reply ended in an error, its Accept did not hold — is *not
 //! moved*, its reason kept in one plain sentence, and the run goes on; it
 //! stops for the person, for what the run itself cannot go past, and after
-//! three pieces in a row not moved. A run that accepted a piece ends with
-//! the one Re-check of the pieces not yet checked on the program as it now
+//! three pieces in a row not moved. A run that chose Accept ends with the
+//! one Re-check of the pieces not yet checked on the program as it now
 //! stands, when the cockpit says some need it.
 //!
 //! Every piece gets a fresh chat (step (b) of "Going on"): whatever state
@@ -1932,16 +1932,18 @@ impl App {
         }
     }
 
-    /// Past the last piece: a run that accepted a piece re-checks the
-    /// pieces not yet checked on the program as it now stands, when the
-    /// cockpit says some need it (the tool row's own Re-check); else the
-    /// end.
+    /// Past the last piece: a run that chose Accept re-checks every piece
+    /// not yet checked on the program as it now stands, when the cockpit
+    /// says some need it (the tool row's own Re-check) — whether this run
+    /// accepted a piece itself or not, so pieces due from before the run
+    /// are re-checked too; a run with the other choice re-checks nothing.
+    /// Else the end.
     fn plan_run_end(&mut self) {
-        let accepted_some = self
+        let accept = self
             .plan_run
             .as_ref()
-            .is_some_and(|r| r.choice == RunChoice::Accept && !r.accepted.is_empty());
-        let behind = if accepted_some {
+            .is_some_and(|r| r.choice == RunChoice::Accept);
+        let behind = if accept {
             self.behind_pieces()
         } else {
             Vec::new()

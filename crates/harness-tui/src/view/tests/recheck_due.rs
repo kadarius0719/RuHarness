@@ -8,9 +8,18 @@ use crate::files::UnitState;
 use crate::menu::Action;
 
 /// zopfli's first two pieces due a re-check, the next three done, the rest
-/// as the fixture has them (no Rust yet); the tree's rows rebuilt.
+/// as the fixture has them (no Rust yet); the tree's rows rebuilt. In a
+/// copy without the person's features (as the person's real project is):
+/// the two due pieces are in Rust and accepted, their verdicts green and
+/// out of date only because a piece they are checked with changed — so
+/// each is behind by the core's own rule, with no features at all.
 fn two_due(tag: &str) -> (App, [String; 2]) {
-    let mut app = app_of("targets/zopfli", tag);
+    let mut app = crate::app::tests::app_of_without_features("targets/zopfli", tag);
+    assert!(matches!(
+        app.snapshot.features,
+        harness_core::features::FeatureSnapshot::None
+    ));
+    let ledger = app.snapshot.ledger();
     let order = app.snapshot.execution_order();
     let ids: Vec<String> = order
         .iter()
@@ -22,6 +31,24 @@ fn two_due(tag: &str) -> (App, [String; 2]) {
             1 => UnitState::RecheckDue(vec![ids[3].clone(), ids[4].clone()]),
             _ => UnitState::Migrated(Origin::Pipeline),
         };
+        if n < 2 {
+            let u = &mut app.snapshot.units[*i];
+            u.unit.status = harness_core::plan::UnitStatus::Verified;
+            let oracle = u.unit.oracle.get_or_insert_with(Default::default);
+            let name = oracle
+                .entry("rust_crate")
+                .or_insert_with(|| format!("due{n}_rs").into())
+                .as_str()
+                .unwrap()
+                .to_string();
+            std::fs::create_dir_all(ledger.unit_dir(&u.unit.id).join(name)).unwrap();
+            let r = &mut u.report;
+            r.status = "verified".into();
+            r.verdict.state = harness_core::status::VerdictState::Present;
+            r.verdict.green = Some(true);
+            r.verdict.stale = vec!["dependencies".into()];
+            r.features = None;
+        }
     }
     app.rows = crate::tree::rows(
         &app.snapshot,
@@ -30,6 +57,7 @@ fn two_due(tag: &str) -> (App, [String; 2]) {
         &app.walk,
         &app.expansion,
     );
+    assert_eq!(app.behind_pieces(), [ids[0].clone(), ids[1].clone()]);
     (app, [ids[0].clone(), ids[1].clone()])
 }
 
@@ -50,27 +78,15 @@ fn a_piece_due_a_recheck_is_counted_in_rust_and_said_calmly() {
     // The tree row: the done mark and its word.
     let (glyph, word) = row_label(&app, &Selection::Unit(first.clone()));
     assert_eq!((glyph, word.as_str()), ("✓", "done · re-check due"));
-    // The tool row's Next step: the facts, then a Re-check (zopfli has a
-    // features file: the one Re-check of every piece behind when it takes
-    // them, else the first piece's own).
+    // The tool row's Next step: the facts, then the one Re-check of every
+    // piece behind — in a project without features too.
     let next = app.next_step().expect("a Next step");
-    assert!(
-        next.text
-            .starts_with("2 pieces are in Rust with a check that is out of date — Re-check "),
-        "{}",
-        next.text
+    assert_eq!(
+        next.text,
+        "2 pieces are in Rust with a check that is out of date — Re-check the 2 pieces not yet \
+         checked"
     );
-    assert!(
-        matches!(
-            next.action,
-            Some(Action::Act(Act::RecheckBehind)) | Some(Action::OpenUnit(_))
-        ),
-        "{:?}",
-        next.action
-    );
-    if let Some(Action::OpenUnit(id)) = &next.action {
-        assert_eq!(id, &first);
-    }
+    assert_eq!(next.action, Some(Action::Act(Act::RecheckBehind)));
     // The legend behind `?`: one entry, in the long page.
     let legend: Vec<&(&str, &str)> = HELP_LEGEND
         .iter()
@@ -121,4 +137,45 @@ fn a_piece_due_a_recheck_drawn_at_80_columns() {
     assert!(card.contains("Now  in Rust and accepted."), "{card}");
     assert!(card.contains("Re-check brings it up to"), "{card}");
     assert!(!card.contains("needs attention"), "{card}");
+    // The tool row: its Next step is the one Re-check of both.
+    app.mode = Mode::Normal;
+    app.select(Selection::Project);
+    let tool = text(&render(&mut app, 80, 24));
+    println!("{tool}");
+    let words = tool.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("Re-check the 2 pieces not yet checked"),
+        "{tool}"
+    );
+    assert!(!words.contains(&format!("Re-check {first}")), "{tool}");
+}
+
+/// Space on the tool row, with pieces due and no plan run offered: the one
+/// Re-check of them all, its dialog the whole `verify --behind`; the menu
+/// has it too. With a plan run offered, the Next is the run's own words —
+/// its end re-checks them — and the menu still has the Re-check.
+#[test]
+fn space_on_the_tool_row_rechecks_every_due_piece_at_once() {
+    let (mut app, _) = two_due("recheck-due-space");
+    app.select(Selection::Project);
+    assert_eq!(app.plan_run_offered(), 0);
+    assert_eq!(key(&mut app, ' '), Command::None);
+    let Mode::Dialog(c) = &app.mode else {
+        panic!("{:?}", app.mode)
+    };
+    assert_eq!(c.title, "Re-check the 2 pieces not yet checked?");
+    let argv = crate::app::tests::dialog_argv(&app);
+    assert_eq!(argv[2..4], ["verify", "--behind"], "{argv:?}");
+    code(&mut app, KeyCode::Esc);
+    app.mode = Mode::Normal;
+    let label = "Re-check the 2 pieces not yet checked";
+    assert!(app.menu_items().iter().any(|i| i.label == label));
+    // The chat on: a run is offered, and it comes first.
+    super::project::with_chat(&mut app);
+    let n = app.plan_run_offered();
+    assert!(n > 0);
+    let next = app.next_step().expect("a Next step");
+    assert_eq!(next.text, crate::app::plan_run::next_words(n));
+    assert_eq!(next.action, Some(Action::RunPlan));
+    assert!(app.menu_items().iter().any(|i| i.label == label));
 }

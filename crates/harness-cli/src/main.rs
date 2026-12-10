@@ -236,8 +236,9 @@ enum Cmd {
         /// Unit id from plan.toml (or --behind, for every piece not yet
         /// checked on the program as it stands)
         unit: Option<String>,
-        /// Verify, in plan order, every piece in Rust whose verdict is not
-        /// yet checked against your features on the program as it stands;
+        /// Verify, in plan order, every piece in Rust whose check is not
+        /// yet made on the program as it stands (your features not yet
+        /// checked on it, or a piece it is checked with changed since);
         /// stop at the first that is not green
         #[arg(long)]
         behind: bool,
@@ -1350,8 +1351,10 @@ fn pieces(n: usize) -> String {
 }
 
 /// The pieces `verify --behind` re-checks, in plan order: each one
-/// [`harness_core::status::needs_features_recheck`] picks — the rule the
-/// cockpit counts with. None without a features file.
+/// [`harness_core::status::needs_recheck`] picks — every piece in Rust whose
+/// check is not yet made on the program as it stands (your features not yet
+/// checked on it, or a piece it is checked with changed since), the rule the
+/// cockpit counts with. Works without a features file.
 fn behind_units(target: &TargetArg) -> Result<Vec<String>> {
     let ctx = target.load()?;
     let ledger = Ledger::of(&ctx);
@@ -1360,18 +1363,22 @@ fn behind_units(target: &TargetArg) -> Result<Vec<String>> {
         .execution_order()
         .context("plan.toml is structurally invalid; fix it before verifying")?;
     let facts = crate::load_facts(&ctx, &ledger)?;
-    let Some(now) = harness_core::features::FeaturesNow::compute(
+    let now = harness_core::features::FeaturesNow::compute(
         &ctx,
         &facts,
         &harness_core::features::FeatureSnapshot::load(&ctx),
-    ) else {
-        return Ok(Vec::new());
-    };
+    );
     let mut picked = Vec::new();
     for unit in &plan_doc.units {
-        let r =
-            harness_core::status::unit_report(&ctx, &ledger, &facts, &plan_doc, unit, Some(&now))?;
-        if harness_core::status::needs_features_recheck(&ledger, unit, &r) {
+        let r = harness_core::status::unit_report(
+            &ctx,
+            &ledger,
+            &facts,
+            &plan_doc,
+            unit,
+            now.as_ref(),
+        )?;
+        if harness_core::status::needs_recheck(&ledger, unit, &r) {
             picked.push(unit.id.clone());
         }
     }

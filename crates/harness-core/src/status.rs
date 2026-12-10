@@ -771,6 +771,19 @@ pub fn needs_features_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport)
         && crate::deps::accepted_crate(ledger, unit).is_some()
 }
 
+/// The piece is "behind": its Rust is in use and its check is not yet made
+/// on the program as it stands, so `harness verify --behind` re-checks it.
+/// Either the person's features are not yet checked on it
+/// ([`needs_features_recheck`]), or its Rust is accepted and its verdict is
+/// out of date only because a piece it is checked with changed
+/// ([`UnitReport::only_callees_changed`]) — the second needs no features
+/// file. A red verdict counts too: re-checked, it stops the pass and says
+/// so. The cockpit counts the same pieces with this same rule.
+pub fn needs_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport) -> bool {
+    needs_features_recheck(ledger, unit, report)
+        || (report.only_callees_changed() && crate::deps::accepted_crate(ledger, unit).is_some())
+}
+
 /// The line under the units (the live proof's third gap): how much of the
 /// program as it stands is Rust — "the program as it stands: 3 of 4 pieces
 /// in Rust (u-lzg holds main)". A piece is in Rust when its Rust is
@@ -1328,6 +1341,50 @@ mod tests {
         assert!(!serde_json::to_string(&r)
             .unwrap()
             .contains("made_elsewhere"));
+    }
+
+    /// A piece in Rust whose check is out of date only because a piece it
+    /// is checked with changed is behind without any features; another
+    /// cause beside it, or no accepted Rust, and it is not.
+    #[test]
+    fn a_piece_whose_partner_changed_is_behind_without_features() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-behind-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let plan = Plan::parse(
+            std::path::Path::new("plan.toml"),
+            "schema_version = 1\n\n\
+             [[unit]]\nid = \"u1\"\nstatus = \"verified\"\nsymbols = [\"a\"]\n\n\
+             [unit.oracle]\nkind = \"c-abi-differential\"\nrust_crate = \"u1_rs\"\n\n\
+             [[unit]]\nid = \"u2\"\nstatus = \"pending\"\nsymbols = [\"b\"]\n\n\
+             [unit.oracle]\nkind = \"c-abi-differential\"\nrust_crate = \"u2_rs\"\n",
+        )
+        .expect("plan");
+        std::fs::create_dir_all(ledger.unit_dir("u1").join("u1_rs")).expect("crate");
+        std::fs::create_dir_all(ledger.unit_dir("u2").join("u2_rs")).expect("crate");
+        let (u1, u2) = (&plan.units[0], &plan.units[1]);
+        let due = report(VerdictState::Present, Some(true), &["dependencies"]);
+        assert!(due.features.is_none());
+        assert!(needs_recheck(&ledger, u1, &due));
+        assert!(!needs_features_recheck(&ledger, u1, &due));
+        let red = report(VerdictState::Present, Some(false), &["dependencies"]);
+        assert!(needs_recheck(&ledger, u1, &red), "a red one counts too");
+        let more = report(
+            VerdictState::Present,
+            Some(true),
+            &["rust-crate", "dependencies"],
+        );
+        assert!(!needs_recheck(&ledger, u1, &more));
+        assert!(
+            !needs_recheck(&ledger, u2, &due),
+            "pending: no Rust accepted"
+        );
+        let fresh = report(VerdictState::Present, Some(true), &[]);
+        assert!(!needs_recheck(&ledger, u1, &fresh));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -4266,13 +4266,14 @@ impl App {
 
     /// The pieces in Rust not yet checked on the program as it stands, in
     /// plan order: the ones `harness verify --behind` re-checks, by its own
-    /// rule ([`harness_core::status::needs_features_recheck`]).
+    /// rule ([`harness_core::status::needs_recheck`]): your features not yet
+    /// checked on it, or a piece it is checked with changed since.
     pub fn behind_pieces(&self) -> Vec<String> {
         let ledger = self.snapshot.ledger();
         self.snapshot
             .units
             .iter()
-            .filter(|u| harness_core::status::needs_features_recheck(&ledger, &u.unit, &u.report))
+            .filter(|u| harness_core::status::needs_recheck(&ledger, &u.unit, &u.report))
             .map(|u| u.unit.id.clone())
             .collect()
     }
@@ -5438,32 +5439,29 @@ impl App {
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
+        // A plan run offered re-checks every piece behind at its end, so
+        // no Re-check step comes before its offer (after a run's stop Space
+        // starts a new one); the Re-check stays in the tool row's menu.
+        let run_pieces = self.plan_run_offered();
         // Pieces in Rust whose check is out of date only because a piece
-        // they are checked with changed: the one Re-check of every piece
-        // behind when it takes them all, else the first of them opened (its
-        // own Re-check is its Next step).
+        // they are checked with changed: each is behind
+        // ([`harness_core::status::needs_recheck`]), so the one Re-check of
+        // every piece behind takes them all.
         let due: Vec<&str> = states
             .iter()
             .filter(|(_, s)| matches!(s, UnitState::RecheckDue(_)))
             .map(|(id, _)| *id)
             .collect();
-        if let Some(first) = due.first() {
-            let behind = self.behind_pieces();
+        let behind = self.behind_pieces().len();
+        if let (Some(first), 0, 1..) = (due.first(), run_pieces, behind) {
             let facts = match due.len() {
                 1 => format!("{first} is in Rust with a check that is out of date"),
                 n => format!("{n} pieces are in Rust with a check that is out of date"),
             };
-            return if due.iter().all(|id| behind.iter().any(|b| b == id)) {
-                say(
-                    format!("{facts} — {}", recheck_behind_next(behind.len())),
-                    Some(Action::Act(Act::RecheckBehind)),
-                )
-            } else {
-                say(
-                    format!("{facts} — Re-check {first}"),
-                    Some(Action::OpenUnit(first.to_string())),
-                )
-            };
+            return say(
+                format!("{facts} — {}", recheck_behind_next(behind)),
+                Some(Action::Act(Act::RecheckBehind)),
+            );
         }
         // 5. The person's features, not mapped (or the map out of date).
         let scenarios = match &self.snapshot.features {
@@ -5480,10 +5478,10 @@ impl App {
         }
         // 6. Pieces with Rust whose verdict does not cover the features on
         // the program as it stands: all of them in one Re-check
-        // (`verify --behind`); else a unit the F3 rule names that it would
-        // not pick (review C3), opened.
-        let behind = self.behind_pieces().len();
-        if behind > 0 {
+        // (`verify --behind`), once no plan run is offered (its end
+        // re-checks them); else a unit the F3 rule names that it would not
+        // pick (review C3), opened.
+        if behind > 0 && run_pieces == 0 {
             return say(
                 recheck_behind_next(behind),
                 Some(Action::Act(Act::RecheckBehind)),
@@ -5499,7 +5497,6 @@ impl App {
         // accepted yet (on a verified one it would be a Replace) — once no
         // plan run is offered: after a run's stop Space starts a new one.
         let no_rust = |s: &UnitState| s.before_rust();
-        let run_pieces = self.plan_run_offered();
         if let Some(u) = self
             .snapshot
             .units

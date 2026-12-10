@@ -1146,8 +1146,8 @@ impl App {
     /// The pieces that call piece `id` and need a re-check because of it
     /// are all among those the one Re-check of every piece behind takes
     /// (`harness verify --behind`, the tool row's): then that act is the
-    /// piece's way to them. Without a features file it takes none, and each
-    /// caller is opened and re-checked on its own.
+    /// piece's way to them. A caller it does not take (one with no Rust
+    /// accepted) is opened and re-checked on its own.
     pub fn callers_recheck_together(&self, id: &str) -> bool {
         let callers = self.callers_to_recheck(id);
         let behind = self.behind_pieces();

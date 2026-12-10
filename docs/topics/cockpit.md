@@ -52,7 +52,9 @@ dialog, then press `y` to run it or `Esc` to back out.
 Then the piece reads `✓ done`, and the next piece starts at step 6.
 With the chat on, the tool row offers `Run the plan — N pieces, one after another`: Space and `y`
 run steps 6, 7 and 8 for every piece in turn (each green try accepted through Accept's own
-checks), and re-check at the end the pieces not yet checked on the program as it then stands.
+checks), and re-check at the end every piece not yet checked on the program as it then stands
+(those it accepted, and those due a re-check from before the run). While a run is offered, its
+line is the tool row's Next step even when pieces are due a re-check: the run's end takes them.
 Each piece gets a new chat (`— a new chat for u-node (piece 4 of 17) —` in the chat pane; the
 earlier pieces' lines stay above it). One piece's trouble never ends the run: a piece that cannot
 be moved (its test program or its Rust could not be made, a request for it was refused, its
@@ -81,8 +83,9 @@ end the line reads `Nothing to do — every piece that can move is in Rust and c
 
 - `⚠ needs attention`: the middle pane says why in one line; Space does the fix.
 - `✓ done · re-check due` is not one of them: the piece is in Rust and accepted,
-  and a piece it is checked with changed since its last check. Re-check brings it
-  up to date; a plan run does it by itself at its end.
+  and a piece it is checked with changed since its last check. The tool row's one
+  **Re-check the N pieces not yet checked** brings every such piece up to date at
+  once; a plan run does it by itself at its end.
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
   chat (`Tab`), or drop the waiting try from the piece's menu.
 - `✗ failing`: the judge's last check failed; `v` shows each check, the failed
