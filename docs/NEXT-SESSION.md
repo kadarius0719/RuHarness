@@ -1468,8 +1468,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     answer (1 401 lines, 15 in-memory streams into `cmark_parse_file`) was refused for
     `&amp;` (the fix above), then replayed from the store and reached the judge: every
     check but mutation passed (12 of 20 killed, none in
-    `cmark_parser_new_with_mem_into_root`); the repair turn is being answered. Then its
-    Rust through the same hand-off, with `[STREAMS]`. lz4 checked too: no piece marked.
+    `cmark_parser_new_with_mem_into_root`). **The repair turn went GREEN (14:11 PST, two
+    turns, the judge's run 77 s):** 1 574 lines, all seven checks, 138 127 bytes of
+    output identical over three runs and two optimisation levels, sanitizers clean,
+    mutation 13 of 20, the record ends with `driver streams: made in memory`; the test
+    program calls `fmemopen` and never hands the piece `stdout`. The piece's Rust is being
+    answered through the same hand-off (the question: 92 KB, with `[STREAMS]` naming
+    `fread`). lz4 checked too: no piece marked.
   **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
   pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
   not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:
