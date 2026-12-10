@@ -1416,6 +1416,30 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     record: a try must say which tables the harness supplied, and a replay must rebuild
     them the same; (vi) a hand edit and Accept's checks with a third file in the crate.
 
+  - **The order from here, proposed to the person 2026-12-10 (their question: "what is
+    next, how do we get this thing to perfection and something that is actually usable by
+    others?"); not yet agreed.** Where the 2026-12-04 order stands: step 1 (a second
+    program of another kind) and step 2 ("Run the plan") are done but for cmark's last two
+    pieces. What was said: (1) finish cmark: test programs that can make a stream (an Opus
+    builder at work from 0fec388, brief: one rule in harness-core for "reads a handed
+    stream"; with it and no file grant the test program may call `fmemopen`, `fclose`,
+    `ftell` and the eight reading functions and MUST call `fmemopen`; a `[DRIVER STREAMS]`
+    section for those units only; a toolchain entry so older validations of those units
+    read out of date; `DRIVER_RULES` 3), then tables carried by the harness, then both
+    proved on a scratch copy through the Opus hand-off before the person runs the last two
+    pieces; (2) a run says its model and its likely cost before it starts and offers a
+    cheaper model (the third run: $81.77 for ten pieces on Fable, the Fable week from 26 %
+    to 33 %); (3) a third program started cold, the whole journey in as few keys as it
+    takes today, every wall counted: the number of harness fixes a new program needs is
+    the measure, and it has to reach zero; (4) what the person is handed: the whole
+    program checked on real inputs without hand-editing (cmark has no features, so no
+    run of the finished `cmark` on Markdown is compared), the count of what the compiler
+    cannot check on the card and in the report (`u-node`: about 1 600 lines of Rust with
+    some 90 `unsafe` mentions, a rough search), and a folder that builds with plain
+    `cargo build`; (5) other people: install without building from source, a check-up
+    command, Linux with the sandbox, the first-hour page redone, a real stranger;
+    (6) throughout and last: Rust that reads like Rust, under the same judge. Steps after
+    (3) are re-ordered by what (3) shows.
   **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
   pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
   not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:
