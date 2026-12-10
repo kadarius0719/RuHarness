@@ -1453,6 +1453,23 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     until its next re-check refuses it (none on cmark or lz4 as far as checked: cmark
     yes, lz4 not checked); `fmemopen` under a strict C99 build on Linux; a unit that
     reads `stdin` with no file grant would be told its test program makes no stream.
+  - **A false-alarm rule narrowed, on main 2026-12-10 (045edba; mine, `emission.rs`
+    `lint_files`; gates green: llm 296, cli 153, mcp 96, tui 746).** All 11 answers
+    refused on form in the person's cmark were refused for holding `&amp;`/`&lt;`/`&gt;`
+    or the words "unchanged"/"rest of the", and all 11 were false alarms (8 in the third
+    run). An entity now counts only in a file with no `<`, `>`, `&` of its own left; the
+    phrases only in a comment line that also holds an ellipsis. The frozen system prompts
+    still state the old, wider rule (left: changing them re-keys every recorded answer).
+    **For the quiet-machine bookkeeping, beside case 017:** the bench case
+    `Public-Tests/B01_organic/colourblind_lib` recorded a refusal ("unchanged" in a
+    comment) that now passes, so its replay will differ from its record.
+  - **The proof on a scratch copy (`$S/w11/cmark-map`), in progress 2026-12-10 14:10
+    PST:** `u-blocks`'s new test program asked through the Opus hand-off. Its first
+    answer (1 401 lines, 15 in-memory streams into `cmark_parse_file`) was refused for
+    `&amp;` (the fix above), then replayed from the store and reached the judge: every
+    check but mutation passed (12 of 20 killed, none in
+    `cmark_parser_new_with_mem_into_root`); the repair turn is being answered. Then its
+    Rust through the same hand-off, with `[STREAMS]`. lz4 checked too: no piece marked.
   **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST): quit,
   pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check the … pieces
   not yet checked"; no new run yet. Then, to finish cmark at 18 of 18 with one more run:

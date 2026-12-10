@@ -5790,6 +5790,31 @@ partners read "⚠ needs attention" (their screenshot). A piece due a re-check w
 while its partners were due one too; a partner in the middle of its own re-check was
 neither. A partner a harness command is at work on now counts as calm.
 
+**8. An answer is turned down as "not complete" only when the file really was escaped, or
+a comment really stands in for code.** Found by the first answer of the proof of decision
+5: refused before the judge ran, because the test program of a Markdown parser holds
+`&amp;` in its test inputs. Counted on the person's cmark: 11 of its 66 recorded model
+turns were refused on form, all 11 by this one rule, and all 11 were false alarms (ten for
+`&amp;`, `&lt;`, `&gt;` as the program's own text in files with 95 to 495 such characters
+of their own; three for the words: "what the block parser needs from the rest of the
+program", `show("chain unchanged", …)`). Eight of them were in the third run, each a file
+of about a thousand lines written twice. The benchmark's one recorded refusal of this kind
+was a false alarm as well ("R/G/B pass through unchanged").
+- An entity now counts only in a file that has no `<`, `>` or `&` of its own left once
+  the escapes are set aside: that is what an HTML escaper leaves, and no real source file
+  looks like it otherwise. The four phrases count only in a comment line that also holds
+  an ellipsis. `// ...` alone is refused as before.
+- Why it is safe to be this narrow: the rule never decided whether Rust is right; it only
+  gave an early, cheap reason. A file with code really left out fails its build, its
+  exports check or the judge, at the same cost of one turn. A false alarm cost a turn
+  every time and had nothing to find.
+- The frozen system prompts still tell the model that these words and entities anywhere
+  make the reply invalid. They are left as they are: changing them changes every
+  question's key, and with it every recorded answer. The model avoiding the words does no
+  harm; when it does not, the answer is now judged.
+- Bookkeeping this leaves for a quiet machine: the benchmark case `colourblind_lib`
+  recorded a refusal that would now pass, so its replay will differ from its record.
+
 **What a run costs, and the order from here (proposed, not yet agreed).** $81.77 for ten
 pieces took the Fable week from 26 % to 33 %. Open with the person: whether the "Run the
 plan?" dialog names the model, offers a cheaper one and says the likely cost. The person
