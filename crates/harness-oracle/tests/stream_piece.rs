@@ -7,27 +7,32 @@
 //! - The reply screen lets that `src/ffi.rs` through for a unit whose C calls
 //!   `fread` (from the one list, `STDIO_STREAM_READ_FNS`), and refuses it
 //!   for one whose C does not.
+//! - The unit opens no file, so it has no file grant: it has the stream
+//!   allowance, and its test program makes the streams it hands the unit in
+//!   memory, with `fmemopen`. Such a test program passes every check of its
+//!   validation, the planted bugs included, and its record says it was made
+//!   under the allowance.
 //! - The judge's verdict is green: `fread` is in no capability class, and
 //!   the driver, which reads the rest of the stream after the call, sees the
 //!   Rust leave it exactly where the C does.
-//!
-//! The unit also opens a file (`file_size`), so it has the file grant: a
-//! test program may make a stream to hand over only with the file grant's
-//! functions (`fopen` in its own folder); without the grant the driver's
-//! allowlist offers no way to make one (no `fmemopen`, no `tmpfile`).
+//! - A test program that hands the unit `stdout` instead (what a model
+//!   wrote on a real project when no stream could be made) reads nothing,
+//!   checks nothing, and is refused by `driver-shape`, in validation and in
+//!   the judge's own run.
 
 mod common;
 
 use common::{write, TempDir};
+use harness_core::driver::DriverValidation;
 use harness_core::facts::{FileRecord, RefRecord};
+use harness_core::grants::DriverGrant;
 use harness_core::traits::OracleStrategy;
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 use harness_llm::emission::{deny_scan_naming, STDIO_STREAM_READ_FNS};
-use harness_oracle::CAbiDifferential;
+use harness_oracle::{validate_driver, CAbiDifferential};
 use std::path::Path;
 
-const UNIT_H: &str =
-    "#include <stdio.h>\nint count_bytes(FILE *f);\nint file_size(const char *path);\n";
+const UNIT_H: &str = "#include <stdio.h>\nint count_bytes(FILE *f);\n";
 
 /// `count_bytes` reads at most two chunks of four bytes, so where it leaves
 /// the stream matters to the caller.
@@ -41,51 +46,60 @@ int count_bytes(FILE *f) {\n\
     n += (int)got;\n\
   }\n\
   return n;\n\
-}\n\
-int file_size(const char *path) {\n\
-  FILE *f = fopen(path, \"rb\");\n\
-  if (!f) return -1;\n\
-  int n = 0;\n\
-  while (fgetc(f) != EOF) n++;\n\
-  fclose(f);\n\
-  return n;\n\
 }\n";
 
-/// Writes a file in the run's own folder, hands the unit a stream on it,
-/// then prints what the unit left of it.
-const DRIVER_C: &str = "#include <stdio.h>\n#include \"unit.h\"\n\
+/// Makes each stream in memory over bytes it owns, hands it to the unit,
+/// then prints what the unit returned, where the stream stands and what is
+/// left of it.
+const DRIVER_C: &str = "#include <stdio.h>\n#include <string.h>\n#include \"unit.h\"\n\
+static void feed(const char *label, char *bytes, size_t len) {\n\
+  FILE *f = fmemopen(bytes, len, \"rb\");\n\
+  if (f == NULL) { printf(\"%s: no stream\\n\", label); return; }\n\
+  int n = count_bytes(f);\n\
+  long at = ftell(f);\n\
+  printf(\"%s: %d at %ld rest:\", label, n, at);\n\
+  int c;\n\
+  while ((c = fgetc(f)) != EOF) putchar(c);\n\
+  printf(\" eof %d\\n\", feof(f) != 0);\n\
+  fclose(f);\n\
+}\n\
 int main(void) {\n\
-  const char *inputs[] = {\"a\", \"abcdefg\", \"abcdefghijkl\"};\n\
-  for (int i = 0; i < 3; i++) {\n\
-    FILE *w = fopen(\"input.txt\", \"wb\");\n\
-    if (!w) { printf(\"no file\\n\"); return 1; }\n\
-    fputs(inputs[i], w);\n\
-    fclose(w);\n\
-    FILE *f = fopen(\"input.txt\", \"rb\");\n\
-    if (!f) { printf(\"no stream\\n\"); return 1; }\n\
-    int n = count_bytes(f);\n\
-    printf(\"%d:\", n);\n\
-    int c;\n\
-    while ((c = fgetc(f)) != EOF) putchar(c);\n\
-    fclose(f);\n\
-    printf(\" size %d\\n\", file_size(\"input.txt\"));\n\
-  }\n\
-  remove(\"input.txt\");\n\
-  printf(\"missing %d\\n\", file_size(\"no-such-file\"));\n\
+  char one[] = \"a\";\n\
+  char short_[] = \"abcdefg\";\n\
+  char four[] = \"abcd\";\n\
+  char eight[] = \"abcdefgh\";\n\
+  char nine[] = \"abcdefghi\";\n\
+  char longer[] = \"abcdefghijkl\";\n\
+  feed(\"one\", one, strlen(one));\n\
+  feed(\"short\", short_, strlen(short_));\n\
+  feed(\"four\", four, strlen(four));\n\
+  feed(\"eight\", eight, strlen(eight));\n\
+  feed(\"nine\", nine, strlen(nine));\n\
+  feed(\"long\", longer, strlen(longer));\n\
   return 0;\n\
 }\n";
 
-const FFI_RS: &str = "use core::ffi::{c_char, c_void, CStr};\n\n\
+/// What [`DRIVER_C`] prints, with the C and with the Rust.
+const DRIVER_OUT: &str = "one: 1 at 1 rest: eof 1\nshort: 7 at 7 rest: eof 1\n\
+four: 4 at 4 rest: eof 1\neight: 8 at 8 rest: eof 1\nnine: 8 at 8 rest:i eof 1\n\
+long: 8 at 8 rest:ijkl eof 1\n";
+
+/// Hands the unit its own output: the unit reads nothing from it, so no
+/// planted bug in the reading could ever show.
+const STDOUT_DRIVER_C: &str = "#include <stdio.h>\n#include \"unit.h\"\n\
+int main(void) {\n\
+  for (int i = 0; i < 3; i++) printf(\"%d\\n\", count_bytes(stdout));\n\
+  return 0;\n\
+}\n";
+
+const FFI_RS: &str = "use core::ffi::c_void;\n\n\
 extern \"C\" {\n    \
 fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;\n}\n\n\
 #[no_mangle]\n\
 pub unsafe extern \"C\" fn count_bytes(f: *mut c_void) -> i32 {\n    \
 crate::logic::count_bytes(&mut |buf: &mut [u8]| unsafe {\n        \
 fread(buf.as_mut_ptr().cast(), 1, buf.len(), f)\n    \
-})\n}\n\n\
-#[no_mangle]\n\
-pub unsafe extern \"C\" fn file_size(path: *const c_char) -> i32 {\n    \
-crate::logic::file_size(CStr::from_ptr(path).to_bytes())\n}\n";
+})\n}\n";
 
 const LOGIC_RS: &str =
     "pub fn count_bytes(read: &mut dyn FnMut(&mut [u8]) -> usize) -> i32 {\n    \
@@ -98,16 +112,12 @@ break;\n        \
 }\n        \
 n += got as i32;\n    \
 }\n    \
-n\n}\n\n\
-pub fn file_size(path: &[u8]) -> i32 {\n    \
-match std::fs::read(String::from_utf8_lossy(path).as_ref()) {\n        \
-Ok(bytes) => bytes.len() as i32,\n        \
-Err(_) => -1,\n    \
-}\n}\n";
+n\n}\n";
 
-/// A tiny target whose one unit reads a stream it is handed (and opens a
-/// file), with the candidate crate laid out as migrate writes it.
-fn stream_target(root: &Path) -> (TargetContext, Unit) {
+/// A tiny target whose one unit reads a stream it is handed and opens no
+/// file, with `driver` as its test program and the candidate crate laid
+/// out as migrate writes it.
+fn stream_target(root: &Path, driver: &str) -> (TargetContext, Unit) {
     write(
         &root.join("harness.toml"),
         "schema_version = 1\n\n[target]\nname = \"streams\"\nsource_dir = \"src/streams\"\n\n\
@@ -115,7 +125,7 @@ fn stream_target(root: &Path) -> (TargetContext, Unit) {
     );
     write(&root.join("src/streams/unit.h"), UNIT_H);
     write(&root.join("src/streams/unit.c"), UNIT_C);
-    write(&root.join("migration/units/u-streams/driver.c"), DRIVER_C);
+    write(&root.join("migration/units/u-streams/driver.c"), driver);
     let crate_dir = root.join("migration/units/u-streams/streams_rs");
     write(
         &crate_dir.join("Cargo.toml"),
@@ -123,19 +133,11 @@ fn stream_target(root: &Path) -> (TargetContext, Unit) {
     );
     write(
         &crate_dir.join("src/lib.rs"),
-        harness_llm::candidate_lib_rs(true),
+        harness_llm::candidate_lib_rs(false),
     );
-    write(&crate_dir.join(harness_llm::SYS_PATH), harness_llm::SYS_RS);
     write(&crate_dir.join("src/logic.rs"), LOGIC_RS);
     write(&crate_dir.join("src/ffi.rs"), FFI_RS);
 
-    let call = |from: &str, to: &str| RefRecord {
-        from: from.into(),
-        file: "src/streams/unit.c".into(),
-        to: to.into(),
-        refkind: "call".into(),
-        resolved: false,
-    };
     let facts = Facts {
         frontend: "test-inline".to_string(),
         files: vec![
@@ -150,12 +152,13 @@ fn stream_target(root: &Path) -> (TargetContext, Unit) {
                 includes: Vec::new(),
             },
         ],
-        refs: vec![
-            call("count_bytes", "fread"),
-            call("file_size", "fopen"),
-            call("file_size", "fgetc"),
-            call("file_size", "fclose"),
-        ],
+        refs: vec![RefRecord {
+            from: "count_bytes".into(),
+            file: "src/streams/unit.c".into(),
+            to: "fread".into(),
+            refkind: "call".into(),
+            resolved: false,
+        }],
         ..Facts::default()
     };
     facts
@@ -163,12 +166,16 @@ fn stream_target(root: &Path) -> (TargetContext, Unit) {
         .expect("facts stored");
     let unit: Unit = toml::from_str(
         "id = \"u-streams\"\nstatus = \"pending\"\nfiles = [\"src/streams/unit.c\"]\n\
-         symbols = [\"count_bytes\", \"file_size\"]\n\n[oracle]\nkind = \"c-abi-differential\"\n\
+         symbols = [\"count_bytes\"]\n\n[oracle]\nkind = \"c-abi-differential\"\n\
          driver = \"migration/units/u-streams/driver.c\"\nrust_crate = \"streams_rs\"\n\
          replaces = [\"src/streams/unit.c\"]\n",
     )
     .expect("unit parses");
-    assert!(harness_core::grants::file_grant(&facts, &unit));
+    assert!(!harness_core::grants::file_grant(&facts, &unit));
+    assert_eq!(
+        harness_core::grants::driver_grant(&facts, &unit),
+        DriverGrant::Streams
+    );
     harness_core::adopt::testing::adopt(root);
     (TargetContext::load(root).expect("target loads"), unit)
 }
@@ -182,37 +189,103 @@ fn describe(verdict: &Verdict) -> String {
         .join("\n")
 }
 
+fn describe_validation(v: &DriverValidation) -> String {
+    v.checks
+        .iter()
+        .map(|c| format!("[{}] {} — {}", c.passed, c.name, c.detail))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The refusal `driver-shape` gives a test program of a unit handed a
+/// stream that never makes one.
+const NO_STREAM_MADE: &str = "the unit reads a stream it is handed, and this test program never \
+                              makes one — it must make its input streams in memory with fmemopen";
+
 #[test]
-fn a_piece_reading_a_handed_stream_with_fread_is_screened_in_and_judged_green() {
+fn a_piece_reading_a_handed_stream_is_tested_on_streams_made_in_memory_and_judged_green() {
     // The reply screen: allowed with the stream-reading list, refused
     // without it.
     assert_eq!(
-        deny_scan_naming(LOGIC_RS, FFI_RS, &STDIO_STREAM_READ_FNS, &[], &[], true),
+        deny_scan_naming(LOGIC_RS, FFI_RS, &STDIO_STREAM_READ_FNS, &[], &[], false),
         Vec::<String>::new()
     );
-    let refused = deny_scan_naming(LOGIC_RS, FFI_RS, &[], &[], &[], true);
+    let refused = deny_scan_naming(LOGIC_RS, FFI_RS, &[], &[], &[], false);
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(refused[0].contains("foreign `extern"), "{refused:?}");
 
     let tmp = TempDir::new("stream-piece");
-    let (target, unit) = stream_target(tmp.path());
+    let (target, unit) = stream_target(tmp.path(), DRIVER_C);
+
+    // The test program's own validation, sandboxed as every run of it is:
+    // every check passes, the planted bugs included, and the record says
+    // it was made under the stream allowance.
+    let driver = tmp.path().join("migration/units/u-streams/driver.c");
+    let v = validate_driver(&target, &unit, &driver).expect("validation runs");
+    assert!(v.green, "{}", describe_validation(&v));
+    let mutation = v
+        .checks
+        .iter()
+        .find(|c| c.name == "mutation")
+        .expect("a mutation check");
+    assert!(mutation.passed, "{}", describe_validation(&v));
+    let stats = v.mutation.as_ref().expect("mutation stats");
+    assert!(stats.killed > 0, "{stats:?}");
+    assert_eq!(
+        v.inputs.toolchain[v.inputs.toolchain.len() - 2..],
+        [
+            "observable: stdout+stderr",
+            "driver streams: made in memory"
+        ],
+        "{:?}",
+        v.inputs.toolchain
+    );
+    assert!(v.made_streams_in_memory());
+    assert!(!v.looked_at_files());
+
+    // The judge: green, and the Rust left each stream where the C leaves it.
     let verdict = CAbiDifferential
         .verify(&target, &unit)
         .expect("oracle runs");
     assert!(verdict.green, "{}", describe(&verdict));
-    let caps = verdict
-        .checks
-        .iter()
-        .find(|c| c.name == "capabilities")
-        .expect("a capabilities check");
-    assert!(caps.passed, "{}", describe(&verdict));
-    // The Rust left each stream where the C leaves it.
+    for name in ["capabilities", "driver-shape"] {
+        let check = verdict
+            .checks
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("a {name} check"));
+        assert!(check.passed, "{}", describe(&verdict));
+    }
     let out = std::fs::read_to_string(tmp.path().join("migration/build/u-streams/drv_rs.out"))
         .expect("the Rust side's output is kept");
-    assert_eq!(
-        out,
-        "1: size 1\n7: size 7\n8:ijkl size 12\nmissing -1\n",
-        "{}",
-        describe(&verdict)
-    );
+    assert_eq!(out, DRIVER_OUT, "{}", describe(&verdict));
+}
+
+#[test]
+fn a_test_program_that_hands_the_piece_its_own_output_is_refused() {
+    let tmp = TempDir::new("stream-piece-stdout");
+    let (target, unit) = stream_target(tmp.path(), STDOUT_DRIVER_C);
+    let driver = tmp.path().join("migration/units/u-streams/driver.c");
+
+    // Validation: it builds, and `driver-shape` refuses it in one sentence;
+    // nothing after it runs.
+    let v = validate_driver(&target, &unit, &driver).expect("validation runs");
+    assert!(!v.green, "{}", describe_validation(&v));
+    let names: Vec<&str> = v.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["driver-build", "driver-shape"], "{names:?}");
+    assert!(v.checks[0].passed, "{}", describe_validation(&v));
+    assert_eq!(v.checks[1].detail, NO_STREAM_MADE);
+
+    // The judge's own run refuses it the same way.
+    let verdict = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    assert!(!verdict.green, "{}", describe(&verdict));
+    let shape = verdict
+        .checks
+        .iter()
+        .find(|c| c.name == "driver-shape")
+        .expect("a driver-shape check");
+    assert!(!shape.passed, "{}", describe(&verdict));
+    assert_eq!(shape.detail, NO_STREAM_MADE);
 }

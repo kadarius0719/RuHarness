@@ -110,6 +110,122 @@ pub(crate) fn write_test_program(a: &mut App, unit: &str) {
     assert!(a.reload(true));
 }
 
+/// Give `unit` a generated test program checked before test programs could
+/// make streams — a green validation of today's C, driver and pieces whose
+/// record lacks the stream entry — then make its C read a stream it is
+/// handed (an `fread` call from its file, in the facts), and read again.
+/// Before the second step its test program is ready; after it, out of date.
+pub(crate) fn stream_piece_with_old_test_program(a: &mut App, unit: &str) {
+    use harness_core::driver::{DriverValidation, DriverValidationInputs};
+    write_test_program(a, unit);
+    let ctx = harness_core::TargetContext::load(&a.config.target).unwrap();
+    let ledger = Ledger::of(&ctx);
+    let plan = harness_core::plan::Plan::load(&ledger.plan_path()).unwrap();
+    let u = plan.unit(unit).unwrap().clone();
+    let facts = harness_core::Facts::load(&ledger.facts_path()).unwrap();
+    let (unit_source, driver) = attempts::current_binding(&ctx, &facts, &u).unwrap();
+    let dependencies =
+        harness_core::deps::now_or_none(&ctx, &facts, &u, harness_core::deps::Stand::OriginalC)
+            .unwrap();
+    let checks = [
+        "driver-build",
+        "driver-shape",
+        "symbols-called",
+        "determinism",
+        "opt-levels",
+        "sanitizers",
+        "mutation",
+    ]
+    .iter()
+    .map(|name| harness_core::verdict::Check {
+        name: (*name).into(),
+        passed: true,
+        detail: "ok".into(),
+    })
+    .collect();
+    let v = DriverValidation::new(
+        unit,
+        DriverValidationInputs {
+            unit_source,
+            driver,
+            toolchain: [
+                "cc 1",
+                "sandbox: sandbox-exec",
+                "cflags: -ffp-contract=off",
+                "observable: stdout+stderr",
+            ]
+            .iter()
+            .map(|t| (*t).to_string())
+            .collect(),
+            dependencies,
+        },
+        ctx.config.driver_policy().unwrap(),
+        checks,
+        None,
+    );
+    v.store(&ledger.driver_validation_path(unit)).unwrap();
+    a.reload(true);
+    assert_eq!(
+        a.snapshot.unit(unit).unwrap().driver,
+        crate::model::DriverState::Validated,
+        "its C reads no stream yet: the record holds"
+    );
+    let facts_path = ledger.facts_path();
+    let mut text = std::fs::read_to_string(&facts_path).unwrap();
+    text.push_str(&format!(
+        "{{\"k\":\"ref\",\"from\":\"{}\",\"file\":\"{}\",\"to\":\"fread\",\
+         \"refkind\":\"call\",\"resolved\":false}}\n",
+        u.symbols[0], u.files[0]
+    ));
+    std::fs::write(&facts_path, text).unwrap();
+    a.reload(true);
+}
+
+/// A finished try at `unit`'s Rust (`id`), asked in chat, green, with no
+/// turn and no inputs: the record a test stores where it wants a try.
+pub(crate) fn finished_rust_try(unit: &str, id: &str) -> attempts::AttemptRecord {
+    attempts::AttemptRecord {
+        linked: Vec::new(),
+        driver_rules: 0,
+        features: String::new(),
+        program: String::new(),
+        schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
+        schema_version: attempts::schema_version_for(Some(attempts::REQUESTER_CHAT)),
+        id: id.into(),
+        unit: unit.into(),
+        stage: None,
+        provider: "external".into(),
+        provider_kind: "external".into(),
+        model: MODEL.into(),
+        prompt_digest: String::new(),
+        unit_source: String::new(),
+        driver: String::new(),
+        toolchain: vec![],
+        outcome: "green".into(),
+        turns: vec![],
+        candidate_digest: String::new(),
+        promoted: false,
+        seeded_from: None,
+        steer_note: None,
+        seed_verdict: None,
+        note_by: None,
+        note: None,
+        requester: Some(attempts::REQUESTER_CHAT.into()),
+    }
+}
+
+/// Add the stream entry to `unit`'s recorded validation (as a test program
+/// made under the stream allowance records it), and read again.
+pub(crate) fn record_streams_in_memory(a: &mut App, unit: &str) {
+    let path = Ledger::new(&a.config.target).driver_validation_path(unit);
+    let mut v = harness_core::driver::DriverValidation::load(&path).unwrap();
+    v.inputs
+        .toolchain
+        .push(harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY.to_string());
+    v.store(&path).unwrap();
+    a.reload(true);
+}
+
 /// The lines the cockpit wrote to the runtime so far (waits briefly for the
 /// writer thread).
 pub(crate) fn sent(log: &Path, at_least: usize) -> Vec<Value> {
@@ -2429,6 +2545,42 @@ fn a_piece_that_stays_c_is_refused_in_chat_and_greyed_in_the_menu() {
         "{}",
         next.text
     );
+}
+
+/// A piece handed a stream whose test program was checked before test
+/// programs could make streams: its test program is out of date, so the
+/// chat's Migrate is refused as for a piece with none, and its Make the test
+/// program is allowed and replaces the old one (`--promote`). A record made
+/// under the allowance is ready again.
+#[test]
+fn the_chat_makes_a_stream_pieces_old_test_program_again() {
+    let mut a = app_of("targets/zopfli", "chat-stream-old");
+    stream_piece_with_old_test_program(&mut a, "u-cache");
+    let i = a
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == "u-cache")
+        .unwrap();
+    assert_eq!(a.snapshot.units[i].driver, crate::model::DriverState::Stale);
+    assert_eq!(a.snapshot.units[i].driver.word(), "stale");
+    assert_eq!(a.files.units[i].state, UnitState::TestProgramStale);
+    assert_eq!(
+        a.chat_migrate_argv("u-cache", MODEL).err().as_deref(),
+        Some(format!("u-cache {NO_TEST_PROGRAM}").as_str())
+    );
+    let p = a.chat_gen_driver_argv("u-cache", MODEL).expect("allowed");
+    let argv = strs(&p.argv);
+    assert!(argv.iter().any(|x| x == "gen-driver"), "{argv:?}");
+    assert!(argv.iter().any(|x| x == "--promote"), "{argv:?}");
+
+    record_streams_in_memory(&mut a, "u-cache");
+    assert_eq!(
+        a.snapshot.units[i].driver,
+        crate::model::DriverState::Validated
+    );
+    assert_eq!(a.files.units[i].state, UnitState::TestProgramReady);
+    assert!(a.chat_migrate_argv("u-cache", MODEL).is_ok());
 }
 
 /// A piece whose test program the model, asked, answered none can check

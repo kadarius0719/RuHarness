@@ -72,14 +72,9 @@ pub const STDIO_OUTPUT_FNS: [&str; 9] = [
 /// The C stream-reading functions, each of which takes a `FILE *`: a C unit
 /// calling any of them reads from a stream it is handed, and a migrate
 /// candidate's `src/ffi.rs` may then declare them in a foreign block
-/// ([`deny_scan_naming`]), so its Rust reads that stream as the C does.
-/// Neither `fopen` nor the `stdin` variable is here: this opens no file and
-/// reaches no standard stream. None of them is in a capability class of the
-/// judge ([`harness_core::grants::CLASSES`]), so the judge never refuses
-/// what the screen allows.
-pub const STDIO_STREAM_READ_FNS: [&str; 8] = [
-    "fread", "fgetc", "getc", "fgets", "ungetc", "feof", "ferror", "clearerr",
-];
+/// ([`deny_scan_naming`]), so its Rust reads that stream as the C does. The
+/// one list, harness-core's (its test program reads it too).
+pub use harness_core::grants::STDIO_STREAM_READ_FNS;
 /// A reply whose reported output tokens come within this many tokens of the
 /// budget is treated as truncated.
 const TOKEN_CAP_MARGIN: u32 = 8;

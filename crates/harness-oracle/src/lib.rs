@@ -1153,7 +1153,7 @@ impl CAbiDifferential {
                     shape::object_violations(
                         &syms,
                         &unit.link_exports(),
-                        harness_core::grants::file_grant(&facts, unit),
+                        harness_core::grants::driver_grant(&facts, unit),
                     ),
                     lint,
                 )

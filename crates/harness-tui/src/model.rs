@@ -284,13 +284,16 @@ impl DriverState {
 /// `driver` its current binding (`driver` empty when the file is missing)
 /// and `dependencies` the C of the pieces it calls today
 /// ([`harness_core::deps::Stand::OriginalC`]; `None` when they cannot be
-/// computed).
+/// computed). With `streams` (the unit has the stream allowance today,
+/// [`harness_core::grants::DriverGrant::Streams`]) a generated driver
+/// checked before test programs could make streams is out of date.
 pub fn driver_state(
     ledger: &Ledger,
     unit: &Unit,
     unit_source: &str,
     driver: &str,
     dependencies: Option<&[harness_core::deps::Dependency]>,
+    streams: bool,
 ) -> DriverState {
     let complete = unit.oracle_kind() == Some("c-abi-differential")
         && unit.oracle_param_str("driver").is_some()
@@ -304,7 +307,9 @@ pub fn driver_state(
         return DriverState::Validated;
     }
     match harness_core::driver::DriverValidation::load(&record) {
-        Ok(v) if v.is_fresh_green(unit_source, driver, dependencies) => DriverState::Validated,
+        Ok(v) if v.is_fresh_green(unit_source, driver, dependencies, streams) => {
+            DriverState::Validated
+        }
         _ => DriverState::Stale,
     }
 }
@@ -911,6 +916,8 @@ fn unit_view(
             &driver,
             harness_core::deps::now_or_none(ctx, facts, unit, harness_core::deps::Stand::OriginalC)
                 .as_deref(),
+            harness_core::grants::driver_grant(facts, unit)
+                == harness_core::grants::DriverGrant::Streams,
         ),
         callees: Vec::new(),
         stale_callees: Vec::new(),

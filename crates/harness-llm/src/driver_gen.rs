@@ -37,6 +37,7 @@ use harness_core::config::TargetContext;
 use harness_core::driver::{DriverValidation, MutationStats};
 use harness_core::error::Error;
 use harness_core::facts::Facts;
+use harness_core::grants::DriverGrant;
 use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
@@ -139,6 +140,32 @@ most 64 of them, 256 MiB in all. Remove the files the driver no longer needs bef
 - If a function of the unit ends the whole program on some input (it calls exit), do not give \
 it that input: nothing after it would be printed. Standard input is empty: a question the \
 unit asks there gets no answer.";
+
+/// The `[DRIVER STREAMS]` section body: present ONLY for a unit with the
+/// stream allowance ([`harness_core::grants::DriverGrant::Streams`]: its C
+/// reads a stream it is handed, and it has no file grant), directly after
+/// `[DRIVER CONTRACT]` (where `[DRIVER FILES]` stands for a file unit). The
+/// contract's rule against files stays; the driver makes the unit's streams
+/// in memory, which the `driver-shape` check requires. Every other unit's
+/// request is byte for byte what it was.
+const DRIVER_STREAMS: &str = "\
+Functions of this unit read from a C stdio stream they are handed (a `FILE *`). The contract's \
+rule against files stays as it is: the driver opens no file. It makes every such stream in \
+memory instead, and only as said here.
+- From the C library you may also use fmemopen and fclose, and ftell, fread, fgetc, getc, \
+fgets, ungetc, feof, ferror and clearerr on a stream the driver made with fmemopen. No fopen, \
+no tmpfile, no stdin, and no header beyond the contract's list.
+- Make each stream with fmemopen(bytes, length, \"rb\") over an array of fixed bytes the driver \
+owns, with a length of at least 1 (a stream of no bytes cannot be made this way: do not try). \
+Check that the result is not NULL, and close every stream with fclose after the last call that \
+uses it.
+- Never hand the unit stdout, stderr, stdin or a null pointer where it expects a stream to \
+read: a call that reads nothing checks nothing.
+- Feed several streams, each to a call of its own: one of a single byte, a short one, one \
+longer than the largest block the unit reads at once (its C shows the size), and bytes that \
+take the unit's own branches. After each call print what the unit returned or built from the \
+stream and where the stream then stands (ftell, or the bytes still unread), so that a broken \
+copy of the unit that reads too little, too much or in another order prints something else.";
 
 /// The `[LINKED VARIABLES]` words after the list of variables other pieces
 /// define ([`linked_variables_section`]): present ONLY for a unit whose
@@ -311,8 +338,8 @@ pub fn run_driver_generation_checked(
     let ledger = Ledger::of_under(target, root.clone());
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
-    let file_grant = harness_core::grants::file_grant(facts, unit);
-    let pinned = pinned_sections(plan, unit, &unit_source, &sources, file_grant)?;
+    let grant = harness_core::grants::driver_grant(facts, unit);
+    let pinned = pinned_sections(plan, unit, &unit_source, &sources, grant)?;
     // What the test program is linked with, recorded with the attempt: an
     // answer that none can be written holds only for this link.
     let linked = harness_core::deps::transitive(plan, unit)?
@@ -383,16 +410,17 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 
 /// The sections every turn shares verbatim: `[UNIT]`, `[ABI CONTRACT]`,
 /// `[C SOURCE]`, `[DRIVER CONTRACT]`, `[DRIVER FILES]` only for a unit
-/// with the file grant (`file_grant`), and `[LINKED VARIABLES]` only for a
-/// unit whose C reads variables other pieces define (its
-/// `uses_variables`): each absent, not empty, for every other unit, whose
-/// request is byte for byte what it was.
+/// with the file grant and `[DRIVER STREAMS]` only for a unit with the
+/// stream allowance (`grant`), and `[LINKED VARIABLES]` only for a unit
+/// whose C reads variables other pieces define (its `uses_variables`):
+/// each absent, not empty, for every other unit, whose request is byte for
+/// byte what it was.
 fn pinned_sections(
     plan: &Plan,
     unit: &Unit,
     unit_source: &str,
     sources: &[SourceFile],
-    file_grant: bool,
+    grant: DriverGrant,
 ) -> Result<String, Error> {
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -404,8 +432,12 @@ fn pinned_sections(
     )?);
     out.push_str(&c_source_section(&unit.id, sources)?);
     out.push_str(&format!("\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n"));
-    if file_grant {
-        out.push_str(&format!("\n[DRIVER FILES]\n{DRIVER_FILES}\n"));
+    match grant {
+        DriverGrant::Plain => {}
+        DriverGrant::Files => out.push_str(&format!("\n[DRIVER FILES]\n{DRIVER_FILES}\n")),
+        DriverGrant::Streams => {
+            out.push_str(&format!("\n[DRIVER STREAMS]\n{DRIVER_STREAMS}\n"));
+        }
     }
     if let Some(section) = linked_variables_section(plan, unit) {
         out.push_str(&section);
@@ -1224,6 +1256,133 @@ return 0;\n}\n";
         }
     }
 
+    /// The fixture's facts with the stream allowance: the unit's C reads a
+    /// stream it is handed (`fread`, `feof`) and opens no file.
+    fn stream_facts(fx: &Fx) -> Facts {
+        let call = |to: &str| harness_core::facts::RefRecord {
+            from: "add".into(),
+            file: "src/unit.c".into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved: false,
+        };
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![call("fread"), call("feof")];
+        assert_eq!(
+            harness_core::grants::driver_grant(&facts, fx.unit()),
+            DriverGrant::Streams
+        );
+        facts
+    }
+
+    /// Run a unit under `facts` with `replies` and `validations`; the
+    /// requests it sent.
+    fn requests_under(
+        fx: &Fx,
+        facts: &Facts,
+        replies: Vec<Result<CompletionResponse, String>>,
+        validations: Vec<DriverValidation>,
+    ) -> Vec<CompletionRequest> {
+        let (provider, seen) = scripted("anthropic", false, replies);
+        let judge = FakeJudge::with(validations);
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let f = |path: &Path| judge.judge(path);
+        run_driver_generation(&params, &f, &fx.target, facts, &fx.plan, fx.unit()).unwrap();
+        let requests = seen.borrow().clone();
+        requests
+    }
+
+    /// A unit handed a stream (no file grant) gets `[DRIVER STREAMS]`
+    /// exactly once, directly after `[DRIVER CONTRACT]`, in the generate
+    /// request and in every repair, rendered as the committed fixture; the
+    /// system prompt stays the frozen one. A plain unit and a file unit ask
+    /// byte for byte what they asked (their pinned digest and fixture), and
+    /// a unit that both opens files and reads a stream gets `[DRIVER FILES]`
+    /// alone, as before.
+    #[test]
+    fn a_stream_unit_gets_the_driver_streams_section_after_the_contract() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let fx = fixture("pf-driver-streams");
+        let requests = requests_under(
+            &fx,
+            &stream_facts(&fx),
+            vec![good(), good()],
+            vec![
+                failing_at(Some("driver-shape"), shape_refusal_detail()),
+                green(),
+            ],
+        );
+        assert_eq!(requests.len(), 2);
+        check_prompt_fixture("driver-generate-streams.txt", &fixture_text(&requests[0]));
+        for request in &requests {
+            let user = &request.user;
+            assert_eq!(request.system, DRIVER_SYSTEM_PROMPT);
+            assert_eq!(user.matches("\n[DRIVER STREAMS]\n").count(), 1, "{user}");
+            assert!(
+                user.contains(&format!(
+                    "\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n\n[DRIVER STREAMS]\n{DRIVER_STREAMS}\n\n["
+                )),
+                "{user}"
+            );
+            assert!(!user.contains("[DRIVER FILES]"), "{user}");
+        }
+        // The shape check's refusal reaches the model in the repair turn,
+        // quoted under [EVIDENCE] as every other check's detail is: printable
+        // ASCII only, so its dash is dropped, as in every quoted detail.
+        let repair = &requests[1].user;
+        assert!(repair.contains("[EVIDENCE]"), "{repair}");
+        assert!(
+            repair.contains(
+                "check `driver-shape` failed:\n| the unit reads a stream it is handed, and this \
+                 test program never makes one  it must make its input streams in memory with \
+                 fmemopen\n"
+            ),
+            "{repair}"
+        );
+
+        // A plain unit: its pinned digest, nothing of the section.
+        let fx = fixture("no-driver-streams");
+        let plain = requests_under(&fx, &fx.facts, vec![good()], vec![green()]);
+        assert_eq!(prompt_digest(&plain[0]), PINNED_GENERATE_DIGEST);
+        assert!(!plain[0].user.contains("DRIVER STREAMS"));
+        // A file unit that also reads a stream: [DRIVER FILES] alone, its
+        // request what a file unit's was (the committed fixture).
+        let fx = fixture("pf-driver-files");
+        let mut facts = file_facts(&fx);
+        facts.refs.push(harness_core::facts::RefRecord {
+            from: "add".into(),
+            file: "src/unit.c".into(),
+            to: "fread".into(),
+            refkind: "call".into(),
+            resolved: false,
+        });
+        assert_eq!(
+            harness_core::grants::driver_grant(&facts, fx.unit()),
+            DriverGrant::Files
+        );
+        let both = requests_under(&fx, &facts, vec![good()], vec![green()]);
+        check_prompt_fixture("driver-generate-files.txt", &fixture_text(&both[0]));
+        assert!(!both[0].user.contains("DRIVER STREAMS"));
+    }
+
+    /// The `driver-shape` detail of a stream unit's test program that makes
+    /// no stream (harness-oracle's sentence, as the check records it).
+    fn shape_refusal_detail() -> &'static str {
+        "the unit reads a stream it is handed, and this test program never makes one — it must \
+         make its input streams in memory with fmemopen"
+    }
+
     /// The prompt digest of `driver-generate.txt`'s request, as committed
     /// before `[DRIVER FILES]` was added (3e125c3).
     const PINNED_GENERATE_DIGEST: &str =
@@ -1251,6 +1410,7 @@ return 0;\n}\n";
             ("DRIVER_SYSTEM_PROMPT", DRIVER_SYSTEM_PROMPT),
             ("DRIVER_CONTRACT", DRIVER_CONTRACT),
             ("DRIVER_FILES", DRIVER_FILES),
+            ("DRIVER_STREAMS", DRIVER_STREAMS),
             ("LINKED_VARIABLES", LINKED_VARIABLES),
             ("GENERATE_TASK", GENERATE_TASK),
             ("DRIVER_REPAIR_TASK", DRIVER_REPAIR_TASK),

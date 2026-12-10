@@ -920,7 +920,18 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   as `__<allowed>_chk`); no weak references; plus a tree-sitter source lint (no asm,
   attributes, pragmas, `__` identifiers, function-like macros, `##`, digraphs,
   `#include` beyond the unit's headers and a fixed system set, unit symbols only as
-  callees or prototypes, no `%p`, no `uintptr_t`/`intptr_t`).
+  callees or prototypes, no `%p`, no `uintptr_t`/`intptr_t`). A unit with the file grant
+  may also leave `fopen fclose fread fseek ftell rewind fgetc getc fgets feof ferror
+  clearerr remove rename` undefined. A unit with the stream allowance (2026-12-10: its C
+  reads a stream it is handed, and it has no file grant) may also leave `fmemopen fclose
+  ftell` and the eight stream-reading functions (`fread fgetc getc fgets ungetc feof ferror
+  clearerr`) undefined — no `fopen`, `tmpfile`, `fdopen`, `freopen`, `open_memstream`,
+  `fseek`, `rewind` or `stdin` — and must call `fmemopen`; a test program that does not is
+  refused: `the unit reads a stream it is handed, and this test program never makes one — it
+  must make its input streams in memory with fmemopen`. Its test-program request gains a
+  `[DRIVER STREAMS]` section directly after `[DRIVER CONTRACT]` (where a file unit's
+  `[DRIVER FILES]` stands; fixture `driver-generate-streams.txt`); every other unit's request
+  is byte for byte what it was.
 - **Run confinement** for every run of a built binary: a fresh per-run `TMPDIR` (the
   only writable place), no reads under the home dir or the target root except the
   binary and listed inputs, `exec` of nothing but itself.
@@ -1035,7 +1046,8 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   attempt, the version of the rules its test programs were checked by
   (`harness_core::driver::DRIVER_RULES`, raised whenever a change to those rules could turn a
   refusal into an acceptance: 1 before the field existed; 2 since a table entry is changed by
-  flipping every bit), recorded when the record is first written (a resumed attempt keeps
+  flipping every bit; 3 since a unit handed a stream may make one in memory, 2026-12-10),
+  recorded when the record is first written (a resumed attempt keeps
   it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
   Not an input of the id. A `blocked` answer given after a refused turn binds only under
   these same rules ("Pieces no test program can check", below).
@@ -3081,6 +3093,19 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   program left in its own folder. Every other unit's record is unchanged, an older record
   of such a unit stays valid (freshness does not read this entry), and a verdict's own
   `toolchain` keeps the shorter entry for every unit.
+- `driver-validation.json`'s `inputs.toolchain` gains a last entry `driver streams: made in
+  memory` (`harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY`), after `observable:
+  stdout+stderr`, for a unit with the **stream allowance** (2026-12-10: its C calls one of the
+  C stream-reading functions, `harness_core::grants::STDIO_STREAM_READ_FNS`, from a file of its
+  include closure, and it has no file grant; `grants::driver_grant` is the one rule): its test
+  program was held to the stream rules below. Freshness reads this entry, for such a unit
+  only: its record without it was made before a test program could make a stream, so it is
+  not fresh — the cockpit reads its test program `out of date`, `migrate` refuses it as a
+  stale validation, the chat's and the plan run's next step is to make it again (with
+  `--promote`), and `state status` adds `test-program=out-of-date(made before test programs
+  could make streams)` to its line (the report's `test_program_before_streams`, omitted when
+  false; a marker, never part of `stale` or `contradiction`). Every other unit's record, line
+  and freshness are unchanged.
 - `driver-validation.json`'s `inputs.dependencies` has the same shape, always `kind` `c`:
   validation holds a test program to the original C program. It is fresh only when the
   list equals today's (as are `unit_source` and `driver`); `migrate`'s R6 rule reads it so.

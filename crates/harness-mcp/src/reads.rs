@@ -1064,6 +1064,7 @@ mod tests {
             changed_callees: vec![],
             holds_main: false,
             no_test_possible: false,
+            test_program_before_streams: false,
         };
         assert!(report(&r).get("features").is_none());
         r.features = Some(Coverage::Current);

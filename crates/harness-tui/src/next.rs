@@ -9,6 +9,7 @@ use crate::app::{Act, App};
 use crate::featmap;
 use crate::files::{Cause, FileState, UnitState};
 use crate::menu::Action;
+use crate::model::DriverState;
 use crate::tree::Selection;
 use harness_core::perf::budget::{self, Assessment, Reading, Unjudged, WorkloadReading};
 
@@ -317,6 +318,13 @@ impl App {
                 cause.words(&self.snapshot.ledger_rel()),
                 cause_action(cause),
             ),
+            // Its test program out of date since (a piece handed a stream
+            // whose old test program the check now refuses): that first,
+            // never Migrate, which the chat would refuse.
+            UnitState::Failing if unit.driver == DriverState::Stale => advice(
+                "Make the test program again — ask in chat",
+                Some(Action::GenDriver),
+            ),
             UnitState::Failing => advice(
                 "its last check was red — Show the checks to see why, then ask the chat to \
                  migrate it again",
@@ -362,11 +370,13 @@ impl App {
                         None,
                     )
                     .at(Selection::Attempt(id.to_string(), a))
-                } else if state.needs_test_program() {
+                } else if state.needs_test_program() || unit.driver == DriverState::Stale {
                     // The stage before its Rust (§9.4): never Migrate, which
-                    // the CLI would refuse.
+                    // the CLI would refuse — also for a piece tried with a
+                    // test program out of date since (a piece handed a
+                    // stream whose test program could not make one).
                     advice(
-                        if *state == UnitState::TestProgramStale {
+                        if unit.driver == DriverState::Stale {
                             "Make the test program again — ask in chat"
                         } else {
                             "Make the test program — ask in chat"

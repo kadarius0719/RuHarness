@@ -17,6 +17,10 @@
 //!   or makes raw system calls stays in C, refused before any question
 //!   ([`cannot_move_refusal`]). The other classes (`time`, `thread`, `os`,
 //!   `mem`, `signal`) are left exactly as the judge treats them.
+//!
+//! And the **stream allowance** of a test program ([`driver_grant`]): a
+//! unit whose C reads a stream it is handed ([`STDIO_STREAM_READ_FNS`]) and
+//! has no file grant gets a test program that makes its streams in memory.
 
 use crate::facts::Facts;
 use crate::plan::Unit;
@@ -319,6 +323,76 @@ pub fn file_grant(facts: &Facts, unit: &Unit) -> bool {
     unit_classes(facts, unit).contains("fs")
 }
 
+/// The C stream-reading functions, each of which takes a `FILE *`: a unit
+/// whose C calls any of them reads from a stream it is handed. Its Rust may
+/// then declare them in `src/ffi.rs` (harness-llm's `[STREAMS]`), and its
+/// test program may make streams in memory to hand it
+/// ([`DriverGrant::Streams`]). Neither `fopen` nor the `stdin` variable is
+/// here: this opens no file and reaches no standard stream. None of them is
+/// in a capability class of the judge ([`CLASSES`]), so the judge never
+/// refuses what the screen allows.
+pub const STDIO_STREAM_READ_FNS: [&str; 8] = [
+    "fread", "fgetc", "getc", "fgets", "ungetc", "feof", "ferror", "clearerr",
+];
+
+/// The names of [`STDIO_STREAM_READ_FNS`] called from one of `files`
+/// (unresolved `call` refs, the name exactly as recorded), in that
+/// constant's order — a harness-chosen order, whatever the facts hold.
+/// harness-llm's translate request asks it of the files it read (the unit's
+/// include closure); [`stream_read_calls`] asks it of the same closure from
+/// the facts.
+pub fn stream_read_calls_in<S: AsRef<str>>(facts: &Facts, files: &[S]) -> Vec<&'static str> {
+    STDIO_STREAM_READ_FNS
+        .iter()
+        .copied()
+        .filter(|name| {
+            facts.refs.iter().any(|r| {
+                !r.resolved
+                    && r.refkind == "call"
+                    && r.to == *name
+                    && files.iter().any(|f| f.as_ref() == r.file)
+            })
+        })
+        .collect()
+}
+
+/// The stream-reading functions the unit's C calls: [`stream_read_calls_in`]
+/// over its include closure ([`Facts::include_closure`] of its files), the
+/// files its translate request reads. Non-empty = the unit reads a stream
+/// it is handed.
+pub fn stream_read_calls(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
+    stream_read_calls_in(facts, &facts.include_closure(&unit.files))
+}
+
+/// What a unit's test program may do beyond the common rules, from what its
+/// C does. The file grant wins: a unit whose C opens files has a test
+/// program that may already make, read and remove files in its own folder,
+/// and hand the unit a stream on one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverGrant {
+    /// The common rules only.
+    Plain,
+    /// The unit has the file grant ([`file_grant`]): its test program may
+    /// work with files in its run's own folder.
+    Files,
+    /// The unit reads a stream it is handed ([`stream_read_calls`]) and has
+    /// no file grant: its test program may make streams in memory
+    /// (`fmemopen`) and read them, and must make at least one.
+    Streams,
+}
+
+/// The [`DriverGrant`] of `unit`: the one rule the test-program request,
+/// the `driver-shape` check and the validation's record all read.
+pub fn driver_grant(facts: &Facts, unit: &Unit) -> DriverGrant {
+    if file_grant(facts, unit) {
+        DriverGrant::Files
+    } else if !stream_read_calls(facts, unit).is_empty() {
+        DriverGrant::Streams
+    } else {
+        DriverGrant::Plain
+    }
+}
+
 /// The classes of [`CANNOT_GRANT`] the unit's C uses, in that order. Empty
 /// for a unit that can move.
 pub fn cannot_grant(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
@@ -428,6 +502,67 @@ mod tests {
             &facts(vec![call("src/u.c", "fwrite", false)]),
             &u
         ));
+    }
+
+    #[test]
+    fn a_unit_handed_a_stream_may_make_one_unless_it_has_the_file_grant() {
+        let u = unit("");
+        // No stream calls: the common rules.
+        assert_eq!(driver_grant(&facts(Vec::new()), &u), DriverGrant::Plain);
+        let printing = facts(vec![call("src/u.c", "fwrite", false)]);
+        assert_eq!(driver_grant(&printing, &u), DriverGrant::Plain);
+        // Each of the eight alone: streams.
+        for name in STDIO_STREAM_READ_FNS {
+            let f = facts(vec![call("src/u.c", name, false)]);
+            assert_eq!(driver_grant(&f, &u), DriverGrant::Streams, "{name}");
+            assert_eq!(stream_read_calls(&f, &u), [name]);
+        }
+        // A header the unit's file includes counts (the include closure).
+        let mut through_header = facts(vec![call("src/u.h", "getc", false)]);
+        through_header.files = vec![crate::facts::FileRecord {
+            path: "src/u.c".into(),
+            hash: String::new(),
+            includes: vec!["src/u.h".into()],
+        }];
+        assert_eq!(
+            driver_grant(&through_header, &u),
+            DriverGrant::Streams,
+            "a header of its closure"
+        );
+        // Another file's call, a project function of that name, a `$`
+        // variant or a non-call ref: nothing.
+        for r in [
+            call("src/other.c", "fread", false),
+            call("src/u.c", "fread", true),
+            call("src/u.c", "fread$UNIX2003", false),
+            RefRecord {
+                refkind: "ref".into(),
+                ..call("src/u.c", "fread", false)
+            },
+        ] {
+            assert_eq!(
+                driver_grant(&facts(vec![r.clone()]), &u),
+                DriverGrant::Plain,
+                "{r:?}"
+            );
+        }
+        // The file grant wins: such a unit's test program changes in nothing.
+        let both = facts(vec![
+            call("src/u.c", "fread", false),
+            call("src/u.c", "fopen", false),
+        ]);
+        assert_eq!(driver_grant(&both, &u), DriverGrant::Files);
+        assert_eq!(
+            driver_grant(&facts(vec![call("src/u.c", "fopen", false)]), &u),
+            DriverGrant::Files
+        );
+        // In the constant's order, each once.
+        let many = facts(vec![
+            call("src/u.c", "clearerr", false),
+            call("src/u.c", "fread", false),
+            call("src/u.c", "fread", false),
+        ]);
+        assert_eq!(stream_read_calls(&many, &u), ["fread", "clearerr"]);
     }
 
     #[test]

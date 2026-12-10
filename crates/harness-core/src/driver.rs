@@ -32,8 +32,18 @@ pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+fi
 /// that no test program can check a piece, given after the check had
 /// refused the model's test programs under older rules, then no longer
 /// binds ([`crate::status::no_test_possible`]). 1: before the field
-/// existed; 2: a table entry is changed by flipping every bit (2026-12-09).
-pub const DRIVER_RULES: u32 = 2;
+/// existed; 2: a table entry is changed by flipping every bit (2026-12-09);
+/// 3: a unit handed a stream may make one in memory (2026-12-10).
+pub const DRIVER_RULES: u32 = 3;
+/// The `inputs.toolchain` entry, after the `observable:` one, of a
+/// validation made under the stream allowance
+/// ([`crate::grants::DriverGrant::Streams`]: the unit reads a stream it is
+/// handed and has no file grant), from 2026-12-10 on: its test program was
+/// required to make the unit's streams in memory and allowed to read them.
+/// Such a unit's validation without it was made before a test program
+/// could make a stream, so it never handed the unit one: it is not fresh
+/// ([`DriverValidation::is_fresh_green`]). No other validation carries it.
+pub const STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY: &str = "driver streams: made in memory";
 
 /// One mutation of the unit's C source: replace bytes `start..end` of `file`
 /// with `replacement`.
@@ -370,14 +380,20 @@ impl DriverValidation {
 
     /// Whether this record is green AND bound to exactly these digests:
     /// the unit's source, its driver and the pieces it calls (`None` when
-    /// they cannot be computed today — then never fresh).
+    /// they cannot be computed today — then never fresh). With `streams`
+    /// (the unit has the stream allowance today,
+    /// [`crate::grants::DriverGrant::Streams`]) the record must also have
+    /// been made under it ([`Self::made_streams_in_memory`]); without, the
+    /// answer is what it always was.
     pub fn is_fresh_green(
         &self,
         unit_source: &str,
         driver: &str,
         dependencies: Option<&[crate::deps::Dependency]>,
+        streams: bool,
     ) -> bool {
-        self.green
+        (!streams || self.made_streams_in_memory())
+            && self.green
             && self.inputs.unit_source == unit_source
             && self.inputs.driver == driver
             && dependencies == Some(self.inputs.dependencies.as_slice())
@@ -420,6 +436,17 @@ impl DriverValidation {
             .iter()
             .any(|t| t == OBSERVABLE_FILES_TOOLCHAIN_ENTRY)
     }
+
+    /// Whether this validation was made under the stream allowance
+    /// ([`STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY`] recorded): its test program
+    /// made the unit's streams in memory. False for every validation made
+    /// before 2026-12-10 and for every unit without the allowance.
+    pub fn made_streams_in_memory(&self) -> bool {
+        self.inputs
+            .toolchain
+            .iter()
+            .any(|t| t == STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY)
+    }
 }
 
 #[cfg(test)]
@@ -449,6 +476,51 @@ mod tests {
             !record(&["observable: stdout+stderr+files+more"]).looked_at_files(),
             "the entry itself, not a prefix"
         );
+    }
+
+    /// A validation made before the stream allowance is not fresh for a
+    /// unit that has it today, and changes in nothing for any other unit.
+    #[test]
+    fn a_stream_units_validation_without_the_entry_is_not_fresh() {
+        let record = |toolchain: &[&str]| {
+            DriverValidation::new(
+                "u",
+                DriverValidationInputs {
+                    unit_source: "s".into(),
+                    driver: "d".into(),
+                    toolchain: toolchain.iter().map(|t| (*t).to_string()).collect(),
+                    dependencies: Vec::new(),
+                },
+                POLICY,
+                vec![Check {
+                    name: "mutation".into(),
+                    passed: true,
+                    detail: String::new(),
+                }],
+                None,
+            )
+        };
+        let old = record(&["cc 1", "observable: stdout+stderr"]);
+        let new = record(&[
+            "cc 1",
+            "observable: stdout+stderr",
+            STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY,
+        ]);
+        assert!(!old.made_streams_in_memory());
+        assert!(new.made_streams_in_memory());
+        assert!(
+            !new.looked_at_files(),
+            "a stream unit's runs leave no files"
+        );
+        // Without the allowance: as before, entry or not.
+        assert!(old.is_fresh_green("s", "d", Some(&[]), false));
+        assert!(new.is_fresh_green("s", "d", Some(&[]), false));
+        // With it: only the record made under it.
+        assert!(!old.is_fresh_green("s", "d", Some(&[]), true));
+        assert!(new.is_fresh_green("s", "d", Some(&[]), true));
+        // The digests still bind.
+        assert!(!new.is_fresh_green("s2", "d", Some(&[]), true));
+        assert!(!new.is_fresh_green("s", "d", None, true));
     }
 
     fn m(function: &str, start: usize, op: &str) -> Mutant {

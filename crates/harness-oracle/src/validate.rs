@@ -23,6 +23,7 @@ use harness_core::driver::{
     MutationStats,
 };
 use harness_core::error::Error;
+use harness_core::grants::DriverGrant;
 use harness_core::hash;
 use harness_core::verdict::Check;
 use harness_core::Unit;
@@ -106,22 +107,29 @@ fn run(
     let dep_c = crate::deps::link_paths(&dep_inputs);
     // A unit whose C opens files: its test program may make, read and
     // remove files in its run's own folder, and what a run leaves there is
-    // compared — recorded as such. Every other unit's record is unchanged.
-    let file_grant = harness_core::grants::file_grant(&facts, unit);
+    // compared — recorded as such. A unit handed a stream without that
+    // grant: its test program makes the unit's streams in memory — recorded
+    // too, after the observable entry. Every other unit's record is
+    // unchanged.
+    let grant = harness_core::grants::driver_grant(&facts, unit);
+    let mut toolchain = vec![
+        cc_version,
+        format!("sandbox: {}", sandbox::sandbox_mode()),
+        crate::CFLAGS_TOOLCHAIN_ENTRY.to_string(),
+        if grant == DriverGrant::Files {
+            crate::OBSERVABLE_FILES_TOOLCHAIN_ENTRY
+        } else {
+            crate::OBSERVABLE_TOOLCHAIN_ENTRY
+        }
+        .to_string(),
+    ];
+    if grant == DriverGrant::Streams {
+        toolchain.push(harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY.to_string());
+    }
     let inputs = DriverValidationInputs {
         unit_source,
         driver: driver_digest,
-        toolchain: vec![
-            cc_version,
-            format!("sandbox: {}", sandbox::sandbox_mode()),
-            crate::CFLAGS_TOOLCHAIN_ENTRY.to_string(),
-            if file_grant {
-                crate::OBSERVABLE_FILES_TOOLCHAIN_ENTRY
-            } else {
-                crate::OBSERVABLE_TOOLCHAIN_ENTRY
-            }
-            .to_string(),
-        ],
+        toolchain,
         dependencies: crate::deps::records(&dep_inputs),
     };
     let driver_args = base.unit_args(target, &facts, unit)?;
@@ -142,7 +150,7 @@ fn run(
             target_root: &root,
         },
         facts: &facts,
-        file_grant,
+        grant,
     };
     let (mut checks, mutation) = ctx.checks(&policy)?;
     for check in &mut checks {
@@ -485,8 +493,9 @@ struct Ctx<'a> {
     runner: &'a Runner,
     confined: Confinement<'a>,
     facts: &'a harness_core::Facts,
-    /// The unit has the file grant ([`harness_core::grants::file_grant`]).
-    file_grant: bool,
+    /// What its test program may do beyond the common rules
+    /// ([`harness_core::grants::driver_grant`]).
+    grant: DriverGrant,
 }
 
 fn pass(name: &str, detail: String) -> Check {
@@ -631,7 +640,7 @@ impl Ctx<'_> {
         let link_symbols = self.unit.link_symbols();
         // The test program may use the unit's exported variables too.
         gate!(shape::shape_check(
-            shape::object_violations(&syms, &self.unit.link_exports(), self.file_grant),
+            shape::object_violations(&syms, &self.unit.link_exports(), self.grant),
             lint
         ));
 

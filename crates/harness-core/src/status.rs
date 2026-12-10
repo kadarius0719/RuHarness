@@ -184,7 +184,23 @@ pub struct UnitReport {
     /// says so; it is not counted among the pieces that can move.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_test_possible: bool,
+    /// The piece reads a stream it is handed and has no file grant (the
+    /// stream allowance, [`crate::grants::DriverGrant::Streams`]), and its
+    /// test program's recorded check was made before a test program could
+    /// make a stream ([`crate::driver::DriverValidation::made_streams_in_memory`]
+    /// false): that test program never handed it one, so it is out of date
+    /// and is made again before the Rust. Its line says so
+    /// ([`TEST_PROGRAM_BEFORE_STREAMS_WORDS`]). A marker, never part of
+    /// `stale` or `contradiction`; false for every other piece.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_program_before_streams: bool,
 }
+
+/// What the line says of a piece whose test program was made before a
+/// test program could make a stream to hand it
+/// ([`UnitReport::test_program_before_streams`]).
+pub const TEST_PROGRAM_BEFORE_STREAMS_WORDS: &str =
+    "test-program=out-of-date(made before test programs could make streams)";
 
 /// What the line says of a verdict out of date only because a piece the
 /// unit is checked with changed (a piece it calls, or one its C needs for
@@ -471,6 +487,11 @@ impl UnitReport {
         } else {
             desc
         };
+        let desc = if self.test_program_before_streams {
+            format!("{desc} {TEST_PROGRAM_BEFORE_STREAMS_WORDS}")
+        } else {
+            desc
+        };
         let main = if self.holds_main {
             format!(" {HOLDS_MAIN_WORDS}")
         } else if self.no_test_possible {
@@ -753,7 +774,18 @@ fn compute(
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
         no_test_possible: source_fresh && no_test_possible_in(ledger, plan, unit),
+        test_program_before_streams: test_program_before_streams(ledger, facts, unit),
     })
+}
+
+/// The piece has the stream allowance ([`crate::grants::DriverGrant::Streams`])
+/// and a recorded check of its test program made without it
+/// ([`UnitReport::test_program_before_streams`]). A record that cannot be
+/// read says nothing here.
+fn test_program_before_streams(ledger: &Ledger, facts: &crate::Facts, unit: &Unit) -> bool {
+    crate::grants::driver_grant(facts, unit) == crate::grants::DriverGrant::Streams
+        && crate::driver::DriverValidation::load(&ledger.driver_validation_path(&unit.id))
+            .is_ok_and(|v| !v.made_streams_in_memory())
 }
 
 /// The piece is one `harness verify --behind` re-checks: its Rust is in use
@@ -1182,6 +1214,7 @@ mod tests {
             changed_callees: Vec::new(),
             holds_main: false,
             no_test_possible: false,
+            test_program_before_streams: false,
         }
     }
 
@@ -1321,6 +1354,28 @@ mod tests {
         assert!(serde_json::to_string(&missing)
             .unwrap()
             .contains("\"verdict\":{\"state\":\"missing\",\"stale\":[]}"));
+    }
+
+    /// A test program checked before test programs could make streams is
+    /// said on the line and in the event, and stays out of freshness and
+    /// contradiction.
+    #[test]
+    fn a_test_program_made_before_streams_is_said_out_of_date() {
+        let mut r = report(VerdictState::Missing, None, &[]);
+        r.status = "pending".into();
+        r.test_program_before_streams = true;
+        assert_eq!(
+            r.render_line(),
+            "status: u1 [pending] plan=fresh verdict=no verdict \
+             test-program=out-of-date(made before test programs could make streams)"
+        );
+        assert!(serde_json::to_string(&r)
+            .unwrap()
+            .ends_with(",\"test_program_before_streams\":true}"));
+        r.test_program_before_streams = false;
+        assert!(!serde_json::to_string(&r)
+            .unwrap()
+            .contains("test_program_before_streams"));
     }
 
     /// A verdict made elsewhere is marked on the line and in the event,

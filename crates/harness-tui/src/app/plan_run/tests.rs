@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::app::asks::tests::{
-    no_denial, press, said, sent, test_program_blocked, transcript, wait_denial,
-    write_test_program, MODEL,
+    no_denial, press, said, sent, stream_piece_with_old_test_program, test_program_blocked,
+    transcript, wait_denial, write_test_program, MODEL,
 };
 use crate::app::tests::{app_of, arm};
 use crate::chat::{Event as ChatEvent, Problem, Trouble};
@@ -282,6 +282,39 @@ fn status(a: &App) -> String {
 
 fn last(a: &App) -> String {
     a.last.clone().unwrap_or_default()
+}
+
+/// A piece handed a stream whose test program was checked before test
+/// programs could make streams: the run takes it, makes its test program
+/// again first (replacing the old one), and never goes straight to its
+/// Rust.
+#[test]
+fn a_stream_pieces_old_test_program_is_made_again_before_its_rust() {
+    let tmp = TmpDir::new("plan-stream-old");
+    let (mut a, log) = run_app("plan-stream-old", &tmp);
+    stream_piece_with_old_test_program(&mut a, "u-cache");
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces.first().map(String::as_str), Some("u-cache"));
+    a.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(a.plan_run.as_ref().and_then(|r| r.piece()), Some("u-cache"));
+    assert_eq!(a.plan_run_step_words("u-cache"), "its test program");
+    assert!(
+        status(&a).contains("u-cache, its test program"),
+        "{}",
+        status(&a)
+    );
+    assert_eq!(messages(&log, 1).len(), 1);
+    // Its Rust asked first: not the run's step, so the run declines it.
+    ask(&mut a, "r1", "harness_migrate", "u-cache");
+    assert!(!wait_denial(&log, "r1").is_empty());
+    assert!(a.asks.shown().is_none(), "{}", said(&a));
+    // Its test program: confirmed by the run, made again over the old one.
+    ask(&mut a, "r2", "harness_gen_driver", "u-cache");
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::GenDriver);
+    let argv = crate::app::tests::strs(&p.argv);
+    assert!(argv.iter().any(|x| x == "--promote"), "{argv:?}");
 }
 
 /// The happy path, two pieces: the dialog from Space, each message, the

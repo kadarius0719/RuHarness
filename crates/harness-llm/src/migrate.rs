@@ -1459,9 +1459,12 @@ fn stdio_output_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str
 /// The C stream-reading functions the unit's C calls: unresolved `call`
 /// refs from a file of its include closure to a name in
 /// [`STDIO_STREAM_READ_FNS`], in that constant's order (so the `[STREAMS]`
-/// text is harness-chosen and deterministic, whatever the facts hold).
+/// text is harness-chosen and deterministic, whatever the facts hold) —
+/// harness-core's one rule ([`harness_core::grants::stream_read_calls_in`]),
+/// which the test program's stream allowance reads too.
 fn stream_read_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str> {
-    unresolved_calls_of(&STDIO_STREAM_READ_FNS, facts, sources)
+    let files: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
+    harness_core::grants::stream_read_calls_in(facts, &files)
 }
 
 /// The names of `names` the unit's C calls: unresolved `call` refs from a
@@ -8419,6 +8422,53 @@ int add(int a, int b) { return a + b; }\n";
             call_ref("src/unit.c", "fread", false),
         ];
         facts
+    }
+
+    /// The translate request and the test program read one rule: the
+    /// stream-reading calls the request names (asked of the files it read,
+    /// the unit's include closure) are exactly harness-core's answer for
+    /// the unit (asked of the facts' closure), so a unit gets `[STREAMS]`
+    /// exactly when it reads a handed stream — the units whose test program
+    /// may make streams are those without the file grant.
+    #[test]
+    fn the_request_and_the_test_program_pick_the_same_stream_units() {
+        let fx = fixture("streams-same-rule");
+        let root = fx.target.root.canonicalize().unwrap();
+        let header = call_ref("src/unit.h", "ungetc", false);
+        let cases: Vec<Vec<harness_core::facts::RefRecord>> = vec![
+            Vec::new(),
+            vec![call_ref("src/unit.c", "fread", false)],
+            vec![header.clone()],
+            vec![call_ref("src/other.c", "fgets", false)],
+            vec![call_ref("src/unit.c", "fgetc", true)],
+            vec![
+                call_ref("src/unit.c", "clearerr", false),
+                call_ref("src/unit.c", "feof", false),
+                header,
+            ],
+            vec![
+                call_ref("src/unit.c", "getc", false),
+                call_ref("src/unit.c", "fopen", false),
+            ],
+        ];
+        for refs in cases {
+            let mut facts = fx.facts.clone();
+            facts.refs = refs.clone();
+            let sources = read_sources(&root, &fx.target, &facts, fx.unit()).unwrap();
+            let request = stream_read_calls(&facts, &sources);
+            assert_eq!(
+                request,
+                harness_core::grants::stream_read_calls(&facts, fx.unit()),
+                "{refs:?}"
+            );
+            let grant = harness_core::grants::driver_grant(&facts, fx.unit());
+            let file = harness_core::grants::file_grant(&facts, fx.unit());
+            assert_eq!(
+                grant == harness_core::grants::DriverGrant::Streams,
+                !request.is_empty() && !file,
+                "{refs:?}"
+            );
+        }
     }
 
     /// The list: the eight C stream-reading functions, none of them in a

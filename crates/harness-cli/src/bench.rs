@@ -459,7 +459,13 @@ pub fn driver_state(
     let dependencies =
         harness_core::deps::now_or_none(ctx, facts, unit, harness_core::deps::Stand::OriginalC);
     Ok(
-        if v.is_fresh_green(&unit_source, &driver, dependencies.as_deref()) {
+        if v.is_fresh_green(
+            &unit_source,
+            &driver,
+            dependencies.as_deref(),
+            harness_core::grants::driver_grant(facts, unit)
+                == harness_core::grants::DriverGrant::Streams,
+        ) {
             "validated".into()
         } else {
             "stale".into()

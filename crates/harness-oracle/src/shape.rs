@@ -11,7 +11,9 @@
 //!   or on [`DRIVER_LIBC_ALLOWLIST`] (no file, env, time, dl, process or
 //!   syscall function is reachable) — or, for a unit with the file grant, on
 //!   [`DRIVER_FILE_ALLOWLIST`] (a few stdio file functions, used in the run's
-//!   own empty folder); and it may carry no weak reference or
+//!   own empty folder), or, for a unit handed a stream without the file
+//!   grant, on [`DRIVER_STREAM_ALLOWLIST`] (streams made in memory, which
+//!   such a test program must make); and it may carry no weak reference or
 //!   definition (a weak ref to a Rust-runtime symbol is the classic
 //!   "which side am I on?" probe);
 //! - **source lint** — [`harness_scan::lint_driver`] with the unit's symbols
@@ -20,6 +22,7 @@
 use crate::objsyms;
 use crate::projectmap::MAX_OBJECT_BYTES;
 use harness_core::error::Error;
+use harness_core::grants::DriverGrant;
 use harness_core::verdict::Check;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -266,6 +269,34 @@ pub(crate) const DRIVER_FILE_ALLOWLIST: LibcAllowlist = LibcAllowlist {
     libm: &[],
 };
 
+/// What the test program of a unit with the stream allowance
+/// ([`DriverGrant::Streams`]: its C reads a stream it is handed, and it has
+/// no file grant) may call besides [`DRIVER_LIBC_ALLOWLIST`]: make a stream
+/// in memory, close it, ask where it stands, and read it with the
+/// functions the unit's own C reads with
+/// ([`harness_core::grants::STDIO_STREAM_READ_FNS`]). No `fopen`,
+/// `tmpfile`, `fdopen`, `freopen`, `open_memstream`, `fseek`, `rewind` or
+/// `stdin`: such a test program reaches no file and no standard input.
+pub(crate) const DRIVER_STREAM_ALLOWLIST: LibcAllowlist = LibcAllowlist {
+    exact: &[
+        "fmemopen", "fclose", "ftell", "fread", "fgetc", "getc", "fgets", "ungetc", "feof",
+        "ferror", "clearerr",
+    ],
+    libm: &[],
+};
+
+/// The one function a stream-allowance test program must call: it makes
+/// the streams the unit reads.
+const STREAM_MAKER: &str = "fmemopen";
+
+/// The `driver-shape` refusal of a stream-allowance test program that never
+/// makes a stream ([`STREAM_MAKER`] not among its object's undefined
+/// symbols): one that hands the unit `stdout` or a null pointer checks
+/// nothing of its reading.
+pub(crate) const NO_STREAM_MADE: &str = "the unit reads a stream it is handed, and this test \
+                                         program never makes one — it must make its input \
+                                         streams in memory with fmemopen";
+
 impl LibcAllowlist {
     /// True when the (normalized) undefined name `name` may be referenced.
     pub(crate) fn allows(&self, name: &str) -> bool {
@@ -370,15 +401,18 @@ fn symbols_of(read: &objsyms::External) -> ObjectSymbols {
 
 /// The object half of the gate: violations of the `{main}`-only export
 /// rule, the undefined-symbol allowlist and the no-weak rule. With
-/// `file_grant` (the unit's C opens files) the test program may call
-/// [`DRIVER_FILE_ALLOWLIST`] too; without, every result is what it always
-/// was. `unit_symbols` is everything the unit exports as the link names it
-/// ([`harness_core::Unit::link_exports`]): its functions and its exported
-/// variables, which the test program may use as the program's own code does.
+/// [`DriverGrant::Files`] (the unit's C opens files) the test program may
+/// call [`DRIVER_FILE_ALLOWLIST`] too; with [`DriverGrant::Streams`] (its C
+/// reads a stream it is handed) it may call [`DRIVER_STREAM_ALLOWLIST`] and
+/// must call `fmemopen` ([`NO_STREAM_MADE`]); with [`DriverGrant::Plain`]
+/// every result is what it always was. `unit_symbols` is everything the
+/// unit exports as the link names it ([`harness_core::Unit::link_exports`]):
+/// its functions and its exported variables, which the test program may use
+/// as the program's own code does.
 pub(crate) fn object_violations(
     syms: &ObjectSymbols,
     unit_symbols: &[String],
-    file_grant: bool,
+    grant: DriverGrant,
 ) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(size) = syms.too_large {
@@ -422,7 +456,11 @@ pub(crate) fn object_violations(
         .filter(|n| {
             let allowed = unit_symbols.contains(n)
                 || DRIVER_LIBC_ALLOWLIST.allows(n)
-                || (file_grant && DRIVER_FILE_ALLOWLIST.allows(n));
+                || match grant {
+                    DriverGrant::Plain => false,
+                    DriverGrant::Files => DRIVER_FILE_ALLOWLIST.allows(n),
+                    DriverGrant::Streams => DRIVER_STREAM_ALLOWLIST.allows(n),
+                };
             !allowed
         })
         .map(String::as_str)
@@ -432,6 +470,9 @@ pub(crate) fn object_violations(
             "the driver references functions outside the unit and the driver libc allowlist: {}",
             not_allowed.join(", ")
         ));
+    }
+    if grant == DriverGrant::Streams && !syms.undefined.contains(STREAM_MAKER) {
+        out.push(NO_STREAM_MADE.to_string());
     }
     if !syms.weak.is_empty() {
         let weak: Vec<&str> = syms.weak.iter().map(String::as_str).collect();
@@ -557,11 +598,11 @@ mod tests {
         assert!(syms.undefined.contains("unit_buf"), "{syms:?}");
         let exports = vec!["unit_f".to_string(), "unit_buf".to_string()];
         assert_eq!(
-            object_violations(&syms, &exports, false),
+            object_violations(&syms, &exports, DriverGrant::Plain),
             Vec::<String>::new()
         );
         let functions_only = vec!["unit_f".to_string()];
-        let refused = object_violations(&syms, &functions_only, false);
+        let refused = object_violations(&syms, &functions_only, DriverGrant::Plain);
         assert!(
             refused.len() == 1 && refused[0].ends_with(": unit_buf"),
             "{refused:?}"
@@ -600,7 +641,7 @@ mod tests {
         assert!(syms.undefined.contains("unit_f"), "{syms:?}");
         assert!(syms.odd.is_empty(), "{syms:?}");
         assert!(
-            object_violations(&syms, &unit, false).is_empty(),
+            object_violations(&syms, &unit, DriverGrant::Plain).is_empty(),
             "{syms:?}"
         );
 
@@ -615,7 +656,7 @@ mod tests {
         let syms = object_symbols(&forged).expect("reads");
         assert!(!syms.odd.is_empty(), "{syms:?}");
         assert!(!syms.undefined.contains("printf"), "{syms:?}");
-        let v = object_violations(&syms, &unit, false);
+        let v = object_violations(&syms, &unit, DriverGrant::Plain);
         assert!(v.iter().any(|v| v.contains("not C identifiers")), "{v:?}");
         assert!(!shape_check(v, Vec::new()).passed);
 
@@ -639,7 +680,7 @@ mod tests {
         );
         let syms = object_symbols(&absolute).expect("reads");
         assert!(syms.defined.contains("absval"), "{syms:?}");
-        let v = object_violations(&syms, &unit, false);
+        let v = object_violations(&syms, &unit, DriverGrant::Plain);
         assert!(v.iter().any(|v| v.contains("absval")), "{v:?}");
 
         // An object over the cap is refused unread.
@@ -649,7 +690,7 @@ mod tests {
             .expect("sparse object");
         let syms = object_symbols(&big).expect("sized");
         assert_eq!(syms.too_large, Some(MAX_OBJECT_BYTES + 1));
-        let v = object_violations(&syms, &unit, false);
+        let v = object_violations(&syms, &unit, DriverGrant::Plain);
         assert!(
             v.len() == 1 && v[0].contains("larger than the 64 MiB"),
             "{v:?}"
@@ -691,7 +732,7 @@ mod tests {
             odd: BTreeSet::new(),
             too_large: None,
         };
-        assert!(object_violations(&clean, &unit, false).is_empty());
+        assert!(object_violations(&clean, &unit, DriverGrant::Plain).is_empty());
 
         let bad = ObjectSymbols {
             defined: set(&["main", "helper", "table"]),
@@ -700,7 +741,7 @@ mod tests {
             odd: BTreeSet::new(),
             too_large: None,
         };
-        let v = object_violations(&bad, &unit, false);
+        let v = object_violations(&bad, &unit, DriverGrant::Plain);
         assert_eq!(v.len(), 3, "{v:?}");
         assert!(v[0].contains("helper, table"), "{v:?}");
         assert!(v[1].contains("fopen, getenv"), "{v:?}");
@@ -710,7 +751,8 @@ mod tests {
             defined: BTreeSet::new(),
             ..clean
         };
-        assert!(object_violations(&no_main, &unit, false)[0].contains("must define `main`"));
+        assert!(object_violations(&no_main, &unit, DriverGrant::Plain)[0]
+            .contains("must define `main`"));
     }
 
     /// The file functions are allowed only to the test program of a unit
@@ -730,8 +772,8 @@ mod tests {
             too_large: None,
         };
         let all = syms(&files);
-        assert!(object_violations(&all, &unit, true).is_empty());
-        let refused = object_violations(&all, &unit, false);
+        assert!(object_violations(&all, &unit, DriverGrant::Files).is_empty());
+        let refused = object_violations(&all, &unit, DriverGrant::Plain);
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert!(
             refused[0].starts_with(
@@ -741,17 +783,97 @@ mod tests {
             "{refused:?}"
         );
         for chk in ["__fread_chk", "__fgets_chk"] {
-            assert!(object_violations(&syms(&[chk]), &unit, true).is_empty());
-            assert!(!object_violations(&syms(&[chk]), &unit, false).is_empty());
+            assert!(object_violations(&syms(&[chk]), &unit, DriverGrant::Files).is_empty());
+            assert!(!object_violations(&syms(&[chk]), &unit, DriverGrant::Plain).is_empty());
         }
         for never in [
             "stat", "open", "mkdir", "chmod", "tmpfile", "stdin", "__stdinp", "fscanf", "opendir",
             "unlink", "getenv", "fopenf",
         ] {
-            let v = object_violations(&syms(&[never]), &unit, true);
+            let v = object_violations(&syms(&[never]), &unit, DriverGrant::Files);
             assert_eq!(v.len(), 1, "{never}: {v:?}");
             assert!(v[0].ends_with(never), "{v:?}");
         }
+    }
+
+    /// A unit handed a stream without the file grant: its test program may
+    /// make streams in memory and read them, nothing more, and must make
+    /// one; a plain unit's and a file unit's rules are what they were.
+    #[test]
+    fn a_stream_units_test_program_makes_its_streams_in_memory() {
+        let unit = vec!["unit_f".to_string()];
+        let syms = |names: &[&str]| ObjectSymbols {
+            defined: set(&["main"]),
+            undefined: set(names),
+            weak: BTreeSet::new(),
+            odd: BTreeSet::new(),
+            too_large: None,
+        };
+        let allowed = [
+            "fmemopen", "fclose", "ftell", "fread", "fgetc", "getc", "fgets", "ungetc", "feof",
+            "ferror", "clearerr", "printf", "unit_f",
+        ];
+        assert!(object_violations(&syms(&allowed), &unit, DriverGrant::Streams).is_empty());
+        // The reading functions are harness-core's one list, nothing more.
+        let reading: Vec<&str> = ["fmemopen", "fclose", "ftell"]
+            .into_iter()
+            .chain(harness_core::grants::STDIO_STREAM_READ_FNS)
+            .collect();
+        assert_eq!(DRIVER_STREAM_ALLOWLIST.exact, reading.as_slice());
+        for chk in ["__fread_chk", "__fgets_chk"] {
+            assert!(
+                object_violations(&syms(&["fmemopen", chk]), &unit, DriverGrant::Streams)
+                    .is_empty()
+            );
+        }
+        // Still refused: a file, standard input, moving within a stream.
+        for never in [
+            "fopen",
+            "tmpfile",
+            "fdopen",
+            "freopen",
+            "open_memstream",
+            "fseek",
+            "rewind",
+            "stdin",
+            "__stdinp",
+            "remove",
+        ] {
+            let v = object_violations(&syms(&["fmemopen", never]), &unit, DriverGrant::Streams);
+            assert_eq!(v.len(), 1, "{never}: {v:?}");
+            assert!(v[0].ends_with(&format!("allowlist: {never}")), "{v:?}");
+        }
+        // Without the allowance fmemopen is refused, as before.
+        for grant in [DriverGrant::Plain, DriverGrant::Files] {
+            let v = object_violations(&syms(&["fmemopen", "unit_f"]), &unit, grant);
+            assert_eq!(
+                v,
+                [
+                    "the driver references functions outside the unit and the driver libc \
+                  allowlist: fmemopen"
+                ],
+                "{grant:?}"
+            );
+        }
+        // A plain unit's test program is not asked to make a stream.
+        assert!(object_violations(&syms(&["printf"]), &unit, DriverGrant::Plain).is_empty());
+        // With the allowance, one that never makes a stream (it hands the
+        // unit stdout) is refused in one plain sentence, which reaches the
+        // check's detail.
+        let v = object_violations(
+            &syms(&["unit_f", "__stdoutp", "fread", "printf"]),
+            &unit,
+            DriverGrant::Streams,
+        );
+        assert_eq!(v, [NO_STREAM_MADE], "{v:?}");
+        assert_eq!(
+            NO_STREAM_MADE,
+            "the unit reads a stream it is handed, and this test program never makes one — it \
+             must make its input streams in memory with fmemopen"
+        );
+        let check = shape_check(v, Vec::new());
+        assert!(!check.passed);
+        assert_eq!(check.detail, NO_STREAM_MADE);
     }
 
     #[test]

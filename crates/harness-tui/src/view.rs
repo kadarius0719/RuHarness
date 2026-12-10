@@ -11139,6 +11139,75 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(app.files.units[i].state, UnitState::TestProgramStale);
     }
 
+    /// A piece handed a stream whose test program was checked before test
+    /// programs could make streams, drawn at 80 columns: its row and card
+    /// say its test program is out of date, and its Next step makes it
+    /// again — also once a try at its Rust was made with the old one.
+    #[test]
+    fn a_stream_pieces_old_test_program_reads_out_of_date_at_80_columns() {
+        let mut app = app_of("targets/zopfli", "stream-old-80");
+        app.chat_on = true;
+        app.chat.bins = Ok(crate::chat::runtime::Binaries {
+            claude: "/bin/sh".into(),
+            mcp: "/bin/sh".into(),
+        });
+        crate::app::asks::tests::stream_piece_with_old_test_program(&mut app, "u-cache");
+        app.select(Selection::Unit("u-cache".into()));
+        // At 80 columns: the card's title and state line say it, the Next
+        // line (its last words wrapped) leads to the test program, and the
+        // status line under the panes says it too. The Files pane has no
+        // room for the row's word beside the name.
+        let screen = text(&render(&mut app, 80, 30));
+        for words in [
+            "u-cache · test program out of date",
+            "◇ u-cache test program out of date",
+            "Step 6 of 8: Test program",
+            "Next: Make the test program again — ask in chat —",
+            "u-cache: one piece of the program; test program out of date.",
+        ] {
+            assert!(screen.contains(words), "{words}: {screen}");
+        }
+        assert!(!screen.contains("Migrate"), "{screen}");
+        // Wider, the row's whole word.
+        let screen = text(&render(&mut app, 160, 40));
+        assert!(
+            screen.contains("◇ u-cache test program out of date "),
+            "{screen}"
+        );
+        // A try at its Rust made with the old test program: still its test
+        // program first, never Migrate (which the chat would refuse).
+        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+        let dir = harness_core::attempts::attempt_dir(&ledger, "u-cache", "a-0123456789ab");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = crate::app::asks::tests::finished_rust_try("u-cache", "a-0123456789ab");
+        r.outcome = "red".into();
+        r.store(&dir).unwrap();
+        app.reload(true);
+        let i = app
+            .snapshot
+            .units
+            .iter()
+            .position(|u| u.unit.id == "u-cache")
+            .unwrap();
+        assert_eq!(app.files.units[i].state, UnitState::RustTried);
+        let screen = text(&render(&mut app, 80, 30));
+        assert!(
+            screen.contains("Next: Make the test program again — ask in chat —"),
+            "{screen}"
+        );
+        assert!(screen.contains("◐ u-cache Rust tried"), "{screen}");
+        assert!(!screen.contains("migrate it again"), "{screen}");
+        // Accepted once, then red on a re-check (the check refuses its old
+        // test program): its test program first too.
+        app.files.units[i].state = UnitState::Failing;
+        let screen = text(&render(&mut app, 80, 30));
+        assert!(
+            screen.contains("Next: Make the test program again — ask in chat —"),
+            "{screen}"
+        );
+        assert!(!screen.contains("migrate it again"), "{screen}");
+    }
+
     /// A unit with no test program says "No Rust yet" and leads to its test
     /// program (§9.4): its Next step, its menu's first item, Migrate greyed
     /// saying why; the project's Next step opens it. Once it has one, the
