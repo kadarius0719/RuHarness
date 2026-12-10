@@ -1325,6 +1325,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   - *`u-scanners` moved.* Its test program (yesterday's answer, replayed at no cost)
     accepted by the fixed judge in 30 s; its Rust green on the first translation, 10 min,
     $6.55; accepted by the run.
+  - *A real compaction survived (10:13 PST, `u-inlines-references`, piece 3).* Its Rust
+    went green on the repair; 38 seconds later, while the chat wrote its closing words,
+    Claude Code compacted (the same moment that ended the second run). The pane showed
+    the one line "Claude Code says: this chat's memory was full — it goes on from its own
+    summary of the conversation", the reply ended two seconds later, the run accepted the
+    piece (23 min 14 s, $13.41) and started piece 4. Yesterday's fix holds on the real
+    thing.
   - *`u-houdini_html_u` not moved, and the run went on* (the first real use of "going
     on"): 25 min, $13.71. The piece is the table of 2,125 HTML entities. The chat's first
     Rust came after 19 minutes and one "the reply hit the output limit"; it had packed the
