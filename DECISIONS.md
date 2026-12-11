@@ -5933,5 +5933,35 @@ its file and its command, which is how the hand-off is answered here.
   try it asked for. A run does not take such a piece; whether it should, with a guard
   against paying twice for a piece no model can answer, is open.
 
+**As built and proved (2026-12-11, a857865d).** Built by an Opus helper from the design
+above, reviewed line by line, all checks passing here (scan 110, llm 299, oracle 567, cli
+154, mcp 96, cockpit 749 tests). No existing request fixture, pinned digest or recorded id
+changed. The rule is `harness-scan/src/tables.rs`; harness-llm now depends on harness-scan
+(no new outside crate).
+- *The proof, on a scratch copy of the person's cmark through the Opus hand-off:* the old
+  unanswered try set aside; the new request for `u-houdini_html_u` is 40 KB where it was
+  182 KB, with both tables named in `[TABLES]` and their values hidden; the answer is
+  4,571 bytes (3.8 KB of logic); the judge said green on the first translation, all eight
+  checks (119,682 bytes of test-program output identical, the whole program identical on
+  its three samples, the memory checkers clean). The crate holds `tables.rs` (150 KB) and
+  the `lib.rs` that declares it. An independent reading of the C file and of `tables.rs`
+  found both tables identical, 2,125 and 20,220 values. Against 25 minutes, $13.71 and no
+  result on the person's third run.
+- *Where the build corrected the design:* the design said the bug-planting step could look
+  for tables in the piece's `.c` files alone, because a narrower list could only carry
+  fewer tables. That was wrong: the checks for a `#define` or a second table of the same
+  name look across files, so leaving files out can carry more. The step now reads the same
+  files the request shows.
+- *Added by the build, each on the safe side:* a `typedef` in the piece's files of a word
+  of the table's type refuses it (a header's own `typedef unsigned char uint8_t;` too); a
+  C name of underscores only is refused; the cockpit's card says "Tables: 2 copied from
+  the C by the harness (22,345 values)" under "Where it stands".
+- *Known and left, beyond point 6:* a table in a header with an include guard sits inside
+  `#ifndef` and is not carried (likely the first thing another program will want; the
+  whole-file guard is a case that can be recognised exactly); a size written as a macro
+  name (`table[TABLE_SIZE]`) is not carried; a `-D` on the compiler's command line is
+  never seen by the rule; a hand edit refuses a `tables.rs` that is not today's text, so
+  the day the format changes that check must also accept the old writer's text.
+
 **Seen on the person's own project on 2026-12-11:** the one Re-check for everything behind
 (10 pieces, green, 59 seconds); cmark at 16 of 18.

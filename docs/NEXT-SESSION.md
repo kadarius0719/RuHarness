@@ -1516,16 +1516,19 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   chat to finish it" and a run could take such a piece (with a guard, or it re-spends on
   a piece that cannot be answered). *The effort question is moot:* the session's effort
   read "xhigh" (`get_session`), so the tables design started without asking again.
-  *Tables: designed and at the builder (2026-12-11, 14:35 PST).* The design is DECISIONS
-  2026-12-11 (exact or nothing; 512 values or more; `src/tables.rs` the harness's own;
-  `[TABLES]` in the migrate request, `/* N values not shown */` in both requests; the
-  rule in `harness-scan/src/tables.rs`, so harness-llm now depends on harness-scan). An
-  Opus builder works from ea3c87eb in its own worktree; when it reports: review the diff
-  and run the gates here, cherry-pick, push, then the proof on a scratch copy of the
-  person's cmark through the Opus hand-off (`migrate u-houdini_html_u --provider external
-  --model claude-opus-5-5 --promote`; expect a request near 34 KB and a green first
-  translation), then the as-built note under the decision, then the person's steps: pull,
-  build, Space on `u-houdini_html_u` (Drop it), then one run for the last pieces.
+  *Tables: DONE and proved (2026-12-11, a857865d).* Design, as-built note and proof are
+  DECISIONS 2026-12-11: on the scratch copy `$S/w11/cmark-map` `u-houdini_html_u` went
+  green on the first translation through the Opus hand-off (request 40 KB from 182 KB,
+  answer 4.6 KB, all eight checks; the copied tables compared with the C by a second
+  reading: identical). The scratch copy now has both of cmark's last pieces green.
+  **The person's steps (given 2026-12-11, 15:05 PST):** quit, pull, build, start; select
+  `u-houdini_html_u`, Space, "Drop it"; then the run from the tool row, which takes
+  `u-houdini_html_u` and `u-blocks`; at its end the Re-check if offered. Expect 18 of 18.
+  Read the diary and what they send: this is the first time today's four changes (streams
+  in test programs, the narrower format rule, the lint attribute, the tables) meet their
+  real chat. *If `u-blocks` fails in their chat where the hand-off passed,* read the
+  refusal's reason in `*/traces/chat/*.request.json` `[EVIDENCE]` first.
+  *Next for tables, when another program asks for it:* the include-guarded header.
   Then, to finish cmark at 18 of 18 with one more run: (a) DONE 2026-12-10: test programs that make a stream, proved on
   `u-blocks`; (b) tables carried by the harness (designed at high effort: the person was
   asked for the switch four times on 2026-12-10 and has not answered; do not ask again
