@@ -124,6 +124,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-09 — **A plan run goes on past one piece's trouble; a piece's test links what the piece needs** — the first real run stopped at a variable another piece defines: the run's new stop rule, a new chat per piece, `needs` / `uses_variables` / `uses_functions`, the check before any model is asked.
 - 2026-12-09 — **What the second real run showed: the chat's own summary, a mutation check unfair to tables, and "needs attention" on pieces just accepted** — the runtime's compaction is its own message; a green piece is accepted whatever its chat does next; a table entry is mutated by flipping every bit; a "no test program" answer binds only under the rules it was given under; `done · re-check due`; the run's report is the cockpit's own record.
 - 2026-12-10 — **What the third real run showed: one Re-check for everything behind, the model's own words on a piece not moved, a stream a piece is handed, tables the harness should carry** — the first run to reach its own end (8 accepted, 2 not moved, $81.77); both failures traced to the harness, each with its decision; the order proposed for getting to other people
+- 2026-12-11 — **Tables carried by the harness: the design** — which C tables the harness copies into a piece's crate itself (exact or nothing, 512 values or more), where they live, what the model is shown, and what was left out on purpose; and a try an earlier chat left gets a key to press
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5855,3 +5856,82 @@ the compiler cannot check, a folder that builds with `cargo build`); other peopl
 
 **Not seen on a real run yet:** the pause at the usage limit; the report card on the
 person's screen; the one Re-check on their own project.
+
+## 2026-12-11 — Tables carried by the harness: the design
+
+**Context.** Decision 6 of 2026-12-10 proved the idea on a scratch copy and left the design
+open. The design was made on 2026-12-11 from a map of the code as it is (where the request's
+C is assembled, which files of a piece's crate the harness owns, what binds a try to its
+files) and handed to an Opus builder the same day. This entry is the design; an as-built
+note follows it once the build is in and proved on `u-houdini_html_u`.
+
+**1. Exact or nothing.** A table is carried only when the conversion is provably exact;
+everything else stays in the request as it is today. A table is a file-scope `static const`
+array, one dimension, of a fixed-width integer type, whose initializer is nothing but
+integer literals (a leading minus allowed), all of which fit the Rust type, with the
+declared size equal to the count. Refused, each on purpose: a file that does not parse
+cleanly; a definition inside a preprocessor conditional or a function; `long`, `unsigned
+long` and `size_t` (their width depends on the platform); `char` with a value above 127
+(its sign depends on the platform); designators, nested braces, names, casts; two tables
+of the piece whose names differ only by case; a `#define` anywhere in the piece's files of
+the table's name, of `static`, of `const` or of a word of its type.
+- Why not strings and arrays of structs now: the case in hand is integers, and each
+  further kind needs its own proof of exactness. The person's rule: prove, then widen.
+- Why not a non-`static` table: its name is a symbol other pieces link to, and the Rust
+  then has to export it; a different change.
+
+**2. 512 values or more.** Counted on what is at hand: the test programs' largest integer
+table has 259 values, the person's lz4 128, cmark has many of exactly 256 (one entry per
+byte value) and four above a thousand (the two entity tables and the two case-folding
+tables). A table of up to 256 entries is a few lines a model copies well, and the request
+stays whole; above that the copying becomes the answer. 512 keeps every recorded answer,
+fixture and id in the repository as it is, and takes the four that matter.
+
+**3. Where they live: a third file of the harness's own, `src/tables.rs`.** Like `lib.rs`
+(and `sys.rs` of a file piece) it is written by the harness whenever the crate is, and a
+try stays exactly `logic.rs` and `ffi.rs`. `lib.rs` gains one line, `mod tables;`, only for
+a piece that has tables. The names are the C names in upper case, `pub(crate) static`, used
+as `crate::tables::NAME`. The file begins with its format number and allows unused items,
+so an older Rust of the piece that carries its own copy still builds beside it.
+- Why not appended to the model's file, as the spike did: the try's own files would then
+  hold text no model wrote, and a hand edit would open 125 KB of numbers.
+- No new field in a try's record: the candidate's digest already covers every file under
+  `src/`, so a try is bound to the tables it was judged with.
+
+**4. What the model is shown.** In `[C SOURCE]` the values are replaced by
+`/* N values not shown */`; a `[TABLES]` section, present only for such a piece, names each
+table's Rust path, type and count, its C declaration and its first six values, and says
+they are provided and not to be written. The hash that binds a try to its C stays over the
+real bytes. The test-program request hides the values the same way.
+- Why the test program is not shown them either: the Rust table can no longer differ from
+  the C's, so a test need not catch a wrong entry; it has to exercise the logic. For the
+  same reason the mutation step no longer plants a bug inside a carried table.
+- Watch: if a test program made without the values turns out weak on a real piece, show
+  them in that request again (one line).
+
+**5. A hand edit.** `tables.rs` must be what the harness writes; `lib.rs` may be either
+form, because a piece accepted before this change (cmark's `u-utf8`, whose case-folding
+tables are large) has the old `lib.rs` and no `tables.rs`, and must stay editable. Nothing
+rewrites an accepted crate: such a piece keeps passing its re-checks as it is.
+
+**6. Known and left.** A "Make faster" or "Modify" of a Rust that carries its own copy of
+the tables shows that copy in the request and gets it written out again; a table inside a
+function, or one behind `#if`, is not carried; an `.inc` file is not searched for places to
+plant a bug at all (true before this change too: only the piece's `.c` files are); if the
+table file's format ever changes, a replay of a try recorded under format 1 needs the old
+writer kept (the first line of the file says which).
+
+**7. A try an earlier chat left gets a key to press (built and on main the same day).**
+The person's screen showed `u-houdini_html_u` "waiting for your answer" with a Next step
+naming `…/traces/chat/<key>.response.json` and "run the same migrate command again". Nobody
+at the cockpit has that answer to write. For a try a chat asked for that no chat is
+answering now, the Next step reads "Drop the try an earlier chat left unfinished, then ask
+again — press Space", and Space opens the Drop dialog. A try the command line left keeps
+its file and its command, which is how the hand-off is answered here.
+- Left for a builder: the row and the title still say "waiting for your answer" of such a
+  try; and one step would do where there are now two, since the chat's same ask resumes a
+  try it asked for. A run does not take such a piece; whether it should, with a guard
+  against paying twice for a piece no model can answer, is open.
+
+**Seen on the person's own project on 2026-12-11:** the one Re-check for everything behind
+(10 pieces, green, 59 seconds); cmark at 16 of 18.

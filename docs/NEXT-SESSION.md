@@ -1516,6 +1516,16 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   chat to finish it" and a run could take such a piece (with a guard, or it re-spends on
   a piece that cannot be answered). *The effort question is moot:* the session's effort
   read "xhigh" (`get_session`), so the tables design started without asking again.
+  *Tables: designed and at the builder (2026-12-11, 14:35 PST).* The design is DECISIONS
+  2026-12-11 (exact or nothing; 512 values or more; `src/tables.rs` the harness's own;
+  `[TABLES]` in the migrate request, `/* N values not shown */` in both requests; the
+  rule in `harness-scan/src/tables.rs`, so harness-llm now depends on harness-scan). An
+  Opus builder works from ea3c87eb in its own worktree; when it reports: review the diff
+  and run the gates here, cherry-pick, push, then the proof on a scratch copy of the
+  person's cmark through the Opus hand-off (`migrate u-houdini_html_u --provider external
+  --model claude-opus-5-5 --promote`; expect a request near 34 KB and a green first
+  translation), then the as-built note under the decision, then the person's steps: pull,
+  build, Space on `u-houdini_html_u` (Drop it), then one run for the last pieces.
   Then, to finish cmark at 18 of 18 with one more run: (a) DONE 2026-12-10: test programs that make a stream, proved on
   `u-blocks`; (b) tables carried by the harness (designed at high effort: the person was
   asked for the switch four times on 2026-12-10 and has not answered; do not ask again
