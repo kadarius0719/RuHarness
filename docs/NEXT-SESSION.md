@@ -1497,12 +1497,26 @@ The session rehearsed the loading on scratch copies, by command and in the headl
     output still comes from the piece under test, and the mutation step still plants
     its bugs in that piece alone. It would have saved six turns here and makes the test
     programs of renderers and writers far simpler (parse a document, render it).
-  **Next, in order:** (0) The person has their steps (2026-12-10, 11:45 PST, repeated
-  14:40): quit, pull, build, start; Accept `u-utf8`; Enter on the tool row and "Re-check
-  the … pieces not yet checked"; no new run yet (it would spend about $14 on
-  `u-houdini_html_u` and fail again; `u-blocks` alone can be done from its row: Space for
-  the test program, Space for the Rust, Space to accept). Then, to finish cmark at 18 of
-  18 with one more run: (a) DONE 2026-12-10: test programs that make a stream, proved on
+  **Next, in order:** (0) DONE by the person 2026-12-11 (their screenshot, 13:50 PST): on
+  today's build, `u-utf8` accepted, "Re-check 10 pieces — GREEN (59 s)" (the one-step
+  Re-check, first time on their own project), cmark at 16 of 18. Left: `u-blocks` ("Rust
+  tried"; they were told they can do it from its row or by a run, which takes only it: a
+  run leaves a piece with an unfinished try alone, `before_rust()` does not hold for
+  `Waiting`) and `u-houdini_html_u` (its unanswered try stays until tables are built:
+  dropped earlier, a run would take the piece and spend about $14 failing again).
+  *Fixed from that screenshot:* the card of a piece whose try an earlier chat left told
+  the person to write `…/traces/chat/<key>.response.json` and "run the same migrate
+  command again"; it now reads "Next: Drop the try an earlier chat left unfinished, then
+  ask again — press Space" and Space opens the Drop dialog (`LEFT_BY_A_CHAT_NEXT`,
+  `next.rs`; the command line's own try keeps its file and command). The run's reason
+  ends "(its card offers to drop it and ask again)". *Left, for a builder after the
+  tables:* the row, the title and the hint line still say "waiting for your answer" of
+  such a try; and the better step is one, not two: the chat's same ask resumes a
+  chat-asked try (`waits_on_chat_tries`, `asks.rs`), so the Next step could be "ask the
+  chat to finish it" and a run could take such a piece (with a guard, or it re-spends on
+  a piece that cannot be answered). *The effort question is moot:* the session's effort
+  read "xhigh" (`get_session`), so the tables design started without asking again.
+  Then, to finish cmark at 18 of 18 with one more run: (a) DONE 2026-12-10: test programs that make a stream, proved on
   `u-blocks`; (b) tables carried by the harness (designed at high effort: the person was
   asked for the switch four times on 2026-12-10 and has not answered; do not ask again
   unprompted, start when they say; `u-houdini_html_u` waits for it, and its unanswered

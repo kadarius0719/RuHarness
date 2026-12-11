@@ -19,6 +19,13 @@ use harness_core::perf::budget::{self, Assessment, Reading, Unjudged, WorkloadRe
 pub const CHAT_ANSWERING_NEXT: &str = "the chat is answering — nothing to do; Esc in the chat \
                                        stops it";
 
+/// The Next step of a piece (or its try) whose try a chat asked for and
+/// left unanswered, when no chat answers it now (the cockpit was started
+/// again, or the chat ended its reply first): the person has no answer to
+/// write, so Space opens the try's Drop dialog.
+pub const LEFT_BY_A_CHAT_NEXT: &str =
+    "drop the try an earlier chat left unfinished, then ask again";
+
 /// What to do now, in words, and the menu item that does it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Advice {
@@ -557,6 +564,12 @@ impl App {
             };
         }
         match self.pending_answer(unit) {
+            // A try an earlier chat asked for and left: no chat answers it
+            // now and the person has no answer to write, so the way on is
+            // its Drop dialog — the piece's own Next step asks again after.
+            Some((w, _)) if w.record.requester.is_some() => {
+                advice(LEFT_BY_A_CHAT_NEXT, Some(Action::Act(Act::DropTry)))
+            }
             // The command line's try: its answer is the person's (the chat
             // answers only its own tries).
             Some((w, path)) => {

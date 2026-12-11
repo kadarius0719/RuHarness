@@ -778,8 +778,8 @@ fn a_stale_plan_stops_and_a_try_in_progress_goes_on() {
         run.not_moved,
         [(
             "u-cache".to_string(),
-            "the chat ended its reply before answering — its try is unfinished (open the piece \
-             to answer it or drop the try)"
+            "the chat ended its reply before answering — its try is unfinished (its card \
+             offers to drop it and ask again)"
                 .to_string()
         )]
     );
@@ -2298,7 +2298,7 @@ fn each_piece_goes_to_a_new_chat_and_the_old_ones_permissions_end() {
     assert!(logged(
         &a,
         "the plan run: u-cache was not moved — the chat ended its reply before answering — its \
-         try is unfinished (open the piece to answer it or drop the try) (1 min 54 s, $1.45)"
+         try is unfinished (its card offers to drop it and ask again) (1 min 54 s, $1.45)"
     ));
     // Piece 2: a new chat — the first one's permissions gone with it.
     assert_eq!(a.plan_run_step(quiet()), Command::None);

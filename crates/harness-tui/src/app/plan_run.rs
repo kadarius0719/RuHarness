@@ -220,7 +220,7 @@ const FOREIGN_TROUBLE: &str = "a message the cockpit did not send reached it";
 /// waiting for its answer (with the chat's words after it when it said
 /// any: ` — it said: “…”`).
 pub const UNANSWERED_REASON: &str = "the chat ended its reply before answering — its try is \
-                                     unfinished (open the piece to answer it or drop the try)";
+                                     unfinished (its card offers to drop it and ask again)";
 
 /// Why a piece is not moved when its chat asked for nothing (with the
 /// chat's words after it when it said any).

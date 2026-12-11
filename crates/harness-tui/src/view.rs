@@ -14406,6 +14406,66 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         std::fs::write(traces.join("0badf00d.request.json"), "{}").unwrap();
     }
 
+    /// The same try as a chat asked for it: its record carries the chat's
+    /// label and its request waits under the chat's own traces folder.
+    fn chat_left_try(app: &App, unit: &str, id: &str) {
+        waiting_try(app, unit, id, false);
+        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+        let dir = harness_core::attempts::attempt_dir(&ledger, unit, id);
+        let mut record = harness_core::attempts::AttemptRecord::load(&dir).unwrap();
+        record.requester = Some(harness_core::attempts::REQUESTER_CHAT.into());
+        record.schema_version = harness_core::attempts::schema_version_for(Some("chat"));
+        record.store(&dir).unwrap();
+        let traces = ledger.unit_dir(unit).join("traces");
+        let chat = traces.join(harness_core::attempts::CHAT_TRACES);
+        std::fs::create_dir_all(&chat).unwrap();
+        // Posed after its record was written, as a try's question is: an
+        // older request is not the try's (`harness_core::waiting`).
+        std::fs::remove_file(traces.join("0badf00d.request.json")).unwrap();
+        std::fs::write(chat.join("0badf00d.request.json"), "{}").unwrap();
+    }
+
+    /// The person's screen of 2026-12-11 (u-houdini_html_u after a run
+    /// whose chat ended its reply first, the cockpit started again): a try
+    /// a chat asked for and left has no answer the person could write, so
+    /// its Next step names no file and no command — it offers the try's
+    /// Drop dialog, and Space opens it. Read at 80 columns.
+    #[test]
+    fn a_try_an_earlier_chat_left_offers_its_drop_not_a_file() {
+        let mut app = app_of("targets/zopfli", "chat-left-try");
+        crate::app::asks::tests::give_test_program(&mut app, "u-cache");
+        let id = "a-0000000000e1";
+        chat_left_try(&app, "u-cache", id);
+        assert!(app.reload(true));
+        let unit = Selection::Unit("u-cache".into());
+        app.select(unit.clone());
+        let next = app.advice(&unit).unwrap();
+        assert_eq!(next.text, crate::next::LEFT_BY_A_CHAT_NEXT);
+        assert_eq!(next.action, Some(crate::menu::Action::Act(Act::DropTry)));
+        let screen = text(&render(&mut app, 80, 40));
+        let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat = flat.replace("│ │", "").replace("││", "");
+        assert!(
+            flat.contains("Next: Drop the try an earlier chat left unfinished"),
+            "{screen}"
+        );
+        assert!(!screen.contains("response.json"), "{screen}");
+        assert!(!screen.contains("migrate command"), "{screen}");
+        // The try's own row says the same.
+        let sel = Selection::Attempt("u-cache".into(), id.into());
+        assert_eq!(
+            app.advice(&sel).unwrap().text,
+            crate::next::LEFT_BY_A_CHAT_NEXT
+        );
+        // Space on the piece opens the Drop dialog of that try.
+        app.select(unit);
+        app.space();
+        let Mode::Dialog(c) = &app.mode else {
+            panic!("the Drop dialog")
+        };
+        assert_eq!(c.title, "Drop u-cache's waiting try?");
+    }
+
     /// The screens of the person's run (u-lz4frame, both kinds of try):
     /// while the cockpit's chat answers a piece's open hand-off, every
     /// place that names the piece says the chat is answering — the tree
