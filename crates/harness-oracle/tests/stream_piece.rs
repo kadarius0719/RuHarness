@@ -133,7 +133,7 @@ fn stream_target(root: &Path, driver: &str) -> (TargetContext, Unit) {
     );
     write(
         &crate_dir.join("src/lib.rs"),
-        harness_llm::candidate_lib_rs(false),
+        &harness_llm::candidate_lib_rs(false, false),
     );
     write(&crate_dir.join("src/logic.rs"), LOGIC_RS);
     write(&crate_dir.join("src/ffi.rs"), FFI_RS);

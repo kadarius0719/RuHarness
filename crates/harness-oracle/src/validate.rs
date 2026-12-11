@@ -472,6 +472,30 @@ fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, E
     }
 }
 
+/// Every mutation site of the unit's `.c` files (`(repo-relative, bytes)`),
+/// less those inside a constant table the harness carries out of the files
+/// its requests show (`shown`, the include closure;
+/// [`harness_scan::carried_tables`]). Such a table is copied into the
+/// Rust by the harness, value for value, and its values are never shown to
+/// the test program's model: a planted bug in it tests for a miscopy that
+/// can no longer happen. A unit without such a table gets exactly the
+/// sites it always got.
+fn mutation_sites(
+    unit_c: &[(String, Vec<u8>)],
+    shown: &[(String, Vec<u8>)],
+) -> Result<Vec<harness_core::driver::Mutant>, Error> {
+    let files: Vec<(&str, &[u8])> = shown
+        .iter()
+        .map(|(rel, bytes)| (rel.as_str(), bytes.as_slice()))
+        .collect();
+    let tables = harness_scan::carried_tables(&files);
+    let mut all = Vec::new();
+    for (rel, bytes) in unit_c {
+        all.extend(harness_scan::mutants(rel, bytes)?);
+    }
+    Ok(harness_scan::tables::outside_tables(all, &tables))
+}
+
 /// Everything the checks share.
 struct Ctx<'a> {
     target: &'a TargetContext,
@@ -779,11 +803,23 @@ impl Ctx<'_> {
         pinned: &DriverRun,
         policy: &harness_core::config::DriverPolicy,
     ) -> Result<(MutationStats, Check), Error> {
-        let mut all = Vec::new();
+        let mut unit_c = Vec::with_capacity(self.unit_c.len());
         for (rel, path) in self.unit_c {
             let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-            all.extend(harness_scan::mutants(rel, &bytes)?);
+            unit_c.push((rel.clone(), bytes));
         }
+        // The files the unit's requests show (its include closure, as
+        // `unit_source` reads them): the tables the harness carries are
+        // judged over exactly these, as the request judges them.
+        let root = self.confined.target_root;
+        let mut shown = Vec::new();
+        for rel in self.facts.include_closure(&self.unit.files) {
+            let path = root.join(&rel);
+            let bytes =
+                harness_core::ledger::read_regular(&path, harness_core::sources::MAX_SOURCE_BYTES)?;
+            shown.push((rel, bytes));
+        }
+        let all = mutation_sites(&unit_c, &shown)?;
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         let sampled = sample_mutants(&all, &self.unit.symbols, max);
@@ -1106,6 +1142,50 @@ ld.lld: error: undefined symbol: DEFAULT_MEM_ALLOCATOR\n\
 >>> referenced by node.c\n\
 >>>               /p/migration/build/u-node/test-link/obj/002-node.o:(cmark_node_new)\n\
 clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+
+    /// A unit without a carried table gets exactly the mutants it always
+    /// got (zopfli's `katajainen.c`, the mutation step's own fixture).
+    #[test]
+    fn a_unit_without_a_carried_table_keeps_every_mutant() {
+        let rel = "src/zopfli/katajainen.c".to_string();
+        let bytes = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../targets/zopfli/src/zopfli/katajainen.c"),
+        )
+        .unwrap();
+        let unit_c = vec![(rel.clone(), bytes)];
+        let got = mutation_sites(&unit_c, &unit_c).unwrap();
+        assert_eq!(got, harness_scan::mutants(&rel, &unit_c[0].1).unwrap());
+        assert!(got.len() > 50);
+    }
+
+    /// A `.c` holding a 520-value table the harness carries and a little
+    /// logic: no site, and so no sampled mutant, lies inside the table; the
+    /// logic's sites are all still there.
+    #[test]
+    fn no_sampled_mutant_lies_inside_a_carried_table() {
+        let values: Vec<String> = (0..520).map(|i| (i * 3).to_string()).collect();
+        let src = format!(
+            "static const int tab[520] = {{ {} }};\n\
+             int look(int i) {{ if (i < 0 || i >= 520) return -1; return tab[i] + 1; }}\n",
+            values.join(", ")
+        );
+        let rel = "src/t.c".to_string();
+        let unit_c = vec![(rel.clone(), src.clone().into_bytes())];
+        let every = harness_scan::mutants(&rel, src.as_bytes()).unwrap();
+        let body_end = src.find('}').unwrap();
+        assert!(
+            every.iter().any(|m| m.end <= body_end),
+            "the table has sites"
+        );
+        let got = mutation_sites(&unit_c, &unit_c).unwrap();
+        assert!(got.iter().all(|m| m.start > body_end), "{got:?}");
+        let logic: Vec<_> = every.into_iter().filter(|m| m.start > body_end).collect();
+        assert_eq!(got, logic);
+        let sampled = sample_mutants(&got, &["look".to_string()], 1000);
+        assert!(!sampled.is_empty());
+        assert!(sampled.iter().all(|m| m.start > body_end));
+    }
 
     #[test]
     fn a_missing_variable_is_named_from_every_linkers_words() {

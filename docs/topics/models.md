@@ -38,6 +38,8 @@ A **local model** runs on your own computer (for example through Ollama): free a
 
 Whichever provider answers, the model only ever writes two files for a unit, the translated logic and the thin layer that connects it to the C, and everything it writes is built and run inside the **sandbox** (locked-down build space) before the judge sees it.
 
+**Big constant tables are copied by the harness, not by the model.** Some C is mostly a long list of numbers (cmark's HTML entity table holds over 22,000). When the harness can prove it converts such a table exactly (at least 512 whole numbers, a fixed-width type, nothing a macro could change), it writes the table into the unit's Rust itself, in a file of its own, value for value. The model is shown the C with that table's numbers left out (`= { /* 2125 values not shown */ };`) and a short list of the tables it may use by name; it still writes only its two files. A table the harness cannot prove stays in the request as before. The cockpit's card for the piece says how many tables and values the harness copied.
+
 ## Try it
 
 The first two boxes run inside `~/lzg-map`, the guide's copy of the whole liblzg download, after its map and configuration; the others from `~/code/RuHarness`.

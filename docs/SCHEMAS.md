@@ -580,6 +580,44 @@ shadowing forging green — all fixed below).
   `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
   (`grants::cannot_move_refusal`: "<unit> stays in C for now: its C … — nothing else is
   affected").
+- **A piece whose C has constant tables the harness carries** (2026-12-11) has one
+  more harness-owned file, `src/tables.rs` (`harness_llm::TABLES_PATH`), and one more
+  last `lib.rs` line, `#[forbid(unsafe_code)] mod tables;` (after `mod sys;` when both).
+  The file is `harness_scan::tables_rs` of the tables, "format 1" (named in its first
+  line): a header, `#![allow(dead_code)]`, then per table a doc line
+  ``/// C: `static const <type> <name>[N]` (<file>:<line>)`` and
+  `pub(crate) static <NAME>: [<rust type>; N] = [ … ];`, 12 values a line, printed from
+  the parsed values (`0x` and upper-case hex digits when the C wrote hex, else decimal;
+  `-N` when negative). The rule is `harness_scan::tables` (one place), over exactly the
+  files the request shows (the unit's include closure); a table is carried only when
+  every one of these holds, else it stays in the request as before:
+  - its file parses with no error; the definition is a direct child of the file (not in
+    a preprocessor block or a function);
+  - its specifiers are exactly `static`, `const` and one type of the map (`unsigned
+    char`/`uint8_t` → `u8`, `signed char`/`int8_t` → `i8`, `char` → `u8` only when every
+    value is 0..=127, `unsigned short`/`uint16_t` → `u16`, `short`/`int16_t` → `i16`,
+    `unsigned int`/`unsigned`/`uint32_t` → `u32`, `int`/`int32_t` → `i32`, `unsigned long
+    long`/`uint64_t` → `u64`, `long long`/`int64_t` → `i64`; never `long`, `unsigned
+    long`, `size_t`);
+  - one one-dimensional array of a plain name, its size absent or a number equal to the
+    count; a flat list of decimal, hex or octal integer literals (optional `u`/`l`
+    suffixes), each optionally negated, comments allowed; every value in the Rust type's
+    range; at least 512 values (`CARRIED_TABLE_MIN_VALUES`);
+  - across the files: its upper-cased name unique among the candidates; no `#define` or
+    `#undef` of its name, `static`, `const` or a word of its type; no `typedef` of a word
+    of its type.
+
+  The migrate request then shows the file's `[C SOURCE]` with the table's body replaced
+  by ` /* N values not shown */ ` (`= { /* 2125 values not shown */ };`), and a pinned
+  `[TABLES]` section after `[STDOUT]`/`[FILES]`/`[STREAMS]`: one line per table
+  (`- crate::tables::<NAME>: [<ty>; N] (C: <declaration>, <file>) begins <first 6
+  values>`) and the rule that the answer is still exactly `src/logic.rs` and
+  `src/ffi.rs`. The test-program request shows the same elided `[C SOURCE]` and no
+  `[TABLES]`. `unit_source` and the delimiter nonce stay over the raw bytes. A
+  `src/tables.rs` block in an answer is ignored like any other path. The mutation step
+  plants no mutant inside a carried table. A hand edit may hold a `tables.rs` equal to
+  today's text (any other is refused) and either `lib.rs`. A piece without a carried
+  table gets byte for byte the requests and crate files it got before.
 - **Symbol-set check** (oracle check `symbol-set`, applies to every verification):
   the candidate staticlib's defined external symbols that are not Rust-mangled, minus
   a baseline captured from an empty harness-owned crate built with the same
@@ -1451,7 +1489,11 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   `src/` entry but a `lib.rs` equal to the harness-owned one (and, for a piece with the
   file grant, a `sys.rs` of any content, which is never taken: the harness writes its
   current module into the candidate, and says so in one line when DIR's copy differs from
-  it); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
+  it; and, for a piece whose C has tables the harness carries, a `tables.rs` equal to the
+  text the harness writes today and a `lib.rs` with or without its `mod tables;` line —
+  a changed `tables.rs` is refused: "src/tables.rs is the harness's own copy of the C's
+  tables and is not edited: put it back as it was (or remove it; the harness writes it
+  itself)"); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan

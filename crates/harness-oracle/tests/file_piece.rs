@@ -89,7 +89,7 @@ fn file_target(root: &Path, logic: &str) -> (TargetContext, Unit) {
     );
     write(
         &crate_dir.join("src/lib.rs"),
-        harness_llm::candidate_lib_rs(true),
+        &harness_llm::candidate_lib_rs(true, false),
     );
     write(&crate_dir.join(harness_llm::SYS_PATH), harness_llm::SYS_RS);
     write(&crate_dir.join("src/logic.rs"), logic);
@@ -278,7 +278,7 @@ fn sparse_program(root: &Path) -> std::path::PathBuf {
     );
     write(
         &crate_dir.join("src/lib.rs"),
-        harness_llm::candidate_lib_rs(true),
+        &harness_llm::candidate_lib_rs(true, false),
     );
     write(&crate_dir.join(harness_llm::SYS_PATH), harness_llm::SYS_RS);
     write(

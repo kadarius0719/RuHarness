@@ -38,6 +38,7 @@ mod interface;
 mod lint;
 mod mutate;
 mod probe;
+pub mod tables;
 
 pub use interface::{
     is_c_identifier, parse_interface, InterfaceParam, InterfaceSig, MAX_INTERFACE_LINE,
@@ -45,6 +46,7 @@ pub use interface::{
 pub use lint::{lint_driver, DRIVER_SYSTEM_INCLUDES};
 pub use mutate::mutants;
 pub use probe::{probe_source, PlacedNote, ProbeOptions, Probed};
+pub use tables::{carried_tables, elide, tables_rs, CarriedTable, CARRIED_TABLE_MIN_VALUES};
 
 use harness_core::config::{FolderForm, Form, TargetContext};
 use harness_core::error::Error;

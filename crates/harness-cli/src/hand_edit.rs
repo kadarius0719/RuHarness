@@ -33,11 +33,13 @@ pub(crate) fn cmd_override(
     promote::recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "recording a hand edit")?;
+    let tables_rs = harness_llm::unit_tables_rs(&ctx, &facts, unit)?;
     let (logic, ffi, sys_differs) = read_hand_edit(
         &ctx,
         unit,
         &dir,
         harness_core::grants::file_grant(&facts, unit),
+        tables_rs.as_deref(),
     )?;
     if sys_differs {
         out(
@@ -127,7 +129,9 @@ pub(crate) fn cmd_override(
 /// any `src/` entry but `logic.rs`, `ffi.rs` and a `lib.rs` equal to the
 /// harness-owned one (for a unit with the file grant, the one that declares
 /// `mod sys;`; and its `sys.rs` is never taken: the harness writes its own,
-/// whatever copy DIR holds); a `Cargo.toml` that differs from the
+/// whatever copy DIR holds; for a unit whose C has tables the harness
+/// carries, `tables_rs`, a `tables.rs` other than that text); a
+/// `Cargo.toml` that differs from the
 /// harness-owned manifest; a symlink, a non-regular file, or a file over
 /// 1 MiB. The flag: DIR held a `sys.rs` other than the harness's current
 /// one (an older harness-written copy, or one edited by hand).
@@ -136,6 +140,7 @@ fn read_hand_edit(
     unit: &Unit,
     dir: &Path,
     file_grant: bool,
+    tables_rs: Option<&str>,
 ) -> Result<(String, String, bool)> {
     let dir = dir
         .canonicalize()
@@ -152,7 +157,7 @@ fn read_hand_edit(
     let crate_name = unit
         .oracle_param_str("rust_crate")
         .context("unit has no rust_crate oracle param")?;
-    let sys_differs = check_src_entries(&dir.join("src"), file_grant)?;
+    let sys_differs = check_src_entries(&dir.join("src"), file_grant, tables_rs)?;
     let manifest = dir.join("Cargo.toml");
     if manifest.exists()
         && read_edit_file(&manifest)? != harness_llm::candidate_manifest(crate_name)
@@ -194,10 +199,14 @@ fn read_edit_file(path: &Path) -> Result<String> {
 /// equal to the harness-owned one and — for a unit with the file grant — a
 /// `sys.rs` of any content, which is never read into the candidate (the
 /// harness owns that file and writes its current text itself, so a crate
-/// holding an older harness-written copy is never refused for it). Anything
-/// else is refused. True when that `sys.rs` is there and is not the
-/// harness's current text.
-fn check_src_entries(src: &Path, file_grant: bool) -> Result<bool> {
+/// holding an older harness-written copy is never refused for it). For a
+/// unit whose C has tables the harness carries (`tables_rs`, the text it
+/// writes today): a `tables.rs` equal to that text, and a `lib.rs` with or
+/// without the line that declares it (a crate accepted before the harness
+/// carried tables has the old one and no `tables.rs`). Anything else is
+/// refused. True when that `sys.rs` is there and is not the harness's
+/// current text.
+fn check_src_entries(src: &Path, file_grant: bool, tables_rs: Option<&str>) -> Result<bool> {
     let meta =
         std::fs::symlink_metadata(src).with_context(|| format!("reading {}", src.display()))?;
     if !meta.file_type().is_dir() {
@@ -212,8 +221,11 @@ fn check_src_entries(src: &Path, file_grant: bool) -> Result<bool> {
         match name.as_str() {
             "logic.rs" | "ffi.rs" => {}
             "lib.rs" => {
-                if read_edit_file(&src.join("lib.rs"))? != harness_llm::candidate_lib_rs(file_grant)
-                {
+                let lib = read_edit_file(&src.join("lib.rs"))?;
+                let owned = lib == harness_llm::candidate_lib_rs(file_grant, false)
+                    || (tables_rs.is_some()
+                        && lib == harness_llm::candidate_lib_rs(file_grant, true));
+                if !owned {
                     bail!(
                         "src/lib.rs differs from the harness-owned one: a hand edit is exactly \
                          src/logic.rs and src/ffi.rs (the harness owns Cargo.toml and src/lib.rs)"
@@ -227,6 +239,19 @@ fn check_src_entries(src: &Path, file_grant: bool) -> Result<bool> {
             "sys.rs" if file_grant => {
                 sys_differs = read_edit_file(&src.join("sys.rs"))
                     .map_or(true, |text| text != harness_llm::SYS_RS);
+            }
+            // The harness's own copy of the C's tables: taken as it is
+            // written today, never as edited (the candidate gets the
+            // harness's text either way; a changed one is refused, so the
+            // person is not misled into thinking an edit to it counts).
+            "tables.rs" if tables_rs.is_some() => {
+                if read_edit_file(&src.join("tables.rs"))?.as_str() != tables_rs.unwrap_or("") {
+                    bail!(
+                        "src/tables.rs is the harness's own copy of the C's tables and is not \
+                         edited: put it back as it was (or remove it; the harness writes it \
+                         itself)"
+                    );
+                }
             }
             other => bail!(
                 "src/{} is not accepted: a hand edit is exactly src/logic.rs and src/ffi.rs",
@@ -283,8 +308,8 @@ mod tests {
     /// the copy is noted and not taken. The current copy is not noted.
     #[test]
     fn a_sys_rs_of_any_copy_is_not_refused_and_never_taken() {
-        let lib = harness_llm::candidate_lib_rs(true);
-        let base = [("logic.rs", "x"), ("ffi.rs", "y"), ("lib.rs", lib)];
+        let lib = harness_llm::candidate_lib_rs(true, false);
+        let base = [("logic.rs", "x"), ("ffi.rs", "y"), ("lib.rs", lib.as_str())];
         let older = older_sys_rs();
         for (name, sys, differs) in [
             ("current", harness_llm::SYS_RS, false),
@@ -294,12 +319,16 @@ mod tests {
             let mut files = base.to_vec();
             files.push(("sys.rs", sys));
             let src = edit_src(name, &files);
-            assert_eq!(check_src_entries(&src, true).unwrap(), differs, "{name}");
+            assert_eq!(
+                check_src_entries(&src, true, None).unwrap(),
+                differs,
+                "{name}"
+            );
             std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
         }
         // No sys.rs at all: nothing to say.
         let src = edit_src("none", &base);
-        assert!(!check_src_entries(&src, true).unwrap());
+        assert!(!check_src_entries(&src, true, None).unwrap());
         std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
     }
 
@@ -307,8 +336,9 @@ mod tests {
     /// a crate without the grant, a changed `lib.rs`.
     #[test]
     fn other_files_of_a_hand_edit_are_still_refused() {
-        let granted = harness_llm::candidate_lib_rs(true);
-        let plain = harness_llm::candidate_lib_rs(false);
+        let granted = harness_llm::candidate_lib_rs(true, false);
+        let plain = harness_llm::candidate_lib_rs(false, false);
+        let (granted, plain) = (granted.as_str(), plain.as_str());
         for (name, grant, files, says) in [
             (
                 "extra",
@@ -330,9 +360,90 @@ mod tests {
             ),
         ] {
             let src = edit_src(name, &files);
-            let err = check_src_entries(&src, grant).unwrap_err().to_string();
+            let err = check_src_entries(&src, grant, None)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains(says), "{name}: {err}");
             std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
         }
+    }
+
+    /// The `src/tables.rs` of a unit with one carried table, as the harness
+    /// writes it.
+    fn table_text() -> String {
+        let values: Vec<String> = (0..520).map(|i| i.to_string()).collect();
+        let c = format!("static const int tab[] = {{ {} }};\n", values.join(", "));
+        let tables = harness_scan::carried_tables(&[("src/t.c", c.as_bytes())]);
+        assert_eq!(tables.len(), 1);
+        harness_scan::tables_rs(&tables)
+    }
+
+    /// A unit whose C has a table the harness carries: the harness's own
+    /// `tables.rs` is accepted beside either `lib.rs` (a crate accepted
+    /// before tables were carried has the old one and no `tables.rs`); a
+    /// changed `tables.rs` is refused in words that say the way out; and a
+    /// unit without carried tables refuses a `tables.rs` as any extra file.
+    #[test]
+    fn a_table_units_edit_takes_the_harness_tables_and_either_lib() {
+        let tables = table_text();
+        let new_lib = harness_llm::candidate_lib_rs(false, true);
+        let old_lib = harness_llm::candidate_lib_rs(false, false);
+        for (name, files) in [
+            (
+                "tables-new-lib",
+                vec![
+                    ("logic.rs", "x"),
+                    ("ffi.rs", "y"),
+                    ("lib.rs", new_lib.as_str()),
+                    ("tables.rs", tables.as_str()),
+                ],
+            ),
+            (
+                "tables-old-lib",
+                vec![
+                    ("logic.rs", "x"),
+                    ("ffi.rs", "y"),
+                    ("lib.rs", old_lib.as_str()),
+                ],
+            ),
+        ] {
+            let src = edit_src(name, &files);
+            assert!(
+                !check_src_entries(&src, false, Some(&tables)).unwrap(),
+                "{name}"
+            );
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+        let changed = tables.replacen("519,", "520,", 1);
+        assert_ne!(changed, tables);
+        let src = edit_src(
+            "tables-changed",
+            &[
+                ("lib.rs", new_lib.as_str()),
+                ("tables.rs", changed.as_str()),
+            ],
+        );
+        let err = check_src_entries(&src, false, Some(&tables))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "src/tables.rs is the harness's own copy of the C's tables and is not edited: put it \
+             back as it was (or remove it; the harness writes it itself)"
+        );
+        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        // No carried table: the new lib.rs and a tables.rs are refused.
+        let src = edit_src("no-tables", &[("tables.rs", tables.as_str())]);
+        let err = check_src_entries(&src, false, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("src/tables.rs is not accepted"), "{err}");
+        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        let src = edit_src("no-tables-lib", &[("lib.rs", new_lib.as_str())]);
+        let err = check_src_entries(&src, false, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("src/lib.rs differs"), "{err}");
+        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
     }
 }

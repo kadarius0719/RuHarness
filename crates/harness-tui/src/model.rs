@@ -249,6 +249,51 @@ pub struct UnitView {
     /// found, or why none can be continued. `None` when it has no Rust in
     /// use.
     pub in_use: Option<Result<InUse, NoInUse>>,
+    /// The constant tables of its C that the harness copied into its Rust in
+    /// use (the crate's `src/tables.rs`, [`tables_in`]). `None` when the
+    /// crate has no such file (or no crate).
+    pub tables: Option<TablesInUse>,
+}
+
+/// What a piece's Rust in use holds of the tables the harness copied from
+/// its C: how many, and how many values in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TablesInUse {
+    /// The tables.
+    pub tables: usize,
+    /// Their values, summed.
+    pub values: usize,
+}
+
+/// The most of a crate's `src/tables.rs` the snapshot reads.
+const MAX_TABLES_RS_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The tables of `crate_dir/src/tables.rs` (the harness's own file), read
+/// from its `pub(crate) static NAME: [ty; N] = [` lines; `None` when there
+/// is no such regular file or it cannot be read within the bound.
+pub fn tables_in(crate_dir: &Path) -> Option<TablesInUse> {
+    let path = crate_dir.join("src/tables.rs");
+    let bytes = harness_core::ledger::read_regular(&path, MAX_TABLES_RS_BYTES).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut found = TablesInUse {
+        tables: 0,
+        values: 0,
+    };
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("pub(crate) static ") else {
+            continue;
+        };
+        let Some(n) = rest
+            .strip_suffix("] = [")
+            .and_then(|head| head.rsplit_once("; "))
+            .and_then(|(_, n)| n.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        found.tables += 1;
+        found.values = found.values.saturating_add(n);
+    }
+    Some(found)
 }
 
 /// A unit's test program (its differential driver), as `harness gen-driver`
@@ -906,7 +951,7 @@ fn unit_view(
         report,
         attempts: views,
         provenance,
-        crate_dir,
+        crate_dir: crate_dir.clone(),
         verdict: Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok(),
         crate_digest,
         driver: driver_state(
@@ -931,6 +976,7 @@ fn unit_view(
         .is_ok_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
         in_use,
+        tables: crate_dir.as_deref().and_then(tables_in),
     })
 }
 

@@ -80,19 +80,59 @@ pub const CANDIDATE_LIB_RS_WITH_SYS: &str = "#![deny(unsafe_code)]\n\
 #[allow(unsafe_code)] mod ffi;\n\
 #[allow(unsafe_code)] mod sys;\n";
 
+/// The line a candidate's `src/lib.rs` ends with when the harness carries
+/// tables of the piece's C ([`TABLES_PATH`]): the module of plain data,
+/// with unsafe code forbidden in it.
+pub const TABLES_LIB_LINE: &str = "#[forbid(unsafe_code)] mod tables;\n";
+
 /// The harness-owned `src/lib.rs` of a candidate: [`CANDIDATE_LIB_RS_WITH_SYS`]
-/// for a unit with the file grant, else [`CANDIDATE_LIB_RS`] (every other
-/// unit's crate is byte for byte what it was).
-pub fn candidate_lib_rs(file_grant: bool) -> &'static str {
-    if file_grant {
+/// for a unit with the file grant, else [`CANDIDATE_LIB_RS`]; with
+/// [`TABLES_LIB_LINE`] last for a unit whose C has tables the harness
+/// carries (`tables`). Every other unit's crate is byte for byte what it
+/// was.
+pub fn candidate_lib_rs(file_grant: bool, tables: bool) -> String {
+    let base = if file_grant {
         CANDIDATE_LIB_RS_WITH_SYS
     } else {
         CANDIDATE_LIB_RS
+    };
+    if tables {
+        format!("{base}{TABLES_LIB_LINE}")
+    } else {
+        base.to_string()
     }
 }
 
 /// The path of the harness-owned module in a candidate with the file grant.
 pub const SYS_PATH: &str = "src/sys.rs";
+
+/// The path of the harness-owned module of a candidate whose C has tables
+/// the harness carries: [`harness_scan::tables_rs`] of them.
+pub const TABLES_PATH: &str = "src/tables.rs";
+
+/// The text of [`TABLES_PATH`] for a piece whose C (`sources`, the files its
+/// request shows) has tables the harness carries; `None` for every other
+/// piece, whose crate has no such file.
+pub(crate) fn tables_rs_of(sources: &[SourceFile]) -> Option<String> {
+    let tables = crate::trajectory::carried_tables_of(sources);
+    (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables))
+}
+
+/// The `src/tables.rs` the harness writes today for `unit`'s crate, or
+/// `None` when its C has no table the harness carries: what a hand edit's
+/// copy of that file must equal (`harness override`).
+pub fn unit_tables_rs(
+    target: &TargetContext,
+    facts: &Facts,
+    unit: &Unit,
+) -> Result<Option<String>, Error> {
+    let root = target
+        .root
+        .canonicalize()
+        .map_err(|e| Error::io(&target.root, e))?;
+    let sources = read_sources(&root, target, facts, unit)?;
+    Ok(tables_rs_of(&sources))
+}
 
 /// The harness-owned `src/sys.rs` of a candidate with the file grant
 /// (DECISIONS 2026-11-28, "A piece that reads and writes files"): the few
@@ -470,6 +510,50 @@ the C leaves it.";
 const STREAMS_FILES_CLAUSE: &str = "\
 Standard input is not such a stream: it still goes through crate::sys, as [FILES] says.";
 
+/// The first words of the `[TABLES]` section, before one line per table.
+const TABLES_LEAD: &str = "\
+The harness copies these constant tables of the C into the crate itself, value for value, in its \
+own file src/tables.rs. Their values are not shown in [C SOURCE] and you do not write them. Use \
+them from your Rust by these names:";
+
+/// The last line of the `[TABLES]` section.
+const TABLES_CLOSE: &str = "\
+Do not define these tables yourself and do not emit src/tables.rs: your answer is still exactly \
+src/logic.rs and src/ffi.rs.";
+
+/// How many of a table's first values its `[TABLES]` line shows.
+const TABLES_SHOWN_VALUES: usize = 6;
+
+/// The `[TABLES]` section of a unit whose C has tables the harness carries
+/// (`tables`, non-empty): one line per table, with its Rust name and type,
+/// its C declaration and file, and its first values in the number form of
+/// `src/tables.rs`. The names and types are the harness's own (a C name is
+/// an ASCII identifier, the types come from a fixed map); the file path is
+/// shown printable.
+fn tables_section(tables: &[harness_scan::CarriedTable]) -> String {
+    let mut out = format!("\n[TABLES]\n{TABLES_LEAD}\n");
+    for table in tables {
+        let first: Vec<String> = table
+            .values
+            .iter()
+            .take(TABLES_SHOWN_VALUES)
+            .map(|v| harness_scan::tables::render_value(*v))
+            .collect();
+        out.push_str(&format!(
+            "- crate::tables::{}: [{}; {}] (C: {}, {}) begins {}\n",
+            table.rust_name,
+            table.rust_type,
+            table.values.len(),
+            harness_scan::tables::c_declaration(table),
+            printable(&table.file, CONTRACT_LINE_MAX_BYTES),
+            first.join(", ")
+        ));
+    }
+    out.push_str(TABLES_CLOSE);
+    out.push('\n');
+    out
+}
+
 /// The `[STREAMS]` section of a unit whose C reads a C stdio stream it is
 /// handed: the calls found (in the harness's order), the rule, and for a
 /// unit with the file grant the clause that keeps standard input where
@@ -741,6 +825,7 @@ pub fn run_migration(
     } else {
         Vec::new()
     };
+    let tables = crate::trajectory::carried_tables_of(&sources);
     let pinned = pinned_sections(
         unit,
         &unit_source,
@@ -755,6 +840,7 @@ pub fn run_migration(
             helpers: &helpers,
             files: &file_calls,
             reads: &reads,
+            tables: &tables,
         },
         target.tool.as_deref(),
     )?;
@@ -770,6 +856,7 @@ pub fn run_migration(
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
+        tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
     };
     // The person's features, once for the whole command: every turn of a
     // live run is judged under them (docs/FEATURES-DESIGN.md §2.2).
@@ -1008,6 +1095,7 @@ pub fn record_human_attempt(
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
+        tables_rs: tables_rs_of(&sources),
     };
     let response_hash = human_edit_hash(edit.logic, edit.ffi);
     let id = attempts::attempt_id(
@@ -1176,6 +1264,9 @@ struct MigrateStage<'a> {
     /// `crate::sys`; the candidate gets [`SYS_RS`] and
     /// [`CANDIDATE_LIB_RS_WITH_SYS`].
     file_grant: bool,
+    /// The unit's C has tables the harness carries: the candidate gets this
+    /// text as [`TABLES_PATH`] and the `lib.rs` that declares it.
+    tables_rs: Option<String>,
 }
 
 /// The foreign C library functions `src/ffi.rs` may declare for a unit
@@ -1276,8 +1367,14 @@ impl Stage for MigrateStage<'_> {
         } else {
             Some(SYS_RS.to_string())
         };
-        let candidate =
-            write_candidate(ctx.work_dir, self.crate_name, logic, ffi, sys_rs.as_deref())?;
+        let candidate = write_candidate(
+            ctx.work_dir,
+            self.crate_name,
+            logic,
+            ffi,
+            sys_rs.as_deref(),
+            self.tables_rs.as_deref(),
+        )?;
         let verdict = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
         // A red `driver-shape` indicts the unit's DRIVER, not the candidate:
         // it is never fed to the translator as evidence (and never journaled
@@ -1824,12 +1921,17 @@ struct OtherCode<'a> {
     /// The C stream-reading functions the unit's C calls
     /// ([`stream_read_calls`]): non-empty for a unit that gets `[STREAMS]`.
     reads: &'a [&'static str],
+    /// The tables of its C the harness carries
+    /// ([`crate::trajectory::carried_tables_of`]): non-empty for a unit that
+    /// gets `[TABLES]`.
+    tables: &'a [harness_scan::CarriedTable],
 }
 
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
 /// `[ABI CONTRACT]`, `[HAZARDS]`, `[ORACLE]`, `[STDOUT]` (only when the C
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
 /// grant), `[STREAMS]` (only when it reads a C stdio stream it is handed),
+/// `[TABLES]` (only when its C has tables the harness carries),
 /// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
 /// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
@@ -1852,6 +1954,7 @@ fn pinned_sections(
         helpers,
         files,
         reads,
+        tables,
     } = other;
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -1907,6 +2010,9 @@ fn pinned_sections(
     }
     if !reads.is_empty() {
         out.push_str(&streams_section(reads, !files.is_empty()));
+    }
+    if !tables.is_empty() {
+        out.push_str(&tables_section(tables));
     }
     if !callees.is_empty() {
         out.push_str(&callees_section(
@@ -2228,23 +2334,26 @@ pub fn candidate_manifest(crate_name: &str) -> String {
 /// ever written through a pre-existing path. A unit with the file grant
 /// (`sys_rs` given: the harness's module, [`SYS_RS`] unless a replay
 /// rebuilds an older one) also gets that module and the `lib.rs` that
-/// declares it; any other unit's crate is exactly the four files it always
-/// was.
+/// declares it; a unit whose C has tables the harness carries (`tables_rs`
+/// given) gets [`TABLES_PATH`] and the `lib.rs` that declares it too; any
+/// other unit's crate is exactly the four files it always was.
 fn write_candidate(
     work_dir: &Path,
     crate_name: &str,
     logic: &str,
     ffi: &str,
     sys_rs: Option<&str>,
+    tables_rs: Option<&str>,
 ) -> Result<PathBuf, Error> {
     let file_grant = sys_rs.is_some();
     let dir = fresh_candidate_dir(work_dir)?;
     let src = dir.join("src");
     std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
     let manifest = candidate_manifest(crate_name);
+    let lib_rs = candidate_lib_rs(file_grant, tables_rs.is_some());
     for (path, content) in [
         (dir.join("Cargo.toml"), manifest.as_str()),
-        (src.join("lib.rs"), candidate_lib_rs(file_grant)),
+        (src.join("lib.rs"), lib_rs.as_str()),
         (src.join("logic.rs"), logic),
         (src.join("ffi.rs"), ffi),
     ] {
@@ -2252,6 +2361,9 @@ fn write_candidate(
     }
     if let Some(sys_rs) = sys_rs {
         write_new(&dir.join(SYS_PATH), sys_rs)?;
+    }
+    if let Some(tables_rs) = tables_rs {
+        write_new(&dir.join(TABLES_PATH), tables_rs)?;
     }
     Ok(dir)
 }
@@ -5862,6 +5974,16 @@ int add(int a, int b) { return a + b; }\n";
             &crate::trajectory::fixture_text(&r[0]),
         );
 
+        // A unit whose C holds a constant table the harness carries:
+        // [TABLES], and the table's values not shown in [C SOURCE].
+        let fx = fixture("pf-tables");
+        write_table_unit(&fx);
+        let r = requests_of(&fx, &fx.facts, &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-tables.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+
         let fx = fixture("pf-stderr");
         std::fs::write(
             fx.target.root.join("src/unit.c"),
@@ -6065,6 +6187,8 @@ int add(int a, int b) { return a + b; }\n";
             ("STEER_TASK", STEER_TASK),
             ("GREEN_SEED_EXPLANATION", GREEN_SEED_EXPLANATION),
             ("HELPERS_PARAGRAPH", HELPERS_PARAGRAPH),
+            ("TABLES_LEAD", TABLES_LEAD),
+            ("TABLES_CLOSE", TABLES_CLOSE),
             ("build", class_explanation("build")),
             ("check", class_explanation("check")),
             ("oracle", class_explanation("oracle")),
@@ -7160,7 +7284,8 @@ int add(int a, int b) { return a + b; }\n";
         std::fs::remove_dir_all(&candidate).unwrap();
         std::os::unix::fs::symlink(&outside, &candidate).unwrap();
 
-        let written = write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, None).unwrap();
+        let written =
+            write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, None, None).unwrap();
         assert!(!std::fs::symlink_metadata(&written)
             .unwrap()
             .file_type()
@@ -8210,7 +8335,7 @@ int add(int a, int b) { return a + b; }\n";
         let fx = fixture("no-grant-crate");
         let dir = fx.target.root.join("work");
         std::fs::create_dir_all(&dir).unwrap();
-        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, None).unwrap();
+        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, None, None).unwrap();
         let mut files = Vec::new();
         list_files(&written, "", &mut files);
         assert_eq!(
@@ -8250,6 +8375,102 @@ int add(int a, int b) { return a + b; }\n";
             fake.calls.borrow()[0].files,
             ["Cargo.toml", "src/ffi.rs", "src/lib.rs", "src/logic.rs"]
         );
+    }
+
+    /// The C of the fixture's unit with a 520-value constant table the
+    /// harness carries (`unit_table`, `unsigned short`, decimal 0..519 but
+    /// the second value in hex).
+    pub(crate) const TABLE_VALUES: usize = 520;
+
+    /// Write the fixture's `src/unit.c` with [`TABLE_VALUES`] values in a
+    /// table the harness carries, and the function that reads it.
+    fn write_table_unit(fx: &Fx) {
+        let values: Vec<String> = (0..TABLE_VALUES)
+            .map(|i| {
+                if i == 1 {
+                    "0x1".to_string()
+                } else {
+                    i.to_string()
+                }
+            })
+            .collect();
+        std::fs::write(
+            fx.target.root.join("src/unit.c"),
+            format!(
+                "{C_SOURCE}static const unsigned short unit_table[{TABLE_VALUES}] = {{\n  {},\n}};\n",
+                values.join(", ")
+            ),
+        )
+        .unwrap();
+    }
+
+    /// A unit whose C holds a constant table the harness carries: the
+    /// request shows the table without its values and names it under
+    /// `[TABLES]` (after `[ORACLE]`, before `[C SOURCE]`); the crate gets
+    /// the harness's `src/tables.rs` and the `lib.rs` that declares it; a
+    /// reply that brings its own `src/tables.rs` is not refused (the block
+    /// is ignored like any other path), and the harness's copy is built.
+    /// A replay reproduces the attempt.
+    #[test]
+    fn a_unit_with_a_carried_table_gets_the_tables_file_and_section() {
+        let fx = fixture("carried-table");
+        write_table_unit(&fx);
+        let with_tables = format!(
+            "{}src/tables.rs\n```rust\npub(crate) static UNIT_TABLE: [u16; 1] = [9];\n```\n{}\n",
+            emission::render_files(LOGIC, FFI),
+            emission::END_SENTINEL
+        );
+        let (provider, seen) = handoff(&fx, vec![reply(with_tables.clone())]);
+        let fake = oracle(vec![green()]);
+        let outcome = run_with(&fx, &provider, &fake, 0, &[]).unwrap();
+        let requests = seen.borrow().clone();
+        assert_eq!(results(&outcome.record), [("translate", "green")]);
+        let user = &requests[0].user;
+        let tables = section(user, "TABLES");
+        assert!(
+            tables.contains(
+                "- crate::tables::UNIT_TABLE: [u16; 520] (C: static const unsigned short \
+                 unit_table[520], src/unit.c) begins 0, 0x1, 2, 3, 4, 5\n"
+            ),
+            "{tables}"
+        );
+        assert!(tables.starts_with(TABLES_LEAD), "{tables}");
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("ORACLE") < at("TABLES") && at("TABLES") < at("C SOURCE"));
+        assert!(
+            user.contains("unit_table[520] = { /* 520 values not shown */ };"),
+            "{user}"
+        );
+        assert!(!user.contains("517, 518, 519"));
+        // The identity stays over the raw bytes.
+        let raw = std::fs::read(fx.target.root.join("src/unit.c")).unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("517, 518, 519"));
+        let calls = fake.calls.borrow();
+        assert_eq!(
+            calls[0].files,
+            [
+                "Cargo.toml",
+                "src/ffi.rs",
+                "src/lib.rs",
+                "src/logic.rs",
+                "src/tables.rs"
+            ]
+        );
+        assert_eq!(
+            calls[0].lib_rs,
+            format!("{CANDIDATE_LIB_RS}#[forbid(unsafe_code)] mod tables;\n")
+        );
+        drop(calls);
+        let candidate = outcome.candidate_dir.clone().unwrap();
+        let written = std::fs::read_to_string(candidate.join(TABLES_PATH)).unwrap();
+        assert!(written.starts_with("// RuHarness tables, format 1."));
+        assert!(written.contains("pub(crate) static UNIT_TABLE: [u16; 520] = [\n    0, 0x1, 2,"));
+        assert_eq!(requests[0].system, SYSTEM_PROMPT);
+
+        // A replay of the attempt reproduces it, tables and all.
+        let (provider, _) = scripted("replay", false, vec![reply(with_tables)]);
+        let replayed = run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        assert_eq!(replayed.record, outcome.record);
     }
 
     /// The file grant in the prompt: one `[FILES]` section instead of

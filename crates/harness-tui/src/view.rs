@@ -1964,6 +1964,11 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     lines.push(Line::from(""));
     lines.push(heading("Where it stands".into(), None));
     let mut stands = unit_record(app, unit, inner);
+    // Where the numbers of its big constant tables came from: the harness
+    // copied them, value for value; no model wrote them.
+    if let Some(line) = unit.tables.and_then(tables_line) {
+        stands.extend(wrapped(&line, inner, Style::default()));
+    }
     stands.extend(headed(&attempts_line(unit), inner));
     // The last plan run's reason for not moving it, until it has accepted
     // Rust (docs/RUN-THE-PLAN-DESIGN.md, "Going on").
@@ -3990,6 +3995,34 @@ fn summary_count(key: &str, n: usize) -> String {
         _ => "to see",
     };
     format!("{n} {words}")
+}
+
+/// The card's line for the tables the harness copied into a piece's Rust in
+/// use: `Tables: 2 copied from the C by the harness (22,345 values)`. `None`
+/// for a file that holds none.
+fn tables_line(tables: crate::model::TablesInUse) -> Option<String> {
+    (tables.tables > 0).then(|| {
+        format!(
+            "Tables: {} {}copied from the C by the harness ({} value{})",
+            tables.tables,
+            if tables.tables == 1 { "table " } else { "" },
+            with_commas(tables.values),
+            plural_s(tables.values)
+        )
+    })
+}
+
+/// `n` with its thousands separated by commas (`22,345`).
+fn with_commas(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn plural_s(n: usize) -> &'static str {
@@ -10799,6 +10832,89 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             !stays.contains(opens) && !stays.contains(checked),
             "{stays}"
         );
+    }
+
+    /// A piece whose Rust in use holds tables the harness copied from its
+    /// C says so in one line under Where it stands, drawn at 80 columns:
+    /// how many, and how many values, thousands separated; one table in the
+    /// singular. A piece without them says nothing of tables.
+    #[test]
+    fn a_piece_with_copied_tables_says_so_where_it_stands() {
+        let mut app = app_of("targets/zopfli", "tablescard");
+        let id = app.snapshot.units[0].unit.id.clone();
+        app.select(Selection::Unit(id));
+        app.focus = Focus::View;
+        let plain = text(&render(&mut app, 80, 60));
+        assert!(!plain.contains("Tables:"), "{plain}");
+
+        app.snapshot.units[0].tables = Some(crate::model::TablesInUse {
+            tables: 2,
+            values: 22_345,
+        });
+        // The View's column of each row (right of the tree's border), its
+        // wrapped rows read as one text.
+        let view_text = |screen: &str| -> String {
+            screen
+                .lines()
+                .filter_map(|r| r.rsplit_once("││").map(|(_, v)| v))
+                .map(|v| v.trim_end_matches('│').trim())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let screen = text(&render(&mut app, 80, 60));
+        let view = view_text(&screen);
+        let line = view
+            .find("Tables: 2 copied from the C by the harness (22,345 values)")
+            .unwrap_or_else(|| panic!("{screen}"));
+        let stands = view.find("Where it stands").expect("the heading");
+        let tries = view.find("Tries:").expect("the tries line");
+        assert!(stands < line && line < tries, "{screen}");
+        assert!(!screen.contains("tables.rs"), "{screen}");
+        assert!(screen.lines().all(|r| r.chars().count() <= 80));
+
+        app.snapshot.units[0].tables = Some(crate::model::TablesInUse {
+            tables: 1,
+            values: 520,
+        });
+        let screen = text(&render(&mut app, 80, 60));
+        assert!(
+            view_text(&screen)
+                .contains("Tables: 1 table copied from the C by the harness (520 values)"),
+            "{screen}"
+        );
+    }
+
+    /// The count is read from the harness's own file, as it writes it.
+    #[test]
+    fn the_tables_count_is_read_from_the_crates_file() {
+        // The shape of harness-scan's `tables_rs` (format 1), cut short.
+        let file = "// RuHarness tables, format 1. Copied from this piece's C by the harness, \
+                    value for value.\n// Not written by a model and not for editing: the \
+                    harness writes this file itself.\n#![allow(dead_code)]\n\n\
+                    /// C: `static const unsigned char a[600]` (src/t.c:1)\n\
+                    pub(crate) static A: [u8; 600] = [\n    0, 1,\n];\n\n\
+                    /// C: `static const int b[601]` (src/t.c:2)\n\
+                    pub(crate) static B: [i32; 601] = [\n    0x0, -1,\n];\n";
+        let dir = std::env::temp_dir().join(format!(
+            "harness-tui-tables-{}-{}",
+            std::process::id(),
+            harness_core::hash::random_hex(4)
+        ));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        assert_eq!(crate::model::tables_in(&dir), None);
+        std::fs::write(dir.join("src/tables.rs"), file).unwrap();
+        assert_eq!(
+            crate::model::tables_in(&dir),
+            Some(crate::model::TablesInUse {
+                tables: 2,
+                values: 1201
+            })
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(with_commas(0), "0");
+        assert_eq!(with_commas(999), "999");
+        assert_eq!(with_commas(1000), "1,000");
+        assert_eq!(with_commas(1_234_567), "1,234,567");
     }
 
     /// A summary's lines as plain text, one string per line.

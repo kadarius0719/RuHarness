@@ -1376,6 +1376,36 @@ return 0;\n}\n";
         assert!(!both[0].user.contains("DRIVER STREAMS"));
     }
 
+    /// A unit whose C holds a constant table the harness carries: the test
+    /// program's request shows the table without its values (the same rule
+    /// as the migrate request), and has no `[TABLES]` section: the marker is
+    /// all. Rendered as the committed fixture.
+    #[test]
+    fn a_table_units_test_program_request_shows_the_table_without_its_values() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let fx = fixture("pf-driver-tables");
+        let values: Vec<String> = (0..520).map(|i| i.to_string()).collect();
+        let unit_c = fx.target.root.join("src/unit.c");
+        let c = std::fs::read_to_string(&unit_c).unwrap();
+        std::fs::write(
+            &unit_c,
+            format!(
+                "{c}static const int unit_table[] = {{ {} }};\n",
+                values.join(", ")
+            ),
+        )
+        .unwrap();
+        let requests = requests_under(&fx, &fx.facts, vec![good()], vec![green()]);
+        check_prompt_fixture("driver-generate-tables.txt", &fixture_text(&requests[0]));
+        let user = &requests[0].user;
+        assert!(
+            user.contains("unit_table[] = { /* 520 values not shown */ };"),
+            "{user}"
+        );
+        assert!(!user.contains("[TABLES]"), "{user}");
+        assert!(!user.contains("517, 518, 519"), "{user}");
+    }
+
     /// The `driver-shape` detail of a stream unit's test program that makes
     /// no stream (harness-oracle's sentence, as the check records it).
     fn shape_refusal_detail() -> &'static str {
