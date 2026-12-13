@@ -44,6 +44,22 @@ GREEN means: on every input the judge tried, the Rust did exactly what the C did
 
 So the judge is strong exactly where it looks, and blind elsewhere. Your features add places for it to look, and accepting a translation stays your decision.
 
+## Many real inputs
+
+`harness verify` runs the whole program on three samples. `harness inputs check` runs it on many more, once some pieces are in Rust and the whole-program check is on:
+
+- **What it runs.** Two programs: the original, all C, and the program as it stands, with the Rust of every piece you accepted. Each is run on the three samples, then on your own files in `migration/inputs/` (a folder you make; up to 8 MiB a file), then on every file of the project up to 1 MiB (dot folders such as `.git`, and `migration/`, left out), at most 2,000 inputs. Each input is run in every **way** the program is run: the whole-program flags, and each of your features that takes an input.
+- **What it compares.** The same as for a feature: how the run ended (its exit code), what it printed on stdout and stderr, and the files it left in its folder. Each run starts in an empty folder holding only its input, in the sandbox, with 10 seconds to finish.
+- **What a skip is.** A run the C program itself cannot settle: it crashed, ran out of time, printed more than the cap, or gave two different results on the same input. A skip never counts as a difference, because the C is what the Rust is held to.
+- **On a difference.** It shows the first ones (where they differ and a few bytes of each side), and for the first one it puts each piece's C back in turn: the piece whose C makes the difference go away is named, so you know which piece to look at.
+- **What it does not prove.** That the Rust is right on inputs it did not try. A project file the program does not understand mostly tests its error path (that is why so many runs "end with an error on both sides"), and an input that never reaches a piece says nothing about it, as with the samples. It changes no piece and no verdict: it is a report, `migration/inputs-check.json`, out of date as soon as a piece's Rust changes.
+
+```bash
+harness inputs check --target targets/lzg
+```
+
+Look for: progress lines while it runs, then a last line such as `inputs check: 120 runs (40 inputs, 3 ways): the Rust program and the C program agree on every one`. Exit code 0 when every run agreed, 10 when one differed.
+
 ## Try it
 
 These boxes assume the guided liblzg run, with `u-checksum` verified and your work committed (`git status --short` prints nothing), so the last box can put everything back. Run them from `~/code/RuHarness`.

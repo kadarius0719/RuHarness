@@ -1,0 +1,181 @@
+//! `harness inputs check` on a temp copy of the vendored zopfli target
+//! (`[oracle.whole_program] args = ["-c"]`, one accepted piece): every run
+//! identical, the report on disk and fresh, the `--json` events, and the
+//! two refusals. The hidden `--max-inputs` keeps it small.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn copy_dir(src: &Path, dst: &Path) {
+    // Every child inherits the test process's own adoption file, never the
+    // person's (docs/PROJECT-MAP-DESIGN.md §3.7).
+    harness_core::adopt::testing::adoption_file();
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == "build" || name_str == "target" || name_str == ".git" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if from.is_dir() {
+            copy_dir(&from, &to);
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+    if dst.join("migration").is_dir() {
+        harness_core::adopt::testing::adopt(dst);
+    }
+}
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn harness(args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(args)
+        .output()
+        .expect("run harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn zopfli(tag: &str) -> PathBuf {
+    let dst = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("inputs-cli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dst);
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
+        &dst,
+    );
+    dst
+}
+
+#[test]
+fn every_run_is_identical_and_the_report_is_written() {
+    let root = zopfli("green");
+    let target = root.to_str().unwrap();
+    let run = harness(&["inputs", "check", "--target", target, "--max-inputs", "4"]);
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    // The features' ways with an input, the whole-program one first, each
+    // argument list once: -c, --zlib -c, --deflate -c, -v -c, --i1 -c.
+    let last = run.stdout.lines().last().unwrap_or("");
+    assert_eq!(
+        last,
+        "inputs check: 20 runs (4 inputs, 5 ways): the Rust program and the C program agree on \
+         every one",
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("inputs check: 20 of 20 runs"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("they were left out"),
+        "the project holds more than one file: {}",
+        run.stdout
+    );
+    let ctx = harness_core::TargetContext::load(&root).expect("loads");
+    let ledger = harness_core::ledger::Ledger::of(&ctx);
+    let report = harness_core::inputs_check::load(&ledger).expect("the report is on disk");
+    assert_eq!(report.counts.identical, 20);
+    assert_eq!(
+        report.differences.len() + report.counts.different as usize,
+        0
+    );
+    assert_eq!(report.pieces.len(), 1);
+    assert_eq!(report.pieces[0].unit, "u001-katajainen");
+    assert_eq!(
+        harness_core::inputs_check::state(
+            Some(&report),
+            &harness_core::features::accepted_rust(&ctx)
+        ),
+        harness_core::inputs_check::State::Fresh
+    );
+    // No piece changed status, no verdict was written.
+    let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
+    let committed = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli/migration/plan.toml"),
+    )
+    .unwrap();
+    assert_eq!(plan, committed);
+
+    // The events: progress, then the counts, then the result.
+    let run = harness(&[
+        "--json",
+        "inputs",
+        "check",
+        "--target",
+        target,
+        "--max-inputs",
+        "3",
+    ]);
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    let events: Vec<serde_json::Value> = run
+        .stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("one JSON object a line"))
+        .collect();
+    let kinds: Vec<&str> = events.iter().filter_map(|e| e["k"].as_str()).collect();
+    assert!(kinds.contains(&"inputs-progress"), "{kinds:?}");
+    let check = events
+        .iter()
+        .find(|e| e["k"] == "inputs-check")
+        .expect("the counts");
+    assert_eq!(check["runs"], 15);
+    assert_eq!(check["identical"], 15);
+    assert_eq!(check["different"], 0);
+    assert_eq!(check["path"], "migration/inputs-check.json");
+    assert_eq!(kinds.last(), Some(&"result"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn it_refuses_without_the_whole_program_check_or_a_piece_in_rust() {
+    let root = zopfli("refused");
+    let target = root.to_str().unwrap();
+    let toml = std::fs::read_to_string(root.join("harness.toml")).unwrap();
+    let without = toml.replace("[oracle.whole_program]\nargs = [\"-c\"]\n", "");
+    assert_ne!(without, toml);
+    std::fs::write(root.join("harness.toml"), &without).unwrap();
+    let run = harness(&["inputs", "check", "--target", target]);
+    assert_eq!(run.code, 1, "{}\n{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.contains(
+            "inputs check: not run: the whole-program check is not configured for this target \
+             (add [oracle.whole_program] args = [...] to harness.toml)"
+        ),
+        "{}",
+        run.stderr
+    );
+    std::fs::write(root.join("harness.toml"), &toml).unwrap();
+    let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
+    std::fs::write(
+        root.join("migration/plan.toml"),
+        plan.replacen("status = \"verified\"", "status = \"pending\"", 1),
+    )
+    .unwrap();
+    let run = harness(&["inputs", "check", "--target", target]);
+    assert_eq!(run.code, 1, "{}\n{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("no piece is in Rust yet: the two programs would be the same"),
+        "{}",
+        run.stderr
+    );
+    assert!(!root.join("migration/inputs-check.json").exists());
+    assert!(!root.join("migration/build/.inputs-check").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

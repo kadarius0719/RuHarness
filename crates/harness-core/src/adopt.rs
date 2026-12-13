@@ -52,6 +52,8 @@ pub const FIXED_NAMES: &[&str] = &[
     "units",
     "features",
     "perf",
+    "inputs",
+    "inputs-check.json",
     "map",
     "tools",
     "build",

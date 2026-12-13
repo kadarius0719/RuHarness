@@ -338,6 +338,9 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   usage error (exit 2). With `--json` the stream is each verify's usual events, one after the
   other (their `check` and `verdict` events carry `unit`), between one header and one result;
   the lines above are `message` events.
+- `harness inputs check [--target DIR]` — the all-C program and the program as it stands on
+  many inputs, in every way it is run; writes `<ledger>/inputs-check.json`, changes no status
+  or verdict; exit 10 when a run differs. See "Many real inputs" below.
 - `harness state status [--target DIR]` — the staleness detector: recomputes file
   hashes vs facts.jsonl, unit `source_hash` vs tree, verdict input digests vs tree;
   prints per-unit fresh/verified-but-stale/contradiction.
@@ -1435,6 +1438,8 @@ bump the version. Every value is the ledger's own, verbatim.
 | `verdict` | `unit`, `green`, `path` — only after the verdict was stored at `path` (`verify`, migrate's final judged turn at `attempts/<id>/attempt-verdict.json`, a green promotion); a rolled-back promotion emits its `check` lines and `promote{result:"rolled-back"}` but no `verdict` |
 | `promote` | `unit`, `attempt`, `result` (`verified` / `rolled-back`) |
 | `awaiting` | `attempt` (null for triage), `path`, `resume` (the exact re-run command), `request_key` (the pending request's trace key, when the path names one) |
+| `inputs-progress` | `done`, `of` — runs of `inputs check` finished so far |
+| `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
 | `error` | `kind` (`locked` / `stale` / `awaiting` / `interrupted` / `answer-unused` / `answer-refused` / `harness`), `message`, `holder` (locked only) |
 
 The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
@@ -2106,6 +2111,8 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 | `units/` | one folder per unit: verdicts, crate, driver, attempts |
 | `features/` | the person's features and their map |
 | `perf/` | workloads and results |
+| `inputs/` | the person's own inputs for `inputs check` (a person; never the harness) |
+| `inputs-check.json` | the last real-inputs check (`inputs check`) |
 | `map/` | the project map (`project map`) |
 | `tools/` | mapped tools' ledgers (`project accept`) |
 | `build/` | scratch (gitignored) |
@@ -3359,3 +3366,104 @@ piece waits on it. A human try poses no request.
   the same try (its id is derived from the question): its answered turns replay from the
   traces at no cost and the question it waited on is posed again. A changed question (other C,
   plan, model) is a new try with a question of its own.
+
+# Many real inputs: `harness inputs check` (2026-12-13; additive)
+
+The whole-program check runs three generated samples; this command runs the all-C program
+and the program as it stands on many inputs, in every way the program is run, and compares
+them. It changes no piece's status and no verdict: its only result is a report.
+
+`harness inputs check [--target DIR] [--tool ID] [--allow-unsandboxed]` (and the global
+`--json`) takes the ledger's writer lock.
+
+- **Refusals** (exit 1, nothing built): the whole-program check is off — `inputs check: not
+  run: the whole-program check is not configured for this target (add [oracle.whole_program]
+  args = [...] to harness.toml)` (a tool's names `migration/tools/<id>/harness.toml`); no
+  piece is in Rust (verified or merged, its crate present) — `inputs check: no piece is in
+  Rust yet: the two programs would be the same — accept a piece's Rust first, then run this
+  again`; every such piece's crate fails to build now — `inputs check: no piece's Rust builds
+  now, so the two programs would be the same — verify the pieces to see why`. No facts: run
+  `scan` first. Another writer: locked, as everywhere.
+- **The two programs**, in `<ledger>/build/.inputs-check/` (gitignored scratch): `c/<name>`,
+  the all-C program, built as the whole-program check builds `whole_c`; `m/<name>`, the
+  program as it stands — the program's C files without those of every piece in Rust, and
+  those pieces' staticlibs (each crate built as verify builds it; a crate that does not
+  build is linked as its C, said in a line). `<name>` is the program's run name (the
+  features' `<build>/f/<name>`). When `m` does not link, that is the result: the report holds
+  the linker's words (`mixed_link`, in the whole-program check's plain words), nothing is
+  run, exit 10.
+- **The ways** (`shapes`, at most 33): the whole-program flags followed by `{input}`, then
+  every scenario of the features file whose `args` hold `{input}`, with its own `args` and
+  `stdout` setting, in file order; the same `args` and `stdout` are one way (each scenario
+  named in its `from`). An absent or unusable features file gives none of the scenarios'.
+- **The inputs**, in this order, at most 2,000: the three built-in samples (`sample:text`,
+  `sample:rand`, `sample:empty`); every regular file under `<ledger>/inputs/` (a folder the
+  person makes; never created by the harness; at most 8 MiB each), any depth; every regular
+  file under the project root, at most 1 MiB each, sorted by path. Both walks are harness-core's
+  confined walk: a link is never followed nor taken, a folder whose name starts with `.` is
+  skipped at any depth (inside `inputs/` too), and the root's walk skips `migration/`. Past
+  2,000 the first 2,000 run and the rest are counted as left out; a file over its cap is
+  counted as too large. Each input is read when its run comes, bounded and never through a
+  link; one that cannot be read then is a skip. It is copied into each run's folder under
+  its own file name (a name starting with `.` or `-`, or holding a control character or `/`,
+  is made plain: `f` in front, other characters `_`).
+- **The runs**: for every (way, input), in that order, the C program once and the program
+  as it stands once, through the scenario runner (a fresh folder holding only the input, the
+  scenario sandbox profile, both streams rewritten, the files left looked at), 10 seconds a
+  run (a constant, not `[oracle] timeout_secs`), four at a time; the results are kept in
+  (way, input) order whatever the scheduling. **Identical**: the same result as a scenario
+  is judged (how it ended, stdout, stderr, the files it left, times aside); counted apart
+  when both ended with a non-zero exit. **Skipped**, never a difference: the C run did not
+  exit (`c-timed-out`, `c-crashed`, `c-overflow` — more output or files than the cap —
+  `c-exec-failed`), the input could not be read (`input-unreadable`), or, on a difference,
+  a second C run differs from the first (`c-unstable`). **Different**: anything else.
+- **Naming the piece**, for the first difference only: for each piece in Rust, in the plan's
+  order, at most 40, the program as it stands is built again with that piece's C in place
+  of its Rust (`s/<name>`) and run on the differing (way, input); `goes-away` when its result
+  is the C program's, `stays` when not, `does-not-link`.
+- **Output**: progress lines (`inputs check: building …`, `inputs check: 1,200 of 17,825
+  runs` every ten seconds), the left-out and too-large counts, each kept difference with a
+  short excerpt of each side, each piece tried, `inputs check: wrote <ledger>/inputs-check.json`,
+  and one summary line last: `inputs check: 17,825 runs (713 inputs, 25 ways): the Rust
+  program and the C program agree on every one (412 ended with an error on both sides; 3
+  skipped: the C program did not finish in 10 s)`, or `inputs check: 3 of 17,825 runs
+  differ. First: -t xml on test/spec.txt (stdout differs at byte 1,204). It goes away when
+  u-xml is C again.` (`It stays whichever one piece is C again.` when no single piece's C
+  makes it go away). **Exit** 0 when no run differed; 10 (a red verify's code) when one did
+  or the program as it stands does not link; 1 for a refusal or a harness error.
+- **Events** (`--json`): `inputs-progress` `{done, of}` (at the start, every two seconds,
+  at the end); `inputs-check` `{runs, identical, identical_both_error, skipped, different,
+  linked, path}` once the report is written; every line above as a `message`.
+
+## `<ledger>/inputs-check.json` (`ruharness-inputs-check` v1, written by `inputs check`)
+
+Written atomically (a temp file renamed over it), pretty JSON, replaced by each run.
+
+| Field | What |
+|---|---|
+| `schema`, `schema_version` | `ruharness-inputs-check`, `1` (a newer version is not read) |
+| `ran_at` | when it ran, `YYYY-MM-DDTHH:MM:SSZ` |
+| `programs` | `{c, mixed}`: the blake3 of each program's bytes right after its build; `mixed` null when it did not link |
+| `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::features::accepted_rust` gives it, taken after the builds) and what the program linked for it (`rust`, or `c` when its crate did not build) |
+| `mixed_link` | the linker's words when the program as it stands does not link, else null |
+| `run_timeout_secs` | `10` |
+| `shapes` | `[{args, stdout, from}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `from` `whole-program` and/or `feature/scenario` |
+| `shapes_left_out` | ways from the features past 33 |
+| `counts` | `inputs_found` (not too large, samples included), `inputs_run`, `inputs_left_out`, `inputs_too_large`, `inputs_count_stopped` (a walk stopped counting at 100,000 files: the counts are lower bounds), `runs` (ways × inputs run), `identical`, `identical_both_error`, `skipped` (`{reason: n}`, the tokens above), `different` |
+| `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |
+| `named` | null when nothing differed; else `{tried: [{unit, outcome}], goes_away_with: [unit], not_tried}` (`outcome` `goes-away`, `stays` or `does-not-link`; `not_tried` the pieces in Rust past 40) |
+
+**Out of date.** `harness_core::inputs_check::state(report, pieces_now)`: `None` without a
+report; `Fresh` when its `pieces` (unit and `rust`, in order) are exactly the pieces in Rust
+now with their crate digests (`harness_core::features::accepted_rust`); `OutOfDate` when a
+piece's Rust changed, or a piece came into Rust or left it. A change to the C alone does not
+make it out of date (the report records the C program's bytes, not its sources).
+
+## Writer table additions
+
+| File | Writer |
+|---|---|
+| `<ledger>/inputs/**` | a person (or a chat); never the harness |
+| `<ledger>/inputs-check.json` | `inputs check` |
+| `<ledger>/build/.inputs-check/**` (gitignored) | `inputs check` |
+| `units/<id>/<crate>/target/**`, `Cargo.lock` | `inputs check` (builds, as verify's) |

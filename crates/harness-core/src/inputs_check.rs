@@ -1,0 +1,1175 @@
+//! The real-inputs check (`harness inputs check`, docs/SCHEMAS.md
+//! "`<ledger>/inputs-check.json`"): the all-C program and the program as it
+//! stands run on many inputs, in every way the program is run, and compared.
+//!
+//! This module holds what needs no build and no run: which inputs are
+//! taken and in what order ([`gather`]), the ways the program is run
+//! ([`shapes`]), the report's schema ([`Report`]), whether a report still
+//! describes the program ([`state`]), and the report's words for people
+//! ([`summary_line`]). The builds and the runs are the oracle's.
+
+use crate::error::Error;
+use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
+use crate::ledger::Ledger;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// `schema` of the report.
+pub const SCHEMA_NAME: &str = "ruharness-inputs-check";
+/// The report's schema version.
+pub const SCHEMA_VERSION: u64 = 1;
+/// The report's file name, in the ledger folder.
+pub const REPORT_FILE: &str = "inputs-check.json";
+/// The person's own inputs: a folder of the ledger, never created by the
+/// harness.
+pub const INPUTS_DIR: &str = "inputs";
+/// Most inputs one check runs.
+pub const MAX_INPUTS: usize = 2_000;
+/// Most ways the program is run.
+pub const MAX_SHAPES: usize = 33;
+/// Largest file taken from `<ledger>/inputs/`.
+pub const MAX_LEDGER_INPUT_BYTES: u64 = 8 * 1024 * 1024;
+/// Largest file taken from the project.
+pub const MAX_PROJECT_INPUT_BYTES: u64 = 1024 * 1024;
+/// The time limit of one run, in seconds.
+pub const RUN_TIMEOUT_SECS: u64 = 10;
+/// How many runs go at once.
+pub const WORKERS: usize = 4;
+/// How many differences the report keeps in detail.
+pub const KEPT_DIFFERENCES: usize = 20;
+/// Most pieces tried when naming the piece behind the first difference.
+pub const MAX_NAMED_PIECES: usize = 40;
+/// The `from` of the shape made of the whole-program flags.
+pub const WHOLE_PROGRAM_FROM: &str = "whole-program";
+/// Most files one walk looks at before it stops counting.
+const WALK_MAX_FILES: usize = 100_000;
+/// Largest report [`load`] reads.
+const MAX_REPORT_BYTES: u64 = 16 * 1024 * 1024;
+/// Most bytes of a stream shown before the first difference.
+const EXCERPT_BEFORE: usize = 24;
+/// Most bytes of a stream shown from the first difference on.
+const EXCERPT_AFTER: usize = 40;
+/// Longest input file name passed to the program as it is.
+const MAX_RUN_NAME_BYTES: usize = 128;
+
+/// Where an input comes from, and how its bytes are read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A built-in sample: its bytes are generated.
+    Sample(Sample),
+    /// A file: read bounded, never through a link, at most `cap` bytes.
+    File {
+        /// Its path (under the walked folder, as given).
+        path: PathBuf,
+        /// Its source's size cap.
+        cap: u64,
+    },
+}
+
+/// One input the check runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundInput {
+    /// How a person recognises it: `sample:text`, or its path under the
+    /// project root (`test/spec.txt`, `migration/inputs/a.md`).
+    pub shown: String,
+    /// Where its bytes come from.
+    pub source: Source,
+    /// The file name it is copied in under, and passed to the program as.
+    pub run_name: String,
+}
+
+impl FoundInput {
+    /// Its bytes now, or why they cannot be read (bounded; a file is never
+    /// read through a link).
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        match &self.source {
+            Source::Sample(sample) => Ok(sample.bytes()),
+            Source::File { path, cap } => {
+                crate::ledger::read_regular(path, *cap).map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+/// What [`gather`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Gathered {
+    /// The inputs to run, in order, at most the cap.
+    pub inputs: Vec<FoundInput>,
+    /// Every input found that is not too large (samples included).
+    pub found: usize,
+    /// Found but past the cap: not run.
+    pub left_out: usize,
+    /// Files skipped for their size.
+    pub too_large: usize,
+    /// A walk stopped counting (more files than it looks at): `found` and
+    /// `left_out` are then lower bounds.
+    pub count_stopped: bool,
+}
+
+/// The inputs, in order, at most `cap` (itself at most [`MAX_INPUTS`]): the
+/// three built-in samples; every regular file under `<ledger_dir>/inputs/`
+/// (at most [`MAX_LEDGER_INPUT_BYTES`] each); every regular file under
+/// `root` (at most [`MAX_PROJECT_INPUT_BYTES`] each), sorted by path, the
+/// folders whose name starts with `.` and `<root>/migration/` left out.
+/// Links are never followed and nothing is created; a missing inputs
+/// folder holds none. Reads metadata only.
+pub fn gather(root: &Path, ledger_dir: &Path, cap: usize) -> Gathered {
+    let cap = cap.min(MAX_INPUTS);
+    let mut all: Vec<FoundInput> = Sample::ALL
+        .iter()
+        .map(|s| FoundInput {
+            shown: s.token().to_string(),
+            source: Source::Sample(*s),
+            run_name: s.file_name().to_string(),
+        })
+        .collect();
+    let mut out = Gathered::default();
+    let limits = crate::walk::Limits {
+        max_files: Some(WALK_MAX_FILES),
+        max_depth: None,
+    };
+    let inputs_dir = ledger_dir.join(INPUTS_DIR);
+    let is_real_dir = std::fs::symlink_metadata(&inputs_dir).is_ok_and(|m| m.file_type().is_dir());
+    if is_real_dir {
+        let walk = crate::walk::confined(&inputs_dir, crate::walk::ALL_FILES, limits);
+        out.count_stopped |= walk.truncated;
+        take(
+            root,
+            walk.files,
+            MAX_LEDGER_INPUT_BYTES,
+            &mut all,
+            &mut out.too_large,
+        );
+    }
+    let walk = crate::walk::confined_except(
+        root,
+        crate::walk::ALL_FILES,
+        limits,
+        &[root.join(crate::ledger::MIGRATION_DIR)],
+    );
+    out.count_stopped |= walk.truncated;
+    take(
+        root,
+        walk.files,
+        MAX_PROJECT_INPUT_BYTES,
+        &mut all,
+        &mut out.too_large,
+    );
+    out.found = all.len();
+    out.left_out = all.len().saturating_sub(cap);
+    all.truncate(cap);
+    out.inputs = all;
+    out
+}
+
+/// Push each of `files` (a walk's, in its order) at most `cap` bytes long
+/// onto `all`; count the larger ones in `too_large`. A file whose metadata
+/// cannot be read now, or that is no longer a regular file, is left out.
+fn take(
+    root: &Path,
+    files: Vec<PathBuf>,
+    cap: u64,
+    all: &mut Vec<FoundInput>,
+    too_large: &mut usize,
+) {
+    for path in files {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        if meta.len() > cap {
+            *too_large += 1;
+            continue;
+        }
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        let run_name = run_name(path.file_name().unwrap_or_default());
+        all.push(FoundInput {
+            shown,
+            source: Source::File { path, cap },
+            run_name,
+        });
+    }
+}
+
+/// The file name an input is copied in under: its own base name when that
+/// is a plain name (UTF-8, not starting with `.`, no `/`, no control
+/// character, at most [`MAX_RUN_NAME_BYTES`] bytes); else the name with
+/// every other character as `_`, a leading `.` or `-` prefixed with `f`,
+/// cut to that length.
+pub fn run_name(base: &std::ffi::OsStr) -> String {
+    if let Some(name) = base.to_str() {
+        let plain = !name.is_empty()
+            && !name.starts_with('.')
+            && !name.starts_with('-')
+            && name.len() <= MAX_RUN_NAME_BYTES
+            && !name.chars().any(|c| c == '/' || c.is_control());
+        if plain {
+            return name.to_string();
+        }
+    }
+    let lossy = base.to_string_lossy();
+    let mut name: String = lossy
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if !name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+        name.insert(0, 'f');
+    }
+    name.truncate(MAX_RUN_NAME_BYTES);
+    name
+}
+
+/// One way the program is run: its arguments, [`INPUT_ARG`] standing for
+/// the input's file name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shape {
+    /// The arguments, with `{input}`.
+    pub args: Vec<String>,
+    /// What its stdout is: `pipe`, or `file` (a scenario's `stdout =
+    /// "file"`).
+    pub stdout: String,
+    /// Where it comes from: [`WHOLE_PROGRAM_FROM`], or `feature/scenario`
+    /// for each scenario that runs it so.
+    pub from: Vec<String>,
+}
+
+impl Shape {
+    /// The arguments for an input copied in as `run_name`.
+    pub fn argv(&self, run_name: &str) -> Vec<String> {
+        self.args
+            .iter()
+            .map(|a| {
+                if a == INPUT_ARG {
+                    run_name.to_string()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// Its stdout as the scenario runner takes it.
+    pub fn stdout(&self) -> Stdout {
+        if self.stdout == crate::features::STDOUT_FILE {
+            Stdout::File
+        } else {
+            Stdout::Pipe
+        }
+    }
+
+    /// The arguments as a person reads them: the flags without `{input}`,
+    /// or `no flags`.
+    pub fn words(&self) -> String {
+        let flags: Vec<&str> = self
+            .args
+            .iter()
+            .filter(|a| *a != INPUT_ARG)
+            .map(String::as_str)
+            .collect();
+        if flags.is_empty() {
+            "no flags".to_string()
+        } else {
+            flags.join(" ")
+        }
+    }
+}
+
+/// The ways the program is run, at most [`MAX_SHAPES`], and how many were
+/// left out past that: the whole-program flags followed by `{input}`
+/// first, then every scenario whose `args` hold `{input}`, in file order;
+/// the same arguments and stdout are one shape (each scenario named in its
+/// `from`).
+pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, usize) {
+    let mut out: Vec<Shape> = Vec::new();
+    let mut left_out = 0;
+    let first = Shape {
+        args: whole_program
+            .iter()
+            .cloned()
+            .chain(std::iter::once(INPUT_ARG.to_string()))
+            .collect(),
+        stdout: "pipe".to_string(),
+        from: vec![WHOLE_PROGRAM_FROM.to_string()],
+    };
+    out.push(first);
+    for s in scenarios
+        .iter()
+        .filter(|s| s.args.iter().any(|a| a == INPUT_ARG))
+    {
+        let stdout = match s.stdout {
+            Stdout::Pipe => "pipe",
+            Stdout::File => crate::features::STDOUT_FILE,
+        };
+        let from = format!("{}/{}", s.feature, s.id);
+        if let Some(same) = out
+            .iter_mut()
+            .find(|shape| shape.args == s.args && shape.stdout == stdout)
+        {
+            same.from.push(from);
+            continue;
+        }
+        if out.len() >= MAX_SHAPES {
+            left_out += 1;
+            continue;
+        }
+        out.push(Shape {
+            args: s.args.clone(),
+            stdout: stdout.to_string(),
+            from: vec![from],
+        });
+    }
+    (out, left_out)
+}
+
+/// Why a run was skipped: the C side, or the input, decides — never the
+/// Rust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Skip {
+    /// The C program did not finish in time.
+    CTimedOut,
+    /// A signal ended the C program.
+    CCrashed,
+    /// The C program printed (or left) more than the cap.
+    COverflow,
+    /// The C program could not be started.
+    CExecFailed,
+    /// Two runs of the C program on the same input gave different results.
+    CUnstable,
+    /// The input could not be read when its run came.
+    InputUnreadable,
+}
+
+impl Skip {
+    /// Every reason, in the order the words list them.
+    pub const ALL: [Skip; 6] = [
+        Skip::CTimedOut,
+        Skip::CCrashed,
+        Skip::COverflow,
+        Skip::CExecFailed,
+        Skip::CUnstable,
+        Skip::InputUnreadable,
+    ];
+
+    /// Its token in the report's counts.
+    pub fn token(self) -> &'static str {
+        match self {
+            Skip::CTimedOut => "c-timed-out",
+            Skip::CCrashed => "c-crashed",
+            Skip::COverflow => "c-overflow",
+            Skip::CExecFailed => "c-exec-failed",
+            Skip::CUnstable => "c-unstable",
+            Skip::InputUnreadable => "input-unreadable",
+        }
+    }
+
+    /// The reason in words.
+    pub fn words(self) -> String {
+        match self {
+            Skip::CTimedOut => format!("the C program did not finish in {RUN_TIMEOUT_SECS} s"),
+            Skip::CCrashed => "the C program crashed".into(),
+            Skip::COverflow => "the C program printed or left more than the cap".into(),
+            Skip::CExecFailed => "the C program could not be started".into(),
+            Skip::CUnstable => "the C program gives different results on the same input".into(),
+            Skip::InputUnreadable => "the input could not be read".into(),
+        }
+    }
+}
+
+/// The two programs' digests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Programs {
+    /// The all-C program's bytes (blake3).
+    pub c: String,
+    /// The program as it stands; `None` when it did not link.
+    pub mixed: Option<String>,
+}
+
+/// A piece in Rust when the check ran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Piece {
+    /// Its unit id.
+    pub unit: String,
+    /// Its crate's digest ([`crate::deps::rust_digest`]).
+    pub rust: String,
+    /// What the program as it stands linked for it: `rust`, or `c` when its
+    /// crate did not build.
+    pub in_use: String,
+}
+
+/// The counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    /// Inputs found, not too large (samples included).
+    pub inputs_found: usize,
+    /// Inputs run.
+    pub inputs_run: usize,
+    /// Inputs found past the cap: not run.
+    pub inputs_left_out: usize,
+    /// Files skipped for their size.
+    pub inputs_too_large: usize,
+    /// A walk stopped counting: the two counts above it are lower bounds.
+    pub inputs_count_stopped: bool,
+    /// Runs: (way, input) pairs, each run once on each program.
+    pub runs: u64,
+    /// Same result on both programs.
+    pub identical: u64,
+    /// Of those, both ended with a non-zero exit.
+    pub identical_both_error: u64,
+    /// Skipped, by reason ([`Skip::token`]).
+    pub skipped: BTreeMap<String, u64>,
+    /// Different results.
+    pub different: u64,
+}
+
+impl Counts {
+    /// Every skipped run.
+    pub fn skipped_total(&self) -> u64 {
+        self.skipped.values().sum()
+    }
+}
+
+/// One part of a difference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// What differs: `end` (how the run ended), `stdout`, `stderr` or
+    /// `files` (the files it left).
+    pub what: String,
+    /// For a stream: the first differing byte, as a person counts the
+    /// output.
+    pub offset: Option<u64>,
+    /// The C program's side, in words or a short printable excerpt.
+    pub c: String,
+    /// The Rust program's side, likewise.
+    pub rust: String,
+}
+
+/// One difference kept in detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Difference {
+    /// The way it was run (an index into [`Report::shapes`]).
+    pub shape: usize,
+    /// Its arguments, with `{input}`.
+    pub args: Vec<String>,
+    /// The input, as a person recognises it ([`FoundInput::shown`]).
+    pub input: String,
+    /// What differed.
+    pub parts: Vec<Part>,
+}
+
+/// How one piece's swap went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    /// The piece.
+    pub unit: String,
+    /// `goes-away` (with its C the result is the C program's), `stays`, or
+    /// `does-not-link`.
+    pub outcome: String,
+}
+
+/// The pieces behind the first difference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    /// Each piece tried, in the plan's order.
+    pub tried: Vec<Tried>,
+    /// The pieces whose C makes the difference go away.
+    pub goes_away_with: Vec<String>,
+    /// Pieces in Rust not tried (past [`MAX_NAMED_PIECES`]).
+    pub not_tried: usize,
+}
+
+/// `<ledger>/inputs-check.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// [`SCHEMA_NAME`].
+    pub schema: String,
+    /// [`SCHEMA_VERSION`].
+    pub schema_version: u64,
+    /// When it ran (`YYYY-MM-DDTHH:MM:SSZ`).
+    pub ran_at: String,
+    /// The two programs.
+    pub programs: Programs,
+    /// The pieces in Rust, in the plan's order.
+    pub pieces: Vec<Piece>,
+    /// The linker's words when the program as it stands does not link.
+    pub mixed_link: Option<String>,
+    /// The time limit of one run.
+    pub run_timeout_secs: u64,
+    /// The ways the program was run.
+    pub shapes: Vec<Shape>,
+    /// Ways left out past [`MAX_SHAPES`].
+    pub shapes_left_out: usize,
+    /// The counts.
+    pub counts: Counts,
+    /// The first [`KEPT_DIFFERENCES`] differences, in (way, input) order.
+    pub differences: Vec<Difference>,
+    /// The pieces behind the first difference; `None` when nothing differed.
+    pub named: Option<Named>,
+}
+
+impl Report {
+    /// Its bytes on disk: pretty JSON, one newline at the end.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = serde_json::to_vec_pretty(self)
+            .map_err(|e| Error::Invariant(format!("cannot serialize the inputs check: {e}")))?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    /// Every run agreed (or was skipped), and the program as it stands
+    /// linked.
+    pub fn agrees(&self) -> bool {
+        self.mixed_link.is_none() && self.counts.different == 0
+    }
+}
+
+/// The report's path for `ledger`.
+pub fn report_path(ledger: &Ledger) -> PathBuf {
+    ledger.dir().join(REPORT_FILE)
+}
+
+/// The report on disk, when there is one this harness reads (bounded, never
+/// through a link); `None` otherwise.
+pub fn load(ledger: &Ledger) -> Option<Report> {
+    let bytes = crate::ledger::read_regular(&report_path(ledger), MAX_REPORT_BYTES).ok()?;
+    let report: Report = serde_json::from_slice(&bytes).ok()?;
+    (report.schema == SCHEMA_NAME && report.schema_version <= SCHEMA_VERSION).then_some(report)
+}
+
+/// Whether a report still describes the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// The pieces in Rust, and their Rust, are those it ran.
+    Fresh,
+    /// A piece's Rust changed, or a piece came into or left Rust, since.
+    OutOfDate,
+    /// There is no report.
+    None,
+}
+
+/// The report's state against the pieces in Rust now (`pieces_now`:
+/// unit id and crate digest, in the plan's order, as
+/// [`crate::features::accepted_rust`] gives them).
+pub fn state(report: Option<&Report>, pieces_now: &[(String, String)]) -> State {
+    let Some(report) = report else {
+        return State::None;
+    };
+    let same = report.pieces.len() == pieces_now.len()
+        && report
+            .pieces
+            .iter()
+            .zip(pieces_now)
+            .all(|(p, (unit, rust))| p.unit == *unit && p.rust == *rust);
+    if same {
+        State::Fresh
+    } else {
+        State::OutOfDate
+    }
+}
+
+/// A short, printable excerpt of `bytes` around byte `at`: at most
+/// [`EXCERPT_BEFORE`] bytes before and [`EXCERPT_AFTER`] from it, `…` where
+/// it is cut; a printable ASCII byte as itself (`\` as `\\`), a newline as
+/// `\n`, a tab as `\t`, any other byte as `\xNN`. `(empty)` for nothing.
+pub fn excerpt(bytes: &[u8], at: usize) -> String {
+    if bytes.is_empty() {
+        return "(empty)".to_string();
+    }
+    let at = at.min(bytes.len());
+    let start = at.saturating_sub(EXCERPT_BEFORE);
+    let end = (at + EXCERPT_AFTER).min(bytes.len());
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    for &b in &bytes[start..end] {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7e => out.push(b as char),
+            _ => out.push_str(&format!("\\x{b:02x}")),
+        }
+    }
+    if end < bytes.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// A whole number with commas between thousands: `17,825`.
+pub fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `n` and the noun, plural past one: `1 input`, `2 inputs`.
+fn count(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n), if n == 1 { one } else { many })
+}
+
+/// The skips in words: `3 skipped: the C program did not finish in 10 s`,
+/// several reasons each with its count; empty when none.
+pub fn skipped_words(counts: &Counts) -> String {
+    let total = counts.skipped_total();
+    if total == 0 {
+        return String::new();
+    }
+    let reasons: Vec<(u64, String)> = Skip::ALL
+        .iter()
+        .filter_map(|s| {
+            counts
+                .skipped
+                .get(s.token())
+                .filter(|n| **n > 0)
+                .map(|n| (*n, s.words()))
+        })
+        .collect();
+    match reasons.as_slice() {
+        [(_, words)] => format!("{} skipped: {words}", thousands(total)),
+        _ => format!(
+            "{} skipped: {}",
+            thousands(total),
+            reasons
+                .iter()
+                .map(|(n, w)| format!("{} {w}", thousands(*n)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// What differed first, in words: `stdout differs at byte 1,204`.
+pub fn part_words(part: &Part) -> String {
+    match (part.what.as_str(), part.offset) {
+        ("end", _) => format!("it ended with {} in C, {} in Rust", part.c, part.rust),
+        ("files", _) => format!("the files it left differ: {}", part.c),
+        (stream, Some(at)) => format!("{stream} differs at byte {}", thousands(at)),
+        (stream, None) => format!("{stream} differs"),
+    }
+}
+
+/// The first difference in words: `-t xml on test/spec.txt (stdout
+/// differs at byte 1,204)`.
+pub fn difference_words(report: &Report, d: &Difference) -> String {
+    let way = report
+        .shapes
+        .get(d.shape)
+        .map(Shape::words)
+        .unwrap_or_else(|| "the program".to_string());
+    let what = d
+        .parts
+        .first()
+        .map(part_words)
+        .unwrap_or_else(|| "its result differs".to_string());
+    format!("{way} on {} ({what})", d.input)
+}
+
+/// The pieces named for the first difference, in words.
+fn named_words(named: &Named) -> String {
+    let list = |units: &[String]| -> String {
+        match units {
+            [] => String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+        }
+    };
+    if !named.goes_away_with.is_empty() {
+        return format!(
+            "It goes away when {} is C again.",
+            list(&named.goes_away_with)
+        );
+    }
+    let mut words = "It stays whichever one piece is C again".to_string();
+    if named.not_tried > 0 {
+        words.push_str(&format!(
+            " (of the first {MAX_NAMED_PIECES}; {} not tried)",
+            count(named.not_tried as u64, "piece", "pieces")
+        ));
+    }
+    words.push('.');
+    words
+}
+
+/// The one summary line, last of the command's output.
+pub fn summary_line(report: &Report) -> String {
+    if let Some(words) = &report.mixed_link {
+        let first = words.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        return format!(
+            "inputs check: the program with its Rust pieces does not link, so nothing was run: \
+             {}",
+            first.trim()
+        );
+    }
+    let c = &report.counts;
+    let runs = format!(
+        "{} ({}, {})",
+        count(c.runs, "run", "runs"),
+        count(c.inputs_run as u64, "input", "inputs"),
+        count(report.shapes.len() as u64, "way", "ways")
+    );
+    if c.different == 0 {
+        let mut notes: Vec<String> = Vec::new();
+        if c.identical_both_error > 0 {
+            notes.push(format!(
+                "{} ended with an error on both sides",
+                thousands(c.identical_both_error)
+            ));
+        }
+        let skipped = skipped_words(c);
+        if !skipped.is_empty() {
+            notes.push(skipped);
+        }
+        let tail = if notes.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", notes.join("; "))
+        };
+        let verb = if c.identical == 0 && c.runs > 0 {
+            "no run could be compared"
+        } else {
+            "the Rust program and the C program agree on every one"
+        };
+        return format!("inputs check: {runs}: {verb}{tail}");
+    }
+    let mut line = format!(
+        "inputs check: {} of {} differ.",
+        thousands(c.different),
+        count(c.runs, "run", "runs")
+    );
+    if let Some(first) = report.differences.first() {
+        line.push_str(&format!(" First: {}.", difference_words(report, first)));
+    }
+    if let Some(named) = &report.named {
+        line.push(' ');
+        line.push_str(&named_words(named));
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// A scratch folder, removed on drop.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        /// A fresh folder named by `tag`.
+        fn new(tag: &str) -> Tmp {
+            let dir = std::env::temp_dir()
+                .join(format!("harness-core-inputs-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Tmp(dir.canonicalize().unwrap())
+        }
+
+        /// Write `len` bytes at `rel`.
+        fn file(&self, rel: &str, len: usize) -> PathBuf {
+            let path = self.0.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, vec![b'a'; len]).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn shown(g: &Gathered) -> Vec<&str> {
+        g.inputs.iter().map(|i| i.shown.as_str()).collect()
+    }
+
+    #[test]
+    fn inputs_come_in_order_samples_then_the_persons_then_the_project() {
+        let t = Tmp::new("order");
+        let root = &t.0;
+        t.file("b.txt", 3);
+        t.file("a/z.txt", 3);
+        t.file("a/b.txt", 3);
+        t.file("migration/inputs/mine.md", 3);
+        t.file("migration/plan.toml", 3);
+        t.file(".git/objects/x", 3);
+        t.file("sub/.hidden/y", 3);
+        t.file(".dotfile", 3);
+        let g = gather(root, &root.join("migration"), MAX_INPUTS);
+        assert_eq!(
+            shown(&g),
+            [
+                "sample:text",
+                "sample:rand",
+                "sample:empty",
+                "migration/inputs/mine.md",
+                ".dotfile",
+                "a/b.txt",
+                "a/z.txt",
+                "b.txt",
+            ]
+        );
+        assert_eq!((g.found, g.left_out, g.too_large), (8, 0, 0));
+        // A dotted file's run name is made plain; the others keep theirs.
+        let names: Vec<&str> = g.inputs.iter().map(|i| i.run_name.as_str()).collect();
+        assert_eq!(names[4], "f.dotfile");
+        assert_eq!(names[7], "b.txt");
+        assert_eq!(g.inputs[7].bytes().unwrap(), b"aaa");
+    }
+
+    #[test]
+    fn a_tools_ledger_inputs_come_from_its_own_folder_and_nothing_is_created() {
+        let t = Tmp::new("tool");
+        let root = &t.0;
+        let ledger = root.join("migration/tools/t-x");
+        t.file("migration/tools/t-x/inputs/deep/er/one", 1);
+        let g = gather(root, &ledger, MAX_INPUTS);
+        assert_eq!(shown(&g)[3], "migration/tools/t-x/inputs/deep/er/one");
+        assert_eq!(g.inputs.len(), 4);
+        // No inputs folder: none, and none is made.
+        let t2 = Tmp::new("none");
+        let g = gather(&t2.0, &t2.0.join("migration"), MAX_INPUTS);
+        assert_eq!(g.inputs.len(), 3);
+        assert!(!t2.0.join("migration/inputs").exists());
+    }
+
+    #[test]
+    fn the_caps_leave_out_the_last_and_count_the_too_large() {
+        let t = Tmp::new("caps");
+        let root = &t.0;
+        t.file("big", (MAX_PROJECT_INPUT_BYTES + 1) as usize);
+        t.file("edge", MAX_PROJECT_INPUT_BYTES as usize);
+        // Over the project's cap, under the person's: taken from inputs/.
+        t.file(
+            "migration/inputs/big",
+            (MAX_PROJECT_INPUT_BYTES + 1) as usize,
+        );
+        for i in 0..5 {
+            t.file(&format!("f{i}"), 1);
+        }
+        let g = gather(root, &root.join("migration"), 6);
+        assert_eq!(g.too_large, 1);
+        assert_eq!(g.found, 3 + 1 + 1 + 5);
+        assert_eq!(g.left_out, 4);
+        assert_eq!(
+            shown(&g),
+            [
+                "sample:text",
+                "sample:rand",
+                "sample:empty",
+                "migration/inputs/big",
+                "edge",
+                "f0"
+            ]
+        );
+        // The cap never passes the most a check runs.
+        assert_eq!(
+            gather(root, &root.join("migration"), 1_000_000)
+                .inputs
+                .len(),
+            10
+        );
+    }
+
+    #[test]
+    fn a_link_is_never_followed_nor_taken() {
+        let t = Tmp::new("links");
+        let root = &t.0;
+        let outside = Tmp::new("links-outside");
+        outside.file("secret", 3);
+        outside.file("dir/inner", 3);
+        t.file("real", 3);
+        symlink(outside.0.join("secret"), root.join("to-secret")).unwrap();
+        symlink(outside.0.join("dir"), root.join("to-dir")).unwrap();
+        symlink(root.join("real"), root.join("to-real")).unwrap();
+        std::fs::create_dir_all(root.join("migration")).unwrap();
+        symlink(outside.0.join("dir"), root.join("migration/inputs")).unwrap();
+        let g = gather(root, &root.join("migration"), MAX_INPUTS);
+        assert_eq!(&shown(&g)[3..], ["real"]);
+        // A file swapped for a link after the walk is refused at its read.
+        std::fs::remove_file(root.join("real")).unwrap();
+        symlink(outside.0.join("secret"), root.join("real")).unwrap();
+        assert!(g.inputs[3].bytes().is_err());
+    }
+
+    #[test]
+    fn run_names_are_plain() {
+        use std::ffi::OsStr;
+        assert_eq!(run_name(OsStr::new("spec.txt")), "spec.txt");
+        assert_eq!(run_name(OsStr::new("my file.md")), "my file.md");
+        assert_eq!(run_name(OsStr::new(".travis.yml")), "f.travis.yml");
+        assert_eq!(run_name(OsStr::new("-rf")), "f-rf");
+        assert_eq!(run_name(OsStr::new("a\u{1b}b")), "a_b");
+        assert_eq!(
+            run_name(OsStr::new(&"x".repeat(300))).len(),
+            MAX_RUN_NAME_BYTES
+        );
+    }
+
+    fn scenario(feature: &str, id: &str, args: &[&str], stdout: Stdout) -> Scenario {
+        Scenario {
+            feature: feature.into(),
+            id: id.into(),
+            args: args.iter().map(|s| (*s).to_string()).collect(),
+            input: None,
+            stdout,
+        }
+    }
+
+    #[test]
+    fn shapes_are_the_whole_program_flags_then_each_scenario_with_an_input_once() {
+        let scenarios = vec![
+            scenario("gzip", "text", &["-c", "{input}"], Stdout::Pipe),
+            scenario("help", "h", &["-h"], Stdout::Pipe),
+            scenario("zlib", "text", &["--zlib", "-c", "{input}"], Stdout::Pipe),
+            scenario("zlib", "file", &["--zlib", "-c", "{input}"], Stdout::File),
+            scenario("zlib", "again", &["--zlib", "-c", "{input}"], Stdout::Pipe),
+        ];
+        let (shapes, left_out) = shapes(&["-c".to_string()], &scenarios);
+        assert_eq!(left_out, 0);
+        let got: Vec<(Vec<String>, &str, Vec<String>)> = shapes
+            .iter()
+            .map(|s| (s.args.clone(), s.stdout.as_str(), s.from.clone()))
+            .collect();
+        let v = |xs: &[&str]| xs.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            [
+                (
+                    v(&["-c", "{input}"]),
+                    "pipe",
+                    v(&["whole-program", "gzip/text"])
+                ),
+                (
+                    v(&["--zlib", "-c", "{input}"]),
+                    "pipe",
+                    v(&["zlib/text", "zlib/again"])
+                ),
+                (v(&["--zlib", "-c", "{input}"]), "file", v(&["zlib/file"])),
+            ]
+        );
+        assert_eq!(shapes[1].argv("spec.txt"), v(&["--zlib", "-c", "spec.txt"]));
+        assert_eq!(shapes[1].words(), "--zlib -c");
+        assert_eq!(shapes[2].stdout(), Stdout::File);
+        // No flags at all: the input alone.
+        let (bare, _) = super::shapes(&[], &[]);
+        assert_eq!(bare[0].args, v(&["{input}"]));
+        assert_eq!(bare[0].words(), "no flags");
+    }
+
+    #[test]
+    fn shapes_stop_at_the_cap() {
+        let scenarios: Vec<Scenario> = (0..40)
+            .map(|i| {
+                let flag = format!("--f{i}");
+                scenario("f", &format!("s{i}"), &[&flag, "{input}"], Stdout::Pipe)
+            })
+            .collect();
+        let (shapes, left_out) = shapes(&[], &scenarios);
+        assert_eq!(shapes.len(), MAX_SHAPES);
+        assert_eq!(left_out, 40 + 1 - MAX_SHAPES);
+    }
+
+    fn report(pieces: &[(&str, &str)]) -> Report {
+        Report {
+            schema: SCHEMA_NAME.into(),
+            schema_version: SCHEMA_VERSION,
+            ran_at: "2026-12-13T00:00:00Z".into(),
+            programs: Programs {
+                c: "blake3:c".into(),
+                mixed: Some("blake3:m".into()),
+            },
+            pieces: pieces
+                .iter()
+                .map(|(u, r)| Piece {
+                    unit: (*u).into(),
+                    rust: (*r).into(),
+                    in_use: "rust".into(),
+                })
+                .collect(),
+            mixed_link: None,
+            run_timeout_secs: RUN_TIMEOUT_SECS,
+            shapes: super::shapes(&["-c".into()], &[]).0,
+            shapes_left_out: 0,
+            counts: Counts::default(),
+            differences: Vec::new(),
+            named: None,
+        }
+    }
+
+    #[test]
+    fn a_report_is_out_of_date_once_a_pieces_rust_changes() {
+        let now = |xs: &[(&str, &str)]| -> Vec<(String, String)> {
+            xs.iter()
+                .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+                .collect()
+        };
+        let r = report(&[("u-a", "blake3:1"), ("u-b", "blake3:2")]);
+        assert_eq!(state(None, &now(&[("u-a", "blake3:1")])), State::None);
+        assert_eq!(
+            state(Some(&r), &now(&[("u-a", "blake3:1"), ("u-b", "blake3:2")])),
+            State::Fresh
+        );
+        // A piece's Rust changed.
+        assert_eq!(
+            state(Some(&r), &now(&[("u-a", "blake3:1"), ("u-b", "blake3:3")])),
+            State::OutOfDate
+        );
+        // A piece came into Rust, or left it.
+        assert_eq!(
+            state(
+                Some(&r),
+                &now(&[
+                    ("u-a", "blake3:1"),
+                    ("u-b", "blake3:2"),
+                    ("u-c", "blake3:4")
+                ])
+            ),
+            State::OutOfDate
+        );
+        assert_eq!(
+            state(Some(&r), &now(&[("u-a", "blake3:1")])),
+            State::OutOfDate
+        );
+    }
+
+    #[test]
+    fn a_report_round_trips_through_its_file() {
+        let t = Tmp::new("load");
+        std::fs::create_dir_all(t.0.join("migration")).unwrap();
+        let ledger = Ledger::at(t.0.clone(), t.0.join("migration"));
+        assert!(load(&ledger).is_none());
+        let r = report(&[("u-a", "blake3:1")]);
+        crate::ledger::write_atomic(&report_path(&ledger), &r.to_bytes().unwrap()).unwrap();
+        assert_eq!(load(&ledger), Some(r.clone()));
+        // A newer schema is not read.
+        let newer = Report {
+            schema_version: SCHEMA_VERSION + 1,
+            ..r
+        };
+        crate::ledger::write_atomic(&report_path(&ledger), &newer.to_bytes().unwrap()).unwrap();
+        assert!(load(&ledger).is_none());
+    }
+
+    #[test]
+    fn an_excerpt_is_bounded_and_printable() {
+        assert_eq!(excerpt(b"", 0), "(empty)");
+        assert_eq!(
+            excerpt(b"ab\ncd\t\\\x01\xff", 0),
+            "ab\\ncd\\t\\\\\\x01\\xff"
+        );
+        let long: Vec<u8> = (0..200u8).map(|i| b'a' + i % 26).collect();
+        let e = excerpt(&long, 100);
+        assert!(e.starts_with('…') && e.ends_with('…'), "{e}");
+        assert_eq!(e.chars().count(), EXCERPT_BEFORE + EXCERPT_AFTER + 2);
+        // Past the end: the tail.
+        let e = excerpt(b"hello", 99);
+        assert_eq!(e, "hello");
+        // Every byte value comes out printable.
+        let all: Vec<u8> = (0..=255u8).collect();
+        for at in [0, 100, 255] {
+            assert!(excerpt(&all, at)
+                .chars()
+                .all(|c| c == '…' || (' '..='~').contains(&c)));
+        }
+    }
+
+    #[test]
+    fn the_summary_says_agreement_or_the_first_difference() {
+        let mut r = report(&[("u-xml", "blake3:1")]);
+        r.counts = Counts {
+            inputs_run: 713,
+            runs: 17_825,
+            identical: 17_822,
+            identical_both_error: 412,
+            skipped: [("c-timed-out".to_string(), 3)].into_iter().collect(),
+            ..Counts::default()
+        };
+        r.shapes = (0..25)
+            .map(|i| Shape {
+                args: vec![format!("-{i}"), "{input}".into()],
+                stdout: "pipe".into(),
+                from: vec![],
+            })
+            .collect();
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 17,825 runs (713 inputs, 25 ways): the Rust program and the C program \
+             agree on every one (412 ended with an error on both sides; 3 skipped: the C program \
+             did not finish in 10 s)"
+        );
+        r.counts.different = 3;
+        r.shapes[0].args = vec!["-t".into(), "xml".into(), "{input}".into()];
+        r.differences.push(Difference {
+            shape: 0,
+            args: r.shapes[0].args.clone(),
+            input: "test/spec.txt".into(),
+            parts: vec![Part {
+                what: "stdout".into(),
+                offset: Some(1204),
+                c: "a".into(),
+                rust: "b".into(),
+            }],
+        });
+        r.named = Some(Named {
+            tried: vec![],
+            goes_away_with: vec!["u-xml".into()],
+            not_tried: 0,
+        });
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 3 of 17,825 runs differ. First: -t xml on test/spec.txt (stdout \
+             differs at byte 1,204). It goes away when u-xml is C again."
+        );
+        r.named = Some(Named {
+            tried: vec![],
+            goes_away_with: vec![],
+            not_tried: 0,
+        });
+        assert!(summary_line(&r).ends_with("It stays whichever one piece is C again."));
+        r.mixed_link = Some("\nUndefined symbols: _x\n".into());
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: the program with its Rust pieces does not link, so nothing was run: \
+             Undefined symbols: _x"
+        );
+    }
+
+    #[test]
+    fn several_skip_reasons_are_each_counted() {
+        let counts = Counts {
+            skipped: [("c-crashed".to_string(), 2), ("c-timed-out".to_string(), 1)]
+                .into_iter()
+                .collect(),
+            ..Counts::default()
+        };
+        assert_eq!(
+            skipped_words(&counts),
+            "3 skipped: 1 the C program did not finish in 10 s, 2 the C program crashed"
+        );
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(thousands(999), "999");
+    }
+}

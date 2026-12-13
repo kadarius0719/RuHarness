@@ -20,6 +20,7 @@ pub mod facts;
 pub mod features;
 pub mod grants;
 pub mod hash;
+pub mod inputs_check;
 pub mod ledger;
 pub mod observer;
 pub mod perf;

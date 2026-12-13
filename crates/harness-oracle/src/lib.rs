@@ -84,6 +84,7 @@ mod exec;
 mod featuremap;
 mod features;
 mod include_rule;
+mod inputs_check;
 mod left;
 mod link_failure;
 mod objsyms;
@@ -103,6 +104,9 @@ mod validate;
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use exec::{cancelled, kill_live_process_groups};
 pub use featuremap::{map_features, remove_live_scratch_dirs, MapProgress, FEATURES_BUILD_DIR};
+pub use inputs_check::{
+    inputs_check, InputsCheck, InputsProgress, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,
+};
 pub use perf::load::{cores_now, load_now, perf_busy_now_words};
 pub use perf::measure::C_ONLY_ALONE as PERF_C_ONLY_ALONE;
 pub use perf::measure::{
@@ -1649,23 +1653,43 @@ pub(crate) fn build_whole_mixed(
         .chain(std::iter::once(rust_lib.to_path_buf()))
         .chain(libs)
         .collect();
-    let out = prep.build.join("whole_mixed");
+    link_program(
+        &prep.base,
+        &prep.link_args,
+        runner,
+        &prep.build.join("whole_mixed"),
+        mixed,
+    )
+}
+
+/// Build a whole program at `out` from `files` — the C files it keeps, then
+/// the staticlibs linked in place of the others' C — as the whole-program
+/// check builds its mixed program ([`build_whole_mixed`]; the real-inputs
+/// check builds the program as it stands, and each one with a piece's C
+/// back, the same way). `Ok(Err(detail))` when the compiler or the linker
+/// ran and failed, in plain words ([`link_failure::detail`]).
+pub(crate) fn link_program(
+    base: &Base,
+    link_args: &[String],
+    runner: &Runner,
+    out: &Path,
+    files: Vec<PathBuf>,
+) -> Result<Result<PathBuf, String>, Error> {
     let compile = perf::build::Compile {
         runner,
         cflags: &[],
         strict: false,
     };
-    let built =
-        perf::build::build_program(&compile, &prep.base, &prep.link_args, &out, &mixed, &|c| {
-            prep.base.file_args(c)
-        })?;
+    let built = perf::build::build_program(&compile, base, link_args, out, &files, &|c| {
+        base.file_args(c)
+    })?;
     // The objects are named by the C files' places in this list.
-    let sources: Vec<PathBuf> = mixed
+    let sources: Vec<PathBuf> = files
         .into_iter()
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("c"))
         .collect();
     Ok(built
-        .map(|()| out)
+        .map(|()| out.to_path_buf())
         .map_err(|words| link_failure::detail(&words, &sources)))
 }
 

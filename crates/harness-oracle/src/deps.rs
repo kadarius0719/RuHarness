@@ -186,6 +186,20 @@ pub(crate) fn accepted(
     facts: &Facts,
     unit: &Unit,
 ) -> Result<Plan, Error> {
+    accepted_except(target, root, facts, &unit.id, Some(&unit.id))
+}
+
+/// Every accepted piece of the program but `except` (all of them with
+/// `None`), as [`accepted`] decides them; `who` names the caller in
+/// messages (the real-inputs check, which builds the program as it stands
+/// with no unit of its own).
+pub(crate) fn accepted_except(
+    target: &TargetContext,
+    root: &Path,
+    facts: &Facts,
+    who: &str,
+    except: Option<&str>,
+) -> Result<Plan, Error> {
     let ledger = Ledger::of_under(target, root.to_path_buf());
     let Ok(plan) = harness_core::Plan::load(&ledger.plan_path()) else {
         return Ok(Plan::default());
@@ -194,7 +208,7 @@ pub(crate) fn accepted(
         return Ok(Plan::default());
     };
     let mut planned = Vec::new();
-    for other in order.into_iter().filter(|u| u.id != unit.id) {
+    for other in order.into_iter().filter(|u| Some(u.id.as_str()) != except) {
         let Some(raw) = core_deps::accepted_crate(&ledger, other) else {
             continue;
         };
@@ -202,12 +216,12 @@ pub(crate) fn accepted(
         let unit_dir = unit_dir
             .canonicalize()
             .map_err(|e| Error::io(&unit_dir, e))?;
-        let crate_dir = crate::inside(&unit.id, "crate of an accepted piece", &raw, &unit_dir)?;
+        let crate_dir = crate::inside(who, "crate of an accepted piece", &raw, &unit_dir)?;
         let target_dir = crate::prepare_target_dir(&crate_dir)?;
         let mut c_files = Vec::new();
         for rel in core_deps::c_files(other) {
             c_files.push(crate::inside(
-                &unit.id,
+                who,
                 &format!("file of an accepted piece ({})", other.id),
                 &root.join(&rel),
                 root,

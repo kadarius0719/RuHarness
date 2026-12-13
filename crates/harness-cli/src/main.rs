@@ -10,6 +10,7 @@ mod drop_try;
 mod features;
 mod gen_driver;
 mod hand_edit;
+mod inputs;
 mod perf;
 mod project;
 mod project_accept;
@@ -125,6 +126,9 @@ impl Cmd {
                 | FeaturesCmd::Save { target, .. }
                 | FeaturesCmd::Map { target, .. } => project(&target.target),
             },
+            Cmd::Inputs {
+                cmd: InputsCmd::Check { target, .. },
+            } => project(&target.target),
             Cmd::Project {
                 cmd:
                     ProjectCmd::Map { target, .. }
@@ -167,6 +171,9 @@ impl Cmd {
                 | FeaturesCmd::Save { target, .. }
                 | FeaturesCmd::Map { target, .. } => target,
             },
+            Cmd::Inputs {
+                cmd: InputsCmd::Check { target, .. },
+            } => target,
             Cmd::Perf { cmd } => match cmd {
                 PerfCmd::Run { target, .. }
                 | PerfCmd::Init { target }
@@ -258,6 +265,13 @@ enum Cmd {
     Features {
         #[command(subcommand)]
         cmd: FeaturesCmd,
+    },
+    /// Many real inputs: the C program and the program with its Rust pieces
+    /// run on the project's own files in every way it is run, and compared
+    /// (docs/topics/judge.md "Many real inputs")
+    Inputs {
+        #[command(subcommand)]
+        cmd: InputsCmd,
     },
     /// A whole C project: which files make up its programs
     /// (docs/PROJECT-MAP-DESIGN.md)
@@ -493,6 +507,25 @@ enum FeaturesCmd {
         /// Run target code even though no sandbox is available
         #[arg(long)]
         allow_unsandboxed: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum InputsCmd {
+    /// Build the all-C program and the program as it stands, run both on
+    /// the built-in samples, your files in migration/inputs/ and every
+    /// project file up to 1 MiB (at most 2,000), in every way the program is
+    /// run, and compare them (writes migration/inputs-check.json; changes no
+    /// piece and no verdict)
+    Check {
+        #[command(flatten)]
+        target: TargetArg,
+        /// Run target code even though no sandbox is available
+        #[arg(long)]
+        allow_unsandboxed: bool,
+        /// A test hook: at most this many inputs
+        #[arg(long, hide = true)]
+        max_inputs: Option<usize>,
     },
 }
 
@@ -859,6 +892,14 @@ fn run(cmd: Cmd) -> Result<u8> {
                 allow_unsandboxed,
             } => features::cmd_map(target, allow_unsandboxed),
         },
+        Cmd::Inputs {
+            cmd:
+                InputsCmd::Check {
+                    target,
+                    allow_unsandboxed,
+                    max_inputs,
+                },
+        } => inputs::cmd_check(target, allow_unsandboxed, max_inputs),
         Cmd::Project {
             cmd:
                 ProjectCmd::Map {

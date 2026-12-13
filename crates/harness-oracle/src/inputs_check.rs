@@ -1,0 +1,706 @@
+//! The real-inputs check (`harness inputs check`; docs/SCHEMAS.md
+//! "`<ledger>/inputs-check.json`", docs/topics/judge.md "Many real
+//! inputs"): the all-C program and the program as it stands — the Rust of
+//! every piece in Rust, the C of the rest — built once each, then run on
+//! many inputs in every way the program is run, through the scenario runner
+//! ([`Confinement::run_scenario`]: a fresh folder per run, the input copied
+//! in, the scenario sandbox), and compared as a scenario is
+//! ([`ScenarioRun::same_result`]). For the first difference, each piece's C
+//! is put back in turn to name the piece behind it.
+//!
+//! Which inputs, which ways, the report and its words are harness-core's
+//! ([`harness_core::inputs_check`]); this module builds and runs. It
+//! changes no piece's status and no verdict: the caller writes the report.
+
+use crate::confine::{shown_offset, Confinement, Left, ScenarioEnd, ScenarioRun};
+use crate::exec::Runner;
+use crate::sandbox::{self, HostDirs, ProfileSpec};
+use crate::scrub::Scrubber;
+use crate::{
+    deps, extra_link_args, first_diff, irregular_c_file, link_program, program_c_files_in,
+    sandbox_mode, whole_program_args, Base, REQUIRED_TOOLS,
+};
+use harness_core::config::TargetContext;
+use harness_core::deps::DependencyKind;
+use harness_core::error::Error;
+use harness_core::features::{self, FeatureSnapshot};
+use harness_core::inputs_check::{
+    self as ic, Counts, Difference, FoundInput, Named, Part, Piece, Programs, Report, Shape, Skip,
+    Tried,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// The check's build folder under the ledger's `build/`: a dotted name, so
+/// no unit id can be it (as the features map's `.features`).
+pub const INPUTS_CHECK_BUILD_DIR: &str = ".inputs-check";
+
+/// How often progress is reported while the runs go.
+const PROGRESS_EVERY: Duration = Duration::from_secs(2);
+
+/// What [`inputs_check`] reports while it works.
+pub trait InputsProgress {
+    /// A line in words ("Building the C program…").
+    fn message(&mut self, text: &str);
+    /// `done` of `of` runs finished (called at the start, every few
+    /// seconds, and at the end).
+    fn runs(&mut self, done: u64, of: u64);
+}
+
+/// What the check came to.
+#[derive(Debug)]
+pub enum InputsCheck {
+    /// It did not run; the sentence says why and the way out.
+    Refused(String),
+    /// It ran (or found the program as it stands does not link): the report.
+    Done(Box<Report>),
+}
+
+/// Run the real-inputs check on `target`, at most `max_inputs` inputs (at
+/// most [`ic::MAX_INPUTS`]). Refused, before anything is built, when the
+/// whole-program check is off or no piece is in Rust. Every error and
+/// every word of the report that came from a tool is scrubbed of this
+/// machine's paths.
+pub fn inputs_check(
+    target: &TargetContext,
+    max_inputs: usize,
+    progress: &mut dyn InputsProgress,
+) -> Result<InputsCheck, Error> {
+    let scrubber = Scrubber::from_env(&target.root);
+    check_inner(target, max_inputs, progress, &scrubber).map_err(|e| scrubber.scrub_error(e))
+}
+
+/// The refusal when the whole-program check is off: the `[SKIP]
+/// whole-program` line's words, with the file to add it to.
+fn not_configured(target: &TargetContext) -> String {
+    let file = match &target.tool {
+        Some(_) => format!("{}/harness.toml", target.ledger_rel()),
+        None => "harness.toml".to_string(),
+    };
+    format!(
+        "not run: the whole-program check is {} (add [oracle.whole_program] args = [...] to \
+         {file})",
+        crate::WHOLE_PROGRAM_NOT_CONFIGURED
+    )
+}
+
+/// The refusal when no piece is in Rust.
+pub const NO_PIECE_IN_RUST: &str = "no piece is in Rust yet: the two programs would be the same \
+                                    — accept a piece's Rust first, then run this again";
+
+/// The body of [`inputs_check`].
+fn check_inner(
+    target: &TargetContext,
+    max_inputs: usize,
+    progress: &mut dyn InputsProgress,
+    scrubber: &Scrubber,
+) -> Result<InputsCheck, Error> {
+    // 1. Preconditions, before anything is built.
+    let Some(wp_args) = whole_program_args(target)? else {
+        return Ok(InputsCheck::Refused(not_configured(target)));
+    };
+    if features::accepted_rust(target).is_empty() {
+        return Ok(InputsCheck::Refused(NO_PIECE_IN_RUST.to_string()));
+    }
+    let facts = crate::load_facts(target)?;
+    let link_args = extra_link_args(target)?;
+    let base = Base::resolve(target, INPUTS_CHECK_BUILD_DIR, &REQUIRED_TOOLS)?;
+    let root = base.root.clone();
+    let (_, build) = base.build_dirs(INPUTS_CHECK_BUILD_DIR)?;
+    let plan = deps::accepted_except(target, &root, &facts, INPUTS_CHECK_BUILD_DIR, None)?;
+
+    // 2. The sandbox: tools write the build folder and the pieces' crates'
+    // `target/` and `Cargo.lock`; every run is a scenario run.
+    let host = match sandbox_mode() {
+        "sandbox-exec" => Some(HostDirs::from_env()?),
+        _ => None,
+    };
+    let tool_profile = match &host {
+        Some(host) => {
+            let (dirs, files) = plan.writes();
+            let mut write_dirs = vec![build.clone()];
+            write_dirs.extend(dirs);
+            Some(sandbox::render_profile(&ProfileSpec {
+                host,
+                target_root: &root,
+                toolchain: true,
+                write_dirs: &write_dirs,
+                write_files: &files,
+            })?)
+        }
+        None => None,
+    };
+    let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
+    let run_runner = Runner {
+        timeout: Duration::from_secs(ic::RUN_TIMEOUT_SECS),
+        ..runner.clone()
+    };
+    let confined = Confinement {
+        runner: &run_runner,
+        host: host.as_ref(),
+        target_root: &root,
+    };
+
+    // 3. The two programs. The all-C one not building is the set-up's
+    // problem: an error. Each program sits in its own folder under one
+    // name, so a program that prints its own path prints `$PROGDIR/<name>`
+    // on both sides.
+    let c_files = program_c_files_in(&base, INPUTS_CHECK_BUILD_DIR)?;
+    if let Some(odd) = irregular_c_file(&c_files) {
+        return Err(Error::Invariant(format!(
+            "{} is not a regular file, so the C program cannot be built from it",
+            odd.strip_prefix(&root).unwrap_or(odd).display()
+        )));
+    }
+    let name = features::program_name(&target.config);
+    progress.message("building the C program…");
+    let c_bin = fresh_dir(&build, "c")?.join(&name);
+    crate::perf::build::whole_cc_into(&base, &link_args, &runner, &c_bin, &c_files)
+        .map_err(|e| Error::Invariant(format!("the C program does not build: {e}")))?;
+    let c_digest = harness_core::hash::file_hash(&c_bin)?;
+    progress.message("building the Rust of every piece in Rust…");
+    let inputs = deps::inputs(target, &runner, &plan)?;
+    // The digests as `state` will read them, taken after the builds (a
+    // freshly made Cargo.lock is part of a crate's digest).
+    let digests: BTreeMap<String, String> = features::accepted_rust(target).into_iter().collect();
+    let pieces: Vec<Piece> = inputs
+        .iter()
+        .map(|i| Piece {
+            unit: i.dependency.unit.clone(),
+            rust: digests.get(&i.dependency.unit).cloned().unwrap_or_default(),
+            in_use: match i.dependency.kind {
+                DependencyKind::Rust => "rust".to_string(),
+                DependencyKind::C => "c".to_string(),
+            },
+        })
+        .collect();
+    for piece in pieces.iter().filter(|p| p.in_use == "c") {
+        progress.message(&format!(
+            "{}'s Rust does not build now: its C is used (verify it to see why)",
+            piece.unit
+        ));
+    }
+    if pieces.iter().all(|p| p.in_use == "c") {
+        return Ok(InputsCheck::Refused(
+            "no piece's Rust builds now, so the two programs would be the same — verify the \
+             pieces to see why"
+                .to_string(),
+        ));
+    }
+    progress.message("building the program as it stands…");
+    let m_bin = fresh_dir(&build, "m")?.join(&name);
+    let gathered = ic::gather(&root, &base.ledger, max_inputs);
+    let snapshot = FeatureSnapshot::load(target);
+    let scenarios = match &snapshot {
+        FeatureSnapshot::Valid { features, .. } => features.scenarios.as_slice(),
+        _ => &[],
+    };
+    let (shapes, shapes_left_out) = ic::shapes(&wp_args, scenarios);
+    let mut report = Report {
+        schema: ic::SCHEMA_NAME.to_string(),
+        schema_version: ic::SCHEMA_VERSION,
+        ran_at: harness_core::ledger::now_utc(),
+        programs: Programs {
+            c: c_digest.clone(),
+            mixed: None,
+        },
+        pieces,
+        mixed_link: None,
+        run_timeout_secs: ic::RUN_TIMEOUT_SECS,
+        shapes,
+        shapes_left_out,
+        counts: Counts {
+            inputs_found: gathered.found,
+            inputs_run: gathered.inputs.len(),
+            inputs_left_out: gathered.left_out,
+            inputs_too_large: gathered.too_large,
+            inputs_count_stopped: gathered.count_stopped,
+            ..Counts::default()
+        },
+        differences: Vec::new(),
+        named: None,
+    };
+    match as_it_stands(&base, &link_args, &runner, &c_files, &inputs, None, &m_bin)? {
+        Ok(()) => report.programs.mixed = Some(harness_core::hash::file_hash(&m_bin)?),
+        Err(words) => {
+            // The result: red, in the linker's words, nothing run.
+            report.mixed_link = Some(scrubber.apply(&words));
+            report.counts.inputs_run = 0;
+            return Ok(InputsCheck::Done(Box::new(report)));
+        }
+    }
+
+    // 4. The runs.
+    let jobs = report.shapes.len() * gathered.inputs.len();
+    report.counts.runs = jobs as u64;
+    progress.message(&format!(
+        "running {} in {} ({} runs, {} at a time)…",
+        plural(gathered.inputs.len(), "input", "inputs"),
+        plural(report.shapes.len(), "way", "ways"),
+        ic::thousands(jobs as u64),
+        ic::WORKERS
+    ));
+    let runs = Runs {
+        confined: &confined,
+        c_bin: &c_bin,
+        m_bin: &m_bin,
+        shapes: &report.shapes,
+        inputs: &gathered.inputs,
+    };
+    let mut kept: BTreeMap<usize, Difference> = BTreeMap::new();
+    run_all(&runs, jobs, progress, |i, outcome| {
+        let counts = &mut report.counts;
+        match outcome {
+            Outcome::Identical { both_error } => {
+                counts.identical += 1;
+                if both_error {
+                    counts.identical_both_error += 1;
+                }
+            }
+            Outcome::Skipped(skip) => {
+                *counts.skipped.entry(skip.token().to_string()).or_default() += 1;
+            }
+            Outcome::Different(d) => {
+                counts.different += 1;
+                kept.insert(i, *d);
+                if kept.len() > ic::KEPT_DIFFERENCES {
+                    kept.pop_last();
+                }
+            }
+        }
+    })?;
+    // Without the sandbox a run could have rewritten the C program; its
+    // results would then mean nothing.
+    if harness_core::hash::file_hash(&c_bin)? != c_digest {
+        return Err(Error::Invariant(crate::C_PROGRAM_CHANGED.to_string()));
+    }
+
+    // 5. The piece behind the first difference.
+    if let Some((&first, _)) = kept.first_key_value() {
+        let shape = &report.shapes[first / gathered.inputs.len()];
+        let input = &gathered.inputs[first % gathered.inputs.len()];
+        progress.message(
+            "putting each piece's C back in turn, to name the piece behind the first difference…",
+        );
+        report.named = Some(name_piece(
+            &NameCtx {
+                base: &base,
+                link_args: &link_args,
+                runner: &runner,
+                confined: &confined,
+                c_files: &c_files,
+                inputs: &inputs,
+                c_bin: &c_bin,
+                swap_bin: &fresh_dir(&build, "s")?.join(&name),
+            },
+            shape,
+            input,
+            progress,
+        )?);
+    }
+    report.differences = kept.into_values().collect();
+    Ok(InputsCheck::Done(Box::new(report)))
+}
+
+/// `n` and its noun.
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        ic::thousands(n as u64),
+        if n == 1 { one } else { many }
+    )
+}
+
+/// `<build>/<name>/`, emptied: each program is built into a folder of its
+/// own.
+fn fresh_dir(build: &Path, name: &str) -> Result<PathBuf, Error> {
+    let dir = build.join(name);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.file_type().is_dir() => {
+            std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?
+        }
+        Ok(_) => std::fs::remove_file(&dir).map_err(|e| Error::io(&dir, e))?,
+        Err(_) => {}
+    }
+    std::fs::create_dir(&dir).map_err(|e| Error::io(&dir, e))?;
+    crate::inside(INPUTS_CHECK_BUILD_DIR, "build folder", &dir, build)
+}
+
+/// Build the program as it stands at `out`: the program's C without the
+/// C of every piece linked as Rust, and those pieces' staticlibs — all but
+/// `except`, whose C stays ([`deps::as_it_stands`], [`link_program`]).
+/// `Ok(Err(words))` when it does not link.
+fn as_it_stands(
+    base: &Base,
+    link_args: &[String],
+    runner: &Runner,
+    c_files: &[PathBuf],
+    inputs: &[deps::Input],
+    except: Option<&str>,
+    out: &Path,
+) -> Result<Result<(), String>, Error> {
+    let others: Vec<deps::Input> = inputs
+        .iter()
+        .filter(|i| Some(i.dependency.unit.as_str()) != except)
+        .cloned()
+        .collect();
+    let (kept, libs) = deps::as_it_stands(c_files, &others);
+    let files: Vec<PathBuf> = kept.into_iter().chain(libs).collect();
+    Ok(link_program(base, link_args, runner, out, files)?.map(|_| ()))
+}
+
+/// What one (way, input) run came to.
+#[derive(Debug)]
+enum Outcome {
+    /// The same result on both programs.
+    Identical {
+        /// Both ended with a non-zero exit.
+        both_error: bool,
+    },
+    /// Not compared, and why.
+    Skipped(Skip),
+    /// Different results, the C side stable.
+    Different(Box<Difference>),
+}
+
+/// What every run shares.
+struct Runs<'a> {
+    /// How the programs run.
+    confined: &'a Confinement<'a>,
+    /// The all-C program.
+    c_bin: &'a Path,
+    /// The program as it stands.
+    m_bin: &'a Path,
+    /// The ways.
+    shapes: &'a [Shape],
+    /// The inputs.
+    inputs: &'a [FoundInput],
+}
+
+impl Runs<'_> {
+    /// Run job `i`: way `i / inputs`, input `i % inputs`.
+    fn one(&self, i: usize) -> Result<Outcome, Error> {
+        let shape_index = i / self.inputs.len();
+        let shape = &self.shapes[shape_index];
+        let input = &self.inputs[i % self.inputs.len()];
+        let Ok(bytes) = input.bytes() else {
+            return Ok(Outcome::Skipped(Skip::InputUnreadable));
+        };
+        let run = |bin: &Path| run_on(self.confined, bin, shape, input, &bytes);
+        let c = run(self.c_bin)?;
+        if let Some(skip) = c_unusable(&c) {
+            return Ok(Outcome::Skipped(skip));
+        }
+        let mixed = run(self.m_bin)?;
+        if c.same_result(&mixed) {
+            return Ok(Outcome::Identical {
+                both_error: matches!(c.end, ScenarioEnd::Exited(code) if code != 0),
+            });
+        }
+        // A difference counts only when the C program agrees with itself.
+        let again = run(self.c_bin)?;
+        if !c.same_result(&again) {
+            return Ok(Outcome::Skipped(Skip::CUnstable));
+        }
+        Ok(Outcome::Different(Box::new(Difference {
+            shape: shape_index,
+            args: shape.args.clone(),
+            input: input.shown.clone(),
+            parts: parts(&c, &mixed),
+        })))
+    }
+}
+
+/// One scenario run of `bin` in `shape` on `input` (its `bytes`).
+fn run_on(
+    confined: &Confinement<'_>,
+    bin: &Path,
+    shape: &Shape,
+    input: &FoundInput,
+    bytes: &[u8],
+) -> Result<ScenarioRun, Error> {
+    let argv = shape.argv(&input.run_name);
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    confined.run_scenario(
+        bin,
+        &args,
+        Some((input.run_name.as_str(), bytes)),
+        None,
+        shape.stdout(),
+    )
+}
+
+/// Every job, [`ic::WORKERS`] at a time; `take` sees each outcome on this
+/// thread with its job number (in whatever order they finish: the caller
+/// orders by the number). The first error stops the workers and is
+/// returned (an interrupt before any other).
+fn run_all(
+    runs: &Runs<'_>,
+    jobs: usize,
+    progress: &mut dyn InputsProgress,
+    mut take: impl FnMut(usize, Outcome),
+) -> Result<(), Error> {
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Outcome, Error>)>();
+    let mut failed: Option<Error> = None;
+    progress.runs(0, jobs as u64);
+    std::thread::scope(|scope| {
+        for _ in 0..ic::WORKERS.min(jobs) {
+            let tx = tx.clone();
+            let (next, stop) = (&next, &stop);
+            scope.spawn(move || loop {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= jobs {
+                    break;
+                }
+                let outcome = runs.one(i);
+                if tx.send((i, outcome)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        let mut done = 0u64;
+        let mut said = Instant::now();
+        for (i, outcome) in rx {
+            done += 1;
+            match outcome {
+                Ok(outcome) if failed.is_none() => take(i, outcome),
+                Ok(_) => {}
+                Err(e) => {
+                    stop.store(true, Ordering::SeqCst);
+                    if failed.is_none() || matches!(e, Error::Interrupted) {
+                        failed = Some(e);
+                    }
+                }
+            }
+            if failed.is_none() && (said.elapsed() >= PROGRESS_EVERY || done == jobs as u64) {
+                progress.runs(done, jobs as u64);
+                said = Instant::now();
+            }
+        }
+    });
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Why the C side of a run cannot be compared, or `None` when it exited.
+fn c_unusable(c: &ScenarioRun) -> Option<Skip> {
+    match c.end {
+        ScenarioEnd::Exited(_) if c.after == Left::TooMuch => Some(Skip::COverflow),
+        ScenarioEnd::Exited(_) => None,
+        ScenarioEnd::Signaled(_) => Some(Skip::CCrashed),
+        ScenarioEnd::TimedOut => Some(Skip::CTimedOut),
+        ScenarioEnd::Overflow => Some(Skip::COverflow),
+        ScenarioEnd::ExecFailed => Some(Skip::CExecFailed),
+    }
+}
+
+/// How a run ended, in words that follow "it ended with".
+fn end_words(end: &ScenarioEnd) -> String {
+    match end {
+        ScenarioEnd::Exited(code) => format!("exit {code}"),
+        ScenarioEnd::Signaled(n) => format!("signal {n}"),
+        ScenarioEnd::TimedOut => format!("a time-out after {} s", ic::RUN_TIMEOUT_SECS),
+        ScenarioEnd::Overflow => "more output than the cap".into(),
+        ScenarioEnd::ExecFailed => "a failed start".into(),
+    }
+}
+
+/// What differs between the C run `c` and the Rust run `rust`, in order:
+/// how they ended, stdout, stderr, the files they left. A stream's offset is
+/// where a person counts its first differing byte; its excerpts are short
+/// and printable ([`ic::excerpt`]).
+fn parts(c: &ScenarioRun, rust: &ScenarioRun) -> Vec<Part> {
+    let mut parts = Vec::new();
+    if c.end != rust.end {
+        parts.push(Part {
+            what: "end".into(),
+            offset: None,
+            c: end_words(&c.end),
+            rust: end_words(&rust.end),
+        });
+    }
+    for (what, a, b) in [
+        ("stdout", &c.stdout, &rust.stdout),
+        ("stderr", &c.stderr, &rust.stderr),
+    ] {
+        if a != b {
+            let at = first_diff(a, b);
+            parts.push(Part {
+                what: what.into(),
+                offset: Some(shown_offset(a, at) as u64),
+                c: ic::excerpt(a, at),
+                rust: ic::excerpt(b, at),
+            });
+        }
+    }
+    if !c.after.same_but_time(&rust.after) {
+        parts.push(Part {
+            what: "files".into(),
+            offset: None,
+            c: crate::left::two_run_differences(&c.after, &rust.after).join("; "),
+            rust: String::new(),
+        });
+    }
+    parts
+}
+
+/// What naming the piece needs.
+struct NameCtx<'a> {
+    /// The target's resolution.
+    base: &'a Base,
+    /// `[oracle] extra_link_args`.
+    link_args: &'a [String],
+    /// Runs the builds.
+    runner: &'a Runner,
+    /// Runs the programs.
+    confined: &'a Confinement<'a>,
+    /// The program's C files.
+    c_files: &'a [PathBuf],
+    /// Every piece as the program stands links it.
+    inputs: &'a [deps::Input],
+    /// The all-C program.
+    c_bin: &'a Path,
+    /// Where each swapped program is built.
+    swap_bin: &'a Path,
+}
+
+/// For each piece in Rust, in the plan's order (at most
+/// [`ic::MAX_NAMED_PIECES`]): the program built with that piece's C back,
+/// run on the differing (`shape`, `input`), compared with the C program's
+/// result. The pieces whose swap makes the difference go away are named.
+fn name_piece(
+    ctx: &NameCtx<'_>,
+    shape: &Shape,
+    input: &FoundInput,
+    progress: &mut dyn InputsProgress,
+) -> Result<Named, Error> {
+    let rust: Vec<&str> = ctx
+        .inputs
+        .iter()
+        .filter(|i| i.dependency.kind == DependencyKind::Rust)
+        .map(|i| i.dependency.unit.as_str())
+        .collect();
+    let mut named = Named {
+        tried: Vec::new(),
+        goes_away_with: Vec::new(),
+        not_tried: rust.len().saturating_sub(ic::MAX_NAMED_PIECES),
+    };
+    let bytes = input
+        .bytes()
+        .map_err(|why| Error::Invariant(format!("{} cannot be read again: {why}", input.shown)))?;
+    let c = run_on(ctx.confined, ctx.c_bin, shape, input, &bytes)?;
+    for unit in rust.into_iter().take(ic::MAX_NAMED_PIECES) {
+        progress.message(&format!("{unit} as C…"));
+        let outcome = match as_it_stands(
+            ctx.base,
+            ctx.link_args,
+            ctx.runner,
+            ctx.c_files,
+            ctx.inputs,
+            Some(unit),
+            ctx.swap_bin,
+        )? {
+            Err(_) => "does-not-link",
+            Ok(()) => {
+                let swapped = run_on(ctx.confined, ctx.swap_bin, shape, input, &bytes)?;
+                if swapped.same_result(&c) {
+                    named.goes_away_with.push(unit.to_string());
+                    "goes-away"
+                } else {
+                    "stays"
+                }
+            }
+        };
+        named.tried.push(Tried {
+            unit: unit.to_string(),
+            outcome: outcome.to_string(),
+        });
+    }
+    Ok(named)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run that exited with `code`, printed `stdout`, left nothing.
+    fn exited(code: i32, stdout: &[u8]) -> ScenarioRun {
+        ScenarioRun {
+            end: ScenarioEnd::Exited(code),
+            stdout: stdout.to_vec(),
+            stderr: Vec::new(),
+            collected: None,
+            before: Left::Entries(Vec::new()),
+            after: Left::Entries(Vec::new()),
+        }
+    }
+
+    #[test]
+    fn a_difference_names_its_stream_offset_and_bounded_excerpts() {
+        let mut c_out = b"line one\n".repeat(200);
+        let mut rust_out = c_out.clone();
+        rust_out[1204] = b'X';
+        c_out.extend_from_slice(b"\x01\xff");
+        let c = exited(0, &c_out);
+        let rust = exited(0, &rust_out);
+        let parts = parts(&c, &rust);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].what, "stdout");
+        assert_eq!(parts[0].offset, Some(1204));
+        for side in [&parts[0].c, &parts[0].rust] {
+            // At most 64 bytes, each shown in at most four characters.
+            assert!(side.chars().count() <= 2 + 64 * 4, "{side}");
+            assert!(side
+                .chars()
+                .all(|ch| ch == '…' || (' '..='~').contains(&ch)));
+        }
+        assert!(parts[0].rust.contains('X'));
+        // `$` is written `$$` in a rewritten stream: the offset counts it once.
+        let c = exited(0, b"$$1 a");
+        let rust = exited(0, b"$$1 b");
+        assert_eq!(super::parts(&c, &rust)[0].offset, Some(3));
+    }
+
+    #[test]
+    fn how_a_run_ended_and_the_files_it_left_are_parts_too() {
+        let c = exited(0, b"same");
+        let mut rust = exited(0, b"same");
+        rust.end = ScenarioEnd::Signaled(11);
+        rust.after = Left::TooMuch;
+        let parts = parts(&c, &rust);
+        let what: Vec<&str> = parts.iter().map(|p| p.what.as_str()).collect();
+        assert_eq!(what, ["end", "files"]);
+        assert_eq!(
+            (parts[0].c.as_str(), parts[0].rust.as_str()),
+            ("exit 0", "signal 11")
+        );
+    }
+
+    #[test]
+    fn an_unusable_c_run_is_a_skip_by_its_reason() {
+        let mut c = exited(3, b"");
+        assert_eq!(c_unusable(&c), None);
+        c.after = Left::TooMuch;
+        assert_eq!(c_unusable(&c), Some(Skip::COverflow));
+        for (end, skip) in [
+            (ScenarioEnd::TimedOut, Skip::CTimedOut),
+            (ScenarioEnd::Signaled(9), Skip::CCrashed),
+            (ScenarioEnd::Overflow, Skip::COverflow),
+            (ScenarioEnd::ExecFailed, Skip::CExecFailed),
+        ] {
+            let mut c = exited(0, b"");
+            c.end = end;
+            assert_eq!(c_unusable(&c), Some(skip));
+        }
+    }
+}
