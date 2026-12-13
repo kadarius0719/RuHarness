@@ -1537,6 +1537,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   part when the piece has no waiting try); and one second after the drop a second "Drop
   …?" dialog opened and was answered "Keep it" (Space pressed again before the project
   was re-read: the Drop item was still on offer).
+  *The result on the person's own project, 14:58 PST:* `u-houdini_html_u` GREEN in their
+  chat (Fable) on the first translation, 8 of 8 checks; 55 seconds from their "Run" to
+  green, the reply $1.03 (the third run: 24 min 58 s, $13.71, nothing). It waits for
+  their Accept; then `u-blocks`. *Fixed and on main:* the card's last-run reason leaves
+  out "its try is unfinished (…)" once the piece has no unfinished try
+  (`without_unfinished_try`, `plan_run.rs`; the stored report keeps its words). *Still to
+  fix:* the second "Drop …?" dialog a second after the drop.
   *A real whole-program proof, same day, on the scratch copy `$S/w11/cmark-map`* (`u-utf8`
   accepted there too, so all 18 movable pieces are Rust and only `main` is C): cmark's
   own `test/spec.txt` (652 examples), `regression.txt` (36) and `smart_punct.txt` (20),

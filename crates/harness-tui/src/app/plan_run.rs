@@ -222,6 +222,24 @@ const FOREIGN_TROUBLE: &str = "a message the cockpit did not send reached it";
 pub const UNANSWERED_REASON: &str = "the chat ended its reply before answering — its try is \
                                      unfinished (its card offers to drop it and ask again)";
 
+/// The part of [`UNANSWERED_REASON`] that speaks of the unfinished try, in
+/// today's words and in the words a report was stored with before
+/// 2026-12-11: a piece's card leaves it out once the piece has no
+/// unfinished try (it was dropped, or answered), since it is no longer true
+/// and its way out no longer applies.
+const UNFINISHED_TRY_PARTS: [&str; 2] = [
+    " — its try is unfinished (its card offers to drop it and ask again)",
+    " — its try is unfinished (open the piece to answer it or drop the try)",
+];
+
+/// `why` without the part that speaks of an unfinished try
+/// ([`UNFINISHED_TRY_PARTS`]); any other reason as it is.
+fn without_unfinished_try(why: &str) -> String {
+    UNFINISHED_TRY_PARTS
+        .iter()
+        .fold(why.to_string(), |text, part| text.replace(part, ""))
+}
+
 /// Why a piece is not moved when its chat asked for nothing (with the
 /// chat's words after it when it said any).
 pub const NOTHING_ASKED_REASON: &str =
@@ -2108,9 +2126,21 @@ impl App {
 
     /// The card's line for a piece the run on, or the last run, did not
     /// move: `The last plan run did not move it: <reason> (8 min 46 s,
-    /// $5.42)`.
+    /// $5.42)`. A reason that spoke of an unfinished try says so only while
+    /// the piece still has one.
     pub fn plan_run_not_moved_line(&self, id: &str) -> Option<String> {
         let why = self.plan_run_not_moved_reason(id)?;
+        // The stored reason is the run's; the card speaks of the piece as
+        // it is now: a try since dropped or answered is not "unfinished".
+        let waits = self
+            .snapshot
+            .unit(id)
+            .is_some_and(|u| !u.waiting.is_empty());
+        let why = if waits {
+            why.to_string()
+        } else {
+            without_unfinished_try(why)
+        };
         let spent = match &self.plan_run {
             Some(run) => &run.spent,
             None => &self.last_spent,

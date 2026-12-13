@@ -485,6 +485,47 @@ fn two_pieces_go_green_one_after_another() {
 /// A piece not moved, the next goes on, each with its reason kept and
 /// logged; two in a row do not stop the run, three do, all three named;
 /// Space after it starts a new run over what is left.
+/// The person's screen of 2026-12-13: the last run's reason for a piece
+/// said "its try is unfinished (open the piece to answer it or drop the
+/// try)" after that try had been dropped. The card leaves that part out once
+/// the piece has no unfinished try (the stored words of an older report
+/// too), keeps the chat's own words, and says it in full while one waits.
+#[test]
+fn a_dropped_trys_reason_no_longer_says_unfinished() {
+    let tmp = TmpDir::new("run-reason-dropped");
+    let (mut a, _log) = run_app("run-reason-dropped", &tmp);
+    assert!(UNANSWERED_REASON.ends_with(UNFINISHED_TRY_PARTS[0]));
+    for part in UNFINISHED_TRY_PARTS {
+        a.last_not_moved = vec![(
+            "u-cache".into(),
+            format!("the chat ended its reply before answering{part} — it said: “too long”"),
+        )];
+        assert_eq!(
+            a.plan_run_not_moved_line("u-cache").as_deref(),
+            Some(
+                "The last plan run did not move it: the chat ended its reply before answering \
+                 — it said: “too long”"
+            )
+        );
+    }
+    // While the try still waits, the reason is said in full.
+    rust_try(&mut a, "u-cache", TRY, "in-progress");
+    assert!(a.reload(true));
+    assert!(!a.snapshot.unit("u-cache").unwrap().waiting.is_empty());
+    assert!(a
+        .plan_run_not_moved_line("u-cache")
+        .unwrap()
+        .contains("its try is unfinished (open the piece to answer it or drop the try)"));
+    // Another reason is never touched.
+    a.last_not_moved = vec![("u-hash".into(), NOTHING_ASKED_REASON.into())];
+    assert_eq!(
+        a.plan_run_not_moved_line("u-hash"),
+        Some(format!(
+            "The last plan run did not move it: {NOTHING_ASKED_REASON}"
+        ))
+    );
+}
+
 #[test]
 fn a_piece_not_moved_goes_on_and_three_in_a_row_stop() {
     let tmp = TmpDir::new("plan-red");
