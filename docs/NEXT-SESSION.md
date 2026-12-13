@@ -1529,6 +1529,31 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   real chat. *If `u-blocks` fails in their chat where the hand-off passed,* read the
   refusal's reason in `*/traces/chat/*.request.json` `[EVIDENCE]` first.
   *Next for tables, when another program asks for it:* the include-guarded header.
+  *2026-12-13, 14:52 PST: the person pulled, built, dropped the old try (Space, "Drop
+  it") and sent "Migrate u-houdini_html_u" to their chat (Fable), piece by piece, not the
+  run.* A watcher on the diary is running. Seen on their screen and to fix: the card still
+  shows the last run's reason with "its try is unfinished (open the piece to answer it or
+  drop the try)" after the try was dropped (the stored report's words; strip that middle
+  part when the piece has no waiting try); and one second after the drop a second "Drop
+  …?" dialog opened and was answered "Keep it" (Space pressed again before the project
+  was re-read: the Drop item was still on offer).
+  *A real whole-program proof, same day, on the scratch copy `$S/w11/cmark-map`* (`u-utf8`
+  accepted there too, so all 18 movable pieces are Rust and only `main` is C): cmark's
+  own `test/spec.txt` (652 examples), `regression.txt` (36) and `smart_punct.txt` (20),
+  plus five whole files, through `whole_c` and `whole_mixed` of the last verify in five
+  output formats and five option sets: **17,825 runs, all byte for byte identical**
+  (script `$S/w14/spec_diff.py`, mine, 38 s). The product itself checks three samples;
+  making this kind of check the product's own is the next thing to build (the person
+  asked 2026-12-13 "where are we missing things"; the answer given is the list below).
+  *The gaps said to the person 2026-12-13, in the order proposed:* (1) the whole-program
+  check on the project's own tests and inputs, in the product; (2) a third program started
+  cold, no harness fixes during it, every wall counted (needs their yes to download);
+  (3) the finish line: a Rust program that builds with cargo alone (`main` in Rust, one
+  workspace, then Rust calls between pieces in place of the C joins); (4) a file too big
+  for one answer; (5) price before a run, a cheaper default model, pieces in parallel,
+  a second strategy when a piece fails (a run that picks up an earlier chat's unfinished
+  try); (6) strangers: install, check-up command, Linux, the Claude Code version the
+  cockpit was tested with (2.1.274; the person runs 2.1.339). Not agreed yet.
   Then, to finish cmark at 18 of 18 with one more run: (a) DONE 2026-12-10: test programs that make a stream, proved on
   `u-blocks`; (b) tables carried by the harness (designed at high effort: the person was
   asked for the switch four times on 2026-12-10 and has not answered; do not ask again
