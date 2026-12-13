@@ -1544,6 +1544,32 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   out "its try is unfinished (…)" once the piece has no unfinished try
   (`without_unfinished_try`, `plan_run.rs`; the stored report keeps its words). *Still to
   fix:* the second "Drop …?" dialog a second after the drop.
+  **IN HAND (2026-12-13, 15:30 PST): the real-inputs check, step 2 of the order said to
+  the person** (they asked "so what are you suggesting we do?"; told: you finish cmark;
+  I build this; then a third program cold, cJSON suggested, which needs their yes to
+  download: NOT given yet, do not download). *The design, made from a map of the code:*
+  a new command `harness inputs check` (task A, at an Opus builder from 2d526843), then a
+  cockpit row "Real inputs" beside Features and Speed (task B, after A is reviewed and
+  proved). What it does: builds the all-C program and the program as it stands (every
+  accepted piece's Rust), and runs both on many inputs in every "way": the
+  whole-program flags plus `{input}`, and every features scenario that takes `{input}`.
+  Inputs, in this order, capped at 2,000: the three built-in samples; the files under
+  `<ledger>/inputs/` (the person's or the chat's own, up to 8 MiB each); every regular
+  file of the project up to 1 MiB (dot-folders and the ledger skipped), sorted by path.
+  Each run through the scenario runner (`Confinement::run_scenario`: fresh folder, the
+  input copied in, sandbox, everything printed and written compared), 10 s a run, 4 at
+  a time; the C run once, the mixed once; on a difference the C is run again and an
+  unstable C is a skip, not a difference. For the first difference only, the piece is
+  named by linking the program with each Rust piece's C back in turn. Report:
+  `<ledger>/inputs-check.json` (counts, the first 20 differences, the pieces and their
+  crate digests so the cockpit can say "out of date"). Left for after a real difference
+  exists: how the piece gets repaired from it (probably the failing input becomes a
+  features scenario); inputs the chat extracts from a project's own test files (cmark's
+  652 spec examples are inside one file); generated variants of inputs; the project's
+  other programs (its test executables, cmark's `api_test`) linked with the Rust pieces,
+  which is what a library like cJSON needs. *When the builder reports:* review the diff,
+  gates here, cherry-pick, push; prove on `$S/w11/cmark-map` (expect every run
+  identical; compare its count with `$S/w14/spec_diff.py`); then task B.
   *A real whole-program proof, same day, on the scratch copy `$S/w11/cmark-map`* (`u-utf8`
   accepted there too, so all 18 movable pieces are Rust and only `main` is C): cmark's
   own `test/spec.txt` (652 examples), `regression.txt` (36) and `smart_punct.txt` (20),
