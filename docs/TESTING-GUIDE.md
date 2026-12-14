@@ -1999,7 +1999,7 @@ Fill in the two note fields of `u-checksum`, for example `test_strategy = "diffe
 
 ### Step 2.6 — Find the units that can move first
 
-A unit moves to Rust after the units it calls: first the **leaf units**, with `depends_on = []`, then the units that call them. Only the unit that holds `main` stays C in this version.
+A unit moves to Rust after the units it calls: first the **leaf units**, with `depends_on = []`, then the units that call them. The unit that holds `main` moves last, when every other unit is in Rust.
 
 **Run.** This only reads.
 
@@ -2022,7 +2022,7 @@ id = "u-lzg"
 depends_on = ["u-encode", "u-version"]
 ```
 
-**What it means.** Two units call no other unit: `u-checksum` and `u-version`. You start with **`u-checksum`**: it is one small function over a piece of data and its length; it calls nothing at all, not even C's standard functions; it keeps nothing between calls; and its result is written into bytes 11–14 of every compressed file, so the whole-program check really runs the Rust. `u-decode` and `u-encode` call `checksum.c`'s function, so they can move once `u-checksum` has (Part 7 moves `u-encode`). `u-lzg` holds `main`, and stays C in this version.
+**What it means.** Two units call no other unit: `u-checksum` and `u-version`. You start with **`u-checksum`**: it is one small function over a piece of data and its length; it calls nothing at all, not even C's standard functions; it keeps nothing between calls; and its result is written into bytes 11–14 of every compressed file, so the whole-program check really runs the Rust. `u-decode` and `u-encode` call `checksum.c`'s function, so they can move once `u-checksum` has (Part 7 moves `u-encode`). `u-lzg` holds `main`, and moves last.
 
 **If you do not see that.**
 
@@ -2639,7 +2639,7 @@ harness-tui --target targets/lzg
 **You should see** a full-screen view:
 
 - the **Files** pane on the left, with the project row `lzg` (`✓0/4` at its right edge: none of the 4 pieces that can move is in Rust yet), then `Pieces (5)` with its five pieces under it (the cockpit says **piece** for a unit), then `Features (none yet)`, `Speed — not set up`, and last the folder `src/`, folded (`▸`), its marks summed up at its right edge;
-- the **View** on the right, starting with a line that says where you are among the eight steps a program goes through: on a wide window `Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 1/4 ○ · Rust 0/4 · Accept Rust 0/4` (four of the five pieces can move to Rust, the fifth, `u-lzg`, holds `main`; one has its test program, from Part 3; the program as a whole is at its earliest step not done for all four, so the `○` sits on the test program), on a narrower one `Step 6 of 8: Test program 1/4`; then a line `Next: None of the 4 that can move is in Rust yet — Migrate u-checksum: Enter` (the piece whose test program is ready goes first), then a summary such as `7 files scanned`, `Pieces (5): 1 ◈ test program ready · 3 ◇ no test program · 1 · stays C (the program's start)` and `Features: none yet — see Features`; its title says the same count in words (`none of the 4 that can move is in Rust yet`);
+- the **View** on the right, starting with a line that says where you are among the eight steps a program goes through: on a wide window `Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 1/4 ○ · Rust 0/4 · Accept Rust 0/4` (four of the five pieces can move to Rust now, the fifth, `u-lzg`, holds `main` and moves last; one has its test program, from Part 3; the program as a whole is at its earliest step not done for all four, so the `○` sits on the test program), on a narrower one `Step 6 of 8: Test program 1/4`; then a line `Next: None of the 4 that can move is in Rust yet — Migrate u-checksum: Enter` (the piece whose test program is ready goes first), then a summary such as `7 files scanned`, `Pieces (5): 1 ◈ test program ready · 3 ◇ no test program · 1 · moves last (the program's start)` and `Features: none yet — see Features`; its title says the same count in words (`none of the 4 that can move is in Rust yet`);
 - the line `Ready — ↑↓ to choose a row, Enter for what you can do` under the panes; once you move, that line says what the selected row is, in one sentence (press `i` for a card that says more, `Esc` to close it);
 - a key bar at the bottom, like `Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   …   q quit`.
 
@@ -3334,7 +3334,7 @@ status: the program as it stands: 1 of 5 pieces in Rust (u-lzg holds main)
 - `verdict=green (fresh)` means the last verdict is GREEN and matches today's C, driver and Rust (if one of them changed it would say `STALE: …` and name which);
 - the `attempts` line lists every translation attempt: its id, how it was answered (`external`) and how it ended (`green`); `1 bound to current source` means it was made against today's C.
 
-`u-lzg` holds the program's `main()`, so it stays C in this version (Part 7 says why). The last line counts how much of the program, as it stands, is Rust. Part 10 explains all the status words.
+`u-lzg` holds the program's `main()`, so it moves last, when every other piece is in Rust (Part 7 says why). The last line counts how much of the program, as it stands, is Rust. Part 10 explains all the status words.
 
 **If you do not see that.**
 
@@ -5299,7 +5299,7 @@ harness-tui --target targets/lzg
 3. Press any other key (`Esc`, say). **You should see** the help close.
 4. Press `↑` until the first row, `lzg`, is highlighted (it usually is already). **You should see** at the right edge of that row a summary like `✓2/4`, and the View's title saying it in words: `lzg · 2 of the 4 that can move are in Rust`. The View starts with the step line, then a `Next:` line, then a summary: the files scanned, the units by state, and a line beginning `Features: 3 — …`.
 
-**What it means.** `u-decode` and `u-encode` can move too (Part 7 moved `u-encode` on a side branch); `u-lzg` holds `main()` and stays C in this version. The `Next:` line names `u-decode`, the next in the plan's order.
+**What it means.** `u-decode` and `u-encode` can move too (Part 7 moved `u-encode` on a side branch); `u-lzg` holds `main()` and moves last, when the other four are in Rust. The `Next:` line names `u-decode`, the next in the plan's order.
 
 **If you do not see that.**
 
@@ -5471,7 +5471,7 @@ Does the cockpit show the same truth as the command line? Yes: its re-check in S
 
 ### Checkpoint — the cockpit is working if…
 
-- [ ] The Files list showed `u-checksum` and `u-version` as `✓ done`, `u-decode` and `u-encode` as `◇ no test program`, and `u-lzg` as `· stays C (the program's start)`.
+- [ ] The Files list showed `u-checksum` and `u-version` as `✓ done`, `u-decode` and `u-encode` as `◇ no test program`, and `u-lzg` as `· moves last (the program's start)`.
 - [ ] Step 9.6 ended `Ready. Last: Re-check u-checksum — GREEN — all 11 checks passed`.
 - [ ] The `Features (3)` group listed `compress`, `version` and `no-file`.
 - [ ] Step 9.11 printed `0`.
@@ -5570,7 +5570,7 @@ status: u-lzg [pending] holds main — moves last, when every other piece is in 
 status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 ```
 
-**What it means.** The first line says whether the scan still matches the C files. Then each unit has one line: its status in brackets, whether its plan and verdict are fresh, and whether the verdict included your features. Lines that are all `fresh`, `green` and `current` need nothing; `holds main — stays C in this version` marks the piece that holds `main()`. The last line counts how much of the program, as it stands, is Rust.
+**What it means.** The first line says whether the scan still matches the C files. Then each unit has one line: its status in brackets, whether its plan and verdict are fresh, and whether the verdict included your features. Lines that are all `fresh`, `green` and `current` need nothing; `holds main — moves last, when every other piece is in Rust` marks the piece that holds `main()`. The last line counts how much of the program, as it stands, is Rust.
 
 **If you do not see that.** Find the words on your screen in this table and do what it says. In the commands, change `u-checksum` to `u-version` when it is `u-version` that the line names.
 
@@ -7425,9 +7425,9 @@ Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test p
 Next: None of the 3 that can move is in Rust yet — open u-checksum — press Space
 ```
 
-and under `Pieces (4)`: `◇ u-checksum no test program`, `◇ u-encode no test program`, `◇ u-version no test program`, `· u-lzg stays C (the program's start)`.
+and under `Pieces (4)`: `◇ u-checksum no test program`, `◇ u-encode no test program`, `◇ u-version no test program`, `· u-lzg moves last (the program's start)`.
 
-**What it means.** The tool is cut into four pieces; three can move to Rust (every count of moving is of those three: the tool's row shows `✓0/3`), `u-encode` after `u-checksum`, which it calls, as in Part 7; `u-lzg` holds `main` and stays C in this version. The `○` sits on the step the `Next:` line names. The line under the panes said `plan changed 4 pieces — review the plan's changes with c` until your next key; `c` shows those lines.
+**What it means.** The tool is cut into four pieces; three can move to Rust now (every count of moving is of those three: the tool's row shows `✓0/3`), `u-encode` after `u-checksum`, which it calls, as in Part 7; `u-lzg` holds `main` and moves last, when the other three are in Rust. The `○` sits on the step the `Next:` line names. The line under the panes said `plan changed 4 pieces — review the plan's changes with c` until your next key; `c` shows those lines.
 
 **If you do not see that.** `Make the plan` greyed (highlighted, the line under the panes says `nothing is scanned yet`): the scan did not finish; look at `c` for its words and scan again.
 
@@ -7514,7 +7514,7 @@ harness migrate u-version --no-promote --tool t-lzg --model guide-written
 
 **Do.** Press `↑` until `◂ Back to the project view` is highlighted, then `Enter`. Press `↓` until `t-lzg` is highlighted.
 
-**You should see** the card end with `4 pieces · 1 done · 1 stays C (the program's start)`, and `Enter: Open tool t-lzg`. Press `q` to leave the cockpit.
+**You should see** the card end with `4 pieces · 1 done · 1 moves last (the program's start)`, and `Enter: Open tool t-lzg`. Press `q` to leave the cockpit.
 
 **What it means.** The project view keeps each tool's progress one row away; a tool with Rust waiting for your Accept, or a try waiting for an answer, would be the project's `Next:` before any program to accept.
 
@@ -7533,7 +7533,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 - [ ] Step 12.21 ended `verify: u-version GREEN — status set to verified`.
 - [ ] Step 12.26 wrote `migration/map/config.toml` from the cockpit, and after Step 12.27's map the Next step said `Next: Accept t-lzg — press Space` (a program that links comes before one that needs a decision).
 - [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=d1.2`.
-- [ ] Step 12.30's step line showed `Test program 0/3 ○`, with `u-lzg` as `stays C (the program's start)`.
+- [ ] Step 12.30's step line showed `Test program 0/3 ○`, with `u-lzg` as `moves last (the program's start)`.
 - [ ] Step 12.33 showed `⚑ u-version waiting for your answer` before the answer.
 - [ ] Step 12.34 ended `✓ u-version done` with every step ticked.
 

@@ -96,7 +96,7 @@ Two more commands find the risky parts, so they are not missed:
 
 In the cockpit, scan, plan and detect are the project's menu items Scan the project, Make the plan (Refresh the plan once there is one) and Find risky patterns in the C; migrate is what the chat asks for; Accept is a menu item of a GREEN attempt.
 
-**The order pieces move in.** A piece moves when the plan knows every piece it calls: first the **leaf units**, whose C calls nothing in the project's other `.c` files, then the pieces that call them, in the plan's order (the cockpit's `Next:` names the first one that can move). Every build the judge makes for a piece links the pieces it calls **as the program stands**: their Rust once you have accepted it, else their C. So a piece is tested with the code the program really runs, and its verdict records what it was tested with: when a piece it calls gets new Rust, its verdict is **out of date** until a re-check. One piece waits for the end: the one that holds the program's `main()`, where the program starts, stays C in this version (a test program has its own `main()`). Part 7 moves liblzg's `u-encode` after `u-checksum`, the piece it calls.
+**The order pieces move in.** A piece moves when the plan knows every piece it calls: first the **leaf units**, whose C calls nothing in the project's other `.c` files, then the pieces that call them, in the plan's order (the cockpit's `Next:` names the first one that can move). Every build the judge makes for a piece links the pieces it calls **as the program stands**: their Rust once you have accepted it, else their C. So a piece is tested with the code the program really runs, and its verdict records what it was tested with: when a piece it calls gets new Rust, its verdict is **out of date** until a re-check. One piece waits for the end: the one that holds the program's `main()`, where the program starts, moves last, when every other piece is in Rust; it has no test program (a test program has its own `main()`), so its Rust is checked as the whole program. Part 7 moves liblzg's `u-encode` after `u-checksum`, the piece it calls.
 
 ## 5. The driver: a test program for one unit
 
@@ -468,8 +468,9 @@ In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a w
 | `⚑` | waiting for your answer: a try stopped at a question for a model (the chat is answering: the chat answers it now, nothing to do) |
 | `…` | being accepted (or being re-checked, or busy): a harness command is writing its records right now — nothing is wrong, it takes a few seconds |
 | `◈` | test program ready: its Rust is next |
+| `◈` | ready — the last piece: the program's start, every other piece in Rust; its Rust is next, checked as the whole program (it has no test program) |
 | `◇` | no test program (or out of date): make its test program first |
-| `·` | holds main: the piece with the program's `main()` stays C in this version; also a header |
+| `·` | moves last (the program's start): the piece with the program's `main()`, which moves when every other piece is in Rust; also a header |
 | `·` | stays C (no test found): asked for its test program, the model answered that none can check it; nothing else is affected |
 | `⊘` | blocked |
 | `!` | changed since the scan |
