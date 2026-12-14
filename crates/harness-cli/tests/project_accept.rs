@@ -983,8 +983,9 @@ fn a_nested_set_is_recorded_only_when_reached() {
 
 /// Accepting again keeps what the person added to the tool's harness.toml
 /// (a whole-program check, a model, a stage override, an allowlist entry)
-/// and says so; the first accept writes the whole-program check and the
-/// model as commented examples and says the check is off.
+/// and says so; the first accept tries the program (it prints nothing, so
+/// the check stays off), writes the whole-program check and the model as
+/// commented examples and says why the check is off.
 #[test]
 fn accepting_again_keeps_what_the_person_added() {
     let tmp = Tmp::new("keep-added");
@@ -994,11 +995,13 @@ fn accepting_again_keeps_what_the_person_added() {
     let run = accept(&tmp, "t-main", &[]);
     assert_eq!(run.code, 0, "{}", run.all());
     assert!(
-        run.stdout.contains(
-            "project accept t-main: the whole-program check is off until you fill in \
-             [oracle.whole_program] in migration/tools/t-main/harness.toml (a commented example \
-             is there)"
-        ),
+        run.stdout.contains(&format!(
+            "project accept t-main: run on the three sample files with no flags, the program \
+             ended well each time but printed nothing on any sample (the check compares what the \
+             program prints), so the whole-program check is still off: say how the program is \
+             run, for example harness project accept t-main --target {} --run-with=-9",
+            tmp.arg()
+        )),
         "{}",
         run.stdout
     );

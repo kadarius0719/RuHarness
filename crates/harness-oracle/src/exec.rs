@@ -358,8 +358,23 @@ pub(crate) enum RunFailure {
         /// The configured timeout.
         secs: u64,
     },
-    /// Spawn failure, non-zero exit, signal, or output overflow.
+    /// Spawn failure or output overflow.
     Failed(String),
+    /// It ran to its end and ended badly: a non-zero exit or a signal.
+    /// Shown as `words`, as a [`RunFailure::Failed`] of the same run was
+    /// before (every check's detail keeps its bytes); the rest is kept for
+    /// a caller that says how the run ended (`project accept`'s trial).
+    Exited {
+        /// The words a check shows: the command, its status and the start
+        /// of its stderr.
+        words: String,
+        /// Its exit code; `None` when a signal ended it.
+        code: Option<i32>,
+        /// How many bytes it printed on stdout.
+        stdout_len: usize,
+        /// What it printed on stderr.
+        stderr: Vec<u8>,
+    },
 }
 
 impl std::fmt::Display for RunFailure {
@@ -367,6 +382,7 @@ impl std::fmt::Display for RunFailure {
         match self {
             RunFailure::TimedOut { secs } => write!(f, "timed out after {secs}s"),
             RunFailure::Failed(msg) => f.write_str(msg),
+            RunFailure::Exited { words, .. } => f.write_str(words),
         }
     }
 }
@@ -678,10 +694,15 @@ impl Runner {
                 stdout: out.stdout,
                 stderr: out.stderr,
             }),
-            ChildEnd::Exited(status) => Err(RunFailure::Failed(format!(
-                "`{shown}` failed ({status}):\n{}",
-                stderr_excerpt(&out.stderr)
-            ))),
+            ChildEnd::Exited(status) => Err(RunFailure::Exited {
+                words: format!(
+                    "`{shown}` failed ({status}):\n{}",
+                    stderr_excerpt(&out.stderr)
+                ),
+                code: status.code(),
+                stdout_len: out.stdout.len(),
+                stderr: out.stderr,
+            }),
             ChildEnd::TimedOut => Err(RunFailure::TimedOut {
                 secs: self.timeout.as_secs(),
             }),
@@ -1266,7 +1287,14 @@ mod tests {
             &["-c", "exit 4"],
         )
         .expect_err("exit 4");
-        assert!(matches!(failure, RunFailure::Failed(_)));
+        assert!(matches!(
+            failure,
+            RunFailure::Exited {
+                code: Some(4),
+                stdout_len: 0,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1907,6 +1935,9 @@ mod tests {
         built(&open, "/usr/bin/nc", &nc).expect("loopback connect works unsandboxed");
         let failure =
             boxed_built("/usr/bin/nc", &nc).expect_err("network must be denied in the sandbox");
-        assert!(matches!(failure, RunFailure::Failed(_)), "{failure}");
+        assert!(
+            matches!(failure, RunFailure::Failed(_) | RunFailure::Exited { .. }),
+            "{failure}"
+        );
     }
 }

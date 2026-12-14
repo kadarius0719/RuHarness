@@ -8,8 +8,12 @@
 //! file-list form (docs/SCHEMAS.md "The file-list form").
 //!
 //! Every refusal is one sentence saying what to do next. Nothing is written
-//! by [`prepare`]; [`write`] writes the one file, under the locks the
-//! caller holds (the project lock, then an existing tool's ledger lock).
+//! by [`prepare`]; [`settle`] then settles how a program is run for its
+//! whole-program check — the person's `--run-with`, or a trial with no
+//! flags when the file there has no `[oracle.whole_program]` (module
+//! [`super::trial`], its scratch folder only); [`write`] writes the one
+//! file, under the locks the caller holds (the project lock, then an
+//! existing tool's ledger lock).
 //!
 //! The written configuration is the map's own copy: its name, `from` and
 //! the flags every file of the closure compiled with, then `-idirafter
@@ -274,6 +278,43 @@ pub struct Request {
     pub keeps: Vec<String>,
     /// `--run-name`.
     pub run_name: Option<String>,
+    /// `--run-with`, as typed: the flags the program is run with on a file,
+    /// split on spaces (`""` for none).
+    pub run_with: Option<String>,
+}
+
+/// The flags of `--run-with`, split on spaces and held to the
+/// whole-program check's own rule ([`crate::whole_program_flags`]): `Err`
+/// is the refusal, one sentence with the way out.
+pub fn run_with_flags(raw: &str) -> Result<Vec<String>, String> {
+    let entries: Vec<toml::Value> = raw
+        .split_whitespace()
+        .map(|f| toml::Value::String(f.to_string()))
+        .collect();
+    crate::whole_program_flags(&entries).map_err(|problem| {
+        format!(
+            "--run-with {}, so nothing is accepted: give only the flags the program is run with \
+             on a file, at most four, for example --run-with=-9, or --run-with=\"\" when it takes \
+             only the file",
+            safe_line(&problem)
+        )
+    })
+}
+
+/// How `accept` settles the whole-program check of a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WholeProgram {
+    /// Nothing to settle: a library, or a file there that already has the
+    /// section, carried over as it is.
+    Kept,
+    /// Try the program with `flags` first; `person` when they came from
+    /// `--run-with` (then they are written whatever the trial shows).
+    Try {
+        /// The flags.
+        flags: Vec<String>,
+        /// They came from `--run-with`.
+        person: bool,
+    },
 }
 
 /// A pick, in the tool's words.
@@ -318,7 +359,7 @@ impl PickOut {
 }
 
 /// Everything `accept` will write, checked: nothing is written yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prepared {
     /// The id.
     pub id: String,
@@ -351,6 +392,16 @@ pub struct Prepared {
     /// The sets the person picked that these picks do not reach: not
     /// recorded.
     pub dropped: Vec<String>,
+    /// How the whole-program check is settled ([`settle`]).
+    pub whole_program: WholeProgram,
+    /// The flags of the `[oracle.whole_program]` in the file there before
+    /// (`Some(vec![])` for a section with no `args`); `None` when it had
+    /// none.
+    pub previous: Option<Vec<String>>,
+    /// The map's `root_hash` and `inputs_hash`, as written.
+    pub stamp: (String, String),
+    /// The `harness.toml` there, as read (rendered again by [`settle`]).
+    pub existing: Option<toml::Table>,
 }
 
 /// Parse one `--keep`: `(set, value)`.
@@ -674,6 +725,16 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
              nothing: leave --run-name out (a library's name is its id)"
         )));
     }
+    if library.is_some() && req.run_with.is_some() {
+        return Err(refuse(format!(
+            "--run-with says how a program is run on a file, and {id} is a library, which runs \
+             nothing: leave --run-with out"
+        )));
+    }
+    let run_with = match &req.run_with {
+        Some(raw) => Some(run_with_flags(raw).map_err(refuse)?),
+        None => None,
+    };
     let stored_sets: Vec<StoredSet> = stored
         .closures
         .iter()
@@ -1008,6 +1069,28 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
     let dir = hconfig::tool_dir(&root, id);
     let path = dir.join(hconfig::CONFIG_FILE);
     let existing = read_existing(&path)?;
+    let previous = previous_flags(existing.as_ref());
+    let whole_program = match (fresh_program.is_some(), run_with) {
+        (false, _) => WholeProgram::Kept,
+        (true, Some(flags)) => WholeProgram::Try {
+            flags,
+            person: true,
+        },
+        (true, None) if previous.is_none() => WholeProgram::Try {
+            flags: Vec::new(),
+            person: false,
+        },
+        (true, None) => WholeProgram::Kept,
+    };
+    // The person's flags are written whatever the trial shows; accept's own
+    // try only once it says something ([`settle`]).
+    let written = match &whole_program {
+        WholeProgram::Try {
+            flags,
+            person: true,
+        } => Some(flags.as_slice()),
+        _ => None,
+    };
     let rendered = render(
         &Owned {
             id,
@@ -1018,24 +1101,11 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
             picks: &picks,
             libs: &libs,
             library: fresh_program.is_none(),
+            whole_program: written,
         },
         existing.as_ref(),
     );
-    // What is written must be what every command reads.
-    let table: toml::Table = rendered.text.parse().map_err(|e: toml::de::Error| {
-        refuse(format!(
-            "the harness.toml for {id} would not be TOML ({}): move the harness.toml there away, \
-             then accept",
-            safe_line(e.message())
-        ))
-    })?;
-    hconfig::TargetConfig::from_table(table).map_err(|m| {
-        refuse(format!(
-            "the harness.toml for {id} would not load ({}): rename the file it names, fix what \
-             you added to the harness.toml there, or write the tool by hand",
-            safe_line(&m)
-        ))
-    })?;
+    loads(id, &rendered.text)?;
     Ok(Prepared {
         id: id.to_string(),
         existed: existing.is_some(),
@@ -1056,7 +1126,130 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
         kept: rendered.kept,
         whole_program_off: fresh_program.is_some() && !rendered.whole_program,
         dropped,
+        whole_program,
+        previous,
+        stamp: (stored.root_hash.clone(), stored.inputs_hash.clone()),
+        existing,
     })
+}
+
+/// What is written must be what every command reads: `text` parses and
+/// loads as a tool's `harness.toml`, else the refusal.
+fn loads(id: &str, text: &str) -> Result<(), Error> {
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+        refuse(format!(
+            "the harness.toml for {id} would not be TOML ({}): move the harness.toml there away, \
+             then accept",
+            safe_line(e.message())
+        ))
+    })?;
+    hconfig::TargetConfig::from_table(table).map_err(|m| {
+        refuse(format!(
+            "the harness.toml for {id} would not load ({}): rename the file it names, fix what \
+             you added to the harness.toml there, or write the tool by hand",
+            safe_line(&m)
+        ))
+    })?;
+    Ok(())
+}
+
+/// The flags of the `[oracle.whole_program]` in `existing`: `None` when it
+/// has none; its `args` as strings (an entry that is not one left out, as
+/// the check itself would refuse it), `Some(vec![])` without `args`.
+fn previous_flags(existing: Option<&toml::Table>) -> Option<Vec<String>> {
+    let section = existing?.get("oracle")?.as_table()?.get("whole_program")?;
+    Some(
+        section
+            .get("args")
+            .and_then(toml::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    )
+}
+
+/// What [`settle`] came to for a program it had to settle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    /// The flags tried (or written untried).
+    pub flags: Vec<String>,
+    /// They came from `--run-with`.
+    pub person: bool,
+    /// The trial; `None` when it was not run (no sandbox, and running the
+    /// project's code unconfined was not allowed).
+    pub trial: Option<super::trial::Trial>,
+    /// `[oracle.whole_program]` is written: the check is on.
+    pub on: bool,
+    /// It is on now with other flags than the file there had (or the file
+    /// had none): what was checked before was checked under another setting.
+    pub changed: bool,
+}
+
+/// Settle the whole-program check of `prepared` (docs/SCHEMAS.md
+/// "`harness project accept`"): nothing for a library or a carried-over
+/// section (`None`); else the program is tried with the flags — unless
+/// `may_run` is false (no sandbox, and running unconfined not allowed) —
+/// and `[oracle.whole_program]` written when the flags are the person's,
+/// or when the trial says something. `prepared`'s text, `kept` and
+/// `whole_program_off` follow. The trial writes only its scratch folder
+/// under the tool's ledger `build/` (removed after); a trial that cannot
+/// build or times out never fails the accept.
+pub fn settle(
+    root: &Path,
+    prepared: &mut Prepared,
+    may_run: bool,
+) -> Result<Option<Settled>, Error> {
+    let WholeProgram::Try { flags, person } = prepared.whole_program.clone() else {
+        return Ok(None);
+    };
+    let root = root.canonicalize().map_err(|e| Error::io(root, e))?;
+    let trial = if may_run {
+        // The folders the trial builds under are made as `write` makes
+        // them: real folders, never through a link.
+        real_dir(&root.join(harness_core::ledger::MIGRATION_DIR))?;
+        real_dir(&hconfig::tools_dir(&root))?;
+        real_dir(&hconfig::tool_dir(&root, &prepared.id))?;
+        Some(super::trial::try_program(
+            &root,
+            &prepared.id,
+            &prepared.text,
+            &flags,
+        )?)
+    } else {
+        None
+    };
+    let on = person || trial.as_ref().is_some_and(|t| t.says_something());
+    if on && !person {
+        let rendered = render(
+            &Owned {
+                id: &prepared.id,
+                run_name: &prepared.run_name,
+                shape: &prepared.shape,
+                root_hash: &prepared.stamp.0,
+                inputs_hash: &prepared.stamp.1,
+                picks: &prepared.picks,
+                libs: &prepared.libs,
+                library: prepared.library,
+                whole_program: Some(&flags),
+            },
+            prepared.existing.as_ref(),
+        );
+        loads(&prepared.id, &rendered.text)?;
+        prepared.text = rendered.text;
+        prepared.kept = rendered.kept;
+        prepared.whole_program_off = false;
+    }
+    let changed = on && prepared.previous.as_deref() != Some(flags.as_slice());
+    Ok(Some(Settled {
+        flags,
+        person,
+        trial,
+        on,
+        changed,
+    }))
 }
 
 fn q(s: &str) -> String {
@@ -1096,6 +1289,10 @@ pub struct Owned<'a> {
     pub libs: &'a [String],
     /// A library (no program: no whole-program example).
     pub library: bool,
+    /// The `[oracle.whole_program] args` accept writes (settled by a trial
+    /// or `--run-with`), in place of any the file there had; `None` keeps
+    /// the file's own section, or writes the commented example.
+    pub whole_program: Option<&'a [String]>,
 }
 
 /// A rendered `harness.toml`.
@@ -1105,7 +1302,8 @@ pub struct Rendered {
     pub text: String,
     /// What was carried over from the file there (dotted names).
     pub kept: Vec<String>,
-    /// It configures `[oracle.whole_program]` (carried over).
+    /// It configures `[oracle.whole_program]` (carried over, or written by
+    /// accept).
     pub whole_program: bool,
 }
 
@@ -1235,7 +1433,9 @@ pub fn render(owned: &Owned<'_>, existing: Option<&toml::Table>) -> Rendered {
     let mut oracle_tables: Vec<(&String, &toml::Table)> = Vec::new();
     if let Some(o) = oracle {
         for (key, value) in o {
-            if matches!(key.as_str(), "allowlist" | "extra_link_args") {
+            if matches!(key.as_str(), "allowlist" | "extra_link_args")
+                || (key == "whole_program" && owned.whole_program.is_some())
+            {
                 continue;
             }
             match value.as_table() {
@@ -1245,19 +1445,29 @@ pub fn render(owned: &Owned<'_>, existing: Option<&toml::Table>) -> Rendered {
             kept.push(format!("oracle.{key}"));
         }
     }
-    let whole_program = oracle_tables.iter().any(|(k, _)| *k == "whole_program");
+    let whole_program =
+        owned.whole_program.is_some() || oracle_tables.iter().any(|(k, _)| *k == "whole_program");
     for (key, sub) in &oracle_tables {
         t.push('\n');
         t.push_str(&kept_table(&["oracle", key], sub));
     }
+    if let Some(args) = owned.whole_program {
+        t.push_str(&format!(
+            "\n# How the program is run on a sample file (the sample's path is added after these\n\
+             # flags), settled by `harness project accept {id}`; change it with --run-with.\n\
+             [oracle.whole_program]\nargs = {}\n",
+            q_list(args)
+        ));
+    }
     if !owned.library && !whole_program {
-        t.push_str(
-            "\n# The whole-program check is off until this is filled in: verify then runs the C\n\
-             # program and its Rust port with these arguments on the same samples and compares\n\
-             # what they print. Flags only (at most 4); the sample's path is added last.\n\
+        t.push_str(&format!(
+            "\n# The whole-program check is off: verify would run the C program and the program\n\
+             # with its Rust on the same sample files and compare what they print. To turn it on,\n\
+             # say how the program is run: `harness project accept {id} --run-with=<flags>` (flags\n\
+             # only, at most 4; the sample's path is added last) writes, for example:\n\
              # [oracle.whole_program]\n\
-             # args = [\"-c\"]\n",
-        );
+             # args = [\"-c\"]\n"
+        ));
     }
 
     // [llm]: the person's, else the defaults.
@@ -1415,6 +1625,7 @@ mod tests {
             picks: &picks,
             libs: &libs,
             library: false,
+            whole_program: None,
         };
         let rendered = render(&owned, None);
         assert!(rendered.kept.is_empty() && !rendered.whole_program);
@@ -1491,6 +1702,64 @@ mod tests {
                 "driver"
             ]
         );
+
+        // Settled by accept (a trial or --run-with): its section replaces
+        // the person's, which is then not "kept"; the example is gone.
+        let flags = ["-c".to_string(), "-9".to_string()];
+        let settled = render(
+            &Owned {
+                whole_program: Some(&flags),
+                ..owned
+            },
+            Some(&old),
+        );
+        let config = hconfig::TargetConfig::from_table(settled.text.parse().unwrap()).unwrap();
+        assert_eq!(
+            config.oracle["whole_program"]["args"].to_string(),
+            "[\"-c\", \"-9\"]"
+        );
+        assert!(settled.whole_program);
+        assert!(!settled.kept.iter().any(|k| k == "oracle.whole_program"));
+        assert_eq!(settled.text.matches("[oracle.whole_program]").count(), 1);
+        assert!(!settled.text.contains("# args ="), "{}", settled.text);
+        let fresh = render(
+            &Owned {
+                whole_program: Some(&[]),
+                ..owned
+            },
+            None,
+        );
+        assert!(
+            fresh.text.contains("[oracle.whole_program]\nargs = []\n"),
+            "{}",
+            fresh.text
+        );
+        assert!(fresh.kept.is_empty());
+    }
+
+    #[test]
+    fn run_with_is_held_to_the_checks_own_rule() {
+        assert_eq!(run_with_flags("-9").unwrap(), ["-9"]);
+        assert_eq!(run_with_flags(" -c  -9 ").unwrap(), ["-c", "-9"]);
+        assert!(run_with_flags("").unwrap().is_empty());
+        assert_eq!(
+            run_with_flags("-a -b -c -d -e").unwrap_err(),
+            "--run-with has 5 entries; at most 4 flags are accepted, so nothing is accepted: \
+             give only the flags the program is run with on a file, at most four, for example \
+             --run-with=-9, or --run-with=\"\" when it takes only the file"
+        );
+        for (bad, shown) in [("src/a.c", "\"src/a.c\""), ("-o=x", "\"-o=x\"")] {
+            assert_eq!(
+                run_with_flags(bad).unwrap_err(),
+                format!(
+                    "--run-with entry {shown} is not allowed: only flags \
+                     (^-{{1,2}}[A-Za-z0-9][A-Za-z0-9-]*$) are accepted; the harness appends the \
+                     sample path itself, so nothing is accepted: give only the flags the program \
+                     is run with on a file, at most four, for example --run-with=-9, or \
+                     --run-with=\"\" when it takes only the file"
+                )
+            );
+        }
     }
 
     #[test]

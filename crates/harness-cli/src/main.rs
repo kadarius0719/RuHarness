@@ -608,6 +608,13 @@ enum ProjectCmd {
         /// program file's name without .c)
         #[arg(long, value_name = "NAME")]
         run_name: Option<String>,
+        /// How the program is run on a file, for its whole-program check:
+        /// its flags as one value, the file's path is added after them
+        /// (--run-with=-9, --run-with="-c -9", --run-with="" for none).
+        /// Without it, a program with no such setting yet is tried with no
+        /// flags, and the check is turned on when that run prints something
+        #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+        run_with: Option<String>,
         /// Compile the project's code even though no sandbox is available
         #[arg(long)]
         allow_unsandboxed: bool,
@@ -952,9 +959,10 @@ fn run(cmd: Cmd) -> Result<u8> {
                     target,
                     keeps,
                     run_name,
+                    run_with,
                     allow_unsandboxed,
                 },
-        } => project_accept::cmd_accept(id, target, keeps, run_name, allow_unsandboxed),
+        } => project_accept::cmd_accept(id, target, keeps, run_name, run_with, allow_unsandboxed),
         Cmd::Project {
             cmd:
                 ProjectCmd::Ask {

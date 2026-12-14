@@ -1662,6 +1662,7 @@ pub mod closure;
 pub mod ids;
 pub mod link;
 pub mod mapfile;
+pub mod trial;
 pub use closure::{analyze, Analysis, Input, Linked, Linker, ParserFacts};
 pub use link::{analyze_linked, CcLinker};
 

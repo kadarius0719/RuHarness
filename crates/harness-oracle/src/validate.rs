@@ -957,9 +957,10 @@ impl Ctx<'_> {
             Ok(run) if run.out == pinned.out && run.left.same_but_time(&pinned.left) => {
                 MutantOutcome::Survived
             }
-            Ok(_) | Err(RunFailure::Failed(_)) | Err(RunFailure::TimedOut { .. }) => {
-                MutantOutcome::Killed
-            }
+            Ok(_)
+            | Err(RunFailure::Failed(_))
+            | Err(RunFailure::Exited { .. })
+            | Err(RunFailure::TimedOut { .. }) => MutantOutcome::Killed,
         })
     }
 }

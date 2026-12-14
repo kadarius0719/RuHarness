@@ -1763,7 +1763,9 @@ fn sanitizer_check(run: Result<RunOutput, RunFailure>) -> Check {
     let (passed, detail) = match run {
         Ok(_) => (true, "asan+ubsan clean".to_string()),
         Err(timeout @ RunFailure::TimedOut { .. }) => (false, timeout.to_string()),
-        Err(RunFailure::Failed(_)) => (false, "sanitizer reported errors".to_string()),
+        Err(RunFailure::Failed(_) | RunFailure::Exited { .. }) => {
+            (false, "sanitizer reported errors".to_string())
+        }
     };
     Check {
         name: "sanitizers".into(),
@@ -2033,27 +2035,38 @@ fn whole_program_args(target: &TargetContext) -> Result<Option<Vec<String>>, Err
             ))
         })?,
     };
+    whole_program_flags(entries)
+        .map(Some)
+        .map_err(|problem| Error::InvalidPlan(format!("[oracle.whole_program] args {problem}")))
+}
+
+/// The whole-program check's rule for its flags (R8), shared by the
+/// `[oracle.whole_program]` table and `project accept --run-with`: at most
+/// [`MAX_WHOLE_PROGRAM_ARGS`] entries, each a flag
+/// ([`is_allowed_whole_program_flag`]). `Err` is what is wrong, in words that
+/// follow the setting's name ("has 5 entries; …", "entry \"a/b\" is not
+/// allowed: …").
+pub(crate) fn whole_program_flags(entries: &[toml::Value]) -> Result<Vec<String>, String> {
     if entries.len() > MAX_WHOLE_PROGRAM_ARGS {
-        return Err(Error::InvalidPlan(format!(
-            "[oracle.whole_program] args has {} entries; at most {MAX_WHOLE_PROGRAM_ARGS} flags \
-             are accepted",
+        return Err(format!(
+            "has {} entries; at most {MAX_WHOLE_PROGRAM_ARGS} flags are accepted",
             entries.len()
-        )));
+        ));
     }
     let mut args = Vec::with_capacity(entries.len());
     for entry in entries {
         match entry.as_str() {
             Some(flag) if is_allowed_whole_program_flag(flag) => args.push(flag.to_string()),
             _ => {
-                return Err(Error::InvalidPlan(format!(
-                    "[oracle.whole_program] args entry {entry} is not allowed: only flags \
+                return Err(format!(
+                    "entry {entry} is not allowed: only flags \
                      (^-{{1,2}}[A-Za-z0-9][A-Za-z0-9-]*$) are accepted; the harness appends the \
                      sample path itself"
-                )))
+                ))
             }
         }
     }
-    Ok(Some(args))
+    Ok(args)
 }
 
 /// True iff `flag` matches `^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$`.
