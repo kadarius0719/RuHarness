@@ -6127,3 +6127,62 @@ command taking the cargo-built program once the piece is accepted (naming it whe
   after the file that holds `main` (`main` for cmark's `src/main.c`), because that is
   the only name the harness has. The folder the person is handed needs the real name
   (`cmark`): asked once when the folder is written, with a sensible default.
+
+**As built and proved, the model writes it (2026-12-13, 84d7869a, 084fb86e, 97f1e120).**
+`harness migrate` and `harness promote` take the piece holding `main`.
+- *What the request says.* A `[PROGRAM]` section stands where the test program's
+  sections stood, and overrides three sentences of the frozen system prompt for this
+  piece only: the crate is a program, `std::fs` and `std::process::exit` may be used,
+  and `ffi.rs` may call into `logic.rs` and the other pieces as often as the C does. No
+  C library function may be declared; the other pieces' functions are declared in one
+  `extern "C"` block exactly as given. One line was added after the first read of the
+  section: the C library's text for an error number is what `std::io::Error` prints
+  before its ` (os error N)` ending (the model used exactly that).
+- *What else moved.* The scan of forbidden names has a program form. The driver binding
+  of this piece is the empty string. Its crate digest leaves out the two files the
+  harness writes (their text depends on where the crate stands, so a promote into
+  another folder must not change the digest). Migrate writes the plan's oracle entries
+  itself. Refusals, each with the way out: the whole-program check off, another piece
+  still C, the wrong kind. `harness gen-driver` refuses the piece: it has no test
+  program.
+- *Proof on the scratch copy of cmark, no hand-written file.* Six scenarios of wrong
+  use were added first (help, version, a missing file, a bad format, a bad width, an
+  unknown option), so the error paths are judged and not only the normal output; all
+  18 pieces re-checked green on the 31 scenarios. Then one `harness migrate u-main
+  --provider external --promote`: one request of 39 KB, answered by an Opus subagent
+  from the request alone with 12 KB of Rust in two files; green on the first turn (3
+  samples, 31 scenarios, the real inputs), promoted and verified, 331 seconds.
+
+**As built and proved, the folder the person is handed (2026-12-13, 4ef7e894).**
+`harness export --to <dir> [--name <program>]` writes a cargo workspace: the program's
+crate under its real name, each piece as a plain Rust library under `pieces/`, a README
+that says what was checked and what the folder is not (not idiomatic Rust, not reviewed
+by a person), the project's licence files, and a marker listing every file it wrote.
+- *Safety of the writing.* Everything is assembled and built in the ledger's build
+  folder and compared with the all-C program on the three samples before anything is
+  copied out. It refuses a folder inside the project, a link, a non-empty folder that
+  is not an earlier export, and any file in the way that it did not write. A second
+  export removes only the files the marker lists, never through a link, and leaves
+  everything else (cargo's `target/`, a person's notes).
+- *It refuses a program that is not finished:* the start not accepted, any piece
+  behind, the whole-program check off. The name is asked for when the file holding
+  `main` is `main.c`; names cargo or a file system would trip over are refused.
+- *Proof.* On the scratch copy: the folder written in 3 seconds; `cargo build
+  --release` there, from nothing, builds 19 crates in about a second into one program
+  that links only the system library; identical to the all-C program on 17,775 runs
+  (708 test examples and two documents, 25 ways) and on eight wrong-use command lines.
+  After the full real-inputs check of the finished program (21,606 runs agree) a second
+  export into the same folder put that line into the README.
+- *Seen and left.* One compiler warning shows when the folder is built (an unneeded
+  `unsafe` block in a model-written piece). The map does not know the program's real
+  name. A library-facing crate (cmark's `libcmark`) is still not made.
+
+**A weakness the proof found: the judge trusted cargo's timestamps (2026-12-13).** A
+piece's file was put back from a copy with its old date; cargo kept the library built
+from the other bytes, and the judge tested that build while recording the digest of the
+bytes on disk. Here it gave a red on a right piece; the other direction would give a
+green for Rust that was never tested. The harness's own promote cannot reach it (it
+stages into a fresh folder), a restore from a backup can. The rule from now on: the
+judge builds from the bytes it records, whatever their dates. The fix is being built: a
+stamp in each target folder of the digest that was built; when it differs, cargo is
+made to rebuild that crate.

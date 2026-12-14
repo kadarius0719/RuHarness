@@ -1609,35 +1609,57 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   reports: review, gates, cherry-pick (P2 touches harness-cli too: expect a small
   merge), push; prove on the scratch copy with `--to $S/w17/cmark-rust --name cmark`,
   then `cargo build --release` there and the 17,775-run script against the C.
-  **P2 DONE (97f1e120, 18:40 PST): `harness migrate` and `harness promote` for the
-  piece holding `main`**, all checks passing: a `[PROGRAM]` section in place of the
-  test program's, no `sys.rs`, its own deny scan (std::fs and std::process::exit
-  allowed; no C library function declared), the plan entries written by migrate, a
-  digest for the program crate that leaves out the harness's two files (their text
-  depends on where the crate stands), gen-driver refused on it. I added one line to the
-  section (the C library's error text is what std::io::Error prints before
-  ` (os error N)`). **Its proof on the scratch copy is IN HAND:** six wrong-use
-  scenarios added to the scratch features file (31 scenarios), every piece being
-  re-checked (`$S/w15/rb.log`), then `harness migrate u-main --provider external
-  --model claude-opus-5-5 --promote` answered by an Opus subagent. **P3b DONE by its
-  builder (08d3ac7d on local branch `export-cmd`, from e02e8677), reviewed, NOT yet
-  merged:** cherry-pick after the proof (it adds a subcommand in harness-cli main.rs,
-  where P2 also changed: expect a small merge), gates, push, prove with `--to
-  $S/w17/cmark-rust --name cmark`.
-  **A JUDGE WEAKNESS FOUND (2026-12-13, to fix next, small): the judge trusts cargo's
-  timestamps.** On the scratch copy a file put back with its old date (`cp -p`) left
-  cargo keeping the build made from the planted bug: every re-check went red on a
-  piece that was right. The other direction is worse: changed Rust with an older date
-  than the last build is not rebuilt, so the judge would test the old build and record
-  the new digest. Not reachable through promote (it stages into a fresh folder), but a
-  restore from a backup, `rsync -a` or `cp -p` reaches it. Fix: a stamp in each target
-  folder holding the digest of what was built; when it differs, `cargo clean -p
-  <crate>` before the build; a test that changes a file's bytes and sets its date back.
-  **P3a, not started: the cockpit** (the piece's row and card no longer "stays C":
-  "moves last" until the others are in Rust, then one step to migrate it, no
-  test-program step; the plan run takes it last; the finished tool says the program
-  builds with cargo alone and offers "Write the Rust program to a folder", default a
-  sibling of the project, asking the name). Brief it when P2 and P3b are on main.
+  **P2 DONE AND PROVED (97f1e120): the model writes `main`.** `harness migrate` and
+  `harness promote` for the piece holding `main`: a `[PROGRAM]` section in place of the
+  test program's, no `sys.rs`, its own deny scan, the plan entries written by migrate,
+  a digest that leaves out the harness's two files, gen-driver refused on it. *Proof on
+  `$S/w11/cmark-map` (20:00 PST):* the scratch features file got six wrong-use
+  scenarios (help, version, a missing file, a bad format, a bad width, an unknown
+  option; 31 in all), all 18 pieces re-checked green on them (319 s), then `harness
+  migrate u-main --provider external --model claude-opus-5-5 --promote`: one request
+  (39 KB), answered by an Opus subagent from the request alone (12 KB, two files),
+  **green on the first turn, promoted and verified in 331 s**; no hand-written file.
+  **P3b DONE AND PROVED (4ef7e894): `harness export --to <dir> --name <program>`.**
+  *Proof:* `--to $S/w17/cmark-rust --name cmark` wrote the workspace (README, COPYING,
+  `cmark/`, 18 `pieces/`, the marker) in 3 s; `cargo build --release` there from
+  nothing: 19 crates, about a second, one binary linking only the system library;
+  identical to the all-C program on 17,775 runs and on eight wrong-use command lines.
+  Then the full real-inputs check with the finished program (21,606 runs agree, 11
+  min) and a second export into the same folder: the README's line now reads "21,606
+  runs (831 inputs, 26 ways): the Rust program and the C program agree on every one".
+  *Seen on the proof:* a person building the folder sees one compiler warning (an
+  unneeded `unsafe` block in a model-written piece): harmless, but a handed folder
+  should build quietly (to settle with "the Rust reads like Rust"). The program's real
+  name is not known to the map (`harness.toml` says `name = "main"`): the export asks
+  for `--name`; the map should learn the name from the build system one day.
+  **THE JUDGE'S TIMESTAMP WEAKNESS: AT AN OPUS BUILDER (from 4ef7e894, 20:15 PST;
+  harness-oracle only).** Found on the proof: a file put back with its old date (`cp
+  -p`) left cargo keeping the build made from a planted bug, so every re-check went red
+  on a piece that was right; the other direction (changed Rust with an older date, not
+  rebuilt, judged as the old build and recorded under the new digest) is the dangerous
+  one. Brief: a stamp of the harness's own in each target folder with the digest of
+  what was built; a different or missing stamp makes cargo rebuild that crate (`cargo
+  clean -p`), at the one place cargo is run; the test changes a file's bytes and sets
+  its date back and must fail without the fix. When it reports: review the diff (does
+  every builder of a ledger crate pass through it; the program crate's per-piece
+  stamps), gates, cherry-pick, push.
+  **P3a-1 THE COCKPIT, THE LAST PIECE MOVES: AT AN OPUS BUILDER (from 4ef7e894, 20:30
+  PST; harness-tui and the user docs).** The design is in its brief: (A) while another
+  piece is still C the row reads "moves last (the program's start)", the card names
+  what is in the way, Migrate is greyed with the reason; (B) every other piece
+  accepted: "ready — the last piece", then it goes like any piece with no test-program
+  step, and the plan run takes it last starting at migrate; (C) accepted: the finished
+  line reads "Done — every piece is in Rust; the program builds with cargo alone"; the
+  digest comparisons use `program::crate_digest_of`; "stays C in this version" swept
+  from screens and user docs. When it reports: read the 80-column drawings, the diff,
+  gates (harness-tui's goldens), cherry-pick, push; then try it with the headless
+  driver on a copy of the scratch project put back to before-main.
+  **P3a-2, NOT STARTED: writing the folder from the cockpit.** Design to settle first:
+  the export leaves a record in the ledger (where it wrote, the name, the digests) so
+  the cockpit asks the folder and the name once, defaults them afterwards, and can say
+  "written" or "changed since it was written"; a row after Inputs ("Program — not yet
+  / to write / written / write again"), one act, one dialog, the status line ending
+  with where the folder is. Brief it when P3a-1 is on main (same crate, same goldens).
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes
