@@ -233,12 +233,18 @@ fn carried_tables_rs(root: &Path, facts: &Facts, unit: &Unit) -> Result<Option<S
 }
 
 /// Build the program crate with cargo under `runner`'s tool profile,
-/// exactly as a piece's crate is built ([`cargo_build_argv`]); the binary
+/// exactly as a piece's crate is built ([`cargo_build_argv`], through
+/// [`crate::fresh_build::cargo_build`]: the program crate and every piece
+/// built into its target folder are cleaned first when their bytes differ
+/// from the stamp's, whatever the files' dates); the binary
 /// `target/release/<name>`.
 pub(crate) fn build_program(runner: &Runner, program: &ProgramCrate) -> Result<PathBuf, Error> {
-    runner.tool_with_profile(
-        &cargo_build_argv(&program.crate_dir, &program.target_dir)?,
+    crate::fresh_build::cargo_build(
+        runner,
         runner.tool_profile.as_deref(),
+        &program.crate_dir,
+        &program.target_dir,
+        &cargo_build_argv(&program.crate_dir, &program.target_dir)?,
     )?;
     let bin = program.target_dir.join("release").join(&program.name);
     let built = std::fs::symlink_metadata(&bin).is_ok_and(|m| m.file_type().is_file());

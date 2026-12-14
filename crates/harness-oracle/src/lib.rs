@@ -84,6 +84,7 @@ mod exec;
 mod export;
 mod featuremap;
 mod features;
+mod fresh_build;
 mod include_rule;
 mod inputs_check;
 mod left;
@@ -2239,9 +2240,6 @@ pub(crate) fn prepare_target_dir(crate_dir: &Path) -> Result<PathBuf, Error> {
     Ok(canon)
 }
 
-/// `cargo build --release --offline` of the staticlib crate at `crate_dir`
-/// into `target_dir` (from [`prepare_target_dir`]), under `profile`; returns
-/// the single `lib*.a` produced.
 /// Build a unit crate (the promoted crate, or an attempt's candidate) into
 /// its staticlib exactly as `verify` does — `cargo build --release --offline`
 /// into the crate's own `target/`, under the tool sandbox — and return the
@@ -2278,19 +2276,26 @@ pub fn build_crate_staticlib(target: &TargetContext, crate_dir: &Path) -> Result
     build_staticlib(&runner, profile.as_deref(), &crate_dir, &target_dir)
 }
 
+/// `cargo build --release --offline` of the staticlib crate at `crate_dir`
+/// into `target_dir` (from [`prepare_target_dir`]), under `profile`, never
+/// trusting cargo's timestamps ([`fresh_build::cargo_build`]); returns the
+/// single `lib*.a` produced.
 pub(crate) fn build_staticlib(
     runner: &Runner,
     profile: Option<&str>,
     crate_dir: &Path,
     target_dir: &Path,
 ) -> Result<PathBuf, Error> {
-    runner.tool_with_profile(&cargo_build_argv(crate_dir, target_dir)?, profile)?;
+    let argv = cargo_build_argv(crate_dir, target_dir)?;
+    fresh_build::cargo_build(runner, profile, crate_dir, target_dir, &argv)?;
     find_staticlib(&target_dir.join("release"))
 }
 
 /// The one cargo command every crate the judge builds is built with — a
 /// piece's staticlib and the program crate alike: `cargo build --release
-/// --offline --manifest-path <crate>/Cargo.toml --target-dir <target_dir>`.
+/// --offline --manifest-path <crate>/Cargo.toml --target-dir <target_dir>`,
+/// run through [`fresh_build::cargo_build`], which never trusts cargo's
+/// timestamps (an older-dated changed file is still rebuilt).
 pub(crate) fn cargo_build_argv(crate_dir: &Path, target_dir: &Path) -> Result<Vec<String>, Error> {
     let manifest = crate_dir.join("Cargo.toml");
     Ok(vec![

@@ -3243,6 +3243,30 @@ staticlibs, staticlibs callers' first.
 - **Linux.** Where the linker is GNU ld's kind, two or more staticlibs in one link are
   wrapped in `-Wl,--start-group … -Wl,--end-group`, as perf's program as it stands is.
   Unchecked here: no Linux machine (macOS links them in either order).
+- **The build stamp: `<target-dir>/.ruharness-built`** (2026-12-13; harness-written, never
+  committed: it lives in cargo's `target/`). Every `cargo build` the judge makes of a crate
+  (a piece's crate into its own `target/`, the program crate with every piece into its
+  `target/`; verify, driver validation's accepted callees, perf, the symbol-set baseline,
+  `build_crate_staticlib`) goes through one function (`harness_oracle` `fresh_build`), which
+  never trusts cargo's file dates. JSON, written atomically after a successful build:
+
+  ```json
+  { "schema_version": 1,
+    "crates": { "<package>": { "folder": "<canonical crate folder>", "digest": "blake3:…" } } }
+  ```
+
+  One entry per crate the build compiles: the crate itself and every crate it reaches through
+  a `path` dependency. `digest` is the crate's `Cargo.toml` and every file under `src/` (the
+  file list of the verdict's `rust_crate` digest), without `Cargo.lock`, taken before the
+  build. Before each build, every crate whose folder or digest differs from its entry — every
+  crate, when the stamp is missing, unreadable, over 1 MiB, or of another schema — is cleaned
+  first with `cargo clean --release --offline --manifest-path … --target-dir … -p <package>…`
+  under the build's own sandbox profile (when the crates cannot be named, the whole release
+  profile), so the first build after a stamp is lost rebuilds those crates once. The stamp is
+  removed while cargo runs; a failed build writes back only the path dependencies whose
+  digest already matched, never the crate built. The export's scratch build has no stamp
+  (its folder is emptied first); the benchmark scorer's frozen workspace build is outside
+  the ledger and has none either.
 
 ## What the Rust may call
 

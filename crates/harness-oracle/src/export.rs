@@ -298,6 +298,8 @@ fn export_inner(
     let target_dir = build.join("target");
     std::fs::create_dir_all(&target_dir).map_err(|e| Error::io(&target_dir, e))?;
     progress.message("building the exported folder with cargo…");
+    // Not through the judge's stamp guard (fresh_build): this folder is
+    // emptied before every export, so cargo has no older build to trust.
     let built = runner.tool_with_profile(
         &cargo_build_argv(&tree, &target_dir)?,
         runner.tool_profile.as_deref(),

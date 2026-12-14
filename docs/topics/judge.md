@@ -42,6 +42,8 @@ GREEN means: on every input the judge tried, the Rust did exactly what the C did
 - A whole-program run that never calls the unit proves nothing about it. liblzg's `u-version` shows this: `lzg -9 <file>` compresses and never asks for the version, so its three whole-program checks pass whatever its Rust does. Only its driver, and a run of `lzg -V` written as a feature, really test it.
 - `sanitizers` passing says the test itself is clean, not that the Rust is.
 
+The Rust tested is built from the very bytes the verdict's fingerprint records. Cargo, left alone, rebuilds only files newer than its last build, so a file put back from a backup with its old date (`cp -p`, `rsync -a`) could leave it testing an older build; the judge keeps a note of what it last built in each `target/` folder and makes cargo rebuild any crate whose bytes differ, whatever the files' dates.
+
 So the judge is strong exactly where it looks, and blind elsewhere. Your features add places for it to look, and accepting a translation stays your decision.
 
 ## Many real inputs
