@@ -1546,8 +1546,22 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   fix:* the second "Drop …?" dialog a second after the drop.
   **Task A DONE and proved (2026-12-13, 16:10 PST, b8b8f370):** `harness inputs check`
   is on main, all checks passing; on `$S/w11/cmark-map` 831 runs agree (DECISIONS
-  2026-12-13). **Next: task B, the cockpit row "Real inputs"** beside Features and Speed
-  (an Opus builder, brief to write): the row's words (not checked yet / N runs agree /
+  2026-12-13). **Task B is AT AN OPUS BUILDER (from f2c16dc1, 16:25 PST): the cockpit row**
+  directly after Speed, label at most 19 columns ("Inputs — not run / not yet / all
+  agree / differ / run again"), card headed "Real inputs", act "Check on real inputs"
+  with its dialog and progress in the status line, the tool row's Next step once every
+  movable piece is in Rust, the `?` text, all drawn at 80 columns. When it reports:
+  read the drawn screens in its report and the diff, gates here, cherry-pick, push.
+  *Seen on the proof:* cmark has no features file, so the product ran ONE way
+  (`cmark FILE`, HTML only) where the hand-run script ran 25 (five output formats, five
+  option sets): the ways come from the features file, so a project without one is
+  checked thinly. A features file with those 25 ways was written on the scratch copy
+  and the check re-run (result: see `$S/w14/ic3.log`, record it here and in DECISIONS).
+  **So the next task after B (task C) is the chat's part:** one ask that has the chat
+  (1) propose the features file (exists today) and (2) put the project's own test
+  inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes
+  and count, the person confirming), so "708 of cmark's own test examples" needs no
+  script of mine. The brief as it was first sketched: the row's words (not checked yet / N runs agree /
   N runs differ / out of date, from `inputs_check::state`), an act that runs the command
   with a dialog saying what it will run and roughly how long, the card (counts, skips,
   the first differences, the piece named), the Next step once every piece is done, all
