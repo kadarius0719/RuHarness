@@ -178,8 +178,8 @@ fn problem_words(check: DoctorCheck, found: &Found, mac: bool) -> String {
     };
     let way_out = match check {
         DoctorCheck::CCompiler | DoctorCheck::Nm => c_way_out(mac).to_string(),
-        DoctorCheck::MemoryChecks => "the judge builds the C with them to catch memory \
-                                      mistakes, and clang has them"
+        DoctorCheck::MemoryChecks => "the judge needs them to catch memory mistakes: install \
+                                      clang, which has them"
             .to_string(),
         DoctorCheck::Rust => "install Rust from https://rustup.rs".to_string(),
         _ => String::new(),
@@ -259,7 +259,7 @@ fn companions(found: &[harness_oracle::Companion]) -> (State, String) {
     if problems.is_empty() {
         (
             State::Ok,
-            "installed, and neither was built before this harness".to_string(),
+            "installed, and not older than this harness".to_string(),
         )
     } else {
         (State::Note, problems.join("; "))
@@ -424,8 +424,8 @@ mod tests {
                 "ok — the safety box: on: a project's code and a model's code are built and run \
                  with no network and no way to write outside their work folders",
                 "ok — the chat's program (claude): 2.1.274 (Claude Code)",
-                "ok — the cockpit and the chat's helper: installed, and neither was built before \
-                 this harness",
+                "ok — the cockpit and the chat's helper: installed, and not older than this \
+                 harness",
             ]
         );
         assert_eq!(w.last, "this computer is ready to migrate a C program");
@@ -525,8 +525,8 @@ mod tests {
                     printed: "cc: error: unsupported option '-fsanitize=address'\n".into(),
                 },
                 "MISSING — the C compiler's memory checks: building a small C program with them \
-                 failed: cc: error: unsupported option '-fsanitize=address'; the judge builds \
-                 the C with them to catch memory mistakes, and clang has them",
+                 failed: cc: error: unsupported option '-fsanitize=address'; the judge needs \
+                 them to catch memory mistakes: install clang, which has them",
             ),
             (
                 1,
@@ -535,8 +535,8 @@ mod tests {
                     printed: "==1==ERROR: AddressSanitizer: failed to map\n".into(),
                 },
                 "MISSING — the C compiler's memory checks: the small program did not run clean: \
-                 ==1==ERROR: AddressSanitizer: failed to map; the judge builds the C with them \
-                 to catch memory mistakes, and clang has them",
+                 ==1==ERROR: AddressSanitizer: failed to map; the judge needs them to catch \
+                 memory mistakes: install clang, which has them",
             ),
             (
                 2,

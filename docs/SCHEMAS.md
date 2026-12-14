@@ -3792,7 +3792,7 @@ run). What a tool printed is shown as at most three of its lines, each cut at 16
 every character `harness_core::text::unsafe_to_show` names written `?`. The way out: the C
 compiler and `nm` — `install Apple's developer tools: xcode-select --install` on a Mac, else
 `install clang or gcc (on Debian or Ubuntu: sudo apt install build-essential)`; the memory
-checks — `the judge builds the C with them to catch memory mistakes, and clang has them`; Rust —
+checks — `the judge needs them to catch memory mistakes: install clang, which has them`; Rust —
 `install Rust from https://rustup.rs`, or for a pinned toolchain that is not installed the
 runner's own sentence; the other programs — `cargo install --locked --path crates/<program>`
 from the RuHarness folder. The last line: `doctor: this computer is ready to migrate a C
