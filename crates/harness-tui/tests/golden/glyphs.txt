@@ -22,20 +22,21 @@
 │      ◌ Report a …ing file still all C││·  katajainen.h  header                                                       │
 │    Speed — not set up                ││○  loose.c  not in the plan                                                   │
 │    Inputs — not run                  ││✓  lz77.c  done                                                               │
-│  ▾ src/  ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+3 ✓?)││·  lz77.h  header                                                             │
-│    ▾ zopfli/ ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+…││✓  squeeze.c  done                                                            │
-│      ▸ ✓ blocksplitter.c         done││·  squeeze.h  header                                                          │
-│        · blocksplitter.h       header││–  statics.c  no exported functions                                           │
-│      ▸ ⚠ cache.c      needs attention││·  symbols.h  header                                                          │
-│        · cache.h               header││✓  tree.c  done                                                               │
-│      ▸ ✓ deflate.c               done││·  tree.h  header                                                             │
-│        · deflate.h             header││◐  util.c  Rust tried                                                         │
-│      ▸ ! edited.c  changed since scan││·  util.h  header                                                             │
-│      ▸ + fresh.c      not scanned yet││◈  zlib_container.c  test program ready                                       │
-│      ▸ ? gone.c               missing││·  zlib_container.h  header                                                   │
-│      ▸ ✓? gzip_container.c    accept?││·  zopfli.h  header                                                           │
-│        · gzip_container.h      header││   zopfli_bin.c  in progress                                                  │
-│      ▸ ✗ hash.c               failing││◇  zopfli_lib.c  no test program                                              │
+│    Program — not yet                 ││·  lz77.h  header                                                             │
+│  ▾ src/  ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+3 ✓?)││✓  squeeze.c  done                                                            │
+│    ▾ zopfli/ ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+…││·  squeeze.h  header                                                          │
+│      ▸ ✓ blocksplitter.c         done││–  statics.c  no exported functions                                           │
+│        · blocksplitter.h       header││·  symbols.h  header                                                          │
+│      ▸ ⚠ cache.c      needs attention││✓  tree.c  done                                                               │
+│        · cache.h               header││·  tree.h  header                                                             │
+│      ▸ ✓ deflate.c               done││◐  util.c  Rust tried                                                         │
+│        · deflate.h             header││·  util.h  header                                                             │
+│      ▸ ! edited.c  changed since scan││◈  zlib_container.c  test program ready                                       │
+│      ▸ + fresh.c      not scanned yet││·  zlib_container.h  header                                                   │
+│      ▸ ? gone.c               missing││·  zopfli.h  header                                                           │
+│      ▸ ✓? gzip_container.c    accept?││   zopfli_bin.c  in progress                                                  │
+│        · gzip_container.h      header││◇  zopfli_lib.c  no test program                                              │
+│      ▸ ✗ hash.c               failing││                                                                              │
 │        · hash.h                header││                                                                              │
 │      ▸ ○ katajainen.c not in the plan││                                                                              │
 │        · katajainen.h          header││                                                                              │
@@ -43,7 +44,6 @@
 │      ▸ ✓ lz77.c                  done││                                                                              │
 │        · lz77.h                header││                                                                              │
 │      ▸ ✓ squeeze.c               done││                                                                              │
-│        · squeeze.h             header││                                                                              │
 └──────────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────┘
  src/zopfli/: a folder of 31 files; 12 of them hold the C of a piece.
 

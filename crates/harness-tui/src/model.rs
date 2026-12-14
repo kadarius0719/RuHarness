@@ -687,6 +687,9 @@ pub struct Snapshot {
     /// The real-inputs check: its report, whether it is up to date, and
     /// whether it can run ([`crate::inputs::read`]).
     pub inputs: crate::inputs::InputsRead,
+    /// The finished program written to a folder of its own: where, and
+    /// whether that folder is up to date ([`crate::rust_program::read`]).
+    pub rust_program: crate::rust_program::ProgramRead,
 }
 
 impl Snapshot {
@@ -739,6 +742,7 @@ impl Snapshot {
             perf: crate::perfread::PerfRead::default(),
             project_notice: harness_core::ledger::project_changed_notice(&ctx),
             inputs: crate::inputs::read(&ctx, &ledger),
+            rust_program: crate::rust_program::read(&ctx),
         };
         // perf's files: the live lock holder read here (as `unit_report`
         // does) — while a perf run holds it no input is hashed.

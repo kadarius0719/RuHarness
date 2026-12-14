@@ -162,6 +162,7 @@ impl Read {
                 perf: crate::perfread::PerfRead::default(),
                 project_notice: None,
                 inputs: crate::inputs::InputsRead::default(),
+                rust_program: crate::rust_program::ProgramRead::default(),
             },
             walk: TreeWalk::default(),
             holder: None,

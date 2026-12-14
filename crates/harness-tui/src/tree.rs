@@ -6,7 +6,7 @@
 //! From the top: the project (the root, expanded and selected at start);
 //! the group **Units (n)**, under each unit its crate node, then its
 //! attempts in the defined order (TUI-DESIGN §2); the group **Features**;
-//! **Speed**; **Inputs**; then the source tree — its directories, then files, under a
+//! **Speed**; **Inputs**; **Program**; then the source tree — its directories, then files, under a
 //! file its functions in span order. The sections come first so that a
 //! 30-row terminal shows all three headings (pass 2 of
 //! docs/reviews/2026-10-18-cockpit-usability-critique.md): the source
@@ -48,6 +48,10 @@ pub enum Selection {
     /// The whole program on many real inputs, as C and with the Rust
     /// pieces in it (docs/topics/judge.md "Many real inputs").
     Inputs,
+    /// The finished program written to a folder of its own, outside the
+    /// project (docs/SCHEMAS.md "`harness export`"); its row reads
+    /// `Program — …`.
+    RustProgram,
     /// The Project view's one row before a map: Map the project
     /// (docs/PROJECT-MAP-DESIGN.md §3.7).
     MapProject,
@@ -80,7 +84,9 @@ impl Selection {
             Selection::Crate(u) | Selection::Attempt(u, _) => Some(Selection::Unit(u.clone())),
             Selection::Features => Some(Selection::Project),
             Selection::Feature(_) => Some(Selection::Features),
-            Selection::Speed | Selection::Inputs => Some(Selection::Project),
+            Selection::Speed | Selection::Inputs | Selection::RustProgram => {
+                Some(Selection::Project)
+            }
             Selection::MapProject
             | Selection::Program(_)
             | Selection::Tool(_)
@@ -130,7 +136,7 @@ impl Defaults {
 /// open): the source folder folded when the project has units; the units
 /// group folded when its rows, with the other headings, do not fit; then
 /// the features group, likewise. The headings are the project, Units,
-/// Features, Speed, Inputs and the source folder.
+/// Features, Speed, Inputs, Program and the source folder.
 pub fn defaults(
     snapshot: &Snapshot,
     files: &Files,
@@ -139,7 +145,7 @@ pub fn defaults(
 ) -> Defaults {
     let units = snapshot.units.len();
     let source = usize::from(!files.files.is_empty());
-    let headings = 1 + usize::from(units > 0) + 1 + 1 + 1 + source;
+    let headings = 1 + usize::from(units > 0) + 1 + 1 + 1 + 1 + source;
     let fits = |rows: usize| height == 0 || rows <= height;
     let units_folded = units > 0 && !fits(headings + units);
     let shown_units = if units_folded { 0 } else { units };
@@ -357,6 +363,9 @@ pub fn rows(
     // The whole program on real inputs, always, after Speed: its label
     // says its state.
     push_node(&mut rows, 1, Selection::Inputs, false, false);
+    // The finished program written to a folder, always, after Inputs: the
+    // journey's last step; its label says its state.
+    push_node(&mut rows, 1, Selection::RustProgram, false, false);
     // Then the source tree, and what its walk could not list.
     let dirs = dirs_of(files);
     dir_rows(&mut rows, 1, "", &dirs, files, expansion);
@@ -422,7 +431,7 @@ pub fn exists(
         Selection::Attempt(u, a) => snapshot.unit(u).and_then(|u| u.attempt(a)).is_some(),
         Selection::Features => true,
         Selection::Feature(id) => features.feature(id).is_some(),
-        Selection::Speed | Selection::Inputs => true,
+        Selection::Speed | Selection::Inputs | Selection::RustProgram => true,
         // The Project view's rows and the row back to it are the App's to
         // keep (they come from the map, not the snapshot).
         Selection::MapProject

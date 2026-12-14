@@ -24,6 +24,7 @@ pub mod model;
 pub mod pairs;
 pub mod perfread;
 pub mod preflight;
+pub mod rust_program;
 pub mod spawn;
 pub mod speed;
 

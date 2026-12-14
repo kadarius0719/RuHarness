@@ -5,8 +5,8 @@
 │    Features (none yet)               ││2 files scanned · 1 changed                                                   │
 │    Speed — not set up                ││Pieces (1): 1 ⚠ needs attention                                               │
 │    Inputs — not yet                  ││                                                                              │
-│  ▸ test_case/                      !1││Needs attention:                                                              │
-│                                      ││  ⚠ u-lib · test_case/src/lib.c                                               │
+│    Program — not yet                 ││Needs attention:                                                              │
+│  ▸ test_case/                      !1││  ⚠ u-lib · test_case/src/lib.c                                               │
 │                                      ││    its C changed since the plan — Refresh the plan                           │
 │                          ┌ harness-tui-gmenu-0000000000 ─────────────────────────────────┐                           │
 │                          │  Scan the project                                             │                           │

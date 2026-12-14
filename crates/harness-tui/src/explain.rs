@@ -86,6 +86,7 @@ fn explained(app: &App, sel: &Selection) -> Explained {
         Selection::Feature(id) => feature(app, id),
         Selection::Speed => speed(app),
         Selection::Inputs => inputs(app),
+        Selection::RustProgram => rust_program(app),
         Selection::MapProject => map_row(app),
         Selection::Program(id) => program(app, id),
         Selection::Tool(id) => tool(app, id),
@@ -1648,6 +1649,51 @@ fn inputs(app: &App) -> Explained {
     ];
     Explained {
         title: "Real inputs".into(),
+        hint,
+        shorter: Vec::new(),
+        card,
+    }
+}
+
+/// The Program row: what writing the finished program does, where it
+/// goes, what "changed" means, and what it is not.
+fn rust_program(app: &App) -> Explained {
+    use crate::rust_program::Row;
+    let row = app.rust_program_row();
+    let state = match row {
+        Row::NotYet => "not yet: the program is not finished".to_string(),
+        Row::ToWrite => "every piece is in Rust; not written yet".into(),
+        Row::Written => "written, and up to date".into(),
+        Row::Changed => "written; a piece's Rust changed since".into(),
+    };
+    let hint = fit(&[
+        format!(
+            "The finished Rust program, written to a folder of its own that builds with cargo \
+             alone; {state}."
+        ),
+        format!("The Rust program in a folder of its own: {state}."),
+        format!("The Rust program: {state}."),
+    ]);
+    let card = vec![
+        "The Rust program: once every piece and the program's start are in Rust, the program \
+         can be written to a folder of its own, outside this project, that builds with cargo \
+         alone — no C compiler, no harness."
+            .into(),
+        "Writing it builds it first and compares it with the C program on the judge's three \
+         samples; only when they match is the folder written, with a README that says what was \
+         checked. Nothing in your project changes."
+            .into(),
+        "Written again, it replaces the files the earlier write put in that folder; any other \
+         file there stays. Changed: a piece's Rust changed since it was written, so the folder \
+         is behind — write it again."
+            .into(),
+        "What it does not prove: it is checked on three samples; the real-inputs check (the \
+         Inputs row) is the wider comparison."
+            .into(),
+        format!("Now: {state}."),
+    ];
+    Explained {
+        title: crate::rust_program::TITLE.into(),
         hint,
         shorter: Vec::new(),
         card,

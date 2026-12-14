@@ -5,8 +5,8 @@
 │    Features (none yet)                    ││                                                                                                            │
 │    Speed — not set up                     ││  · read the project's status — done                                                                        │
 │    Inputs — not yet                       ││                                                                                                            │
+│    Program — not yet                      ││                                                                                                            │
 │  ▸ test_case/                         ✓1/1││                                                                                                            │
-│                                           ││                                                                                                            │
 │                                           ││                                                                                                            │
 │                                           ││                                                                                                            │
 │                                           ││                                                                                                            │

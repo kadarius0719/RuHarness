@@ -193,6 +193,17 @@ pub struct Narrator {
     sweep_on: Option<String>,
     /// A real-inputs check's counts, from its `inputs-check` event.
     inputs: Option<InputsCounts>,
+    /// A write of the Rust program: what its events said.
+    export: ExportSeen,
+}
+
+/// What a write of the Rust program (`export`) said in its events.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ExportSeen {
+    /// The folder written (its `export` event's `dir`).
+    dir: Option<String>,
+    /// A sample check that failed (an `export-check` that did not pass).
+    sample_differs: bool,
 }
 
 /// The counts a real-inputs check's `inputs-check` event reports.
@@ -266,6 +277,7 @@ impl Narrator {
             sweep: subcommand == "verify" && argv.iter().any(|a| a == "--behind"),
             sweep_on: None,
             inputs: None,
+            export: ExportSeen::default(),
             subcommand,
         }
     }
@@ -309,6 +321,22 @@ impl Narrator {
                     self.inputs = inputs_counts(line);
                 }
             }
+            // A write of the Rust program: its folder, its sample checks.
+            Event::Other { k, line } if self.subcommand == "export" => {
+                let v: Option<serde_json::Value> = serde_json::from_str(line).ok();
+                let field = |key: &str| v.as_ref().and_then(|v| v.get(key)).cloned();
+                match k.as_str() {
+                    "export" => {
+                        self.export.dir = field("dir").and_then(|d| d.as_str().map(str::to_string))
+                    }
+                    "export-check" => {
+                        if field("passed").and_then(|p| p.as_bool()) == Some(false) {
+                            self.export.sample_differs = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Event::Header { .. } | Event::Result { .. } | Event::Other { .. } => {}
             Event::NotJson { line } => self.step = line.clone(),
             Event::Message { text } => {
@@ -324,10 +352,10 @@ impl Narrator {
                     }
                 }
                 // The check's lines say their command's name: never shown.
-                let text = if self.subcommand == "inputs" {
-                    crate::inputs::message_words(text)
-                } else {
-                    text.clone()
+                let text = match self.subcommand.as_str() {
+                    "inputs" => crate::inputs::message_words(text),
+                    "export" => crate::rust_program::message_words(text),
+                    _ => text.clone(),
                 };
                 self.step = text.clone();
                 self.last_message = Some(text);
@@ -484,6 +512,9 @@ impl Narrator {
                     _ if self.subcommand == "inputs" => {
                         self.step = crate::inputs::message_words(message)
                     }
+                    _ if self.subcommand == "export" => {
+                        self.step = crate::rust_program::refusal_words(message)
+                    }
                     _ => self.step = format!("The harness reported: {message}"),
                 }
             }
@@ -557,6 +588,55 @@ impl Narrator {
         self.inputs.is_some() && self.ending(code, signal) == Ending::Red
     }
 
+    /// A write of the Rust program that ended red (exit 10): a sample that
+    /// differs or a build that failed, nothing written — a result, never a
+    /// failed command.
+    pub fn export_red(&self, code: Option<i32>, signal: Option<&str>) -> bool {
+        self.subcommand == "export" && self.ending(code, signal) == Ending::Red
+    }
+
+    /// A write of the Rust program that wrote its folder (exit 0): said in
+    /// the good colour.
+    pub fn export_done(&self, code: Option<i32>, signal: Option<&str>) -> bool {
+        self.subcommand == "export" && self.ending(code, signal) == Ending::Done
+    }
+
+    /// A run whose red ending is a result, said in the failing colour as a
+    /// state: a real-inputs check that differed, or a write of the Rust
+    /// program that did not match.
+    pub fn red_result(&self, code: Option<i32>, signal: Option<&str>) -> bool {
+        self.inputs_differ(code, signal) || self.export_red(code, signal)
+    }
+
+    /// How a write of the Rust program ended, in words (`None` for any
+    /// other run, or an ending that is not exit 0 or 10).
+    pub fn export_words(&self, code: Option<i32>, signal: Option<&str>) -> Option<String> {
+        if self.subcommand != "export" {
+            return None;
+        }
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(std::path::PathBuf::from);
+        let dir = self
+            .export
+            .dir
+            .as_deref()
+            .map(|d| crate::rust_program::tilde(&crate::display::line(d), home.as_deref()));
+        match self.ending(code, signal) {
+            Ending::Done => Some(crate::rust_program::ending_words(
+                dir.as_deref(),
+                false,
+                false,
+            )),
+            Ending::Red => Some(crate::rust_program::ending_words(
+                None,
+                true,
+                self.export.sample_differs,
+            )),
+            _ => None,
+        }
+    }
+
     /// The real-inputs check's counts, once its report is written.
     pub fn inputs_counts(&self) -> Option<InputsCounts> {
         self.inputs
@@ -566,6 +646,9 @@ impl Narrator {
     fn outcome(&self, ending: Ending, code: Option<i32>, signal: Option<&str>) -> String {
         if let (Ending::Done | Ending::Red, Some(c)) = (ending, &self.inputs) {
             return crate::inputs::ending_words(c.runs, c.identical, c.different, c.linked);
+        }
+        if let Some(words) = self.export_words(code, signal) {
+            return words;
         }
         match ending {
             Ending::Done => match (&self.verdict, self.subcommand.as_str()) {
@@ -598,6 +681,9 @@ impl Narrator {
                     .unwrap_or_else(|| "exit 1".into());
                 if self.subcommand == "inputs" {
                     return format!("Refused: {}", crate::inputs::message_words(&why));
+                }
+                if self.subcommand == "export" {
+                    return format!("Refused: {}", crate::rust_program::refusal_words(&why));
                 }
                 format!("Refused: {why}")
             }

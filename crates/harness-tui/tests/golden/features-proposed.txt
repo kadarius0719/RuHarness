@@ -15,8 +15,8 @@
 │    Features (none yet)               ││                                                                              │
 │    Speed — not set up                ││                                                                              │
 │    Inputs — not run                  ││                                                                              │
+│    Program — not yet                 ││                                                                              │
 │  ▸ src/                 ✓0/13 (+1 ✓?)││                                                                              │
-│                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │

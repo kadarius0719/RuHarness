@@ -256,18 +256,20 @@ impl App {
     }
 
     /// [`TOOL_DONE`], then `; 2 stay in C (i on each says why)` when pieces
-    /// stay in C, and `; 831 real-input runs agree with the C` when the
-    /// real-inputs check is up to date and agreed.
+    /// stay in C, `; 831 real-input runs agree with the C` when the
+    /// real-inputs check is up to date and agreed, and `; written to
+    /// ~/cmark-rust` when the program's folder is up to date.
     pub fn tool_done(&self) -> String {
         let done = match crate::explain::piece_counts(self).2 {
             0 => TOOL_DONE.to_string(),
             1 => format!("{TOOL_DONE}; 1 stays in C (i on it says why)"),
             n => format!("{TOOL_DONE}; {n} stay in C (i on each says why)"),
         };
-        match self.inputs_done_words() {
-            Some(words) => format!("{done}; {words}"),
-            None => done,
-        }
+        crate::app::finished_line(
+            &done,
+            self.inputs_done_words().as_deref(),
+            self.rust_program_done_words().as_deref(),
+        )
     }
 
     /// A row with nothing to do (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): it
@@ -353,6 +355,7 @@ impl App {
             Selection::Feature(id) => self.fix_advice(sel).or_else(|| self.feature_advice(id)),
             Selection::Speed => self.fix_advice(sel).or_else(|| self.speed_advice()),
             Selection::Inputs => Some(self.inputs_advice()),
+            Selection::RustProgram => Some(self.rust_program_advice()),
             Selection::MapProject
             | Selection::Program(_)
             | Selection::Tool(_)

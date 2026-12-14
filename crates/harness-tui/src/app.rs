@@ -25,6 +25,7 @@ pub mod plan_report;
 pub mod plan_run;
 mod project_view;
 pub mod propose;
+pub mod rust_program_acts;
 pub mod speed_acts;
 
 pub use project_view::{Pick, ProjectState};
@@ -276,11 +277,15 @@ pub enum Act {
     /// accepted piece's Rust in it, run on many real files and compared
     /// (docs/topics/judge.md "Many real inputs"); changes no piece.
     CheckInputs,
+    /// `export --to <folder> --name <name>`: the finished program, built
+    /// and compared with the C program, written to a folder of its own
+    /// outside the project (docs/SCHEMAS.md "`harness export`").
+    WriteProgram,
 }
 
 impl Act {
     /// Every act, for the checks that each has its words.
-    pub const ALL: [Act; 29] = [
+    pub const ALL: [Act; 30] = [
         Act::Scan,
         Act::Plan,
         Act::Detect,
@@ -310,6 +315,7 @@ impl Act {
         Act::UnacceptSpeed,
         Act::MakeFaster,
         Act::CheckInputs,
+        Act::WriteProgram,
     ];
 
     /// Its name in the activity panel.
@@ -344,6 +350,7 @@ impl Act {
             Act::UnacceptSpeed => "Stop accepting its speed",
             Act::MakeFaster => "Make it faster",
             Act::CheckInputs => "Check on real inputs",
+            Act::WriteProgram => "Write the Rust program to a folder",
         }
     }
 
@@ -399,6 +406,9 @@ impl Act {
             Act::CheckInputs => {
                 "Compares the C and your Rust program on many real files; changes no piece."
             }
+            Act::WriteProgram => {
+                "Writes the finished program to a folder of its own, once it matches the C."
+            }
         }
     }
 
@@ -433,7 +443,8 @@ impl Act {
             | Act::AcceptSpeed
             | Act::UnacceptSpeed
             | Act::MakeFaster
-            | Act::CheckInputs => None,
+            | Act::CheckInputs
+            | Act::WriteProgram => None,
         }
     }
 
@@ -728,6 +739,16 @@ pub enum Mode {
         follow: bool,
         /// The raw lines shown under the rows.
         raw: bool,
+    },
+    /// Write the Rust program: typing its folder or its name, over its
+    /// dialog (Enter keeps, Esc cancels the edit; both go back to it).
+    ProgramField {
+        /// Which value.
+        field: rust_program_acts::Field,
+        /// The value so far.
+        input: String,
+        /// Why the last Enter did not keep it (a name cargo does not take).
+        problem: Option<String>,
     },
     /// Accept under a run name of the person's: typing it.
     RunName {
@@ -1095,6 +1116,14 @@ pub struct App {
     /// differs: a result, drawn in the failing colour as a state, never a
     /// failed command.
     pub last_bad: bool,
+    /// The folder and name typed into Write the Rust program's dialog,
+    /// while it is open (or its field is): `None` means the defaults.
+    pub write_draft: Option<rust_program_acts::Draft>,
+    /// The last command wrote the Rust program to its folder: its "Last:
+    /// …" is said in the good colour.
+    pub last_good: bool,
+    /// The person's home folder (`HOME`), for paths said with `~`.
+    pub home: Option<PathBuf>,
     /// A Project view act that paused on a hand-off: the act to run again
     /// and the words the Next step says.
     pub project_waiting: Option<(crate::project::Act, String)>,
@@ -1329,11 +1358,44 @@ pub const ALL_IN_RUST_WORDS: &str =
 
 /// The finished tool's line: its words, then the real-inputs words when
 /// the check is up to date and every run agreed ("; 831 real-input runs
-/// agree with the C").
-pub fn finished_line(done: &str, inputs: Option<&str>) -> String {
-    match inputs {
-        Some(words) => format!("{done}; {words}"),
-        None => done.to_string(),
+/// agree with the C"), then where the program was written when that folder
+/// is up to date ("; written to ~/cmark-rust").
+pub fn finished_line(done: &str, inputs: Option<&str>, written: Option<&str>) -> String {
+    let mut line = done.to_string();
+    for words in [inputs, written].into_iter().flatten() {
+        line.push_str("; ");
+        line.push_str(words);
+    }
+    line
+}
+
+/// The words [`finished_line`] drops first when the line does not fit.
+pub const CARGO_ALONE_WORDS: &str = "; the program builds with cargo alone";
+
+/// [`finished_line`] shortened until `fits` takes it: first without "the
+/// program builds with cargo alone", then with the folder (after "written
+/// to ") cut in the middle, down to 12 characters; the shortest form when
+/// even that does not fit.
+pub fn finished_line_in(line: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(line) {
+        return line.to_string();
+    }
+    let shorter = line.replacen(CARGO_ALONE_WORDS, "", 1);
+    if fits(&shorter) {
+        return shorter;
+    }
+    let lead = "; written to ";
+    let Some(at) = shorter.rfind(lead) else {
+        return shorter;
+    };
+    let (head, path) = shorter.split_at(at + lead.len());
+    let mut room = path.chars().count();
+    loop {
+        let cut = format!("{head}{}", crate::rust_program::cut_middle(path, room));
+        if fits(&cut) || room <= 12 {
+            return cut;
+        }
+        room -= 1;
     }
 }
 
@@ -1511,6 +1573,11 @@ impl App {
             last_waiting: false,
             last_stopped: false,
             last_bad: false,
+            write_draft: None,
+            last_good: false,
+            home: std::env::var_os("HOME")
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from),
             project_waiting: None,
             harness_own_build,
             busy_probe: if cfg!(test) {
@@ -2570,12 +2637,20 @@ impl App {
                         crate::inputs::ending_words(c.runs, c.identical, c.different, c.linked)
                     )
                 }
+                // A write of the Rust program that did not match the C (or
+                // did not build): nothing written, a result as well.
+                (Some(code), _) if run.narrator.export_red(Some(code), None) => format!(
+                    "exit {code}: {} — a result, not a failure",
+                    run.narrator
+                        .export_words(Some(code), None)
+                        .unwrap_or_default()
+                ),
                 (Some(code), _) => with(format!("failed (exit {code})")),
                 (None, None) => "ended".into(),
             };
             failed = waiting.is_none()
                 && paused.is_none()
-                && !run.narrator.inputs_differ(status.code(), signal.as_deref())
+                && !run.narrator.red_result(status.code(), signal.as_deref())
                 && (status.code() != Some(0) || problem.is_some());
             // The log's row: the exit as Details shows it, with the
             // duration; the raw exit beside it (docs/RUN-LOG-DESIGN.md §2).
@@ -2645,7 +2720,8 @@ impl App {
                 run.started.elapsed(),
             ));
             self.last_stopped = run.narrator.sweep_stopped(status.code(), signal.as_deref());
-            self.last_bad = run.narrator.inputs_differ(status.code(), signal.as_deref());
+            self.last_bad = run.narrator.red_result(status.code(), signal.as_deref());
+            self.last_good = run.narrator.export_done(status.code(), signal.as_deref());
             if let Some(w) = &waiting {
                 self.last = Some(format!("{} — {w}", run.narrator.label));
             }
@@ -2927,6 +3003,12 @@ impl App {
                 ])?);
                 Ok(pending(argv, act.label().to_string(), None, None))
             }
+            Act::WriteProgram => Ok(pending(
+                self.write_argv()?,
+                crate::rust_program::RUN_LABEL.to_string(),
+                None,
+                None,
+            )),
             Act::RecheckBehind => {
                 let n = self.behind_pieces().len();
                 if n == 0 {
@@ -3413,6 +3495,7 @@ impl App {
             ],
             // Three lines at most: what is run and on what in one, the
             // comparison with what it writes in the last.
+            Act::WriteProgram => self.write_dialog_lines(p),
             Act::CheckInputs => vec![
                 full.first().cloned().unwrap_or_default(),
                 format!(
@@ -3717,6 +3800,10 @@ impl App {
                 "Check the whole program on real inputs?".to_string(),
                 self.inputs_dialog_lines(),
             ),
+            Act::WriteProgram => (
+                crate::rust_program::DIALOG_TITLE.to_string(),
+                self.write_card_lines(p),
+            ),
             Act::RecheckBehind => {
                 let behind = self.behind_pieces();
                 (
@@ -3960,10 +4047,10 @@ impl App {
             Purpose::Adopt => return,
             Purpose::Act(p) => {
                 let (title, body) = self.dialog_words(p);
-                let kind = if p.act == Act::HandEdit {
-                    Kind::Override
-                } else {
-                    Kind::Act
+                let kind = match p.act {
+                    Act::HandEdit => Kind::Override,
+                    Act::WriteProgram => Kind::Export,
+                    _ => Kind::Act,
                 };
                 (kind, title, body)
             }
@@ -4435,6 +4522,11 @@ impl App {
         if let Purpose::Act(p) = &confirm.purpose {
             if p.chat.is_some() {
                 return self.close_chat_dialog(confirm, choice);
+            }
+            if p.act == Act::WriteProgram {
+                if let Some(command) = self.close_write_dialog(p, choice) {
+                    return command;
+                }
             }
         }
         match (confirm.purpose, choice) {
@@ -5439,7 +5531,8 @@ impl App {
             | Selection::Features
             | Selection::Feature(_)
             | Selection::Speed
-            | Selection::Inputs => Some(Selection::Project),
+            | Selection::Inputs
+            | Selection::RustProgram => Some(Selection::Project),
         }
     }
 
@@ -5756,8 +5849,12 @@ impl App {
         // real inputs"): below every step that asks for work on a piece,
         // and before the workloads file, which only speed needs.
         let inputs = self.inputs_tool_advice();
+        // Then the finished program written to a folder (docs/SCHEMAS.md
+        // "`harness export`"): right after the real inputs, which keep a
+        // difference's step first; never for an unfinished program.
+        let write = self.rust_program_tool_advice();
         if matches!(self.speed.group, crate::speed::Group::NoFile) {
-            if let Some(a) = inputs {
+            if let Some(a) = inputs.or(write) {
                 return Some(a);
             }
             return Some(
@@ -5780,13 +5877,18 @@ impl App {
         if let Some(a) = self.piece_tool_advice(false) {
             return Some(a);
         }
-        if let Some(a) = inputs {
+        if let Some(a) = inputs.or(write) {
             return Some(a);
         }
         let done = self.finished_words(stay);
-        // Up to date and every run agreed: the finished tool says so too.
+        // Up to date and every run agreed, written and up to date: the
+        // finished tool says so too.
         say(
-            finished_line(&done, self.inputs_done_words().as_deref()),
+            finished_line(
+                &done,
+                self.inputs_done_words().as_deref(),
+                self.rust_program_done_words().as_deref(),
+            ),
             None,
         )
     }
@@ -5834,6 +5936,10 @@ impl App {
             Mode::RunName { input, .. } => (
                 push_bounded(input, &clean, crate::project::MAX_RUN_NAME),
                 crate::project::MAX_RUN_NAME,
+            ),
+            Mode::ProgramField { input, .. } => (
+                push_bounded(input, &clean, crate::rust_program::MAX_FOLDER_BYTES),
+                crate::rust_program::MAX_FOLDER_BYTES,
             ),
             _ => {
                 self.notice = notice("paste ignored outside a note");
@@ -6184,7 +6290,10 @@ impl App {
             },
             // A note being typed: its keys answer; a click never closes it
             // nor types into it (SAFE-B-8).
-            Mode::Note { .. } | Mode::EditNote { .. } | Mode::RunName { .. } => match found {
+            Mode::Note { .. }
+            | Mode::EditNote { .. }
+            | Mode::RunName { .. }
+            | Mode::ProgramField { .. } => match found {
                 Some((rect, hit @ Hit::Hint(_))) => hold(self, rect, hit, true),
                 _ => Command::None,
             },
@@ -6450,9 +6559,10 @@ impl App {
                 m.footer = None;
                 return Command::None;
             }
-            Mode::Note { .. } | Mode::EditNote { .. } | Mode::RunName { .. } => {
-                return Command::None
-            }
+            Mode::Note { .. }
+            | Mode::EditNote { .. }
+            | Mode::RunName { .. }
+            | Mode::ProgramField { .. } => return Command::None,
             Mode::Details { .. } if !over_overlay => {
                 self.scroll_pane(at, by);
                 return Command::None;
@@ -6927,6 +7037,13 @@ impl App {
                 }
                 return Command::None;
             }
+            Mode::ProgramField {
+                field,
+                input,
+                problem,
+            } => {
+                return self.on_program_field_key(key, field, input, problem);
+            }
             Mode::RunName {
                 mut input,
                 id,
@@ -7389,7 +7506,7 @@ impl App {
                 _ => ("", String::new()),
             },
             // Its label says its state (`Inputs — all agree`).
-            Selection::Inputs => ("", String::new()),
+            Selection::Inputs | Selection::RustProgram => ("", String::new()),
             Selection::Feature(id) => match self.features.feature(id) {
                 Some(f) => (
                     f.state.glyph(),
@@ -8216,6 +8333,7 @@ pub(crate) mod tests {
             Act::UnacceptSpeed,
             Act::MakeFaster,
             Act::CheckInputs,
+            Act::WriteProgram,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -8248,7 +8366,8 @@ pub(crate) mod tests {
                 | Act::AcceptSpeed
                 | Act::UnacceptSpeed
                 | Act::MakeFaster
-                | Act::CheckInputs => {}
+                | Act::CheckInputs
+                | Act::WriteProgram => {}
             }
         }
         for act in all {
@@ -9172,6 +9291,7 @@ pub(crate) mod tests {
                 Selection::Features,
                 Selection::Speed,
                 Selection::Inputs,
+                Selection::RustProgram,
                 Selection::Dir("test_case".into()),
             ]
         );

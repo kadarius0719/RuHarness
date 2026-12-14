@@ -5,8 +5,8 @@
 │    Features (none yet)               ││                                                                              │
 │    Speed — not set up                ││This piece                                                                    │
 │    Inputs — not yet                  ││  1 exported function in 1 file — test_case/src/lib.c                         │
-│  ▸ test_case/                    ✓1/1││                                                                              │
-│                                      ││Where it stands                                                               │
+│    Program — not yet                 ││                                                                              │
+│  ▸ test_case/                    ✓1/1││Where it stands                                                               │
 │                                      ││  Its Rust: from try a-13c9 · the judge says green, up to date                │
 │                     ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐tree)                │
 │                     │Builds u-lib's Rust and runs it against the C in the sandbox.             │                     │

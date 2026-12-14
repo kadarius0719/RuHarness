@@ -5,8 +5,8 @@
 │    Features (none yet)               ││  line 187                                                                    │
 │    Speed — not set up                ││  line 188                                                                    │
 │    Inputs — not yet                  ││  line 189                                                                    │
-│  ▸ test_case/                    ✓1/1││  line 190                                                                    │
-│                                      ││  line 191                                                                    │
+│    Program — not yet                 ││  line 190                                                                    │
+│  ▸ test_case/                    ✓1/1││  line 191                                                                    │
 │                                      ││  line 192                                                                    │
 │                                      ││  line 193                                                                    │
 │                                      ││  line 194                                                                    │

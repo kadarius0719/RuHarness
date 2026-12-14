@@ -49,6 +49,10 @@ pub enum Choice {
     CheckAgain,
     /// Run the plan, each green piece left for the person's Accept (`l`).
     RunLeave,
+    /// Write the Rust program: change the folder first (`f`); runs nothing.
+    Folder,
+    /// Write the Rust program: change the name first (`r`); runs nothing.
+    Name,
 }
 
 /// One button.
@@ -117,6 +121,10 @@ pub enum Kind {
     /// each green piece (`y`, the recommended one), Run and leave accepting
     /// to the person (`l`).
     RunPlan,
+    /// Write the Rust program to a folder: Cancel, Write it (`y`), and two
+    /// that run nothing — Change folder (`f`), Change name (`r`) — each
+    /// opening a typed field (`n` stays Cancel, as in every dialog).
+    Export,
 }
 
 impl Kind {
@@ -177,6 +185,13 @@ impl Kind {
                 // button row (74 columns); the body says what each does.
                 button("Run and accept green pieces", "y", &['y', 'Y'], Choice::Run),
                 button("Run, I accept", "l", &['l', 'L'], Choice::RunLeave),
+            ],
+            // Four on the one button row: 72 of its 74 columns.
+            Kind::Export => vec![
+                button("Cancel", "Esc", &[], Choice::Safe),
+                button("Write it", "y", &['y', 'Y'], Choice::Run),
+                button("Change folder", "f", &['f', 'F'], Choice::Folder),
+                button("Change name", "r", &['r', 'R'], Choice::Name),
             ],
         }
     }
@@ -596,6 +611,7 @@ mod tests {
             Kind::QuitIdle,
             Kind::Cancel,
             Kind::RunPlan,
+            Kind::Export,
         ] {
             let t0 = Instant::now();
             // The press that opened the dialog was read at t0.
@@ -713,6 +729,9 @@ mod tests {
             (Kind::Cancel, 'x'),
             (Kind::RunPlan, 'y'),
             (Kind::RunPlan, 'l'),
+            (Kind::Export, 'y'),
+            (Kind::Export, 'f'),
+            (Kind::Export, 'r'),
         ] {
             let mut d = drawn(kind, t0);
             assert_eq!(
@@ -724,8 +743,20 @@ mod tests {
         }
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         for key in [press(KeyCode::Esc), press(KeyCode::Char('n')), ctrl_c] {
-            let mut d = Dialog::new(Kind::Act, t0);
-            assert_eq!(d.on_key(key, t0), Outcome::Close(Choice::Safe));
+            for kind in [Kind::Act, Kind::Export] {
+                let mut d = Dialog::new(kind, t0);
+                assert_eq!(d.on_key(key, t0), Outcome::Close(Choice::Safe));
+            }
+        }
+        // Armed, the write dialog's two field letters close it with their
+        // choice (the app opens the field; nothing runs).
+        for (letter, choice) in [('f', Choice::Folder), ('r', Choice::Name)] {
+            let mut d = drawn(Kind::Export, t0);
+            assert!(d.arm(t0 + ARM_QUIET, false));
+            assert_eq!(
+                d.on_key(press(KeyCode::Char(letter)), t0 + ARM_QUIET),
+                Outcome::Close(choice)
+            );
         }
     }
 

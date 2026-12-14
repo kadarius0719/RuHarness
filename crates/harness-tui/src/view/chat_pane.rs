@@ -839,7 +839,9 @@ mod tests {
         a.chat_on = true;
         a.chat.bins = Err("no `claude` on PATH".into());
         a.mode = Mode::Help { scroll: 1 };
-        let b = render(&mut a, 120, 200);
+        // Tall enough for the whole long page (its Inputs and Program
+        // section came before the chat's, 2026-12-14).
+        let b = render(&mut a, 120, 240);
         assert!(
             text(&b).contains("The chat is unavailable here: no `claude` on PATH."),
             "{}",

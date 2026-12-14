@@ -546,6 +546,7 @@ impl Busy {
             ["features", "map"] => "mapping the features".into(),
             ["features", "init"] => "writing a starter features file".into(),
             ["inputs", "check"] => "checking the whole program on real inputs".into(),
+            ["export", ..] => "writing the Rust program to a folder".into(),
             ["project", "map"] => "mapping the project".into(),
             ["project", "ask"] => "a model is being asked about the project".into(),
             ["project", "accept"] => "a program is being accepted".into(),

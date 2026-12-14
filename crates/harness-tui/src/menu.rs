@@ -1089,6 +1089,18 @@ impl App {
                 None,
             ));
         }
+        // The finished program written to a folder: on its own row (greyed
+        // with what is missing until the program is finished), and on the
+        // tool row once it can be written.
+        let on_program = matches!(sel, Selection::RustProgram);
+        if on_program || (project && self.rust_program_row() != crate::rust_program::Row::NotYet) {
+            items.push(self.act_item(
+                Act::WriteProgram.label().into(),
+                Act::WriteProgram,
+                None,
+                None,
+            ));
+        }
         let owner = self.owning_unit(sel);
         match sel {
             Selection::File(_) | Selection::Function(..) => {

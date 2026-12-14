@@ -2197,6 +2197,9 @@ impl App {
             Selection::Inputs => {
                 "the whole program, as C and with its Rust pieces, run on many real files".into()
             }
+            Selection::RustProgram => {
+                "the finished Rust program, written to a folder of its own".into()
+            }
             Selection::ProjectHome => "the row back to the project view".into(),
             // Ids only, shape-checked: the map lives in the download.
             Selection::Program(id) | Selection::Tool(id)

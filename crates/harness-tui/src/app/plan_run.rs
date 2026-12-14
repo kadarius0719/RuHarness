@@ -931,6 +931,7 @@ impl App {
         self.last = None;
         self.last_stopped = false;
         self.last_bad = false;
+        self.last_good = false;
         // The last run's reasons go: this run says its own.
         self.last_not_moved.clear();
         self.last_spent.clear();
@@ -2557,6 +2558,7 @@ impl App {
         self.last = Some(line.clone());
         self.last_stopped = false;
         self.last_bad = false;
+        self.last_good = false;
         self.last_waiting = false;
         self.runlog.push(
             runlog::Kind::Cockpit,

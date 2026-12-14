@@ -9,8 +9,8 @@
 │    Features (none ye┌ u-lib's Rust ────────────────────────────────────────────────────────────┐tern "C" fn read_sca›│
 │    Speed — not set u│The Rust of u-lib: kept in migration/units/u-lib/u_lib_rs/.               │BsT,                 │
 │    Inputs — not yet │                                                                          │ u8,                 │
-│  ▸ test_case/       │Where it came from  written by try a-13c9; Accept copied it here from the │mut u8,              │
-│                     │                    try's folder.                                         │2,                   │
+│    Program — not yet│Where it came from  written by try a-13c9; Accept copied it here from the │mut u8,              │
+│  ▸ test_case/       │                    try's folder.                                         │2,                   │
 │                     │Why the C stays     the judge builds the C and this Rust and compares     │ f32,                │
 │                     │                    their outputs; your C files are never changed.        │                     │
 │                     │The program itself  keeps its C; the Rust is linked in its place only in  │_n: usize = if bands›│

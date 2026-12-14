@@ -77,10 +77,14 @@ fn status() -> Style {
 /// The "Last: …" words: the status line's, or a state that wants the person
 /// when the last command paused on a hand-off or a Re-check of the pieces
 /// behind stopped at one; the failing colour when a real-inputs check found
-/// a run that differs (a result, said as a state).
+/// a run that differs, or a write of the Rust program did not match (a
+/// result, said as a state); the good colour when that write wrote its
+/// folder.
 fn last_style(app: &App) -> Style {
     if app.last_bad {
         bad()
+    } else if app.last_good {
+        good()
     } else if app.last_waiting || app.last_stopped {
         attention()
     } else {
@@ -195,6 +199,25 @@ fn next_step(line: &str, width: usize) -> Vec<Line<'static>> {
 /// The ending names the key that does it from where the keyboard is: in the
 /// chat Space types, so it reads ` — Tab to the list, then Space` there.
 pub(crate) fn next_rows(app: &App, next: &crate::next::Advice, width: usize) -> Vec<Line<'static>> {
+    // The finished line kept to two rows (an 80-column screen): first
+    // without "the program builds with cargo alone", then with its folder
+    // cut in the middle.
+    let shorter;
+    let next = if next.text.starts_with(crate::app::ALL_IN_RUST_WORDS) {
+        let suffix = if app.space_does(next) {
+            app.space_suffix()
+        } else {
+            ""
+        };
+        let fits = |l: &str| word_wrap(&format!("Next: {l}{suffix}"), width).len() <= 2;
+        shorter = crate::next::Advice {
+            text: crate::app::finished_line_in(&next.text, fits),
+            ..next.clone()
+        };
+        &shorter
+    } else {
+        next
+    };
     let line = next.line();
     if !app.space_does(next) {
         return next_step(&line, width);
@@ -725,6 +748,7 @@ fn node_name(app: &App, sel: &Selection) -> String {
         Selection::Feature(id) => feature_row_name(app, id),
         Selection::Speed => app.speed.label(),
         Selection::Inputs => app.snapshot.inputs.label(),
+        Selection::RustProgram => app.rust_program_label(),
         Selection::MapProject
         | Selection::Program(_)
         | Selection::Tool(_)
@@ -1084,6 +1108,16 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
         }
         name_style = section_role();
         tail_style = inputs_row_style(app.snapshot.inputs.row());
+    } else if matches!(sel, Selection::RustProgram) {
+        // `Program` heads its row as `Inputs` does; its state's words in
+        // the colour that says the state (written good, changed out of
+        // date).
+        if let Some(rest) = name_text.strip_prefix(crate::rust_program::ROW_NAME) {
+            state_tail = Some(rest.to_string());
+            name_text = crate::rust_program::ROW_NAME.to_string();
+        }
+        name_style = section_role();
+        tail_style = rust_program_row_style(app.rust_program_row());
     } else if matches!(
         sel,
         Selection::Units | Selection::Features | Selection::Speed
@@ -1119,6 +1153,18 @@ fn inputs_row_style(row: crate::inputs::Row) -> Style {
         Row::Differ | Row::NoLink => bad(),
         Row::RunAgain | Row::NoneCompared => attention(),
         Row::NotRun | Row::NotYet(_) => label_role(),
+    }
+}
+
+/// The colour of the Program row's state words: good once written and up
+/// to date, the colour of a row that wants a look (the Inputs row's "run
+/// again") when a piece changed since; else the label's.
+fn rust_program_row_style(row: crate::rust_program::Row) -> Style {
+    use crate::rust_program::Row;
+    match row {
+        Row::Written => good(),
+        Row::Changed => attention(),
+        Row::NotYet | Row::ToWrite => label_role(),
     }
 }
 
@@ -1438,6 +1484,13 @@ fn view_title(app: &App) -> String {
     let sel = &app.selection;
     if *sel == Selection::Inputs {
         return format!(" Real inputs · {} ", app.snapshot.inputs.row().word());
+    }
+    if *sel == Selection::RustProgram {
+        return format!(
+            " {} · {} ",
+            crate::rust_program::TITLE,
+            app.rust_program_row().word()
+        );
     }
     let name = match sel {
         Selection::File(p) | Selection::Dir(p) => p.clone(),
@@ -3551,6 +3604,44 @@ fn inputs_view(app: &App, width: usize, offset: Option<i32>) -> Vec<Line<'static
     lines
 }
 
+/// The Program row's View, headed "The Rust program" (docs/SCHEMAS.md
+/// "`harness export`"): its Next line, then a few plain lines by state —
+/// what is missing, where it would go, where it went and what to type
+/// there, what changed since.
+fn rust_program_view(app: &App, width: usize) -> Vec<Line<'static>> {
+    let mut lines = next_lines(app, &Selection::RustProgram, width);
+    let cx = app.rust_program_card_context(width);
+    lines.extend(tone_lines(
+        &crate::rust_program::card(app.rust_program_row(), &cx),
+        width,
+    ));
+    lines
+}
+
+/// Card lines in their colours, wrapped to `width`; a list's item keeps
+/// its indent on every row it wraps to. The words came from tools and
+/// files: filtered.
+fn tone_lines(card: &[crate::inputs::CardLine], width: usize) -> Vec<Line<'static>> {
+    use crate::inputs::Tone as T;
+    let mut lines = Vec::new();
+    for l in card {
+        let style = match l.tone {
+            T::Plain => Style::default(),
+            T::Good => good(),
+            T::Bad => bad(),
+            T::Attention => attention(),
+            T::Label => label_role(),
+        };
+        let text = display::line(&l.text);
+        let body = text.trim_start_matches(' ');
+        let indent = " ".repeat(text.len() - body.len());
+        for row in word_wrap(body, width.saturating_sub(indent.len()).max(1)) {
+            lines.push(Line::from(Span::styled(format!("{indent}{row}"), style)));
+        }
+    }
+    lines
+}
+
 fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<Line<'static>> {
     let model = &app.speed;
     let mut lines = next_lines(app, &Selection::Speed, width);
@@ -4589,6 +4680,7 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
             let offset = app.runlog.offset();
             Some(inputs_view(app, width, offset))
         }
+        Selection::RustProgram => Some(rust_program_view(app, width)),
         _ => None,
     };
     if let Some(lines) = list {
@@ -5482,6 +5574,7 @@ fn overlay_hints(app: &App) -> Option<Vec<(&'static str, &'static str)>> {
         Mode::Note { .. } | Mode::EditNote { .. } | Mode::RunName { .. } => {
             vec![("Enter", "continue"), ("Esc", "cancel")]
         }
+        Mode::ProgramField { .. } => vec![("Enter", "keep"), ("Esc", "cancel the edit")],
         Mode::Log { raw, .. } => {
             let mut h = vec![
                 ("↑↓", "scroll"),
@@ -6024,6 +6117,18 @@ const HELP_SPEED_WORDS: &[(&str, &str)] = &[
     ),
 ];
 
+/// The rows after Speed, said once: the whole program on real files, and
+/// the finished program written to a folder.
+const HELP_END: &[&str] = &[
+    "Inputs: the whole program, as C and with your Rust pieces in it, run on many real files \
+     and compared; its row says all agree, differ or run again.",
+    "Program: once every piece and the program's start are in Rust, Write the Rust program to \
+     a folder (on its menu, or Space) builds it, compares it with the C program on three \
+     samples and writes it to a folder of its own, outside the project, that builds with cargo \
+     alone. Its row says not yet, to write, written, or changed (a piece's Rust changed since \
+     it was written: write it again).",
+];
+
 const HELP_CHAT: &[&str] = &[
     "The chat (Tab, or click Chat): ask for model work in plain words — \"migrate this\". It \
      reads the project and ASKS: a request waits on a line above the input, still for a \
@@ -6392,6 +6497,14 @@ fn help_rows(
             width,
             4,
         ));
+    }
+    rows.push(Line::from(""));
+    rows.push(Line::from(Span::styled(
+        "Inputs and Program",
+        section_role(),
+    )));
+    for l in HELP_END {
+        rows.extend(wrapped(l, width, Style::default()));
     }
     rows.push(Line::from(""));
     if let Some(why) = chat {
@@ -6867,6 +6980,66 @@ fn draw_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// Write the Rust program's typed field, in a box of the dialog's width
+/// and title: the field with its cursor, then why the last Enter did not
+/// keep it (in the failing colour), or what the field takes; its keys at
+/// the bottom.
+fn draw_program_field(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    field: crate::app::rust_program_acts::Field,
+    input: &str,
+    problem: Option<&str>,
+) {
+    use crate::app::rust_program_acts::Field;
+    let rect = centered(
+        area,
+        DIALOG_COLUMNS.min(area.width.saturating_sub(2)),
+        9.min(area.height),
+    );
+    let inner = rect.width.saturating_sub(2) as usize;
+    let label = match field {
+        Field::Folder => "Folder: ",
+        Field::Name => "Name: ",
+    };
+    let mut rows: Vec<Line<'static>> =
+        hard_wrap(&display::line(&format!("{label}{input}▏")), inner)
+            .into_iter()
+            .map(Line::from)
+            .collect();
+    let input_rows = rows.len();
+    rows.push(Line::from(""));
+    match problem {
+        Some(why) => rows.extend(wrapped(&format!("Not kept: {why}."), inner, bad())),
+        None => rows.extend(wrapped(
+            match field {
+                Field::Folder => {
+                    "A folder outside this project; ~/ is your home folder, and a folder \
+                     without / at its start goes beside the project."
+                }
+                Field::Name => {
+                    "The program's name: a letter, then letters, digits, - and _ (cargo \
+                     builds it under this name)."
+                }
+            },
+            inner,
+            notice(),
+        )),
+    }
+    let at = follow_cursor(input_rows, rows.len(), rect);
+    overlay(
+        frame,
+        rect,
+        &format!(" {} ", crate::rust_program::DIALOG_TITLE),
+        &rows,
+        at,
+        Some("Enter keeps · Esc cancels the edit"),
+        None,
+    );
+    app.hits.push((rect, Hit::Overlay));
+}
+
 fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     match app.mode.clone() {
         Mode::Normal => {}
@@ -6902,6 +7075,11 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             );
             app.hits.push((rect, Hit::Overlay));
         }
+        Mode::ProgramField {
+            field,
+            input,
+            problem,
+        } => draw_program_field(frame, app, area, field, &input, problem.as_deref()),
         Mode::Menu(m) => draw_menu(frame, app, area, &m),
         Mode::Dialog(_) => draw_dialog(frame, app, area),
         // The log over the whole panes area; the status rows stay underneath
@@ -7651,6 +7829,8 @@ pub(crate) mod tests {
     /// A piece in Rust whose check is due again because a piece it is
     /// checked with changed: calm, not needing attention (2026-12-09).
     mod recheck_due;
+    /// The finished program written to a folder of its own (2026-12-14).
+    mod rust_program;
     /// A piece that owns exported variables: a try judged before the plan
     /// gave it one, and its card (2026-12-08).
     mod shared_variables;
@@ -7814,7 +7994,14 @@ pub(crate) mod tests {
     const SECTION_ALLOWED: [(&str, &[&str]); 5] = [
         (
             "the tool's tree",
-            &["Pieces (", "Features (", "Speed", "Speed (", "Inputs"],
+            &[
+                "Pieces (",
+                "Features (",
+                "Speed",
+                "Speed (",
+                "Inputs",
+                "Program",
+            ],
         ),
         ("the Project view's tree", &["Programs (", "Libraries ("]),
         (

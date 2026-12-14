@@ -92,10 +92,11 @@
   @0-0 fg LightBlue BOLD "│"
   @5-10 fg LightBlue BOLD "Inputs"
   @23-23 fg LightBlue BOLD "│"
-│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
+│    Program — not yet ││                                                      │
   @0-0 fg LightBlue BOLD "│"
+  @5-11 fg LightBlue BOLD "Program"
   @23-23 fg LightBlue BOLD "│"
-│                      ││                                                      │
+│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 └──────────────────────┘└──────────────────────────────────────────────────────┘

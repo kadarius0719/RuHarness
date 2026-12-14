@@ -398,8 +398,8 @@ fn the_finished_line_with_and_without_real_inputs() {
     app.files.units[m].state = UnitState::Migrated(crate::files::Origin::Pipeline);
     let line = app.finished_words(0);
     assert_eq!(line, crate::app::ALL_IN_RUST_WORDS);
-    assert_eq!(crate::app::finished_line(&line, None), line);
-    let with = crate::app::finished_line(&line, Some("831 real-input runs agree with the C"));
+    assert_eq!(crate::app::finished_line(&line, None, None), line);
+    let with = crate::app::finished_line(&line, Some("831 real-input runs agree with the C"), None);
     assert_eq!(
         with,
         "Done — every piece is in Rust; the program builds with cargo alone; 831 real-input \
