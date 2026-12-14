@@ -1546,7 +1546,19 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   fix:* the second "Drop …?" dialog a second after the drop.
   **Task A DONE and proved (2026-12-13, 16:10 PST, b8b8f370):** `harness inputs check`
   is on main, all checks passing; on `$S/w11/cmark-map` 831 runs agree (DECISIONS
-  2026-12-13). **Task B is AT AN OPUS BUILDER (from f2c16dc1, 16:25 PST): the cockpit row**
+  2026-12-13). **Task B DONE (c2ceff0d, 17:10 PST): the cockpit's Inputs row**, all checks
+  passing, seen on the real screen through the headless driver on `$S/w11/cmark-map`
+  ("Inputs — all agree", card "21,606 runs (831 inputs, 26 ways)", the dialog). As
+  built, beyond the brief: a state "Inputs — skipped" when no run could be compared;
+  the tool row's step for the check ranks after every piece and speed step and before
+  "Write your workloads file"; a difference's ending is drawn in the failing colour
+  and worded "a result, not a failure" (no other act's red has that colour yet); the
+  help map has no line for the row (it would not fit one screen). **Small follow-ups,
+  not started:** the card saying when the check ran only one way because there is no
+  features file, with "Propose features — ask in chat" as the step; an estimate of the
+  time left from the first runs; turning the whole-program check on from the cockpit
+  (the card tells the person to add two lines to a file by hand). *The brief as
+  handed over (from f2c16dc1): the cockpit row*
   directly after Speed, label at most 19 columns ("Inputs — not run / not yet / all
   agree / differ / run again"), card headed "Real inputs", act "Check on real inputs"
   with its dialog and progress in the status line, the tool row's Next step once every
