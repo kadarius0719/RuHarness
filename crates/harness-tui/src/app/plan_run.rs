@@ -31,7 +31,6 @@ use super::asks::{refused, request_input, Request};
 use super::*;
 use crate::chat::transcript::Tone as T;
 use crate::chat::{runtime as chat_runtime, Event as ChatEvent, Problem, Trouble, LIMIT_REACHED};
-use crate::model::DriverState;
 
 /// What the person's own acts say while a run is on (greyed and refused).
 pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this step";
@@ -651,18 +650,63 @@ fn counted(count: &str, not_moved: &[(String, String)]) -> String {
 impl App {
     /// The pieces a run would take now, in the plan's order: each can move
     /// (before its Rust, nothing its C uses the rules cannot grant), has no
-    /// accepted Rust and no green try waiting for Accept.
+    /// accepted Rust and no green try waiting for Accept. The piece holding
+    /// `main` comes last ([`App::plan_run_takes_start`]).
     pub fn plan_run_pieces(&self) -> Vec<String> {
-        self.snapshot
+        let mut pieces: Vec<String> = self
+            .snapshot
             .execution_order()
             .into_iter()
             .filter_map(|i| {
                 let u = self.snapshot.units.get(i)?;
                 let s = &self.files.units.get(i)?.state;
-                (s.before_rust() && u.cannot_move.is_none() && files::acceptable(u).is_none())
-                    .then(|| u.unit.id.clone())
+                (u.program_start().is_none()
+                    && s.before_rust()
+                    && u.cannot_move.is_none()
+                    && files::acceptable(u).is_none())
+                .then(|| u.unit.id.clone())
             })
-            .collect()
+            .collect();
+        if let Some(start) = self.plan_run_takes_start(&pieces) {
+            pieces.push(start);
+        }
+        pieces
+    }
+
+    /// The piece holding `main`, when a run takes it, last (after `others`,
+    /// which are then none: it can move only once every other piece is
+    /// accepted): it can move now — before its Rust, nothing in its way —
+    /// and has no green try waiting for the person's Accept. While another
+    /// piece is still C the run does not take it.
+    fn plan_run_takes_start(&self, others: &[String]) -> Option<String> {
+        let (u, s) = self
+            .snapshot
+            .units
+            .iter()
+            .zip(&self.files.units)
+            .find(|(u, _)| u.program_start().is_some())?;
+        let takes = s.state.before_rust()
+            && u.program_start()
+                .is_some_and(crate::model::ProgramStart::can_move)
+            && u.cannot_move.is_none()
+            && files::acceptable(u).is_none()
+            && !others.contains(&u.unit.id);
+        takes.then(|| u.unit.id.clone())
+    }
+
+    /// The piece holding `main` is in the run's queue but cannot move now
+    /// (a piece before it went back to C since the run started): the run
+    /// passes it over, said in the log as what it is — it moves last —
+    /// never as a piece not moved.
+    fn plan_run_start_waits(&self, id: &str) -> Option<String> {
+        let i = self.snapshot.units.iter().position(|u| u.unit.id == id)?;
+        let p = self.snapshot.units[i].program_start()?;
+        (self.files.units.get(i)?.state == UnitState::MovesLast).then(|| {
+            format!(
+                "the plan run leaves {id} for later: it moves last, and {}",
+                p.in_the_way()
+            )
+        })
     }
 
     /// A run is offered: the chat is on and some piece would be taken.
@@ -678,7 +722,7 @@ impl App {
     /// then the Rust.
     fn plan_run_step_words(&self, id: &str) -> &'static str {
         match self.snapshot.unit(id) {
-            Some(u) if u.driver == DriverState::Validated => "its Rust",
+            Some(u) if u.rust_next() => "its Rust",
             _ => "its test program",
         }
     }
@@ -764,7 +808,16 @@ impl App {
         } else {
             format!("up to {driver} repairs of the test program and {rust} of the Rust")
         };
+        let is_start = |id: &String| {
+            self.snapshot
+                .unit(id)
+                .is_some_and(|u| u.program_start().is_some())
+        };
         let what = match pieces {
+            [one] if is_start(one) => format!(
+                "For the one piece with no Rust yet, {one}: its Rust and the judge on it, with up \
+                 to {rust} repairs."
+            ),
             [one] => format!(
                 "For the one piece with no Rust yet, {one}: its test program, its Rust, and the \
                  judge on both, with {repairs}."
@@ -775,8 +828,17 @@ impl App {
                 pieces.len()
             ),
         };
-        let mut body = vec![
-            what,
+        let mut body = vec![what];
+        // The program's start, alone once every other piece is in Rust: its
+        // Rust, with no test program.
+        if matches!(pieces, [one] if is_start(one)) {
+            body.push(
+                "It holds the program's start: it has no test program, and its Rust is checked \
+                 as the whole program."
+                    .into(),
+            );
+        }
+        body.extend([
             format!(
                 "The chat's model writes them, signed in with {}. No time or cost can be told \
                  in advance; the chat shows each reply's time and usage.",
@@ -793,7 +855,7 @@ impl App {
             "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
              your Claude subscription's usage limit it waits for the reset and goes on."
                 .into(),
-        ];
+        ]);
         match self.plan_run_green_waiting() {
             0 => {}
             1 => body.push(
@@ -1011,7 +1073,7 @@ impl App {
             return false;
         }
         let want = match self.snapshot.unit(id) {
-            Some(u) if u.driver == DriverState::Validated => "harness_migrate",
+            Some(u) if u.rust_next() => "harness_migrate",
             Some(_) => "harness_gen_driver",
             None => return false,
         };
@@ -1583,6 +1645,19 @@ impl App {
                 .snapshot
                 .unit(id)
                 .is_some_and(|u| !u.waiting.is_empty() && files::acceptable(u).is_none());
+        // The program's start, its turn come while a piece before it is
+        // still C: passed over, as the piece that moves last — no failure.
+        if let Some(words) = self.plan_run_start_waits(id) {
+            self.runlog.push(
+                runlog::Kind::Cockpit,
+                Some(id),
+                words,
+                None,
+                runlog::Tone::Plain,
+            );
+            self.plan_run_next();
+            return Command::None;
+        }
         if !waits && !self.plan_run_pieces().iter().any(|p| p == id) {
             self.runlog.push(
                 runlog::Kind::Cockpit,
@@ -1628,11 +1703,22 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
+        // The program's start has no test program: its Rust is the first
+        // and only step.
+        let steps = if self
+            .snapshot
+            .unit(id)
+            .is_some_and(|u| u.program_start().is_some())
+        {
+            "it holds the program's start and has no test program (it is checked as the whole \
+             program), so ask for its Rust only, as your steps say"
+        } else {
+            "make its test program first if it has none, then its Rust, as your steps say"
+        };
         let text = format!(
-            "Migrate {id}. The cockpit's plan run sent this message: make its test program \
-             first if it has none, then its Rust, as your steps say. Ask for nothing else; if it \
-             does not go green, say so and stop. If it goes green, say so and stop too: this \
-             run accepts it by itself, so do not tell the person to accept it."
+            "Migrate {id}. The cockpit's plan run sent this message: {steps}. Ask for nothing \
+             else; if it does not go green, say so and stop. If it goes green, say so and stop \
+             too: this run accepts it by itself, so do not tell the person to accept it."
         );
         let context = self.context_block();
         let words_from = self.chat.transcript.mark();
@@ -1737,7 +1823,7 @@ impl App {
     fn plan_run_green_try(&self, id: &str) -> Option<String> {
         let run = self.plan_run.as_ref()?;
         let u = self.snapshot.unit(id)?;
-        if !u.waiting.is_empty() || u.driver != DriverState::Validated {
+        if !u.waiting.is_empty() || !u.rust_next() {
             return None;
         }
         files::acceptable(u)
@@ -2033,7 +2119,7 @@ impl App {
         if run.confirmed.is_empty() {
             return format!("{NOTHING_ASKED_REASON}{}", quote());
         }
-        if u.driver == DriverState::Validated {
+        if u.rust_next() {
             "its Rust did not pass the checks".into()
         } else {
             "its test program was not made".into()

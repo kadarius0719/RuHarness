@@ -29,7 +29,7 @@
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
   @25-36 fg - BOLD "Pieces (11):"
-│      ◇ u-tree no test││stays C (the program's start)                         │
+│      ◇ u-tree no test││moves last (the program's start)                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 │      ◇ u-b…ze no test││                                                      │
@@ -48,7 +48,7 @@
 │      ◇ u-z…ib no test││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│      · u-z…in stays C││                                                      │
+│      · u-zo…_bin last││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 │  ▾ Features (7)      ││                                                      │

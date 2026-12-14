@@ -336,7 +336,7 @@ pub fn stale_callees_words(stale: &[String]) -> Option<String> {
 /// of them is due a re-check too, which its state already says).
 pub fn unsure_callees(stale: &[String], state: &UnitState) -> Vec<String> {
     match state {
-        UnitState::HoldsMain | UnitState::NoTestPossible | UnitState::RecheckDue(_) => Vec::new(),
+        UnitState::MovesLast | UnitState::NoTestPossible | UnitState::RecheckDue(_) => Vec::new(),
         UnitState::Attention(Cause::CalleeChanged(changed)) => stale
             .iter()
             .filter(|id| !changed.contains(id))
@@ -362,12 +362,29 @@ pub enum Origin {
     Human,
 }
 
-/// The words for the piece holding `main` (the command line's refusal).
-pub const HOLDS_MAIN: &str = "holds the program's starting point — stays C in this version";
+/// Why the piece holding `main` has no test program: the greyed test
+/// program item's reason and the chat's refused ask, in every state.
+pub const NO_TEST_PROGRAM_FOR_START: &str =
+    "it has no test program: it is checked as the whole program";
 
-/// The row word of the piece holding `main` (fix 22 of the newcomer walk:
-/// "holds main" was a word the reader could not explain).
-pub const HOLDS_MAIN_WORD: &str = "stays C (the program's start)";
+/// The row word of the piece holding `main` while it cannot move yet
+/// ([`UnitState::MovesLast`]; fix 22 of the newcomer walk: "holds main"
+/// was a word the reader could not explain).
+pub const MOVES_LAST_WORD: &str = "moves last (the program's start)";
+
+/// The row word of the piece holding `main` once it can move
+/// ([`UnitState::LastReady`]).
+pub const LAST_READY_WORD: &str = "ready — the last piece";
+
+/// The first sentence of the card of the piece holding `main` while it
+/// cannot move yet.
+pub const MOVES_LAST_WHY: &str =
+    "It holds the program's start: it moves last, when every other piece is in Rust.";
+
+/// The card's sentences of the piece holding `main` once it can move.
+pub const LAST_READY_WHY: &str = "It holds the program's start, the last piece. It has no test \
+                                  program: its Rust is checked as the whole program against \
+                                  the C program.";
 
 /// The row word of a piece that stays C for lack of a test program.
 pub const NO_TEST_POSSIBLE_WORD: &str = "stays C (no test found)";
@@ -380,10 +397,34 @@ pub const SET_ASIDE_WORD: &str = "set aside";
 /// a piece it is checked with changed ([`UnitState::RecheckDue`]).
 pub const RECHECK_DUE_WORD: &str = "done · re-check due";
 
-/// Why the piece holding `main` stays C, for its card and its View.
-pub const HOLDS_MAIN_WHY: &str = "It holds the program's starting point (its main function), \
-                                  which stays in C in this version: its test program would have \
-                                  to replace it";
+/// What its card says under its state of the piece holding `main` before
+/// its Rust is accepted: in [`UnitState::MovesLast`], that it moves last
+/// and what is in the way (the pieces still C, by id, at most five then
+/// "and N more"; the whole-program check's own refusal, which names the
+/// way out); in [`UnitState::LastReady`], that it is the last piece and is
+/// checked as the whole program. Nothing for any other piece or state (its
+/// card in Rust says nothing about a test program).
+pub fn program_start_lines(unit: &UnitView, state: &UnitState) -> Vec<String> {
+    let Some(p) = unit.program_start() else {
+        return Vec::new();
+    };
+    match state {
+        UnitState::MovesLast => {
+            let mut lines = vec![MOVES_LAST_WHY.to_string()];
+            if !p.still_c.is_empty() {
+                lines.push(format!("Still C: {}.", p.still_c_named()));
+            }
+            if p.check_off.is_some() {
+                // The core's sentence names a configuration file and its
+                // section: the screen says it in plain words.
+                lines.push(crate::model::JUDGE_OFF_LINE.to_string());
+            }
+            lines
+        }
+        UnitState::LastReady => vec![LAST_READY_WHY.to_string()],
+        _ => Vec::new(),
+    }
+}
 
 /// Why the plan set piece `id` aside (`status = "blocked"`), in the
 /// screen's words, from what the plan and the scan say today (fix 4 of the
@@ -617,16 +658,24 @@ pub enum UnitState {
     /// only): the app sets it over `Waiting` from the chat's state
     /// (`App::chat_answering`) and back when the chat's turn ends.
     ChatAnswering,
-    /// `· holds main`: pending, the piece defines the program's `main`
-    /// (its plan symbols name it) — it stays C in this version, its test
-    /// program would have to replace `main` (docs/BEYOND-LEAVES-DESIGN.md
-    /// §1). A piece that calls others has the stage words like any other.
-    HoldsMain,
+    /// `· moves last (the program's start)`: pending, the piece defines the
+    /// program's `main` (its plan symbols name it) and cannot move yet: it
+    /// moves last, when every other piece is accepted in Rust and the
+    /// whole-program check (its only judge) is configured
+    /// ([`crate::model::ProgramStart`]). Not counted among the pieces that
+    /// can move until then.
+    MovesLast,
+    /// `◈ ready — the last piece`: pending, the piece holding `main`, every
+    /// other piece accepted in Rust and the whole-program check configured,
+    /// no try yet: its Rust is next. It has no test program (it is checked
+    /// as the whole program), so it never passes through the test-program
+    /// states; its tries take the stage words of any piece.
+    LastReady,
     /// `· stays C (no test found)`: pending, no test program, and the
     /// newest try at one ended with the model answering, about today's C,
     /// that none can check it
     /// ([`harness_core::status::no_test_possible`]) — it stays C and is not
-    /// counted among the pieces that can move, as [`UnitState::HoldsMain`]
+    /// counted among the pieces that can move, as [`UnitState::MovesLast`]
     /// is not. A test program written since, or a change to its C, makes it
     /// an ordinary piece again.
     NoTestPossible,
@@ -658,8 +707,8 @@ impl UnitState {
             UnitState::RustGreen => "✓?",
             UnitState::RustTried => "◐",
             UnitState::Waiting | UnitState::ChatAnswering => "⚑",
-            UnitState::HoldsMain | UnitState::NoTestPossible => "·",
-            UnitState::TestProgramReady => "◈",
+            UnitState::MovesLast | UnitState::NoTestPossible => "·",
+            UnitState::TestProgramReady | UnitState::LastReady => "◈",
             UnitState::TestProgramStale | UnitState::NoTestProgram => "◇",
             // The fallback has no glyph (§2.3): only its word.
             UnitState::Other(_) => "",
@@ -682,9 +731,10 @@ impl UnitState {
             UnitState::RecheckDue(_) => RECHECK_DUE_WORD.into(),
             UnitState::Waiting => "waiting for your answer".into(),
             UnitState::ChatAnswering => "the chat is answering".into(),
-            // Why it stays C is said on its card and in the greyed items,
-            // not in the row (the row stays short).
-            UnitState::HoldsMain => HOLDS_MAIN_WORD.into(),
+            // What is in its way is said on its card and in the greyed
+            // items, not in the row (the row stays short).
+            UnitState::MovesLast => MOVES_LAST_WORD.into(),
+            UnitState::LastReady => LAST_READY_WORD.into(),
             UnitState::NoTestPossible => NO_TEST_POSSIBLE_WORD.into(),
             UnitState::RustGreen => "Rust green — accept it".into(),
             UnitState::RustTried => "Rust tried".into(),
@@ -693,12 +743,6 @@ impl UnitState {
             UnitState::NoTestProgram => "no test program".into(),
             UnitState::Other(status) => status.replace('-', " "),
         }
-    }
-
-    /// Why the piece holding `main` stays C, under its state and on its
-    /// card.
-    pub fn holds_main_why(&self) -> Option<String> {
-        (*self == UnitState::HoldsMain).then(|| HOLDS_MAIN_WHY.to_string())
     }
 
     /// Its word in a narrow pane (under about 36 columns), when the whole
@@ -713,12 +757,13 @@ impl UnitState {
             UnitState::RecheckDue(_) => "recheck".into(),
             UnitState::Waiting => "waiting".into(),
             UnitState::ChatAnswering => "in chat".into(),
-            // Its whole word, "holds main", does not fit beside six
-            // letters of its name; what it means does.
-            UnitState::HoldsMain | UnitState::NoTestPossible => "stays C".into(),
+            // Its whole word does not fit beside six letters of its name;
+            // what it means does.
+            UnitState::MovesLast => "last".into(),
+            UnitState::NoTestPossible => "stays C".into(),
             UnitState::RustGreen => "accept?".into(),
             UnitState::RustTried => "tried".into(),
-            UnitState::TestProgramReady => "ready".into(),
+            UnitState::TestProgramReady | UnitState::LastReady => "ready".into(),
             UnitState::TestProgramStale => "outdated".into(),
             UnitState::NoTestProgram => "no test".into(),
             _ => self.word(),
@@ -726,22 +771,25 @@ impl UnitState {
     }
 
     /// A pending unit before its Rust is accepted: one of the stage words
-    /// (no test program … Rust green — accept it).
+    /// (no test program … Rust green — accept it), or the piece holding
+    /// `main` once it can move.
     pub fn before_rust(&self) -> bool {
         matches!(
             self,
             UnitState::RustGreen
                 | UnitState::RustTried
+                | UnitState::LastReady
                 | UnitState::TestProgramReady
                 | UnitState::TestProgramStale
                 | UnitState::NoTestProgram
         )
     }
 
-    /// A piece that stays C: it holds main, or no test program can check
-    /// it. Neither is counted among the pieces that can move.
+    /// A piece that stays C for now: it holds main and cannot move yet, or
+    /// no test program can check it. Neither is counted among the pieces
+    /// that can move.
     pub fn stays_c(&self) -> bool {
-        matches!(self, UnitState::HoldsMain | UnitState::NoTestPossible)
+        matches!(self, UnitState::MovesLast | UnitState::NoTestPossible)
     }
 
     /// Its Rust is accepted and counted in Rust: done, or done with a
@@ -1105,10 +1153,23 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         {
             return UnitState::Waiting;
         }
-        // The piece holding `main` stays C in this version; a piece that
-        // calls others moves, its callees linked as the program stands.
-        if unit.unit.holds_main() && acceptable(unit).is_none() {
-            return UnitState::HoldsMain;
+        // The piece holding `main` moves last: while another piece is
+        // still C, or its judge (the whole-program check) is not set up,
+        // it waits; then it moves like any piece, with no test program (a
+        // piece that calls others moves, its callees linked as the program
+        // stands).
+        if let Some(p) = unit.program_start() {
+            if acceptable(unit).is_some() {
+                return UnitState::RustGreen;
+            }
+            if !p.can_move() {
+                return UnitState::MovesLast;
+            }
+            return if unit.attempts.is_empty() {
+                UnitState::LastReady
+            } else {
+                UnitState::RustTried
+            };
         }
         // Asked for its test program, the model answered that none can
         // check it: it stays C until its C changes or a test program
@@ -1583,6 +1644,162 @@ mod tests {
         assert_eq!(files.rollup("").text(), "✓1/1");
     }
 
+    /// The piece holding `main` (DECISIONS 2026-12-13, "The program's start
+    /// in Rust"): it moves last while another piece is still C or its judge
+    /// is not set up; then it is ready, with no test program; then its
+    /// tries take the stage words of any piece, and accepted it is done.
+    #[test]
+    fn the_program_start_moves_last_then_like_any_piece() {
+        let t = Copy::of("targets/zopfli", "start-states");
+        let (snap, files) = t.read();
+        // Without the whole-program check, the core's own refusal is kept.
+        t.edit("harness.toml", |s| {
+            s.replace("[oracle.whole_program]", "[oracle.not_whole]")
+        });
+        let (off, _) = t.read();
+        let refusal = off
+            .unit("u-zopfli_bin")
+            .and_then(|u| u.program_start()?.check_off.clone())
+            .expect("the check is off");
+        assert!(
+            refusal.starts_with("u-zopfli_bin cannot move yet: it is judged as the whole program"),
+            "{refusal}"
+        );
+        let i = snap
+            .units
+            .iter()
+            .position(|u| u.unit.id == "u-zopfli_bin")
+            .unwrap();
+        let main = &snap.units[i];
+        // As loaded: every other piece is still C (the same list the
+        // command line refuses with), the whole-program check is set up.
+        let p = main.program_start().expect("it holds main");
+        assert_eq!(p.still_c.len(), 9, "{p:?}");
+        assert!(p.still_c.contains(&"u-cache".to_string()), "{p:?}");
+        assert!(!p.still_c.contains(&"u001-katajainen".to_string()));
+        assert_eq!(p.check_off, None);
+        assert_eq!(files.units[i].state, UnitState::MovesLast);
+        assert!(snap
+            .units
+            .iter()
+            .filter(|u| u.unit.id != "u-zopfli_bin")
+            .all(|u| u.program_start().is_none()));
+        let with = |still: &[&str], off: Option<&str>| {
+            let mut u = main.clone();
+            u.program = Some(crate::model::ProgramStart {
+                still_c: still.iter().map(|s| s.to_string()).collect(),
+                check_off: off.map(str::to_string),
+            });
+            u
+        };
+        // A: another piece still C — or only that one, which stays C for
+        // good (no test found): the start cannot move after it either.
+        assert_eq!(unit_state(&with(&["u-cache"], None)), UnitState::MovesLast);
+        // A: every other piece in Rust, the whole-program check off.
+        let off = with(&[], Some("u-zopfli_bin cannot move yet: …"));
+        assert_eq!(unit_state(&off), UnitState::MovesLast);
+        // B: nothing in its way, no try yet; never a test-program state.
+        let ready = with(&[], None);
+        assert_eq!(unit_state(&ready), UnitState::LastReady);
+        assert!(UnitState::LastReady.before_rust());
+        assert!(!UnitState::LastReady.needs_test_program());
+        assert!(!UnitState::LastReady.stays_c());
+        assert!(UnitState::MovesLast.stays_c());
+        // Its tries: one from the scale-factors fixture, made the start's.
+        let (lib, _) = Copy::of(crate::testutil::READ_SCALEFACTORS, "start-try").read();
+        let mut a = lib.units[0].attempts[0].clone();
+        a.bound = true;
+        a.record.promoted = false;
+        let tried = |outcome: &str, result: &str| {
+            let mut u = ready.clone();
+            let mut a = a.clone();
+            a.record.outcome = outcome.into();
+            if let Some(t) = a.record.turns.last_mut() {
+                t.result = result.into();
+            }
+            u.attempts = vec![a];
+            u
+        };
+        assert_eq!(unit_state(&tried("in-progress", "")), UnitState::Waiting);
+        assert_eq!(unit_state(&tried("red", "red")), UnitState::RustTried);
+        assert_eq!(unit_state(&tried("green", "green")), UnitState::RustGreen);
+        // A green try waiting for Accept is said so even while it cannot
+        // move (as before).
+        let mut green_a = tried("green", "green");
+        green_a.program = with(&["u-cache"], None).program;
+        assert_eq!(unit_state(&green_a), UnitState::RustGreen);
+        // Failing: its last check red.
+        let mut failing = tried("red", "red");
+        failing.report.verdict.state = harness_core::status::VerdictState::Present;
+        failing.report.verdict.green = Some(false);
+        assert_eq!(unit_state(&failing), UnitState::Failing);
+        // C: accepted, its check green and fresh — done like any piece, its
+        // check out of date only because another piece changed: re-check.
+        let mut done = ready.clone();
+        done.report.status = "verified".into();
+        done.report.verdict.state = harness_core::status::VerdictState::Present;
+        done.report.verdict.green = Some(true);
+        assert_eq!(unit_state(&done), UnitState::OriginUnknown);
+        assert!(unit_state(&done).in_rust());
+        done.report.verdict.stale = vec!["dependencies".into()];
+        done.report.changed_callees = vec!["u-cache".into()];
+        assert_eq!(
+            unit_state(&done),
+            UnitState::RecheckDue(vec!["u-cache".into()])
+        );
+        assert_eq!(
+            callee_changed(&["u-cache".to_string()]),
+            "a piece it is checked with changed: u-cache"
+        );
+    }
+
+    /// The card's lines under the state of the piece holding `main`: in A
+    /// the pieces still C, five then "and N more", or the core's own
+    /// refusal for the check that is not set up; in B the last piece,
+    /// checked as the whole program; nothing once it is in Rust.
+    #[test]
+    fn the_start_card_says_what_is_in_its_way() {
+        let (snap, _) = Copy::of("targets/zopfli", "start-card").read();
+        let main = snap.unit("u-zopfli_bin").unwrap();
+        let lines = program_start_lines(main, &UnitState::MovesLast);
+        assert_eq!(
+            lines,
+            [
+                MOVES_LAST_WHY.to_string(),
+                format!(
+                    "Still C: {} and 4 more.",
+                    main.program_start().unwrap().still_c[..5].join(", ")
+                )
+            ]
+        );
+        let mut off = main.clone();
+        off.program = Some(crate::model::ProgramStart {
+            still_c: Vec::new(),
+            check_off: Some(
+                "u-zopfli_bin cannot move yet: it is judged as the whole program, and the \
+                 whole-program check is not configured for this target (add \
+                 [oracle.whole_program] args = [...] to harness.toml)"
+                    .into(),
+            ),
+        });
+        let lines = program_start_lines(&off, &UnitState::MovesLast);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        // In plain words: no file or section name on the screen.
+        assert_eq!(lines[1], crate::model::JUDGE_OFF_LINE, "{lines:?}");
+        assert!(!lines[1].contains("harness.toml"), "{lines:?}");
+        assert_eq!(
+            off.program_start().unwrap().why_not().as_deref(),
+            Some(crate::model::JUDGE_OFF)
+        );
+        assert_eq!(
+            program_start_lines(main, &UnitState::LastReady),
+            [LAST_READY_WHY.to_string()]
+        );
+        assert!(program_start_lines(main, &UnitState::OriginUnknown).is_empty());
+        let other = snap.unit("u-cache").unwrap();
+        assert!(program_start_lines(other, &UnitState::MovesLast).is_empty());
+    }
+
     /// zopfli: u001 (the M0 layout; the source moved on) is verified with no
     /// recorded origin — and its crate is known through the verdict's
     /// `rust_crate`, so Re-check stays available; 10 units are planned; one
@@ -1607,13 +1824,13 @@ mod tests {
             .filter(|u| u.state == UnitState::NoTestProgram)
             .count();
         assert_eq!(planned, 9);
-        // Only the piece holding main stays C; the pieces that call others
+        // Only the piece holding main waits (it moves last); the pieces that call others
         // move (docs/BEYOND-LEAVES-DESIGN.md §5).
         let stays: Vec<&str> = files
             .units
             .iter()
             .zip(&snap.units)
-            .filter(|(i, _)| i.state == UnitState::HoldsMain)
+            .filter(|(i, _)| i.state == UnitState::MovesLast)
             .map(|(_, u)| u.unit.id.as_str())
             .collect();
         assert_eq!(stays, ["u-zopfli_bin"]);

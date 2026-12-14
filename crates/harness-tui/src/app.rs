@@ -1312,6 +1312,46 @@ pub fn blind(r: &AttemptRecord) -> bool {
     harness_core::attempts::blind(r)
 }
 
+/// The digest of `unit`'s crate at `dir` as it is now, by the rule the
+/// snapshot's [`crate::model::UnitView::crate_digest`] and every try's
+/// record use ([`harness_core::program::crate_digest_of`]): the piece
+/// holding `main` leaves out the two files the harness writes fresh before
+/// every build, so their rewrite never reads as a change.
+fn crate_digest_now(unit: &harness_core::plan::Unit, dir: &Path) -> Result<String, String> {
+    harness_core::program::crate_digest_of(unit, dir)
+        .map_err(|e| format!("its Rust could not be read: {e}"))
+}
+
+/// The finished tool's words when every piece, the program's start too, is
+/// in Rust: the program is built by cargo alone.
+pub const ALL_IN_RUST_WORDS: &str =
+    "Done — every piece is in Rust; the program builds with cargo alone";
+
+/// The finished tool's line: its words, then the real-inputs words when
+/// the check is up to date and every run agreed ("; 831 real-input runs
+/// agree with the C").
+pub fn finished_line(done: &str, inputs: Option<&str>) -> String {
+    match inputs {
+        Some(words) => format!("{done}; {words}"),
+        None => done.to_string(),
+    }
+}
+
+impl App {
+    /// Every piece of the plan is accepted in Rust and green, the one
+    /// holding the program's `main` among them, and none is set aside: the
+    /// program is built by cargo alone (as `harness state status` says it,
+    /// [`harness_core::status::program_line`]).
+    pub fn builds_with_cargo_alone(&self) -> bool {
+        self.snapshot
+            .units
+            .iter()
+            .any(|u| u.program_start().is_some())
+            && !self.files.units.is_empty()
+            && self.files.units.iter().all(|i| i.state.in_rust())
+    }
+}
+
 /// Why Retry refuses `r` under `providers`, if it does: a hand edit, an
 /// unfinished attempt, a half-seeded record (CHK-13), a blind hand-off
 /// (SAFE-3), a provider not on the list (SAFE-12).
@@ -3200,10 +3240,9 @@ impl App {
         }
         crate::preflight::check_crate(dir)
             .map_err(|why| format!("its Rust cannot be read safely: {why}"))?;
-        let now = harness_core::hash::crate_content_hash(dir)
-            .map_err(|e| format!("its Rust could not be read: {e}"))?;
-        let read = self.unit_view().and_then(|u| u.crate_digest.as_deref());
-        if read != Some(now.as_str()) {
+        let unit = self.unit_view().ok_or("no piece")?;
+        let now = crate_digest_now(&unit.unit, dir)?;
+        if unit.crate_digest.as_deref() != Some(now.as_str()) {
             return Err("its Rust changed on disk since the cockpit read it — press g".into());
         }
         Ok(())
@@ -3353,7 +3392,8 @@ impl App {
             Act::Scan => vec![self.scan_words(), format!("Writes: {ledger}/facts.jsonl.")],
             // No "again" the first time (the whole-journey check, item 11).
             Act::Plan if !self.plan_made() => vec![
-                "Cuts the C into pieces: functions that call each other move together.".into(),
+                "Cuts the C into pieces: functions that call each other move together, and the piece holding main moves last."
+                    .into(),
                 format!("Writes: {ledger}/plan.toml."),
             ],
             Act::Plan => vec![
@@ -3602,7 +3642,7 @@ impl App {
                 vec![
                     format!(
                         "Cuts the C into pieces in {}/plan.toml: functions that call each other \
-                         move together, and the piece holding main stays C in this version.",
+                         move together, and the piece holding main moves last.",
                         self.snapshot.ledger_rel()
                     ),
                     "Each piece then goes: a test program, its Rust, your Accept.".into(),
@@ -4198,11 +4238,14 @@ impl App {
             // of one piece, checked on the crate as it is now.
             Act::RecheckBehind => {
                 for id in self.behind_pieces() {
-                    let Some(dir) = self.snapshot.unit(&id).and_then(|u| u.crate_dir.clone())
+                    let Some((unit, dir)) = self
+                        .snapshot
+                        .unit(&id)
+                        .and_then(|u| Some((&u.unit, u.crate_dir.clone()?)))
                     else {
                         return Err(format!("{id} has no Rust — press g and look again"));
                     };
-                    let now = harness_core::hash::crate_content_hash(&dir)
+                    let now = harness_core::program::crate_digest_of(unit, &dir)
                         .map_err(|e| format!("{id}'s Rust could not be read: {e}"))?;
                     self.known_now(&id, &dir, &now)
                         .map_err(|why| format!("{id}: {why}"))?;
@@ -4214,12 +4257,12 @@ impl App {
                 // The crate `verify` will judge: the one the plan names now.
                 let plan = harness_core::plan::Plan::load(&ledger.plan_path())
                     .map_err(|e| format!("the plan could not be read: {e}"))?;
-                let dir = plan
+                let (unit, dir) = plan
                     .units
                     .iter()
                     .find(|u| u.id == id)
-                    .and_then(|u| u.oracle_param_str("rust_crate"))
-                    .map(|name| ledger.unit_dir(id).join(name))
+                    .and_then(|u| Some((u, u.oracle_param_str("rust_crate")?)))
+                    .map(|(u, name)| (u, ledger.unit_dir(id).join(name)))
                     .ok_or_else(|| format!("{id} has no Rust in the plan"))?;
                 let shown = self.snapshot.unit(id).and_then(|u| u.crate_dir.clone());
                 if shown.as_deref() != Some(dir.as_path()) {
@@ -4227,8 +4270,7 @@ impl App {
                         "the plan now names another Rust folder for {id} — press g and look again"
                     ));
                 }
-                let now = harness_core::hash::crate_content_hash(&dir)
-                    .map_err(|e| format!("its Rust could not be read: {e}"))?;
+                let now = crate_digest_now(unit, &dir)?;
                 if p.shown_digest.as_deref() != Some(now.as_str()) {
                     return Err(
                         "its Rust changed on disk since the cockpit showed it — press g and \
@@ -4246,20 +4288,19 @@ impl App {
                 // as it is on disk now — not the last read's (review N2-2).
                 let plan = harness_core::plan::Plan::load(&ledger.plan_path())
                     .map_err(|e| format!("the plan could not be read: {e}"))?;
-                let Some(dir) = plan
+                let Some((unit, dir)) = plan
                     .units
                     .iter()
                     .find(|u| u.id == id)
-                    .and_then(|u| u.oracle_param_str("rust_crate"))
-                    .map(|name| ledger.unit_dir(id).join(name))
+                    .and_then(|u| Some((u, u.oracle_param_str("rust_crate")?)))
+                    .map(|(u, name)| (u, ledger.unit_dir(id).join(name)))
                 else {
                     return Ok(());
                 };
                 if !dir.join("Cargo.toml").is_file() {
                     return Ok(());
                 }
-                let now = harness_core::hash::crate_content_hash(&dir)
-                    .map_err(|e| format!("its Rust could not be read: {e}"))?;
+                let now = crate_digest_now(unit, &dir)?;
                 self.known_now(id, &dir, &now).map_err(|_| {
                     format!(
                         "{id}'s Rust holds code the harness does not know — Accept would \
@@ -5612,9 +5653,9 @@ impl App {
         }
         // Units with no Rust yet that can move: the first, in the plan's
         // execution order (leaves first), so the program gains its Rust
-        // bottom-up; the piece holding main stays C in this version
-        // (docs/BEYOND-LEAVES-DESIGN.md §1, §5), and so does a piece no test
-        // program can check (neither is one of them).
+        // bottom-up; the piece holding main moves last, once every other
+        // piece is in Rust (it is one of them only then), and a piece no
+        // test program can check stays C (not one of them).
         let in_order: Vec<(&str, &UnitState)> = self
             .snapshot
             .execution_order()
@@ -5680,6 +5721,28 @@ impl App {
             .iter()
             .filter(|(_, s)| !in_rust(s) && **s != UnitState::Blocked)
             .count();
+        // Every other piece in Rust, the program's start waiting only for
+        // its judge: the way to set it up is on its card.
+        if let Some((u, _)) = self
+            .snapshot
+            .units
+            .iter()
+            .zip(&self.files.units)
+            .find(|(u, i)| {
+                i.state == UnitState::MovesLast
+                    && u.program_start()
+                        .is_some_and(|p| p.still_c.is_empty() && p.check_off.is_some())
+            })
+        {
+            return say(
+                format!(
+                    "{} can move now, but its judge, the whole-program check, is not set up — \
+                     open it to see how",
+                    u.unit.id
+                ),
+                Some(Action::OpenUnit(u.unit.id.clone())),
+            );
+        }
         if matches!(self.features.group, featmap::Group::NoFile)
             && !self.features.no_single_main
             && self.snapshot.facts.is_some()
@@ -5720,19 +5783,25 @@ impl App {
         if let Some(a) = inputs {
             return Some(a);
         }
-        let done = match stay {
+        let done = self.finished_words(stay);
+        // Up to date and every run agreed: the finished tool says so too.
+        say(
+            finished_line(&done, self.inputs_done_words().as_deref()),
+            None,
+        )
+    }
+
+    /// The finished tool's words with `stay` pieces staying C: the
+    /// program built by cargo alone when every piece, the program's start
+    /// too, is in Rust; else as far as this version goes, the pieces that
+    /// stay C counted (the start among them while it cannot move).
+    pub fn finished_words(&self, stay: usize) -> String {
+        match stay {
+            0 if self.builds_with_cargo_alone() => ALL_IN_RUST_WORDS.to_string(),
             0 => "Done as far as this version goes — every piece is in Rust".to_string(),
             1 => "Done as far as this version goes — 1 piece stays C".into(),
             n => format!("Done as far as this version goes — {n} pieces stay C"),
-        };
-        // Up to date and every run agreed: the finished tool says so too.
-        say(
-            match self.inputs_done_words() {
-                Some(words) => format!("{done}; {words}"),
-                None => done,
-            },
-            None,
-        )
+        }
     }
 
     // ----- keys ---------------------------------------------------------------
@@ -7982,6 +8051,58 @@ pub(crate) mod tests {
 
     pub(crate) fn app(tag: &str) -> App {
         app_of(READ_SCALEFACTORS, tag)
+    }
+
+    /// The piece holding `main`: its crate's digest leaves out the two
+    /// files the harness writes fresh before every build (`Cargo.toml`,
+    /// `src/main.rs`), so their rewrite is no change — a hand edit and the
+    /// gates compare as the snapshot did — while a change to the model's
+    /// own code (`src/logic.rs`) is one.
+    #[test]
+    fn the_starts_digest_ignores_what_the_harness_writes_fresh() {
+        let mut app = app_of("targets/zopfli", "start-digest");
+        let m = app
+            .snapshot
+            .units
+            .iter()
+            .position(|u| u.unit.id == "u-zopfli_bin")
+            .unwrap();
+        let unit = app.snapshot.units[m].unit.clone();
+        assert!(unit.holds_main());
+        let dir = app.config.target.join("rust/u_zopfli_bin_rs");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let write = |rel: &str, body: &str| std::fs::write(dir.join(rel), body).unwrap();
+        write("Cargo.toml", "[package]\nname = \"u_zopfli_bin_rs\"\n");
+        write("src/main.rs", "fn main() { logic::run() }\n");
+        write("src/logic.rs", "pub fn run() {}\n");
+        write("src/ffi.rs", "// the C library's calls\n");
+        let before = crate_digest_now(&unit, &dir).unwrap();
+        app.snapshot.units[m].crate_digest = Some(before.clone());
+        app.select(Selection::Unit("u-zopfli_bin".into()));
+        assert_eq!(app.hand_edit_fresh(&dir), Ok(()));
+        // The harness writes its two files again (other paths, other order).
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"u_zopfli_bin_rs\"\n[dependencies]\nu_cache_rs = { path = \"../u_cache_rs\" }\n",
+        );
+        write("src/main.rs", "mod logic;\nfn main() { logic::run() }\n");
+        assert_eq!(crate_digest_now(&unit, &dir).unwrap(), before);
+        assert_eq!(app.hand_edit_fresh(&dir), Ok(()));
+        // The model's own code changed: a change.
+        write("src/logic.rs", "pub fn run() { println!(\"hi\") }\n");
+        assert_ne!(crate_digest_now(&unit, &dir).unwrap(), before);
+        let err = app.hand_edit_fresh(&dir).unwrap_err();
+        assert!(err.contains("changed on disk"), "{err}");
+        // Any other piece's digest still counts every file.
+        let other = app
+            .snapshot
+            .units
+            .iter()
+            .find(|u| !u.unit.holds_main())
+            .unwrap();
+        let all = crate_digest_now(&other.unit, &dir).unwrap();
+        write("Cargo.toml", "[package]\nname = \"other\"\n");
+        assert_ne!(crate_digest_now(&other.unit, &dir).unwrap(), all);
     }
 
     /// [`app_of`] on a copy without the person's features.

@@ -1192,16 +1192,20 @@ impl App {
                 .is_some_and(|i| i.state.needs_test_program()),
             _ => false,
         };
-        // The piece holding main stays C: both items greyed, saying so
-        // (fix pass, item 2). A piece that calls others moves like any
-        // other (docs/BEYOND-LEAVES-DESIGN.md §5).
+        // The piece holding main while it cannot move yet: Migrate greyed
+        // with what is in the way (it moves last). A piece that calls others
+        // moves like any other (docs/BEYOND-LEAVES-DESIGN.md §5).
         // So does a piece whose C uses what the rules cannot grant, in the
         // sentence `harness migrate` refuses it with (DECISIONS 2026-11-28).
+        let start = match sel {
+            Selection::Unit(_) => owner.and_then(|u| self.snapshot.units.get(u)?.program_start()),
+            _ => None,
+        };
         let stays_c = match sel {
             Selection::Unit(_) => owner
                 .and_then(|u| self.files.units.get(u))
-                .filter(|i| i.state == UnitState::HoldsMain)
-                .map(|_| format!("it {}", crate::files::HOLDS_MAIN))
+                .filter(|i| i.state == UnitState::MovesLast)
+                .and_then(|_| start?.why_not())
                 .or_else(|| owner.and_then(|u| self.snapshot.units.get(u)?.cannot_move.clone())),
             _ => None,
         };
@@ -1228,7 +1232,19 @@ impl App {
                 .is_some_and(|i| i.state == UnitState::NoTestPossible),
             _ => false,
         };
-        if needs_driver || untestable || stays_c.is_some() {
+        // The piece holding main has no test program, in every state: the
+        // item is there, greyed, saying why (it is checked as the whole
+        // program).
+        if start.is_some() && (offer_migrate || stays_c.is_some()) {
+            let mut it = item(
+                "Make the test program — ask in chat",
+                Action::GenDriver,
+                None,
+            );
+            it.model = true;
+            it.greyed = Some(crate::files::NO_TEST_PROGRAM_FOR_START.into());
+            items.push(it);
+        } else if needs_driver || untestable || stays_c.is_some() {
             let mut it = item(
                 "Make the test program — ask in chat",
                 Action::GenDriver,

@@ -142,6 +142,16 @@ fn lower_first(text: &str) -> String {
     }
 }
 
+/// `text` with its first letter capitalised ("it moves last …" → "It
+/// moves last …").
+fn capital_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// The act that answers a cause, if a menu item does.
 pub fn cause_action(cause: &Cause) -> Option<Action> {
     match cause {
@@ -165,6 +175,21 @@ pub fn recheck_due_next(changed: &[String]) -> String {
     )
 }
 
+/// The Next line of the piece holding `main` while it cannot move
+/// ([`UnitState::MovesLast`]): nothing to do on it yet, and how far off it
+/// is — "it moves last — 3 pieces to go before it"; with every other piece
+/// in Rust, the whole-program check that is not set up (its card says how).
+pub fn moves_last_next(p: Option<&crate::model::ProgramStart>) -> String {
+    match p.map_or(0, |p| p.still_c.len()) {
+        0 if p.is_some_and(|p| p.check_off.is_some()) => {
+            "it moves last — the whole-program check is not set up yet; its card says how".into()
+        }
+        0 => "it moves last".into(),
+        1 => "it moves last — 1 piece to go before it".into(),
+        n => format!("it moves last — {n} pieces to go before it"),
+    }
+}
+
 pub use crate::files::acceptable;
 
 impl App {
@@ -172,7 +197,35 @@ impl App {
     /// while the chat is unavailable (docs/CHAT-PANE-DESIGN.md §1.6).
     pub fn advice(&self, sel: &Selection) -> Option<Advice> {
         let a = self.advice_of(sel).map(|a| self.unless_chat_down(a))?;
-        Some(if a.idle { self.idle_advice() } else { a })
+        if !a.idle {
+            return Some(a);
+        }
+        let idle = self.idle_advice();
+        // The piece holding main that cannot move yet: how far off it is
+        // leads, then the tool's step, which Space takes.
+        let moves_last = self
+            .owning_unit(sel)
+            .and_then(|u| self.files.units.get(u))
+            .is_some_and(|i| i.state == UnitState::MovesLast);
+        if !(moves_last && matches!(sel, Selection::Unit(_))) {
+            return Some(idle);
+        }
+        // The tool's step is this very row (its judge to set up): the lead
+        // alone says it.
+        if idle.at.as_ref() == Some(sel) {
+            return Some(advice(capital_first(&a.text), None));
+        }
+        Some(match idle.text.strip_prefix("Nothing to do here") {
+            Some(rest) => Advice {
+                text: format!(
+                    "{}{}",
+                    capital_first(&a.text),
+                    rest.replacen(" — next: ", "; next: ", 1)
+                ),
+                ..idle
+            },
+            None => idle,
+        })
     }
 
     /// Space does the step of the Next line `a` (its line then ends with
@@ -348,16 +401,49 @@ impl App {
             UnitState::RecheckDue(changed) => {
                 advice(recheck_due_next(changed), Some(Action::Act(Act::Verify)))
             }
-            // Why is the line above it on the card.
-            UnitState::HoldsMain => idle("nothing to do on it in this version"),
+            // What is in its way is the line above it on the card.
+            UnitState::MovesLast => {
+                // Every piece still C stays C (no test program can check
+                // it): it waits for those, which do not move on their own.
+                let stuck: Vec<&str> = unit
+                    .program_start()
+                    .map(|p| p.still_c.iter().map(String::as_str).collect())
+                    .unwrap_or_default();
+                let all_stay = !stuck.is_empty()
+                    && stuck.iter().all(|id| {
+                        self.snapshot
+                            .units
+                            .iter()
+                            .position(|x| x.unit.id == *id)
+                            .and_then(|i| self.files.units.get(i))
+                            .is_some_and(|x| x.state == UnitState::NoTestPossible)
+                    });
+                if all_stay {
+                    let ids: Vec<String> = stuck.iter().map(|s| s.to_string()).collect();
+                    let (which, card) = if ids.len() == 1 {
+                        ("stays", "its card says")
+                    } else {
+                        ("stay", "their cards say")
+                    };
+                    idle(format!(
+                        "it moves last — it waits for {}, which {which} C for now ({card} why)",
+                        crate::app::plan_run::named(&ids)
+                    ))
+                } else {
+                    idle(moves_last_next(unit.program_start()))
+                }
+            }
             // Asked for its test program, the model answered that none can
             // check it; asking again is in its menu, never the Next step.
             UnitState::NoTestPossible => {
                 idle("nothing to do here — it stays in C; nothing else is affected")
             }
             UnitState::Waiting | UnitState::ChatAnswering => self.waiting_advice(unit),
+            // The piece holding main, once it can move, takes the stage
+            // words of a piece whose test program is ready: it has none.
             UnitState::RustGreen
             | UnitState::RustTried
+            | UnitState::LastReady
             | UnitState::TestProgramReady
             | UnitState::TestProgramStale
             | UnitState::NoTestProgram => {

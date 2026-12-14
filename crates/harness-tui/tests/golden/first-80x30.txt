@@ -5,13 +5,13 @@
 │      ◇ u-c…he no test││                                                      │
 │      ◇ u-hash no test││26 files scanned                                      │
 │      ◇ u-lz77 no test││Pieces (11): 1 ✓ done · 9 ◇ no test program · 1 ·     │
-│      ◇ u-tree no test││stays C (the program's start)                         │
+│      ◇ u-tree no test││moves last (the program's start)                      │
 │      ◇ u-b…ze no test││                                                      │
 │      ◇ u-g…er no test││Features: 7 — 5 hold so far, 2 still all C            │
 │      ◇ u-util no test││                                                      │
 │      ◇ u-z…er no test││                                                      │
 │      ◇ u-z…ib no test││                                                      │
-│      · u-z…in stays C││                                                      │
+│      · u-zo…_bin last││                                                      │
 │  ▾ Features (7)      ││                                                      │
 │      ◉ Comp…zip holds││                                                      │
 │      ◉ Comp…lib holds││                                                      │

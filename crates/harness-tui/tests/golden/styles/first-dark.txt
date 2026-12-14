@@ -51,7 +51,7 @@
   @25-25 fg 244 NONE "│"
   @26-37 fg - BOLD "Pieces (11):"
   @79-79 fg 244 NONE "│"
-│      ◇ u-tree no test│ │stays C (the program's start)                        │
+│      ◇ u-tree no test│ │moves last (the program's start)                     │
   @0-0 fg 75 BOLD "│"
   @7-8 fg 250 NONE "◇"
   @16-22 fg 250 NONE "no test"
@@ -94,10 +94,10 @@
   @23-23 fg 75 BOLD "│"
   @25-25 fg 244 NONE "│"
   @79-79 fg 244 NONE "│"
-│      · u-z…in stays C│ │                                                     │
+│      · u-zo…_bin last│ │                                                     │
   @0-0 fg 75 BOLD "│"
   @7-8 fg 250 NONE "·"
-  @16-22 fg 250 NONE "stays C"
+  @19-22 fg 250 NONE "last"
   @23-23 fg 75 BOLD "│"
   @25-25 fg 244 NONE "│"
   @79-79 fg 244 NONE "│"

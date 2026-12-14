@@ -63,9 +63,11 @@ pub struct ToolProgress {
     pub accept: usize,
     /// Of them, with a try that waits for an answer.
     pub answer: usize,
-    /// Of them, the piece holding main: it stays C in this version (a piece
-    /// that calls others moves, docs/BEYOND-LEAVES-DESIGN.md §5).
-    pub stay_c: usize,
+    /// Of them, the piece holding main while another piece is still C: it
+    /// moves last (a piece that calls others moves,
+    /// docs/BEYOND-LEAVES-DESIGN.md §5). Once every other piece is done it
+    /// is counted as any piece is.
+    pub moves_last: usize,
     /// Of them, the pieces no test program can check (asked for one, the
     /// model answered that none can): they stay C too
     /// ([`harness_core::status::no_test_possible`]).
@@ -90,6 +92,14 @@ impl ToolProgress {
                 .is_file(),
             ..ToolProgress::default()
         };
+        // The piece holding main moves last: while any other piece is not
+        // done (one set aside included, as `harness migrate` counts them).
+        // A cheap look: the whole-program check is the tool's own card's to
+        // say.
+        let others_done = plan
+            .units
+            .iter()
+            .all(|u| u.holds_main() || matches!(u.status.as_str(), "verified" | "merged"));
         for u in plan.units.iter().filter(|u| u.status.as_str() != "blocked") {
             p.pieces += 1;
             if matches!(u.status.as_str(), "verified" | "merged") {
@@ -103,8 +113,8 @@ impl ToolProgress {
                 }
                 continue;
             }
-            if u.holds_main() {
-                p.stay_c += 1;
+            if u.holds_main() && !others_done {
+                p.moves_last += 1;
                 continue;
             }
             if harness_core::status::no_test_possible_in(
@@ -140,7 +150,7 @@ impl ToolProgress {
 
     /// Its pieces that can move (those that stay C left out).
     pub fn movable(&self) -> usize {
-        self.pieces.saturating_sub(self.stay_c + self.no_test)
+        self.pieces.saturating_sub(self.moves_last + self.no_test)
     }
 
     /// Every piece that can move is done.
@@ -213,12 +223,16 @@ impl ToolProgress {
         if self.answer > 0 {
             parts.push(format!("{} waits for your answer", self.answer));
         }
-        if self.stay_c > 0 {
-            // The piece holding main, which stays C in this version.
+        if self.moves_last > 0 {
+            // The piece holding main, which moves last.
             parts.push(format!(
-                "{} {} C (the program's start)",
-                self.stay_c,
-                if self.stay_c == 1 { "stays" } else { "stay" }
+                "{} {} last (the program's start)",
+                self.moves_last,
+                if self.moves_last == 1 {
+                    "moves"
+                } else {
+                    "move"
+                }
             ));
         }
         if self.no_test > 0 {
@@ -1387,32 +1401,33 @@ impl App {
 mod progress_tests {
     use super::ToolProgress;
 
-    /// Only the piece holding main stays C: the card says so in those
-    /// words, and the pieces that call others count among those that can
-    /// move (docs/BEYOND-LEAVES-DESIGN.md §5).
+    /// The piece holding main moves last: the card says so in those words
+    /// while another piece is still C, and the pieces that call others count
+    /// among those that can move (docs/BEYOND-LEAVES-DESIGN.md §5).
     #[test]
     fn the_card_names_the_piece_holding_main() {
         let p = ToolProgress {
             planned: true,
             pieces: 4,
             done: 1,
-            stay_c: 1,
+            moves_last: 1,
             ..ToolProgress::default()
         };
         assert_eq!(
             p.words(),
-            "4 pieces · 1 done · 1 stays C (the program's start)"
+            "4 pieces · 1 done · 1 moves last (the program's start)"
         );
         assert_eq!(p.row_word(), "1/3 in Rust");
-        let two = ToolProgress { stay_c: 2, ..p };
-        assert!(two.words().ends_with("· 2 stay C (the program's start)"));
-        // A piece no test program can check stays C too: not one that can
-        // move, so a tool whose every other piece is done reads as done.
+        let two = ToolProgress { moves_last: 2, ..p };
+        assert!(two.words().ends_with("· 2 move last (the program's start)"));
+        // A piece no test program can check stays C: not one that can
+        // move, and the start cannot move after it, so a tool whose every
+        // other piece is done reads as done.
         let lz4 = ToolProgress {
             planned: true,
             pieces: 10,
             done: 8,
-            stay_c: 1,
+            moves_last: 1,
             no_test: 1,
             ..ToolProgress::default()
         };
@@ -1421,7 +1436,7 @@ mod progress_tests {
         assert_eq!(lz4.row_word(), "done");
         assert_eq!(
             lz4.words(),
-            "10 pieces · 8 done · 1 stays C (the program's start) · 1 stays C (no test found)"
+            "10 pieces · 8 done · 1 moves last (the program's start) · 1 stays C (no test found)"
         );
         // Fixes 5 and 12 of the newcomer walk: its checks came with an
         // adopted folder — in Rust, to re-check here, and that is the
@@ -1433,7 +1448,7 @@ mod progress_tests {
         };
         assert_eq!(
             adopted.words(),
-            "10 pieces · 8 in Rust, to re-check here · 1 stays C (the program's start) · 1 \
+            "10 pieces · 8 in Rust, to re-check here · 1 moves last (the program's start) · 1 \
              stays C (no test found)"
         );
         assert_eq!(adopted.row_word(), "to re-check here");
@@ -1441,5 +1456,32 @@ mod progress_tests {
             adopted.to_do(),
             Some((1, "8 pieces to re-check".to_string()))
         );
+    }
+
+    /// Read from a tool's plan: the piece holding main moves last while
+    /// another piece is not done; once every other piece is, it counts as
+    /// a piece to move like any other.
+    #[test]
+    fn the_start_moves_last_until_every_other_piece_is_done() {
+        let dir = crate::testutil::TmpDir::new("progress-start");
+        let tool = dir.0.join("migration/tools/t-p");
+        std::fs::create_dir_all(&tool).unwrap();
+        let plan = |lib: &str| {
+            format!(
+                "schema_version = 1\ntarget = \"p\"\n\n[[unit]]\nid = \"u-lib\"\nstatus = \
+                 \"{lib}\"\nfiles = [\"lib.c\"]\nsymbols = [\"f\"]\ndepends_on = []\n\n\
+                 [[unit]]\nid = \"u-main\"\nstatus = \"pending\"\nfiles = [\"main.c\"]\n\
+                 symbols = [\"main\"]\ndepends_on = [\"u-lib\"]\n"
+            )
+        };
+        std::fs::write(tool.join("plan.toml"), plan("pending")).unwrap();
+        let p = ToolProgress::read(&dir.0, "t-p");
+        assert_eq!((p.pieces, p.moves_last, p.movable()), (2, 1, 1));
+        assert_eq!(p.words(), "2 pieces · 1 moves last (the program's start)");
+        std::fs::write(tool.join("plan.toml"), plan("verified")).unwrap();
+        let p = ToolProgress::read(&dir.0, "t-p");
+        assert_eq!((p.pieces, p.done, p.moves_last, p.movable()), (2, 1, 0, 2));
+        assert_eq!(p.row_word(), "1/2 in Rust");
+        assert_eq!(p.words(), "2 pieces · 1 done");
     }
 }

@@ -50,7 +50,7 @@
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
   @27-32 fg - BOLD "Tries:"
-│      · u-z…in stays C││                                                      │
+│      · u-zo…_bin last││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
 │  ▾ Features (7)      ││Functions (5)  lines of C                             │

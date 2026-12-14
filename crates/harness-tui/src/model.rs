@@ -203,8 +203,9 @@ pub struct UnitView {
     pub crate_dir: Option<PathBuf>,
     /// The committed verdict (`oracle-latest.json`), when readable.
     pub verdict: Option<Verdict>,
-    /// The unit crate's content hash (`hash::crate_content_hash`), when it
-    /// exists — what provenance and the "known code" test compare.
+    /// The unit crate's content digest
+    /// ([`harness_core::program::crate_digest_of`]: the piece holding
+    /// `main` leaves out the two files the harness writes), when it exists — what provenance and the "known code" test compare.
     /// Additive (the cockpit's file tree).
     pub crate_digest: Option<String>,
     /// Its test program (docs/COCKPIT-WRAPPER-DESIGN.md §9.4).
@@ -253,6 +254,83 @@ pub struct UnitView {
     /// use (the crate's `src/tables.rs`, [`tables_in`]). `None` when the
     /// crate has no such file (or no crate).
     pub tables: Option<TablesInUse>,
+    /// For the piece holding the program's `main` only: what stands in the
+    /// way of its moving, read when the project is loaded (DECISIONS
+    /// 2026-12-13, "The program's start in Rust"). `None` for every other
+    /// piece.
+    pub program: Option<ProgramStart>,
+}
+
+/// What stands in the way of the piece holding `main`: it moves last, when
+/// every other piece is in Rust and the whole-program check (its only
+/// judge) is configured — the rules of `harness migrate`, read from the
+/// same functions ([`harness_core::program::still_c`],
+/// [`harness_core::program::whole_program_off_refusal`]) so the cockpit and
+/// the command line never disagree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProgramStart {
+    /// The other pieces not yet accepted in Rust (blocked ones included),
+    /// in the plan's execution order.
+    pub still_c: Vec<String>,
+    /// The core's refusal while the whole-program check is not configured
+    /// (it names the way out), else `None`.
+    pub check_off: Option<String>,
+}
+
+impl ProgramStart {
+    /// Nothing stands in its way: it can move now.
+    pub fn can_move(&self) -> bool {
+        self.still_c.is_empty() && self.check_off.is_none()
+    }
+
+    /// "u-a, u-b, u-c, u-d, u-e and 3 more": the pieces still C, at most
+    /// [`harness_core::program::MAX_STILL_C_NAMED`] of them named.
+    pub fn still_c_named(&self) -> String {
+        let max = harness_core::program::MAX_STILL_C_NAMED;
+        let shown: Vec<&str> = self.still_c.iter().take(max).map(String::as_str).collect();
+        match self.still_c.len().saturating_sub(max) {
+            0 => shown.join(", "),
+            more => format!("{} and {more} more", shown.join(", ")),
+        }
+    }
+
+    /// "3 pieces are still C" (or "1 piece is"), `None` when none is.
+    pub fn still_c_count(&self) -> Option<String> {
+        match self.still_c.len() {
+            0 => None,
+            1 => Some("1 piece is still C".into()),
+            n => Some(format!("{n} pieces are still C")),
+        }
+    }
+
+    /// Why it cannot move now, in one short clause for a greyed item or a
+    /// refused ask, or `None` when it can: "it moves last: 3 pieces are
+    /// still C", else [`JUDGE_OFF`] (the core's own sentence names a
+    /// configuration file and section, which the screen does not).
+    pub fn why_not(&self) -> Option<String> {
+        if let Some(count) = self.still_c_count() {
+            return Some(format!("it moves last: {count}"));
+        }
+        self.check_off.as_ref().map(|_| JUDGE_OFF.to_string())
+    }
+}
+
+/// Why the piece holding `main` cannot move while its judge, the
+/// whole-program check, is not set up: the screen's clause.
+pub const JUDGE_OFF: &str = "its judge, the whole-program check, is not set up yet";
+
+/// The card's line for [`JUDGE_OFF`], with the way out.
+pub const JUDGE_OFF_LINE: &str = "It cannot move yet: its judge, the whole-program check, is not \
+                                  set up for this program. The guide's page on the judge says \
+                                  how to set it up; then press g.";
+
+impl ProgramStart {
+    /// The words for the log and the status line: how many pieces are
+    /// still C, else [`JUDGE_OFF`].
+    pub fn in_the_way(&self) -> String {
+        self.still_c_count()
+            .unwrap_or_else(|| JUDGE_OFF.to_string())
+    }
 }
 
 /// What a piece's Rust in use holds of the tables the harness copied from
@@ -360,6 +438,18 @@ pub fn driver_state(
 }
 
 impl UnitView {
+    /// It holds the program's `main`: it moves last and has no test
+    /// program (its Rust is judged as the whole program).
+    pub fn program_start(&self) -> Option<&ProgramStart> {
+        self.program.as_ref()
+    }
+
+    /// Its Rust is the next step: its test program is ready, or it is the
+    /// piece holding `main`, which needs none.
+    pub fn rust_next(&self) -> bool {
+        self.driver == DriverState::Validated || self.program.is_some()
+    }
+
     /// It stays C for lack of a test program
     /// ([`harness_core::status::no_test_possible`], as its report says it)
     /// and has none today: asked for one, the model answered that none can
@@ -981,6 +1071,14 @@ fn unit_view(
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),
+        program: if unit.holds_main() {
+            Some(ProgramStart {
+                still_c: harness_core::program::still_c(ledger, plan, unit)?,
+                check_off: harness_core::program::whole_program_off_refusal(ctx, &unit.id),
+            })
+        } else {
+            None
+        },
     })
 }
 

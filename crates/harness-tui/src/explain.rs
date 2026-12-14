@@ -177,7 +177,7 @@ pub(crate) fn piece_counts(app: &App) -> (usize, usize, usize) {
     for info in &app.files.units {
         match &info.state {
             UnitState::Blocked => {}
-            UnitState::HoldsMain | UnitState::NoTestPossible => stay += 1,
+            UnitState::MovesLast | UnitState::NoTestPossible => stay += 1,
             UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => {
                 pieces += 1;
                 done += 1;
@@ -700,7 +700,7 @@ fn units(app: &App) -> Explained {
         .units
         .iter()
         .zip(&app.files.units)
-        .filter(|(_, i)| i.state == UnitState::HoldsMain)
+        .filter(|(_, i)| i.state == UnitState::MovesLast)
         .map(|(u, _)| u.unit.id.clone())
         .collect();
     let untestable: Vec<String> = app
@@ -715,10 +715,10 @@ fn units(app: &App) -> Explained {
     match main.as_slice() {
         [] => {}
         [one] => stays.push(format!(
-            "{one} holds the program's starting point, which stays in C in this version"
+            "{one} holds the program's start, which moves last, when every other piece is in Rust"
         )),
         many => stays.push(format!(
-            "{} hold the program's starting point, which stays in C in this version",
+            "{} hold the program's start, which moves last, when every other piece is in Rust",
             and_list(many)
         )),
     }
@@ -754,6 +754,18 @@ fn units(app: &App) -> Explained {
             .into(),
     );
     card.push("Each piece's steps: a test program, then its Rust, then your Accept.".into());
+    if app
+        .snapshot
+        .units
+        .iter()
+        .any(|u| u.program_start().is_some())
+    {
+        card.push(
+            "The piece holding the program's start moves last and has no test program: its Rust \
+             is checked as the whole program."
+                .into(),
+        );
+    }
     Explained {
         title: format!("Pieces ({n})"),
         hint,
@@ -762,9 +774,15 @@ fn units(app: &App) -> Explained {
     }
 }
 
-/// The piece holding `main`, as a clause (fix 22 of the newcomer walk).
-pub const HOLDS_START_CLAUSE: &str =
-    "it holds the program's starting point, which stays in C in this version";
+/// The piece holding `main` while it cannot move, as a clause (fix 22 of
+/// the newcomer walk).
+pub const MOVES_LAST_CLAUSE: &str =
+    "it holds the program's start, which moves last, when every other piece is in Rust";
+
+/// The piece holding `main` once it can move, as a clause.
+pub const LAST_READY_CLAUSE: &str =
+    "it holds the program's start, the last piece: its Rust can be made, checked as the whole \
+     program";
 
 /// A unit's state as a clause after "; ".
 fn unit_state_clause(s: &UnitState) -> String {
@@ -785,7 +803,8 @@ fn unit_state_clause(s: &UnitState) -> String {
         ),
         UnitState::Waiting => "a try stopped to wait for your answer".into(),
         UnitState::ChatAnswering => "the chat is answering its question".into(),
-        UnitState::HoldsMain => HOLDS_START_CLAUSE.into(),
+        UnitState::MovesLast => MOVES_LAST_CLAUSE.into(),
+        UnitState::LastReady => LAST_READY_CLAUSE.into(),
         UnitState::NoTestPossible => NO_TEST_POSSIBLE_NOW.into(),
         UnitState::RustGreen => "a try passed every check and waits for your Accept".into(),
         UnitState::RustTried => "a model tried its Rust; no try has passed every check".into(),
@@ -848,6 +867,15 @@ fn cause_words(c: &Cause) -> String {
 pub(crate) fn calls_words(u: &UnitView) -> Option<String> {
     if u.unit.depends_on.is_empty() {
         return None;
+    }
+    // The program's start has no test program: its Rust is the whole
+    // program, built with every other piece's Rust.
+    if u.program_start().is_some() {
+        return Some(format!(
+            "Calls: {} — this piece's Rust is checked as the whole program, built with every \
+             other piece's Rust",
+            and_list(&u.unit.depends_on),
+        ));
     }
     let with = if u.callees.is_empty() {
         &u.unit.depends_on
@@ -914,9 +942,15 @@ fn unit(app: &App, id: &str) -> Explained {
     let unsure_ids = crate::files::unsure_callees(&u.stale_callees, &state);
     let unsure = crate::files::stale_callees_words(&unsure_ids);
     let hint = match &state {
-        UnitState::HoldsMain => fit(&[
-            format!("{id} holds main — stays C in this version: its test program would have to replace main."),
-            format!("{id} holds main — stays C in this version."),
+        UnitState::MovesLast => fit(&[
+            format!(
+                "{id} holds the program's start: it moves last, when every other piece is in Rust{}.",
+                u.program_start()
+                    .and_then(crate::model::ProgramStart::still_c_count)
+                    .map_or_else(String::new, |c| format!(" ({c})"))
+            ),
+            format!("{id} holds the program's start: it moves last."),
+            format!("{id}: moves last."),
         ]),
         UnitState::NoTestPossible => fit(&[
             format!("{id} stays in C: asked for its test program, the model answered that none can check this piece."),
@@ -973,7 +1007,7 @@ fn unit(app: &App, id: &str) -> Explained {
         }
     };
     let state_clause = match &unsure {
-        Some(more) if state != UnitState::HoldsMain => {
+        Some(more) if state != UnitState::MovesLast => {
             format!("{}; {more}", unit_state_clause(&state))
         }
         _ if state == UnitState::Blocked => format!(
@@ -989,9 +1023,22 @@ fn unit(app: &App, id: &str) -> Explained {
         ),
         format!("Now: {state_clause}."),
     ];
-    if let Some(why) = state.holds_main_why() {
-        card.push(format!("{why}; the other pieces move around it."));
-    }
+    // The Now line already says it holds the program's start: the card
+    // adds only what is in its way, or that it has no test program.
+    card.extend(
+        crate::files::program_start_lines(u, &state)
+            .into_iter()
+            .filter(|l| l != crate::files::MOVES_LAST_WHY)
+            .map(|l| {
+                if l == crate::files::LAST_READY_WHY {
+                    "Its judge: the whole program, against the C program — it has no test \
+                     program."
+                        .to_string()
+                } else {
+                    l
+                }
+            }),
+    );
     if state == UnitState::NoTestPossible {
         if let Some(reason) = &u.no_test_reason {
             card.push(format!("The model's reason: {reason}"));
@@ -2110,8 +2157,8 @@ mod tests {
         let app = app_of("targets/zopfli", "explain-words");
         assert_eq!(
             hint(&app, &Selection::Unit("u-zopfli_bin".into())),
-            "u-zopfli_bin holds main — stays C in this version: its test program would have to \
-             replace main."
+            "u-zopfli_bin holds the program's start: it moves last, when every other piece is \
+             in Rust (9 pieces are still C)."
         );
         // A piece that calls others moves: its card says what it is checked
         // with (docs/BEYOND-LEAVES-DESIGN.md §5).

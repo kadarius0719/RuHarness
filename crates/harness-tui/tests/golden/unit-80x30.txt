@@ -11,7 +11,7 @@
 │      ◇ u-util no test││  No Rust yet                                         │
 │      ◇ u-z…er no test││  5 of your features run it · still C — see Features  │
 │      ◇ u-z…ib no test││  Tries: none yet                                     │
-│      · u-z…in stays C││                                                      │
+│      · u-zo…_bin last││                                                      │
 │  ▾ Features (7)      ││Functions (5)  lines of C                             │
 │      ◉ Comp…zip holds││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
 │      ◉ Comp…lib holds││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │

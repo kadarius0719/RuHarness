@@ -11,7 +11,7 @@
 │      ◇ u-util no test││                                                      │
 │      ◇ u-z…er no test││The original C                                        │
 │      ◇ u-z…ib no test││  big-text                  CPU 1.22 s · 12.4 MB      │
-│      · u-z…in stays C││  many-small                too short to time         │
+│      · u-zo…_bin last││  many-small                too short to time         │
 │  ▾ Features (7)      ││  compress-a-big-text-file  CPU 12.4 s · 124 MB       │
 │      ◉ Comp…zip holds││    last try: the C ends or prints differently from   │
 │      ◉ Comp…lib holds││    one run to the next                               │

@@ -4477,3 +4477,77 @@ fn the_report_drawn_with_the_models_reason() {
         "{screen}"
     );
 }
+
+/// zopfli's pieces but the one holding `main` accepted in Rust (verified
+/// in the plan, done in the tree) and nothing in the start's way: it is
+/// ready, the last piece. Its index.
+fn others_accepted(a: &mut App) -> usize {
+    let m = a
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == "u-zopfli_bin")
+        .unwrap();
+    for (i, u) in a.snapshot.units.iter_mut().enumerate() {
+        if i != m {
+            u.report.status = "verified".into();
+            u.unit.status = harness_core::plan::UnitStatus::Verified;
+            a.files.units[i].state = UnitState::Migrated(crate::files::Origin::Pipeline);
+        }
+    }
+    a.snapshot.units[m].program = Some(crate::model::ProgramStart::default());
+    a.files.units[m].state = crate::files::unit_state(&a.snapshot.units[m]);
+    assert_eq!(a.files.units[m].state, UnitState::LastReady);
+    m
+}
+
+/// The piece holding `main`: taken last, at the migrate stage, when every
+/// other piece is accepted — its message says it has no test program, its
+/// Rust asked is confirmed by the run — and not taken (no failure) while
+/// another piece is still C.
+#[test]
+fn the_run_takes_the_start_last_and_only_once_it_can_move() {
+    let tmp = TmpDir::new("plan-start");
+    let (mut a, log) = run_app("plan-start", &tmp);
+    // At first nine pieces are still C: the run takes them, not the start.
+    let pieces = a.plan_run_pieces();
+    assert!(!pieces.is_empty());
+    assert!(!pieces.iter().any(|p| p == "u-zopfli_bin"), "{pieces:?}");
+    // Every other piece accepted: the start alone, at its Rust.
+    let m = others_accepted(&mut a);
+    assert_eq!(a.plan_run_pieces(), vec!["u-zopfli_bin".to_string()]);
+    assert_eq!(a.plan_run_step_words("u-zopfli_bin"), "its Rust");
+    let pieces = a.plan_run_pieces();
+    a.plan_run_start(pieces, RunChoice::LeaveAccepting);
+    assert!(a.plan_run.is_some(), "{}", said(&a));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(
+        a.plan_run.as_ref().and_then(|r| r.piece()),
+        Some("u-zopfli_bin")
+    );
+    let sent = messages(&log, 1);
+    assert!(
+        sent[0].contains("has no test program (it is checked as the whole program)"),
+        "{sent:?}"
+    );
+    ask(&mut a, "r1", "harness_migrate", "u-zopfli_bin");
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::Migrate);
+    assert!(no_denial(&log, "r1"));
+    // One piece still C for good: the start is not taken.
+    a.plan_run = None;
+    let cache = a
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == "u-cache")
+        .unwrap();
+    a.files.units[cache].state = UnitState::NoTestPossible;
+    a.snapshot.units[m].program = Some(crate::model::ProgramStart {
+        still_c: vec!["u-cache".into()],
+        check_off: None,
+    });
+    a.files.units[m].state = crate::files::unit_state(&a.snapshot.units[m]);
+    assert_eq!(a.files.units[m].state, UnitState::MovesLast);
+    assert!(a.plan_run_pieces().is_empty(), "{:?}", a.plan_run_pieces());
+}

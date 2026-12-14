@@ -863,8 +863,19 @@ impl App {
             .get(i)
             .map(|x| x.state.clone())
             .unwrap_or_else(|| crate::files::unit_state(u));
-        if state == UnitState::HoldsMain {
-            return Err(format!("{unit} {}", crate::files::HOLDS_MAIN));
+        // The piece holding main moves last: refused, as `harness migrate`
+        // refuses it, in its words (the pieces still C, else the
+        // whole-program check that is not set up).
+        if state == UnitState::MovesLast {
+            if let Some(p) = u.program_start() {
+                return Err(if p.still_c.is_empty() {
+                    p.check_off
+                        .clone()
+                        .unwrap_or_else(|| format!("{unit} moves last"))
+                } else {
+                    harness_core::program::still_c_refusal(unit, &p.still_c)
+                });
+            }
         }
         // Its C uses what the rules cannot grant: `harness migrate` would
         // refuse it with these very words, so nothing is run.
@@ -885,7 +896,7 @@ impl App {
                 state.word()
             ));
         }
-        if u.driver != crate::model::DriverState::Validated {
+        if !u.rust_next() {
             return Err(format!("{unit} {}", NO_TEST_PROGRAM));
         }
         let provider = self
@@ -947,8 +958,19 @@ impl App {
             .get(i)
             .map(|x| x.state.clone())
             .unwrap_or_else(|| crate::files::unit_state(u));
-        if state == UnitState::HoldsMain {
-            return Err(format!("{unit} {}", crate::files::HOLDS_MAIN));
+        // The piece holding main never has one, whatever its state: it is
+        // checked as the whole program.
+        if let Some(p) = u.program_start() {
+            let then = match (&state, p.why_not()) {
+                (UnitState::MovesLast, Some(why)) => format!("; {why}"),
+                (s, _) if s.before_rust() || *s == UnitState::Failing => {
+                    format!(" — ask for Migrate {unit}")
+                }
+                _ => String::new(),
+            };
+            return Err(format!(
+                "{unit} has no test program: it is checked as the whole program{then}"
+            ));
         }
         // A piece that stays C needs no test program (`harness gen-driver`
         // refuses it with these very words).

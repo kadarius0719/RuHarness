@@ -354,7 +354,7 @@ fn the_maps_legend_names_every_mark_the_tree_draws() {
         U::OriginUnknown,
         U::Waiting,
         U::ChatAnswering,
-        U::HoldsMain,
+        U::MovesLast,
         U::NoTestPossible,
         U::RustGreen,
         U::RustTried,

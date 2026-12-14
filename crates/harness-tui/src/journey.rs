@@ -19,7 +19,7 @@
 use crate::app::{Act, App};
 use crate::files::{FileState, UnitState};
 use crate::menu::Action;
-use crate::model::{DriverState, UnitView};
+use crate::model::UnitView;
 use crate::theme::{self, Role};
 use crate::tree::Selection;
 use ratatui::text::Span;
@@ -42,10 +42,13 @@ pub const MAP_AGAIN: &str = "Map again";
 /// The Project view's tail after its three stages.
 pub const PROJECT_THEN: &str = "then: scan, plan, and each piece";
 
-/// A piece's tail when it holds the program's `main` (fix 22 of the
-/// newcomer walk: "holds main" said plainly).
-pub const STARTING_POINT: &str =
-    "this piece holds the program's starting point, which stays in C in this version";
+/// A piece's tail when it holds the program's `main` and cannot move yet
+/// (fix 22 of the newcomer walk: "holds main" said plainly).
+pub const STARTING_POINT: &str = "this piece holds the program's start: it moves last";
+
+/// Stage 6's name on the line of the piece holding `main`, which has no
+/// test program (its Rust is checked as the whole program).
+pub const NO_TEST_PROGRAM_STEP: &str = "No test program";
 
 /// The tool's tail when no piece can move in this version.
 pub const NOTHING_MOVES: &str = "no piece can move to Rust in this version";
@@ -241,7 +244,9 @@ impl Journey {
 pub fn unit_stage(unit: &UnitView, state: &UnitState) -> Option<usize> {
     let verified = matches!(unit.report.status.as_str(), "verified" | "merged");
     Some(match state {
-        UnitState::HoldsMain | UnitState::NoTestPossible | UnitState::Blocked => return None,
+        UnitState::MovesLast | UnitState::NoTestPossible | UnitState::Blocked => return None,
+        // The piece holding main, once it can move, starts at its Rust.
+        UnitState::LastReady => 7,
         // A piece due a re-check is in Rust: done, as the counts say.
         UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => 9,
         UnitState::RustGreen => 8,
@@ -256,7 +261,7 @@ pub fn unit_stage(unit: &UnitView, state: &UnitState) -> Option<usize> {
         // was in, from what it holds.
         _ if verified => 8,
         _ if crate::next::acceptable(unit).is_some() => 8,
-        _ if unit.driver == DriverState::Validated => 7,
+        _ if unit.rust_next() => 7,
         _ => 6,
     })
 }
@@ -371,7 +376,16 @@ impl App {
                     *d = stage > i + 1;
                 }
                 let current = current.filter(|c| *c >= 4 || !done[c - 1]);
-                Journey::of(&done, counts, current, None)
+                let mut line = Journey::of(&done, counts, current, None);
+                // The piece holding main has no test program: its stage is
+                // named so, never marked done.
+                if self.snapshot.units[u].program_start().is_some() {
+                    if let Some(step) = line.steps.get_mut(5) {
+                        step.name = NO_TEST_PROGRAM_STEP;
+                        step.mark = Mark::Later;
+                    }
+                }
+                line
             }
             None => {
                 // Before a plan (or with nothing that can move): no counts,
@@ -634,7 +648,7 @@ mod tests {
             (UnitState::Waiting, Some(7)),
             (UnitState::RustGreen, Some(8)),
             (UnitState::Migrated(crate::files::Origin::Pipeline), Some(9)),
-            (UnitState::HoldsMain, None),
+            (UnitState::MovesLast, None),
             // A verified unit whose verdict must be made again: Accept.
             (UnitState::Failing, Some(8)),
         ] {

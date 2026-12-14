@@ -3,7 +3,7 @@
 │▾ liblzg · tool t-lzg             ✓0/1││Next: The project's programs, Map, Ask and Accept are on the project view — go│
 │  ▾ Pieces (2)                        ││back to it — press Space                                                      │
 │      ◇ u-encode       no test program││                                                                              │
-│      · u-lzg                  stays C││t-lzg is one tool of the project liblzg. The project view lists every program │
+│      · u-lzg                     last││t-lzg is one tool of the project liblzg. The project view lists every program │
 │    Features (none yet)               ││and library the map found; from there you map the project again, ask a model, │
 │    Speed — not set up                ││accept another program, or open another tool.                                 │
 │    Inputs — not yet                  ││                                                                              │

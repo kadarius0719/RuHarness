@@ -1537,9 +1537,13 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             lines.extend(wrapped(&text, width, style));
         }
     }
-    // The piece holding main: why it stays C, under its state.
-    if let Some(why) = state.and_then(UnitState::holds_main_why) {
-        lines.extend(wrapped(&why, width, Style::default()));
+    // The piece holding main: that it moves last and what is in its way,
+    // or that it is the last piece, under its state.
+    let start = state.map_or_else(Vec::new, |s| crate::files::program_start_lines(unit, s));
+    if !start.is_empty() {
+        for why in &start {
+            lines.extend(wrapped(why, width, Style::default()));
+        }
     } else if let Some(why) = &unit.cannot_move {
         // Its C uses what the rules cannot grant: the refusal's own words.
         lines.extend(wrapped(why, width, Style::default()));
@@ -5836,13 +5840,18 @@ const HELP_LEGEND: &[(&str, &str)] = &[
     ),
     ("◈", "test program ready: its Rust is next"),
     (
+        "◈",
+        "ready — the last piece: it holds the program's start and every other piece is in \
+         Rust; its Rust is next, checked as the whole program (it has no test program)",
+    ),
+    (
         "◇",
         "no test program (or out of date): make its test program first",
     ),
     (
         "·",
-        "stays C (the program's start): it holds the program's starting point, which stays in \
-         C in this version; on a file, a header",
+        "moves last (the program's start): it holds the program's start, which moves when \
+         every other piece is in Rust; on a file, a header",
     ),
     (
         "·",
@@ -7632,6 +7641,9 @@ pub(crate) mod tests {
     mod newcomer;
     /// The popups read like the panes (§9.8, as built (e)).
     mod popups;
+    /// The piece holding the program's `main`: it moves last, then like
+    /// any piece with no test program (2026-12-13).
+    mod program_start;
     /// The Project view (pass 3 of the 2026-10-18 critique).
     mod project;
     /// The guards while a question is open (2026-11-27).
@@ -8409,7 +8421,7 @@ pub(crate) mod tests {
         // Cut in the middle, six letters kept, the word short.
         assert!(screen.contains("◇ u-c…he no test"), "{screen}");
         assert!(screen.contains("◇ u-b…ze no test"), "{screen}");
-        assert!(screen.contains("· u-z…in stays C"), "{screen}");
+        assert!(screen.contains("· u-zo…_bin last"), "{screen}");
         assert!(UnitState::TestProgramReady.short_word() == "ready");
         assert_eq!(UnitState::RustGreen.short_word(), "accept?");
     }
@@ -11191,7 +11203,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
     }
 
     /// A piece whose test program the model, asked about today's C,
-    /// answered none can check stays C, like the piece holding main: its
+    /// answered none can check stays C: its
     /// row, its short word, its card, its Next line, its menu (Make the
     /// test program still offered, Migrate greyed saying why); not counted
     /// among the pieces that can move, never the tool's next step, and the
@@ -11488,19 +11500,20 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(m.items[0].label, "Make the test program — ask in chat");
         assert_eq!(m.items[0].greyed, None);
         app.mode = Mode::Normal;
-        // The piece holding main stays C in this version: said, and nothing
-        // recommended in its menu; out of the tool's count (fix pass, item
-        // 2).
+        // The piece holding main moves last: said, and nothing recommended
+        // in its menu while other pieces are still C.
         app.select(Selection::Unit("u-zopfli_bin".into()));
         let screen = text(&render(&mut app, 160, 40));
         // Said plainly (fix 22 of the newcomer walk).
         let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("It holds the program's starting point (its main function), which stays"),
+            flat.contains(
+                "It holds the program's start: it moves last, when every other piece is in Rust."
+            ),
             "{screen}"
         );
         assert!(
-            screen.contains("· u-zopfli_bin stays C (the program's start)"),
+            screen.contains("· u-zopfli_bin moves last (the program's start)"),
             "{screen}"
         );
         app.open_menu();
@@ -11508,10 +11521,15 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             panic!("a menu")
         };
         assert!(m.reason.is_none());
-        let why = "it holds the program's starting point — stays C in this version";
-        for label in [
-            "Make the test program — ask in chat",
-            "Migrate — ask in chat",
+        for (label, why) in [
+            (
+                "Make the test program — ask in chat",
+                crate::files::NO_TEST_PROGRAM_FOR_START,
+            ),
+            (
+                "Migrate — ask in chat",
+                "it moves last: 9 pieces are still C",
+            ),
         ] {
             let it = m.items.iter().find(|i| i.label == label).expect(label);
             assert_eq!(it.greyed.as_deref(), Some(why), "{label}");

@@ -2607,3 +2607,65 @@ fn the_chat_cannot_migrate_a_piece_no_test_program_can_check() {
     assert!(argv.iter().any(|x| x == "gen-driver"), "{argv:?}");
     assert!(argv.iter().any(|x| x == "--retry"), "{argv:?}");
 }
+
+/// The piece holding main: the chat's Migrate is refused while it moves
+/// last (in `harness migrate`'s own words, the pieces still C named, else
+/// the whole-program check's sentence), and allowed once it can move; its
+/// Make the test program is refused always — it has none, it is checked as
+/// the whole program — with the way on.
+#[test]
+fn the_chat_migrates_the_start_last_and_never_makes_it_a_test_program() {
+    let mut a = app_of("targets/zopfli", "chat-start");
+    let main = "u-zopfli_bin";
+    let m = a
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == main)
+        .unwrap();
+    // A: the other pieces still C.
+    assert_eq!(a.files.units[m].state, UnitState::MovesLast);
+    let still = a.snapshot.units[m].program_start().unwrap().still_c.clone();
+    assert_eq!(still.len(), 9, "{still:?}");
+    assert_eq!(
+        a.chat_migrate_argv(main, MODEL).err(),
+        Some(harness_core::program::still_c_refusal(main, &still))
+    );
+    assert_eq!(
+        a.chat_gen_driver_argv(main, MODEL).err().as_deref(),
+        Some(
+            "u-zopfli_bin has no test program: it is checked as the whole program; it moves \
+             last: 9 pieces are still C"
+        )
+    );
+    // A: nothing still C, the whole-program check not set up.
+    let off = "u-zopfli_bin cannot move yet: the whole-program check is not configured";
+    a.snapshot.units[m].program = Some(crate::model::ProgramStart {
+        still_c: Vec::new(),
+        check_off: Some(off.into()),
+    });
+    a.files.units[m].state = crate::files::unit_state(&a.snapshot.units[m]);
+    assert_eq!(a.files.units[m].state, UnitState::MovesLast);
+    assert_eq!(a.chat_migrate_argv(main, MODEL).err().as_deref(), Some(off));
+    // B: it can move.
+    a.snapshot.units[m].program = Some(crate::model::ProgramStart::default());
+    a.files.units[m].state = crate::files::unit_state(&a.snapshot.units[m]);
+    assert_eq!(a.files.units[m].state, UnitState::LastReady);
+    let p = a.chat_migrate_argv(main, MODEL).expect("allowed");
+    let argv = strs(&p.argv);
+    assert!(argv.iter().any(|x| x == "migrate"), "{argv:?}");
+    assert!(argv.iter().any(|x| x == main), "{argv:?}");
+    assert_eq!(
+        a.chat_gen_driver_argv(main, MODEL).err().as_deref(),
+        Some(
+            "u-zopfli_bin has no test program: it is checked as the whole program — ask for \
+             Migrate u-zopfli_bin"
+        )
+    );
+    // C: done; still none.
+    a.files.units[m].state = UnitState::Migrated(crate::files::Origin::Pipeline);
+    assert_eq!(
+        a.chat_gen_driver_argv(main, MODEL).err().as_deref(),
+        Some("u-zopfli_bin has no test program: it is checked as the whole program")
+    );
+}

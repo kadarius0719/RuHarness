@@ -166,7 +166,7 @@ fn states() -> Vec<UnitState> {
         UnitState::Attention(Cause::ChangedOutside),
         UnitState::Attention(Cause::NoEvidence),
         UnitState::Failing,
-        UnitState::HoldsMain,
+        UnitState::MovesLast,
         UnitState::NoTestPossible,
         UnitState::Waiting,
         UnitState::ChatAnswering,

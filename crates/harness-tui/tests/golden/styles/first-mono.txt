@@ -28,7 +28,7 @@
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
   @25-36 fg - BOLD "Pieces (11):"
-│      ◇ u-tree no test││stays C (the program's start)                         │
+│      ◇ u-tree no test││moves last (the program's start)                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
 │      ◇ u-b…ze no test││                                                      │
@@ -47,7 +47,7 @@
 │      ◇ u-z…ib no test││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      · u-z…in stays C││                                                      │
+│      · u-zo…_bin last││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
 │  ▾ Features (7)      ││                                                      │
