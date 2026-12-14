@@ -6105,3 +6105,25 @@ stays C (no test found, blocked) cannot reach this stage: a mixed cargo-and-C bu
 not designed. A project that is also a library (cmark's `libcmark`) gets no C-facing
 library crate yet. Speed is still measured on the C `main` with the Rust pieces. The
 Rust still reads like C inside.
+
+**As built and proved, the judge (2026-12-13, 6bcb15a7 and b4d83ad0).** The first task is
+on main: the kind `program-differential`, the program crate with the harness's two files
+written fresh before every build, `harness verify` on the piece holding `main`, the
+piece left out wherever the others are linked with the C `main`, and the real-inputs
+command taking the cargo-built program once the piece is accepted (naming it when the C
+`main` with every piece's Rust agrees with the C).
+- *Proof on the scratch copy of cmark*, with the spike's Rust cut by hand into `logic.rs`
+  and `ffi.rs` and three lines added to the plan: `harness verify u-main` GREEN in 176
+  seconds: three samples, 25 scenarios, and 5,200 real-input runs (200 inputs, 26 ways)
+  agreeing; status set to verified; the program in the piece's crate folder links only
+  the system library and runs.
+- *Where the build corrected or added to the design.* No capabilities check on the
+  program (that check reads a library's undefined symbols, and a linked program has
+  none): what the program's start may do is held only by what the runs show. No
+  `sys.rs` for it: it uses Rust's standard library for files and streams. The built
+  program is copied to where the mixed program stands so the samples and scenarios run
+  it unchanged.
+- *Seen on the proof and not designed yet: the program's name.* The binary is named
+  after the file that holds `main` (`main` for cmark's `src/main.c`), because that is
+  the only name the harness has. The folder the person is handed needs the real name
+  (`cmark`): asked once when the folder is written, with a sensible default.

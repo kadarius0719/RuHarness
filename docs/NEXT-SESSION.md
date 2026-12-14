@@ -1583,11 +1583,24 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   needs no download and is what the person most lacks). **Design written (DECISIONS
   2026-12-13, "The program's start in Rust"): `main` stays a C-shaped function in a
   program crate (proved by a second spike, `$S/w15/end/cmark2`), judged by the whole
-  program.** Three tasks: **P1 the judge and the program crate (AT AN OPUS BUILDER,
-  16:45 PST; core, oracle, cli only)**; P2 migrate and promote for it (harness-llm, the
-  hand-off); P3 the cockpit's words and steps, and an export folder. After P1: prove
-  `harness verify u-main` on `$S/w11/cmark-map` with the spike's Rust cut into
-  `logic.rs`/`ffi.rs` by hand (plan entries by hand), expect green.
+  program.** Three tasks. **P1 the judge and the program crate: DONE and proved
+  (b4d83ad0): `harness verify u-main` GREEN on `$S/w11/cmark-map` in 176 s** (3
+  samples, 25 scenarios, 5,200 real-input runs) with the hand-written files
+  (`$S/w15/end/cmark3/src/{logic.rs,ffi.rs}`, copied into the scratch copy's
+  `units/u-main/u_main_rs/src/`; the plan before that edit is
+  `$S/w15/plan.before-main.toml`). **P2 migrate and promote for it: AT AN OPUS BUILDER
+  (from b4d83ad0, 17:45 PST; harness-llm, cli, mcp; not the cockpit).** When it
+  reports: review the `[PROGRAM]` section's text and the diff, gates here (start test
+  runs in the foreground: a run started with `&` makes five interrupt tests fail),
+  cherry-pick, push; then prove on the scratch copy: put `plan.before-main.toml` back
+  and remove `units/u-main/u_main_rs`, run `harness migrate u-main --tool t-src-main
+  --target … --provider external --model claude-opus-5-5 --promote`, answer the
+  request with an Opus subagent, expect green and 19 of 19. **P3, not started:** the
+  cockpit (the piece's row and card no longer "stays C": "moves last" until the others
+  are in Rust, then one step to migrate it; the plan run takes it last; the finished
+  tool says the program builds with cargo alone) and the folder the person is handed
+  (an export: a cargo workspace with the pieces and the program, a README saying what
+  was checked, the program's real name asked once: the binary is named `main` today).
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes
