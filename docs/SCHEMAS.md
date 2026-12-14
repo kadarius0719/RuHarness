@@ -1240,8 +1240,9 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   exit 1) in words naming the missing stage, without an "invalid plan:" prefix (the plan is
   fine; fix pass 2026-10-20): "error: <unit> has no test program yet: make one first (`harness
   gen-driver <unit> [--tool …] [--target …] [--model <the run's --model>]`, or Make the test
-  program in the cockpit)"; the unit holding `main`: "error: <unit> holds main — stays C in
-  this version" (a unit that calls others moves, "Beyond the leaves" below); a kind other than
+  program in the cockpit)"; the unit holding `main` has its own refusals ("The program's
+  start" below: it needs no test program) (a unit that calls others moves, "Beyond the
+  leaves" below); a kind other than
   `c-abi-differential`,
   a table with no `driver` and one with no `rust_crate` each say what is missing the same way
   (§9.4). The `--json` error's kind for these is `harness`.
@@ -3167,7 +3168,8 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   calls changed)`. The report (and the `--json` `unit` event) gains `changed_callees` (the
   unit ids whose entry differs, today's order first; omitted when empty) and `holds_main`
   (true for the piece holding `main`; omitted when false), whose line reads `status: u-lzg
-  [pending] holds main — stays C in this version plan=… verdict=…`. After the units, `state
+  [pending] holds main — moves last, when every other piece is in Rust plan=… verdict=…`
+  (until its Rust is accepted). After the units, `state
   status` prints one line: `status: the program as it stands: 3 of 4 pieces in Rust (u-lzg
   holds main)` — the pieces not blocked, of them those whose Rust is accepted (verified or
   merged, crate present). A piece that stays C for lack of a test program (see "Pieces no test
@@ -3295,8 +3297,9 @@ staticlibs, staticlibs callers' first.
   `unsafe`, never defined) and one line per variable, `<the piece whose variables hold
   it>: <its C declaration>` (`kind="used-variables"`). A unit with neither list gets no
   such section, so its request is byte for byte what it was.
-- **The piece holding `main`** (its plan symbols name `main`) is refused by `migrate`:
-  `<id> holds main — stays C in this version`. Every other unit may move whatever it calls.
+- **The piece holding `main`** (its plan symbols name `main`) moves last and is judged as the
+  whole program, with no test program ("The program's start" below). Every other unit may
+  move whatever it calls.
 - **Pieces no test program can check** (2026-11-29). A pending unit that does not hold `main`,
   has no test program, has no test-program try in progress, and whose newest test-program try
   (the one whose `attempt.json` was written last) ended `blocked` with its `unit_source` equal to
@@ -3514,6 +3517,43 @@ There is no `symbol-set`, `capabilities`, `driver-shape`, `differential-driver`,
 `sanitizers` or `boundary` check for this piece. The verdict: `driver` empty, `rust_crate`
 the crate's digest, `dependencies` every accepted piece in Rust with its digest.
 
+**`harness migrate <main unit>`** (2026-12-13). Refused before any request, in this order,
+each in one sentence with the way out: the whole-program check not configured (`<id> cannot
+move yet: it is judged as the whole program, and the whole-program check is not configured
+for this target (add [oracle.whole_program] args = [...] to harness.toml)`); a piece still C
+(the `moves last` sentence above); then the refusals every piece has (unfollowed names, what
+the rules cannot grant). It asks for no test program. With no `[unit.oracle]` yet, migrate
+writes `oracle_entries` into the plan (never under `replay`); a table naming a `driver`, or
+of kind `c-abi-differential`, is refused in the `… holds the program's main …` words.
+`harness gen-driver <main unit>` is refused after its usual first checks: `<id> has no test
+program: it is judged as the whole program — migrate it`.
+
+The request has the sections every unit's has (unit, ABI contract, hazards, tables, the
+functions of other pieces it calls, used names, helpers, C source) and `[PROGRAM]` in place
+of `[ORACLE]`, `[STDOUT]`, `[FILES]` and `[STREAMS]`; it shows the crate's root as the harness
+writes it. The system prompt is the same; the rules of it that do not hold for this piece are
+named in `[PROGRAM]`. Its own deny scan: `std::fs` and `std::process::exit` are allowed, the
+rest of `std::process`, `std::net` and `std::env` are not, and the one foreign `extern "C"`
+block may declare only the other pieces' functions.
+
+**Its attempt record** is an ordinary migrate record (`attempt.json`, schema 2) with:
+
+| Field | For the piece holding `main` |
+|---|---|
+| `driver` | `""` (`harness_core::program::NO_DRIVER_DIGEST`): there is no test program, and a `driver.c` lying in its folder is never read. The id is `attempt_id_with(unit, unit_source, "", …)`; an ordinary piece always binds its driver's digest, never empty, so its ids are unchanged |
+| `candidate_digest` | the crate's closed file list without `Cargo.toml` and `src/main.rs` (`harness_core::program::candidate_digest`): both are the harness's, and the manifest's paths to the pieces depend on where the crate stands, so the digest holds for the candidate, its replay copy and the accepted crate alike |
+| `candidate/` | `Cargo.toml` and `src/main.rs` as the harness writes them for that place, `src/logic.rs`, `src/ffi.rs`, `src/tables.rs` when the harness carries tables; no `src/lib.rs`, no `src/sys.rs` |
+
+The candidate's judge is `verify` above, its package named by the plan's `rust_crate`. A red
+verdict's failed checks (`rust-build`, `whole-program:*`, `feature:*`, `real-inputs`) are the
+repair's evidence, bounded as for every piece, with the same retry budget. **`harness promote
+<main unit> <attempt>`** works as for any piece (no driver to bind; the oracle chosen by the
+kind): the candidate copied to `units/<id>/<rust_crate>/`, the harness's files written for
+that place, judged there; green sets `verified` and the attempt's `promoted`. `--promote` on
+migrate, `drop-try`, the answer flow, steer and retry work the same. `harness override` of
+the piece takes `src/logic.rs` and `src/ffi.rs`; the edit's `Cargo.toml` and `src/main.rs`
+are the harness's and never used; a `src/lib.rs` is refused.
+
 **Elsewhere.** An accepted piece holding `main` is never linked into another piece's build
 (its C `main` is used): `verify` of any other piece, the features, `features map`,
 `perf`. `inputs check` with it accepted compares the cargo-built program with the C one,
@@ -3526,5 +3566,6 @@ else each piece's C is put back in turn, with the C `main`.
 | File | Writer |
 |---|---|
 | `units/<main unit>/<crate>/Cargo.toml`, `src/main.rs`, `src/tables.rs` | `verify` and `inputs check` (the harness, never the model) |
-| `units/<main unit>/<crate>/src/logic.rs`, `src/ffi.rs` | a person (or, later, a model) |
+| `units/<main unit>/<crate>/src/logic.rs`, `src/ffi.rs` | `migrate` / `promote` (the model's answer), or a person |
+| `units/<main unit>/attempts/<id>/candidate/**` | `migrate` (its `Cargo.toml` and `src/main.rs` the harness's) |
 | `units/<main unit>/<crate>/target/**`, `Cargo.lock` | `verify`, `inputs check` |

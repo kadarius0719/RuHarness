@@ -4145,7 +4145,7 @@ status: u-lzg [pending] holds main — stays C in this version plan=fresh verdic
 status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 ```
 
-**What it means.** Two pieces are Rust. `u-decode` and `u-encode` both call `u-checksum`, which is placed before them, so either can move now. `u-lzg` holds the program's `main()`, where it starts: a test program is a program with its own `main()`, so in this version that piece stays C (Step 7.14). The last line counts how much of the program is Rust.
+**What it means.** Two pieces are Rust. `u-decode` and `u-encode` both call `u-checksum`, which is placed before them, so either can move now. `u-lzg` holds the program's `main()`, where it starts: a test program is a program with its own `main()`, so that piece is judged as the whole program and moves last (Step 7.14). The last line counts how much of the program is Rust.
 
 **If you do not see that.** `attempts: 2` on a line: you tried more than once in Part 4 or 6; that is fine. `STALE` on a line: re-verify that unit as in Step 5.1.
 
@@ -4641,10 +4641,10 @@ harness migrate u-lzg --target targets/lzg
 **You should see.**
 
 ```text
-error: u-lzg holds main — stays C in this version
+error: u-lzg moves last: this piece is still C: u-decode
 ```
 
-**What it means.** A test program is a small program with its own `main()`, so it cannot test the piece that holds the program's `main()`. That piece waits for a later version of RuHarness, which will move the end of the program as a whole. The harness refused before any model call; nothing changed.
+**What it means.** A test program is a small program with its own `main()`, so it cannot test the piece that holds the program's `main()`: that piece is judged as the whole program instead, built by cargo alone, so it moves only when every other piece is in Rust. `u-decode` is still C here. The harness refused before any model call; nothing changed. (Once every other piece is in Rust, the same command asks the model for it, with no test program first.)
 
 **If you do not see that.** Anything starting `awaiting response:` means the harness is about to ask a model: that should not happen. Run `git status --short`; if it lists files, run `git restore targets/lzg`.
 
@@ -4766,14 +4766,14 @@ harness state status --target targets/lzg
 
 ### Answer
 
-Can a piece that calls another piece move? Yes, after the pieces it calls: `u-encode` went GREEN with `u-checksum`'s Rust linked in (Steps 7.11–7.12), and its verdict records the form and fingerprint of what it was checked with. When that Rust changed, `u-encode` went out of date and came back with one re-check (Steps 7.16–7.17). Only `u-lzg`, which holds `main()`, stays C in this version.
+Can a piece that calls another piece move? Yes, after the pieces it calls: `u-encode` went GREEN with `u-checksum`'s Rust linked in (Steps 7.11–7.12), and its verdict records the form and fingerprint of what it was checked with. When that Rust changed, `u-encode` went out of date and came back with one re-check (Steps 7.16–7.17). Only `u-lzg`, which holds `main()`, waits: it moves last, when every other piece is in Rust.
 
 ### Checkpoint
 
 - [ ] Step 7.6 ended GREEN, and the test program linked `1 C file(s) of the pieces it calls`.
 - [ ] Step 7.8 showed `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` with `_LZG_CalcChecksum`.
 - [ ] Step 7.11 printed 8 `[PASS]` lines; Step 7.12 showed `"kind": "rust"`.
-- [ ] Step 7.14 printed `error: u-lzg holds main — stays C in this version`.
+- [ ] Step 7.14 printed `error: u-lzg moves last: this piece is still C: u-decode`.
 - [ ] Step 7.16 showed `u-encode`'s `verdict=green (out of date: a piece it is checked with changed)`.
 - [ ] Step 7.18 showed `2 of 5 pieces in Rust` on `practice-lzg`.
 
