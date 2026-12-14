@@ -1767,6 +1767,23 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   6. To watch: one piece of 3,206 lines with `max_tokens = 16384` in the written
      settings: can a test program for 78 functions, then the Rust, come back in one
      answer each? This is the "file too big for one answer" case on the Later list.
+  **THE README, REWRITTEN 2026-12-14 (528d8e07)** on the person's words: the READMEs
+  "are so text heavy and hard to read. We want to make it fun and interactive." The
+  front is now: one sentence, a real cockpit screen (cmark, 19 of 19), the journey as
+  a mermaid diagram, four reasons in a small table, a five-minute try (three installs,
+  `harness doctor`, the cockpit on `targets/zopfli`, checked for real: it asks to
+  adopt, then Space), a table of doors, six questions that unfold, and the developer
+  reference (unchanged text) folded into five `<details>`. Not yet done in the same
+  spirit: the README the export writes into the Rust program's folder, `docs/README.md`
+  (an index, fine), the topic pages. Wait for the person's reaction before going on.
+  **FOUR AGENTS OUT when this was written (all Opus, medium):** the plan run to the
+  end (from 496c7b0e, harness-tui); accept settling how the program is run (from
+  b7f477cf, harness-oracle accept + harness-cli); the scanner's missed `main` with its
+  safety net (from 5d806688, harness-scan + harness-cli); the answer to cJSON's first
+  hand-off. Merge order when they report: read each diff, cherry-pick one at a time,
+  gates over the crates it touches plus harness-tui, push; then rebuild the three
+  programs into `~/code/ruharness-test-downloads/ruharness-bin/`, scan and plan cJSON
+  again (the start should get its piece), and go on with the cold run.
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
   install step for the three programs; cJSON (the person has the link,
   `https://github.com/DaveGamble/cJSON.git`, and has NOT said yes: no download).
