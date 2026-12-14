@@ -1048,7 +1048,13 @@ fn collect_functions_in(node: tree_sitter::Node, src: &[u8], file: &str, defs: &
             let at = defs.len();
             // A keyword "name" (`if( rc==0 ){` misread as a definition) is a
             // statement, not a function: never recorded, only searched.
-            let name = function_name(child, src).filter(|n| !C_KEYWORDS.contains(&n.as_str()));
+            // A macro word between the return type and the name split the
+            // head in two (`int CJSON_CDECL main(void)`): the part before is
+            // this definition's (see [`split_head`]).
+            let split = split_head(child, src);
+            let name = function_name(child, src)
+                .or_else(|| split.and_then(|_| name_read_as_type(child, src)))
+                .filter(|n| !C_KEYWORDS.contains(&n.as_str()));
             if let Some(name) = name {
                 let mut c = child.walk();
                 let mut is_static = child
@@ -1056,18 +1062,29 @@ fn collect_functions_in(node: tree_sitter::Node, src: &[u8], file: &str, defs: &
                     .any(|n| n.kind() == "storage_class_specifier" && text(n, src) == "static");
                 drop(c);
                 let mut signature = signature_of(child, src);
+                let mut start_row = child.start_position().row;
+                let end = child
+                    .child_by_field_name("body")
+                    .map_or(child.end_byte(), |b| b.start_byte());
                 // A first head folded into a parse error before this one:
                 // only what follows that head's parameters is this
                 // definition's (fix pass 4's check).
                 if let Some((folded_static, start)) = folded_head(child, src) {
                     is_static = folded_static;
-                    let end = child
-                        .child_by_field_name("body")
-                        .map_or(child.end_byte(), |b| b.start_byte());
                     signature = String::from_utf8_lossy(&src[start..end])
                         .split_whitespace()
                         .collect::<Vec<_>>()
                         .join(" ");
+                } else if let Some(head) = split {
+                    let mut c = head.walk();
+                    is_static |= head
+                        .children(&mut c)
+                        .any(|n| n.kind() == "storage_class_specifier" && text(n, src) == "static");
+                    signature = String::from_utf8_lossy(&src[head.start_byte()..end])
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    start_row = head.start_position().row;
                 }
                 let mut calls = BTreeSet::new();
                 collect_calls(child, src, &mut calls);
@@ -1077,7 +1094,7 @@ fn collect_functions_in(node: tree_sitter::Node, src: &[u8], file: &str, defs: &
                     is_static,
                     signature,
                     span: (
-                        (child.start_position().row + 1) as u32,
+                        (start_row + 1) as u32,
                         (child.end_position().row + 1) as u32,
                     ),
                     calls,
@@ -2424,6 +2441,98 @@ fn name_before_parameters(
     let word = text(*name, src);
     (name.kind() == "identifier" && text(*error, src).trim() == word && !C_KEYWORDS.contains(&word))
         .then(|| word.to_string())
+}
+
+/// The first half of a head the parser split at a macro word between the
+/// return type and the name (cJSON's `int CJSON_CDECL main(void)`, the cold
+/// run of 2026-12-14; `static int A B helper(void)`): it reads `int
+/// CJSON_CDECL` as a declaration whose `;` is missing, then the rest as a
+/// definition of its own — typed `main` with a parenthesized declarator
+/// `(void)` when one macro stands there, typed `B` when two do. That
+/// declaration: right before `def` (comments aside), its one declarator a
+/// plain name (or a pointer to one), nothing in it but specifiers and that
+/// name, no `typedef`, a
+/// missing `;` its end, and `def` typed by a bare name with no specifier of
+/// its own. `None` for every other shape: a real declaration ends with a
+/// `;`, so it never qualifies.
+fn split_head<'t>(def: tree_sitter::Node<'t>, src: &[u8]) -> Option<tree_sitter::Node<'t>> {
+    let mut head = def.prev_sibling()?;
+    while head.kind() == "comment" {
+        head = head.prev_sibling()?;
+    }
+    if head.kind() != "declaration" {
+        return None;
+    }
+    let mut c = head.walk();
+    let parts: Vec<tree_sitter::Node> = head.children(&mut c).collect();
+    let (last, rest) = parts.split_last()?;
+    if !(last.is_missing() && last.kind() == ";") {
+        return None;
+    }
+    let mut c = head.walk();
+    let declarators: Vec<tree_sitter::Node> =
+        head.children_by_field_name("declarator", &mut c).collect();
+    let [declarator] = declarators.as_slice() else {
+        return None;
+    };
+    // A pointer return type before the macros (`char * A B f(void)`) makes
+    // the declarator a pointer to the first macro word.
+    let mut word = *declarator;
+    while word.kind() == "pointer_declarator" {
+        word = word.child_by_field_name("declarator")?;
+    }
+    let shape_ok = word.kind() == "identifier"
+        && !C_KEYWORDS.contains(&text(word, src))
+        && rest.iter().all(|n| {
+            n.id() == declarator.id()
+                || matches!(
+                    n.kind(),
+                    "storage_class_specifier"
+                        | "type_qualifier"
+                        | "primitive_type"
+                        | "sized_type_specifier"
+                        | "type_identifier"
+                        | "struct_specifier"
+                        | "union_specifier"
+                        | "enum_specifier"
+                        | "macro_type_specifier"
+                        | "attribute_specifier"
+                        | "comment"
+                )
+        })
+        && !rest
+            .iter()
+            .any(|n| n.kind() == "storage_class_specifier" && text(*n, src) == "typedef");
+    // The definition's own head starts with the name it was given as a type.
+    let typed_by_name = def.child(0).is_some_and(|first| {
+        first.kind() == "type_identifier"
+            && def
+                .child_by_field_name("type")
+                .is_some_and(|t| t.id() == first.id())
+    });
+    (shape_ok && typed_by_name).then_some(head)
+}
+
+/// The name of a definition whose head [`split_head`] found split at one
+/// macro word: the parser took the name for the return type and the
+/// parameter list for a parenthesized declarator (`main` typed, `(void)`
+/// declared). `None` unless the definition is exactly that: a type name and
+/// one parenthesized plain name.
+fn name_read_as_type(def: tree_sitter::Node, src: &[u8]) -> Option<String> {
+    let name = def.child_by_field_name("type")?;
+    let declarator = def.child_by_field_name("declarator")?;
+    if name.kind() != "type_identifier" || declarator.kind() != "parenthesized_declarator" {
+        return None;
+    }
+    let mut c = declarator.walk();
+    let inside: Vec<tree_sitter::Node> = declarator
+        .named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .collect();
+    let [only] = inside.as_slice() else {
+        return None;
+    };
+    (only.kind() == "identifier").then(|| text(name, src).to_string())
 }
 
 /// Collect names appearing as direct (identifier) callees below `node`,
@@ -4005,5 +4114,185 @@ mod tests {
         let (facts, _) = CFrontend.scan_reporting(&target).expect("scan");
         let call = facts.refs.iter().find(|r| r.to == "hook").expect("call");
         assert!(!call.resolved, "{call:?}");
+    }
+
+    /// The definitions the scanner records in `src`, as (name, static,
+    /// signature, span).
+    fn heads_of(src: &str) -> Vec<(String, bool, String, (u32, u32))> {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_c::LANGUAGE.into())
+            .expect("grammar");
+        let tree = parser.parse(src, None).expect("parses");
+        let mut defs = Vec::new();
+        collect_functions(tree.root_node(), src.as_bytes(), "src/a.c", &mut defs);
+        defs.into_iter()
+            .map(|d| (d.name, d.is_static, d.signature, d.span))
+            .collect()
+    }
+
+    /// The cold run on cJSON (2026-12-14): `int CJSON_CDECL main(void)`, a
+    /// macro that expands to nothing between the return type and the name.
+    /// The parser read `int CJSON_CDECL` as a declaration missing its `;` and
+    /// `main (void)` as a definition typed `main`, so the scan found no
+    /// `main` and the program never got its last piece.
+    #[test]
+    fn a_main_after_a_macro_word_is_found() {
+        let t = TempTarget::new("macro-main", "[]");
+        t.write(
+            "src/test.c",
+            "#define CJSON_CDECL\nstatic int helper(void) { return 1; }\n\n\
+             int CJSON_CDECL main(void)\n{\n    return helper();\n}\n",
+        );
+        let target = TargetContext::load(&t.0).expect("target loads");
+        let (facts, _) = CFrontend.scan_reporting(&target).expect("scan");
+        let names: Vec<&str> = facts.symbols.iter().map(|s| s.name.as_str()).collect();
+        // No global named after the macro either.
+        assert_eq!(names, ["src/test.c::helper", "main"], "{:?}", facts.symbols);
+        let main = facts
+            .symbols
+            .iter()
+            .find(|s| s.name == "main")
+            .expect("main");
+        assert_eq!(main.visibility, "public");
+        assert_eq!(main.signature, "int CJSON_CDECL main(void)");
+        assert_eq!(main.span, (4, 7));
+        assert!(
+            facts
+                .refs
+                .iter()
+                .any(|r| r.from == "main" && r.to == "src/test.c::helper" && r.resolved),
+            "{:?}",
+            facts.refs
+        );
+    }
+
+    /// Every shape of one or more macro words between the return type and
+    /// the name is found under its own name, with its own visibility, its
+    /// span from the head's first line, and the head's text as written.
+    #[test]
+    fn macro_words_before_the_name_never_hide_the_function() {
+        let cases: [(&str, &str, bool, &str, (u32, u32)); 10] = [
+            (
+                "int CJSON_CDECL main(void)\n{\n    return 0;\n}\n",
+                "main",
+                false,
+                "int CJSON_CDECL main(void)",
+                (1, 4),
+            ),
+            (
+                "void WINAPI handler(int x) { }\n",
+                "handler",
+                false,
+                "void WINAPI handler(int x)",
+                (1, 1),
+            ),
+            (
+                "static int FORCE_INLINE helper(void) { return 1; }\n",
+                "helper",
+                true,
+                "static int FORCE_INLINE helper(void)",
+                (1, 1),
+            ),
+            (
+                "CJSON_PUBLIC(int) CJSON_CDECL f(const char *s) { return 0; }\n",
+                "f",
+                false,
+                "CJSON_PUBLIC(int) CJSON_CDECL f(const char *s)",
+                (1, 1),
+            ),
+            (
+                "CJSON_PUBLIC(int) CJSON_CDECL f(void) { return 0; }\n",
+                "f",
+                false,
+                "CJSON_PUBLIC(int) CJSON_CDECL f(void)",
+                (1, 1),
+            ),
+            (
+                "unsigned long MY_API count(void) { return 0; }\n",
+                "count",
+                false,
+                "unsigned long MY_API count(void)",
+                (1, 1),
+            ),
+            (
+                "char * MY_API name(void) { return 0; }\n",
+                "name",
+                false,
+                "char * MY_API name(void)",
+                (1, 1),
+            ),
+            (
+                "static int A B main(void) { return 0; }\n",
+                "main",
+                true,
+                "static int A B main(void)",
+                (1, 1),
+            ),
+            (
+                "static char * A B\nname(int x)\n{ return 0; }\n",
+                "name",
+                true,
+                "static char * A B name(int x)",
+                (1, 3),
+            ),
+            (
+                "int A /* why */ main(void) { return 0; }\n",
+                "main",
+                false,
+                "int A /* why */ main(void)",
+                (1, 1),
+            ),
+        ];
+        for (src, name, is_static, signature, span) in cases {
+            assert_eq!(
+                heads_of(src),
+                [(name.to_string(), is_static, signature.to_string(), span)],
+                "{src}"
+            );
+        }
+        // Two in a row, each its own.
+        let names: Vec<String> =
+            heads_of("int A f(void) { return 0; }\nstatic int A g(void) { return f(); }\n")
+                .into_iter()
+                .map(|(n, s, _, _)| format!("{n}{}", if s { " static" } else { "" }))
+                .collect();
+        assert_eq!(names, ["f", "g static"]);
+    }
+
+    /// The recovery invents nothing: a declaration, a prototype, an
+    /// initialised variable, a call-shaped macro with a block, a typedef
+    /// and a parenthesized name after a real declaration make no function;
+    /// a K&R definition is read as before.
+    #[test]
+    fn a_macro_word_recovery_invents_no_function() {
+        for src in [
+            "int a b;\n",
+            "int A main(void);\n",
+            "static int A B main(void);\n",
+            "int x = 3;\n",
+            "FOO(x) { return 0; }\n",
+            "int x;\nT (y) { return 0; }\n",
+            "typedef int A\nmain(void) { return 0; }\n",
+            "int x = 1\nmain(void) { return 0; }\n",
+        ] {
+            assert!(heads_of(src).is_empty(), "{src}: {:?}", heads_of(src));
+        }
+        assert_eq!(
+            heads_of("int f(x) int x; { return x; }\n"),
+            [(
+                "f".to_string(),
+                false,
+                "int f(x) int x;".to_string(),
+                (1, 1)
+            )]
+        );
+        // The globals see no variable named after the macro.
+        let got = globals_in(
+            "macro-word",
+            "int CJSON_CDECL main(void) { return 0; }\nint kept;\n",
+            "",
+        );
+        assert_eq!(got, pairs(&[("kept", "int kept")]));
     }
 }
