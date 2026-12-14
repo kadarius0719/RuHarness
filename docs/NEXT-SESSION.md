@@ -1668,43 +1668,72 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   "that folder is no longer there". Core functions for the cockpit:
   `export::{load_record, record_state, ExportState, proposed_folder, proposed_name,
   name_problem}`. Proved on the scratch copy (all four cases).
-  **P3a-2 WRITING THE FOLDER FROM THE COCKPIT: AT AN OPUS BUILDER when this is read, or
-  next.** A row after Inputs ("Program — not yet / to write / written / changed"), a
-  card, one act ("Write the Rust program to a folder") whose dialog shows the folder and
-  the name (the record's, else the proposals) with `f` and `n` to change them, the
-  status line ending with where the folder is, the tool's Next step after the
-  real-inputs step, the finished line ending "; written to <folder>". When it reports:
-  read the 80-column drawings, gates (many goldens move: a new row), push, then try it
-  with the headless driver on `$S/w11/cmark-map` (`--no-chat`).
-  *P3a-2 is at its builder since 2026-12-14 13:20 PST, from 7fdf5401.* Seen with
-  today's build on the finished scratch project (headless, `$S/w19/drive2`, closed):
-  `Inputs — all agree`, `✓19/19`, "All 8 steps done"; the tool's Next is still "Map the
-  features" (6 scenarios' features not mapped), which comes before the real-inputs
-  step in the order (`app.rs`, the tool's advice, step 5), and with Speed not set up
-  the step after the program will be "Write your workloads file". *Two things to
-  decide after P3a-2 lands:* (1) the end of a plan run could run the real-inputs check
-  and write the program by itself when a folder is known, so the journey's end is not
-  three more key presses; (2) turning the whole-program check on from the cockpit
-  (today the card sends the person to the guide's judge page, which since 2026-12-14
-  shows the two lines to add; a stranger should not have to edit a file by hand). (An
-  earlier worry here, that a hand edit is not scanned, was wrong: see above.)
-  Usage at 13:30 PST: weekly 40 % all models, 64 % Fable, reset 2026-12-16
-  21:00 UTC.
-  **A CHECK-UP COMMAND FOR A NEW USER, `harness doctor`: AT A SECOND OPUS BUILDER since
-  2026-12-14 14:15 PST, from 369febdb** (step 3 of "usable by others": starting is
-  easy). It needs no project; through the harness's own runner it checks the C
-  compiler, its memory checks, Rust under the pinned toolchain, C and Rust together (a
-  small C program calling a Rust function, built as the judge builds a piece), `nm`;
-  and says without failing: the safety box, the chat's program, the other two programs
-  and whether they are the same build. One line per thing (`ok` / `MISSING` / `note`)
-  with the way out, a last line "this computer is ready…" or "N things are missing…",
-  exit 0 or 1, `--json` events, nothing installed or left behind. Its scope: a new
-  module in harness-oracle, harness-cli, the docs; not harness-tui (the other builder
-  is there). When it reports: read its real output (with and without `cc` on PATH),
-  gates, push; then the cockpit can show the same findings at start (not built).
+  **P3a-2 WRITING THE FOLDER FROM THE COCKPIT: ON MAIN AND TRIED ON THE REAL SCRATCH
+  PROJECT (640a669d, bfb0ddba, 496c7b0e, 2026-12-14).** A row after Inputs ("Program —
+  not yet / to write / written / changed"), its card (where it would go or went, how to
+  build it there, which pieces changed since), one act "Write the Rust program to a
+  folder" whose dialog shows the folder and the name (the last write's while that
+  folder still holds the program, else the proposals) with buttons Write it `y`, Change
+  folder `f`, Change name `r` (a one-line typed field; `n` is Cancel in every dialog),
+  the tool's Next step after the real-inputs step, the finished line ending "; written
+  to ~/…". My two changes on top: the act's ending words say the outcome first with no
+  "; " ("written to ~/x", "not written: it differs from the C on a sample", "not
+  written: it does not build with cargo"), because the status line's cut keeps the
+  clause after the last "; " and the outcome was the part cut at 80 columns; and the
+  dialog says "The files written there last time are replaced." (no "export" on
+  screen). *Tried headless on `$S/w11/cmark-map`:* the row read "written", the dialog
+  showed the recorded folder and name, `y` wrote it in 7 s, the status line and the
+  card followed, `export.json` got the new date. *Left:* the Details pane shows the
+  command's own records of unknown kinds as raw lines (`[export] {…}` with its 80 file
+  names), as it does for other commands: worth a plain line instead one day.
+  **`harness doctor`, THE CHECK-UP: ON MAIN (b8b61d08, 4a28f6f3, 2026-12-14).** No
+  project needed. Through the harness's own runner, inside the safety box when there is
+  one: the C compiler, its memory checks (the judge's flags), Rust under the pinned
+  toolchain, C and Rust together (a Rust static library built as the judge builds a
+  piece, linked into a C program, run), `nm`; said without failing: the safety box, the
+  chat's program, the other two programs. `ok` / `MISSING` / `note` lines, a last line,
+  exit 0 or 1, `--json` events `doctor-check` and `doctor`. Real run here: nine lines,
+  2.8 s, nothing left behind; with no `cc` on PATH: MISSING with `xcode-select
+  --install`, the dependent checks "not checked", exit 1. It works in a fresh private
+  folder under the system's temporary folder (every sandbox profile forbids writing
+  under the harness's work folder). *Known limit:* "the same build" is told by file
+  dates (a program older than this `harness` gets a note to install it again), because
+  every crate says 0.1.0 and the cockpit has no `--version`; a false note when only
+  `harness` was rebuilt. A real build identity in the three programs is a later task.
+  Not run on Linux here (the tests are written to pass there; CI will say).
+  **AT AN OPUS BUILDER when this is read, or next: ONE PLAN RUN GOES TO THE END (from
+  496c7b0e).** A run with `y` that accepted a piece and finds the program finished after
+  its last green re-check goes on by itself: "Check on real inputs" (unless its report
+  is up to date and agreeing), then, when every run agrees, "Write the Rust program" to
+  the folder and name its opening dialog named (one new sentence there, shown only when
+  the queue holds the start and both are known: that sentence is the consent to write
+  outside the project). Differing inputs, a red or refused write, no name: the run ends
+  saying so and the Next step stays with the person. `l` never does either. When it
+  reports: read the 80-column drawings, the diff, gates, push, then try the end of a run
+  on a scratch copy if a cheap way exists (the run needs the chat; the tests fake it).
+  **NEXT DESIGN, MINE, NOT STARTED: no file edited by hand to turn the whole-program
+  check on.** Today `project accept` writes the tool's `harness.toml` and the person
+  must add `[oracle.whole_program] args = [...]` by hand (the map page and since today
+  the judge page say how); without it every piece is checked on its own only and the
+  start cannot move, which a stranger learns at the very end. Wanted: a command that
+  sets how the program is run on a file (validated flags, an empty list when it takes
+  only the file), offered at accept time and from the cockpit with the typed field the
+  Program row's dialog now has; perhaps a proposal read from the program's own usage
+  text. Read `docs/PROJECT-MAP-DESIGN.md` on accept and `project_accept.rs` first.
+  **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
+  install step for the three programs; cJSON (the person has the link,
+  `https://github.com/DaveGamble/cJSON.git`, and has NOT said yes: no download).
+  *Seen on the finished scratch project (headless):* `Inputs — all agree`, `✓19/19`,
+  "All 8 steps done"; the tool's Next is "Map the features" while its features are not
+  mapped, which comes before the real-inputs step in the order (`app.rs`, the tool's
+  advice, step 5); with Speed not set up the step after the program is "Write your
+  workloads file". (An earlier worry, that a hand edit is not scanned, was wrong: see
+  above.) Usage on 2026-12-14 midday: weekly 40 % all models, 64 % Fable, reset
+  2026-12-16 21:00 UTC.
   *Read on the person's own project 2026-12-14 (read only):* 18 pieces verified,
   `u-main` pending, the whole-program check on (`args = []`), their installed build is
-  old (3b2116b6): after a pull and a build `u-main` will read "ready — the last piece".
+  old (3b2116b6): after a pull and a reinstall `u-main` will read "ready — the last
+  piece".
   **THEN THE PERSON'S OWN LAST STEPS on `~/cmark-map` (18 of 18 there since 2026-12-13
   evening, only `u-main` left):** pull, build, open the cockpit: `u-main` reads "ready —
   the last piece"; Space migrates it through the chat; Accept; "Check on real inputs";

@@ -6216,3 +6216,23 @@ put back with their old date are judged green.
   the recorded folder only while that folder still holds this program's marker;
   otherwise it refuses and says what to type. The ledger travels with a project, so a
   record may come from another computer.
+- *Writing the program from the cockpit (640a669d, 496c7b0e).* A "Program" row after
+  Inputs, one act behind a dialog that shows the folder and the name and lets each be
+  changed in a one-line field. Two things decided in review. The act's ending words
+  put the outcome first and carry no second clause, because at 80 columns the status
+  line keeps what follows the last "; " and cut exactly the part that mattered. And
+  nothing on screen says "export": the person reads "written to a folder".
+- *A check-up before anything else, `harness doctor` (b8b61d08, 4a28f6f3).* Step
+  three of "usable by others" is that starting is easy: a stranger missing the C
+  compiler, its memory checks or the Rust toolchain should learn it in seconds, with
+  the line to type, not in the middle of a run. The rule that shaped it: every probe
+  goes through the harness's own runner, so a green check-up means a real run finds
+  the same tools; and it builds and runs only a few lines of its own, so it needs no
+  permission to run unboxed where there is no safety box. Whether the other two
+  programs are the same build is told by file dates for now; an identity built into
+  the three programs is the honest way and is not built.
+- *One run to the end (being built).* The person's rule is that a whole program runs
+  in one go. A plan run that accepts its pieces will go on to the real-inputs check
+  and the written folder by itself. The run may write outside the project only to the
+  folder its opening dialog named: that sentence is the consent, and a folder changed
+  later is not written to by the run.
