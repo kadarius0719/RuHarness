@@ -878,6 +878,178 @@ fn continue_needs_the_key_held_and_read() {
     assert!(!a.chat_answering("u-lib"), "a request waits for the person");
 }
 
+/// An answer in parts (a chat model's one tool call cannot carry a long
+/// one): the cockpit holds each part (`more: true`) after the hand-off's own
+/// checks, answers at once and asks the person nothing; parts come in
+/// order, each refusal saying what is held and leaving it; the last part
+/// is one ordinary Continue whose answer is the parts joined exactly. The
+/// parts stay held until the hand-off moves on (a Continue that did not
+/// file is answered again with the last call alone).
+#[test]
+fn an_answer_in_parts_is_held_then_asked_whole() {
+    let tmp = TmpDir::new("asks-parts");
+    let (mut a, log) = chat_app(None, "asks-parts", &tmp);
+    chat_record(&mut a, RED, "in-progress");
+    let gen = a.chat.gen;
+    a.asks.table.insert(
+        RED.into(),
+        HandOff {
+            key: "0123abcd".into(),
+            gen,
+            act: "Migrate u-lib".into(),
+            turn: Some(1),
+            unit: "u-lib".into(),
+        },
+    );
+    a.chat
+        .keys_read
+        .insert((gen, RED.into(), "0123abcd".into()));
+    let reply = "src/logic.rs\n```rust\n// ünïcödé ✓ 𝄞\nfn f() -> u8 { 1 }\n```\n";
+    let at = |n: usize| reply.char_indices().nth(n).unwrap().0;
+    let (one, two, three) = (&reply[..at(26)], &reply[at(26)..at(28)], &reply[at(28)..]);
+    assert!(!reply.is_char_boundary(at(26) + 1), "a cut before ï");
+    let part = |n: Option<u64>, text: &str, more: bool| {
+        let mut v = json!({"unit": "u-lib", "attempt": RED, "request_key": "0123abcd",
+                           "text": text});
+        if let Some(n) = n {
+            v["part"] = json!(n);
+        }
+        if more {
+            v["more"] = json!(true);
+        }
+        v
+    };
+    let held = |a: &App| a.asks.parts.get(RED).map(|p| p.held.parts).unwrap_or(0);
+    let nothing_asked = |a: &App| {
+        assert!(a.asks.shown().is_none() && a.asks.waiting.is_none());
+        assert!(!a.running, "nothing runs");
+    };
+    // The hand-off's own checks first, as for a whole answer: nothing held.
+    let mut wrong_key = part(Some(1), one, true);
+    wrong_key["request_key"] = json!("ffffffff");
+    ask(&mut a, "k1", "harness_answer", wrong_key);
+    assert!(wait_denial(&log, "k1").contains("waits on request 0123abcd"));
+    a.chat.held.insert("k2".into());
+    a.on_chat_event(
+        ChatEvent::Ask {
+            gen,
+            request_id: "k2".into(),
+            tool_use_id: None,
+            tool: "harness_answer".into(),
+            input: part(Some(1), one, true),
+            model: Some("claude-other-1".into()),
+        },
+        Instant::now(),
+    );
+    assert!(wait_denial(&log, "k2").contains("not the chat's"));
+    let mut other = part(Some(1), one, true);
+    other["attempt"] = json!("a-000000000999");
+    ask(&mut a, "k3", "harness_answer", other);
+    assert!(!wait_denial(&log, "k3").contains("held"));
+    assert!(a.asks.parts.is_empty());
+    // Out of order with nothing held.
+    ask(&mut a, "k4", "harness_answer", part(Some(2), two, true));
+    assert!(wait_denial(&log, "k4").contains("nothing of this reply is held: send part 1"));
+    // Part 1, then 2: held at once, nothing asked or run.
+    ask(
+        &mut a,
+        "p1",
+        "harness_answer",
+        part(Some(1), "a false start", true),
+    );
+    let held_result = |m: String| -> Value { serde_json::from_str(&m).unwrap() };
+    assert_eq!(
+        held_result(wait_denial(&log, "p1")),
+        json!({"held": {"parts": 1, "bytes": 13},
+               "next": "send part 2; send the last part without `more`"})
+    );
+    nothing_asked(&a);
+    assert!(transcript(&mut a).contains("the chat sent part 1 of its answer (13 bytes held)"));
+    ask(&mut a, "p1b", "harness_answer", part(Some(1), one, true));
+    assert_eq!(
+        held_result(wait_denial(&log, "p1b"))["held"]["bytes"],
+        one.len()
+    );
+    ask(&mut a, "p2", "harness_answer", part(Some(2), two, true));
+    assert_eq!(
+        held_result(wait_denial(&log, "p2"))["held"],
+        json!({"parts": 2, "bytes": at(28)})
+    );
+    nothing_asked(&a);
+    // Refused, what is held unchanged: a skipped part, a repeated one, the
+    // last call without `part`, an empty part.
+    let held_now = format!(
+        "2 parts ({} bytes) of this reply are held: send part 3, or part 1 to start the reply over",
+        at(28)
+    );
+    for (rid, args) in [
+        ("r1", part(Some(4), three, true)),
+        ("r2", part(Some(2), two, true)),
+        ("r3", part(Some(2), three, false)),
+    ] {
+        ask(&mut a, rid, "harness_answer", args);
+        assert!(wait_denial(&log, rid).contains(&held_now), "{rid}");
+        assert_eq!(held(&a), 2, "{rid}");
+    }
+    ask(&mut a, "r4", "harness_answer", part(None, three, false));
+    assert!(wait_denial(&log, "r4").contains(
+        "2 parts of this reply are held: send the last as part 3, or pass part 1 to send the \
+         whole reply anew"
+    ));
+    ask(&mut a, "r5", "harness_answer", part(Some(3), "", true));
+    assert!(wait_denial(&log, "r5").contains("part 3 is empty"));
+    assert_eq!(held(&a), 2);
+    nothing_asked(&a);
+    // The last part: one ordinary Continue, its answer the parts joined.
+    ask(&mut a, "c1", "harness_answer", part(Some(3), three, false));
+    let r = a.asks.shown().expect("a Continue that asks").clone();
+    assert!(r.continue_asks);
+    assert_eq!(r.tag().answer.as_deref(), Some(reply), "joined exactly");
+    let argv = strs(&r.pending.argv);
+    assert!(
+        argv.contains(&format!("--answer-bytes={}", reply.len())),
+        "{argv:?}"
+    );
+    assert!(
+        !argv
+            .iter()
+            .any(|x| x.starts_with("--part") || x.starts_with("--more")),
+        "{argv:?}"
+    );
+    // Still held while the hand-off waits (declined, or a run that filed
+    // nothing, is answered again by the last call alone).
+    assert_eq!(held(&a), 2);
+    a.asks.requests.clear();
+    ask(&mut a, "c2", "harness_answer", part(Some(3), three, false));
+    assert_eq!(a.asks.shown().unwrap().tag().answer.as_deref(), Some(reply));
+    a.asks.requests.clear();
+    // A whole answer (part 1, no `more`) starts over: what was held goes.
+    ask(
+        &mut a,
+        "c3",
+        "harness_answer",
+        part(Some(1), "whole", false),
+    );
+    assert_eq!(
+        a.asks.shown().unwrap().tag().answer.as_deref(),
+        Some("whole")
+    );
+    assert!(a.asks.parts.is_empty());
+    a.asks.requests.clear();
+    // The hand-off moves on to another request: the parts held go with it.
+    ask(&mut a, "p3", "harness_answer", part(Some(1), one, true));
+    assert_eq!(held(&a), 1);
+    a.asks.table.get_mut(RED).unwrap().key = "fedcba98".into();
+    a.chat
+        .keys_read
+        .insert((gen, RED.into(), "fedcba98".into()));
+    let mut next = part(Some(2), two, false);
+    next["request_key"] = json!("fedcba98");
+    ask(&mut a, "c4", "harness_answer", next);
+    assert!(wait_denial(&log, "c4").contains("nothing of this reply is held"));
+    assert!(a.asks.parts.is_empty());
+}
+
 /// Mutation-checked rules (§3.4): the continuation permission — granted by
 /// the confirmed act, used without a dialog once nothing modal is open and
 /// the person is quiet, held by Esc (a Continue that asks, settling anew),

@@ -22,6 +22,7 @@ pub mod inputs;
 pub mod load;
 pub mod model;
 pub mod pairs;
+pub mod parts;
 pub mod perfread;
 pub mod preflight;
 pub mod rust_program;

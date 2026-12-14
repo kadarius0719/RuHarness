@@ -17,6 +17,7 @@ use harness_core::attempts;
 use harness_core::TargetContext;
 use harness_tui::events::Event;
 use harness_tui::model::Snapshot;
+use harness_tui::parts::{self, Held, Step};
 use harness_tui::spawn::{self, ChildMsg, ChildSlot, Running};
 use serde_json::{json, Map, Value};
 use std::ffi::OsString;
@@ -92,13 +93,17 @@ struct InFlight {
 }
 
 /// A hand-off an act of this server posed, which `harness_answer` may
-/// answer: the attempt, its response file, and the act that resumes it.
+/// answer: the attempt, its response file, the act that resumes it, and
+/// the parts of its reply sent so far (`more: true`) — in memory only,
+/// never in a file nor the ledger (docs/CHAT-PANE-DESIGN.md §4.4, §R5);
+/// they go with the hand-off when it is spent, replaced or evicted.
 #[derive(Debug, Clone)]
 struct HandOff {
     attempt: String,
     response: PathBuf,
     argv: Vec<OsString>,
     posed: Posed,
+    held: Held,
 }
 
 /// The server.
@@ -582,6 +587,76 @@ impl<W: Write> Server<W> {
         }
     }
 
+    /// The hand-off a `harness_answer` call answers — one this server posed
+    /// for that attempt and target, awaiting the call's `request_key`,
+    /// answered by the model its attempt names — and that key; or why not.
+    fn answered(&self, args: &Map<String, Value>) -> Result<(usize, String), Refusal> {
+        let attempt = arg(args, "attempt").unwrap_or_default();
+        let target = self.target(args)?;
+        let Some(ix) = self
+            .hand_offs
+            .iter()
+            .position(|h| h.attempt == attempt && h.posed.target == target)
+        else {
+            return Err(Refusal::refused(
+                "no hand-off this server posed awaits for this attempt: repeat the call that \
+                 posed it (the same arguments resume the same attempt) and answer the hand-off \
+                 it returns. A hand-off this server did not pose — above all a pending unseeded \
+                 one, which belongs to the blind protocol — is never answered here",
+            ));
+        };
+        let h = &self.hand_offs[ix];
+        // The answer is for the request the caller read: the key the
+        // hand-off named, never whatever the attempt waits on next
+        // (docs/CHAT-PANE-DESIGN.md §3.4, §R SAFE-3).
+        let key = acts::request_key_of(&h.response.to_string_lossy()).map(str::to_string);
+        let Some(key) = key
+            .clone()
+            .filter(|k| arg(args, "request_key") == Some(k.as_str()))
+        else {
+            return Err(Refusal::refused(format!(
+                "this hand-off waits on request {}: answer that one (read it with \
+                 harness_request), with its `request_key`",
+                key.as_deref().unwrap_or("?")
+            )));
+        };
+        let expected = h.posed.answering_model.as_deref().unwrap_or_default();
+        if arg(args, "model") != Some(expected) {
+            return Err(Refusal::refused(format!(
+                "this hand-off is answered by the model its attempt names (`{expected}`), not by \
+                 another: if you are not that model, do not answer it"
+            )));
+        }
+        Ok((ix, key))
+    }
+
+    /// A part of a reply (`harness_answer` with `more: true`): held on its
+    /// hand-off, in memory only; nothing runs and no one is asked. The
+    /// result says what is held and what to send next.
+    fn hold_part(&mut self, args: &Map<String, Value>) -> Result<Value, Refusal> {
+        let (ix, _) = self.answered(args)?;
+        let step = parts::step(
+            &self.hand_offs[ix].held,
+            true,
+            args.get("part").and_then(Value::as_u64),
+            arg(args, "text").unwrap_or_default(),
+            acts::MAX_ANSWER_BYTES,
+        )
+        .map_err(Refusal::refused)?;
+        let Step::Hold(held) = step else {
+            // Never: a call with `more` is a part.
+            return Err(Refusal::refused(parts::held_words(
+                &self.hand_offs[ix].held,
+            )));
+        };
+        let result = json!({
+            "held": {"parts": held.parts, "bytes": held.text.len()},
+            "next": parts::next_words(&held),
+        });
+        self.hand_offs[ix].held = held;
+        Ok(result)
+    }
+
     /// The argv and the act of a call — or why not. `harness_answer`'s reply
     /// rides in the `Posed` for the spawn's stdin (`--answer=-`), never a
     /// file.
@@ -714,57 +789,44 @@ impl<W: Write> Server<W> {
                 Ok((argv, p))
             }
             "harness_answer" => {
-                let attempt = arg(args, "attempt").unwrap_or_default();
-                let target = self.target(args)?;
-                let Some(ix) = self
-                    .hand_offs
-                    .iter()
-                    .position(|h| h.attempt == attempt && h.posed.target == target)
-                else {
-                    return Err(Refusal::refused(
-                        "no hand-off this server posed awaits for this attempt: repeat the call \
-                         that posed it (the same arguments resume the same attempt) and answer \
-                         the hand-off it returns. A hand-off this server did not pose — above \
-                         all a pending unseeded one, which belongs to the blind protocol — is \
-                         never answered here",
-                    )
-                    .into());
+                let (ix, key) = self.answered(args)?;
+                // The last call of a reply sent in parts: the parts held,
+                // then this one, joined exactly as sent.
+                let text = arg(args, "text").unwrap_or_default();
+                let step = parts::step(
+                    &self.hand_offs[ix].held,
+                    false,
+                    args.get("part").and_then(Value::as_u64),
+                    text,
+                    acts::MAX_ANSWER_BYTES,
+                )
+                .map_err(Refusal::refused)?;
+                let (reply, fresh) = match step {
+                    Step::Whole { text, fresh } => (text, fresh),
+                    // Never: a call without `more` is the last.
+                    Step::Hold(held) => {
+                        return Err(Refusal::refused(parts::held_words(&held)).into())
+                    }
                 };
-                let h = self.hand_offs[ix].clone();
-                // The answer is for the request the caller read: the key the
-                // hand-off named, never whatever the attempt waits on next
-                // (docs/CHAT-PANE-DESIGN.md §3.4, §R SAFE-3).
-                let key = acts::request_key_of(&h.response.to_string_lossy()).map(str::to_string);
-                if key.is_none() || arg(args, "request_key") != key.as_deref() {
-                    return Err(Refusal::refused(format!(
-                        "this hand-off waits on request {}: answer that one (read it with \
-                         harness_request), with its `request_key`",
-                        key.as_deref().unwrap_or("?")
-                    ))
-                    .into());
-                }
-                let expected = h.posed.answering_model.as_deref().unwrap_or_default();
-                if arg(args, "model") != Some(expected) {
-                    return Err(Refusal::refused(format!(
-                        "this hand-off is answered by the model its attempt names (`{expected}`), \
-                         not by another: if you are not that model, do not answer it"
-                    ))
-                    .into());
-                }
-                self.preflight(&h.posed.target)?;
+                self.preflight(&self.hand_offs[ix].posed.target)?;
                 // Filed by the CLI (`--answer=-`, the reply on its stdin):
                 // harness-mcp writes nothing in the ledger, nor any file
                 // (docs/CHAT-PANE-DESIGN.md §4.4).
-                let input = acts::answer_input(arg(args, "text").unwrap_or_default())?;
+                let input = acts::answer_input(&reply)?;
+                // A whole reply (nothing held, or `part: 1`) starts it over:
+                // what was held goes. Joined parts stay held until the
+                // answer is spent, so a run that fails before filing it is
+                // answered again by repeating the last call only.
+                if fresh {
+                    self.hand_offs[ix].held = Held::default();
+                }
+                let h = self.hand_offs[ix].clone();
                 let mut argv = acts::strip_answer(&h.argv);
                 argv.push(OsString::from("--answer=-"));
                 // Its length frames it: a read cut short (this server killed
                 // mid-write) is refused, never filed (§R5 F2).
                 argv.push(OsString::from(format!("--answer-bytes={}", input.len())));
-                argv.push(OsString::from(format!(
-                    "--answer-key={}",
-                    key.unwrap_or_default()
-                )));
+                argv.push(OsString::from(format!("--answer-key={key}")));
                 // The hand-off stays remembered until the answer is spent: a
                 // run that fails before filing it (locked, refused,
                 // interrupted, a failed spawn) leaves it answerable again
@@ -801,6 +863,14 @@ impl<W: Write> Server<W> {
                 "running": {"tool": f.posed.tool, "argv": acts::argv_value(f.running.argv())},
             });
             return self.send(&rpc::result(&id, tool_result(busy, true)));
+        }
+        // A part of a reply: held at once, nothing spawned.
+        if tool == "harness_answer" && args.get("more").and_then(Value::as_bool) == Some(true) {
+            let (structured, is_error) = match self.hold_part(&args) {
+                Ok(v) => (v, false),
+                Err(r) => (r.to_value(), true),
+            };
+            return self.send(&rpc::result(&id, tool_result(structured, is_error)));
         }
         let (argv, mut posed) = match self.prepare(tool, &args) {
             Ok(v) => v,
@@ -947,6 +1017,17 @@ impl<W: Write> Server<W> {
         }
         hand_offs.retain(|h| std::fs::symlink_metadata(&h.response).is_err());
         if let Some((attempt, response)) = f.collected.awaited() {
+            // The same request awaited again (a run that failed before
+            // filing it): the parts of its reply held so far stay.
+            let held = hand_offs
+                .iter()
+                .find(|h| {
+                    h.attempt == attempt
+                        && h.posed.target == f.posed.target
+                        && h.response == Path::new(response)
+                })
+                .map(|h| h.held.clone())
+                .unwrap_or_default();
             hand_offs.retain(|h| !(h.attempt == attempt && h.posed.target == f.posed.target));
             if hand_offs.len() == MAX_HAND_OFFS {
                 hand_offs.remove(0);
@@ -961,6 +1042,7 @@ impl<W: Write> Server<W> {
                     answer: None,
                     ..f.posed.clone()
                 },
+                held,
             });
         }
         if f.cancelled {
@@ -1161,7 +1243,7 @@ mod tests {
         assert_eq!(params("harness_retry"), ["attempt", "unit"]);
         assert_eq!(
             params("harness_answer"),
-            ["attempt", "request_key", "text", "unit"]
+            ["attempt", "more", "part", "request_key", "text", "unit"]
         );
         assert_eq!(params("harness_map_questions"), ["batch", "page"]);
         assert_eq!(params("harness_map_answer"), ["batch", "model", "text"]);
@@ -1214,6 +1296,13 @@ mod tests {
                 "harness_answer",
                 json!({"unit": "u001-katajainen", "attempt": "a-000000000000",
                        "request_key": "0123abcd", "text": "fn f() {}"}),
+            ),
+            // A part too: the cockpit holds the parts of its chat's
+            // answers, never this server.
+            (
+                "harness_answer",
+                json!({"unit": "u001-katajainen", "attempt": "a-000000000000",
+                       "request_key": "0123abcd", "text": "fn f", "more": true, "part": 1}),
             ),
         ]
         .into_iter()
@@ -2283,6 +2372,256 @@ exit 1"#,
         let _ = std::fs::remove_dir_all(fake.parent().unwrap());
     }
 
+    /// A reply sent in parts (a chat model's one tool call cannot carry a
+    /// long one): each part with `more: true` passes the hand-off's checks,
+    /// is held in memory and answered at once — nothing spawned; parts come
+    /// in order (part 1 starts over), each refusal saying what is held and
+    /// leaving it as it was; the last part runs the act with the parts
+    /// joined byte for byte on the CLI's stdin. A run that fails before
+    /// filing keeps the parts (the last call alone is repeated); the spent
+    /// answer takes them with the hand-off.
+    #[test]
+    fn a_reply_in_parts_is_held_then_joined_and_resumed() {
+        let _guard = crate::policy::tests::TmpDir::new("parts");
+        let base = _guard.0.clone();
+        let t = crate::policy::tests::zopfli_copy(&base.join("root/zopfli"));
+        let traces = t.join("migration/units/u001-katajainen/traces/chat");
+        std::fs::create_dir_all(&traces).unwrap();
+        let response = traces.join("0123abcd.response.json");
+        let fake = fake_harness(
+            "parts",
+            &format!(
+                r#"echo "$@" >> "$0.argv"
+if [ -e "$0.lock" ]; then
+  rm "$0.lock"
+  echo '{{"k":"error","kind":"locked","message":"the ledger is locked"}}'
+  exit 1
+fi
+for a in "$@"; do
+  case "$a" in
+    --answer=-) cat > "$0.answered" ;;
+  esac
+done
+if [ -e "$0.answered" ]; then
+  echo '{{"k":"attempt","unit":"u","id":"a-00000000000a","outcome":"green","provider":"external","model":"m","promoted":false,"promotion":""}}'
+  exit 0
+fi
+echo '{{"k":"error","kind":"awaiting","message":"awaiting response: {r}"}}'
+echo '{{"k":"awaiting","attempt":"a-00000000000a","path":"{r}","resume":""}}'
+exit 1"#,
+                r = response.display()
+            ),
+        );
+        let mut cfg = config(fake.clone(), &["external"]);
+        cfg.target_roots = vec![base.join("root").canonicalize().unwrap()];
+        let mut s = Server::new(cfg, Vec::new(), ChildSlot::default(), Gate::default());
+        let steer = json!({"unit": "u001-katajainen", "from": "a-000000000001",
+                           "steer": "keep it", "model": "claude-opus-5-5",
+                           "target": t.to_string_lossy()});
+        assert!(say(&mut s, &call_line(1, "harness_steer", steer, None)).is_empty());
+        let seen = pump_until(&mut s, |m| response_to(m, 1).is_some());
+        let r = response_to(&seen, 1).unwrap();
+        let posed = structured(r)["awaiting"]["answer_with"]["arguments"].clone();
+        let argv_lines = || {
+            std::fs::read_to_string(format!("{}.argv", fake.display()))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        assert_eq!(argv_lines(), 1);
+        // The reply, with characters of two to four bytes; cut in four
+        // anywhere (on a character boundary: the JSON strings are UTF-8),
+        // two cuts inside a run of multi-byte characters.
+        let reply =
+            "src/logic.rs\n```rust\n// ünïcödé ✓ 𝄞 — “quoted”\nfn f() -> u8 { 1 }\n```\n".repeat(3);
+        let at = |n: usize| reply.char_indices().nth(n).unwrap().0;
+        let cuts = [0, at(26), at(28), at(90), reply.len()];
+        let piece = |i: usize| &reply[cuts[i]..cuts[i + 1]];
+        for cut in [cuts[1], cuts[2]] {
+            assert!(!reply.is_char_boundary(cut + 1), "a cut before ï and ö");
+        }
+        let part = |n: u64, text: &str, more: bool| {
+            let mut a = posed.clone();
+            a["text"] = json!(text);
+            a["part"] = json!(n);
+            if more {
+                a["more"] = json!(true);
+            }
+            a
+        };
+        let text_of = |r: &Value| {
+            structured(r)["error"]["message"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let held = |s: &Server<Vec<u8>>| {
+            let h = &s.hand_offs[0].held;
+            (h.parts, h.text.clone())
+        };
+        let schema = crate::tools::tools(&["external".to_string()])
+            .into_iter()
+            .find(|t| t.name == "harness_answer")
+            .unwrap()
+            .output_schema();
+        // The hand-off's own checks first, as for a whole answer: nothing
+        // held.
+        let mut other_target = part(1, piece(0), true);
+        other_target
+            .as_object_mut()
+            .unwrap()
+            .remove("target")
+            .unwrap();
+        let r = call(&mut s, 2, "harness_answer", other_target);
+        assert!(text_of(&r).contains("never answered here"), "{r}");
+        let mut other_key = part(1, piece(0), true);
+        other_key["request_key"] = json!("fedcba98");
+        let r = call(&mut s, 3, "harness_answer", other_key);
+        assert!(text_of(&r).contains("waits on request 0123abcd"), "{r}");
+        let mut other_model = part(1, piece(0), true);
+        other_model["model"] = json!("claude-sonnet-5");
+        let r = call(&mut s, 4, "harness_answer", other_model);
+        assert!(
+            text_of(&r).contains("answered by the model its attempt names"),
+            "{r}"
+        );
+        assert_eq!(held(&s), (0, String::new()));
+        // Out of order with nothing held, a part or the last call.
+        for (id, more) in [(5, true), (6, false)] {
+            let r = call(&mut s, id, "harness_answer", part(2, piece(1), more));
+            assert_eq!(r["result"]["isError"], true);
+            assert!(
+                text_of(&r).starts_with("nothing of this reply is held: send part 1"),
+                "{r}"
+            );
+        }
+        // A part with no number.
+        let mut unnumbered = part(1, piece(0), true);
+        unnumbered.as_object_mut().unwrap().remove("part");
+        let r = call(&mut s, 7, "harness_answer", unnumbered);
+        assert!(text_of(&r).contains("needs its number, `part`"), "{r}");
+        // Part 1: held, answered at once, nothing spawned.
+        let r = call(&mut s, 8, "harness_answer", part(1, "a false start", true));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        crate::tools::conforms(&schema, structured(&r)).unwrap();
+        assert_eq!(
+            structured(&r),
+            &json!({"held": {"parts": 1, "bytes": 13},
+                    "next": "send part 2; send the last part without `more`"})
+        );
+        assert!(s.in_flight.is_none(), "a part spawns nothing");
+        assert_eq!(argv_lines(), 1, "a part runs nothing");
+        // Part 1 again starts the reply over.
+        let r = call(&mut s, 9, "harness_answer", part(1, piece(0), true));
+        assert_eq!(structured(&r)["held"]["bytes"], piece(0).len());
+        let r = call(&mut s, 10, "harness_answer", part(2, piece(1), true));
+        assert_eq!(structured(&r)["held"]["parts"], 2);
+        let r = call(&mut s, 11, "harness_answer", part(3, piece(2), true));
+        assert_eq!(
+            structured(&r)["held"],
+            json!({"parts": 3, "bytes": cuts[3]})
+        );
+        assert_eq!(
+            structured(&r)["next"],
+            json!("send part 4; send the last part without `more`")
+        );
+        let three = (3, reply[..cuts[3]].to_string());
+        assert_eq!(held(&s), three);
+        // Refused, what is held unchanged: a repeated part (a retried
+        // call), a part skipped, the last call without `part`, an empty
+        // part, a part that would make the reply too long.
+        let held_now = format!(
+            "3 parts ({} bytes) of this reply are held: send part 4, or part 1 to start the \
+             reply over",
+            cuts[3]
+        );
+        for (id, args) in [
+            (12, part(3, piece(2), true)),
+            (13, part(5, piece(3), true)),
+            (14, part(3, piece(3), false)),
+        ] {
+            let r = call(&mut s, id, "harness_answer", args);
+            assert_eq!(r["result"]["isError"], true);
+            assert_eq!(text_of(&r), held_now, "{id}");
+            assert_eq!(held(&s), three, "{id}");
+        }
+        let mut last_unnumbered = part(4, piece(3), false);
+        last_unnumbered.as_object_mut().unwrap().remove("part");
+        let r = call(&mut s, 15, "harness_answer", last_unnumbered);
+        assert_eq!(
+            text_of(&r),
+            "3 parts of this reply are held: send the last as part 4, or pass part 1 to send \
+             the whole reply anew"
+        );
+        let r = call(&mut s, 16, "harness_answer", part(4, "", true));
+        assert!(text_of(&r).starts_with("part 4 is empty"), "{r}");
+        let over = "x".repeat(acts::MAX_ANSWER_BYTES - cuts[3] + 1);
+        let r = call(&mut s, 17, "harness_answer", part(4, &over, true));
+        assert!(
+            text_of(&r).starts_with(&format!(
+                "with part 4 the reply would be {} bytes, over the {}",
+                acts::MAX_ANSWER_BYTES + 1,
+                acts::MAX_ANSWER_BYTES
+            )),
+            "{r}"
+        );
+        assert_eq!(held(&s), three);
+        assert!(s.in_flight.is_none());
+        assert_eq!(argv_lines(), 1, "no refusal ran anything");
+        // The last part, its run failing before filing (the ledger
+        // locked): the parts stay held, so the last call alone is repeated.
+        std::fs::write(format!("{}.lock", fake.display()), "").unwrap();
+        assert!(say(
+            &mut s,
+            &call_line(18, "harness_answer", part(4, piece(3), false), None)
+        )
+        .is_empty());
+        let seen = pump_until(&mut s, |m| response_to(m, 18).is_some());
+        let r = response_to(&seen, 18).unwrap();
+        assert_eq!(structured(r)["error"]["kind"], "locked", "{r}");
+        assert_eq!(held(&s), three, "still held after a run that filed nothing");
+        assert!(say(
+            &mut s,
+            &call_line(19, "harness_answer", part(4, piece(3), false), None)
+        )
+        .is_empty());
+        let seen = pump_until(&mut s, |m| response_to(m, 19).is_some());
+        let r = response_to(&seen, 19).unwrap();
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert_eq!(structured(r)["attempt"]["outcome"], "green");
+        assert_eq!(
+            std::fs::read_to_string(format!("{}.answered", fake.display())).unwrap(),
+            reply,
+            "the parts joined exactly"
+        );
+        let argvs = std::fs::read_to_string(format!("{}.argv", fake.display())).unwrap();
+        let lines: Vec<&str> = argvs.lines().collect();
+        assert_eq!(lines.len(), 3, "the steer, the locked run, the answer");
+        let words: Vec<&str> = lines[2]
+            .strip_prefix(lines[0])
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "--answer=-".to_string(),
+                format!("--answer-bytes={}", reply.len()),
+                "--answer-key=0123abcd".to_string()
+            ]
+        );
+        assert!(
+            !argvs.contains("--more") && !argvs.contains("--part"),
+            "{argvs}"
+        );
+        // Spent: the hand-off and its parts are gone.
+        assert!(s.hand_offs.is_empty());
+        let r = call(&mut s, 20, "harness_answer", part(1, piece(0), true));
+        assert!(text_of(&r).contains("never answered here"), "{r}");
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(fake.parent().unwrap());
+    }
+
     /// A hand-off answered over several turns (§R4 CE-14): each answer run is
     /// the posing argv plus THAT answer only (the flags stripped every time,
     /// never repeated); a run that ends `answer-unused` still reports the
@@ -2349,9 +2688,22 @@ exit 1"#,
         };
         let r = run(&mut s, 1, "harness_steer", steer);
         assert_eq!(structured(&r)["awaiting"]["request_key"], k1);
-        let r = run(&mut s, 2, "harness_answer", answer(&r));
+        // The first answer in two parts; the hand-off of the next request
+        // holds nothing of it.
+        let mut first = answer(&r);
+        first["text"] = json!("src/logic");
+        first["more"] = json!(true);
+        first["part"] = json!(1);
+        let held = call(&mut s, 21, "harness_answer", first.clone());
+        assert_eq!(structured(&held)["held"]["parts"], 1, "{held}");
+        first["text"] = json!(".rs ...");
+        first["more"] = json!(false);
+        first["part"] = json!(2);
+        let r = run(&mut s, 2, "harness_answer", first);
         assert_eq!(structured(&r)["awaiting"]["request_key"], k2, "{r}");
         assert!(structured(&r).get("answer_unused").is_none(), "{r}");
+        assert_eq!(s.hand_offs.len(), 1);
+        assert_eq!(s.hand_offs[0].held, Held::default(), "a new request");
         let r = run(&mut s, 3, "harness_answer", answer(&r));
         assert_eq!(structured(&r)["answer_unused"], true, "{r}");
         assert_eq!(

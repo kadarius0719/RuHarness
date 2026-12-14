@@ -189,6 +189,29 @@ pub struct Permit {
     pub from: String,
 }
 
+/// The parts of the chat's answer held so far (`harness_answer` with
+/// `more: true`): in memory only, never in a file; good only while the
+/// hand-off table still holds the same key for the same chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartsHeld {
+    /// The chat generation that sent them.
+    pub gen: u64,
+    /// The request key they answer.
+    pub key: String,
+    /// The parts, joined as sent.
+    pub held: crate::parts::Held,
+}
+
+/// What a `harness_answer` call does with the parts held.
+enum AnswerPart {
+    /// No part in play: an ordinary answer.
+    Plain,
+    /// A part held: the chat's result, and the parts and bytes held.
+    Held(String, u64, usize),
+    /// The last call: the whole answer; `fresh` when it starts it over.
+    Whole(String, bool),
+}
+
 /// A chat act's outcome, waiting for the first read after its reap.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Owed {
@@ -217,6 +240,8 @@ pub struct Asks {
     pub waiting: Option<Request>,
     /// The chat hand-off table, by attempt.
     pub table: BTreeMap<String, HandOff>,
+    /// The parts of the chat's answers held so far, by attempt.
+    pub parts: BTreeMap<String, PartsHeld>,
     /// Continuation permissions, by attempt.
     pub permits: BTreeMap<String, Permit>,
     /// Outcomes the chat was not told, by generation (sent with the next
@@ -485,6 +510,7 @@ impl App {
     pub(super) fn chat_gen_ended(&mut self, gen: u64, now: Instant) {
         self.asks.end_permits(gen, "the chat ended");
         self.asks.table.retain(|_, h| h.gen != gen);
+        self.asks.parts.retain(|_, p| p.gen != gen);
         self.withdraw(|t| t.gen == gen, now);
         let (theirs, rest): (Vec<_>, Vec<_>) =
             self.asks.unsent.drain(..).partition(|(g, _)| *g == gen);
@@ -532,14 +558,41 @@ impl App {
         model: Option<String>,
         now: Instant,
     ) {
-        match self.chat_request(gen, &request_id, tool, input, model.as_deref()) {
-            Err(why) => {
-                self.chat.deny(&request_id, &refused(&why));
-                self.chat_line(T::Bad, format!("refused: {why}"));
-                // A refusal is the plan run's piece's trouble: not moved,
-                // the run goes on (docs/RUN-THE-PLAN-DESIGN.md, "Going on").
-                self.plan_run_refused(gen, why);
+        // An answer in parts: a part is held here at once (nothing asked,
+        // nothing run); the last call goes on as one whole answer.
+        let mut whole = None;
+        if tool == "harness_answer" {
+            match self.chat_answer_part(gen, input, model.as_deref()) {
+                Err(why) => return self.chat_refused(gen, &request_id, why),
+                Ok(AnswerPart::Held(result, parts, bytes)) => {
+                    self.chat.deny(&request_id, &result);
+                    self.chat_line(
+                        T::Dim,
+                        format!("the chat sent part {parts} of its answer ({bytes} bytes held)"),
+                    );
+                    return;
+                }
+                Ok(AnswerPart::Whole(text, fresh)) => {
+                    let mut joined = input.clone();
+                    joined["text"] = json!(text);
+                    whole = Some((joined, fresh));
+                }
+                Ok(AnswerPart::Plain) => {}
             }
+        }
+        let input = whole.as_ref().map_or(input, |(joined, _)| joined);
+        let request = self.chat_request(gen, &request_id, tool, input, model.as_deref());
+        // A whole answer (nothing held, or part 1) starts it over: what was
+        // held goes once it is taken. Joined parts stay held until the
+        // hand-off moves on, so a Continue declined or failed before filing
+        // is answered again by repeating the last call only.
+        if request.is_ok() && whole.as_ref().is_some_and(|(_, fresh)| *fresh) {
+            if let Some(attempt) = arg(input, "attempt") {
+                self.asks.parts.remove(attempt);
+            }
+        }
+        match request {
+            Err(why) => self.chat_refused(gen, &request_id, why),
             // One waiting Continue at a time: another permitted one asks
             // (review PRO-3) — never dropped unanswered.
             Ok(mut r) if r.tag().permitted && self.asks.waiting.is_some() => {
@@ -597,6 +650,79 @@ impl App {
                     ));
                 }
             }
+        }
+    }
+
+    /// A request of the chat's refused: the chat hears why, the transcript
+    /// says it.
+    fn chat_refused(&mut self, gen: u64, request_id: &str, why: String) {
+        self.chat.deny(request_id, &refused(&why));
+        self.chat_line(T::Bad, format!("refused: {why}"));
+        // A refusal is the plan run's piece's trouble: not moved, the run
+        // goes on (docs/RUN-THE-PLAN-DESIGN.md, "Going on").
+        self.plan_run_refused(gen, why);
+    }
+
+    /// A `harness_answer` call against the parts of the answer held for its
+    /// hand-off: none in play (an ordinary answer); a part (`more: true`)
+    /// that passes the hand-off's own checks first, then held; or the last
+    /// call, the parts and its text joined exactly as sent. A refusal says
+    /// what is held and what to send, and leaves it as it was.
+    fn chat_answer_part(
+        &mut self,
+        gen: u64,
+        input: &Value,
+        model: Option<&str>,
+    ) -> Result<AnswerPart, String> {
+        // Parts of a hand-off the table no longer holds (spent, moved on to
+        // another request, the chat ended) are gone.
+        let table = &self.asks.table;
+        self.asks.parts.retain(|a, p| {
+            table
+                .get(a)
+                .is_some_and(|h| h.gen == p.gen && h.key == p.key)
+        });
+        let more = input.get("more").and_then(Value::as_bool) == Some(true);
+        let part = input.get("part").and_then(Value::as_u64);
+        let attempt = arg(input, "attempt").unwrap_or_default();
+        let held = self
+            .asks
+            .parts
+            .get(attempt)
+            .filter(|p| p.gen == gen)
+            .map(|p| p.held.clone())
+            .unwrap_or_default();
+        if !more && part.is_none() && held.parts == 0 {
+            return Ok(AnswerPart::Plain);
+        }
+        let model = self.answering_model(model)?;
+        if let Some(e) = &self.last_load_error {
+            return Err(format!(
+                "the ledger could not be re-read ({e}) — the person presses g to read it again"
+            ));
+        }
+        let need = |key: &str| arg(input, key).ok_or_else(|| format!("`{key}` is missing"));
+        let (unit, key, text) = (need("unit")?, need("request_key")?, need("text")?);
+        self.chat_continue_check(gen, unit, attempt, key, &model)?;
+        match crate::parts::step(&held, more, part, text, MAX_ANSWER_BYTES)? {
+            crate::parts::Step::Hold(held) => {
+                let result = json!({
+                    "held": {"parts": held.parts, "bytes": held.text.len()},
+                    "next": crate::parts::next_words(&held),
+                })
+                .to_string();
+                let (parts, bytes) = (held.parts, held.text.len());
+                self.asks.parts.insert(
+                    attempt.to_string(),
+                    PartsHeld {
+                        gen,
+                        key: key.to_string(),
+                        held,
+                    },
+                );
+                Ok(AnswerPart::Held(result, parts, bytes))
+            }
+            crate::parts::Step::Whole { text, fresh } => Ok(AnswerPart::Whole(text, fresh)),
         }
     }
 
@@ -1135,20 +1261,20 @@ impl App {
             .join(format!("{key}.response.json"))
     }
 
-    /// The chat's Continue (§3.4): only for a chat-labelled attempt in
-    /// progress, whose request key the cockpit holds for THIS chat, which the
-    /// chat read whole, answered by the attempt's model, with an answer of
-    /// at most 512 KiB, whose key has no response yet. Its argv re-runs the
-    /// record's own shape with the answer on stdin.
-    fn chat_continue_argv(
+    /// A Continue's checks on its hand-off, the answer aside (a part of
+    /// it, `more: true`, passes them too): a chat-labelled attempt in
+    /// progress, whose request key the cockpit holds for THIS chat, which
+    /// the chat read whole, answered by the attempt's model, whose key has
+    /// no response yet, under a provider the cockpit allows. Its piece, its
+    /// record, and whether it is a try at the test program.
+    fn chat_continue_check(
         &self,
         gen: u64,
         unit: &str,
         attempt: &str,
         key: &str,
-        text: &str,
         model: &str,
-    ) -> Result<Pending, String> {
+    ) -> Result<(&crate::model::UnitView, &AttemptRecord, bool), String> {
         for id in [unit, attempt] {
             if !harness_core::plan::is_clean_segment(id) {
                 return Err(format!("{id:?} is not a plain id"));
@@ -1210,15 +1336,6 @@ impl App {
                 r.model
             ));
         }
-        if text.is_empty() {
-            return Err("the answer is empty".into());
-        }
-        if text.len() > MAX_ANSWER_BYTES {
-            return Err(format!(
-                "the answer is {} bytes; at most {MAX_ANSWER_BYTES}",
-                text.len()
-            ));
-        }
         if response_present(&self.chat_response(unit, attempt, key)) {
             return Err(format!(
                 "request {key} already has a response — the harness files it on the next resume"
@@ -1228,6 +1345,31 @@ impl App {
             return Err(format!(
                 "provider `{}` is not allowed — the person starts the cockpit with `--provider {}`",
                 r.provider, r.provider
+            ));
+        }
+        Ok((u, r, driver))
+    }
+
+    /// The chat's Continue (§3.4): its hand-off's checks
+    /// ([`App::chat_continue_check`]), with an answer of at most 512 KiB.
+    /// Its argv re-runs the record's own shape with the answer on stdin.
+    fn chat_continue_argv(
+        &self,
+        gen: u64,
+        unit: &str,
+        attempt: &str,
+        key: &str,
+        text: &str,
+        model: &str,
+    ) -> Result<Pending, String> {
+        let (u, r, driver) = self.chat_continue_check(gen, unit, attempt, key, model)?;
+        if text.is_empty() {
+            return Err("the answer is empty".into());
+        }
+        if text.len() > MAX_ANSWER_BYTES {
+            return Err(format!(
+                "the answer is {} bytes; at most {MAX_ANSWER_BYTES}",
+                text.len()
             ));
         }
         let mut rest = if driver {
@@ -2591,7 +2733,9 @@ fn outcome_message(o: &Owed, failed_read: Option<&str>) -> (String, String, T) {
     }
     if word == "awaiting" {
         body["next"] = json!(
-            "read the request whole with harness_request, then answer it with harness_answer"
+            "read the request whole with harness_request, then answer it with harness_answer \
+             (a long answer in parts: `more: true` and `part` from 1 on each part, each at most \
+             about 30 KiB, then the last part without `more`)"
         );
     }
     let mut omitted = BTreeMap::new();
