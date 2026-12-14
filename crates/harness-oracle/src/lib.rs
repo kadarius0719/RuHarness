@@ -80,6 +80,7 @@ mod boundary_run;
 mod capabilities;
 mod confine;
 mod deps;
+mod doctor;
 mod exec;
 mod export;
 mod featuremap;
@@ -105,7 +106,11 @@ mod unit_crate;
 mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
-pub use exec::{cancelled, kill_live_process_groups};
+pub use doctor::{
+    check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
+    Step,
+};
+pub use exec::{cancelled, kill_live_process_groups, missing_toolchain_sentence};
 pub use export::{
     export, ExportFailed, ExportOutcome, ExportProgress, ExportRequest, Exported, EXPORT_BUILD_DIR,
 };

@@ -65,6 +65,7 @@ project, `--tool <id>`; `harness <command> --help` lists every option.
 
 | Command | What it does |
 |---|---|
+| `doctor` | Checks this computer, before anything else and with no project: the C compiler, its memory checks (ASan/UBSan, the judge's flags), Rust under the pinned toolchain, a small C program calling a Rust staticlib built as the judge builds a piece, `nm`; exit 1 when one is missing, its line saying how to install it. Then, never failing: the sandbox, the chat's `claude`, and `harness-tui` and `harness-mcp`. It builds only its own few lines, in a temporary folder it removes, and changes nothing. Takes no `--target`. |
 | `scan` | Parses the C (tree-sitter) into `migration/facts.jsonl`: files with include edges, symbols with canonical ids and signatures, call refs. |
 | `plan` | Clusters files into units (cycles collapse into one), hashes each unit's include closure (`source_hash`), and reconciles `migration/plan.toml`: statuses, comments and unknown fields survive; order is re-derived from `depends_on`. |
 | `gen-driver <unit>` | Asks a model for the unit's differential driver, then validates it against the original C only: strict build, `driver-shape`, every symbol called, three identical runs, `-O0` == `-O2`, ASan/UBSan, mutation adequacy (broken copies of the C must change its output; equivalent mutants discarded). Green: `units/<id>/driver.c` + `driver-validation.json`. |

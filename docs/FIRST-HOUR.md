@@ -26,6 +26,12 @@ Build the `harness` program; it is done when the last line ends in `` (executabl
 ```bash
 cargo install --locked --path crates/harness-cli
 ```
+Check that everything is there (a few seconds); a line starting `doctor: MISSING` says what to install, and a `doctor: note` line is fine for this page.
+```bash
+harness doctor
+```
+Look for: `doctor: this computer is ready to migrate a C program` as the last line.
+
 Prove the tools work on the example that comes with RuHarness (about 20 seconds); the last line must read `verify: u001-katajainen GREEN — status set to verified`; the lines about trusting the folder are the harness asking once.
 ```bash
 harness state status --target targets/zopfli --adopt && harness verify u001-katajainen --target targets/zopfli

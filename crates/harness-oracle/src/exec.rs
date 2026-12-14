@@ -159,7 +159,7 @@ fn make_work_dir(dir: &Path) -> Result<PathBuf, Error> {
 
 /// The one sentence a tool run gives when rustup has no such toolchain
 /// (`RUSTUP_AUTO_INSTALL=0` makes it say so instead of downloading one).
-pub(crate) fn missing_toolchain_sentence(toolchain: &str) -> String {
+pub fn missing_toolchain_sentence(toolchain: &str) -> String {
     format!(
         "the Rust toolchain `{toolchain}` the harness pins its builds to is not installed, and \
          the harness never installs one: install it yourself with `rustup toolchain install \
@@ -168,7 +168,7 @@ pub(crate) fn missing_toolchain_sentence(toolchain: &str) -> String {
 }
 
 /// The toolchain rustup's `stderr` says is not installed, if it says so.
-fn missing_toolchain(stderr: &[u8]) -> Option<String> {
+pub(crate) fn missing_toolchain(stderr: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(stderr);
     text.lines().find_map(|line| {
         let rest = line.split("toolchain '").nth(1)?;

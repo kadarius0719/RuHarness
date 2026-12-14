@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod bench;
+mod doctor;
 mod drop_try;
 mod export;
 mod features;
@@ -146,6 +147,8 @@ impl Cmd {
                 | PerfCmd::Accept { target, .. } => project(&target.target),
             },
             Cmd::Bench { cmd } => bench::suite_root(cmd).map(|s| (s, adopt::Scope::Suite)),
+            // The check-up reads no project.
+            Cmd::Doctor => None,
         }
     }
 
@@ -185,7 +188,7 @@ impl Cmd {
                 | PerfCmd::Budget { target, .. }
                 | PerfCmd::Accept { target, .. } => target,
             },
-            Cmd::Project { .. } | Cmd::Bench { .. } => return None,
+            Cmd::Project { .. } | Cmd::Bench { .. } | Cmd::Doctor => return None,
         };
         target.tool.as_deref()
     }
@@ -231,6 +234,8 @@ fn open_ledger(
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Check that this computer has what a migration needs
+    Doctor,
     /// Scan the target and regenerate migration/facts.jsonl
     Scan {
         #[command(flatten)]
@@ -886,6 +891,7 @@ fn main() -> ExitCode {
 /// Run one command.
 fn run(cmd: Cmd) -> Result<u8> {
     match cmd {
+        Cmd::Doctor => doctor::cmd_doctor(),
         Cmd::Scan { target } => cmd_scan(target),
         Cmd::Plan { target } => cmd_plan(target),
         Cmd::Verify {

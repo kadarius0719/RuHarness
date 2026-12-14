@@ -678,13 +678,27 @@ harness --version
 harness 0.1.0
 ```
 
-**What it means.** When you type `harness`, Terminal runs the program you just built. Terminal looks for programs in a list of folders called the **PATH**; the Rust installer put `~/.cargo/bin` on it.
+**Run.** This checks, in a few seconds, that this Mac has everything a migration needs: the C compiler and its memory checks, Rust, the two working together, and the tools around them.
+
+```bash
+harness doctor
+```
+
+**You should see** nine lines starting `doctor:`. The first five start `doctor: ok —`, and the last one is:
+
+```text
+doctor: this computer is ready to migrate a C program
+```
+
+**What it means.** When you type `harness`, Terminal runs the program you just built. Terminal looks for programs in a list of folders called the **PATH**; the Rust installer put `~/.cargo/bin` on it. `harness doctor` then built and ran a few lines of C and Rust of its own, the way the judge does, and removed them again; it changed nothing on your Mac. A line starting `doctor: note —` is worth knowing but never stops you.
 
 **If you do not see that.**
 
 | You see | Do this |
 |---|---|
 | `harness not found` (or the same for the other two) | Run `source "$HOME/.cargo/env"`, or open a new Terminal window and run `cd ~/code/RuHarness`. Then run these boxes again. If it is still missing, redo Step 0.19. |
+| a line starting `doctor: MISSING —` | The line says what to install. Do that, then run `harness doctor` again. |
+| `error: unrecognized subcommand 'doctor'` | Your `harness` is older than this guide. Redo Steps 0.17–0.19. |
 
 Whenever you update RuHarness later, run Step 0.19 again (Part 10, "After updating RuHarness", gives the order). If you skip that, the cockpit keeps using the old `harness`.
 

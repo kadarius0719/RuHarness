@@ -341,6 +341,8 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
 - `harness inputs check [--target DIR]` — the all-C program and the program as it stands on
   many inputs, in every way it is run; writes `<ledger>/inputs-check.json`, changes no status
   or verdict; exit 10 when a run differs. See "Many real inputs" below.
+- `harness doctor` — a check-up of this computer; no target, no lock, nothing written; exit 1
+  when something a migration needs is missing. See "`harness doctor`" at the end.
 - `harness state status [--target DIR]` — the staleness detector: recomputes file
   hashes vs facts.jsonl, unit `source_hash` vs tree, verdict input digests vs tree;
   prints per-unit fresh/verified-but-stale/contradiction.
@@ -1441,6 +1443,8 @@ bump the version. Every value is the ledger's own, verbatim.
 | `awaiting` | `attempt` (null for triage), `path`, `resume` (the exact re-run command), `request_key` (the pending request's trace key, when the path names one) |
 | `inputs-progress` | `done`, `of` — runs of `inputs check` finished so far |
 | `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
+| `doctor-check` | `name`, `state` (`ok` / `MISSING` / `note`), `required`, `words` — one per check of `harness doctor`, in order (added 2026-12-14) |
+| `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `error` | `kind` (`locked` / `stale` / `awaiting` / `interrupted` / `answer-unused` / `answer-refused` / `harness`), `message`, `holder` (locked only) |
 
 The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
@@ -3745,3 +3749,57 @@ uses the folder only as its refusal's example, and never applies the name by its
 | `<ledger>/build/.export/**` | `export` (scratch) |
 | `<ledger>/export.json` | `export` |
 | `<dir>/**` listed in the marker, `<dir>/.ruharness-export` | `export` |
+
+# A check-up of this computer: `harness doctor` (2026-12-14; additive)
+
+```
+harness doctor [--json]
+```
+
+Says, before anything else, whether this computer has what a migration needs, so a missing tool
+is found in seconds instead of in the middle of a run. It takes no `--target`, reads no project,
+takes no lock, writes nothing to any ledger, installs and downloads nothing, and needs no
+`--allow-unsandboxed`: the only code it builds and runs is a few lines the harness itself writes.
+
+**The probes** (`harness_oracle::check_computer`, plain data; the words are the command line's).
+Each tool runs as a real run starts it: the runner's fixed environment, the pinned toolchain
+(`RUSTUP_TOOLCHAIN`, `RUSTUP_AUTO_INSTALL=0`), the work folder as its working folder, the tool
+sandbox profile where `sandbox-exec` exists, `[oracle] timeout_secs`'s default (120 s) as its
+limit; each program it builds runs under the run profile with only `PATH` and `TMPDIR`. A tool
+is looked for on the `PATH` a run gets (absolute entries outside the check-up's folder). What it
+builds is written in a fresh folder `ruharness-doctor-<pid>-<n>` (mode 0700) under the system's
+temporary folder, registered for the signal's cleanup and removed at the end on every way out;
+not under the work folder, which every sandbox profile denies writing.
+
+| # | Check (`name`) | Required | What it does |
+|---|---|---|---|
+| 1 | the C compiler (`c-compiler`) | yes | `cc --version`; its first line |
+| 2 | the C compiler's memory checks (`memory-checks`) | yes | a ten-line C program built with `-ffp-contract=off` and the sanitizer flags of verify's `sanitizers` check (`-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1`), run; it must exit 0 and print its one expected line |
+| 3 | Rust (`rust`) | yes | `cargo --version`, then `rustc --version` |
+| 4 | C and Rust together (`c-and-rust`) | yes | a three-line `extern "C"` function in a staticlib crate built as a piece is built (`cargo build --release --offline`, through the build guard), linked into a small C program that calls it (`cc -ffp-contract=off -O2`), run; it must print `2 + 3 = 5` |
+| 5 | the symbol reader (`nm`) | yes | `nm` with the judge's flags on what 4 (else 2) built; with nothing built, `nm --version` |
+| 6 | the safety box (`safety-box`) | no | `sandbox-exec` there or not |
+| 7 | the chat's program (`chat`) | no | `claude` on `PATH`, `claude --version` (outside the safety box, 10 s) |
+| 8 | the cockpit and the chat's helper (`cockpit`) | no | `harness-tui` and `harness-mcp`, next to this `harness`, else on `PATH`; each is "built before this harness" when its file is older than this `harness`'s, and `harness-mcp --version` (outside the safety box, 10 s) must say `harness-mcp <this version>` |
+
+2 is not checked without 1; 4 not without 1 and 3; such a check says `not checked: it needs the
+C compiler` (`… and Rust`) as a `note`, and is not counted.
+
+**Output.** One line per check in that order, `doctor: <state> — <the thing>: <the finding>`,
+`<state>` one of `ok`, `MISSING` (a required check that failed), `note` (said, never failing:
+the safety box off, `claude` missing, the other programs missing or built before, a check not
+run). What a tool printed is shown as at most three of its lines, each cut at 160 characters,
+every character `harness_core::text::unsafe_to_show` names written `?`. The way out: the C
+compiler and `nm` — `install Apple's developer tools: xcode-select --install` on a Mac, else
+`install clang or gcc (on Debian or Ubuntu: sudo apt install build-essential)`; the memory
+checks — `the judge builds the C with them to catch memory mistakes, and clang has them`; Rust —
+`install Rust from https://rustup.rs`, or for a pinned toolchain that is not installed the
+runner's own sentence; the other programs — `cargo install --locked --path crates/<program>`
+from the RuHarness folder. The last line: `doctor: this computer is ready to migrate a C
+program` (exit 0), or `doctor: 1 thing is missing; fix it and run harness doctor again` / `N
+things are missing; fix them …` (exit 1). A check-up that cannot be set up (no home folder) is
+an error, exit 1.
+
+**Events** (`--json`): every line as a `message`; one `doctor-check` per check (`name`, `state`,
+`required`, `words`: the line after `doctor: `), then `doctor` (`ready`, `missing`, `words`: the
+last line after `doctor: `). Added kinds: the stream stays v1.
