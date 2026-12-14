@@ -1,63 +1,184 @@
+<div align="center">
+
 # RuHarness
 
-RuHarness moves a program written in **C**, an older programming language, to **Rust**, a newer
-one that rules out a whole family of **memory mistakes** (a program reading or writing parts of the
-computer's memory it should not, a common cause of crashes and security holes). It moves one piece
-at a time, and proves each piece behaves the same as the C it replaces by running both and
-comparing what they print. An AI model may write the Rust; it never decides whether the Rust is
-right.
+**Move a C program to Rust, one piece at a time, and prove every piece.**
 
-- **Who it is for.** Anyone with a C program they want in Rust without reading every line of the
-  translation. A careful non-programmer can follow the guides.
-- **Where it runs.** A Mac. On Linux it runs only without its safety box (the *sandbox*, a
-  locked-down space for code a model wrote); Windows has not been tried.
-- **What it touches.** It adds one folder, `migration/`, inside the project, plus one small trust
-  file in your Library folder. Your C files are never changed.
+An AI may write the Rust. It never decides whether the Rust is right:<br>
+a judge runs the C and the Rust side by side and compares what they do.
 
-## Where to go
+[Try it](#try-it-in-five-minutes) · [How it works](#how-it-works) · [Pick your door](#pick-your-door) · [Questions](#questions-people-ask)
 
-- **Get it running in an hour** → [docs/FIRST-HOUR.md](docs/FIRST-HOUR.md): the tools, the
-  built-in example, mapping liblzg, migrating one unit, planting a bug.
-- **Move your own C program** → [docs/topics/map.md](docs/topics/map.md): point the harness at a
-  C project of yours, accept a program, work on it.
-- **Understand one part** → [docs/topics/](docs/topics/), seven short pages:
-  - [judge.md](docs/topics/judge.md): how the judge decides GREEN or RED
-  - [drivers.md](docs/topics/drivers.md): the small test programs the judge runs
-  - [cockpit.md](docs/topics/cockpit.md): the full-screen view on one page: the map, the journey, the keys
-  - [cockpit-reference.md](docs/topics/cockpit-reference.md): the rest of the cockpit: themes, `cockpit.toml`, the menus and dialogs, the chat, the log
-  - [features.md](docs/topics/features.md): named runs of the whole program, checked every time
-  - [speed.md](docs/topics/speed.md): timing the Rust against the C
-  - [map.md](docs/topics/map.md): mapping your own C project
-  - [models.md](docs/topics/models.md): who writes the Rust, and how to hand it a question
-- **Something went wrong** → the exit-code table [just below](#if-something-goes-wrong) and
-  [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)'s [Troubleshooting](docs/TESTING-GUIDE.md#troubleshooting).
+</div>
 
-The full walk with every screen is [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md); the ideas in
-full are [docs/TUTORIAL.md](docs/TUTORIAL.md).
+```text
+  Files                    u-xml · done
+│  ◂ Back to …ject view│ │All 8 steps done ✓                                           │
+│▾ cmark-…c-main ✓19/19│ │✓ u-xml done                                                 │
+│  ▾ Pieces (19)       │ │Next: Nothing to do here — next: map the features — press    │
+│    ▸ ✓ u-cm…type done│ │Space                                                        │
+│    ▸ ✓ u-buffer  done│ │                                                             │
+│    ▸ ✓ u-ho…ef_e done│ │This piece                                                   │
+│    ▸ ✓ u-ho…ml_e done│ │  1 exported function in 1 file — src/xml.c                  │
+│    ▸ ✓ u-node    done│ │                                                             │
+│    ▸ ✓ u-it…ator done│ │Where it stands                                              │
+│    ▸ ✓ u-sc…ners done│ │  Its Rust: from try a-bf13, written by a model in the chat ·│
+│    ▸ ✓ u-html    done│ │  the judge says green, up to date                           │
+│    ▸ ✓ u-utf8    done│ │  Which features run it: not known — map the features.       │
+│    ▸ ✓ u-ho…ml_u done│ │  Tries: 1 — 1 green (listed under its row in the tree)      │
+│    ▸ ✓ u-in…nces done│ │                                                             │
+│    ▸ ✓ u-blocks  done│ │Checks  ✓ same exports  ✓ allowed calls only                 │
+│    ▸ ✓ u-cmark   done│ │        ✓ test program shape  ✓ same outputs as C +3         │
+│    ▸ ✓ u-render  done│ │                                                             │
+│    ▸ ✓ u-co…mark done│ │Functions (1)  lines of C                                    │
+│    ▸ ✓ u-latex   done│ │  cmark_render_xml 21                                        │
+│    ▸ ✓ u-man     done│ │                                                             │
+│    ▸ ✓ u-xml     done│ │▸ C source (Tab to the View, then Enter)                     │
+│    ▸ ✓ u-main    done│ │                                                             │
+│  ▾ Features (6)      │ │                                                             │
+│      ⋯ Markdow…o html│ │                                                             │
+│      ⋯ Markdow…to xml│ │                                                             │
+└──────────────────────┘ └─────────────────────────────────────────────────────────────┘
+```
 
-## If something goes wrong
+<p align="center"><i>A real screen: cmark, the CommonMark reference program, with all 19 of its pieces moved to Rust.</i></p>
 
-`echo "exit=$?"`, run right after a command, prints its exit code:
+## How it works
+
+```mermaid
+flowchart LR
+    A([Your C project]) --> B[Map it<br/>find its programs]
+    B --> C[Plan it<br/>cut it into pieces]
+    C --> D[Test program<br/>pins down what the C does]
+    D --> E[Rust<br/>a model writes it]
+    E --> F{The judge<br/>same as the C?}
+    F -- no, try again --> E
+    F -- yes --> G[Accepted]
+    G -- next piece --> D
+    G -- last piece --> H[Whole program<br/>on real inputs]
+    H --> I([A Rust program<br/>cargo build])
+```
+
+| | |
+|---|---|
+| 🧩 **One piece at a time** | The program keeps working the whole way: the pieces already in Rust run together with the pieces still in C. |
+| ⚖️ **A judge, not a promise** | Every piece is built both ways and run on the same inputs. A difference is a red, shown with the bytes that differ. |
+| 🛟 **Your C is never touched** | Everything goes into one folder, `migration/`, inside your project. Delete it and nothing happened. |
+| 📦 **It ends in something real** | A folder of plain Rust that builds with `cargo build`, with no C compiler, and a note saying what was checked. |
+
+## Try it in five minutes
+
+On a Mac, with Apple's developer tools and [Rust](https://rustup.rs) installed:
+
+```bash
+git clone https://github.com/kadarius0719/RuHarness.git ~/code/RuHarness && cd ~/code/RuHarness
+```
+
+```bash
+cargo install --locked --path crates/harness-cli && cargo install --locked --path crates/harness-tui && cargo install --locked --path crates/harness-mcp
+```
+
+```bash
+harness doctor
+```
+
+`harness doctor` looks at your computer and says, line by line, what is there and what is missing, with the line to type for anything missing. When it ends with `this computer is ready to migrate a C program`, open the cockpit on the example that comes with the download:
+
+```bash
+harness-tui --target targets/zopfli
+```
+
+It first asks whether to trust the example's results that came with the download: type `y` and Enter. Then press **Space**. The cockpit always shows the next step, and Space takes it. `?` is help, `i` explains whatever is selected, `q` leaves.
+
+<details>
+<summary><b>Rather type commands than use the cockpit?</b></summary>
+
+Everything the cockpit does is a `harness` command. [docs/FIRST-HOUR.md](docs/FIRST-HOUR.md) walks through them by hand: map a small real project, move one piece, then break it on purpose and watch the judge catch it.
+
+</details>
+
+## Pick your door
+
+| I want to… | Go here |
+|---|---|
+| 🚀 get it running and move one piece myself | [The first hour](docs/FIRST-HOUR.md) |
+| 🗺️ move my own C program | [Mapping your project](docs/topics/map.md) |
+| ⚖️ know how the judge decides green or red | [The judge](docs/topics/judge.md) |
+| 🖥️ find my way around the cockpit | [The cockpit on one page](docs/topics/cockpit.md), then [the rest of it](docs/topics/cockpit-reference.md) |
+| 🧪 name the runs that must keep working | [Features](docs/topics/features.md) |
+| ⏱️ time the Rust against the C | [Speed](docs/topics/speed.md) |
+| 🤖 choose who writes the Rust | [Models](docs/topics/models.md) |
+| 🔬 understand the small test programs | [Test programs](docs/topics/drivers.md) |
+| 🔧 fix something that went wrong | [Troubleshooting](docs/TESTING-GUIDE.md#troubleshooting) |
+
+The long walk with every screen is [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md); the ideas in full are [docs/TUTORIAL.md](docs/TUTORIAL.md). Nobody has to read either first.
+
+## Questions people ask
+
+<details>
+<summary><b>Does the AI decide whether the Rust is right?</b></summary>
+
+No. A model writes the Rust, and that is all it does. The judge is ordinary code with no model in it: it builds the C and the Rust, runs both on the same inputs, and compares. Green means they agreed on everything it tried. Red comes with the first difference.
+
+</details>
+
+<details>
+<summary><b>What does "the same as the C" mean exactly?</b></summary>
+
+For each run: how it ended (its exit code), what it printed, and the files it left behind. Each piece is checked on its own with a small test program, then inside the whole program, then on your own named runs (features), and at the end on as many real input files as you give it.
+
+What it does not prove: that the Rust is right on inputs nobody tried. The judge says so itself, and [its page](docs/topics/judge.md) says what each check can and cannot show.
+
+</details>
+
+<details>
+<summary><b>What do I end up with?</b></summary>
+
+A folder of its own, outside your project, holding the program in Rust. `cargo build --release` there gives you the program, with no C compiler involved. Its README says what was checked and how many runs agreed with the C.
+
+</details>
+
+<details>
+<summary><b>Has it worked on a real program?</b></summary>
+
+Yes. On cmark, the reference program for CommonMark (Markdown), all 19 pieces were moved, the program's start among them. The result builds with cargo alone and gave the same output as the C on 21,606 runs over 831 real input files.
+
+It is young. The programs it has moved so far are small command-line tools; the next ones will find things it cannot read yet, and it is built to say so rather than guess.
+
+</details>
+
+<details>
+<summary><b>Where does it run, and what does it touch?</b></summary>
+
+- **Where.** A Mac. On Linux it runs only without its safety box (a locked-down space for running code a model wrote). Windows has not been tried.
+- **What it touches.** One folder, `migration/`, inside the project, plus one small trust file in your Library folder. Your C files are never changed.
+- **Who it is for.** Anyone with a C program they want in Rust without reading every line of the translation. A careful non-programmer can follow the guides.
+
+</details>
+
+<details>
+<summary><b>Something went wrong. Now what?</b></summary>
+
+`echo "exit=$?"`, typed right after a command, prints its exit code:
 
 | Code | Meaning |
 |---|---|
-| `0` | success, or GREEN |
-| `1` | the harness refused or stopped with an error (the message says why); also "waiting for an answer" at a hand-off |
+| `0` | success, or green |
+| `1` | the harness refused or stopped (the message says why); also "waiting for an answer" at a hand-off |
 | `2` | the command was typed wrong |
-| `10` | the judge said RED |
+| `10` | the judge said red |
 | `130` | you stopped it with Ctrl-C, and it stopped everything it had started; run it again |
 
-For any other line, the guide's [Troubleshooting](docs/TESTING-GUIDE.md#troubleshooting) says what
-to do, and its [Known quirks](docs/TESTING-GUIDE.md#known-quirks-in-this-version) lists the few
-out-of-date messages.
+For any other line, [Troubleshooting](docs/TESTING-GUIDE.md#troubleshooting) says what to do, and [Known quirks](docs/TESTING-GUIDE.md#known-quirks-in-this-version) lists the few out-of-date messages.
 
----
+</details>
 
-**Reference: look things up here; a newcomer can stop reading here.** Newcomers: look things up in
-the tutorial's friendly [appendix](docs/TUTORIAL.md#16-appendix-reference) instead; the tables
-below are written for developers.
+## For developers
 
-## Command reference
+The tables below are reference, written for people working on or scripting the harness. Open what you need.
+
+<details>
+<summary><b>Command reference</b></summary>
 
 Every command is `harness <command>`; `cargo run -p harness-cli -- <command>` is the same program
 run from the source. Each takes `--target <folder>` (default: the current folder) and, on a mapped
@@ -109,7 +230,10 @@ no reads of your home folder, writes confined to the build folder, scrubbed envi
 and the symbol-set check rejects a candidate exporting more than the unit's symbols or a pre-main
 constructor.
 
-## The cockpit (`harness-tui`)
+</details>
+
+<details>
+<summary><b>The cockpit (<code>harness-tui</code>)</b></summary>
 
 ```bash
 harness-tui --target targets/zopfli
@@ -140,7 +264,10 @@ The chat's safety rule: the chat is your own Claude Code, reading the project th
 `harness-mcp --cockpit`, with no tool that writes. Every act it wants waits until you review it in
 the same armed dialog as any act; it is labelled `requester: chat`, never scored (docs/CHAT-PANE-DESIGN.md).
 
-## The ledger in chat (`harness-mcp`)
+</details>
+
+<details>
+<summary><b>The ledger in chat (<code>harness-mcp</code>)</b></summary>
 
 A stdio MCP server (the Model Context Protocol: how an agent runtime such as Claude Code calls
 outside tools). It reads the ledger as data and poses labelled review acts (`harness_status`,
@@ -171,7 +298,10 @@ file tools (best effort: a shell can still write any file), in `.claude/settings
 { "permissions": { "deny": ["Edit(/targets/**/migration/**)", "Bash(harness *)", "Bash(cargo run -p harness-cli *)"] } }
 ```
 
-## Project status and benchmark
+</details>
+
+<details>
+<summary><b>Project status and benchmark</b></summary>
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -200,7 +330,10 @@ behaviour, excused with disclosure (`unmarked-UB`); an FFI-boundary bug, closed 
 training cutoff), **not comparable** to the First TRACTOR Evaluation Report; see
 targets/tractor/README.md.
 
-## Repository layout and working on the harness
+</details>
+
+<details>
+<summary><b>Repository layout and working on the harness</b></summary>
 
 ```text
 crates/harness-core/    fact model, schemas, plan, verdicts, observer, risk, planner, adoption
@@ -236,6 +369,8 @@ committed. Every dependency is justified in DECISIONS.md ([docs/AGENT-BRIEFING.m
 clap, anyhow, signal-hook, libc, ureq (provider HTTP); the cockpit adds ratatui (on crossterm),
 similar, tree-sitter-highlight and unicode-width. Working on RuHarness: the briefing first, then
 docs/NEXT-SESSION.md and DECISIONS.md's last entries.
+
+</details>
 
 ## License
 
