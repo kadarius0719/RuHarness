@@ -53,7 +53,17 @@ Then the piece reads `✓ done`, and the next piece starts at step 6.
 With the chat on, the tool row offers `Run the plan — N pieces, one after another`: Space and `y`
 run steps 6, 7 and 8 for every piece in turn (each green try accepted through Accept's own
 checks), and re-check at the end every piece not yet checked on the program as it then stands
-(those it accepted, and those due a re-check from before the run). While a run is offered, its
+(those it accepted, and those due a re-check from before the run). When it accepted a piece
+itself and the program is then finished, it goes on by itself: it checks the whole program on real
+inputs and, when every run agrees, writes the program to the folder its dialog named (`With y,
+once the last piece is accepted the program is also checked on real inputs and, when every run
+agrees, written to ~/cmark-rust as cmark (a folder of its own, outside this project).`, shown
+only when the run holds the program's start and a folder and a name can be proposed). The status
+line says `checking on real inputs`, then `writing the Rust program`; the end line and the run's
+card add `831 real-input runs agree with the C. The program is written to ~/cmark-rust: build it
+there with cargo build --release.`, or why it was not written (`3 of 831 real-input runs differ:
+the program was not written.`, a sample that differs, a folder refused with the way out), and
+the Next step offers what is left. While a run is offered, its
 line is the tool row's Next step even when pieces are due a re-check: the run's end takes them.
 Each piece gets a new chat (`— a new chat for u-node (piece 4 of 17) —` in the chat pane; the
 earlier pieces' lines stay above it). One piece's trouble never ends the run: a piece that cannot

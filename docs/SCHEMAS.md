@@ -1410,7 +1410,10 @@ program can check it, it ends the same way with the model's own reason, when it 
 a bare exit code is said only when the project records nothing better of the act's try),"secs":<seconds of its chat's turns>,
 "usd":<dollars of usage>} (both when the run has them), … in the run's order],"ended":{"at":
 "<RFC 3339 UTC, milliseconds>","stopped":<false: it reached its end>,"words":"<its end or stop
-line, as the status line and the diary got it>"}}`. `ended` is absent while the run is on; a
+line, as the status line and the diary got it>","end":["<one sentence>", …] (optional: what a
+run that finished the program said after its pieces — its check on real inputs, the program
+written or why not — shown under the card's head; absent otherwise, and ignored by a cockpit
+that does not know it)}}`. `ended` is absent while the run is on; a
 record without it, read at the start, is a run the cockpit did not live to finish. It is written
 whole each time — a temporary file in `build/` (created new, owner-only, `O_NOFOLLOW`), then
 renamed over it — when the run starts, whenever a piece is accepted, goes green or is not moved,
