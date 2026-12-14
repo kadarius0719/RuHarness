@@ -252,6 +252,111 @@ pub fn still_c_refusal(main: &str, still: &[String]) -> String {
     )
 }
 
+/// The files of `facts` whose compiled object the project map under `root`
+/// says defines `main` (the compiler's word: [`crate::planner::built_symbols`],
+/// which holds only files compiled `"ok"` whose size still matches), sorted.
+/// `None` when there is no map or it cannot be read.
+pub fn mains_in_map(root: &Path, facts: &crate::Facts) -> Option<Vec<String>> {
+    let built = crate::planner::built_symbols(root).ok()??;
+    Some(
+        facts
+            .files
+            .iter()
+            .filter(|f| {
+                built
+                    .functions
+                    .get(&f.path)
+                    .is_some_and(|names| names.contains("main"))
+            })
+            .map(|f| f.path.clone())
+            .collect(),
+    )
+}
+
+/// A program whose start no piece holds: the scan found no `main`, so the
+/// plan made no piece for it and the program can never be finished.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartGap {
+    /// The files the project map says define `main` (empty when the map
+    /// does not say).
+    pub files: Vec<String>,
+    /// The sentence `plan` and `state status` say, after their prefix.
+    pub words: String,
+}
+
+/// The program's start, when no piece of `plan` holds it and the harness
+/// knows the target is a program: the map says a file of it defines `main`
+/// (`map_mains`, from [`mains_in_map`]), or, without that word, the tool is
+/// a program (`tool` a `t-` id). `None` when a piece holds `main`, for a
+/// library tool (`l-`), and for a folder-form target the map says nothing
+/// of (it may be a library).
+pub fn start_gap(
+    plan: &Plan,
+    tool: Option<&str>,
+    map_mains: Option<&[String]>,
+) -> Option<StartGap> {
+    if plan.units.iter().any(Unit::holds_main) || tool.is_some_and(|t| t.starts_with("l-")) {
+        return None;
+    }
+    const AFTER: &str = "the other pieces can still move, but the program cannot be finished \
+                         until this is fixed";
+    match map_mains {
+        Some(files) if !files.is_empty() => {
+            let shown: Vec<String> = files.iter().map(|f| crate::text::safe_line(f)).collect();
+            let (says, there) = match shown.as_slice() {
+                [one] => (format!("{one} defines"), "there"),
+                many => (format!("{} define", many.join(", ")), "in them"),
+            };
+            Some(StartGap {
+                files: files.to_vec(),
+                words: format!(
+                    "no piece holds the program's start: the map says {says} main, but the scan \
+                     found no definition of it — the harness could not read how it is written \
+                     {there}; {AFTER}"
+                ),
+            })
+        }
+        _ if tool.is_some_and(|t| t.starts_with("t-")) => Some(StartGap {
+            files: Vec::new(),
+            words: format!(
+                "no piece holds the program's start: this tool is a program, but the scan found \
+                 no definition of main — the harness could not read how it is written; {AFTER}"
+            ),
+        }),
+        _ => None,
+    }
+}
+
+/// Most names one line of [`scan_missed_words`] shows before "and N more".
+pub const MAX_MISSED_NAMED: usize = 5;
+
+/// `harness scan`'s line for a file whose object, the project map says,
+/// defines functions the scan did not find (`missing`, not empty): "x.c:
+/// the compiler made 2 functions the scan did not find: a, b — code in them
+/// will not get a piece".
+pub fn scan_missed_words(file: &str, missing: &[String]) -> String {
+    let shown: Vec<String> = missing
+        .iter()
+        .take(MAX_MISSED_NAMED)
+        .map(|n| crate::text::safe_line(n))
+        .collect();
+    let more = missing.len().saturating_sub(MAX_MISSED_NAMED);
+    let names = if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        shown.join(", ")
+    };
+    let (n, s, it) = match missing.len() {
+        1 => (1, "", "it"),
+        n => (n, "s", "them"),
+    };
+    format!(
+        "{}: the compiler made {n} function{s} the scan did not find: {names} — code in {it} \
+         will not get a piece",
+        crate::text::safe_line(file)
+    )
+}
+
 /// `name` as Rust names the crate (`-` as `_`), refused unless it is a
 /// plain crate name: an ASCII letter or `_` first, then letters, digits,
 /// `_` and `-`. It goes into the manifest and the root's source as it is.
@@ -603,5 +708,80 @@ use u_blocks_rs as _;\n";
         assert!(write_harness_files("u-main", &crate_dir, "m\n", "r\n", None).is_err());
         assert!(!other.join("main.rs").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A plan of one unit holding `symbols`.
+    fn plan_of(symbols: &str) -> Plan {
+        Plan::parse(
+            Path::new("plan.toml"),
+            &format!(
+                "schema_version = 1\n[[unit]]\nid = \"u-a\"\nstatus = \"pending\"\n\
+                 symbols = [{symbols}]\n"
+            ),
+        )
+        .expect("plan")
+    }
+
+    /// The cJSON cold run (2026-12-14): a program whose `main` the scan
+    /// could not read got no piece for it, and nothing said so. The gap is
+    /// said with the map's file when the map knows it, without it for a
+    /// program tool, never for a library or when a piece holds `main`.
+    #[test]
+    fn a_program_start_no_piece_holds_is_said_when_the_harness_knows_it() {
+        let lib = plan_of("\"helper\"");
+        let mains = vec!["test.c".to_string()];
+        let gap = start_gap(&lib, Some("t-test"), Some(&mains)).expect("said");
+        assert_eq!(gap.files, mains);
+        assert_eq!(
+            gap.words,
+            "no piece holds the program's start: the map says test.c defines main, but the scan \
+             found no definition of it — the harness could not read how it is written there; \
+             the other pieces can still move, but the program cannot be finished until this is \
+             fixed"
+        );
+        // A folder-form target the map knows is a program too.
+        assert!(start_gap(&lib, None, Some(&mains)).is_some());
+        // No map, or a map that does not say: by the tool's kind only.
+        for no_word in [None, Some(&[][..])] {
+            let gap = start_gap(&lib, Some("t-test"), no_word).expect("said");
+            assert!(gap.files.is_empty());
+            assert!(
+                gap.words
+                    .starts_with("no piece holds the program's start: this tool is a program"),
+                "{}",
+                gap.words
+            );
+            assert!(start_gap(&lib, None, no_word).is_none());
+            assert!(start_gap(&lib, Some("l-lib"), no_word).is_none());
+        }
+        // A library is never a program, whatever the map says.
+        assert!(start_gap(&lib, Some("l-lib"), Some(&mains)).is_none());
+        // A piece holds main: nothing to say.
+        let whole = plan_of("\"helper\", \"main\"");
+        assert!(start_gap(&whole, Some("t-test"), Some(&mains)).is_none());
+        // Two files: both named.
+        let two = vec!["a.c".to_string(), "b.c".to_string()];
+        let gap = start_gap(&lib, Some("t-test"), Some(&two)).expect("said");
+        assert!(
+            gap.words.contains("the map says a.c, b.c define main")
+                && gap.words.contains("written in them;"),
+            "{}",
+            gap.words
+        );
+    }
+
+    #[test]
+    fn the_scans_missed_functions_are_one_bounded_line() {
+        assert_eq!(
+            scan_missed_words("test.c", &["main".to_string()]),
+            "test.c: the compiler made 1 function the scan did not find: main — code in it will \
+             not get a piece"
+        );
+        let seven: Vec<String> = (1..=7).map(|k| format!("f{k}")).collect();
+        assert_eq!(
+            scan_missed_words("x.c", &seven),
+            "x.c: the compiler made 7 functions the scan did not find: f1, f2, f3, f4, f5 and 2 \
+             more — code in them will not get a piece"
+        );
     }
 }

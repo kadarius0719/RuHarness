@@ -4167,12 +4167,16 @@ mod tests {
         );
     }
 
+    /// One shape: its source, then the name, static, signature and span the
+    /// scanner records for it.
+    type Case = (&'static str, &'static str, bool, &'static str, (u32, u32));
+
     /// Every shape of one or more macro words between the return type and
     /// the name is found under its own name, with its own visibility, its
     /// span from the head's first line, and the head's text as written.
     #[test]
     fn macro_words_before_the_name_never_hide_the_function() {
-        let cases: [(&str, &str, bool, &str, (u32, u32)); 10] = [
+        let cases: [Case; 10] = [
             (
                 "int CJSON_CDECL main(void)\n{\n    return 0;\n}\n",
                 "main",

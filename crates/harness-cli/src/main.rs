@@ -1104,11 +1104,78 @@ fn cmd_scan(target: TargetArg) -> Result<u8> {
         facts.refs.len(),
         ledger.facts_path().display()
     ));
+    scan_against_map(&ctx, &facts);
     out(format!(
         "scan: next, cut the code into units: `{}`",
         hint(&ctx, "plan")
     ));
     Ok(0)
+}
+
+/// The scan checked against the compiler: for each scanned file the project
+/// map holds (compiled, unchanged since), the external functions its object
+/// defines that the scan did not find, one bounded line per file (and a
+/// `scan-missed` event). No map, or one that cannot be read: nothing said
+/// (`plan` says the map's trouble).
+fn scan_against_map(ctx: &TargetContext, facts: &Facts) {
+    let Ok(Some(built)) = planner::built_symbols(&ctx.root) else {
+        return;
+    };
+    for file in &facts.files {
+        let Some(made) = built.functions.get(&file.path) else {
+            continue;
+        };
+        let scanned: Vec<String> = facts
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "function" && s.file == file.path && s.visibility == "public")
+            .map(|s| s.name.clone())
+            .collect();
+        let missing = planner::not_scanned(&scanned, made);
+        if missing.is_empty() {
+            continue;
+        }
+        out(format!(
+            "scan: {}",
+            harness_core::program::scan_missed_words(&file.path, &missing)
+        ));
+        #[derive(serde::Serialize)]
+        struct MissedEvent<'a> {
+            k: &'static str,
+            file: &'a str,
+            functions: &'a [String],
+        }
+        report::event(&MissedEvent {
+            k: "scan-missed",
+            file: &file.path,
+            functions: &missing,
+        });
+    }
+}
+
+/// Say, once, that no piece holds the program's start when the harness
+/// knows the target is a program (`harness_core::program::start_gap`):
+/// `prefix` the command's (`plan`, `status`), and a `no-program-start`
+/// event. A warning only: nothing is refused.
+fn say_start_gap(ctx: &TargetContext, facts: &Facts, plan_doc: &Plan, prefix: &str) {
+    let mains = harness_core::program::mains_in_map(&ctx.root, facts);
+    let Some(gap) =
+        harness_core::program::start_gap(plan_doc, ctx.tool.as_deref(), mains.as_deref())
+    else {
+        return;
+    };
+    out(format!("{prefix}: {}", gap.words));
+    #[derive(serde::Serialize)]
+    struct GapEvent<'a> {
+        k: &'static str,
+        files: &'a [String],
+        words: &'a str,
+    }
+    report::event(&GapEvent {
+        k: "no-program-start",
+        files: &gap.files,
+        words: &gap.words,
+    });
 }
 
 /// Scan `ctx` and write `facts.jsonl` (the body of `harness scan`).
@@ -1244,7 +1311,12 @@ fn cmd_plan(target: TargetArg) -> Result<u8> {
         }
     }
     out(format!("plan: execution order: {order_line}"));
-    let plan_doc = Plan::load(&Ledger::of(&ctx).plan_path())?;
+    let ledger = Ledger::of(&ctx);
+    let plan_doc = Plan::load(&ledger.plan_path())?;
+    // The plan was just made from these facts: they load.
+    if let Ok(facts) = Facts::load(&ledger.facts_path()) {
+        say_start_gap(&ctx, &facts, &plan_doc, "plan");
+    }
     if let Some(next) = plan_next_step(&ctx, &plan_doc) {
         out(format!("plan: next, {next}"));
     }
@@ -1745,6 +1817,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         "status: {}",
         harness_core::status::program_line(&ledger, &plan_doc, &no_test)
     ));
+    // A program whose start the scan could not read: no piece will ever
+    // hold it, said where the person reads where the program stands.
+    say_start_gap(&ctx, &facts, &plan_doc, "status");
     // Where the program was exported, and whether it still stands as
     // written: only when an export left its record.
     if let Some(line) = harness_core::status::export_line_now(&ctx) {

@@ -1448,6 +1448,8 @@ bump the version. Every value is the ledger's own, verbatim.
 | `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
 | `doctor-check` | `name`, `state` (`ok` / `MISSING` / `note`), `required`, `words` — one per check of `harness doctor`, in order (added 2026-12-14) |
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
+| `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
+| `no-program-start` | `files` (the files the map says define `main`; empty when it does not say), `words` — `harness plan` and `state status`, once, when no piece holds the program's start (added 2026-12-14) |
 | `error` | `kind` (`locked` / `stale` / `awaiting` / `interrupted` / `answer-unused` / `answer-refused` / `harness`), `message`, `holder` (locked only) |
 
 The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
@@ -3806,3 +3808,42 @@ an error, exit 1.
 **Events** (`--json`): every line as a `message`; one `doctor-check` per check (`name`, `state`,
 `required`, `words`: the line after `doctor: `), then `doctor` (`ready`, `missing`, `words`: the
 last line after `doctor: `). Added kinds: the stream stays v1.
+
+# What the scan missed: the compiler's word (2026-12-14; additive)
+
+The scanner reads C without the preprocessor, so a shape it cannot read hides a function from
+the facts, and a function the facts lack gets no piece. Found on cJSON's `test.c` (`int
+CJSON_CDECL main(void)`, read since): the program's `main` was missing, `harness plan` made no
+piece for it, and nothing said so. Two warnings now say it where the person can act. Neither
+refuses anything, writes anything or changes an exit code.
+
+**`harness scan`.** When the project map (`migration/map/project-map.json`) holds a scanned
+file — compiled `"ok"`, its size unchanged since (`harness_core::planner::built_symbols`, the
+plan's own read) — the external functions its object defines are compared with the external
+functions the scan found in it. Each name the compiler made and the scan did not find is a
+gap (`harness_core::planner::not_scanned`), unless one prefix the build puts in front of the
+scanned names explains them all, as the plan reads such a rename. One line per file with a gap,
+in the facts' file order, after the summary line:
+`scan: test.c: the compiler made 1 function the scan did not find: main — code in it will not
+get a piece` (`… made 7 functions … : f1, f2, f3, f4, f5 and 2 more — code in them …`: at most
+five names, `harness_core::program::scan_missed_words`). A name the scan found that the
+compiler did not make is never said (code under an inactive `#if`). No map, or one that cannot
+be read: nothing is said.
+
+**`harness plan` and `harness state status`.** When no unit of the plan holds `main` and the
+harness knows the target is a program, one line (`plan: …`, after the execution order;
+`status: …`, after the program line), `harness_core::program::start_gap`:
+- the map says files of the target's facts define `main` (`harness_core::program::mains_in_map`):
+  `no piece holds the program's start: the map says test.c defines main, but the scan found no
+  definition of it — the harness could not read how it is written there; the other pieces can
+  still move, but the program cannot be finished until this is fixed` (several files: `a.c, b.c
+  define main`, `… written in them; …`);
+- else, for a program tool (a `t-` id): `no piece holds the program's start: this tool is a
+  program, but the scan found no definition of main — the harness could not read how it is
+  written; …` (the same ending);
+- else (a library tool, `l-`, whatever the map says; a folder-form target the map says
+  nothing of): nothing.
+
+**Events** (`--json`): every line as a `message`; `scan-missed` (`file`, `functions`) per file
+with a gap; `no-program-start` (`files`, `words`: the line after `plan: ` or `status: `). Added
+kinds: the stream stays v1.

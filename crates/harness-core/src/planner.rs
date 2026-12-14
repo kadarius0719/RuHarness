@@ -282,6 +282,29 @@ pub fn keep_built(units: &mut [ComputedUnit], built: &BTreeMap<String, BTreeSet<
     }
 }
 
+/// The functions one compiled file defines (`built`, the project map's
+/// word) that the scan did not find among its external functions
+/// (`scanned`), sorted — unless one prefix the build puts in front of the
+/// scanned names explains them all, as [`keep_built`] reads it (those get
+/// their piece under the built name). A name the scan found that the
+/// compiler did not make is not one (code under an inactive `#if`).
+pub fn not_scanned(scanned: &[String], built: &BTreeSet<String>) -> Vec<String> {
+    let known: BTreeSet<&str> = scanned.iter().map(String::as_str).collect();
+    let missing: Vec<String> = built
+        .iter()
+        .filter(|n| !known.contains(n.as_str()))
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        return missing;
+    }
+    let defined: BTreeSet<&str> = built.iter().map(String::as_str).collect();
+    if prefix_rename(scanned, &defined, &missing).is_some() {
+        return Vec::new();
+    }
+    missing
+}
+
 /// The rename a build flag makes certain (lz4's `-DXXH_NAMESPACE=LZ4_`
 /// puts `LZ4_` in front of every xxhash function): source name to built
 /// name, for the renamed functions only, when exactly one prefix `P`
@@ -1474,5 +1497,25 @@ mod tests {
         assert_eq!(got.needed["a.c"], want);
         assert!(got.needed["b.c"].is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The scan's cross-check against the compiler: what the object defines
+    /// and the scan did not find, sorted; a name only the scan has is no
+    /// gap; a prefix the build puts on every renamed name explains them.
+    #[test]
+    fn what_the_compiler_made_and_the_scan_did_not_find() {
+        let names = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
+        let set = |v: &[&str]| -> BTreeSet<String> { v.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            not_scanned(&names(&["helper"]), &set(&["main", "helper"])),
+            ["main"]
+        );
+        assert!(not_scanned(&names(&["a", "only_under_if"]), &set(&["a"])).is_empty());
+        assert!(not_scanned(
+            &names(&["XXH32", "XXH64"]),
+            &set(&["LZ4_XXH32", "LZ4_XXH64"])
+        )
+        .is_empty());
+        assert_eq!(not_scanned(&names(&[]), &set(&["b", "a"])), ["a", "b"]);
     }
 }
