@@ -5997,10 +5997,20 @@ piece's status.
 
 **Proof.** On the scratch copy of the person's cmark: 123 runs with no setup, all agreeing;
 with the 708 test examples copied into `inputs/`, 831 runs, all agreeing.
+- *The ways matter as much as the inputs.* cmark has no features file, so those 831 runs
+  were one way each (`cmark FILE`, HTML). With a features file of 25 scenarios (five
+  output formats, five option sets) the same command ran 21,606 runs (831 inputs, 26
+  ways) in 11 minutes on a busy machine: all agreeing. A project without a features
+  file is checked thinly, and nothing on screen says so yet.
+- *It finds a planted bug and names the piece.* One byte changed in `u-houdini_html_e`'s
+  Rust (`&gt;` written as `&Gt;`): on 60 inputs, 30 of 1,560 runs differ, exit code
+  red, and "It goes away when u-houdini_html_e is C again": the right piece of 18,
+  found in a minute. The piece and the report were put back.
 
 **Left, each waiting for a real case.** How a piece is repaired from a difference (most
 likely the failing input becomes a features scenario, so the piece's own verify sees it);
-the cockpit row "Real inputs" (next to build); inputs the chat extracts from a project's
-own test files; generated variants of inputs; the project's other programs, its test
+the cockpit row "Real inputs" (next to build); a word on screen when a project has no
+features file, and how long a run will take (an estimate from the first runs); inputs
+the chat extracts from a project's own test files; generated variants of inputs; the project's other programs, its test
 executables, linked with the Rust pieces, which is what a library needs; a change to the
 C alone does not make the report read out of date.

@@ -1556,7 +1556,10 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   (`cmark FILE`, HTML only) where the hand-run script ran 25 (five output formats, five
   option sets): the ways come from the features file, so a project without one is
   checked thinly. A features file with those 25 ways was written on the scratch copy
-  and the check re-run (result: see `$S/w14/ic3.log`, record it here and in DECISIONS).
+  and the check re-run: 21,606 runs (831 inputs, 26 ways), all agreeing, 11 minutes on
+  a busy machine. A planted one-byte bug in `u-houdini_html_e` was found (30 of 1,560
+  runs differ) and the piece named, of 18, in a minute (both in DECISIONS 2026-12-13;
+  the scratch copy keeps the features file, the piece and the report were put back).
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes
