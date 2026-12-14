@@ -1731,6 +1731,42 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   part (after the plan-run builder is merged): the project view's accept shows the
   trial's line, and a tool whose check is off gets an early Next step with the typed
   field, not a sentence at the end.
+  **THE COLD RUN ON cJSON, STARTED 2026-12-14 (the person said yes: "yes go ahead and
+  clone cJSON and go at it. Make it the best program").** The clone, untouched:
+  `~/code/ruharness-test-downloads/cJSON` (commit 6d9f244, MIT). The working copy a
+  stranger would have: `~/code/ruharness-test-downloads/cjson-map` (no `.git`); the
+  three programs used, copied from the build of 496c7b0e:
+  `~/code/ruharness-test-downloads/ruharness-bin/`; every command there runs with
+  `RUHARNESS_ADOPTED=~/code/ruharness-test-downloads/cjson-adopted.toml` so the
+  person's own trust file is not touched. Rule for hand-offs in this run: the Opus
+  agent answers from the request's content alone (no other file, nothing compiled),
+  as a model behind an API would. *Done so far:* check-up ok; map (27 programs, 7
+  libraries, 14 s); the build stated with no flags; `project accept t-test` (test.c +
+  cJSON.c); the whole-program lines added by hand (`args = []`); scan; plan: ONE
+  piece, `u-cJSON` (cJSON.c: 3,206 lines, 78 public functions); the test program's
+  hand-off is at an Opus agent (`units/u-cJSON/driver-traces/ffe8b23d`), then
+  `harness gen-driver u-cJSON --tool t-test --target . --provider external --model
+  claude-opus-5-5` again, then `harness migrate u-cJSON … --promote`.
+  *What a stranger would have hit, in order (each is work to do):*
+  1. The map prints 290 lines; most are about a test framework the project carries
+     in `tests/unity/` (files that do not compile, names defined twice). The one
+     thing the person needs (which program to pick) is buried.
+  2. The cockpit's project view lists 47 programs flat, most of them tests and that
+     framework's examples; nothing says "this project is a library; to migrate it,
+     pick a program that uses it: t-test".
+  3. The build step opens `vi` on a file, although this project needs no flags at
+     all (every wanted program links under the guess). Wanted: when the guess
+     already links, one key confirms "no flags", and the map runs again by itself.
+  4. A REAL BUG: the scan does not see `int CJSON_CDECL main(void)` (a macro name
+     between the type and `main`), so the plan has no piece for the program's
+     start, says "0 of 1 piece", and nothing warns; the program could never be
+     finished or written out. The map knows the file defines `main` (it reads the
+     compiled object). AT AN OPUS BUILDER (harness-scan), with a cross-check so a
+     start the map knows and the scan misses is said loudly.
+  5. The whole-program lines by hand (the accept builder is fixing it).
+  6. To watch: one piece of 3,206 lines with `max_tokens = 16384` in the written
+     settings: can a test program for 78 functions, then the Rust, come back in one
+     answer each? This is the "file too big for one answer" case on the Later list.
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
   install step for the three programs; cJSON (the person has the link,
   `https://github.com/DaveGamble/cJSON.git`, and has NOT said yes: no download).
