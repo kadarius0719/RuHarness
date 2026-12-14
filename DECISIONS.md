@@ -127,6 +127,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-11 — **Tables carried by the harness: the design** — which C tables the harness copies into a piece's crate itself (exact or nothing, 512 values or more), where they live, what the model is shown, and what was left out on purpose; and a try an earlier chat left gets a key to press
 - 2026-12-13 — **The whole program on many real inputs: `harness inputs check`** — why the product needed its own answer to "does the finished program behave like the C", what the command runs and compares, the proof on cmark, and what waits for a real difference
 - 2026-12-13 — **The finish line is within reach: cmark built by cargo alone, by hand** — a spike: the 18 pieces as they are plus a hand-written Rust `main` build with no C compiler and match the C on 17,775 runs; what that settles for the end-state design and what it leaves open
+- 2026-12-13 — **The program's start in Rust: the design** — the piece holding `main` becomes a piece like any other whose crate is the program and whose judge is the whole program; what the harness owns, what the model writes, when it may move, and what is left
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6054,3 +6055,53 @@ project that is also a library (cmark's `libcmark` and its C API); programs whos
 file holds more than `main`; the C compiler's `-D` flags and generated headers (the
 version text came from a generated header and was typed in by hand here). The Rust still
 reads like C inside; that is a later stage and is said to the person as it is.
+
+## 2026-12-13 — The program's start in Rust: the design
+
+**Context.** The spike above, and a second one the same hour: the same hand-written Rust
+with `main` kept as a C-shaped function (`#[no_mangle] extern "C" fn main(argc, argv)`
+in a program crate marked `#![no_main]`) is also identical to the C on 17,775 runs and
+on the error paths. A map of the code showed where the piece holding `main` is refused
+today (migrate's first check, the planner, the status words, the cockpit) and that
+nothing in the judge can take a crate without a test program or a crate that depends on
+other crates.
+
+**Decision.**
+1. *A piece like any other, with two differences.* The model writes the same two files
+   (`logic.rs`, safe; `ffi.rs`, the C-shaped door, which exports `main`). The
+   differences: its crate is the program (a binary that depends on every other piece's
+   crate by path), and its judge is the whole program, not a test program.
+2. *What the harness owns.* The crate's `Cargo.toml` (the binary named as the program
+   is, one path dependency per accepted piece, nothing else) and its root `src/main.rs`
+   (`#![no_main]`, the same two `mod` lines a piece has, one `use <piece> as _;` per
+   piece so the linker takes it). Both are written fresh by the harness before every
+   build, for where the crate stands: they are never a reason to refuse.
+3. *When it may move.* Last: when every other piece of the tool is in Rust and the
+   whole-program check is on. Otherwise the refusal names the pieces still C.
+4. *Its judge.* Cargo builds the program, with no C compiler. It is compared with the
+   all-C program on the three samples, on every scenario of the features file (the
+   ones without an input too: they are how a bad option or a missing file gets
+   judged), and on real inputs through the real-inputs runs (200 inputs at most in a
+   verify, every way; the full check stays its own command). One check for the samples
+   each, one per scenario, one for all the real-input runs together.
+5. *The other pieces are judged as before*, with the C `main` and their Rust: wherever
+   the accepted pieces are built and linked into the mixed program, the piece holding
+   `main` is left out. The real-inputs command takes the cargo-built program as "the
+   program as it stands" once `main` is accepted.
+6. *It goes behind when any piece's Rust changes* (its verdict binds every piece's
+   digest), and a re-check runs its judge again.
+7. *Why `main` stays C-shaped.* The model's task is the one it already does 18 times
+   on cmark; the pieces' rules for the C library, streams and printed output apply
+   unchanged; the program starts and ends through the C library exactly as the C did
+   (signals, exit codes, flushing), which is what the judge compares.
+
+**Built in three tasks.** The judge and the program crate (verify on a hand-placed
+crate); then migrate and promote for it (the request, the candidate, the hand-off);
+then the cockpit's words and steps, and a folder the person is handed (an export).
+
+**Known and left.** A wrong signature in `ffi.rs` for a piece's function is caught only
+by behaviour, the same standard the pieces' own doors have. A tool with a piece that
+stays C (no test found, blocked) cannot reach this stage: a mixed cargo-and-C build is
+not designed. A project that is also a library (cmark's `libcmark`) gets no C-facing
+library crate yet. Speed is still measured on the C `main` with the Rust pieces. The
+Rust still reads like C inside.

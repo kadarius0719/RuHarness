@@ -1568,8 +1568,14 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   the end-state design (open since 2026-10-21) is now a small design: the pieces need
   no change; `main` is a translation judged by the real-inputs check; the person is
   handed a cargo workspace. **This goes ahead of the third program in the order** (it
-  needs no download and is what the person most lacks); write the design (DECISIONS'
-  open list), say it to the person, then build in small tasks.
+  needs no download and is what the person most lacks). **Design written (DECISIONS
+  2026-12-13, "The program's start in Rust"): `main` stays a C-shaped function in a
+  program crate (proved by a second spike, `$S/w15/end/cmark2`), judged by the whole
+  program.** Three tasks: **P1 the judge and the program crate (AT AN OPUS BUILDER,
+  16:45 PST; core, oracle, cli only)**; P2 migrate and promote for it (harness-llm, the
+  hand-off); P3 the cockpit's words and steps, and an export folder. After P1: prove
+  `harness verify u-main` on `$S/w11/cmark-map` with the spike's Rust cut into
+  `logic.rs`/`ffi.rs` by hand (plan entries by hand), expect green.
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes
