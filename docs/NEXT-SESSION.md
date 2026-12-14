@@ -1711,15 +1711,26 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   saying so and the Next step stays with the person. `l` never does either. When it
   reports: read the 80-column drawings, the diff, gates, push, then try the end of a run
   on a scratch copy if a cheap way exists (the run needs the chat; the tests fake it).
-  **NEXT DESIGN, MINE, NOT STARTED: no file edited by hand to turn the whole-program
-  check on.** Today `project accept` writes the tool's `harness.toml` and the person
-  must add `[oracle.whole_program] args = [...]` by hand (the map page and since today
-  the judge page say how); without it every piece is checked on its own only and the
-  start cannot move, which a stranger learns at the very end. Wanted: a command that
-  sets how the program is run on a file (validated flags, an empty list when it takes
-  only the file), offered at accept time and from the cockpit with the typed field the
-  Program row's dialog now has; perhaps a proposal read from the program's own usage
-  text. Read `docs/PROJECT-MAP-DESIGN.md` on accept and `project_accept.rs` first.
+  **AT A SECOND OPUS BUILDER when this is read, or next: ACCEPT SETTLES HOW THE PROGRAM
+  IS RUN, BY TRYING IT (from b7f477cf; harness-oracle accept, harness-cli, docs; not
+  harness-tui).** Until now `project accept` wrote the tool's `harness.toml` with only
+  a commented `[oracle.whole_program]` and the person added the lines by hand; without
+  them every piece is checked on its own only and the start cannot move, which a
+  stranger learns at the very end. The design: a new `--run-with <FLAGS>` (one value,
+  split on spaces, the oracle's own flag rule; `""` for a program that takes only the
+  file); accept tries the all-C program on the check's three samples inside the safety
+  box (the check's own C-side runner) and keeps each run's ending, bytes printed and
+  first stderr line. With no `--run-with` and no section yet it tries no flags: when
+  at least one sample ends well and prints something, it writes `args = []` and says
+  so with the evidence; else the check stays off and the line quotes what the program
+  said and gives the `--run-with` line to type. With `--run-with` it writes the
+  section whatever the trial shows and warns when the trial says nothing. A section
+  already there is carried over untouched. No safety box and no `--allow-unsandboxed`:
+  no trial. When it reports: its real outputs, what a changed setting does to accepted
+  pieces, the changed accept tests, gates over all five crates, push. THEN the cockpit
+  part (after the plan-run builder is merged): the project view's accept shows the
+  trial's line, and a tool whose check is off gets an early Next step with the typed
+  field, not a sentence at the end.
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
   install step for the three programs; cJSON (the person has the link,
   `https://github.com/DaveGamble/cJSON.git`, and has NOT said yes: no download).
