@@ -1609,6 +1609,30 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   reports: review, gates, cherry-pick (P2 touches harness-cli too: expect a small
   merge), push; prove on the scratch copy with `--to $S/w17/cmark-rust --name cmark`,
   then `cargo build --release` there and the 17,775-run script against the C.
+  **P2 DONE (97f1e120, 18:40 PST): `harness migrate` and `harness promote` for the
+  piece holding `main`**, all checks passing: a `[PROGRAM]` section in place of the
+  test program's, no `sys.rs`, its own deny scan (std::fs and std::process::exit
+  allowed; no C library function declared), the plan entries written by migrate, a
+  digest for the program crate that leaves out the harness's two files (their text
+  depends on where the crate stands), gen-driver refused on it. I added one line to the
+  section (the C library's error text is what std::io::Error prints before
+  ` (os error N)`). **Its proof on the scratch copy is IN HAND:** six wrong-use
+  scenarios added to the scratch features file (31 scenarios), every piece being
+  re-checked (`$S/w15/rb.log`), then `harness migrate u-main --provider external
+  --model claude-opus-5-5 --promote` answered by an Opus subagent. **P3b DONE by its
+  builder (08d3ac7d on local branch `export-cmd`, from e02e8677), reviewed, NOT yet
+  merged:** cherry-pick after the proof (it adds a subcommand in harness-cli main.rs,
+  where P2 also changed: expect a small merge), gates, push, prove with `--to
+  $S/w17/cmark-rust --name cmark`.
+  **A JUDGE WEAKNESS FOUND (2026-12-13, to fix next, small): the judge trusts cargo's
+  timestamps.** On the scratch copy a file put back with its old date (`cp -p`) left
+  cargo keeping the build made from the planted bug: every re-check went red on a
+  piece that was right. The other direction is worse: changed Rust with an older date
+  than the last build is not rebuilt, so the judge would test the old build and record
+  the new digest. Not reachable through promote (it stages into a fresh folder), but a
+  restore from a backup, `rsync -a` or `cp -p` reaches it. Fix: a stamp in each target
+  folder holding the digest of what was built; when it differs, `cargo clean -p
+  <crate>` before the build; a test that changes a file's bytes and sets its date back.
   **P3a, not started: the cockpit** (the piece's row and card no longer "stays C":
   "moves last" until the others are in Rust, then one step to migrate it, no
   test-program step; the plan run takes it last; the finished tool says the program
