@@ -81,6 +81,7 @@ mod capabilities;
 mod confine;
 mod deps;
 mod exec;
+mod export;
 mod featuremap;
 mod features;
 mod include_rule;
@@ -104,6 +105,9 @@ mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use exec::{cancelled, kill_live_process_groups};
+pub use export::{
+    export, ExportFailed, ExportOutcome, ExportProgress, ExportRequest, Exported, EXPORT_BUILD_DIR,
+};
 pub use featuremap::{map_features, remove_live_scratch_dirs, MapProgress, FEATURES_BUILD_DIR};
 pub use inputs_check::{
     inputs_check, InputsCheck, InputsProgress, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,

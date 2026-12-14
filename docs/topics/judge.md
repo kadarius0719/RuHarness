@@ -70,6 +70,8 @@ The piece holding `main` moves last. Until every other piece is accepted in Rust
 - **What changes elsewhere.** Every other piece is still judged inside a program whose `main` is C. Once the piece holding `main` is accepted, `harness inputs check` compares the cargo-built program, and on a difference first tries the C `main` with every piece's Rust: if that agrees, the piece holding `main` is named.
 - **What it does not prove.** As for any piece: that the program is right on inputs nobody tried. There is no test program for `main` and no `capabilities` check on it, so what it may do is held only by what the runs show.
 
+Once it is accepted, `harness export --to <folder>` hands you the program as a cargo workspace of its own, outside the project: its crate under the program's name, every piece's crate under `pieces/`, a README saying what was checked, and the project's licence files. It first refuses while any piece is behind, then builds that folder with cargo alone and compares its program with the C program on the three samples, and writes nothing unless they agree.
+
 ## Try it
 
 These boxes assume the guided liblzg run, with `u-checksum` verified and your work committed (`git status --short` prints nothing), so the last box can put everything back. Run them from `~/code/RuHarness`.

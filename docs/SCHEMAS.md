@@ -3569,3 +3569,88 @@ else each piece's C is put back in turn, with the C `main`.
 | `units/<main unit>/<crate>/src/logic.rs`, `src/ffi.rs` | `migrate` / `promote` (the model's answer), or a person |
 | `units/<main unit>/attempts/<id>/candidate/**` | `migrate` (its `Cargo.toml` and `src/main.rs` the harness's) |
 | `units/<main unit>/<crate>/target/**`, `Cargo.lock` | `verify`, `inputs check` |
+
+## `harness export` (the folder the person is handed)
+
+```
+harness export --to <dir> [--name <program name>] [--target …] [--tool …] [--json] [--allow-unsandboxed]
+```
+
+Once every piece of the tool and its piece holding `main` are in Rust, writes the program as a
+cargo workspace of its own into `<dir>`, outside the project. It changes nothing in the project
+or its ledger but its scratch folder, `<ledger>/build/.export/` (emptied first).
+
+**Refused, nothing built or written** (exit 1, one sentence with the way out):
+- no piece holds `main`, or it is not `program-differential`; a piece still C (in
+  `still_c_refusal`'s words); the piece holding `main` not accepted; the whole-program check
+  not configured;
+- a piece behind: its verdict missing, red or out of date (the staleness `state status` reads),
+  its status contradicting it, or one `verify --behind` would re-check —
+  `re-check first: a, b, c, d, e and 3 more are behind …`;
+- the name: `--name`, else the stem of the file holding `main`, refused when that is `main`
+  (`the program's name is not known: main.c does not say it. Give it with --name, for example
+  --name cmark`); a name is an ASCII letter, then letters, digits, `-`, `_`, at most 64 bytes,
+  none of Rust's keywords, cargo's own names (`test`, `std`, `core`, `alloc`, `proc_macro`,
+  `build`, `deps`, `examples`, `incremental`), `target`, `pieces`, `main`, or Windows' device
+  names (case and `-`/`_` ignored); not a piece's crate name (cargo's comparison), not a
+  licence file's name;
+- `<dir>`: inside the project, holding it, a link, a file, not empty (`.DS_Store` aside)
+  without a readable marker, or holding a file the earlier export did not list where this one
+  writes (or a non-folder where it needs a folder), named.
+
+**The layout** (every text the harness writes is `harness_core::export`'s):
+
+| File | What |
+|---|---|
+| `Cargo.toml` | `[workspace] members = ["<name>", "pieces/*"]`, `resolver = "2"`, `[profile.release] panic = "abort"` |
+| `README.md` | plain words: what it is, build and run, what was checked (dated, UTC), what it is and is not, the pieces and their C files, the licence |
+| licence files | each regular file of the project's root whose name starts (ASCII, case ignored) with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, at most 1 MiB, byte for byte |
+| `<name>/Cargo.toml` | package and `[[bin]]` named `<name>`, version `0.1.0`, edition 2021, `path = "src/main.rs"`, one `<crate> = { path = "../pieces/<crate>" }` per piece in the plan's order |
+| `<name>/src/main.rs` | `harness_core::program::root_text` |
+| `<name>/src/logic.rs`, `ffi.rs` (and `tables.rs`) | byte for byte from the accepted program crate |
+| `pieces/<crate>/Cargo.toml` | the piece's own `[package]` (name, version, edition as given), `[lib] crate-type = ["rlib"]`, nothing else |
+| `pieces/<crate>/src/*.rs` | byte for byte from the accepted piece's crate |
+| `.ruharness-export` | the marker |
+
+No `target/`, no `Cargo.lock`, nothing else of the ledger.
+
+**Checked before it is handed over.** Assembled in `<ledger>/build/.export/tree/`, built there
+by `cargo build --release --offline` in the tool sandbox (writes only the scratch folder), and
+its program run against the all-C program on the judge's three samples, compared as the
+`whole-program:<sample>` checks compare. A build that fails or a sample that differs: nothing
+is written to `<dir>`, the checks and one sentence are printed, exit 10. Else an earlier
+export's listed files are removed (a folder they leave empty too; a stranger's file stays),
+the new files written, the marker last; the last line:
+`export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
+cargo build --release`. Events (`--json`): `export-check` per sample (`name`, `passed`,
+`detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`) or `export-failed`
+(`words`); a refusal is the usual `error` event.
+
+### `<dir>/.ruharness-export` (`ruharness-export` v1, written by `export`)
+
+```json
+{
+  "schema": "ruharness-export",
+  "schema_version": 1,
+  "written_at": "2026-12-13T10:00:00Z",
+  "tool": null,
+  "program": "cmark",
+  "program_crate": { "unit": "u-main", "crate": "u_main_rs", "digest": "blake3:…" },
+  "pieces": [ { "unit": "u-buffer", "crate": "u_buffer_rs", "digest": "blake3:…" } ],
+  "files": [ "Cargo.toml", "README.md", "cmark/Cargo.toml", "…" ]
+}
+```
+
+`tool` is the mapped tool (`--tool`), `null` for a project's own `harness.toml`. Each `digest`
+is the crate's digest in the ledger (the verdict's `rust_crate` digest). `files` lists every
+file the export wrote, relative to `<dir>`, sorted, the marker itself not listed. A marker
+whose list holds anything but plain relative paths (no `.`, `..`, `\` or control characters)
+is not read, and the folder is then refused. A second export removes exactly the listed
+files.
+
+### Writer table additions
+
+| File | Writer |
+|---|---|
+| `<ledger>/build/.export/**` | `export` (scratch) |
+| `<dir>/**` listed in the marker, `<dir>/.ruharness-export` | `export` |

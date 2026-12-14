@@ -16,6 +16,7 @@ pub mod config;
 pub mod deps;
 pub mod driver;
 pub mod error;
+pub mod export;
 pub mod facts;
 pub mod features;
 pub mod grants;

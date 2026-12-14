@@ -7,6 +7,7 @@
 
 mod bench;
 mod drop_try;
+mod export;
 mod features;
 mod gen_driver;
 mod hand_edit;
@@ -129,6 +130,7 @@ impl Cmd {
             Cmd::Inputs {
                 cmd: InputsCmd::Check { target, .. },
             } => project(&target.target),
+            Cmd::Export { target, .. } => project(&target.target),
             Cmd::Project {
                 cmd:
                     ProjectCmd::Map { target, .. }
@@ -174,6 +176,7 @@ impl Cmd {
             Cmd::Inputs {
                 cmd: InputsCmd::Check { target, .. },
             } => target,
+            Cmd::Export { target, .. } => target,
             Cmd::Perf { cmd } => match cmd {
                 PerfCmd::Run { target, .. }
                 | PerfCmd::Init { target }
@@ -272,6 +275,26 @@ enum Cmd {
     Inputs {
         #[command(subcommand)]
         cmd: InputsCmd,
+    },
+    /// Once every piece and the program's start are in Rust: write the
+    /// program as a cargo workspace of its own into a folder outside the
+    /// project (its pieces, a README, the project's licence files), after
+    /// building it there and comparing it with the C program on the judge's
+    /// samples (docs/SCHEMAS.md "harness export")
+    Export {
+        /// The folder to write: new, empty, or holding an earlier export
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+        /// The program's name (a cargo package and binary name); without
+        /// it, the name of the file that holds main, unless that is main.c
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        target: TargetArg,
+        /// Build and run target-derived code even though no sandbox is
+        /// available
+        #[arg(long)]
+        allow_unsandboxed: bool,
     },
     /// A whole C project: which files make up its programs
     /// (docs/PROJECT-MAP-DESIGN.md)
@@ -900,6 +923,12 @@ fn run(cmd: Cmd) -> Result<u8> {
                     max_inputs,
                 },
         } => inputs::cmd_check(target, allow_unsandboxed, max_inputs),
+        Cmd::Export {
+            to,
+            name,
+            target,
+            allow_unsandboxed,
+        } => export::cmd_export(target, &to, name.as_deref(), allow_unsandboxed),
         Cmd::Project {
             cmd:
                 ProjectCmd::Map {

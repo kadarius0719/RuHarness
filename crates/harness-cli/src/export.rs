@@ -1,0 +1,136 @@
+//! `harness export --to <dir> [--name <name>]` (docs/SCHEMAS.md "`harness
+//! export`"): once every piece and the program's start are in Rust, the
+//! program as a cargo workspace of its own in `<dir>`, outside the project,
+//! built and compared with the C program first. It changes nothing in the
+//! project or its ledger but its own scratch folder.
+
+use crate::{lock_ledger, out, report, require_sandbox, TargetArg, EXIT_ORACLE_RED};
+use anyhow::{bail, Result};
+use harness_core::ledger::Ledger;
+use harness_oracle::{ExportOutcome, ExportRequest};
+use serde::Serialize;
+use std::path::Path;
+
+/// `harness export`.
+pub(crate) fn cmd_export(
+    target: TargetArg,
+    to: &Path,
+    name: Option<&str>,
+    allow_unsandboxed: bool,
+) -> Result<u8> {
+    require_sandbox(allow_unsandboxed, "harness export")?;
+    let ctx = target.load()?;
+    let ledger = Ledger::of(&ctx);
+    let _lock = lock_ledger(&ledger, "export")?;
+    let outcome = harness_oracle::export(&ctx, &ExportRequest { to, name }, &mut Progress)?;
+    match outcome {
+        ExportOutcome::Refused(why) => bail!("export: {why}"),
+        ExportOutcome::Failed(failed) => {
+            for check in &failed.checks {
+                out(format!(
+                    "export: {}",
+                    harness_oracle::check_screen_line(check)
+                ));
+                check_event(check);
+            }
+            report::event(&FailedEvent {
+                k: "export-failed",
+                words: &failed.words,
+            });
+            out(format!("export: {}", failed.words));
+            Ok(EXIT_ORACLE_RED)
+        }
+        ExportOutcome::Written(done) => {
+            for check in &done.checks {
+                out(format!(
+                    "export: {}",
+                    harness_oracle::check_screen_line(check)
+                ));
+                check_event(check);
+            }
+            if done.replaced > 0 {
+                out(format!(
+                    "export: removed the {} file{} of the earlier export first",
+                    done.replaced,
+                    if done.replaced == 1 { "" } else { "s" }
+                ));
+            }
+            let dir = done.dir.display().to_string();
+            report::event(&WrittenEvent {
+                k: "export",
+                dir: &dir,
+                name: &done.name,
+                pieces: done.pieces,
+                files: &done.files,
+                replaced: done.replaced,
+            });
+            out(format!(
+                "export: wrote {dir}: {} as a Rust program, {} piece{} and its start. Build it \
+                 there with: cargo build --release",
+                done.name,
+                done.pieces,
+                if done.pieces == 1 { "" } else { "s" }
+            ));
+            Ok(0)
+        }
+    }
+}
+
+/// One `export-check` event per sample check (events mode only).
+fn check_event(check: &harness_core::verdict::Check) {
+    report::event(&CheckEvent {
+        k: "export-check",
+        name: &check.name,
+        passed: check.passed,
+        detail: &check.detail,
+    });
+}
+
+/// Progress: one line per step.
+struct Progress;
+
+impl harness_oracle::ExportProgress for Progress {
+    fn message(&mut self, text: &str) {
+        out(format!("export: {text}"));
+    }
+}
+
+/// `export-check`: one sample check of the exported program.
+#[derive(Serialize)]
+struct CheckEvent<'a> {
+    /// The event kind.
+    k: &'static str,
+    /// The check's name (`whole-program:<sample>`).
+    name: &'a str,
+    /// It passed.
+    passed: bool,
+    /// What it found.
+    detail: &'a str,
+}
+
+/// `export-failed`: the export did not build or did not behave like the C
+/// program; nothing was written.
+#[derive(Serialize)]
+struct FailedEvent<'a> {
+    /// The event kind.
+    k: &'static str,
+    /// What failed, in plain words.
+    words: &'a str,
+}
+
+/// `export`: the folder was written.
+#[derive(Serialize)]
+struct WrittenEvent<'a> {
+    /// The event kind.
+    k: &'static str,
+    /// The folder, absolute.
+    dir: &'a str,
+    /// The program's name.
+    name: &'a str,
+    /// How many pieces besides the program's start.
+    pieces: usize,
+    /// Every file written, relative to the folder (the marker aside).
+    files: &'a [String],
+    /// How many files of an earlier export were removed first.
+    replaced: usize,
+}
