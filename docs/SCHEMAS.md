@@ -3609,10 +3609,14 @@ cargo workspace of its own into `<dir>`, outside the project. It changes nothing
 or its ledger but its scratch folder, `<ledger>/build/.export/` (emptied first), and, once the
 folder is written, its record `<ledger>/export.json` (below).
 
-**What it remembers.** Without `--to`, the record's `to` is the folder; with no record it is
-refused before anything else is read: `export: say where to write the program: --to <folder>,
-for example --to <the project folder's parent>/<its name>-rust`. Without `--name`, the record's
-`name`, else the stem rule below. An explicit `--to` or `--name` always wins, and the export's
+**What it remembers.** Without `--to`, the record's `to` is the folder, as long as that folder
+is still there with this program's marker; with no record it is refused before anything else
+is read: `export: say where to write the program: --to <folder>, for example --to <the project
+folder's parent>/<its name>-rust`; and with a record whose folder is gone (deleted, moved, or
+written on another computer: the ledger travels with the project) it is refused too, `export:
+the folder the program was written to is no longer there (<to>): say where to write it now:
+--to <folder>`, so a record alone never decides where files are written. Without `--name`,
+the record's `name`, else the stem rule below. An explicit `--to` or `--name` always wins, and the export's
 new record replaces the old.
 
 **Refused, nothing built or written** (exit 1, one sentence with the way out):

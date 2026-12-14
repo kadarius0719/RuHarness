@@ -15,8 +15,9 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// `harness export`: without `--to`, into the folder of the last export
-/// (its record, `<ledger>/export.json`), refused with what to type when
-/// there is none; without `--name`, the last export's name, else the
+/// (its record, `<ledger>/export.json`) while that folder is still there
+/// with its marker, refused with what to type when there is no record or
+/// the folder is gone; without `--name`, the last export's name, else the
 /// oracle's rule (the stem of the file holding `main`). An explicit value
 /// always wins, and the new record replaces the old.
 pub(crate) fn cmd_export(
@@ -32,7 +33,18 @@ pub(crate) fn cmd_export(
     let record = ex::load_record(&ledger);
     let to: PathBuf = match (to, &record) {
         (Some(to), _) => to.to_path_buf(),
-        (None, Some(record)) => PathBuf::from(&record.to),
+        // The recorded folder is used only while it is still there with
+        // this program's marker: a record whose folder is gone (deleted,
+        // moved, or written on another computer: the ledger travels with
+        // the project) must not decide where files are written.
+        (None, Some(record)) if ex::marker_there(Path::new(&record.to), &record.name) => {
+            PathBuf::from(&record.to)
+        }
+        (None, Some(record)) => bail!(
+            "export: the folder the program was written to is no longer there ({}): say \
+             where to write it now: --to <folder>",
+            harness_core::text::safe_line(&record.to)
+        ),
         (None, None) => {
             let root = ctx.root.canonicalize().unwrap_or_else(|_| ctx.root.clone());
             bail!(

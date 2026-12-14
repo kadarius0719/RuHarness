@@ -296,4 +296,17 @@ fn the_command_line_remembers_the_folder_and_the_name() {
              longer there"
         )]
     );
+
+    // Told no folder now: the record alone does not decide where files
+    // are written once its folder is gone; nothing is created there.
+    let (code, stdout, stderr) = harness(&["export", "--target", root_s, "--allow-unsandboxed"]);
+    assert_eq!(code, 1, "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "export: the folder the program was written to is no longer there ({shown}): say \
+             where to write it now: --to <folder>"
+        )),
+        "{stderr}"
+    );
+    assert!(!third.exists());
 }
