@@ -2114,6 +2114,7 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 | `perf/` | workloads and results |
 | `inputs/` | the person's own inputs for `inputs check` (a person; never the harness) |
 | `inputs-check.json` | the last real-inputs check (`inputs check`) |
+| `export.json` | where the program was last exported (`export`) |
 | `map/` | the project map (`project map`) |
 | `tools/` | mapped tools' ledgers (`project accept`) |
 | `build/` | scratch (gitignored) |
@@ -3600,12 +3601,19 @@ else each piece's C is put back in turn, with the C `main`.
 ## `harness export` (the folder the person is handed)
 
 ```
-harness export --to <dir> [--name <program name>] [--target …] [--tool …] [--json] [--allow-unsandboxed]
+harness export [--to <dir>] [--name <program name>] [--target …] [--tool …] [--json] [--allow-unsandboxed]
 ```
 
 Once every piece of the tool and its piece holding `main` are in Rust, writes the program as a
 cargo workspace of its own into `<dir>`, outside the project. It changes nothing in the project
-or its ledger but its scratch folder, `<ledger>/build/.export/` (emptied first).
+or its ledger but its scratch folder, `<ledger>/build/.export/` (emptied first), and, once the
+folder is written, its record `<ledger>/export.json` (below).
+
+**What it remembers.** Without `--to`, the record's `to` is the folder; with no record it is
+refused before anything else is read: `export: say where to write the program: --to <folder>,
+for example --to <the project folder's parent>/<its name>-rust`. Without `--name`, the record's
+`name`, else the stem rule below. An explicit `--to` or `--name` always wins, and the export's
+new record replaces the old.
 
 **Refused, nothing built or written** (exit 1, one sentence with the way out):
 - no piece holds `main`, or it is not `program-differential`; a piece still C (in
@@ -3614,7 +3622,8 @@ or its ledger but its scratch folder, `<ledger>/build/.export/` (emptied first).
 - a piece behind: its verdict missing, red or out of date (the staleness `state status` reads),
   its status contradicting it, or one `verify --behind` would re-check —
   `re-check first: a, b, c, d, e and 3 more are behind …`;
-- the name: `--name`, else the stem of the file holding `main`, refused when that is `main`
+- the name: `--name`, else the record's, else the stem of the file holding `main`, refused
+  when that is `main`
   (`the program's name is not known: main.c does not say it. Give it with --name, for example
   --name cmark`); a name is an ASCII letter, then letters, digits, `-`, `_`, at most 64 bytes,
   none of Rust's keywords, cargo's own names (`test`, `std`, `core`, `alloc`, `proc_macro`,
@@ -3675,9 +3684,60 @@ whose list holds anything but plain relative paths (no `.`, `..`, `\` or control
 is not read, and the folder is then refused. A second export removes exactly the listed
 files.
 
+### `<ledger>/export.json` (`ruharness-export-record` v1, written by `export`)
+
+Written atomically by an export that wrote its folder, after the marker; never by a refusal or
+a failed check. `harness_core::export`'s `ExportRecord`.
+
+```json
+{
+  "schema": "ruharness-export-record",
+  "schema_version": 1,
+  "to": "/home/p/cmark-rust",
+  "name": "cmark",
+  "written_at": "2026-12-14T09:30:00Z",
+  "program": { "unit": "u-main", "digest": "blake3:…" },
+  "pieces": [ { "unit": "u-buffer", "digest": "blake3:…" } ],
+  "files": 23
+}
+```
+
+`to` is the folder, absolute and canonical; `name` the program's name used; `written_at` the
+marker's; `pieces` in the plan's order; `files` how many files were written (the marker aside).
+Each `digest` is `harness_core::program::crate_digest_of` of the accepted crate as exported —
+not the marker's digest, which hashes the files by their paths under the project root (it
+changes when the project folder moves); this one hashes them by their paths in the crate, and
+for the program's start leaves out the two files the harness writes before every build. It is
+the digest every attempt records. A folder whose path is not UTF-8 gets no record.
+
+Read by `harness_core::export::load_record` (at most 1 MiB, never through a link): a missing,
+unreadable, wrong-schema or wrong-version record reads as none, and never stops a command.
+
+**Its state** (`harness_core::export::export_state(record, now, marker_there)`, pure; read for a
+target by `record_state(ctx)`, which hashes only the accepted crates and builds nothing, and
+reads any failure as no record):
+- `Gone` — the folder, or a readable marker of this program in it, is no longer there (said
+  before any change);
+- `Changed { units }` — the crates (the start included) whose digest differs from the
+  record's, that the record does not know, or that are no longer in Rust: today's in the plan's
+  order, then those gone from Rust;
+- `Written` — otherwise; none without a record.
+
+**`harness state status`** adds one line after the program line, only when there is a record:
+`status: the Rust program: written to <to> on <date>`, `…; changed since: a, b and N more` (as
+many names as keep the line within 100 columns, at most five, always one), or `status: the Rust
+program: was written to <to> on <date>; that folder is no longer there`.
+
+**The proposals for a first export** (pure, for the cockpit to show and the person to confirm):
+`proposed_folder(root)` — `<the project folder's parent>/<its name>-rust`; `proposed_name(
+main_file, root)` — the stem of the file holding `main` (`main_file(facts, unit)`) when the name
+rules take it, else the project folder's name when they take that, else none. The command line
+uses the folder only as its refusal's example, and never applies the name by itself.
+
 ### Writer table additions
 
 | File | Writer |
 |---|---|
 | `<ledger>/build/.export/**` | `export` (scratch) |
+| `<ledger>/export.json` | `export` |
 | `<dir>/**` listed in the marker, `<dir>/.ruharness-export` | `export` |

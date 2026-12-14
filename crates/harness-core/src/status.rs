@@ -888,6 +888,61 @@ pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String 
     line
 }
 
+/// The widest [`export_line`] names changed pieces up to: 100 columns with
+/// `status: ` before it.
+const EXPORT_LINE_COLUMNS: usize = 92;
+
+/// The line under the program line when the program was exported
+/// ([`crate::export::ExportRecord`]), in plain words: "the Rust program:
+/// written to <to> on <date>", then "; changed since: a, b and N more"
+/// when a crate changed — as many names as keep the line within 100
+/// columns, at most [`crate::export::MAX_CHANGED_NAMED`], always one — or
+/// "the Rust program: was written to <to> on <date>; that folder is no
+/// longer there". No line without a record.
+pub fn export_line(
+    record: &crate::export::ExportRecord,
+    state: &crate::export::ExportState,
+) -> String {
+    use crate::export::{ExportState, MAX_CHANGED_NAMED};
+    let to = crate::text::safe_line(&record.to);
+    let date = crate::text::safe_line(record.date());
+    match state {
+        ExportState::Written => format!("the Rust program: written to {to} on {date}"),
+        ExportState::Changed { units } => {
+            let line = |k: usize| {
+                let named: Vec<&str> = units.iter().take(k).map(String::as_str).collect();
+                let more = units.len().saturating_sub(k);
+                let tail = if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "the Rust program: written to {to} on {date}; changed since: {}{tail}",
+                    crate::text::safe_line(&named.join(", "))
+                )
+            };
+            // As many names as fit (at most five, at least one).
+            let most = units.len().clamp(1, MAX_CHANGED_NAMED);
+            (1..=most)
+                .rev()
+                .map(line)
+                .find(|l| l.chars().count() <= EXPORT_LINE_COLUMNS)
+                .unwrap_or_else(|| line(1))
+        }
+        ExportState::Gone => format!(
+            "the Rust program: was written to {to} on {date}; that folder is no longer there"
+        ),
+    }
+}
+
+/// [`export_line`] for `ctx` as it stands ([`crate::export::record_state`]):
+/// `None` without a record, or when anything cannot be read.
+pub fn export_line_now(ctx: &TargetContext) -> Option<String> {
+    let (record, state) = crate::export::record_state(ctx)?;
+    Some(export_line(&record, &state))
+}
+
 /// The pieces whose entry differs between today's list (`now`, `None` when
 /// it cannot be computed) and the recorded one: each once, today's order
 /// first, then any the verdict linked that the plan no longer names.
@@ -1929,6 +1984,179 @@ mod tests {
              none can check it — nothing else is affected (to ask again: harness gen-driver \
              u-bench)"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The line about the exported program, in its three forms.
+    #[test]
+    fn the_export_line_in_its_three_forms() {
+        use crate::export::{ExportRecord, ExportState, RecordCrate};
+        let record = ExportRecord {
+            schema: crate::export::RECORD_SCHEMA_NAME.into(),
+            schema_version: crate::export::RECORD_SCHEMA_VERSION,
+            to: "/home/p/cmark-rust".into(),
+            name: "cmark".into(),
+            written_at: "2026-12-14T09:30:00Z".into(),
+            program: RecordCrate {
+                unit: "u-main".into(),
+                digest: "blake3:m".into(),
+            },
+            pieces: Vec::new(),
+            files: 12,
+        };
+        assert_eq!(
+            export_line(&record, &ExportState::Written),
+            "the Rust program: written to /home/p/cmark-rust on 2026-12-14"
+        );
+        let two = ExportState::Changed {
+            units: vec!["u-buffer".into(), "u-main".into()],
+        };
+        // A long path: one name, always, even past the width.
+        assert_eq!(
+            export_line(&record, &two),
+            "the Rust program: written to /home/p/cmark-rust on 2026-12-14; changed since: \
+             u-buffer and 1 more"
+        );
+        assert_eq!(
+            export_line(&record, &ExportState::Gone),
+            "the Rust program: was written to /home/p/cmark-rust on 2026-12-14; that folder is \
+             no longer there"
+        );
+        // A short path: both names; of eight, five at most.
+        let short = ExportRecord {
+            to: "/p".into(),
+            ..record.clone()
+        };
+        assert_eq!(
+            export_line(&short, &two),
+            "the Rust program: written to /p on 2026-12-14; changed since: u-buffer, u-main"
+        );
+        let many = ExportState::Changed {
+            units: (1..=8).map(|i| format!("u{i}")).collect(),
+        };
+        assert_eq!(
+            export_line(&short, &many),
+            "the Rust program: written to /p on 2026-12-14; changed since: u1, u2, u3, u4, u5 \
+             and 3 more"
+        );
+        // Fewer names as the path grows, within 100 columns with `status: `.
+        let middle = ExportRecord {
+            to: "/home/p/x".into(),
+            ..record.clone()
+        };
+        assert_eq!(
+            export_line(&middle, &many),
+            "the Rust program: written to /home/p/x on 2026-12-14; changed since: u1, u2, u3 \
+             and 5 more"
+        );
+        for line in [
+            export_line(&short, &many),
+            export_line(&middle, &many),
+            export_line(&record, &ExportState::Written),
+            export_line(&short, &ExportState::Gone),
+        ] {
+            assert!(format!("status: {line}").chars().count() <= 100, "{line}");
+        }
+    }
+
+    /// Read from a target: no line without a record; written, changed and
+    /// gone as the crates and the folder stand.
+    #[test]
+    fn the_export_line_read_from_the_target() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-export-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ctx = target(
+            &root,
+            "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"",
+        );
+        let ledger = Ledger::of(&ctx);
+        std::fs::create_dir_all(ledger.dir()).expect("ledger");
+        std::fs::write(
+            ledger.plan_path(),
+            "schema_version = 1\n\n\
+             [[unit]]\nid = \"u-a\"\nstatus = \"verified\"\nsymbols = [\"a\"]\n\n\
+             [unit.oracle]\nkind = \"c-abi-differential\"\nrust_crate = \"u_a_rs\"\n",
+        )
+        .expect("plan");
+        let krate = ledger.unit_dir("u-a").join("u_a_rs");
+        std::fs::create_dir_all(krate.join("src")).expect("crate");
+        std::fs::write(krate.join("Cargo.toml"), "[package]\nname = \"u_a_rs\"\n").expect("w");
+        std::fs::write(krate.join("src/lib.rs"), "pub fn a() {}\n").expect("w");
+        assert_eq!(export_line_now(&ctx), None, "no record, no line");
+
+        let to = root.join("out");
+        std::fs::create_dir_all(&to).expect("out");
+        let marker = crate::export::Marker {
+            schema: crate::export::SCHEMA_NAME.into(),
+            schema_version: crate::export::SCHEMA_VERSION,
+            written_at: "2026-12-14T09:30:00Z".into(),
+            tool: None,
+            program: "t".into(),
+            program_crate: crate::export::MarkerCrate {
+                unit: "u-a".into(),
+                crate_name: "u_a_rs".into(),
+                digest: "blake3:x".into(),
+            },
+            pieces: Vec::new(),
+            files: vec!["Cargo.toml".into()],
+        };
+        std::fs::write(
+            to.join(crate::export::MARKER_FILE),
+            marker.to_bytes().expect("bytes"),
+        )
+        .expect("marker");
+        let unit = Plan::load(&ledger.plan_path())
+            .expect("plan")
+            .unit("u-a")
+            .expect("unit")
+            .clone();
+        let record = crate::export::ExportRecord {
+            schema: crate::export::RECORD_SCHEMA_NAME.into(),
+            schema_version: crate::export::RECORD_SCHEMA_VERSION,
+            to: to.to_string_lossy().into_owned(),
+            name: "t".into(),
+            written_at: "2026-12-14T09:30:00Z".into(),
+            program: crate::export::RecordCrate {
+                unit: "u-a".into(),
+                digest: crate::program::crate_digest_of(&unit, &krate).expect("digest"),
+            },
+            pieces: Vec::new(),
+            files: 1,
+        };
+        crate::ledger::write_atomic(
+            &crate::export::record_path(&ledger),
+            &record.to_bytes().expect("bytes"),
+        )
+        .expect("record");
+        let shown = to.display();
+        assert_eq!(
+            export_line_now(&ctx).as_deref(),
+            Some(format!("the Rust program: written to {shown} on 2026-12-14").as_str())
+        );
+        std::fs::write(krate.join("src/lib.rs"), "pub fn a() { }\n").expect("w");
+        assert_eq!(
+            export_line_now(&ctx).as_deref(),
+            Some(
+                format!("the Rust program: written to {shown} on 2026-12-14; changed since: u-a")
+                    .as_str()
+            )
+        );
+        std::fs::remove_dir_all(&to).expect("rm");
+        assert_eq!(
+            export_line_now(&ctx).as_deref(),
+            Some(
+                format!(
+                    "the Rust program: was written to {shown} on 2026-12-14; that folder is no \
+                     longer there"
+                )
+                .as_str()
+            )
+        );
+        std::fs::write(crate::export::record_path(&ledger), b"not a record").expect("w");
+        assert_eq!(export_line_now(&ctx), None, "a corrupt record, no line");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

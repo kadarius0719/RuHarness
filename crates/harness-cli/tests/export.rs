@@ -1,9 +1,20 @@
 //! `harness export` through the binary, on a temp copy of the vendored
 //! zopfli target, whose pieces are mostly still C: the refusal is one
 //! plain sentence on stderr with exit 1, in `--json` an `error` event, and
-//! nothing is written. The export itself is tested on the oracle's
-//! two-piece fixture (crates/harness-oracle/tests/export.rs).
+//! nothing is written; without `--to` and no earlier export, the refusal
+//! says what to type. On the oracle's two-piece fixture, the command line
+//! remembers: without `--to` and `--name` the last export's folder and
+//! name, an explicit one winning, and `state status` saying where the
+//! program was written. The export itself is tested there
+//! (crates/harness-oracle/tests/export.rs).
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::{two, TempDir};
+use harness_core::ledger::Ledger;
+use harness_core::traits::OracleStrategy;
+use harness_core::TargetContext;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -102,4 +113,187 @@ fn a_program_not_yet_in_rust_is_refused_in_one_sentence_and_nothing_is_written()
     );
     assert!(!out.exists());
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn without_to_and_without_an_earlier_export_the_refusal_says_what_to_type() {
+    let (root, out) = zopfli("no-to");
+    let (code, stdout, stderr) = harness(&[
+        "export",
+        "--target",
+        root.to_str().unwrap(),
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(code, 1, "{stdout}\n{stderr}");
+    let proposed = root.canonicalize().unwrap().with_file_name("zopfli-rust");
+    assert_eq!(
+        stderr.lines().last().unwrap_or(""),
+        format!(
+            "error: export: say where to write the program: --to <folder>, for example --to {}",
+            proposed.display()
+        )
+    );
+    assert!(!out.exists());
+    assert!(!proposed.exists());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// Verify `unit` with `judge` and store its green verdict as `verify` does.
+fn verify_and_store(root: &Path, target: &TargetContext, judge: &dyn OracleStrategy, unit: &str) {
+    let verdict = judge
+        .verify(target, &two::unit(root, unit))
+        .expect("the judge runs");
+    assert!(verdict.green, "{unit}: {:#?}", verdict.checks);
+    verdict
+        .store(&Ledger::of(target).verdict_latest_path(unit))
+        .expect("stored");
+}
+
+/// The two-piece fixture with both pieces and `u-main` accepted, each
+/// verdict green and current (as crates/harness-oracle/tests/export.rs
+/// lays it out).
+fn accepted(root: &Path) -> TargetContext {
+    let target = two::lay_out(root);
+    two::write_piece_crate(root, "u-callee", "callee_rs", two::CALLEE_RS);
+    two::write_piece_crate(root, "u-caller", "caller_rs", two::CALLER_RS);
+    two::set_plan_with_main(root, "verified", "verified", "verified");
+    two::place_main(root, &two::main_ffi_rs());
+    let facts_path = root.join("migration/facts.jsonl");
+    let mut facts = harness_core::Facts::load(&facts_path).expect("facts");
+    for file in &mut facts.files {
+        file.hash = harness_core::hash::file_hash(&root.join(&file.path)).expect("hashed");
+    }
+    facts.store(&facts_path).expect("stored");
+    verify_and_store(root, &target, &harness_oracle::CAbiDifferential, "u-callee");
+    verify_and_store(root, &target, &harness_oracle::CAbiDifferential, "u-caller");
+    verify_and_store(
+        root,
+        &target,
+        &harness_oracle::ProgramDifferential,
+        "u-main",
+    );
+    target
+}
+
+/// The record's folder and name.
+fn recorded(target: &TargetContext) -> (String, String) {
+    let record = harness_core::export::load_record(&Ledger::of(target)).expect("the record");
+    (record.to, record.name)
+}
+
+/// The status lines about the exported program.
+fn export_lines(root: &str) -> Vec<String> {
+    let (code, stdout, stderr) = harness(&["state", "status", "--target", root]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    stdout
+        .lines()
+        .filter(|l| l.starts_with("status: the Rust program"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_command_line_remembers_the_folder_and_the_name() {
+    let tmp = TempDir::new("cli-export-remembers");
+    let root = tmp.path().join("two-project");
+    std::fs::create_dir_all(&root).unwrap();
+    let target = accepted(&root);
+    let root_s = root.to_str().unwrap();
+    let first = tmp.path().join("first");
+    let canonical = |p: &Path| p.canonicalize().unwrap().to_string_lossy().into_owned();
+    assert!(export_lines(root_s).is_empty(), "no line without a record");
+
+    // The first export, told both.
+    let (code, stdout, stderr) = harness(&[
+        "export",
+        "--target",
+        root_s,
+        "--to",
+        first.to_str().unwrap(),
+        "--name",
+        "two",
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert_eq!(recorded(&target), (canonical(&first), "two".to_string()));
+    let date = harness_core::ledger::now_utc()[..10].to_string();
+    assert_eq!(
+        export_lines(root_s),
+        [format!(
+            "status: the Rust program: written to {} on {date}",
+            canonical(&first)
+        )]
+    );
+
+    // Told neither: the recorded folder, under the recorded name (main.c
+    // alone would not give one).
+    let (code, stdout, stderr) = harness(&["export", "--target", root_s, "--allow-unsandboxed"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("export: removed the 10 files of the earlier export first"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "export: wrote {}: two as a Rust program",
+            canonical(&first)
+        )),
+        "{stdout}"
+    );
+    assert!(first.join("two/Cargo.toml").is_file());
+
+    // An explicit folder and name win, and replace the record.
+    let second = tmp.path().join("second");
+    let (code, stdout, stderr) = harness(&[
+        "export",
+        "--target",
+        root_s,
+        "--to",
+        second.to_str().unwrap(),
+        "--name",
+        "twoprog",
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(second.join("twoprog/Cargo.toml").is_file());
+    assert_eq!(
+        recorded(&target),
+        (canonical(&second), "twoprog".to_string())
+    );
+
+    // A folder alone: the recorded name.
+    let third = tmp.path().join("third");
+    let (code, stdout, stderr) = harness(&[
+        "export",
+        "--target",
+        root_s,
+        "--to",
+        third.to_str().unwrap(),
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(third.join("twoprog/Cargo.toml").is_file());
+    assert_eq!(
+        recorded(&target),
+        (canonical(&third), "twoprog".to_string())
+    );
+
+    // Status: changed since, then gone.
+    let shown = canonical(&third);
+    let lib = root.join("migration/units/u-callee/callee_rs/src/lib.rs");
+    std::fs::write(&lib, format!("{}\n// changed\n", two::CALLEE_RS)).unwrap();
+    assert_eq!(
+        export_lines(root_s),
+        [format!(
+            "status: the Rust program: written to {shown} on {date}; changed since: u-callee"
+        )]
+    );
+    std::fs::remove_dir_all(&third).unwrap();
+    assert_eq!(
+        export_lines(root_s),
+        [format!(
+            "status: the Rust program: was written to {shown} on {date}; that folder is no \
+             longer there"
+        )]
+    );
 }

@@ -16,8 +16,11 @@
 //! with the all-C program on the judge's three samples exactly as the
 //! whole-program check compares them ([`crate::sample_checks`]). Only when
 //! it builds and every sample agrees is it copied to the folder: the
-//! assembled files, never cargo's `target/` or `Cargo.lock`. Nothing else
-//! in the project or its ledger changes.
+//! assembled files, never cargo's `target/` or `Cargo.lock`. Then, the
+//! folder in place, the ledger's record of the export is written
+//! ([`harness_core::export::ExportRecord`], `<ledger>/export.json`): where,
+//! under which name, from which crates. Nothing else in the project or its
+//! ledger changes.
 
 use crate::confine::Confinement;
 use crate::exec::Runner;
@@ -30,7 +33,9 @@ use crate::{
 };
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
-use harness_core::export::{self as ex, Marker, MarkerCrate, ReadmeFacts, ReadmePiece};
+use harness_core::export::{
+    self as ex, Marker, MarkerCrate, ReadmeFacts, ReadmePiece, RecordCrate,
+};
 use harness_core::features::FeatureSnapshot;
 use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
@@ -390,8 +395,25 @@ fn export_inner(
     };
     let marker_path = dest.dir.join(ex::MARKER_FILE);
     std::fs::write(&marker_path, marker.to_bytes()?).map_err(|e| Error::io(&marker_path, e))?;
+
+    // 9. The record in the ledger, once the folder is in place: where it
+    // was written, under which name, from which crates.
+    let dir = dest.dir.canonicalize().unwrap_or(dest.dir);
+    if let Some(to) = dir.to_str() {
+        let record = ex::ExportRecord {
+            schema: ex::RECORD_SCHEMA_NAME.to_string(),
+            schema_version: ex::RECORD_SCHEMA_VERSION,
+            to: to.to_string(),
+            name: name.clone(),
+            written_at: marker.written_at.clone(),
+            program: assembled.record_program,
+            pieces: assembled.record_pieces,
+            files: files.len(),
+        };
+        harness_core::ledger::write_atomic(&ex::record_path(&ledger), &record.to_bytes()?)?;
+    }
     Ok(ExportOutcome::Written(Box::new(Exported {
-        dir: dest.dir,
+        dir,
         name,
         pieces: pieces.len(),
         files,
@@ -435,13 +457,7 @@ fn default_name(
     root: &Path,
     target: &TargetContext,
 ) -> Result<String, String> {
-    let file = facts
-        .symbols
-        .iter()
-        .find(|s| s.name == "main" && main.files.contains(&s.file))
-        .map(|s| s.file.clone())
-        .or_else(|| main.files.first().cloned())
-        .unwrap_or_default();
+    let file = ex::main_file(facts, main).unwrap_or_default();
     let path = Path::new(&file);
     let shown = path
         .file_name()
@@ -747,6 +763,11 @@ struct Assembled {
     program_crate: MarkerCrate,
     /// Every piece's crate as the marker records it.
     pieces: Vec<MarkerCrate>,
+    /// The program crate as the ledger's record holds it.
+    record_program: RecordCrate,
+    /// Every piece's crate as the ledger's record holds it, in the plan's
+    /// order.
+    record_pieces: Vec<RecordCrate>,
 }
 
 /// Read a crate's source file, never through a link.
@@ -803,8 +824,13 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             .to_string(),
         digest: harness_core::hash::unit_crate_file_set_hash(a.root, &main_dir)?,
     };
+    let record_program = RecordCrate {
+        unit: a.main.id.clone(),
+        digest: core_program::crate_digest_of(a.main, &main_dir)?,
+    };
 
     // Every other piece.
+    let mut record_pieces = Vec::new();
     let mut marker_pieces = Vec::new();
     let mut readme_pieces = Vec::new();
     for piece in a.pieces {
@@ -859,6 +885,11 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             unit: piece.unit.clone(),
             crate_name: piece.crate_name.clone(),
             digest: harness_core::hash::unit_crate_file_set_hash(a.root, &dir)?,
+        });
+        let unit = a.plan.unit(&piece.unit)?;
+        record_pieces.push(RecordCrate {
+            unit: piece.unit.clone(),
+            digest: core_program::crate_digest_of(unit, &dir)?,
         });
         readme_pieces.push(ReadmePiece {
             folder,
@@ -916,6 +947,8 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         files,
         program_crate,
         pieces: marker_pieces,
+        record_program,
+        record_pieces,
     }))
 }
 

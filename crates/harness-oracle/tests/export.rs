@@ -8,7 +8,7 @@
 mod common;
 
 use common::{two, write, TempDir};
-use harness_core::export::{Marker, MARKER_FILE};
+use harness_core::export::{self as ex, Marker, MARKER_FILE};
 use harness_core::ledger::Ledger;
 use harness_core::traits::OracleStrategy;
 use harness_core::{TargetContext, Verdict};
@@ -228,6 +228,9 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     let words = refused(run(&target, &link, Some("two")));
     assert!(words.contains("is a link"), "{words}");
     assert!(!out.exists(), "a refusal writes nothing");
+    let ledger = Ledger::of(&target);
+    assert_eq!(ex::load_record(&ledger), None, "a refusal leaves no record");
+    assert_eq!(ex::record_state(&target), None);
 
     // Green: exactly the layout, nothing of the ledger in it.
     let done = written(run(&target, &out, Some("two")));
@@ -272,11 +275,44 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
             .filter(|f| f != MARKER_FILE)
             .collect::<Vec<_>>()
     );
-    // The ledger is as it was: only the scratch folder was written.
+    // The ledger: the scratch folder, and the export's record.
     assert!(root
         .join("migration/build")
         .join(harness_oracle::EXPORT_BUILD_DIR)
         .is_dir());
+    let record = ex::load_record(&ledger).expect("the record");
+    assert_eq!(record.schema, ex::RECORD_SCHEMA_NAME);
+    assert_eq!(record.schema_version, ex::RECORD_SCHEMA_VERSION);
+    assert_eq!(
+        record.to,
+        out.canonicalize().expect("canonical").to_string_lossy()
+    );
+    assert_eq!(done.dir, out.canonicalize().expect("canonical"));
+    assert_eq!(record.name, "two");
+    assert_eq!(record.written_at, marker.written_at);
+    assert_eq!(record.files, marker.files.len());
+    assert_eq!(record.files, 10);
+    assert_eq!(record.program.unit, "u-main");
+    assert_eq!(
+        record.program.digest,
+        digest_of(root, "u-main", "u_main_rs")
+    );
+    let pieces: Vec<(&str, String)> = record
+        .pieces
+        .iter()
+        .map(|p| (p.unit.as_str(), p.digest.clone()))
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            ("u-callee", digest_of(root, "u-callee", "callee_rs")),
+            ("u-caller", digest_of(root, "u-caller", "caller_rs")),
+        ]
+    );
+    assert_eq!(
+        ex::record_state(&target).map(|(_, s)| s),
+        Some(ex::ExportState::Written)
+    );
 
     // Built by cargo alone in the exported folder, it prints what the C
     // program prints.
@@ -352,6 +388,10 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
         Marker::parse(&std::fs::read(out.join(MARKER_FILE)).expect("marker")).expect("reads");
     assert!(marker.files.contains(&"LICENSE".to_string()));
     assert!(!marker.files.contains(&"notes.txt".to_string()));
+    // The second export's record replaces the first's.
+    let record = ex::load_record(&ledger).expect("the record");
+    assert_eq!(record.files, 11);
+    assert_eq!(record.written_at, marker.written_at);
 
     // The program's start not accepted; a piece still C.
     let fresh = outside.path().join("fresh");
@@ -372,11 +412,23 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
         run(&target, &fresh, Some("two")),
         ExportOutcome::Written(_)
     ));
+    let fresh_canonical = fresh.canonicalize().expect("canonical");
+    assert_eq!(
+        ex::load_record(&ledger).expect("the record").to,
+        fresh_canonical.to_string_lossy()
+    );
 
     // A piece behind: its Rust changed since its last green check.
     write(
         &root.join("migration/units/u-callee/callee_rs/src/lib.rs"),
         &format!("{}\n// changed\n", two::CALLEE_RS),
+    );
+    // The record says so, before any export.
+    assert_eq!(
+        ex::record_state(&target).map(|(_, s)| s),
+        Some(ex::ExportState::Changed {
+            units: vec!["u-callee".to_string()]
+        })
     );
     let behind = outside.path().join("behind");
     let words = refused(run(&target, &behind, Some("two")));
@@ -385,6 +437,24 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
         "{words}"
     );
     assert!(!behind.exists());
+    // A refusal leaves the record as it was.
+    assert_eq!(
+        ex::load_record(&ledger).expect("the record").to,
+        fresh_canonical.to_string_lossy()
+    );
+    // The folder moved away: gone, said before the change.
+    std::fs::rename(&fresh, outside.path().join("moved")).expect("move");
+    assert_eq!(
+        ex::record_state(&target).map(|(_, s)| s),
+        Some(ex::ExportState::Gone)
+    );
+}
+
+/// `harness_core::program::crate_digest_of` of `unit`'s accepted crate
+/// `name`: the digest the record holds.
+fn digest_of(root: &Path, unit: &str, name: &str) -> String {
+    let dir = root.join("migration/units").join(unit).join(name);
+    harness_core::program::crate_digest_of(&two::unit(root, unit), &dir).expect("digest")
 }
 
 #[test]
@@ -412,4 +482,9 @@ fn a_wrong_program_fails_the_check_and_writes_nothing() {
         other => panic!("not failed: {other:?}"),
     }
     assert!(!out.exists());
+    assert_eq!(
+        ex::load_record(&Ledger::of(&target)),
+        None,
+        "a failed comparison leaves no record"
+    );
 }

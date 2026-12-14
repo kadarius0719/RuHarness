@@ -54,6 +54,7 @@ pub const FIXED_NAMES: &[&str] = &[
     "perf",
     "inputs",
     "inputs-check.json",
+    crate::export::RECORD_FILE,
     "map",
     "tools",
     "build",
@@ -1569,6 +1570,16 @@ mod tests {
         assert!(is_harness_ledger(&root.join("migration")));
         std::fs::write(root.join("migration/other"), "x").unwrap();
         assert!(!is_harness_ledger(&root.join("migration")));
+    }
+
+    /// The export's record (`export.json`) is the harness's own: a ledger
+    /// holding it is still the harness's.
+    #[test]
+    fn the_export_record_is_no_stranger() {
+        let root = tmp("export-record");
+        shipped(&root);
+        std::fs::write(root.join("migration/export.json"), "{}").unwrap();
+        assert!(is_harness_ledger(&root.join("migration")));
     }
 
     #[test]

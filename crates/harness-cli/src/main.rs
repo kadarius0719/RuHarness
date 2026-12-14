@@ -282,11 +282,13 @@ enum Cmd {
     /// building it there and comparing it with the C program on the judge's
     /// samples (docs/SCHEMAS.md "harness export")
     Export {
-        /// The folder to write: new, empty, or holding an earlier export
+        /// The folder to write: new, empty, or holding an earlier export;
+        /// without it, the folder of the last export
         #[arg(long, value_name = "DIR")]
-        to: PathBuf,
+        to: Option<PathBuf>,
         /// The program's name (a cargo package and binary name); without
-        /// it, the name of the file that holds main, unless that is main.c
+        /// it, the last export's name, else the name of the file that holds
+        /// main, unless that is main.c
         #[arg(long)]
         name: Option<String>,
         #[command(flatten)]
@@ -928,7 +930,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             name,
             target,
             allow_unsandboxed,
-        } => export::cmd_export(target, &to, name.as_deref(), allow_unsandboxed),
+        } => export::cmd_export(target, to.as_deref(), name.as_deref(), allow_unsandboxed),
         Cmd::Project {
             cmd:
                 ProjectCmd::Map {
@@ -1737,6 +1739,11 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         "status: {}",
         harness_core::status::program_line(&ledger, &plan_doc, &no_test)
     ));
+    // Where the program was exported, and whether it still stands as
+    // written: only when an export left its record.
+    if let Some(line) = harness_core::status::export_line_now(&ctx) {
+        out(format!("status: {line}"));
+    }
     // The speed budget, when a budget is set or a piece is raised or
     // accepted: read from the stored results, nothing started.
     if let Some(line) = perf::status_line(&ctx) {

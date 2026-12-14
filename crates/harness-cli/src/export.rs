@@ -1,20 +1,27 @@
-//! `harness export --to <dir> [--name <name>]` (docs/SCHEMAS.md "`harness
+//! `harness export [--to <dir>] [--name <name>]` (docs/SCHEMAS.md "`harness
 //! export`"): once every piece and the program's start are in Rust, the
 //! program as a cargo workspace of its own in `<dir>`, outside the project,
 //! built and compared with the C program first. It changes nothing in the
-//! project or its ledger but its own scratch folder.
+//! project or its ledger but its own scratch folder and, once the folder is
+//! written, its record (`<ledger>/export.json`), which the next export
+//! defaults to.
 
 use crate::{lock_ledger, out, report, require_sandbox, TargetArg, EXIT_ORACLE_RED};
 use anyhow::{bail, Result};
+use harness_core::export as ex;
 use harness_core::ledger::Ledger;
 use harness_oracle::{ExportOutcome, ExportRequest};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// `harness export`.
+/// `harness export`: without `--to`, into the folder of the last export
+/// (its record, `<ledger>/export.json`), refused with what to type when
+/// there is none; without `--name`, the last export's name, else the
+/// oracle's rule (the stem of the file holding `main`). An explicit value
+/// always wins, and the new record replaces the old.
 pub(crate) fn cmd_export(
     target: TargetArg,
-    to: &Path,
+    to: Option<&Path>,
     name: Option<&str>,
     allow_unsandboxed: bool,
 ) -> Result<u8> {
@@ -22,7 +29,20 @@ pub(crate) fn cmd_export(
     let ctx = target.load()?;
     let ledger = Ledger::of(&ctx);
     let _lock = lock_ledger(&ledger, "export")?;
-    let outcome = harness_oracle::export(&ctx, &ExportRequest { to, name }, &mut Progress)?;
+    let record = ex::load_record(&ledger);
+    let to: PathBuf = match (to, &record) {
+        (Some(to), _) => to.to_path_buf(),
+        (None, Some(record)) => PathBuf::from(&record.to),
+        (None, None) => {
+            let root = ctx.root.canonicalize().unwrap_or_else(|_| ctx.root.clone());
+            bail!(
+                "export: {}",
+                ex::no_folder_refusal(ex::proposed_folder(&root).as_deref())
+            );
+        }
+    };
+    let name = name.or(record.as_ref().map(|r| r.name.as_str()));
+    let outcome = harness_oracle::export(&ctx, &ExportRequest { to: &to, name }, &mut Progress)?;
     match outcome {
         ExportOutcome::Refused(why) => bail!("export: {why}"),
         ExportOutcome::Failed(failed) => {

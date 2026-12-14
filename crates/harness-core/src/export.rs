@@ -511,6 +511,255 @@ impl Marker {
     }
 }
 
+// ---------- the record in the ledger: where the program was written ----------
+
+/// The record's file name in the ledger: `<ledger>/export.json`.
+pub const RECORD_FILE: &str = "export.json";
+
+/// The record's `schema`.
+pub const RECORD_SCHEMA_NAME: &str = "ruharness-export-record";
+
+/// The record's `schema_version`.
+pub const RECORD_SCHEMA_VERSION: u64 = 1;
+
+/// The largest record read back, in bytes.
+pub const MAX_RECORD_BYTES: u64 = 1 << 20;
+
+/// Most pieces the status line names as changed before "and N more".
+pub const MAX_CHANGED_NAMED: usize = 5;
+
+/// One crate as the record holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordCrate {
+    /// The unit id.
+    pub unit: String,
+    /// [`crate::program::crate_digest_of`] of its accepted crate when it was
+    /// exported.
+    pub digest: String,
+}
+
+/// `<ledger>/export.json` (`ruharness-export-record` v1), written by a
+/// successful export once the folder is in place: where the program was
+/// written, under which name, and the digests of the crates it was written
+/// from — what the next export defaults to, and what `state status` and
+/// the cockpit compare with the crates today.
+///
+/// The digests are [`crate::program::crate_digest_of`], not the marker's
+/// ([`MarkerCrate::digest`], [`crate::deps::rust_digest`]): the marker's
+/// hashes the crate's files by their paths under the project root, so it
+/// changes when the project folder is moved; this one hashes them by their
+/// paths inside the crate, and for the program's start leaves out the two
+/// files the harness writes fresh before every build. It is the digest
+/// every attempt records and the cockpit already holds for every piece.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportRecord {
+    /// [`RECORD_SCHEMA_NAME`].
+    pub schema: String,
+    /// [`RECORD_SCHEMA_VERSION`].
+    pub schema_version: u64,
+    /// The folder written: absolute and canonical.
+    pub to: String,
+    /// The program's name used.
+    pub name: String,
+    /// When it was written (`YYYY-MM-DDTHH:MM:SSZ`, UTC, as the marker).
+    pub written_at: String,
+    /// The program's start: the unit holding `main`.
+    pub program: RecordCrate,
+    /// Every other piece, in the plan's order.
+    pub pieces: Vec<RecordCrate>,
+    /// How many files the export wrote (the marker aside).
+    pub files: usize,
+}
+
+impl ExportRecord {
+    /// Its bytes on disk: pretty JSON, one newline at the end.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, crate::Error> {
+        let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| {
+            crate::Error::Invariant(format!("cannot serialize the export's record: {e}"))
+        })?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    /// The record in `bytes` when it is this schema and version; `None`
+    /// otherwise.
+    pub fn parse(bytes: &[u8]) -> Option<ExportRecord> {
+        let record: ExportRecord = serde_json::from_slice(bytes).ok()?;
+        (record.schema == RECORD_SCHEMA_NAME && record.schema_version == RECORD_SCHEMA_VERSION)
+            .then_some(record)
+    }
+
+    /// The date it was written (`YYYY-MM-DD`).
+    pub fn date(&self) -> &str {
+        self.written_at.get(..10).unwrap_or(&self.written_at)
+    }
+
+    /// Every crate it records, the pieces in the plan's order, then the
+    /// program's start.
+    fn crates(&self) -> impl Iterator<Item = &RecordCrate> {
+        self.pieces.iter().chain(std::iter::once(&self.program))
+    }
+}
+
+/// The record's path for `ledger`.
+pub fn record_path(ledger: &crate::ledger::Ledger) -> std::path::PathBuf {
+    ledger.dir().join(RECORD_FILE)
+}
+
+/// The record on disk: `None` when it is missing, unreadable, a link,
+/// longer than [`MAX_RECORD_BYTES`], or not this schema and version. A
+/// broken record never stops a command.
+pub fn load_record(ledger: &crate::ledger::Ledger) -> Option<ExportRecord> {
+    let bytes = crate::ledger::read_regular(&record_path(ledger), MAX_RECORD_BYTES).ok()?;
+    ExportRecord::parse(&bytes)
+}
+
+/// Where the exported program stands against the crates today.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportState {
+    /// Every crate is as it was written, and the folder still holds its
+    /// marker.
+    Written,
+    /// These pieces (or the start) changed since: their digest differs from
+    /// the record's, the record does not know them, or they are no longer
+    /// in Rust — today's in the plan's order, then the ones gone from Rust.
+    Changed {
+        /// The unit ids.
+        units: Vec<String>,
+    },
+    /// The folder, or its marker, is no longer there (moved or deleted).
+    Gone,
+}
+
+/// The state of `record` (`None` without one): `now` is every accepted
+/// crate today as `(unit, digest)` ([`crate::program::crate_digest_of`]) in
+/// the plan's order, the program's start included; `marker_there` whether
+/// the folder still holds a readable marker of this program. A folder no
+/// longer there is said first, before any change.
+pub fn export_state(
+    record: Option<&ExportRecord>,
+    now: &[(String, String)],
+    marker_there: bool,
+) -> Option<ExportState> {
+    let record = record?;
+    if !marker_there {
+        return Some(ExportState::Gone);
+    }
+    let mut units: Vec<String> = Vec::new();
+    for (unit, digest) in now {
+        let same = record
+            .crates()
+            .any(|c| c.unit == *unit && c.digest == *digest);
+        if !same && !units.contains(unit) {
+            units.push(unit.clone());
+        }
+    }
+    for c in record.crates() {
+        if !now.iter().any(|(unit, _)| *unit == c.unit) && !units.contains(&c.unit) {
+            units.push(c.unit.clone());
+        }
+    }
+    Some(if units.is_empty() {
+        ExportState::Written
+    } else {
+        ExportState::Changed { units }
+    })
+}
+
+/// The folder `to` holds a readable marker ([`MARKER_FILE`], never read
+/// through a link) of the program `name`.
+pub fn marker_there(to: &std::path::Path, name: &str) -> bool {
+    let is_dir = std::fs::symlink_metadata(to).is_ok_and(|m| m.file_type().is_dir());
+    is_dir
+        && crate::ledger::read_regular(&to.join(MARKER_FILE), MAX_MARKER_BYTES)
+            .ok()
+            .and_then(|bytes| Marker::parse(&bytes).ok())
+            .is_some_and(|m| m.program == name)
+}
+
+/// Every accepted crate of the plan today (verified or merged, its crate
+/// present — [`crate::deps::accepted_crate`]), the program's start
+/// included, with its [`crate::program::crate_digest_of`], in the plan's
+/// order; `None` when the plan cannot be read or a crate cannot be hashed.
+pub fn digests_now(ledger: &crate::ledger::Ledger) -> Option<Vec<(String, String)>> {
+    let plan = crate::Plan::load(&ledger.plan_path()).ok()?;
+    let order = plan.execution_order().ok()?;
+    let mut out = Vec::new();
+    for unit in order {
+        if let Some(dir) = crate::deps::accepted_crate(ledger, unit) {
+            out.push((
+                unit.id.clone(),
+                crate::program::crate_digest_of(unit, &dir).ok()?,
+            ));
+        }
+    }
+    Some(out)
+}
+
+/// The record of `ctx` and its state today, read for a caller that has a
+/// target (`state status`, the cockpit): the record, the digests of the
+/// accepted crates (no build, nothing else hashed) and the folder's marker.
+/// `None` when there is no record, and whenever anything cannot be read:
+/// it never fails a caller.
+pub fn record_state(ctx: &crate::config::TargetContext) -> Option<(ExportRecord, ExportState)> {
+    let ledger = crate::ledger::Ledger::of(ctx);
+    let record = load_record(&ledger)?;
+    let now = digests_now(&ledger)?;
+    let there = marker_there(std::path::Path::new(&record.to), &record.name);
+    let state = export_state(Some(&record), &now, there)?;
+    Some((record, state))
+}
+
+/// The folder proposed for a first export: `<the project folder's
+/// parent>/<the project folder's name>-rust`; `None` when `root` has no
+/// name or no parent.
+pub fn proposed_folder(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let name = root.file_name()?;
+    let parent = root.parent()?;
+    let mut folder = name.to_os_string();
+    folder.push("-rust");
+    Some(parent.join(folder))
+}
+
+/// The file holding `main` in the unit `main` holds: the facts' `main`
+/// among the unit's files, else the unit's first file; `None` when it has
+/// none.
+pub fn main_file(facts: &crate::Facts, main: &crate::Unit) -> Option<String> {
+    facts
+        .symbols
+        .iter()
+        .find(|s| s.name == "main" && main.files.contains(&s.file))
+        .map(|s| s.file.clone())
+        .or_else(|| main.files.first().cloned())
+}
+
+/// The name proposed for a first export: the stem of `main_file` (the file
+/// holding `main`, [`main_file`]) when [`name_problem`] takes it (never
+/// `main`, which it refuses); else the project folder's name (`root`'s)
+/// when it takes that; else none. The command line never applies it by
+/// itself (a wrong binary name must not be chosen silently); the cockpit
+/// shows it for the person to confirm.
+pub fn proposed_name(main_file: &str, root: &std::path::Path) -> Option<String> {
+    let stem = std::path::Path::new(main_file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if name_problem(stem).is_none() {
+        return Some(stem.to_string());
+    }
+    let folder = root.file_name()?.to_str()?;
+    name_problem(folder).is_none().then(|| folder.to_string())
+}
+
+/// The refusal when `--to` is not given and there is no record: what to
+/// type, with the proposed folder ([`proposed_folder`]) as the example.
+pub fn no_folder_refusal(proposed: Option<&std::path::Path>) -> String {
+    let example = proposed
+        .map(|p| crate::text::safe_line(&p.display().to_string()))
+        .unwrap_or_else(|| "../myprogram-rust".to_string());
+    format!("say where to write the program: --to <folder>, for example --to {example}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,5 +1045,222 @@ This is a translation of the original program, and its licence terms apply. The 
         for no in ["README", "LICENS", "my-LICENSE", "notes"] {
             assert!(!is_licence_name(no), "{no}");
         }
+    }
+
+    /// A record of the two-piece program: two pieces, then its start.
+    fn record() -> ExportRecord {
+        ExportRecord {
+            schema: RECORD_SCHEMA_NAME.into(),
+            schema_version: RECORD_SCHEMA_VERSION,
+            to: "/home/p/two-rust".into(),
+            name: "two".into(),
+            written_at: "2026-12-14T09:30:00Z".into(),
+            program: RecordCrate {
+                unit: "u-main".into(),
+                digest: "blake3:m".into(),
+            },
+            pieces: vec![
+                RecordCrate {
+                    unit: "u-callee".into(),
+                    digest: "blake3:c".into(),
+                },
+                RecordCrate {
+                    unit: "u-caller".into(),
+                    digest: "blake3:r".into(),
+                },
+            ],
+            files: 10,
+        }
+    }
+
+    /// `(unit, digest)` pairs as [`digests_now`] gives them.
+    fn now(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(u, d)| (u.to_string(), d.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_state_of_an_export_against_the_crates_today() {
+        let same = [
+            ("u-callee", "blake3:c"),
+            ("u-caller", "blake3:r"),
+            ("u-main", "blake3:m"),
+        ];
+        let changed = |units: &[&str]| {
+            Some(ExportState::Changed {
+                units: units.iter().map(|u| u.to_string()).collect(),
+            })
+        };
+        let r = record();
+        /// One row: what it is, the record, the digests now, the marker
+        /// there, the state wanted.
+        type Row<'a> = (
+            &'a str,
+            Option<&'a ExportRecord>,
+            Vec<(String, String)>,
+            bool,
+            Option<ExportState>,
+        );
+        let table: Vec<Row> = vec![
+            (
+                "written",
+                Some(&r),
+                now(&same),
+                true,
+                Some(ExportState::Written),
+            ),
+            (
+                "one piece changed",
+                Some(&r),
+                now(&[
+                    ("u-callee", "blake3:c2"),
+                    ("u-caller", "blake3:r"),
+                    ("u-main", "blake3:m"),
+                ]),
+                true,
+                changed(&["u-callee"]),
+            ),
+            (
+                "the start changed",
+                Some(&r),
+                now(&[
+                    ("u-callee", "blake3:c"),
+                    ("u-caller", "blake3:r"),
+                    ("u-main", "blake3:m2"),
+                ]),
+                true,
+                changed(&["u-main"]),
+            ),
+            (
+                "a piece the record does not know",
+                Some(&r),
+                now(&[
+                    ("u-callee", "blake3:c"),
+                    ("u-new", "blake3:n"),
+                    ("u-caller", "blake3:r"),
+                    ("u-main", "blake3:m"),
+                ]),
+                true,
+                changed(&["u-new"]),
+            ),
+            (
+                "a piece no longer in Rust",
+                Some(&r),
+                now(&[("u-callee", "blake3:c"), ("u-main", "blake3:m")]),
+                true,
+                changed(&["u-caller"]),
+            ),
+            (
+                "the folder gone, said before a change",
+                Some(&r),
+                now(&[("u-callee", "blake3:c2")]),
+                false,
+                Some(ExportState::Gone),
+            ),
+            ("no record", None, now(&same), true, None),
+        ];
+        for (what, record, now, marker, want) in table {
+            assert_eq!(export_state(record, &now, marker), want, "{what}");
+        }
+    }
+
+    #[test]
+    fn the_record_reads_back_and_a_broken_one_reads_as_none() {
+        let bytes = record().to_bytes().expect("bytes");
+        let text = String::from_utf8(bytes.clone()).expect("utf-8");
+        assert!(
+            text.starts_with(
+                "{\n  \"schema\": \"ruharness-export-record\",\n  \"schema_version\": 1,\n  \
+                 \"to\": \"/home/p/two-rust\",\n  \"name\": \"two\",\n"
+            ),
+            "{text}"
+        );
+        assert!(text.ends_with("  \"files\": 10\n}\n"), "{text}");
+        assert_eq!(ExportRecord::parse(&bytes), Some(record()));
+        assert_eq!(record().date(), "2026-12-14");
+        let mut other = record();
+        other.schema = "other".into();
+        assert_eq!(ExportRecord::parse(&other.to_bytes().expect("bytes")), None);
+        let mut newer = record();
+        newer.schema_version = 2;
+        assert_eq!(ExportRecord::parse(&newer.to_bytes().expect("bytes")), None);
+        assert_eq!(ExportRecord::parse(b"{ not json"), None);
+        assert_eq!(ExportRecord::parse(b"{}"), None);
+    }
+
+    /// A scratch ledger under cargo's own temp folder (or the system's).
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ruharness-export-record-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("migration")).expect("dir");
+        dir
+    }
+
+    #[test]
+    fn a_missing_corrupt_or_linked_record_reads_as_none_and_never_fails() {
+        let root = scratch("load");
+        let ledger = crate::ledger::Ledger::new(&root);
+        assert_eq!(load_record(&ledger), None, "missing");
+        std::fs::write(record_path(&ledger), b"{\"schema\":").expect("write");
+        assert_eq!(load_record(&ledger), None, "corrupt");
+        let real = root.join("real.json");
+        std::fs::write(&real, record().to_bytes().expect("bytes")).expect("write");
+        std::fs::remove_file(record_path(&ledger)).expect("rm");
+        std::os::unix::fs::symlink(&real, record_path(&ledger)).expect("link");
+        assert_eq!(load_record(&ledger), None, "through a link");
+        std::fs::remove_file(record_path(&ledger)).expect("rm");
+        std::fs::write(record_path(&ledger), record().to_bytes().expect("bytes")).expect("write");
+        assert_eq!(load_record(&ledger), Some(record()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_marker_is_looked_for_in_the_recorded_folder() {
+        let root = scratch("marker");
+        let to = root.join("two-rust");
+        assert!(!marker_there(&to, "two"), "no folder");
+        std::fs::create_dir_all(&to).expect("dir");
+        assert!(!marker_there(&to, "two"), "no marker");
+        std::fs::write(to.join(MARKER_FILE), marker().to_bytes().expect("bytes")).expect("w");
+        assert!(marker_there(&to, "two"));
+        assert!(!marker_there(&to, "other"), "another program's marker");
+        std::fs::write(to.join(MARKER_FILE), b"broken").expect("w");
+        assert!(!marker_there(&to, "two"), "an unreadable marker");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_proposals_for_a_first_export() {
+        use std::path::Path;
+        assert_eq!(
+            proposed_folder(Path::new("/home/p/lz4")),
+            Some(Path::new("/home/p/lz4-rust").to_path_buf())
+        );
+        assert_eq!(proposed_folder(Path::new("/")), None);
+        // A stem that is not main.
+        assert_eq!(
+            proposed_name("programs/lz4cli.c", Path::new("/home/p/lz4")),
+            Some("lz4cli".to_string())
+        );
+        // main, a folder name the rules take.
+        assert_eq!(
+            proposed_name("src/main.c", Path::new("/home/p/cmark")),
+            Some("cmark".to_string())
+        );
+        // main, a folder name the rules refuse.
+        assert_eq!(
+            proposed_name("src/main.c", Path::new("/home/p/9 lives")),
+            None
+        );
+        assert_eq!(proposed_name("main.c", Path::new("/home/p/test")), None);
+        assert_eq!(
+            no_folder_refusal(Some(Path::new("/home/p/lz4-rust"))),
+            "say where to write the program: --to <folder>, for example --to /home/p/lz4-rust"
+        );
     }
 }
