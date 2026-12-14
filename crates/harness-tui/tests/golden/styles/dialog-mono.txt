@@ -10,10 +10,10 @@
   @0-99 fg - DIM "│    Features (none yet)     ││Space                                                               │"
 │    Speed — not set up      ││                                                                    │
   @0-99 fg - DIM "│    Speed — not set up      ││                                                                    │"
-│  ▸ test_case/          ✓1/1││This piece                                                          │
-  @0-99 fg - DIM "│  ▸ test_case/          ✓1/1││This piece                                                          │"
-│           ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
-  @0-11 fg - DIM "│"
+│    Inputs — not yet        ││This piece                                                          │
+  @0-99 fg - DIM "│    Inputs — not yet        ││This piece                                                          │"
+│  ▸ test_ca┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
+  @0-11 fg - DIM "│  ▸ test_ca"
   @12-87 fg - BOLD "┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐"
   @88-99 fg - DIM "│"
 │           │Builds u-lib's Rust and runs it against the C in the sandbox.             │           │

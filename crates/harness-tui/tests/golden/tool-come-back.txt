@@ -6,8 +6,8 @@
 │      · u-lzg                  stays C││t-lzg is one tool of the project liblzg. The project view lists every program │
 │    Features (none yet)               ││and library the map found; from there you map the project again, ask a model, │
 │    Speed — not set up                ││accept another program, or open another tool.                                 │
+│    Inputs — not yet                  ││                                                                              │
 │  ▸ src/                          ✓0/2││                                                                              │
-│                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │

@@ -1,0 +1,585 @@
+//! The real-inputs check as the cockpit shows it (docs/topics/judge.md
+//! "Many real inputs"): what the read model takes from the ledger once per
+//! read ([`read`]), the row's state ([`InputsRead::row`]) and the plain
+//! words of its row, its card and its status line. No word here names a
+//! command or a file kind of the harness's own; the report's own word
+//! functions (`harness_core::inputs_check`) say what they already say.
+
+use harness_core::config::TargetContext;
+use harness_core::inputs_check::{self as ic, Report, State};
+use harness_core::ledger::Ledger;
+
+/// The row's name in the tree, before its state.
+pub const ROW_NAME: &str = "Inputs";
+
+/// The card's first line, always.
+pub const INTRO: &str =
+    "The whole program, as C and with your Rust pieces in it, run on many real files and \
+     compared.";
+
+/// The Next step that runs the check.
+pub const CHECK_NEXT: &str = "check the whole program on real inputs";
+
+/// The prefix of every line the check's command prints: never on screen.
+const COMMAND_PREFIX: &str = "inputs check: ";
+
+/// Most differences the card lists.
+pub const SHOWN_DIFFERENCES: usize = 5;
+
+/// Most ways the card lists.
+pub const SHOWN_WAYS: usize = 5;
+
+/// Most lines of the linker's words the card shows.
+pub const SHOWN_LINK_LINES: usize = 6;
+
+/// What one read of the project knows about the check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputsRead {
+    /// The last report, when there is one this harness reads.
+    pub report: Option<Report>,
+    /// Whether it still describes the program.
+    pub state: State,
+    /// The tool's whole-program check is set up (its arguments are in its
+    /// configuration): the check runs the program those ways.
+    pub whole_program_on: bool,
+    /// The pieces with accepted Rust now.
+    pub in_rust: usize,
+}
+
+impl Default for InputsRead {
+    fn default() -> Self {
+        InputsRead {
+            report: None,
+            state: State::None,
+            whole_program_on: false,
+            in_rust: 0,
+        }
+    }
+}
+
+/// Why the check cannot run yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotYet {
+    /// No piece has accepted Rust: the two programs would be the same.
+    NoPiece,
+    /// The whole-program check is not set up.
+    WholeProgramOff,
+}
+
+/// The row's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    /// No report, and the check can run.
+    NotRun,
+    /// The check cannot run yet.
+    NotYet(NotYet),
+    /// Up to date, and every run agreed.
+    Agree,
+    /// Up to date, and every run was skipped: nothing was compared.
+    NoneCompared,
+    /// Up to date, and a run differed.
+    Differ,
+    /// Up to date, and the program with the Rust pieces did not link.
+    NoLink,
+    /// A piece's Rust changed since the report.
+    RunAgain,
+}
+
+impl Row {
+    /// Its word on the tree's row (the row's label is at most 19 columns).
+    pub fn word(self) -> &'static str {
+        match self {
+            Row::NotRun => "not run",
+            Row::NotYet(_) => "not yet",
+            Row::Agree => "all agree",
+            Row::NoneCompared => "skipped",
+            Row::Differ | Row::NoLink => "differ",
+            Row::RunAgain => "run again",
+        }
+    }
+}
+
+/// The read of `ctx`'s check: its report and state, computed with the
+/// command's own list of the pieces in Rust and their crates' digests
+/// ([`harness_core::features::accepted_rust`]) so the cockpit and the
+/// command never disagree. The digests are hashed only when a report
+/// exists; without one, the pieces are counted the same way, unhashed.
+pub fn read(ctx: &TargetContext, ledger: &Ledger) -> InputsRead {
+    let whole_program_on = ctx.config.oracle.contains_key("whole_program");
+    let report = ic::load(ledger);
+    let (in_rust, state) = match &report {
+        Some(r) => {
+            let now = harness_core::features::accepted_rust(ctx);
+            (now.len(), ic::state(Some(r), &now))
+        }
+        None => (count_in_rust(ledger), State::None),
+    };
+    InputsRead {
+        report,
+        state,
+        whole_program_on,
+        in_rust,
+    }
+}
+
+/// The pieces with accepted Rust, as [`harness_core::features::accepted_rust`]
+/// lists them (the plan's execution order, none when it cannot be
+/// computed), without hashing their crates.
+fn count_in_rust(ledger: &Ledger) -> usize {
+    let Ok(plan) = harness_core::plan::Plan::load(&ledger.plan_path()) else {
+        return 0;
+    };
+    let Ok(order) = plan.execution_order() else {
+        return 0;
+    };
+    order
+        .into_iter()
+        .filter(|u| harness_core::deps::accepted_crate(ledger, u).is_some())
+        .count()
+}
+
+impl InputsRead {
+    /// Why the check cannot run now, the first reason first.
+    pub fn not_yet(&self) -> Option<NotYet> {
+        if self.in_rust == 0 {
+            Some(NotYet::NoPiece)
+        } else if !self.whole_program_on {
+            Some(NotYet::WholeProgramOff)
+        } else {
+            None
+        }
+    }
+
+    /// The report, when it is up to date.
+    pub fn fresh(&self) -> Option<&Report> {
+        self.report.as_ref().filter(|_| self.state == State::Fresh)
+    }
+
+    /// The row's state.
+    pub fn row(&self) -> Row {
+        if let Some(r) = self.fresh() {
+            return if r.mixed_link.is_some() {
+                Row::NoLink
+            } else if r.counts.different > 0 {
+                Row::Differ
+            } else if r.counts.identical == 0 && r.counts.runs > 0 {
+                Row::NoneCompared
+            } else {
+                Row::Agree
+            };
+        }
+        match self.not_yet() {
+            Some(why) => Row::NotYet(why),
+            None if self.report.is_some() => Row::RunAgain,
+            None => Row::NotRun,
+        }
+    }
+
+    /// The tree's label: `Inputs — all agree`.
+    pub fn label(&self) -> String {
+        format!("{ROW_NAME} — {}", self.row().word())
+    }
+
+    /// The row's state in a few words, for its hint line and card.
+    pub fn state_words(&self) -> String {
+        match self.row() {
+            Row::NotRun => "not checked yet".into(),
+            Row::NotYet(NotYet::NoPiece) => "nothing to compare yet: no piece is in Rust".into(),
+            Row::NotYet(NotYet::WholeProgramOff) => {
+                "not set up yet: the whole-program check is off".into()
+            }
+            Row::Agree => self
+                .fresh()
+                .map(|r| format!("{} agree", runs_count(r.counts.runs)))
+                .unwrap_or_default(),
+            Row::NoneCompared => "no run could be compared".into(),
+            Row::Differ => self.fresh().map(differ_words).unwrap_or_default(),
+            Row::NoLink => "the program with your Rust pieces does not link".into(),
+            Row::RunAgain => "a piece's Rust changed since the last check".into(),
+        }
+    }
+}
+
+/// `1 run`, `831 runs`.
+pub fn runs_count(n: u64) -> String {
+    format!("{} run{}", ic::thousands(n), if n == 1 { "" } else { "s" })
+}
+
+/// `831 runs (831 inputs, 1 way)`, as the report's summary counts them.
+pub fn runs_words(report: &Report) -> String {
+    let c = &report.counts;
+    let inputs = c.inputs_run as u64;
+    let ways = report.shapes.len() as u64;
+    format!(
+        "{} ({} input{}, {} way{})",
+        runs_count(c.runs),
+        ic::thousands(inputs),
+        if inputs == 1 { "" } else { "s" },
+        ic::thousands(ways),
+        if ways == 1 { "" } else { "s" }
+    )
+}
+
+/// `3 of 831 runs differ` (`1 of 831 runs differs`).
+pub fn differ_words(report: &Report) -> String {
+    let c = &report.counts;
+    format!(
+        "{} of {} {}",
+        ic::thousands(c.different),
+        runs_count(c.runs),
+        if c.different == 1 {
+            "differs"
+        } else {
+            "differ"
+        }
+    )
+}
+
+/// The report's one summary line without the command's prefix, its first
+/// letter capitalised.
+pub fn summary(report: &Report) -> String {
+    let line = ic::summary_line(report);
+    capitalised(line.strip_prefix(COMMAND_PREFIX).unwrap_or(&line))
+}
+
+/// A line the check printed, without the command's prefix and its first
+/// letter capitalised (`Building the C program…`); any other line as it is.
+pub fn message_words(text: &str) -> String {
+    match text.strip_prefix(COMMAND_PREFIX) {
+        Some(rest) => capitalised(rest),
+        None => text.to_string(),
+    }
+}
+
+/// `text` with its first letter capitalised.
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// How a run of the check ended, from its `inputs-check` event's counts:
+/// `831 runs agree`, `3 of 831 runs differ`, or the link that failed.
+pub fn ending_words(runs: u64, identical: u64, different: u64, linked: bool) -> String {
+    if !linked {
+        "the program with your Rust pieces does not link".into()
+    } else if different > 0 {
+        format!(
+            "{} of {} {}",
+            ic::thousands(different),
+            runs_count(runs),
+            if different == 1 { "differs" } else { "differ" }
+        )
+    } else if identical == 0 && runs > 0 {
+        "no run could be compared".into()
+    } else {
+        format!("{} agree", runs_count(runs))
+    }
+}
+
+/// The colour a card line is drawn in: a state colour sits only beside the
+/// words that say the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Ordinary words.
+    Plain,
+    /// The good state.
+    Good,
+    /// The bad state.
+    Bad,
+    /// A state that wants a look.
+    Attention,
+    /// A secondary label (a list's items, the linker's words).
+    Label,
+}
+
+/// One line of the card, before it is wrapped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardLine {
+    /// Its words.
+    pub text: String,
+    /// Its colour.
+    pub tone: Tone,
+}
+
+/// A card line.
+fn line(text: impl Into<String>, tone: Tone) -> CardLine {
+    CardLine {
+        text: text.into(),
+        tone,
+    }
+}
+
+/// What the card needs besides the read: words the screen computes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardContext {
+    /// When the report ran, worded as the cockpit words times.
+    pub when: String,
+    /// The person's own inputs folder, relative to the project.
+    pub inputs_dir: String,
+    /// The tool's configuration file, relative to the project.
+    pub config_file: String,
+}
+
+/// The card's lines (after [`INTRO`], which the screen draws first), by
+/// state.
+pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
+    let mut out = Vec::new();
+    let own_inputs = || {
+        line(
+            format!(
+                "Your own inputs go in {}: they are run first.",
+                cx.inputs_dir
+            ),
+            Tone::Plain,
+        )
+    };
+    match read.row() {
+        Row::NotRun => {
+            out.push(line("Not checked yet.", Tone::Plain));
+            out.push(own_inputs());
+        }
+        Row::NotYet(why) => {
+            if why == NotYet::NoPiece {
+                out.push(line(
+                    "Nothing to compare yet: no piece is in Rust.",
+                    Tone::Plain,
+                ));
+            }
+            if !read.whole_program_on {
+                out.extend(set_up_lines(cx));
+            }
+        }
+        Row::RunAgain => {
+            if let Some(r) = &read.report {
+                out.push(line(
+                    format!(
+                        "A piece's Rust changed since the last check ({}), which said: {}.",
+                        cx.when,
+                        summary(r).trim_end_matches('.')
+                    ),
+                    Tone::Attention,
+                ));
+            }
+        }
+        Row::Agree | Row::NoneCompared => {
+            if let Some(r) = read.fresh() {
+                out.push(line(
+                    format!("Last check: {} — {}.", cx.when, runs_words(r)),
+                    Tone::Plain,
+                ));
+                if read.row() == Row::Agree {
+                    out.push(line(
+                        "The Rust program and the C program agree on every one.",
+                        Tone::Good,
+                    ));
+                } else {
+                    out.push(line(
+                        "No run could be compared: the C program gave no steady answer on any \
+                         of them.",
+                        Tone::Attention,
+                    ));
+                }
+                out.extend(notes(r));
+                out.extend(ways(r));
+                out.push(own_inputs());
+            }
+        }
+        Row::Differ => {
+            if let Some(r) = read.fresh() {
+                out.push(line(
+                    format!("Last check: {} — {}.", cx.when, runs_words(r)),
+                    Tone::Plain,
+                ));
+                out.push(line(format!("{}.", differ_words(r)), Tone::Bad));
+                for (n, d) in r.differences.iter().take(SHOWN_DIFFERENCES).enumerate() {
+                    out.push(line(
+                        format!("{}. {}", n + 1, ic::difference_words(r, d)),
+                        Tone::Plain,
+                    ));
+                    if let Some(p) = d.parts.iter().find(|p| p.offset.is_some()) {
+                        out.push(line(
+                            format!("   C: {} · Rust: {}", p.c, p.rust),
+                            Tone::Label,
+                        ));
+                    }
+                }
+                let shown = r.differences.len().min(SHOWN_DIFFERENCES) as u64;
+                if r.counts.different > shown {
+                    out.push(line(
+                        format!("and {} more.", ic::thousands(r.counts.different - shown)),
+                        Tone::Label,
+                    ));
+                }
+                if let Some(named) = &r.named {
+                    let words = ic::named_words(named);
+                    out.push(line(
+                        match words.strip_prefix("It ") {
+                            Some(rest) => format!("The first one {rest}"),
+                            None => words,
+                        },
+                        Tone::Plain,
+                    ));
+                }
+            }
+        }
+        Row::NoLink => {
+            if let Some(r) = read.fresh() {
+                out.push(line(format!("Last check: {}.", cx.when), Tone::Plain));
+                out.push(line(
+                    "The program with your Rust pieces in it does not link:",
+                    Tone::Bad,
+                ));
+                let words = r.mixed_link.as_deref().unwrap_or("");
+                let lines: Vec<&str> = words.lines().filter(|l| !l.trim().is_empty()).collect();
+                for l in lines.iter().take(SHOWN_LINK_LINES) {
+                    out.push(line(format!("  {}", l.trim()), Tone::Label));
+                }
+                if lines.len() > SHOWN_LINK_LINES {
+                    out.push(line(
+                        format!("  … and {} more lines", lines.len() - SHOWN_LINK_LINES),
+                        Tone::Label,
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The way out when the whole-program check is off, in the words the
+/// product uses for turning it on (verify's `[SKIP] whole-program` line,
+/// docs/topics/map.md).
+fn set_up_lines(cx: &CardContext) -> Vec<CardLine> {
+    vec![
+        line(
+            "Not set up yet: the whole-program check is off, so the harness does not know how \
+             your program is run.",
+            Tone::Plain,
+        ),
+        line(
+            format!(
+                "To turn it on, add the program's arguments to the end of {}:",
+                cx.config_file
+            ),
+            Tone::Plain,
+        ),
+        line("  [oracle.whole_program]", Tone::Label),
+        line("  args = [...]", Tone::Label),
+        line("Then press g to read the project again.", Tone::Plain),
+    ]
+}
+
+/// The lines that apply after an agreement: errors on both sides, skips,
+/// files left out, files too large, ways left out.
+fn notes(r: &Report) -> Vec<CardLine> {
+    let c = &r.counts;
+    let mut out = Vec::new();
+    if c.identical_both_error > 0 {
+        out.push(line(
+            format!(
+                "{} of them ended with an error on both sides.",
+                ic::thousands(c.identical_both_error)
+            ),
+            Tone::Plain,
+        ));
+    }
+    let skipped = ic::skipped_words(c);
+    if !skipped.is_empty() {
+        out.push(line(format!("{skipped}."), Tone::Plain));
+    }
+    if c.inputs_left_out > 0 {
+        out.push(line(
+            format!(
+                "{}{} more files were found than the {} a check runs: they were left out.",
+                if c.inputs_count_stopped {
+                    "At least "
+                } else {
+                    ""
+                },
+                ic::thousands(c.inputs_left_out as u64),
+                ic::thousands(ic::MAX_INPUTS as u64)
+            ),
+            Tone::Plain,
+        ));
+    }
+    if c.inputs_too_large > 0 {
+        out.push(line(
+            format!(
+                "{} {} too large to take.",
+                ic::thousands(c.inputs_too_large as u64),
+                if c.inputs_too_large == 1 {
+                    "file was"
+                } else {
+                    "files were"
+                }
+            ),
+            Tone::Plain,
+        ));
+    }
+    if r.shapes_left_out > 0 {
+        out.push(line(
+            format!(
+                "{} more ways from your features were left out.",
+                r.shapes_left_out
+            ),
+            Tone::Plain,
+        ));
+    }
+    out
+}
+
+/// `Ways it was run:` and each way's words, at most [`SHOWN_WAYS`].
+fn ways(r: &Report) -> Vec<CardLine> {
+    let mut out = vec![line("Ways it was run:", Tone::Plain)];
+    for s in r.shapes.iter().take(SHOWN_WAYS) {
+        out.push(line(format!("  {}", s.words()), Tone::Label));
+    }
+    if r.shapes.len() > SHOWN_WAYS {
+        out.push(line(
+            format!("  and {} more", r.shapes.len() - SHOWN_WAYS),
+            Tone::Label,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_prefix_never_reaches_the_screen() {
+        assert_eq!(
+            message_words("inputs check: building the C program…"),
+            "Building the C program…"
+        );
+        assert_eq!(message_words("anything else"), "anything else");
+        assert_eq!(ending_words(831, 831, 0, true), "831 runs agree");
+        assert_eq!(ending_words(831, 828, 3, true), "3 of 831 runs differ");
+        assert_eq!(ending_words(831, 830, 1, true), "1 of 831 runs differs");
+        assert_eq!(ending_words(5, 0, 0, true), "no run could be compared");
+        assert_eq!(
+            ending_words(0, 0, 0, false),
+            "the program with your Rust pieces does not link"
+        );
+    }
+
+    #[test]
+    fn each_label_fits_its_nineteen_columns() {
+        for row in [
+            Row::NotRun,
+            Row::NotYet(NotYet::NoPiece),
+            Row::Agree,
+            Row::NoneCompared,
+            Row::Differ,
+            Row::NoLink,
+            Row::RunAgain,
+        ] {
+            let label = format!("{ROW_NAME} — {}", row.word());
+            assert!(label.chars().count() <= 19, "{label}");
+        }
+    }
+}

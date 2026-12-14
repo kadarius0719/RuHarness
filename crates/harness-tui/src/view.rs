@@ -76,9 +76,12 @@ fn status() -> Style {
 
 /// The "Last: …" words: the status line's, or a state that wants the person
 /// when the last command paused on a hand-off or a Re-check of the pieces
-/// behind stopped at one.
+/// behind stopped at one; the failing colour when a real-inputs check found
+/// a run that differs (a result, said as a state).
 fn last_style(app: &App) -> Style {
-    if app.last_waiting || app.last_stopped {
+    if app.last_bad {
+        bad()
+    } else if app.last_waiting || app.last_stopped {
         attention()
     } else {
         status()
@@ -721,6 +724,7 @@ fn node_name(app: &App, sel: &Selection) -> String {
         },
         Selection::Feature(id) => feature_row_name(app, id),
         Selection::Speed => app.speed.label(),
+        Selection::Inputs => app.snapshot.inputs.label(),
         Selection::MapProject
         | Selection::Program(_)
         | Selection::Tool(_)
@@ -1065,11 +1069,21 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
         _ => None,
     };
     let mut state_tail = None;
+    let mut tail_style = label_role();
     if let Some(head) = empty_group {
         if let Some(rest) = name_text.strip_prefix(head) {
             state_tail = Some(rest.to_string());
             name_text = head.to_string();
         }
+    } else if matches!(sel, Selection::Inputs) {
+        // `Inputs` heads its row; its state's words say the state, in the
+        // colour other rows give it (good, failing, out of date).
+        if let Some(rest) = name_text.strip_prefix(crate::inputs::ROW_NAME) {
+            state_tail = Some(rest.to_string());
+            name_text = crate::inputs::ROW_NAME.to_string();
+        }
+        name_style = section_role();
+        tail_style = inputs_row_style(app.snapshot.inputs.row());
     } else if matches!(
         sel,
         Selection::Units | Selection::Features | Selection::Speed
@@ -1085,13 +1099,27 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
         Span::styled(name_text, name_style),
     ];
     if let Some(tail) = state_tail {
-        spans.push(Span::styled(tail, label_role()));
+        spans.push(Span::styled(tail, tail_style));
     }
     if !word_text.is_empty() {
         spans.push(Span::raw(" ".repeat(pad)));
         spans.push(Span::styled(word_text, muted()));
     }
     Line::from(spans)
+}
+
+/// The colour of the Inputs row's state words: good when every run
+/// agreed, failing when one differed (or the program did not link), out of
+/// date (the colour of a row that wants a look) when it must run again or
+/// compared nothing; else the label's.
+fn inputs_row_style(row: crate::inputs::Row) -> Style {
+    use crate::inputs::Row;
+    match row {
+        Row::Agree => good(),
+        Row::Differ | Row::NoLink => bad(),
+        Row::RunAgain | Row::NoneCompared => attention(),
+        Row::NotRun | Row::NotYet(_) => label_role(),
+    }
 }
 
 /// The columns a tree row needs to show whole: its indent and fold mark,
@@ -1408,6 +1436,9 @@ fn view_title(app: &App) -> String {
         return project_pane::title(app);
     }
     let sel = &app.selection;
+    if *sel == Selection::Inputs {
+        return format!(" Real inputs · {} ", app.snapshot.inputs.row().word());
+    }
     let name = match sel {
         Selection::File(p) | Selection::Dir(p) => p.clone(),
         Selection::Function(p, n) => format!("{}() in {p}", short_symbol(n)),
@@ -3486,6 +3517,36 @@ fn budget_rounded(
 /// The Speed View (docs/PERF-DESIGN.md §3.11): the header the rows record,
 /// the C alone, the program as it stands, each unit worst first; the
 /// focused row's full sentence below.
+/// The Inputs row's View, headed "Real inputs" (docs/topics/judge.md
+/// "Many real inputs"): its Next line, what the check is, then what it
+/// found — every word the report's or the read's; `offset` the local
+/// clock's, for the time of the last check.
+fn inputs_view(app: &App, width: usize, offset: Option<i32>) -> Vec<Line<'static>> {
+    use crate::inputs::Tone as T;
+    let mut lines = next_lines(app, &Selection::Inputs, width);
+    lines.extend(wrapped(crate::inputs::INTRO, width, Style::default()));
+    lines.push(Line::from(""));
+    let cx = app.inputs_card_context(offset);
+    for l in crate::inputs::card(&app.snapshot.inputs, &cx) {
+        let style = match l.tone {
+            T::Plain => Style::default(),
+            T::Good => good(),
+            T::Bad => bad(),
+            T::Attention => attention(),
+            T::Label => label_role(),
+        };
+        // The report's words came from tools and files: filtered; a list's
+        // item keeps its indent on every row it wraps to.
+        let text = display::line(&l.text);
+        let body = text.trim_start_matches(' ');
+        let indent = " ".repeat(text.len() - body.len());
+        for row in word_wrap(body, width.saturating_sub(indent.len()).max(1)) {
+            lines.push(Line::from(Span::styled(format!("{indent}{row}"), style)));
+        }
+    }
+    lines
+}
+
 fn speed_view(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<Line<'static>> {
     let model = &app.speed;
     let mut lines = next_lines(app, &Selection::Speed, width);
@@ -4520,6 +4581,10 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
         Selection::Features => Some(features_view(app, width, &mut links)),
         Selection::Feature(id) => Some(feature_view(app, id, width, &mut links)),
         Selection::Speed => Some(speed_view(app, width, &mut links)),
+        Selection::Inputs => {
+            let offset = app.runlog.offset();
+            Some(inputs_view(app, width, offset))
+        }
         _ => None,
     };
     if let Some(lines) = list {
@@ -7554,6 +7619,8 @@ pub(crate) mod tests {
 
     /// The chat's connection, and the Project view's model work in chat.
     mod connection;
+    /// The whole program on many real inputs (2026-12-13).
+    mod inputs;
     /// The run log while the cockpit waits (docs/RUN-LOG-DESIGN.md §B,
     /// 2026-11-27).
     mod log_waits;
@@ -7735,7 +7802,7 @@ pub(crate) mod tests {
     const SECTION_ALLOWED: [(&str, &[&str]); 5] = [
         (
             "the tool's tree",
-            &["Pieces (", "Features (", "Speed", "Speed ("],
+            &["Pieces (", "Features (", "Speed", "Speed (", "Inputs"],
         ),
         ("the Project view's tree", &["Programs (", "Libraries ("]),
         (

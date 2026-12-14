@@ -60,6 +60,8 @@ harness inputs check --target targets/lzg
 
 Look for: progress lines while it runs, then a last line such as `inputs check: 120 runs (40 inputs, 3 ways): the Rust program and the C program agree on every one`. Exit code 0 when every run agreed, 10 when one differed.
 
+In the cockpit, the `Inputs` row under `Speed` shows the last check and **Check on real inputs** on its menu runs it (the cockpit reference says what each state means).
+
 ## Try it
 
 These boxes assume the guided liblzg run, with `u-checksum` verified and your work committed (`git status --short` prints nothing), so the last box can put everything back. Run them from `~/code/RuHarness`.

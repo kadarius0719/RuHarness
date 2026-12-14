@@ -5262,7 +5262,7 @@ git status --short
 
 | Word | Plain meaning |
 |---|---|
-| **Files** | The list on the left of the cockpit: the project, the groups `Pieces`, `Features` and `Speed`, then the project's folders and files (the folder folded until you open it). The highlighted row is the one you have **selected**. |
+| **Files** | The list on the left of the cockpit: the project, the groups `Pieces`, `Features`, `Speed` and `Inputs`, then the project's folders and files (the folder folded until you open it). The highlighted row is the one you have **selected**. |
 | **View** | The large area on the right. It shows details of the selected row. |
 | `✓` | Migrated: this piece is Rust now. On a folder, `✓2/5` means 2 of its 5 C files are Rust; the View's title says it in words. |
 | `◇` | Planned: the unit is still C. |
@@ -7372,7 +7372,7 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
    with `t-unlzg` still selected: an accepted program's row is its tool's row. The right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Open tool t-unlzg — Enter on its row` (the tool you just accepted comes first, until you move to another row), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`.
 
 6. Press `Enter`. **You should see** a menu whose first item is `Open tool t-unlzg`, with `↳ recommended: it is accepted`.
-7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features` and `Speed`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
+7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features`, `Speed` and `Inputs`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
 8. Press `↑` (to `◂ Back to the project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected (the back row has only one thing to do, so `Enter` does it).
 
 **Do.** Press `q`.

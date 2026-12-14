@@ -182,7 +182,7 @@ fn states() -> Vec<UnitState> {
 
 /// The other pieces of zopfli out of the way (blocked), the features
 /// file's question set aside: the tool row reaches the speed journey.
-fn only_u001(app: &mut App) {
+pub(super) fn only_u001(app: &mut App) {
     for (u, info) in app.snapshot.units.iter().zip(app.files.units.iter_mut()) {
         if u.unit.id != super::make_faster::U {
             info.state = UnitState::Blocked;
@@ -493,7 +493,16 @@ fn a_row_with_nothing_to_do_takes_the_tools_step() {
 
 /// The model state of a finished tool: u001 in Rust, measured, its speed
 /// accepted; the other pieces out of the way; no features question.
-fn finished(tag: &str) -> App {
+pub(super) fn finished(tag: &str) -> App {
+    let app = finished_without_report(tag);
+    // The whole program checked on real inputs since, every run the same.
+    let mut app = super::inputs::with_report(&app, |_| {});
+    only_u001(&mut app);
+    app
+}
+
+/// [`finished`] before the whole program was checked on real inputs.
+pub(super) fn finished_without_report(tag: &str) -> App {
     let slow = super::make_faster::slower(tag);
     let mut entry = slow.speed.accept_preview(super::make_faster::U).unwrap();
     entry.on = "2026-12-02".into();
@@ -509,7 +518,7 @@ fn finished(tag: &str) -> App {
 }
 
 /// A finished tool: the tool row's line is done as far as this version
-/// goes, with no suffix; Space says so; a row with nothing to do says the
+/// goes (its suffix only the real-inputs runs that agreed); Space says so; a row with nothing to do says the
 /// tool is done.
 #[test]
 fn a_finished_tool_says_so_and_space_too() {

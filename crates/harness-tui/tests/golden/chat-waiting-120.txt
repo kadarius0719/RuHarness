@@ -4,8 +4,8 @@
 │    ▸ ✓ u-lib                     done││  line 186                                                                    │
 │    Features (none yet)               ││  line 187                                                                    │
 │    Speed — not set up                ││  line 188                                                                    │
-│  ▸ test_case/                    ✓1/1││  line 189                                                                    │
-│                                      ││  line 190                                                                    │
+│    Inputs — not yet                  ││  line 189                                                                    │
+│  ▸ test_case/                    ✓1/1││  line 190                                                                    │
 │                                      ││  line 191                                                                    │
 │                                      ││  line 192                                                                    │
 │                                      ││  line 193                                                                    │

@@ -594,6 +594,9 @@ pub struct Snapshot {
     /// A mapped tool's "project changed" notice, in words
     /// (docs/PROJECT-MAP-DESIGN.md §3.7): a notice, never staleness.
     pub project_notice: Option<String>,
+    /// The real-inputs check: its report, whether it is up to date, and
+    /// whether it can run ([`crate::inputs::read`]).
+    pub inputs: crate::inputs::InputsRead,
 }
 
 impl Snapshot {
@@ -645,6 +648,7 @@ impl Snapshot {
             program_name: harness_core::features::program_name(&ctx.config),
             perf: crate::perfread::PerfRead::default(),
             project_notice: harness_core::ledger::project_changed_notice(&ctx),
+            inputs: crate::inputs::read(&ctx, &ledger),
         };
         // perf's files: the live lock holder read here (as `unit_report`
         // does) — while a perf run holds it no input is hashed.

@@ -8,8 +8,8 @@
 │        ✓ a-28d8      green superseded││C  read_scalefactors (lib.c:17)       ⇄ Rust  read_scalefactors (src/ffi.rs:1…│
 │    Features (none ye┌ u-lib's Rust ────────────────────────────────────────────────────────────┐tern "C" fn read_sca›│
 │    Speed — not set u│The Rust of u-lib: kept in migration/units/u-lib/u_lib_rs/.               │BsT,                 │
-│  ▸ test_case/       │                                                                          │ u8,                 │
-│                     │Where it came from  written by try a-13c9; Accept copied it here from the │mut u8,              │
+│    Inputs — not yet │                                                                          │ u8,                 │
+│  ▸ test_case/       │Where it came from  written by try a-13c9; Accept copied it here from the │mut u8,              │
 │                     │                    try's folder.                                         │2,                   │
 │                     │Why the C stays     the judge builds the C and this Rust and compares     │ f32,                │
 │                     │                    their outputs; your C files are never changed.        │                     │

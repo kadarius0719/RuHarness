@@ -20,6 +20,7 @@ mod connect;
 pub mod faster;
 pub mod features_edit;
 pub mod fix;
+pub mod inputs_acts;
 pub mod plan_report;
 pub mod plan_run;
 mod project_view;
@@ -271,11 +272,15 @@ pub enum Act {
     /// whose note the harness writes from the Speed rows
     /// (docs/SPEED-BUDGET-DESIGN.md §4).
     MakeFaster,
+    /// `inputs check`: the all-C program and the program with every
+    /// accepted piece's Rust in it, run on many real files and compared
+    /// (docs/topics/judge.md "Many real inputs"); changes no piece.
+    CheckInputs,
 }
 
 impl Act {
     /// Every act, for the checks that each has its words.
-    pub const ALL: [Act; 28] = [
+    pub const ALL: [Act; 29] = [
         Act::Scan,
         Act::Plan,
         Act::Detect,
@@ -304,6 +309,7 @@ impl Act {
         Act::AcceptSpeed,
         Act::UnacceptSpeed,
         Act::MakeFaster,
+        Act::CheckInputs,
     ];
 
     /// Its name in the activity panel.
@@ -337,6 +343,7 @@ impl Act {
             Act::AcceptSpeed => "Accept its speed as it is",
             Act::UnacceptSpeed => "Stop accepting its speed",
             Act::MakeFaster => "Make it faster",
+            Act::CheckInputs => "Check on real inputs",
         }
     }
 
@@ -389,6 +396,9 @@ impl Act {
                 "Removes that acceptance: a slower piece asks for a decision again."
             }
             Act::MakeFaster => "Asks a model for a faster try, from the numbers Speed measured.",
+            Act::CheckInputs => {
+                "Compares the C and your Rust program on many real files; changes no piece."
+            }
         }
     }
 
@@ -422,7 +432,8 @@ impl Act {
             | Act::SetBudget
             | Act::AcceptSpeed
             | Act::UnacceptSpeed
-            | Act::MakeFaster => None,
+            | Act::MakeFaster
+            | Act::CheckInputs => None,
         }
     }
 
@@ -1080,6 +1091,10 @@ pub struct App {
     /// The last command was a Re-check of the pieces behind that stopped
     /// at one: its "Last: …" wants a look, as a pause does.
     pub last_stopped: bool,
+    /// The last command was a real-inputs check that found a run that
+    /// differs: a result, drawn in the failing colour as a state, never a
+    /// failed command.
+    pub last_bad: bool,
     /// A Project view act that paused on a hand-off: the act to run again
     /// and the words the Next step says.
     pub project_waiting: Option<(crate::project::Act, String)>,
@@ -1455,6 +1470,7 @@ impl App {
             files_width: None,
             last_waiting: false,
             last_stopped: false,
+            last_bad: false,
             project_waiting: None,
             harness_own_build,
             busy_probe: if cfg!(test) {
@@ -2497,11 +2513,29 @@ impl App {
                 }
                 (Some(0), _) if problem.is_some() => with("done, with a problem".into()),
                 (Some(0), _) => "exit 0".into(),
+                // A real-inputs check that found a difference: its result,
+                // never "failed" (a red check is no failed command).
+                (Some(code), _) if run.narrator.inputs_differ(Some(code), None) => {
+                    let c = run
+                        .narrator
+                        .inputs_counts()
+                        .unwrap_or(crate::narrate::InputsCounts {
+                            runs: 0,
+                            identical: 0,
+                            different: 0,
+                            linked: true,
+                        });
+                    format!(
+                        "exit {code}: {} — a result, not a failure",
+                        crate::inputs::ending_words(c.runs, c.identical, c.different, c.linked)
+                    )
+                }
                 (Some(code), _) => with(format!("failed (exit {code})")),
                 (None, None) => "ended".into(),
             };
             failed = waiting.is_none()
                 && paused.is_none()
+                && !run.narrator.inputs_differ(status.code(), signal.as_deref())
                 && (status.code() != Some(0) || problem.is_some());
             // The log's row: the exit as Details shows it, with the
             // duration; the raw exit beside it (docs/RUN-LOG-DESIGN.md §2).
@@ -2571,6 +2605,7 @@ impl App {
                 run.started.elapsed(),
             ));
             self.last_stopped = run.narrator.sweep_stopped(status.code(), signal.as_deref());
+            self.last_bad = run.narrator.inputs_differ(status.code(), signal.as_deref());
             if let Some(w) = &waiting {
                 self.last = Some(format!("{} — {w}", run.narrator.label));
             }
@@ -2837,6 +2872,17 @@ impl App {
                 let argv = self.with_sandbox_flag(self.harness_argv(&[
                     os("features"),
                     os("map"),
+                    self.target_arg(),
+                ])?);
+                Ok(pending(argv, act.label().to_string(), None, None))
+            }
+            Act::CheckInputs => {
+                if let Some(why) = self.inputs_not_yet() {
+                    return Err(why);
+                }
+                let argv = self.with_sandbox_flag(self.harness_argv(&[
+                    os("inputs"),
+                    os("check"),
                     self.target_arg(),
                 ])?);
                 Ok(pending(argv, act.label().to_string(), None, None))
@@ -3325,6 +3371,19 @@ impl App {
                     .into(),
                 format!("Writes: {ledger}/features/map.json; your C is not changed."),
             ],
+            // Three lines at most: what is run and on what in one, the
+            // comparison with what it writes in the last.
+            Act::CheckInputs => vec![
+                full.first().cloned().unwrap_or_default(),
+                format!(
+                    "Runs both on up to {} files (built-in samples, your own inputs, then the \
+                     project's files) and compares everything they print and write.",
+                    harness_core::inputs_check::thousands(
+                        harness_core::inputs_check::MAX_INPUTS as u64
+                    )
+                ),
+                full.last().cloned().unwrap_or_default(),
+            ],
             Act::RecheckBehind => vec![
                 full.first().cloned().unwrap_or_default(),
                 "Writes: each piece's check and its status in the plan; changes no code.".into(),
@@ -3614,6 +3673,10 @@ impl App {
                     ],
                 )
             }
+            Act::CheckInputs => (
+                "Check the whole program on real inputs?".to_string(),
+                self.inputs_dialog_lines(),
+            ),
             Act::RecheckBehind => {
                 let behind = self.behind_pieces();
                 (
@@ -5215,6 +5278,11 @@ impl App {
                     self.tree_follow = true;
                     // The row reached: its own step.
                     let here = self.selection.clone();
+                    // The real-inputs differences are read there: Space
+                    // shows them and goes no further.
+                    if here == Selection::Inputs && a.action.is_none() {
+                        return Command::None;
+                    }
                     next = if self.in_project_view() {
                         self.project_row_advice(&here)
                     } else {
@@ -5329,7 +5397,8 @@ impl App {
             | Selection::Units
             | Selection::Features
             | Selection::Feature(_)
-            | Selection::Speed => Some(Selection::Project),
+            | Selection::Speed
+            | Selection::Inputs => Some(Selection::Project),
         }
     }
 
@@ -5620,7 +5689,14 @@ impl App {
                 Some(Action::EditFeatures),
             );
         }
+        // The whole program on real inputs (docs/topics/judge.md "Many
+        // real inputs"): below every step that asks for work on a piece,
+        // and before the workloads file, which only speed needs.
+        let inputs = self.inputs_tool_advice();
         if matches!(self.speed.group, crate::speed::Group::NoFile) {
+            if let Some(a) = inputs {
+                return Some(a);
+            }
             return Some(
                 Advice {
                     text: "Write your workloads file".into(),
@@ -5641,11 +5717,19 @@ impl App {
         if let Some(a) = self.piece_tool_advice(false) {
             return Some(a);
         }
+        if let Some(a) = inputs {
+            return Some(a);
+        }
+        let done = match stay {
+            0 => "Done as far as this version goes — every piece is in Rust".to_string(),
+            1 => "Done as far as this version goes — 1 piece stays C".into(),
+            n => format!("Done as far as this version goes — {n} pieces stay C"),
+        };
+        // Up to date and every run agreed: the finished tool says so too.
         say(
-            match stay {
-                0 => "Done as far as this version goes — every piece is in Rust".into(),
-                1 => "Done as far as this version goes — 1 piece stays C".into(),
-                n => format!("Done as far as this version goes — {n} pieces stay C"),
+            match self.inputs_done_words() {
+                Some(words) => format!("{done}; {words}"),
+                None => done,
             },
             None,
         )
@@ -7235,6 +7319,8 @@ impl App {
                 _ if self.speed.measuring => ("", "measuring".into()),
                 _ => ("", String::new()),
             },
+            // Its label says its state (`Inputs — all agree`).
+            Selection::Inputs => ("", String::new()),
             Selection::Feature(id) => match self.features.feature(id) {
                 Some(f) => (
                     f.state.glyph(),
@@ -8008,6 +8094,7 @@ pub(crate) mod tests {
             Act::AcceptSpeed,
             Act::UnacceptSpeed,
             Act::MakeFaster,
+            Act::CheckInputs,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -8039,7 +8126,8 @@ pub(crate) mod tests {
                 | Act::SetBudget
                 | Act::AcceptSpeed
                 | Act::UnacceptSpeed
-                | Act::MakeFaster => {}
+                | Act::MakeFaster
+                | Act::CheckInputs => {}
             }
         }
         for act in all {
@@ -8962,6 +9050,7 @@ pub(crate) mod tests {
                 Selection::Unit("u-lib".into()),
                 Selection::Features,
                 Selection::Speed,
+                Selection::Inputs,
                 Selection::Dir("test_case".into()),
             ]
         );

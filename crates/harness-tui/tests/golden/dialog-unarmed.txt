@@ -4,8 +4,8 @@
 │    ▸ ✓ u-lib                     done││Next: Nothing to do here — next: write your workloads file — press Space      │
 │    Features (none yet)               ││                                                                              │
 │    Speed — not set up                ││This piece                                                                    │
-│  ▸ test_case/                    ✓1/1││  1 exported function in 1 file — test_case/src/lib.c                         │
-│                                      ││                                                                              │
+│    Inputs — not yet                  ││  1 exported function in 1 file — test_case/src/lib.c                         │
+│  ▸ test_case/                    ✓1/1││                                                                              │
 │                                      ││Where it stands                                                               │
 │                                      ││  Its Rust: from try a-13c9 · the judge says green, up to date                │
 │                     ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐tree)                │

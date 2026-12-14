@@ -2172,6 +2172,9 @@ impl App {
             }
             Selection::Feature(_) => "a feature".into(),
             Selection::Speed => "the speed of the C against the Rust".into(),
+            Selection::Inputs => {
+                "the whole program, as C and with its Rust pieces, run on many real files".into()
+            }
             Selection::ProjectHome => "the row back to the project view".into(),
             // Ids only, shape-checked: the map lives in the download.
             Selection::Program(id) | Selection::Tool(id)

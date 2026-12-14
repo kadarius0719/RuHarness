@@ -1,0 +1,414 @@
+//! The whole program on many real inputs in the cockpit (docs/topics/
+//! judge.md "Many real inputs"): the Inputs row in each state, its card,
+//! the act's dialog and command, the status line while it runs and as it
+//! ends, and the tool row's Next step — every screen at 80 columns.
+
+use super::*;
+use crate::menu::Action;
+use crate::spawn::ChildMsg;
+use harness_core::inputs_check::{self as ic, Counts, Difference, Named, Part, Report};
+use std::os::unix::process::ExitStatusExt;
+use std::process::ExitStatus;
+
+/// The zopfli copy (its whole-program check on, one piece in Rust).
+fn zopfli(tag: &str) -> App {
+    app_of("targets/zopfli", tag)
+}
+
+/// A report of the check over `app`'s pieces in Rust now: 831 runs, every
+/// one the same; `f` changes it before it is written. The app re-read.
+pub(super) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
+    let ctx = harness_core::config::TargetContext::open(&app.config.target, None).unwrap();
+    let mut r = Report {
+        schema: ic::SCHEMA_NAME.into(),
+        schema_version: ic::SCHEMA_VERSION,
+        ran_at: "2026-12-13T09:30:00Z".into(),
+        programs: ic::Programs {
+            c: "blake3:c".into(),
+            mixed: Some("blake3:m".into()),
+        },
+        pieces: harness_core::features::accepted_rust(&ctx)
+            .into_iter()
+            .map(|(unit, rust)| ic::Piece {
+                unit,
+                rust,
+                in_use: "rust".into(),
+            })
+            .collect(),
+        mixed_link: None,
+        run_timeout_secs: ic::RUN_TIMEOUT_SECS,
+        shapes: ic::shapes(&["-c".into()], &[]).0,
+        shapes_left_out: 0,
+        counts: Counts {
+            inputs_found: 831,
+            inputs_run: 831,
+            runs: 831,
+            identical: 831,
+            identical_both_error: 12,
+            ..Counts::default()
+        },
+        differences: Vec::new(),
+        named: None,
+    };
+    f(&mut r);
+    let path = ic::report_path(&harness_core::ledger::Ledger::new(&app.config.target));
+    std::fs::write(&path, r.to_bytes().unwrap()).unwrap();
+    crate::app::tests::app_of_path(&app.config.target)
+}
+
+/// Three runs of 831 differ, the first gone when u001-katajainen is C.
+fn differ(r: &mut Report) {
+    r.counts.identical = 828;
+    r.counts.different = 3;
+    for (i, input) in ["samples/a.txt", "samples/b.txt", "test/big.txt"]
+        .iter()
+        .enumerate()
+    {
+        r.differences.push(Difference {
+            shape: 0,
+            args: r.shapes[0].args.clone(),
+            input: (*input).into(),
+            parts: vec![Part {
+                what: "stdout".into(),
+                offset: Some(1204 + i as u64),
+                c: "\\x1f\\x8b".into(),
+                rust: "\\x1f\\x8c".into(),
+            }],
+        });
+    }
+    r.named = Some(Named {
+        tried: vec![],
+        goes_away_with: vec![super::make_faster::U.into()],
+        not_tried: 0,
+    });
+}
+
+/// The tree's Inputs row at 80 columns, and the colour of its state words.
+fn row(app: &mut App, words: &str) -> (String, Option<Color>) {
+    app.select(Selection::Project);
+    let buffer = render(app, 80, 40);
+    let screen = text(&buffer);
+    let line = screen
+        .lines()
+        .find(|l| l.contains("Inputs —"))
+        .unwrap_or_else(|| panic!("no Inputs row:\n{screen}"))
+        .to_string();
+    let fg = (0..buffer.area.height).find_map(|y| {
+        runs(&buffer, y)
+            .into_iter()
+            .find(|r| r.text.contains(words))
+            .map(|r| r.fg)
+    });
+    (line, fg)
+}
+
+/// The View pane at 80 columns with the Inputs row selected: its lines.
+fn card(app: &mut App) -> Vec<String> {
+    app.select(Selection::Inputs);
+    app.focus = Focus::View;
+    let screen = text(&render(app, 80, 40));
+    screen
+        .lines()
+        .filter_map(|l| l.split("││").nth(1))
+        .map(|l| l.trim_end_matches('│').trim_end().to_string())
+        .collect()
+}
+
+/// Joined, single-spaced.
+fn joined(lines: &[String]) -> String {
+    lines
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The style's foreground.
+fn fg(style: ratatui::style::Style) -> Option<Color> {
+    Some(style.fg.unwrap_or(Color::Reset))
+}
+
+/// The row in its five states at 80 columns, each in its colour; never a
+/// word of the command's own.
+#[test]
+fn the_row_says_its_state_in_its_colour() {
+    // Not run: the whole-program check on, a piece in Rust, no report.
+    let mut app = zopfli("in-row-notrun");
+    let (line, colour) = row(&mut app, "— not run");
+    assert!(line.contains("Inputs — not run"), "{line}");
+    assert_eq!(colour, fg(label_role()));
+    // Not yet: the small project has no whole-program check.
+    let mut app = crate::app::tests::app("in-row-notyet");
+    let (line, _) = row(&mut app, "— not yet");
+    assert!(line.contains("Inputs — not yet"), "{line}");
+    // All agree: the good colour.
+    let mut app = with_report(&zopfli("in-row-agree"), |_| {});
+    let (line, colour) = row(&mut app, "— all agree");
+    assert!(line.contains("Inputs — all agree"), "{line}");
+    assert_eq!(colour, fg(good()));
+    // Differ: the failing colour.
+    let mut app = with_report(&zopfli("in-row-differ"), differ);
+    let (line, colour) = row(&mut app, "— differ");
+    assert!(line.contains("Inputs — differ"), "{line}");
+    assert_eq!(colour, fg(bad()));
+    // Run again: a piece's Rust changed since (another digest recorded).
+    let mut app = with_report(&zopfli("in-row-again"), |r| {
+        r.pieces[0].rust = "blake3:older".into()
+    });
+    let (line, colour) = row(&mut app, "— run again");
+    assert!(line.contains("Inputs — run again"), "{line}");
+    assert_eq!(colour, fg(attention()));
+    for w in ["inputs check", "whole_mixed", "verdict"] {
+        assert!(!line.contains(w), "{line}");
+    }
+}
+
+/// The card in each state, at 80 columns: its words, its Next line, its
+/// way out; nothing wider than the pane.
+#[test]
+fn the_card_in_each_state() {
+    // Not run.
+    let mut app = zopfli("in-card-notrun");
+    let lines = card(&mut app);
+    let all = joined(&lines);
+    assert!(
+        all.contains("Next: Check the whole program on real inputs — press Space"),
+        "{all}"
+    );
+    assert!(all.contains("The whole program, as C and with your Rust pieces in it"));
+    assert!(all.contains("Not checked yet."), "{all}");
+    assert!(all.contains("Your own inputs go in"), "{all}");
+    // No piece in Rust: a project with none.
+    let mut app = zopfli("in-card-nopiece");
+    app.snapshot.inputs.in_rust = 0;
+    let all = joined(&card(&mut app));
+    assert!(
+        all.contains("Nothing to compare yet: no piece is in Rust."),
+        "{all}"
+    );
+    assert!(!all.contains("Next: Check the whole program"), "{all}");
+    // The whole-program check off: the way to turn it on.
+    let mut app = crate::app::tests::app("in-card-off");
+    let all = joined(&card(&mut app));
+    assert!(all.contains("the whole-program check is off"), "{all}");
+    assert!(all.contains("[oracle.whole_program] args = [...]"), "{all}");
+    assert!(!all.contains("Next: Check the whole program"), "{all}");
+    // All agree.
+    let mut app = with_report(&zopfli("in-card-agree"), |_| {});
+    let lines = card(&mut app);
+    let all = joined(&lines);
+    assert!(all.contains("831 runs (831 inputs, 1 way)."), "{all}");
+    assert!(
+        all.contains("The Rust program and the C program agree on every one."),
+        "{all}"
+    );
+    assert!(all.contains("Ways it was run:"), "{all}");
+    assert!(all.contains("check again after a change"), "{all}");
+    // Differ: three, the first's piece named, Next opens it.
+    let mut app = with_report(&zopfli("in-card-differ"), differ);
+    let lines = card(&mut app);
+    let all = joined(&lines);
+    assert!(all.contains("3 of 831 runs differ."), "{all}");
+    assert!(all.contains("samples/a.txt"), "{all}");
+    assert!(
+        all.contains("The first one goes away when u001-katajainen is C again."),
+        "{all}"
+    );
+    assert!(all.contains("Next: Open u001-katajainen"), "{all}");
+    let next = app.advice(&Selection::Inputs).unwrap();
+    assert_eq!(
+        next.action,
+        Some(Action::OpenUnit(super::make_faster::U.into()))
+    );
+    // It does not link: the linker's words, bounded.
+    let mut app = with_report(&zopfli("in-card-nolink"), |r| {
+        r.counts = Counts::default();
+        r.mixed_link = Some(
+            (0..20)
+                .map(|i| format!("Undefined symbols: _missing_{i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    });
+    let all = joined(&card(&mut app));
+    assert!(
+        all.contains("The program with your Rust pieces in it does not link:"),
+        "{all}"
+    );
+    assert!(
+        all.contains("_missing_0") && !all.contains("_missing_19"),
+        "{all}"
+    );
+    // Out of date.
+    let mut app = with_report(&zopfli("in-card-again"), |r| {
+        r.pieces[0].rust = "blake3:older".into()
+    });
+    let all = joined(&card(&mut app));
+    assert!(
+        all.contains("A piece's Rust changed since the last check"),
+        "{all}"
+    );
+    assert!(all.contains("which said:"), "{all}");
+    assert!(
+        all.contains("Next: Check the whole program on real inputs again"),
+        "{all}"
+    );
+    for w in [
+        "inputs check",
+        "whole_mixed",
+        "verdict",
+        "inputs-check.json",
+    ] {
+        assert!(!all.contains(w), "{w}: {all}");
+    }
+}
+
+/// Space on the row opens the act's dialog: its title, its three lines,
+/// its command whole (the target, --json).
+#[test]
+fn the_dialog_and_its_command() {
+    let mut app = zopfli("in-dialog");
+    app.select(Selection::Inputs);
+    app.focus = Focus::View;
+    key(&mut app, ' ');
+    let argv = crate::app::tests::dialog_argv(&app);
+    assert_eq!(&argv[1..4], ["--json", "inputs", "check"], "{argv:?}");
+    assert!(argv.iter().any(|a| a.starts_with("--target=")), "{argv:?}");
+    let screen = text(&render(&mut app, 80, 30));
+    assert!(
+        screen.contains("Check the whole program on real inputs?"),
+        "{screen}"
+    );
+    let all = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        all.contains("Builds the program twice: all C, and with your 1 Rust piece in it."),
+        "{screen}"
+    );
+    assert!(
+        all.contains("and compares everything they print and write."),
+        "{screen}"
+    );
+    assert!(all.contains("changes no piece."), "{screen}");
+    // Greyed with the way out where it cannot run.
+    let mut off = crate::app::tests::app("in-dialog-off");
+    off.select(Selection::Inputs);
+    let item = off
+        .menu_items()
+        .into_iter()
+        .find(|i| i.action == Action::Act(Act::CheckInputs))
+        .unwrap();
+    assert!(
+        item.greyed
+            .as_deref()
+            .unwrap_or_default()
+            .contains("how to turn it on"),
+        "{item:?}"
+    );
+}
+
+/// While it runs: the progress in runs; its endings — every run the same,
+/// or some differing (a result in the failing colour, never a failed
+/// command); the project read again after.
+#[test]
+fn the_status_line_while_it_runs_and_as_it_ends() {
+    for (exit, counts, ending) in [
+        (
+            0,
+            r#"{"k":"inputs-check","runs":831,"identical":831,"identical_both_error":0,"skipped":0,"different":0,"linked":true,"path":"x"}"#,
+            "Last: Check on real inputs — 831 runs agree",
+        ),
+        (
+            10,
+            r#"{"k":"inputs-check","runs":831,"identical":828,"identical_both_error":0,"skipped":0,"different":3,"linked":true,"path":"x"}"#,
+            "Last: Check on real inputs — 3 of 831 runs differ",
+        ),
+    ] {
+        let mut app = zopfli(&format!("in-status-{exit}"));
+        let pending = app.act_argv(Act::CheckInputs, None, None, None).unwrap();
+        app.on_spawned(&pending);
+        app.on_child_msg(ChildMsg::event(crate::events::parse_line(
+            r#"{"k":"message","text":"inputs check: building the C program…"}"#,
+        )));
+        app.on_child_msg(ChildMsg::event(crate::events::parse_line(
+            r#"{"k":"inputs-progress","done":412,"of":831}"#,
+        )));
+        let screen = text(&render(&mut app, 80, 30));
+        let line = screen
+            .lines()
+            .find(|l| l.contains("Check on real inputs:"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(line.contains("412 of 831 runs"), "{line}");
+        assert!(!screen.contains("inputs check"), "{screen}");
+        app.on_child_msg(ChildMsg::event(crate::events::parse_line(counts)));
+        app.on_child_exit(ExitStatus::from_raw(exit << 8));
+        let last = app.last.clone().unwrap_or_default();
+        assert!(
+            format!("Last: {last}").starts_with(ending),
+            "{exit}: {last}"
+        );
+        assert!(!last.contains("failed"), "{last}");
+        assert_eq!(app.last_bad, exit == 10);
+        let buffer = render(&mut app, 80, 30);
+        let colour = (0..buffer.area.height).find_map(|y| {
+            runs(&buffer, y)
+                .into_iter()
+                .find(|r| r.text.contains("Check on real inputs —"))
+                .map(|r| r.fg)
+        });
+        let want = if exit == 10 { bad() } else { status() };
+        assert_eq!(colour, Some(want.fg.unwrap_or(Color::Reset)), "{exit}");
+        let details = app.run.as_ref().and_then(|r| r.exit.clone()).unwrap();
+        assert!(!details.contains("failed"), "{details}");
+    }
+}
+
+/// The tool row's Next step: below every piece's work, the check when it
+/// has not run (or must run again); the differences when it found some;
+/// the finished words say the runs agreed.
+#[test]
+fn the_tool_rows_next_step_in_three_states() {
+    // Not run: the check, Space opens its dialog.
+    let mut app = super::space::finished_without_report("in-tool-notrun");
+    let next = app.next_step().unwrap();
+    assert_eq!(next.text, crate::inputs::CHECK_NEXT);
+    assert_eq!(next.action, Some(Action::Act(Act::CheckInputs)));
+    app.select(Selection::Project);
+    key(&mut app, ' ');
+    assert!(matches!(app.mode, Mode::Dialog(_)), "{:?}", app.mode);
+    // Differ: the row that shows them; Space stops there.
+    let base = super::space::finished_without_report("in-tool-differ");
+    let mut app = with_report(&base, differ);
+    super::space::only_u001(&mut app);
+    let next = app.next_step().unwrap();
+    assert_eq!(next.text, "3 runs differ on real inputs — open them");
+    app.select(Selection::Project);
+    key(&mut app, ' ');
+    assert_eq!(app.selection, Selection::Inputs);
+    assert!(!matches!(app.mode, Mode::Dialog(_) | Mode::Menu(_)));
+    // Agree: done, and says so.
+    let mut app = super::space::finished("in-tool-agree");
+    let next = app.next_step().unwrap();
+    assert!(next.is_done(), "{next:?}");
+    assert!(
+        next.text
+            .ends_with("; 831 real-input runs agree with the C"),
+        "{next:?}"
+    );
+    app.select(Selection::Project);
+    let all = joined(&card_of_project(&mut app));
+    assert!(
+        all.contains("831 real-input runs agree with the C"),
+        "{all}"
+    );
+}
+
+/// The Project view's lines at 80 columns.
+fn card_of_project(app: &mut App) -> Vec<String> {
+    app.select(Selection::Project);
+    let screen = text(&render(app, 80, 40));
+    screen
+        .lines()
+        .filter_map(|l| l.split("││").nth(1))
+        .map(|l| l.to_string())
+        .collect()
+}

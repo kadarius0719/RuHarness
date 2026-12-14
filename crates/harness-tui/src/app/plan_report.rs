@@ -297,7 +297,7 @@ const MONTHS: [&str; 12] = [
 /// time: `13:00`, with the day when it is not today (`9 Dec 13:00`), in the
 /// person's zone (`offset` seconds east of UTC; `UTC` said when it is not
 /// known). The text as it is when it cannot be read.
-fn clock_words(wall: &str, offset: Option<i32>, now: SystemTime) -> String {
+pub(crate) fn clock_words(wall: &str, offset: Option<i32>, now: SystemTime) -> String {
     let Some(secs) = parse_wall(wall) else {
         return wall.to_string();
     };

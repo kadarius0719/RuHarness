@@ -191,6 +191,33 @@ pub struct Narrator {
     /// The piece a `verify --behind` run is on (its "(1 of 3)" line), and
     /// the one whose verdict was red.
     sweep_on: Option<String>,
+    /// A real-inputs check's counts, from its `inputs-check` event.
+    inputs: Option<InputsCounts>,
+}
+
+/// The counts a real-inputs check's `inputs-check` event reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputsCounts {
+    /// Runs in all.
+    pub runs: u64,
+    /// Same result on both programs.
+    pub identical: u64,
+    /// Different results.
+    pub different: u64,
+    /// The program with the Rust pieces linked.
+    pub linked: bool,
+}
+
+/// The counts of a real-inputs check's `inputs-check` event line.
+fn inputs_counts(line: &str) -> Option<InputsCounts> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let n = |key: &str| v.get(key).and_then(serde_json::Value::as_u64);
+    Some(InputsCounts {
+        runs: n("runs")?,
+        identical: n("identical")?,
+        different: n("different")?,
+        linked: v.get("linked").and_then(serde_json::Value::as_bool)?,
+    })
 }
 
 fn arg_value(argv: &[OsString], flag: &str) -> Option<String> {
@@ -238,6 +265,7 @@ impl Narrator {
             perf_on: None,
             sweep: subcommand == "verify" && argv.iter().any(|a| a == "--behind"),
             sweep_on: None,
+            inputs: None,
             subcommand,
         }
     }
@@ -261,6 +289,26 @@ impl Narrator {
     /// One event of the run.
     pub fn on_event(&mut self, event: &Event) {
         match event {
+            // The real-inputs check's progress and counts (its own kinds).
+            Event::Other { k, line } if self.subcommand == "inputs" => {
+                if k == "inputs-progress" {
+                    let v: Option<serde_json::Value> = serde_json::from_str(line).ok();
+                    let n = |key: &str| {
+                        v.as_ref()
+                            .and_then(|v| v.get(key))
+                            .and_then(serde_json::Value::as_u64)
+                    };
+                    if let (Some(done), Some(of)) = (n("done"), n("of")) {
+                        self.step = format!(
+                            "{} of {}",
+                            harness_core::inputs_check::thousands(done),
+                            crate::inputs::runs_count(of)
+                        );
+                    }
+                } else if k == "inputs-check" {
+                    self.inputs = inputs_counts(line);
+                }
+            }
             Event::Header { .. } | Event::Result { .. } | Event::Other { .. } => {}
             Event::NotJson { line } => self.step = line.clone(),
             Event::Message { text } => {
@@ -275,8 +323,14 @@ impl Narrator {
                         self.perf_on = Some(on);
                     }
                 }
+                // The check's lines say their command's name: never shown.
+                let text = if self.subcommand == "inputs" {
+                    crate::inputs::message_words(text)
+                } else {
+                    text.clone()
+                };
                 self.step = text.clone();
-                self.last_message = Some(text.clone());
+                self.last_message = Some(text);
             }
             Event::TurnStart { index, kind, .. } => {
                 self.turn = Some(*index);
@@ -427,6 +481,9 @@ impl Narrator {
                     }
                     "stale" => self.step = format!("Out of date: {message}"),
                     "interrupted" => self.step = "Stopped.".into(),
+                    _ if self.subcommand == "inputs" => {
+                        self.step = crate::inputs::message_words(message)
+                    }
                     _ => self.step = format!("The harness reported: {message}"),
                 }
             }
@@ -493,8 +550,23 @@ impl Narrator {
             )
     }
 
+    /// A real-inputs check that ended with a run that differed (or a
+    /// program that did not link): a result, as a red check is, never a
+    /// failed command.
+    pub fn inputs_differ(&self, code: Option<i32>, signal: Option<&str>) -> bool {
+        self.inputs.is_some() && self.ending(code, signal) == Ending::Red
+    }
+
+    /// The real-inputs check's counts, once its report is written.
+    pub fn inputs_counts(&self) -> Option<InputsCounts> {
+        self.inputs
+    }
+
     /// How a run ended, in words (the idle line's, after the label).
     fn outcome(&self, ending: Ending, code: Option<i32>, signal: Option<&str>) -> String {
+        if let (Ending::Done | Ending::Red, Some(c)) = (ending, &self.inputs) {
+            return crate::inputs::ending_words(c.runs, c.identical, c.different, c.linked);
+        }
         match ending {
             Ending::Done => match (&self.verdict, self.subcommand.as_str()) {
                 (Some(v), _) => v.clone(),
@@ -524,6 +596,9 @@ impl Narrator {
                     .map(|(_, m)| m.clone())
                     .or_else(|| self.last_message.clone())
                     .unwrap_or_else(|| "exit 1".into());
+                if self.subcommand == "inputs" {
+                    return format!("Refused: {}", crate::inputs::message_words(&why));
+                }
                 format!("Refused: {why}")
             }
             Ending::Stopped => match signal {

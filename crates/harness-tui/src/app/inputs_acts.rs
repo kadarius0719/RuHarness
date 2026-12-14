@@ -1,0 +1,189 @@
+//! The whole program on real inputs in the cockpit (docs/topics/judge.md
+//! "Many real inputs"): Check on real inputs, on the Inputs row's menu and
+//! the tool row's, behind a dialog; the Inputs row's Next step and the tool
+//! row's once every piece that can move is in Rust. The screen names the
+//! act, never the command; the report's own words say what it found.
+
+use super::{Act, App};
+use crate::inputs::{self, NotYet, Row};
+use crate::menu::Action;
+use crate::next::Advice;
+use crate::tree::Selection;
+use harness_core::inputs_check as ic;
+
+impl App {
+    /// Why Check on real inputs cannot run, with the way out; `None` when
+    /// it can.
+    pub fn inputs_not_yet(&self) -> Option<String> {
+        match self.snapshot.inputs.not_yet()? {
+            NotYet::NoPiece => Some("no piece is in Rust yet — accept a piece's Rust first".into()),
+            NotYet::WholeProgramOff => Some(
+                "the whole-program check is off — the Inputs row says how to turn it on".into(),
+            ),
+        }
+    }
+
+    /// The tool's configuration file, relative to the project.
+    pub fn inputs_config_file(&self) -> String {
+        let ledger = self.snapshot.ledger_rel();
+        if ledger == harness_core::ledger::MIGRATION_DIR {
+            "harness.toml".into()
+        } else {
+            format!("{ledger}/harness.toml")
+        }
+    }
+
+    /// The person's own inputs folder, relative to the project.
+    pub fn inputs_dir(&self) -> String {
+        format!("{}/{}", self.snapshot.ledger_rel(), ic::INPUTS_DIR)
+    }
+
+    /// The card's context: `when` the report ran, worded as the cockpit
+    /// words a time (`offset`: the local clock's, seconds east of UTC).
+    pub fn inputs_card_context(&self, offset: Option<i32>) -> inputs::CardContext {
+        let when = self
+            .snapshot
+            .inputs
+            .report
+            .as_ref()
+            .map(|r| super::plan_report::clock_words(&r.ran_at, offset, self.runlog.wall_now()))
+            .unwrap_or_default();
+        inputs::CardContext {
+            when,
+            inputs_dir: self.inputs_dir(),
+            config_file: self.inputs_config_file(),
+        }
+    }
+
+    /// The act's card lines (its dialog keeps three of them): what is
+    /// built, what is run, what is compared, what it writes.
+    pub fn inputs_dialog_lines(&self) -> Vec<String> {
+        let n = self.snapshot.inputs.in_rust;
+        vec![
+            format!(
+                "Builds the program twice: all C, and with your {n} Rust piece{} in it.",
+                if n == 1 { "" } else { "s" }
+            ),
+            format!(
+                "Runs both on up to {} files: built-in samples, your own inputs, then the \
+                 project's files.",
+                ic::thousands(ic::MAX_INPUTS as u64)
+            ),
+            "Compares everything they print and write.".into(),
+            format!(
+                "Writes: {}/{}; changes no piece.",
+                self.snapshot.ledger_rel(),
+                ic::REPORT_FILE
+            ),
+        ]
+    }
+
+    /// The Inputs row's Next step, from its state.
+    pub fn inputs_advice(&self) -> Advice {
+        let read = &self.snapshot.inputs;
+        let say = |text: String, action: Option<Action>| Advice {
+            text,
+            action,
+            ..Advice::default()
+        };
+        let check = || Some(Action::Act(Act::CheckInputs));
+        match read.row() {
+            Row::NotRun => say(inputs::CHECK_NEXT.into(), check()),
+            Row::RunAgain => say(format!("{} again", inputs::CHECK_NEXT), check()),
+            Row::NotYet(NotYet::NoPiece) => Advice {
+                text: "nothing to compare yet — no piece is in Rust".into(),
+                idle: true,
+                ..Advice::default()
+            },
+            Row::NotYet(NotYet::WholeProgramOff) => say(
+                "turn the whole-program check on first, as said below".into(),
+                None,
+            ),
+            Row::Agree => say(
+                "nothing to do — check again after a change, if you like".into(),
+                check(),
+            ),
+            Row::NoneCompared => say(
+                "no run could be compared — see why below, then check again".into(),
+                check(),
+            ),
+            Row::Differ => match read
+                .fresh()
+                .and_then(|r| r.named.as_ref())
+                .and_then(|n| n.goes_away_with.first())
+            {
+                Some(u) => say(format!("open {u}"), Some(Action::OpenUnit(u.clone()))),
+                None => say(
+                    "read the differences below; the piece behind them needs a change".into(),
+                    None,
+                ),
+            },
+            Row::NoLink => say(
+                "the program with your Rust pieces does not link — see why below".into(),
+                None,
+            ),
+        }
+    }
+
+    /// The tool row's step once every piece that can move is in Rust: the
+    /// check, when it can run and its report is missing or out of date;
+    /// the differences, when it is up to date and found some (Space then
+    /// selects the Inputs row). `None` when it agrees or cannot run.
+    pub fn inputs_tool_advice(&self) -> Option<Advice> {
+        let read = &self.snapshot.inputs;
+        let at_inputs = |text: String| {
+            Some(
+                Advice {
+                    text,
+                    ..Advice::default()
+                }
+                .at(Selection::Inputs),
+            )
+        };
+        match read.row() {
+            Row::NotRun | Row::RunAgain => Some(Advice {
+                text: inputs::CHECK_NEXT.into(),
+                action: Some(Action::Act(Act::CheckInputs)),
+                ..Advice::default()
+            }),
+            Row::Differ => read.fresh().and_then(|r| {
+                at_inputs(format!(
+                    "{} {} on real inputs — open them",
+                    inputs::runs_count(r.counts.different),
+                    if r.counts.different == 1 {
+                        "differs"
+                    } else {
+                        "differ"
+                    }
+                ))
+            }),
+            Row::NoLink => at_inputs(
+                "the program with your Rust pieces does not link — open the Inputs row".into(),
+            ),
+            Row::NoneCompared => {
+                at_inputs("no run on real inputs could be compared — open the Inputs row".into())
+            }
+            Row::Agree | Row::NotYet(_) => None,
+        }
+    }
+
+    /// The finished tool's extra words when the check is up to date and
+    /// every run agreed: `831 real-input runs agree with the C`.
+    pub fn inputs_done_words(&self) -> Option<String> {
+        let read = &self.snapshot.inputs;
+        (read.row() == Row::Agree)
+            .then(|| read.fresh())
+            .flatten()
+            .map(|r| {
+                format!(
+                    "{} real-input {} with the C",
+                    ic::thousands(r.counts.runs),
+                    if r.counts.runs == 1 {
+                        "run agrees"
+                    } else {
+                        "runs agree"
+                    }
+                )
+            })
+    }
+}

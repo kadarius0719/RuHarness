@@ -4,16 +4,16 @@
 │    ▸ ⚠ u-lib          needs attention││                                                                              │
 │    Features (none yet)               ││2 files scanned · 1 changed                                                   │
 │    Speed — not set up                ││Pieces (1): 1 ⚠ needs attention                                               │
-│  ▸ test_case/                      !1││                                                                              │
-│                                      ││Needs attention:                                                              │
+│    Inputs — not yet                  ││                                                                              │
+│  ▸ test_case/                      !1││Needs attention:                                                              │
 │                                      ││  ⚠ u-lib · test_case/src/lib.c                                               │
 │                                      ││    its C changed since the plan — Refresh the plan                           │
-│                                      ││                                                                              │
 │                          ┌ harness-tui-gmenu-0000000000 ─────────────────────────────────┐                           │
 │                          │  Scan the project                                             │                           │
 │                          │    ↳ recommended: 1 file changed since the scan               │                           │
 │                          │  Refresh the plan                                             │                           │
 │                          │  Find risky patterns in the C                                 │                           │
+│                          │  Check on real inputs                                         │                           │
 │                          │  Re-read the project                                         g│                           │
 │                          │  What is this?                                               i│                           │
 │                          │                                                               │                           │

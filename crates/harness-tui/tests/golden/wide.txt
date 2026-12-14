@@ -4,12 +4,12 @@
 │    ▸ ✓ u-lib                  done││Next: Nothing to do here — next: write your workloads file — press Space         │
 │    Features (none yet)            ││Its Rust: from try a-13c9 · the judge says green, up to date                     │
 │    Speed — not set up             ││Internal: get_bits() (compared through the piece's exported functions)           │
-│  ▾ test_case/                 ✓1/1││C  read_scalefactors (lib.c:17)         ⇄ Rust  read_scalefactors (src/ffi.rs:11)│
-│    ▾ include/                     ││17 void read_scalefactors(bs_t *bs, ui› │  11 pub unsafe extern "C" fn read_scal›│
-│        · lib.h              header││18                                   i› │  12     bs: *mut BsT,                  │
-│    ▾ src/                     ✓1/1││19     static const float g_deq_L12[18› │  13     pba: *mut u8,                  │
-│      ▸ ✓ lib.c                done││20         9.53674316e-07f / 3,     7.› │  14     scfcod: *mut u8,               │
-│                                   ││21         6.00777173e-07f / 3,     9.› │  15     bands: i32,                    │
+│    Inputs — not yet               ││C  read_scalefactors (lib.c:17)         ⇄ Rust  read_scalefactors (src/ffi.rs:11)│
+│  ▾ test_case/                 ✓1/1││17 void read_scalefactors(bs_t *bs, ui› │  11 pub unsafe extern "C" fn read_scal›│
+│    ▾ include/                     ││18                                   i› │  12     bs: *mut BsT,                  │
+│        · lib.h              header││19     static const float g_deq_L12[18› │  13     pba: *mut u8,                  │
+│    ▾ src/                     ✓1/1││20         9.53674316e-07f / 3,     7.› │  14     scfcod: *mut u8,               │
+│      ▸ ✓ lib.c                done││21         6.00777173e-07f / 3,     9.› │  15     bands: i32,                    │
 │                                   ││22         7.56931807e-07f / 7,     6.› │  16     scf: *mut f32,                 │
 │                                   ││23         9.53674316e-07f / 15,    7.› │  17 ) {                                │
 │                                   ││24         6.00777173e-07f / 15,    9.› │  18     let bands_n: usize = if bands ›│

@@ -84,10 +84,11 @@
 │    Speed — not set up││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
+│    Inputs — not run  ││                                                      │
   @0-0 fg LightBlue BOLD "│"
+  @5-10 fg LightBlue BOLD "Inputs"
   @23-23 fg LightBlue BOLD "│"
-│                      ││                                                      │
+│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 │                      ││                                                      │

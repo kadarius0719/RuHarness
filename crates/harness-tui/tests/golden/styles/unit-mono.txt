@@ -82,10 +82,11 @@
 │    Speed — not set up││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
+│    Inputs — not run  ││                                                      │
   @0-0 fg - BOLD "│"
+  @5-10 fg - BOLD "Inputs"
   @23-23 fg - BOLD "│"
-│                      ││                                                      │
+│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
 │                      ││                                                      │

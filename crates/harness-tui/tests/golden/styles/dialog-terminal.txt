@@ -10,10 +10,10 @@
   @0-99 fg DarkGray NONE "│    Features (none yet)     ││Space                                                               │"
 │    Speed — not set up      ││                                                                    │
   @0-99 fg DarkGray NONE "│    Speed — not set up      ││                                                                    │"
-│  ▸ test_case/          ✓1/1││This piece                                                          │
-  @0-99 fg DarkGray NONE "│  ▸ test_case/          ✓1/1││This piece                                                          │"
-│           ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
-  @0-11 fg DarkGray NONE "│"
+│    Inputs — not yet        ││This piece                                                          │
+  @0-99 fg DarkGray NONE "│    Inputs — not yet        ││This piece                                                          │"
+│  ▸ test_ca┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
+  @0-11 fg DarkGray NONE "│  ▸ test_ca"
   @12-87 fg LightBlue BOLD "┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐"
   @88-99 fg DarkGray NONE "│"
 │           │Builds u-lib's Rust and runs it against the C in the sandbox.             │           │

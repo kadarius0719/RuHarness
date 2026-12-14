@@ -21,8 +21,8 @@
 │      ◌ Show…elp still all C││                                                                    │
 │      ◌ Repo…ile still all C││                                                                    │
 │    Speed — not set up      ││                                                                    │
+│    Inputs — not run        ││                                                                    │
 │  ▸ src/       ✓0/13 (+1 ✓?)││                                                                    │
-│                            ││                                                                    │
 │                            ││                                                                    │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────┘
  u-cache: one piece of the program; it has no test program yet.

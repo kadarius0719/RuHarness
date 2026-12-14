@@ -161,6 +161,7 @@ impl Read {
                 program_name: String::new(),
                 perf: crate::perfread::PerfRead::default(),
                 project_notice: None,
+                inputs: crate::inputs::InputsRead::default(),
             },
             walk: TreeWalk::default(),
             holder: None,

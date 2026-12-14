@@ -174,15 +174,17 @@
   @23-23 fg 75 BOLD "│"
   @25-25 fg 244 NONE "│"
   @79-79 fg 244 NONE "│"
+│    Inputs — not run  │ │                                                     │
+  @0-0 fg 75 BOLD "│"
+  @5-10 fg 75 BOLD "Inputs"
+  @11-20 fg 248 NONE "— not run"
+  @23-23 fg 75 BOLD "│"
+  @25-25 fg 244 NONE "│"
+  @79-79 fg 244 NONE "│"
 │  ▸ src/ ✓0/13 (+1 ✓?)│ │                                                     │
   @0-0 fg 75 BOLD "│"
   @1-4 fg 248 NONE "▸"
   @10-22 fg 250 NONE "✓0/13 (+1 ✓?)"
-  @23-23 fg 75 BOLD "│"
-  @25-25 fg 244 NONE "│"
-  @79-79 fg 244 NONE "│"
-│                      │ │                                                     │
-  @0-0 fg 75 BOLD "│"
   @23-23 fg 75 BOLD "│"
   @25-25 fg 244 NONE "│"
   @79-79 fg 244 NONE "│"

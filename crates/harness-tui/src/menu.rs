@@ -1070,6 +1070,25 @@ impl App {
             }
             self.speed_items(&mut items);
         }
+        // The whole program on real inputs: on its own row, and on the tool
+        // row once there is a plan; greyed with the way out until it can
+        // run.
+        let on_inputs = matches!(sel, Selection::Inputs);
+        if on_inputs {
+            // Its Next step names the piece behind the first difference:
+            // the jump to it.
+            if let Some(Action::OpenUnit(id)) = self.advice(sel).and_then(|n| n.action) {
+                items.push(item(format!("Open piece {id}"), Action::OpenUnit(id), None));
+            }
+        }
+        if on_inputs || (project && !self.snapshot.units.is_empty()) {
+            items.push(self.act_item(
+                Act::CheckInputs.label().into(),
+                Act::CheckInputs,
+                None,
+                None,
+            ));
+        }
         let owner = self.owning_unit(sel);
         match sel {
             Selection::File(_) | Selection::Function(..) => {
@@ -1464,6 +1483,8 @@ mod tests {
                 "Scan the project",
                 "Refresh the plan",
                 "Find risky patterns in the C",
+                // Greyed: this project's whole-program check is off.
+                "(Check on real inputs)",
                 "Re-read the project"
             ]
         );

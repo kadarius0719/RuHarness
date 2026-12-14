@@ -18,6 +18,7 @@ pub mod events;
 pub mod featmap;
 pub mod fence;
 pub mod files;
+pub mod inputs;
 pub mod load;
 pub mod model;
 pub mod pairs;

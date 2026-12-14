@@ -4,8 +4,8 @@
 │    ▸ ✓ u-lib                     done││                                                                              │
 │    Features (none yet)               ││2 files scanned                                                               │
 │    Speed — not set up                ││Pieces (1): 1 ✓ done                                                          │
+│    Inputs — not yet                  ││                                                                              │
 │  ▸ test_case/                    ✓1/1││                                                                              │
-│                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │

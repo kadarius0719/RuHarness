@@ -687,7 +687,7 @@ pub fn difference_words(report: &Report, d: &Difference) -> String {
 }
 
 /// The pieces named for the first difference, in words.
-fn named_words(named: &Named) -> String {
+pub fn named_words(named: &Named) -> String {
     let list = |units: &[String]| -> String {
         match units {
             [] => String::new(),

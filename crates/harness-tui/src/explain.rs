@@ -85,6 +85,7 @@ fn explained(app: &App, sel: &Selection) -> Explained {
         Selection::Features => features(app),
         Selection::Feature(id) => feature(app, id),
         Selection::Speed => speed(app),
+        Selection::Inputs => inputs(app),
         Selection::MapProject => map_row(app),
         Selection::Program(id) => program(app, id),
         Selection::Tool(id) => tool(app, id),
@@ -1559,6 +1560,47 @@ fn speed(app: &App) -> Explained {
         .unwrap_or(hint);
     Explained {
         title: app.speed.label(),
+        hint,
+        shorter: Vec::new(),
+        card,
+    }
+}
+
+/// The Inputs row: what is run, what is compared, what a skip is, and
+/// what it does not prove (docs/topics/judge.md "Many real inputs").
+fn inputs(app: &App) -> Explained {
+    let read = &app.snapshot.inputs;
+    let state = read.state_words();
+    let hint = fit(&[
+        format!(
+            "The whole program, as C and with your Rust pieces in it, run on many real files and \
+             compared; {state}."
+        ),
+        format!("The C program against your Rust program on real files: {state}."),
+    ]);
+    let card = vec![
+        "Real inputs: the program is built twice, all C and with every accepted piece's Rust in \
+         it, and both are run on the same files."
+            .into(),
+        format!(
+            "The files: three built-in samples, then your own inputs ({}), then the project's \
+             files, up to {}; each is run in every way your program is set up to run.",
+            app.inputs_dir(),
+            harness_core::inputs_check::thousands(harness_core::inputs_check::MAX_INPUTS as u64)
+        ),
+        "Compared: everything each prints, how it ends and the files it leaves.".into(),
+        "A skip: a run on which the C program itself gives no steady answer (it crashes, does \
+         not finish, prints too much, or differs between two runs) is left out, never counted \
+         as agreeing."
+            .into(),
+        "What it does not prove: it compares with the C, so it shows where your Rust differs \
+         from the C, never whether the C itself is right; and it runs only the ways your \
+         program is set up to run."
+            .into(),
+        format!("Now: {state}."),
+    ];
+    Explained {
+        title: "Real inputs".into(),
         hint,
         shorter: Vec::new(),
         card,

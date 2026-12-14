@@ -203,12 +203,17 @@ impl App {
     }
 
     /// [`TOOL_DONE`], then `; 2 stay in C (i on each says why)` when pieces
-    /// stay in C.
+    /// stay in C, and `; 831 real-input runs agree with the C` when the
+    /// real-inputs check is up to date and agreed.
     pub fn tool_done(&self) -> String {
-        match crate::explain::piece_counts(self).2 {
+        let done = match crate::explain::piece_counts(self).2 {
             0 => TOOL_DONE.to_string(),
             1 => format!("{TOOL_DONE}; 1 stays in C (i on it says why)"),
             n => format!("{TOOL_DONE}; {n} stay in C (i on each says why)"),
+        };
+        match self.inputs_done_words() {
+            Some(words) => format!("{done}; {words}"),
+            None => done,
         }
     }
 
@@ -294,6 +299,7 @@ impl App {
             Selection::Features => self.features_advice(),
             Selection::Feature(id) => self.fix_advice(sel).or_else(|| self.feature_advice(id)),
             Selection::Speed => self.fix_advice(sel).or_else(|| self.speed_advice()),
+            Selection::Inputs => Some(self.inputs_advice()),
             Selection::MapProject
             | Selection::Program(_)
             | Selection::Tool(_)
