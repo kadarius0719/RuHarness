@@ -133,7 +133,7 @@ pub(crate) fn plan(
                 root,
             )?);
         }
-        let rust = match (stand, core_deps::accepted_crate(&ledger, dep)) {
+        let rust = match (stand, core_deps::linked_crate(&ledger, dep)) {
             (Stand::AsItStands, Some(raw)) => {
                 let unit_dir = ledger.unit_dir(&dep.id);
                 let unit_dir = unit_dir
@@ -176,7 +176,9 @@ pub(crate) fn program_link_names(
 }
 
 /// Every OTHER accepted piece of the program (verified or merged, its crate
-/// present), in execution order: what the whole program links as its Rust,
+/// present; never the piece holding `main`, whose C `main` every mixed
+/// program keeps — [`core_deps::linked_crate`]), in execution order: what
+/// the whole program links as its Rust,
 /// as the program stands (docs/BEYOND-LEAVES-DESIGN.md §2, last row) — the
 /// unit itself is the candidate. Empty when the plan cannot be read (a
 /// target verified without one): the program is then all C but the unit.
@@ -209,7 +211,7 @@ pub(crate) fn accepted_except(
     };
     let mut planned = Vec::new();
     for other in order.into_iter().filter(|u| Some(u.id.as_str()) != except) {
-        let Some(raw) = core_deps::accepted_crate(&ledger, other) else {
+        let Some(raw) = core_deps::linked_crate(&ledger, other) else {
             continue;
         };
         let unit_dir = ledger.unit_dir(&other.id);

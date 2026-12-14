@@ -8,6 +8,11 @@
 //! ([`ScenarioRun::same_result`]). For the first difference, each piece's C
 //! is put back in turn to name the piece behind it.
 //!
+//! Once the piece holding `main` is accepted, the program as it stands is
+//! the one cargo builds from its crate ([`crate::program`]), and the report
+//! lists that piece too; the piece behind a difference is then looked for
+//! on the program with the C `main` first.
+//!
 //! Which inputs, which ways, the report and its words are harness-core's
 //! ([`harness_core::inputs_check`]); this module builds and runs. It
 //! changes no piece's status and no verdict: the caller writes the report.
@@ -74,7 +79,7 @@ pub fn inputs_check(
 
 /// The refusal when the whole-program check is off: the `[SKIP]
 /// whole-program` line's words, with the file to add it to.
-fn not_configured(target: &TargetContext) -> String {
+pub(crate) fn not_configured(target: &TargetContext) -> String {
     let file = match &target.tool {
         Some(_) => format!("{}/harness.toml", target.ledger_rel()),
         None => "harness.toml".to_string(),
@@ -110,18 +115,34 @@ fn check_inner(
     let root = base.root.clone();
     let (_, build) = base.build_dirs(INPUTS_CHECK_BUILD_DIR)?;
     let plan = deps::accepted_except(target, &root, &facts, INPUTS_CHECK_BUILD_DIR, None)?;
+    // The piece holding `main`, once accepted: the program as it stands is
+    // then the one cargo builds from its crate (its files written and the
+    // crates checked here, before anything is built).
+    let program = match accepted_main(target, &root)? {
+        Some((plan_doc, main)) => Some((
+            crate::program::prepare_crate(target, &root, &facts, &plan_doc, &main)?,
+            main,
+        )),
+        None => None,
+    };
 
     // 2. The sandbox: tools write the build folder and the pieces' crates'
-    // `target/` and `Cargo.lock`; every run is a scenario run.
+    // `target/` and `Cargo.lock` (the program crate's too); every run is a
+    // scenario run.
     let host = match sandbox_mode() {
         "sandbox-exec" => Some(HostDirs::from_env()?),
         _ => None,
     };
     let tool_profile = match &host {
         Some(host) => {
-            let (dirs, files) = plan.writes();
+            let (dirs, mut files) = plan.writes();
             let mut write_dirs = vec![build.clone()];
             write_dirs.extend(dirs);
+            if let Some((program, _)) = &program {
+                let (dir, lock) = program.writes();
+                write_dirs.push(dir);
+                files.push(lock);
+            }
             Some(sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: &root,
@@ -162,10 +183,24 @@ fn check_inner(
     let c_digest = harness_core::hash::file_hash(&c_bin)?;
     progress.message("building the Rust of every piece in Rust…");
     let inputs = deps::inputs(target, &runner, &plan)?;
+    // The program crate is built before the digests are taken (a freshly
+    // made Cargo.lock is part of its digest too).
+    let program_built = match &program {
+        Some((program, main)) => {
+            progress.message(&format!("building the program with cargo ({})…", main.id));
+            match crate::program::build_program(&runner, program) {
+                Ok(bin) => Some(Ok(bin)),
+                Err(Error::Interrupted) => return Err(Error::Interrupted),
+                Err(e) => Some(Err(e.to_string())),
+            }
+        }
+        None => None,
+    };
     // The digests as `state` will read them, taken after the builds (a
     // freshly made Cargo.lock is part of a crate's digest).
-    let digests: BTreeMap<String, String> = features::accepted_rust(target).into_iter().collect();
-    let pieces: Vec<Piece> = inputs
+    let now = ic::pieces_now(target);
+    let digests: BTreeMap<String, String> = now.iter().cloned().collect();
+    let mut pieces: Vec<Piece> = inputs
         .iter()
         .map(|i| Piece {
             unit: i.dependency.unit.clone(),
@@ -176,6 +211,22 @@ fn check_inner(
             },
         })
         .collect();
+    if let Some((_, main)) = &program {
+        // In the plan's order, as `pieces_now` lists it: the other pieces
+        // are the same list without it.
+        let at = now
+            .iter()
+            .position(|(id, _)| *id == main.id)
+            .map_or(pieces.len(), |p| p.min(pieces.len()));
+        pieces.insert(
+            at,
+            Piece {
+                unit: main.id.clone(),
+                rust: digests.get(&main.id).cloned().unwrap_or_default(),
+                in_use: "rust".to_string(),
+            },
+        );
+    }
     for piece in pieces.iter().filter(|p| p.in_use == "c") {
         progress.message(&format!(
             "{}'s Rust does not build now: its C is used (verify it to see why)",
@@ -222,7 +273,13 @@ fn check_inner(
         differences: Vec::new(),
         named: None,
     };
-    match as_it_stands(&base, &link_args, &runner, &c_files, &inputs, None, &m_bin)? {
+    let built = match &program_built {
+        // The program crate cargo built, placed under the program's name.
+        Some(Ok(bin)) => crate::features::place(bin, &m_bin).map(Ok)?,
+        Some(Err(words)) => Err(words.clone()),
+        None => as_it_stands(&base, &link_args, &runner, &c_files, &inputs, None, &m_bin)?,
+    };
+    match built {
         Ok(()) => report.programs.mixed = Some(harness_core::hash::file_hash(&m_bin)?),
         Err(words) => {
             // The result: red, in the linker's words, nothing run.
@@ -251,25 +308,7 @@ fn check_inner(
     };
     let mut kept: BTreeMap<usize, Difference> = BTreeMap::new();
     run_all(&runs, jobs, progress, |i, outcome| {
-        let counts = &mut report.counts;
-        match outcome {
-            Outcome::Identical { both_error } => {
-                counts.identical += 1;
-                if both_error {
-                    counts.identical_both_error += 1;
-                }
-            }
-            Outcome::Skipped(skip) => {
-                *counts.skipped.entry(skip.token().to_string()).or_default() += 1;
-            }
-            Outcome::Different(d) => {
-                counts.different += 1;
-                kept.insert(i, *d);
-                if kept.len() > ic::KEPT_DIFFERENCES {
-                    kept.pop_last();
-                }
-            }
-        }
+        tally(&mut report.counts, &mut kept, i, outcome)
     })?;
     // Without the sandbox a run could have rewritten the C program; its
     // results would then mean nothing.
@@ -294,6 +333,7 @@ fn check_inner(
                 inputs: &inputs,
                 c_bin: &c_bin,
                 swap_bin: &fresh_dir(&build, "s")?.join(&name),
+                main: program.as_ref().map(|(_, main)| main.id.as_str()),
             },
             shape,
             input,
@@ -302,6 +342,30 @@ fn check_inner(
     }
     report.differences = kept.into_values().collect();
     Ok(InputsCheck::Done(Box::new(report)))
+}
+
+/// The plan and its piece holding `main` when that piece is accepted
+/// (verified or merged, its crate present) and judged as the program
+/// ([`harness_core::program::is_program_unit`]); `None` otherwise, or when
+/// the plan cannot be read (the program as it stands is then the mixed
+/// one, as [`deps::accepted_except`] reads it).
+fn accepted_main(
+    target: &TargetContext,
+    root: &Path,
+) -> Result<Option<(harness_core::Plan, harness_core::Unit)>, Error> {
+    let ledger = harness_core::ledger::Ledger::of_under(target, root.to_path_buf());
+    let Ok(plan) = harness_core::Plan::load(&ledger.plan_path()) else {
+        return Ok(None);
+    };
+    let main = plan
+        .units
+        .iter()
+        .find(|u| {
+            harness_core::program::is_program_unit(u)
+                && harness_core::deps::accepted_crate(&ledger, u).is_some()
+        })
+        .cloned();
+    Ok(main.map(|main| (plan, main)))
 }
 
 /// `n` and its noun.
@@ -313,9 +377,43 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     )
 }
 
+/// Count job `i`'s `outcome` in `counts`, and keep a difference in `kept`
+/// (the first [`ic::KEPT_DIFFERENCES`] by job number).
+pub(crate) fn tally(
+    counts: &mut Counts,
+    kept: &mut BTreeMap<usize, Difference>,
+    i: usize,
+    outcome: Outcome,
+) {
+    match outcome {
+        Outcome::Identical { both_error } => {
+            counts.identical += 1;
+            if both_error {
+                counts.identical_both_error += 1;
+            }
+        }
+        Outcome::Skipped(skip) => {
+            *counts.skipped.entry(skip.token().to_string()).or_default() += 1;
+        }
+        Outcome::Different(d) => {
+            counts.different += 1;
+            kept.insert(i, *d);
+            if kept.len() > ic::KEPT_DIFFERENCES {
+                kept.pop_last();
+            }
+        }
+    }
+}
+
 /// `<build>/<name>/`, emptied: each program is built into a folder of its
 /// own.
 fn fresh_dir(build: &Path, name: &str) -> Result<PathBuf, Error> {
+    fresh_dir_for(build, name, INPUTS_CHECK_BUILD_DIR)
+}
+
+/// [`fresh_dir`] for `who` (named in a refusal): the program's own judge
+/// places its two programs the same way.
+pub(crate) fn fresh_dir_for(build: &Path, name: &str, who: &str) -> Result<PathBuf, Error> {
     let dir = build.join(name);
     match std::fs::symlink_metadata(&dir) {
         Ok(m) if m.file_type().is_dir() => {
@@ -325,7 +423,7 @@ fn fresh_dir(build: &Path, name: &str) -> Result<PathBuf, Error> {
         Err(_) => {}
     }
     std::fs::create_dir(&dir).map_err(|e| Error::io(&dir, e))?;
-    crate::inside(INPUTS_CHECK_BUILD_DIR, "build folder", &dir, build)
+    crate::inside(who, "build folder", &dir, build)
 }
 
 /// Build the program as it stands at `out`: the program's C without the
@@ -353,7 +451,7 @@ fn as_it_stands(
 
 /// What one (way, input) run came to.
 #[derive(Debug)]
-enum Outcome {
+pub(crate) enum Outcome {
     /// The same result on both programs.
     Identical {
         /// Both ended with a non-zero exit.
@@ -366,22 +464,22 @@ enum Outcome {
 }
 
 /// What every run shares.
-struct Runs<'a> {
+pub(crate) struct Runs<'a> {
     /// How the programs run.
-    confined: &'a Confinement<'a>,
+    pub confined: &'a Confinement<'a>,
     /// The all-C program.
-    c_bin: &'a Path,
+    pub c_bin: &'a Path,
     /// The program as it stands.
-    m_bin: &'a Path,
+    pub m_bin: &'a Path,
     /// The ways.
-    shapes: &'a [Shape],
+    pub shapes: &'a [Shape],
     /// The inputs.
-    inputs: &'a [FoundInput],
+    pub inputs: &'a [FoundInput],
 }
 
 impl Runs<'_> {
     /// Run job `i`: way `i / inputs`, input `i % inputs`.
-    fn one(&self, i: usize) -> Result<Outcome, Error> {
+    pub(crate) fn one(&self, i: usize) -> Result<Outcome, Error> {
         let shape_index = i / self.inputs.len();
         let shape = &self.shapes[shape_index];
         let input = &self.inputs[i % self.inputs.len()];
@@ -436,7 +534,7 @@ fn run_on(
 /// thread with its job number (in whatever order they finish: the caller
 /// orders by the number). The first error stops the workers and is
 /// returned (an interrupt before any other).
-fn run_all(
+pub(crate) fn run_all(
     runs: &Runs<'_>,
     jobs: usize,
     progress: &mut dyn InputsProgress,
@@ -572,12 +670,20 @@ struct NameCtx<'a> {
     c_bin: &'a Path,
     /// Where each swapped program is built.
     swap_bin: &'a Path,
+    /// The accepted piece holding `main`, when the program compared was the
+    /// one cargo built: its C back is the program with the C `main` and
+    /// every piece's Rust.
+    main: Option<&'a str>,
 }
 
 /// For each piece in Rust, in the plan's order (at most
 /// [`ic::MAX_NAMED_PIECES`]): the program built with that piece's C back,
 /// run on the differing (`shape`, `input`), compared with the C program's
 /// result. The pieces whose swap makes the difference go away are named.
+/// When the program compared was the cargo-built one (`ctx.main`), the
+/// piece holding `main` is tried first — the program with the C `main` and
+/// every piece's Rust — and named alone when that agrees with the C; else
+/// the swaps run as above, each with the C `main`.
 fn name_piece(
     ctx: &NameCtx<'_>,
     shape: &Shape,
@@ -599,6 +705,36 @@ fn name_piece(
         .bytes()
         .map_err(|why| Error::Invariant(format!("{} cannot be read again: {why}", input.shown)))?;
     let c = run_on(ctx.confined, ctx.c_bin, shape, input, &bytes)?;
+    if let Some(main) = ctx.main {
+        progress.message(&format!("{main} as C…"));
+        let outcome = match as_it_stands(
+            ctx.base,
+            ctx.link_args,
+            ctx.runner,
+            ctx.c_files,
+            ctx.inputs,
+            None,
+            ctx.swap_bin,
+        )? {
+            Err(_) => "does-not-link",
+            Ok(()) => {
+                let swapped = run_on(ctx.confined, ctx.swap_bin, shape, input, &bytes)?;
+                if swapped.same_result(&c) {
+                    "goes-away"
+                } else {
+                    "stays"
+                }
+            }
+        };
+        named.tried.push(Tried {
+            unit: main.to_string(),
+            outcome: outcome.to_string(),
+        });
+        if outcome == "goes-away" {
+            named.goes_away_with.push(main.to_string());
+            return Ok(named);
+        }
+    }
     for unit in rust.into_iter().take(ic::MAX_NAMED_PIECES) {
         progress.message(&format!("{unit} as C…"));
         let outcome = match as_it_stands(

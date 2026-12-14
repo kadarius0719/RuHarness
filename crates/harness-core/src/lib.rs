@@ -26,6 +26,7 @@ pub mod observer;
 pub mod perf;
 pub mod plan;
 pub mod planner;
+pub mod program;
 pub mod risk;
 pub mod runtime_view;
 pub mod sources;

@@ -155,6 +155,18 @@ pub fn accepted_crate(ledger: &Ledger, dep: &Unit) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// `dep`'s accepted Rust as a mixed build links it in place of its C
+/// ([`accepted_crate`]): never for the piece holding `main`, whose crate is
+/// the program itself — every build that judges the other pieces keeps the
+/// C `main` (DECISIONS 2026-12-13, "The program's start in Rust: the
+/// design", 5).
+pub fn linked_crate(ledger: &Ledger, dep: &Unit) -> Option<PathBuf> {
+    if dep.holds_main() {
+        return None;
+    }
+    accepted_crate(ledger, dep)
+}
+
 /// The `c` digest of `dep`: the file-set hash of its C files and their
 /// include closure, [`UNREADABLE`] when a file cannot be read.
 pub fn c_digest(ctx: &TargetContext, facts: &Facts, dep: &Unit) -> String {
@@ -170,7 +182,10 @@ pub fn rust_digest(ctx: &TargetContext, crate_dir: &std::path::Path) -> String {
 
 /// The dependencies of `unit` as `stand` links them today, from the files
 /// on disk: what a build made now would record (assuming every accepted
-/// crate builds).
+/// crate builds). The piece holding `main`, judged as the program
+/// ([`crate::program::is_program_unit`]), depends on every other accepted
+/// piece's Rust ([`crate::program::pieces`]): its verdict goes out of date
+/// when any of them changes.
 pub fn now(
     ctx: &TargetContext,
     facts: &Facts,
@@ -179,9 +194,19 @@ pub fn now(
     stand: Stand,
 ) -> Result<Vec<Dependency>, Error> {
     let ledger = Ledger::of(ctx);
+    if stand == Stand::AsItStands && crate::program::is_program_unit(unit) {
+        return Ok(crate::program::pieces(&ledger, plan, unit)?
+            .into_iter()
+            .map(|piece| Dependency {
+                digest: rust_digest(ctx, &piece.crate_dir),
+                unit: piece.unit,
+                kind: DependencyKind::Rust,
+            })
+            .collect());
+    }
     Ok(transitive(plan, unit)?
         .into_iter()
-        .map(|dep| match (stand, accepted_crate(&ledger, dep)) {
+        .map(|dep| match (stand, linked_crate(&ledger, dep)) {
             (Stand::AsItStands, Some(dir)) => Dependency {
                 unit: dep.id.clone(),
                 kind: DependencyKind::Rust,
@@ -205,6 +230,10 @@ pub fn now_or_none(
     unit: &Unit,
     stand: Stand,
 ) -> Option<Vec<Dependency>> {
+    if crate::program::is_program_unit(unit) {
+        let plan = Plan::load(&Ledger::of(ctx).plan_path()).ok()?;
+        return now(ctx, facts, &plan, unit, stand).ok();
+    }
     match plan_for(&Ledger::of(ctx), unit) {
         Ok(None) => Some(Vec::new()),
         Ok(Some(plan)) => now(ctx, facts, &plan, unit, stand).ok(),
@@ -307,8 +336,8 @@ pub fn program_link_names(plan: &Plan) -> std::collections::BTreeMap<String, Str
 
 impl Unit {
     /// The unit defines the program's `main` (its plan symbols name it):
-    /// such a piece stays C in this version (docs/BEYOND-LEAVES-DESIGN.md
-    /// §1) — its test program would have to replace `main`.
+    /// no test program can call it (docs/BEYOND-LEAVES-DESIGN.md §1), so it
+    /// moves last and is judged as the whole program ([`crate::program`]).
     pub fn holds_main(&self) -> bool {
         self.symbols.iter().any(|s| s == "main")
     }

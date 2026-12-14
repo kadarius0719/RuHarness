@@ -175,8 +175,9 @@ pub struct UnitReport {
     /// today's list cannot be computed (a broken plan).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_callees: Vec<String>,
-    /// The piece defines the program's `main`: it stays C in this version
-    /// (docs/BEYOND-LEAVES-DESIGN.md §1), which its line says.
+    /// The piece defines the program's `main`: it moves last, when every
+    /// other piece is in Rust ([`crate::program`]), which its line says
+    /// while it is not accepted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_main: bool,
     /// The piece stays C for lack of a test program ([`no_test_possible`]):
@@ -211,8 +212,13 @@ pub const CALLEE_CHANGED_WORDS: &str = "out of date: a piece it is checked with 
 /// [`CALLEE_CHANGED_WORDS`]'s reason alone, among other reasons.
 pub const CHECKED_WITH_CHANGED: &str = "a piece it is checked with changed";
 
-/// What the line says after the status of the piece holding `main`.
-pub const HOLDS_MAIN_WORDS: &str = "holds main — stays C in this version";
+/// What the line says after the status of the piece holding `main`, while
+/// it is not accepted.
+pub const HOLDS_MAIN_WORDS: &str = "holds main — moves last, when every other piece is in Rust";
+
+/// What the program line ends with when every piece, the one holding
+/// `main` too, is in Rust ([`program_line`]).
+pub const BUILDS_WITH_CARGO_WORDS: &str = "it builds with cargo alone";
 
 /// What the line says after the status of a piece that stays C for lack of
 /// a test program ([`no_test_possible`]).
@@ -492,7 +498,8 @@ impl UnitReport {
         } else {
             desc
         };
-        let main = if self.holds_main {
+        let accepted = matches!(self.status.as_str(), "verified" | "merged");
+        let main = if self.holds_main && !accepted {
             format!(" {HOLDS_MAIN_WORDS}")
         } else if self.no_test_possible {
             format!(" {NO_TEST_POSSIBLE_WORDS}")
@@ -823,7 +830,11 @@ pub fn needs_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport) -> bool 
 /// links); blocked pieces are not counted, nor the pieces that stay C for
 /// lack of a test program (`no_test`, the ids whose report says
 /// [`UnitReport::no_test_possible`]), which it names: "(u-cli holds main;
-/// u-bench has no test program that can check it)".
+/// u-bench has no test program that can check it)". The piece holding
+/// `main` is named only while it is not in Rust. When every piece of the
+/// plan is in Rust, the one holding `main` too (none blocked, none without
+/// a test program), the line names the program crate's folder relative to
+/// the project and ends with [`BUILDS_WITH_CARGO_WORDS`].
 pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String {
     let pieces: Vec<&Unit> = plan
         .units
@@ -836,7 +847,7 @@ pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String 
         .count();
     let main: Vec<&str> = pieces
         .iter()
-        .filter(|u| u.holds_main())
+        .filter(|u| u.holds_main() && crate::deps::accepted_crate(ledger, u).is_none())
         .map(|u| u.id.as_str())
         .collect();
     let n = pieces.len();
@@ -844,6 +855,18 @@ pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String 
         "the program as it stands: {rust} of {n} piece{} in Rust",
         if n == 1 { "" } else { "s" }
     );
+    let program_crate = pieces
+        .iter()
+        .find(|u| u.holds_main())
+        .and_then(|u| crate::deps::accepted_crate(ledger, u));
+    if let (Some(dir), true) = (program_crate, rust == n && n == plan.units.len()) {
+        let shown = dir.strip_prefix(ledger.root()).unwrap_or(&dir);
+        line.push_str(&format!(
+            ", its crate in {} — {BUILDS_WITH_CARGO_WORDS}",
+            shown.display()
+        ));
+        return line;
+    }
     let mut said: Vec<String> = Vec::new();
     match main.as_slice() {
         [] => {}
@@ -1248,12 +1271,56 @@ mod tests {
         r.holds_main = true;
         assert_eq!(
             r.render_line(),
-            "status: u1 [pending] holds main — stays C in this version plan=fresh verdict=no \
-             verdict"
+            "status: u1 [pending] holds main — moves last, when every other piece is in Rust \
+             plan=fresh verdict=no verdict"
         );
         assert!(serde_json::to_string(&r)
             .unwrap()
             .ends_with(",\"holds_main\":true}"));
+        // Accepted, it no longer waits: the words go, the field stays.
+        r.status = "verified".into();
+        assert_eq!(
+            r.render_line(),
+            "status: u1 [verified] plan=fresh verdict=no verdict"
+        );
+        assert!(serde_json::to_string(&r)
+            .unwrap()
+            .ends_with(",\"holds_main\":true}"));
+    }
+
+    #[test]
+    fn the_program_line_says_when_the_program_builds_with_cargo_alone() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-cargo-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let plan_text = |main_status: &str| {
+            format!(
+                "schema_version = 1\n\n\
+                 [[unit]]\nid = \"u-a\"\nstatus = \"verified\"\nsymbols = [\"a\"]\n\n\
+                 [unit.oracle]\nkind = \"c-abi-differential\"\nrust_crate = \"u_a_rs\"\n\n\
+                 [[unit]]\nid = \"u-main\"\nstatus = \"{main_status}\"\nsymbols = [\"main\"]\n\n\
+                 [unit.oracle]\nkind = \"program-differential\"\nrust_crate = \"u_main_rs\"\n"
+            )
+        };
+        std::fs::create_dir_all(ledger.unit_dir("u-a").join("u_a_rs")).expect("crate");
+        std::fs::create_dir_all(ledger.unit_dir("u-main").join("u_main_rs")).expect("crate");
+        let plan =
+            Plan::parse(std::path::Path::new("plan.toml"), &plan_text("pending")).expect("plan");
+        assert_eq!(
+            program_line(&ledger, &plan, &[]),
+            "the program as it stands: 1 of 2 pieces in Rust (u-main holds main)"
+        );
+        let plan =
+            Plan::parse(std::path::Path::new("plan.toml"), &plan_text("verified")).expect("plan");
+        assert_eq!(
+            program_line(&ledger, &plan, &[]),
+            "the program as it stands: 2 of 2 pieces in Rust, its crate in \
+             migration/units/u-main/u_main_rs — it builds with cargo alone"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

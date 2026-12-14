@@ -164,6 +164,11 @@ impl Ledger {
         }
     }
 
+    /// The target's root folder.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The ledger folder: `<root>/migration/` or
     /// `<root>/migration/tools/<id>/`.
     pub fn dir(&self) -> PathBuf {

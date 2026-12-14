@@ -1502,10 +1502,16 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
     // §2.2): a file with an error is said and never blocks the verify.
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     announce_features(&features);
+    // Each kind on its own kind of piece: the program's judge for the piece
+    // holding `main`, a test program for every other.
+    harness_core::program::check_kind(unit)?;
     let verdict = match unit.oracle_kind() {
         Some("c-abi-differential") => {
             let strategy = harness_oracle::CAbiDifferential;
             strategy.verify_with(&ctx, unit, &features)?
+        }
+        Some(harness_core::program::PROGRAM_DIFFERENTIAL_KIND) => {
+            harness_oracle::ProgramDifferential.verify_with(&ctx, unit, &features)?
         }
         Some(kind) => bail!("unknown oracle kind `{kind}` for unit `{unit_id}`"),
         None => bail!(

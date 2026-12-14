@@ -167,6 +167,11 @@ fn select(
         if !matches!(unit.status, UnitStatus::Verified | UnitStatus::Merged) {
             continue;
         }
+        // Speed is measured on the C `main` with the pieces' Rust: the
+        // piece holding `main` is the program itself, never a staticlib.
+        if unit.holds_main() {
+            continue;
+        }
         if let Some(attempt) = harness_core::status::promotion_marker(ledger, unit)? {
             out.push(Selected::NotVerified {
                 id: unit.id.clone(),

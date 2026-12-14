@@ -236,6 +236,111 @@ pub extern \"C\" fn caller_sum(n: i32) -> i32 {\n\
     }\n\
     (s % 100000) as i32\n}\n";
 
+/// The plan with a third piece, `u-main`: the program's `main.c`, judged
+/// as the program (`[unit.oracle] kind = "program-differential"`, no test
+/// program), calling both pieces; `main_kind` replaces that kind when
+/// given.
+pub fn plan_with_main(
+    callee_status: &str,
+    caller_status: &str,
+    main_status: &str,
+    main_kind: Option<&str>,
+) -> String {
+    format!(
+        "{}\n[[unit]]\nid = \"u-main\"\nstatus = \"{main_status}\"\nfiles = [\"src/two/main.c\"]\n\
+         symbols = [\"main\"]\ninterface = [\"int main(int argc, char** argv)\"]\n\
+         depends_on = [\"u-caller\", \"u-callee\"]\n\n\
+         [unit.oracle]\nkind = \"{}\"\nrust_crate = \"u_main_rs\"\n\
+         replaces = [\"src/two/main.c\"]\n",
+        plan_toml(callee_status, caller_status, "\"u-callee\""),
+        main_kind.unwrap_or("program-differential")
+    )
+}
+
+/// Write (or rewrite) the plan with `u-main` ([`plan_with_main`]).
+pub fn set_plan_with_main(
+    root: &Path,
+    callee_status: &str,
+    caller_status: &str,
+    main_status: &str,
+) {
+    write(
+        &root.join("migration/plan.toml"),
+        &plan_with_main(callee_status, caller_status, main_status, None),
+    );
+}
+
+/// A piece's crate as the harness lays one out (`staticlib` and `rlib`,
+/// so the program crate can depend on it by path), `src/lib.rs` holding
+/// `lib_rs`; returns its folder.
+pub fn write_piece_crate(root: &Path, unit: &str, name: &str, lib_rs: &str) -> PathBuf {
+    let dir = root.join("migration/units").join(unit).join(name);
+    write(
+        &dir.join("Cargo.toml"),
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [lib]\ncrate-type = [\"staticlib\", \"rlib\"]\n\n[profile.release]\n\
+             panic = \"abort\"\n\n[workspace]\n"
+        ),
+    );
+    write(&dir.join("src/lib.rs"), lib_rs);
+    dir
+}
+
+/// `main.c` in safe Rust: the bytes of the file it is given, counted.
+pub const MAIN_LOGIC_RS: &str = "//! The program's safe part.\n\
+/// How many bytes the file at `path` holds; `None` when it cannot be read.\n\
+pub fn count_bytes(path: &std::ffi::OsStr) -> Option<i32> {\n\
+    std::fs::read(path).ok().map(|bytes| bytes.len() as i32)\n}\n";
+
+/// `main.c`'s door: `main`, C-shaped, calling both pieces through their
+/// C-shaped functions; `{FORMAT}` is the line it prints.
+const MAIN_FFI_RS_TEMPLATE: &str = "use std::ffi::{c_char, c_int, CStr, OsStr};\n\
+use std::io::Write;\n\
+use std::os::unix::ffi::OsStrExt;\n\
+\n\
+extern \"C\" {\n\
+    fn caller_sum(n: c_int) -> c_int;\n\
+    fn callee_mix(a: c_int) -> c_int;\n\
+}\n\
+\n\
+/// The program's start, as the C's.\n\
+#[no_mangle]\n\
+pub unsafe extern \"C\" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {\n\
+    if argc <= 2 {\n\
+        return 2;\n\
+    }\n\
+    let path = CStr::from_ptr(*argv.add(2));\n\
+    let Some(count) = crate::logic::count_bytes(OsStr::from_bytes(path.to_bytes())) else {\n\
+        return 2;\n\
+    };\n\
+    let line = format!(\"{FORMAT}\\n\", caller_sum(count % 50), callee_mix(count));\n\
+    let mut out = std::io::stdout().lock();\n\
+    if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_err() {\n\
+        return 1;\n\
+    }\n\
+    0\n\
+}\n";
+
+/// The faithful door.
+pub fn main_ffi_rs() -> String {
+    MAIN_FFI_RS_TEMPLATE.replace("{FORMAT}", "{} {}")
+}
+
+/// A door whose line differs from the C's: a `;` for the space.
+pub fn main_ffi_rs_wrong() -> String {
+    MAIN_FFI_RS_TEMPLATE.replace("{FORMAT}", "{};{}")
+}
+
+/// Place the two model-written files of the program crate by hand
+/// (`migration/units/u-main/u_main_rs/src/`); returns the crate folder.
+pub fn place_main(root: &Path, ffi_rs: &str) -> PathBuf {
+    let dir = root.join("migration/units/u-main/u_main_rs");
+    write(&dir.join("src/logic.rs"), MAIN_LOGIC_RS);
+    write(&dir.join("src/ffi.rs"), ffi_rs);
+    dir
+}
+
 /// The unit `id` as the plan on disk holds it.
 pub fn unit(root: &Path, id: &str) -> Unit {
     let plan = Plan::load(&root.join("migration/plan.toml")).expect("plan loads");

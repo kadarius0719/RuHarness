@@ -561,9 +561,31 @@ pub enum State {
     None,
 }
 
+/// The pieces in Rust now, as a report lists them: every accepted piece
+/// (verified or merged, its crate present — [`crate::deps::accepted_crate`],
+/// the piece holding `main` included: once it is accepted the program as
+/// it stands is the one cargo builds) with its crate's digest, in the
+/// plan's execution order. Empty when the plan cannot be read or ordered.
+pub fn pieces_now(ctx: &crate::config::TargetContext) -> Vec<(String, String)> {
+    let ledger = Ledger::of(ctx);
+    let Ok(plan) = crate::Plan::load(&ledger.plan_path()) else {
+        return Vec::new();
+    };
+    let Ok(order) = plan.execution_order() else {
+        return Vec::new();
+    };
+    order
+        .into_iter()
+        .filter_map(|u| {
+            crate::deps::accepted_crate(&ledger, u)
+                .map(|dir| (u.id.clone(), crate::deps::rust_digest(ctx, &dir)))
+        })
+        .collect()
+}
+
 /// The report's state against the pieces in Rust now (`pieces_now`:
-/// unit id and crate digest, in the plan's order, as
-/// [`crate::features::accepted_rust`] gives them).
+/// unit id and crate digest, in the plan's order, as [`pieces_now`] gives
+/// them).
 pub fn state(report: Option<&Report>, pieces_now: &[(String, String)]) -> State {
     let Some(report) = report else {
         return State::None;

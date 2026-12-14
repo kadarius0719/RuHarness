@@ -91,6 +91,7 @@ mod objsyms;
 mod perf;
 mod probebuild;
 mod probecopy;
+mod program;
 pub mod projectmap;
 mod sandbox;
 mod scrub;
@@ -119,6 +120,7 @@ pub use perf::tools::perf_compilers;
 pub use probebuild::{
     last_map_most_file_compiles, last_map_pass_compiles, with_map_bounds, MapBounds,
 };
+pub use program::{ProgramDifferential, REAL_INPUTS_CHECK};
 pub use sandbox::sandbox_mode;
 pub use validate::{test_link, validate_driver, TestLink};
 
@@ -747,8 +749,9 @@ pub(crate) struct Prepared {
     crate_dir: Option<PathBuf>,
     /// The crate dir as configured (for messages when it is missing).
     crate_dir_raw: PathBuf,
-    /// Canonical driver path, inside `root`.
-    driver: PathBuf,
+    /// Canonical driver path, inside `root`; `None` for the piece holding
+    /// `main`, which has no test program ([`Prepared::for_program`]).
+    driver: Option<PathBuf>,
     /// `(plan entry, canonical path)` per `replaces` entry, inside `root`.
     replaces: Vec<(String, PathBuf)>,
     /// Validated `[oracle] extra_link_args`.
@@ -761,19 +764,47 @@ impl Prepared {
     /// Validate and resolve. Pure filesystem inspection (plus creating the
     /// gitignored build dirs) — never spawns a process.
     fn new(target: &TargetContext, unit: &Unit) -> Result<Prepared, Error> {
+        Prepared::resolve(target, unit, &REQUIRED_TOOLS, true)
+    }
+
+    /// [`Prepared::new`] for the piece holding `main` (`tools` the ones its
+    /// judge runs): no test program, so no `driver`.
+    pub(crate) fn for_program(
+        target: &TargetContext,
+        unit: &Unit,
+        tools: &[&str],
+    ) -> Result<Prepared, Error> {
+        Prepared::resolve(target, unit, tools, false)
+    }
+
+    /// The body of [`Prepared::new`]: the driver resolved only when
+    /// `with_driver`.
+    fn resolve(
+        target: &TargetContext,
+        unit: &Unit,
+        tools: &[&str],
+        with_driver: bool,
+    ) -> Result<Prepared, Error> {
         // Config first: a hostile harness.toml is refused before anything
         // else is even looked at.
         let link_args = extra_link_args(target)?;
         let whole_program = whole_program_args(target)?;
-        let base = Base::new(target, unit, &REQUIRED_TOOLS)?;
-        let driver_rel = required_param(unit, "driver")?;
+        let base = Base::new(target, unit, tools)?;
+        let driver_rel = if with_driver {
+            Some(required_param(unit, "driver")?)
+        } else {
+            None
+        };
         let rust_crate = required_param(unit, "rust_crate")?;
 
         let root = base.root.clone();
         let ledger = Ledger::of_under(target, root.clone());
         let inside_root = |what: &str, path: &Path| inside(&unit.id, what, path, &root);
 
-        let driver = inside_root("driver", &root.join(driver_rel))?;
+        let driver = match driver_rel {
+            Some(rel) => Some(inside_root("driver", &root.join(rel))?),
+            None => None,
+        };
         let mut replaces = Vec::new();
         for rel in unit.oracle_param_list("replaces") {
             let canon = inside_root("replaces entry", &root.join(&rel))?;
@@ -807,6 +838,13 @@ impl Prepared {
             replaces,
             link_args,
             whole_program,
+        })
+    }
+
+    /// The canonical driver: every check but the program's has one.
+    fn driver(&self) -> Result<&Path, Error> {
+        self.driver.as_deref().ok_or_else(|| {
+            Error::Invariant("internal: a test program was asked of the program's judge".into())
         })
     }
 }
@@ -875,7 +913,10 @@ impl CAbiDifferential {
         features: &FeatureSnapshot,
         scrubber: &Scrubber,
     ) -> Result<Verdict, Error> {
+        // The piece holding `main` has the program's judge, never this one.
+        harness_core::program::check_kind(unit)?;
         let prep = Prepared::new(target, unit)?;
+        let driver = prep.driver()?.to_path_buf();
         // Refused before cargo ever sees it: a crate folder holding more
         // than the unit's own sources, or a manifest that runs code.
         if let Some(dir) = &prep.crate_dir {
@@ -1138,14 +1179,14 @@ impl CAbiDifferential {
                 cflags: &["-c".to_string()],
                 quiet: true,
                 out: &shape_obj,
-                inputs: std::slice::from_ref(&prep.driver),
+                inputs: std::slice::from_ref(&driver),
                 libs: &[],
             },
         )? {
             Err(stderr) => shape::not_compiled(&stderr),
             Ok(_) => {
                 let syms = shape::object_symbols(&shape_obj)?;
-                let source = std::fs::read(&prep.driver).map_err(|e| Error::io(&prep.driver, e))?;
+                let source = std::fs::read(&driver).map_err(|e| Error::io(&driver, e))?;
                 let lint = harness_scan::lint_driver(
                     &source,
                     &driver_lint_names(unit),
@@ -1176,10 +1217,10 @@ impl CAbiDifferential {
         // stdout AND stderr. A crash or timeout of either binary is a failed check
         // (evidence), never a harness error.
         // Both sides link the pieces the unit calls, as the program stands.
-        let mut drv_c_inputs = vec![prep.driver.clone()];
+        let mut drv_c_inputs = vec![driver.clone()];
         drv_c_inputs.extend(replace_paths.iter().cloned());
         drv_c_inputs.extend(dep_links.iter().cloned());
-        let mut drv_rs_inputs = vec![prep.driver.clone(), rust_lib.clone()];
+        let mut drv_rs_inputs = vec![driver.clone(), rust_lib.clone()];
         drv_rs_inputs.extend(dep_links.iter().cloned());
         // Each C file compiled with its own arguments, the driver with the
         // unit's, then one link; a failure is the caller's to word.
@@ -1192,14 +1233,7 @@ impl CAbiDifferential {
                 cflags,
                 strict: false,
             };
-            build_driver(
-                &compile,
-                &prep.base,
-                &prep.driver,
-                &driver_args,
-                out,
-                inputs,
-            )
+            build_driver(&compile, &prep.base, &driver, &driver_args, out, inputs)
         };
         let cc = |out: &Path, inputs: &[PathBuf], cflags: &[String]| -> Result<(), Error> {
             cc_outcome_of(out, inputs, cflags)?.map_err(Error::Invariant)
@@ -1294,7 +1328,7 @@ impl CAbiDifferential {
                     unit_args: &driver_args,
                     headers: &headers,
                     unit_c: &unit_c,
-                    driver: &prep.driver,
+                    driver: &driver,
                     rust_lib: &rust_lib,
                     deps: &dep_links,
                     build,
@@ -1348,6 +1382,7 @@ impl CAbiDifferential {
         target: &TargetContext,
         unit: &Unit,
     ) -> Result<(Check, Option<BoundaryReport>), Error> {
+        harness_core::program::check_kind(unit)?;
         let prep = Prepared::new(target, unit)?;
         let Some(crate_dir) = &prep.crate_dir else {
             return Err(Error::Invariant(format!(
@@ -1412,7 +1447,7 @@ impl CAbiDifferential {
             unit_args: &unit_args,
             headers: &headers,
             unit_c: &unit_c,
-            driver: &prep.driver,
+            driver: prep.driver()?,
             rust_lib: &rust_lib,
             deps: &dep_links,
             build: &prep.build,
@@ -1479,40 +1514,55 @@ impl CAbiDifferential {
             mixed: Some(mixed.clone()),
             c_digest,
         };
-        let mut checks = Vec::new();
-        let mut tampered = false;
-        for sample in write_samples(build)? {
-            let name = sample
-                .file_name()
-                .and_then(|f| f.to_str())
-                .unwrap_or("sample")
-                .to_string();
-            let sample_str = path_str(&sample)?.to_string();
-            let mut argv: Vec<&str> = args.iter().map(String::as_str).collect();
-            argv.push(&sample_str);
-            let check_name = format!("whole-program:{name}");
-            let inputs = std::slice::from_ref(&sample);
-            tampered = tampered || !built.c_unchanged();
-            if tampered {
-                checks.push(Check {
-                    name: check_name,
-                    passed: false,
-                    detail: C_PROGRAM_CHANGED.into(),
-                });
-                continue;
-            }
-            match (
-                confined.run(&built.c, &argv, inputs)?,
-                confined.run(&mixed, &argv, inputs)?,
-            ) {
-                (Ok(gz_c), Ok(gz_mixed)) => {
-                    checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
-                }
-                (c, r) => checks.push(run_failure_check(&check_name, c, r)),
-            }
-        }
+        let checks = sample_checks(build, confined, args, &built, &mixed)?;
         Ok((checks, built))
     }
+}
+
+/// One `whole-program:<sample>` check per deterministic sample (written
+/// into `build`): `built.c` against `mixed`, both run with `args` and the
+/// sample's path, each run reading exactly its sample. A C program whose
+/// bytes changed fails this check and every one after it.
+pub(crate) fn sample_checks(
+    build: &Path,
+    confined: &Confinement<'_>,
+    args: &[String],
+    built: &WholePrograms,
+    mixed: &Path,
+) -> Result<Vec<Check>, Error> {
+    let mut checks = Vec::new();
+    let mut tampered = false;
+    for sample in write_samples(build)? {
+        let name = sample
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("sample")
+            .to_string();
+        let sample_str = path_str(&sample)?.to_string();
+        let mut argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        argv.push(&sample_str);
+        let check_name = format!("whole-program:{name}");
+        let inputs = std::slice::from_ref(&sample);
+        tampered = tampered || !built.c_unchanged();
+        if tampered {
+            checks.push(Check {
+                name: check_name,
+                passed: false,
+                detail: C_PROGRAM_CHANGED.into(),
+            });
+            continue;
+        }
+        match (
+            confined.run(&built.c, &argv, inputs)?,
+            confined.run(mixed, &argv, inputs)?,
+        ) {
+            (Ok(gz_c), Ok(gz_mixed)) => {
+                checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
+            }
+            (c, r) => checks.push(run_failure_check(&check_name, c, r)),
+        }
+    }
+    Ok(checks)
 }
 
 /// The whole program built twice: all C, and all C minus the unit's
@@ -1773,8 +1823,9 @@ fn boundary_opt_in(unit: &Unit) -> Result<bool, Error> {
 fn required_param<'a>(unit: &'a Unit, key: &str) -> Result<&'a str, Error> {
     unit.oracle_param_str(key).ok_or_else(|| {
         Error::InvalidPlan(format!(
-            "unit `{}`: [unit.oracle] kind `{C_ABI_DIFFERENTIAL_KIND}` requires the `{key}` key",
-            unit.id
+            "unit `{}`: [unit.oracle] kind `{}` requires the `{key}` key",
+            unit.id,
+            unit.oracle_kind().unwrap_or(C_ABI_DIFFERENTIAL_KIND)
         ))
     })
 }
@@ -2229,21 +2280,25 @@ pub(crate) fn build_staticlib(
     crate_dir: &Path,
     target_dir: &Path,
 ) -> Result<PathBuf, Error> {
-    let manifest = crate_dir.join("Cargo.toml");
-    runner.tool_with_profile(
-        &[
-            "cargo".to_string(),
-            "build".to_string(),
-            "--release".to_string(),
-            "--offline".to_string(),
-            "--manifest-path".to_string(),
-            path_str(&manifest)?.to_string(),
-            "--target-dir".to_string(),
-            path_str(target_dir)?.to_string(),
-        ],
-        profile,
-    )?;
+    runner.tool_with_profile(&cargo_build_argv(crate_dir, target_dir)?, profile)?;
     find_staticlib(&target_dir.join("release"))
+}
+
+/// The one cargo command every crate the judge builds is built with — a
+/// piece's staticlib and the program crate alike: `cargo build --release
+/// --offline --manifest-path <crate>/Cargo.toml --target-dir <target_dir>`.
+pub(crate) fn cargo_build_argv(crate_dir: &Path, target_dir: &Path) -> Result<Vec<String>, Error> {
+    let manifest = crate_dir.join("Cargo.toml");
+    Ok(vec![
+        "cargo".to_string(),
+        "build".to_string(),
+        "--release".to_string(),
+        "--offline".to_string(),
+        "--manifest-path".to_string(),
+        path_str(&manifest)?.to_string(),
+        "--target-dir".to_string(),
+        path_str(target_dir)?.to_string(),
+    ])
 }
 
 /// The single `lib*.a` in a crate's `target/release/` directory.
@@ -2915,7 +2970,10 @@ mod tests {
             prep.base.source_dir().expect("folder form"),
             root.join("src")
         );
-        assert_eq!(prep.driver, root.join("migration/units/u1/driver.c"));
+        assert_eq!(
+            prep.driver.clone().expect("a driver"),
+            root.join("migration/units/u1/driver.c")
+        );
         assert_eq!(
             prep.crate_dir.as_deref(),
             Some(root.join("migration/units/u1/u_rs").as_path())

@@ -51,6 +51,46 @@ pub(crate) fn check_baseline_crate(crate_dir: &Path) -> Result<(), Error> {
     check_crate(crate::symbols::BASELINE_DIR, crate_dir, &[BASELINE_CACHE])
 }
 
+/// The program crate's check (the piece holding `main`,
+/// [`harness_core::program`]), run after the harness wrote its own files
+/// and before cargo: the folder holds only `Cargo.toml`, an optional
+/// `Cargo.lock`, `src/` and the harness-made `target/` (a real folder;
+/// `.DS_Store` ignored), and `src/` only `main.rs`, `logic.rs`, `ffi.rs`
+/// and — when the harness carries tables of the C (`tables`) — `tables.rs`.
+/// The manifest is the harness's own, written just before. Refused in
+/// [`check_unit_crate`]'s words.
+pub(crate) fn check_program_crate(unit: &str, crate_dir: &Path, tables: bool) -> Result<(), Error> {
+    let refuse = |what: String| {
+        Error::InvalidPlan(format!(
+            "unit `{unit}`: its crate folder {} {what}; a program crate holds only Cargo.toml, \
+             Cargo.lock, src/main.rs, src/logic.rs, src/ffi.rs{} and the harness's target/, so \
+             cargo is not run on it",
+            crate_dir.display(),
+            if tables { ", src/tables.rs" } else { "" }
+        ))
+    };
+    for (name, kind) in entries(crate_dir)? {
+        match (name.as_str(), kind) {
+            (DS_STORE, _) => {}
+            ("Cargo.toml" | "Cargo.lock", Kind::File) => {}
+            ("target" | "src", Kind::Dir) => {}
+            (_, Kind::Link) => return Err(refuse(format!("holds `{name}`, a link"))),
+            _ => return Err(refuse(format!("holds `{name}`"))),
+        }
+    }
+    for (name, kind) in entries(&crate_dir.join("src"))? {
+        let allowed = matches!(name.as_str(), "main.rs" | "logic.rs" | "ffi.rs")
+            || (tables && name == "tables.rs");
+        match kind {
+            _ if name == DS_STORE => {}
+            Kind::File if allowed => {}
+            Kind::Link => return Err(refuse(format!("holds `src/{name}`, a link"))),
+            _ => return Err(refuse(format!("holds `src/{name}`"))),
+        }
+    }
+    Ok(())
+}
+
 fn check_crate(unit: &str, crate_dir: &Path, also: &[&str]) -> Result<(), Error> {
     let refuse = |what: String| {
         Error::InvalidPlan(format!(

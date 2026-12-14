@@ -1697,8 +1697,9 @@ pub struct FeaturesNow {
     pub accepted: Vec<(String, String)>,
 }
 
-/// Every accepted piece of the target's plan (verified or merged, its crate
-/// present — [`crate::deps::accepted_crate`]) with its crate's digest
+/// Every accepted piece of the target's plan that a mixed program links in
+/// place of its C (verified or merged, its crate present, not the piece
+/// holding `main` — [`crate::deps::linked_crate`]) with its crate's digest
 /// ([`crate::deps::rust_digest`]), in the plan's execution order. Empty
 /// when the plan cannot be read or ordered.
 pub fn accepted_rust(ctx: &crate::config::TargetContext) -> Vec<(String, String)> {
@@ -1712,7 +1713,7 @@ pub fn accepted_rust(ctx: &crate::config::TargetContext) -> Vec<(String, String)
     order
         .into_iter()
         .filter_map(|u| {
-            crate::deps::accepted_crate(&ledger, u)
+            crate::deps::linked_crate(&ledger, u)
                 .map(|dir| (u.id.clone(), crate::deps::rust_digest(ctx, &dir)))
         })
         .collect()
