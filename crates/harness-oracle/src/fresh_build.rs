@@ -214,8 +214,13 @@ pub(crate) fn cargo_build(
             .collect(),
         None => Vec::new(),
     };
-    // No stamp stands while cargo works: an interrupted run leaves none.
-    write_stamp(target_dir, &Stamp::default())?;
+    // No stamp stands while cargo rebuilds what changed: an interrupted run
+    // leaves none. With nothing to clean the stamp stays: a second harness
+    // run building the same crate at the same moment must not read it as
+    // missing and clean the library this one is about to link.
+    if members.is_none() || !cleaned.is_empty() {
+        write_stamp(target_dir, &Stamp::default())?;
+    }
     let clean = match &members {
         Some(_) if cleaned.is_empty() => Ok(Vec::new()),
         _ => runner.tool_with_profile(&cargo_clean_argv(crate_dir, target_dir, &cleaned)?, profile),
