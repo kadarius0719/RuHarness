@@ -125,6 +125,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-09 — **What the second real run showed: the chat's own summary, a mutation check unfair to tables, and "needs attention" on pieces just accepted** — the runtime's compaction is its own message; a green piece is accepted whatever its chat does next; a table entry is mutated by flipping every bit; a "no test program" answer binds only under the rules it was given under; `done · re-check due`; the run's report is the cockpit's own record.
 - 2026-12-10 — **What the third real run showed: one Re-check for everything behind, the model's own words on a piece not moved, a stream a piece is handed, tables the harness should carry** — the first run to reach its own end (8 accepted, 2 not moved, $81.77); both failures traced to the harness, each with its decision; the order proposed for getting to other people
 - 2026-12-11 — **Tables carried by the harness: the design** — which C tables the harness copies into a piece's crate itself (exact or nothing, 512 values or more), where they live, what the model is shown, and what was left out on purpose; and a try an earlier chat left gets a key to press
+- 2026-12-13 — **The whole program on many real inputs: `harness inputs check`** — why the product needed its own answer to "does the finished program behave like the C", what the command runs and compares, the proof on cmark, and what waits for a real difference
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -5965,3 +5966,41 @@ changed. The rule is `harness-scan/src/tables.rs`; harness-llm now depends on ha
 
 **Seen on the person's own project on 2026-12-11:** the one Re-check for everything behind
 (10 pieces, green, 59 seconds); cmark at 16 of 18.
+
+## 2026-12-13 — The whole program on many real inputs: `harness inputs check`
+
+**Context.** The person asked where the tool falls short. One answer was measured the same
+hour: a script outside the product ran cmark's all-C program and its program with all 18
+movable pieces in Rust on the project's own 708 test examples and five whole files, in
+five output formats and five option sets: 17,825 runs, all byte for byte identical. The
+product itself checked three generated samples. On the person's own project the same day,
+`u-houdini_html_u` went green in their chat on the first translation with the tables
+carried by the harness (55 seconds, $1.03, against 25 minutes, $13.71 and nothing).
+
+**Decision.** The product gets the check as a command of its own, `harness inputs check`
+(built by an Opus helper, b8b8f370, reviewed, all checks passing). It builds the all-C
+program and the program as it stands and runs both on up to 2,000 inputs in every way the
+program is set up to run: the whole-program flags, and each features scenario that takes
+an input. The inputs need no setup: the three built-in samples, then the files under the
+tool's `inputs/` folder, then every file of the project up to 1 MiB. Each run goes through
+the scenario runner, so everything printed and written is compared, in the sandbox. A run
+the C program cannot finish, or on which the C disagrees with itself, is a skip and never
+a difference. For the first difference the piece is named, by linking each Rust piece's C
+back in turn. The report is `inputs-check.json` in the tool's ledger; it changes no
+piece's status.
+- Why any file is a fair input: the C program is the reference, so a strange input can
+  only show a real difference, never a false one.
+- Why not on every verify: thousands of runs per piece per re-check; it is a check of the
+  program, run when asked.
+- Found by the build: a new name in the ledger's folder locked the project to every
+  command until it was added to the list of the ledger's own names.
+
+**Proof.** On the scratch copy of the person's cmark: 123 runs with no setup, all agreeing;
+with the 708 test examples copied into `inputs/`, 831 runs, all agreeing.
+
+**Left, each waiting for a real case.** How a piece is repaired from a difference (most
+likely the failing input becomes a features scenario, so the piece's own verify sees it);
+the cockpit row "Real inputs" (next to build); inputs the chat extracts from a project's
+own test files; generated variants of inputs; the project's other programs, its test
+executables, linked with the Rust pieces, which is what a library needs; a change to the
+C alone does not make the report read out of date.

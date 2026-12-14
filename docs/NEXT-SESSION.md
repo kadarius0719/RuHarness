@@ -1544,6 +1544,17 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   out "its try is unfinished (…)" once the piece has no unfinished try
   (`without_unfinished_try`, `plan_run.rs`; the stored report keeps its words). *Still to
   fix:* the second "Drop …?" dialog a second after the drop.
+  **Task A DONE and proved (2026-12-13, 16:10 PST, b8b8f370):** `harness inputs check`
+  is on main, all checks passing; on `$S/w11/cmark-map` 831 runs agree (DECISIONS
+  2026-12-13). **Next: task B, the cockpit row "Real inputs"** beside Features and Speed
+  (an Opus builder, brief to write): the row's words (not checked yet / N runs agree /
+  N runs differ / out of date, from `inputs_check::state`), an act that runs the command
+  with a dialog saying what it will run and roughly how long, the card (counts, skips,
+  the first differences, the piece named), the Next step once every piece is done, all
+  drawn at 80 columns. Then: turning the whole-program check on from the cockpit (two
+  lines by hand today, a known wall for a new program); then the cold third program,
+  which still needs the person's yes to download (cJSON suggested; not given).
+  *The design as it was handed to the builder follows.*
   **IN HAND (2026-12-13, 15:30 PST): the real-inputs check, step 2 of the order said to
   the person** (they asked "so what are you suggesting we do?"; told: you finish cmark;
   I build this; then a third program cold, cJSON suggested, which needs their yes to
