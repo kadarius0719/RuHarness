@@ -62,6 +62,14 @@ Look for: progress lines while it runs, then a last line such as `inputs check: 
 
 In the cockpit, the `Inputs` row under `Speed` shows the last check and **Check on real inputs** on its menu runs it (the cockpit reference says what each state means).
 
+## The program's start
+
+The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness verify` on it refuses and names the pieces still C. Then its Rust is a small crate of its own: you (or later the model) write `src/logic.rs` and `src/ffi.rs`, which exports `main` shaped as C's; the harness writes `Cargo.toml` and `src/main.rs` itself, fresh before every build, with every piece's crate as a dependency. In the plan its oracle reads `kind = "program-differential"`, with no test program.
+
+- **What judges it.** cargo alone builds the whole program from that crate, with no C compiled. It is run against the all-C program on the three samples, on each of your features, and once on many real inputs (at most 200, as `harness inputs check` gathers them), in one `real-inputs` check that names the first differences with both sides.
+- **What changes elsewhere.** Every other piece is still judged inside a program whose `main` is C. Once the piece holding `main` is accepted, `harness inputs check` compares the cargo-built program, and on a difference first tries the C `main` with every piece's Rust: if that agrees, the piece holding `main` is named.
+- **What it does not prove.** As for any piece: that the program is right on inputs nobody tried. There is no test program for `main` and no `capabilities` check on it, so what it may do is held only by what the runs show.
+
 ## Try it
 
 These boxes assume the guided liblzg run, with `u-checksum` verified and your work committed (`git status --short` prints nothing), so the last box can put everything back. Run them from `~/code/RuHarness`.

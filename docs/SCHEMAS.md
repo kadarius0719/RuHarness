@@ -3444,7 +3444,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `schema`, `schema_version` | `ruharness-inputs-check`, `1` (a newer version is not read) |
 | `ran_at` | when it ran, `YYYY-MM-DDTHH:MM:SSZ` |
 | `programs` | `{c, mixed}`: the blake3 of each program's bytes right after its build; `mixed` null when it did not link |
-| `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::features::accepted_rust` gives it, taken after the builds) and what the program linked for it (`rust`, or `c` when its crate did not build) |
+| `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::inputs_check::pieces_now` gives it, taken after the builds) and what the program linked for it (`rust`, or `c` when its crate did not build); the piece holding `main` is listed once accepted |
 | `mixed_link` | the linker's words when the program as it stands does not link, else null |
 | `run_timeout_secs` | `10` |
 | `shapes` | `[{args, stdout, from}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `from` `whole-program` and/or `feature/scenario` |
@@ -3455,7 +3455,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 
 **Out of date.** `harness_core::inputs_check::state(report, pieces_now)`: `None` without a
 report; `Fresh` when its `pieces` (unit and `rust`, in order) are exactly the pieces in Rust
-now with their crate digests (`harness_core::features::accepted_rust`); `OutOfDate` when a
+now with their crate digests (`harness_core::inputs_check::pieces_now`, the piece holding `main` included); `OutOfDate` when a
 piece's Rust changed, or a piece came into Rust or left it. A change to the C alone does not
 make it out of date (the report records the C program's bytes, not its sources).
 
@@ -3467,3 +3467,64 @@ make it out of date (the report records the C program's bytes, not its sources).
 | `<ledger>/inputs-check.json` | `inputs check` |
 | `<ledger>/build/.inputs-check/**` (gitignored) | `inputs check` |
 | `units/<id>/<crate>/target/**`, `Cargo.lock` | `inputs check` (builds, as verify's) |
+
+## The program's start: `[unit.oracle] kind = "program-differential"`
+
+The piece holding `main` (its `symbols` include `main`) is judged as the program, never
+through a test program. Its oracle table:
+
+```toml
+[unit.oracle]
+kind = "program-differential"
+rust_crate = "u_main_rs"          # the unit id, `-` as `_`, then `_rs`
+replaces = ["src/two/main.c"]
+```
+
+No `driver`. `harness_core::program::oracle_entries` gives these entries. The kind is refused
+on a piece that does not hold `main` (`… does not hold the program's main …`), and
+`c-abi-differential` is refused on the piece that does (`… holds the program's main …`),
+both before anything is built.
+
+**The program crate**, `units/<id>/<rust_crate>/` (a candidate's at
+`units/<id>/attempts/<attempt>/candidate/`):
+
+| File | Writer |
+|---|---|
+| `Cargo.toml` | the harness, fresh before every cargo run (written only when it differs): `[[bin]] name` = the program's name, one path dependency per accepted piece except `main` in the plan's order, paths relative to the crate's folder, `panic = "abort"`, its own `[workspace]` |
+| `src/main.rs` | the harness, fresh likewise: `#![no_main]`, `mod logic; mod ffi;` (and `mod tables;` when the piece's C carries tables), one `use <piece crate> as _;` per piece |
+| `src/tables.rs` | the harness, only when the C carries tables |
+| `src/logic.rs`, `src/ffi.rs` | the model, or a person by hand; `ffi.rs` exports `main` C-shaped (`#[no_mangle] extern "C" fn main(argc, argv) -> c_int`) |
+| `Cargo.lock`, `target/**` | cargo, during `verify` and `inputs check` |
+
+Any other file or folder in the crate, or a link, refuses the cargo run, in words naming it.
+Every piece crate it depends on is checked as `verify` checks a piece's crate first.
+
+**`harness verify <main unit>`.** Refused, before anything is built, when the whole-program
+check is not configured, when a piece of the plan is not yet accepted
+(`u-main moves last: these pieces are still C: a, b, c, d, e and 3 more`), or when the crate
+folder or one of its two model-written files is missing. Then `cargo build --release --offline`
+in the tool sandbox (writes only this crate's `target/` and `Cargo.lock`; no C is compiled
+for it, the system's `cc` only links), the binary `target/release/<program name>`. A build
+that fails is one red `rust-build` check. Else the checks, in order:
+`whole-program:<sample>` (three), `feature:<feature>/<scenario>` (each scenario), and one
+`real-inputs` check: the samples, `<ledger>/inputs/` and the project's files as
+`inputs check` gathers them, at most 200 inputs, every way; passes when no run differs; its
+detail the summary line and the first three differences with both sides, at most 8 KiB.
+There is no `symbol-set`, `capabilities`, `driver-shape`, `differential-driver`,
+`sanitizers` or `boundary` check for this piece. The verdict: `driver` empty, `rust_crate`
+the crate's digest, `dependencies` every accepted piece in Rust with its digest.
+
+**Elsewhere.** An accepted piece holding `main` is never linked into another piece's build
+(its C `main` is used): `verify` of any other piece, the features, `features map`,
+`perf`. `inputs check` with it accepted compares the cargo-built program with the C one,
+lists it among `pieces`, and on a difference first tries the program with the C `main`
+and every piece's Rust: when that agrees with the C, the piece holding `main` is named;
+else each piece's C is put back in turn, with the C `main`.
+
+## Writer table additions
+
+| File | Writer |
+|---|---|
+| `units/<main unit>/<crate>/Cargo.toml`, `src/main.rs`, `src/tables.rs` | `verify` and `inputs check` (the harness, never the model) |
+| `units/<main unit>/<crate>/src/logic.rs`, `src/ffi.rs` | a person (or, later, a model) |
+| `units/<main unit>/<crate>/target/**`, `Cargo.lock` | `verify`, `inputs check` |
