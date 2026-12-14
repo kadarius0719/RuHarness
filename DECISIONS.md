@@ -6183,6 +6183,36 @@ from the other bytes, and the judge tested that build while recording the digest
 bytes on disk. Here it gave a red on a right piece; the other direction would give a
 green for Rust that was never tested. The harness's own promote cannot reach it (it
 stages into a fresh folder), a restore from a backup can. The rule from now on: the
-judge builds from the bytes it records, whatever their dates. The fix is being built: a
-stamp in each target folder of the digest that was built; when it differs, cargo is
-made to rebuild that crate.
+judge builds from the bytes it records, whatever their dates. *Fixed (3b315776,
+2026-12-14):* a stamp of the harness's own in each target folder holds the digest of
+every crate built there; when a crate's digest differs from the stamp, or there is no
+readable stamp, cargo is made to rebuild that crate with its own clean command, at the
+one place the judge runs cargo. The stamp stays in place when nothing needs
+rebuilding, so two runs at the same moment cannot disturb each other. Proved on the
+case that showed it: a changed byte with an old date is judged red, the right bytes
+put back with their old date are judged green.
+
+**As built, the cockpit and the last steps (2026-12-14, 38ad5eb4, 651cd4f2, e818c7e1).**
+- *The last piece in the cockpit.* While another piece is still C the piece holding
+  `main` reads "moves last (the program's start)" and its card names what is in the
+  way; with every other piece accepted it reads "ready — the last piece" and goes like
+  any piece, without the test-program step; accepted, the tool's line reads "Done —
+  every piece is in Rust; the program builds with cargo alone". The builder's version
+  let a plan run take the start only when it was alone; changed before it was pushed,
+  because the person's rule is that a whole program runs in one go: a run now takes
+  the start after the pieces it moves, and passes it over with a plain line when a
+  piece before it was not moved.
+- *What only a real project showed.* On the finished scratch project the Inputs row
+  said "run again" although nothing had changed: the report lists every piece
+  including the start, and the cockpit compared it with the list a mixed build links,
+  which leaves the start out. Fixtures built by hand in tests did not show it; a
+  headless look at a real finished project did, in a minute. Kept as a habit: every
+  cockpit change for a new state is looked at on the scratch project before the
+  person is told to pull.
+- *The export remembers.* A record in the ledger (folder, name, date, each crate's
+  digest) lets the next export need no arguments and lets the status say "written
+  to …", "changed since: …" or "that folder is no longer there". One rule added in
+  review: a record alone never decides where files are written. A bare export reuses
+  the recorded folder only while that folder still holds this program's marker;
+  otherwise it refuses and says what to type. The ledger travels with a project, so a
+  record may come from another computer.

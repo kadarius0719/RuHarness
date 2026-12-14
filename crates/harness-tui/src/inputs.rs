@@ -101,15 +101,17 @@ impl Row {
 
 /// The read of `ctx`'s check: its report and state, computed with the
 /// command's own list of the pieces in Rust and their crates' digests
-/// ([`harness_core::features::accepted_rust`]) so the cockpit and the
-/// command never disagree. The digests are hashed only when a report
-/// exists; without one, the pieces are counted the same way, unhashed.
+/// ([`ic::pieces_now`]: every accepted piece, the one holding `main`
+/// included — once it is accepted the program as it stands is the one
+/// cargo builds, and the report lists it) so the cockpit and the command
+/// never disagree. The digests are hashed only when a report exists;
+/// without one, the pieces are counted the same way, unhashed.
 pub fn read(ctx: &TargetContext, ledger: &Ledger) -> InputsRead {
     let whole_program_on = ctx.config.oracle.contains_key("whole_program");
     let report = ic::load(ledger);
     let (in_rust, state) = match &report {
         Some(r) => {
-            let now = harness_core::features::accepted_rust(ctx);
+            let now = ic::pieces_now(ctx);
             (now.len(), ic::state(Some(r), &now))
         }
         None => (count_in_rust(ledger), State::None),
@@ -122,9 +124,9 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger) -> InputsRead {
     }
 }
 
-/// The pieces with accepted Rust, as [`harness_core::features::accepted_rust`]
-/// lists them (the plan's execution order, none when it cannot be
-/// computed), without hashing their crates.
+/// The pieces with accepted Rust, as [`ic::pieces_now`] lists them (the
+/// plan's execution order, none when it cannot be computed), without
+/// hashing their crates.
 fn count_in_rust(ledger: &Ledger) -> usize {
     let Ok(plan) = harness_core::plan::Plan::load(&ledger.plan_path()) else {
         return 0;

@@ -1632,34 +1632,61 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   should build quietly (to settle with "the Rust reads like Rust"). The program's real
   name is not known to the map (`harness.toml` says `name = "main"`): the export asks
   for `--name`; the map should learn the name from the build system one day.
-  **THE JUDGE'S TIMESTAMP WEAKNESS: AT AN OPUS BUILDER (from 4ef7e894, 20:15 PST;
-  harness-oracle only).** Found on the proof: a file put back with its old date (`cp
-  -p`) left cargo keeping the build made from a planted bug, so every re-check went red
-  on a piece that was right; the other direction (changed Rust with an older date, not
-  rebuilt, judged as the old build and recorded under the new digest) is the dangerous
-  one. Brief: a stamp of the harness's own in each target folder with the digest of
-  what was built; a different or missing stamp makes cargo rebuild that crate (`cargo
-  clean -p`), at the one place cargo is run; the test changes a file's bytes and sets
-  its date back and must fail without the fix. When it reports: review the diff (does
-  every builder of a ledger crate pass through it; the program crate's per-piece
-  stamps), gates, cherry-pick, push.
-  **P3a-1 THE COCKPIT, THE LAST PIECE MOVES: AT AN OPUS BUILDER (from 4ef7e894, 20:30
-  PST; harness-tui and the user docs).** The design is in its brief: (A) while another
-  piece is still C the row reads "moves last (the program's start)", the card names
-  what is in the way, Migrate is greyed with the reason; (B) every other piece
-  accepted: "ready — the last piece", then it goes like any piece with no test-program
-  step, and the plan run takes it last starting at migrate; (C) accepted: the finished
-  line reads "Done — every piece is in Rust; the program builds with cargo alone"; the
-  digest comparisons use `program::crate_digest_of`; "stays C in this version" swept
-  from screens and user docs. When it reports: read the 80-column drawings, the diff,
-  gates (harness-tui's goldens), cherry-pick, push; then try it with the headless
-  driver on a copy of the scratch project put back to before-main.
-  **P3a-2, NOT STARTED: writing the folder from the cockpit.** Design to settle first:
-  the export leaves a record in the ledger (where it wrote, the name, the digests) so
-  the cockpit asks the folder and the name once, defaults them afterwards, and can say
-  "written" or "changed since it was written"; a row after Inputs ("Program — not yet
-  / to write / written / write again"), one act, one dialog, the status line ending
-  with where the folder is. Brief it when P3a-1 is on main (same crate, same goldens).
+  **THE JUDGE'S TIMESTAMP WEAKNESS: FIXED AND PROVED (3b315776, 2026-12-14).** A stamp
+  of the harness's own in each target folder (`.ruharness-built`: the digest of every
+  crate built there); a different or missing stamp makes cargo rebuild that crate
+  (`cargo clean -p`), at the one place cargo is run (`fresh_build::cargo_build`, used by
+  `build_staticlib` and `build_program`). *Proof on the scratch copy, the very case:* one
+  byte of `u-houdini_html_e` changed with its old date kept: RED on its test program
+  and on a sample; the right bytes put back with the old date: GREEN. The first build
+  after the change rebuilds each crate once. *Left, small:* a hand override is the one
+  way a `#[path]` or an `include!` of a file outside the crate could enter a piece (the
+  model's output is scanned for both); check that `harness override` runs the same scan.
+  **P3a-1 THE COCKPIT, THE LAST PIECE MOVES: ON MAIN (38ad5eb4, 2026-12-14).** (A) while
+  another piece is still C: "moves last (the program's start)", the card names what is
+  in the way, Migrate greyed with the reason; (B) every other piece accepted: "ready —
+  the last piece", no test-program step, the same Migrate as any piece; (C) accepted:
+  "Done — every piece is in Rust; the program builds with cargo alone". My change on
+  top: ONE plan run goes all the way (the run takes the start after the pieces it moves,
+  when every piece still C is in its queue; when its turn comes while a piece was not
+  moved it is passed over with a plain line, never counted as a failure). *Seen on the
+  scratch project with the headless driver:* B and C draw right on a real project
+  (`✓18/19`, "Step 7 of 8: Rust", the card; then `✓19/19`, "All 8 steps done").
+  **A BUG THAT ONLY THE REAL PROJECT SHOWED, FIXED (this commit):** once the start is
+  accepted the Inputs row said "run again" for ever: the report lists 19 pieces (the
+  start included) and the cockpit compared it with the 18 a mixed build links. The row
+  now uses the command's own list (`inputs_check::pieces_now`); a test builds a finished
+  fixture and fails without the fix.
+  **THE EXPORT REMEMBERS (651cd4f2, e818c7e1, 2026-12-14):** a successful export leaves
+  `<ledger>/export.json` (folder, name, date, each crate's digest); `harness export`
+  with no `--to` reuses folder and name while that folder still holds its marker (my
+  addition: a record whose folder is gone, or that came from another computer with the
+  project, never decides where files are written: it refuses and says what to type);
+  `state status` ends with "the Rust program: written to … on …" / "changed since: …" /
+  "that folder is no longer there". Core functions for the cockpit:
+  `export::{load_record, record_state, ExportState, proposed_folder, proposed_name,
+  name_problem}`. Proved on the scratch copy (all four cases).
+  **P3a-2 WRITING THE FOLDER FROM THE COCKPIT: AT AN OPUS BUILDER when this is read, or
+  next.** A row after Inputs ("Program — not yet / to write / written / changed"), a
+  card, one act ("Write the Rust program to a folder") whose dialog shows the folder and
+  the name (the record's, else the proposals) with `f` and `n` to change them, the
+  status line ending with where the folder is, the tool's Next step after the
+  real-inputs step, the finished line ending "; written to <folder>". When it reports:
+  read the 80-column drawings, gates (many goldens move: a new row), push, then try it
+  with the headless driver on `$S/w11/cmark-map` (`--no-chat`).
+  **THEN THE PERSON'S OWN LAST STEPS on `~/cmark-map` (18 of 18 there since 2026-12-13
+  evening, only `u-main` left):** pull, build, open the cockpit: `u-main` reads "ready —
+  the last piece"; Space migrates it through the chat; Accept; "Check on real inputs";
+  "Write the Rust program to a folder". Their features file has no wrong-use scenarios
+  (mine on the scratch copy has six): worth proposing through the chat before the last
+  piece, so its error messages are judged.
+  **NOTE FOR A RESUMING SESSION: macOS cleared old files from the scratchpad on
+  2026-12-14 (its temp cleaner).** The gate script is now `$S/gates5.sh <tag> <crates…>`
+  (same output lines); the scratch project `$S/w11/cmark-map`, `$S/w14/spec_diff.py`,
+  `$S/w15`, `$S/w17`, `$S/w18`, `$S/w19` (built copies of the three programs, the
+  headless driver's folder) were intact that afternoon. If the scratch project is gone,
+  copy `~/cmark-map` again (read only there), adopt the copy, and redo the steps in
+  DECISIONS 2026-12-13 to reach the same state.
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes

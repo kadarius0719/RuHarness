@@ -27,7 +27,7 @@ pub(super) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
             c: "blake3:c".into(),
             mixed: Some("blake3:m".into()),
         },
-        pieces: harness_core::features::accepted_rust(&ctx)
+        pieces: ic::pieces_now(&ctx)
             .into_iter()
             .map(|(unit, rust)| ic::Piece {
                 unit,
@@ -54,6 +54,45 @@ pub(super) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     let path = ic::report_path(&harness_core::ledger::Ledger::new(&app.config.target));
     std::fs::write(&path, r.to_bytes().unwrap()).unwrap();
     crate::app::tests::app_of_path(&app.config.target)
+}
+
+/// The program finished (the piece holding `main` accepted): the command's
+/// report lists that piece too — the program as it stands is then the one
+/// cargo builds — and the row reads such a report as up to date. Seen on
+/// a real project (2026-12-14): the row said "run again" for ever, because
+/// the cockpit listed the pieces a mixed build links, which leaves the
+/// program's start out.
+#[test]
+fn a_finished_programs_report_is_up_to_date() {
+    let app = zopfli("inputs-finished");
+    let root = app.config.target.clone();
+    let ledger = harness_core::ledger::Ledger::new(&root);
+    let plan = ledger.plan_path();
+    let start = "u-zopfli_bin";
+    harness_core::plan::set_oracle_table_if_absent(
+        &plan,
+        start,
+        &harness_core::program::oracle_entries(start, &["src/zopfli/zopfli_bin.c".to_string()]),
+    )
+    .unwrap();
+    harness_core::plan::set_status(&plan, start, harness_core::plan::UnitStatus::Verified).unwrap();
+    let dir = ledger
+        .unit_dir(start)
+        .join(harness_core::program::crate_name(start));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/logic.rs"), "// the program's start\n").unwrap();
+    let mut app = with_report(&crate::app::tests::app_of_path(&root), |_| {});
+    let ctx = harness_core::config::TargetContext::open(&root, None).unwrap();
+    let read = crate::inputs::read(&ctx, &ledger);
+    let listed = read
+        .report
+        .as_ref()
+        .is_some_and(|r| r.pieces.iter().any(|p| p.unit == start));
+    assert!(listed, "the report lists the program's start");
+    assert!(matches!(read.state, ic::State::Fresh));
+    assert_eq!(read.row().word(), "all agree");
+    let (line, _) = row(&mut app, "— all agree");
+    assert!(line.contains("Inputs — all agree"), "{line}");
 }
 
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
