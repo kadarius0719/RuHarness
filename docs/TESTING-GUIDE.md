@@ -2652,7 +2652,7 @@ harness-tui --target targets/lzg
 
 **You should see** a full-screen view:
 
-- the **Files** pane on the left, with the project row `lzg` (`✓0/4` at its right edge: none of the 4 pieces that can move is in Rust yet), then `Pieces (5)` with its five pieces under it (the cockpit says **piece** for a unit), then `Features (none yet)`, `Speed — not set up`, and last the folder `src/`, folded (`▸`), its marks summed up at its right edge;
+- the **Files** pane on the left, with the project row `lzg` (`✓0/4` at its right edge: none of the 4 pieces that can move is in Rust yet), then `Pieces (5)` with its five pieces under it (the cockpit says **piece** for a unit), then `Features (none yet)`, `Speed — not set up`, the `Inputs` row, `Program — not yet` (the finished program, written to a folder of its own once every piece is in Rust), and last the folder `src/`, folded (`▸`), its marks summed up at its right edge;
 - the **View** on the right, starting with a line that says where you are among the eight steps a program goes through: on a wide window `Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program 1/4 ○ · Rust 0/4 · Accept Rust 0/4` (four of the five pieces can move to Rust now, the fifth, `u-lzg`, holds `main` and moves last; one has its test program, from Part 3; the program as a whole is at its earliest step not done for all four, so the `○` sits on the test program), on a narrower one `Step 6 of 8: Test program 1/4`; then a line `Next: None of the 4 that can move is in Rust yet — Migrate u-checksum: Enter` (the piece whose test program is ready goes first), then a summary such as `7 files scanned`, `Pieces (5): 1 ◈ test program ready · 3 ◇ no test program · 1 · moves last (the program's start)` and `Features: none yet — see Features`; its title says the same count in words (`none of the 4 that can move is in Rust yet`);
 - the line `Ready — ↑↓ to choose a row, Enter for what you can do` under the panes; once you move, that line says what the selected row is, in one sentence (press `i` for a card that says more, `Esc` to close it);
 - a key bar at the bottom, like `Space next step   ↑↓ move   ←→ fold/open   Enter actions   Tab pane   …   q quit`.
@@ -5276,7 +5276,7 @@ git status --short
 
 | Word | Plain meaning |
 |---|---|
-| **Files** | The list on the left of the cockpit: the project, the groups `Pieces`, `Features`, `Speed` and `Inputs`, then the project's folders and files (the folder folded until you open it). The highlighted row is the one you have **selected**. |
+| **Files** | The list on the left of the cockpit: the project, the groups `Pieces`, `Features`, `Speed`, `Inputs` and `Program`, then the project's folders and files (the folder folded until you open it). The highlighted row is the one you have **selected**. |
 | **View** | The large area on the right. It shows details of the selected row. |
 | `✓` | Migrated: this piece is Rust now. On a folder, `✓2/5` means 2 of its 5 C files are Rust; the View's title says it in words. |
 | `◇` | Planned: the unit is still C. |
@@ -7386,7 +7386,7 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
    with `t-unlzg` still selected: an accepted program's row is its tool's row. The right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Open tool t-unlzg — Enter on its row` (the tool you just accepted comes first, until you move to another row), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`.
 
 6. Press `Enter`. **You should see** a menu whose first item is `Open tool t-unlzg`, with `↳ recommended: it is accepted`.
-7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features`, `Speed` and `Inputs`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
+7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features`, `Speed`, `Inputs` and `Program`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
 8. Press `↑` (to `◂ Back to the project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected (the back row has only one thing to do, so `Enter` does it).
 
 **Do.** Press `q`.
