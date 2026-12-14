@@ -6495,7 +6495,7 @@ harness project accept t-unlzg --keep d1=d1.2
 ```text
 project accept t-unlzg: keeping `src/lib/decode.c` over `src/extra/lzgmini.c` for `LZG_Decode, LZG_DecodedSize`
   src/extra/lzgmini.c: alternative not kept
-project accept t-unlzg: the whole-program check is off until you fill in [oracle.whole_program] in migration/tools/t-unlzg/harness.toml (a commented example is there)
+project accept t-unlzg: run on the three sample files with no flags, the program ended well each time but printed nothing on any sample (the check compares what the program prints), so the whole-program check is still off: say how the program is run, for example harness project accept t-unlzg --target . --keep d1=d1.2 --run-with=-9
 project accept: wrote migration/tools/t-unlzg/harness.toml (3 file(s), linked, run as unlzg; configuration make, flags -O3 -Isrc/include); read it with `cat migration/tools/t-unlzg/harness.toml`, then scan it: `harness scan --target . --tool t-unlzg`
 ```
 
@@ -6508,11 +6508,11 @@ harness project accept t-lzg
 **You should see.**
 
 ```text
-project accept t-lzg: the whole-program check is off until you fill in [oracle.whole_program] in migration/tools/t-lzg/harness.toml (a commented example is there)
+project accept t-lzg: run on the three sample files with no flags, the program printed 808 bytes, 16,400 bytes and nothing, and ended well each time: the whole-program check is on. If it should be run with flags, accept it again with --run-with.
 project accept: wrote migration/tools/t-lzg/harness.toml (4 file(s), linked, run as lzg; configuration make, flags -O3 -Isrc/include); read it with `cat migration/tools/t-lzg/harness.toml`, then scan it: `harness scan --target . --tool t-lzg`
 ```
 
-"The whole-program check is off" is not something to do now: you switch it on in Step 12.14.
+Accept tried each program on three small sample files, as the whole-program check will (it runs the all-C program and the program with its Rust on them and compares what they print). `lzg` printed something each time, so its check is on. `unlzg` printed nothing (the samples are not compressed files), so its check stays off; you will not use `unlzg` in this part. Part 6 ran `lzg` with `-9`: you give the tool the same in Step 12.14.
 
 **Run.** Read what it wrote.
 
@@ -6520,7 +6520,7 @@ project accept: wrote migration/tools/t-lzg/harness.toml (4 file(s), linked, run
 cat migration/tools/t-lzg/harness.toml
 ```
 
-**You should see** a file whose first line is ``# Written by `harness project accept t-lzg` from migration/map/project-map.json.`` Two parts are worth spotting: under `[target]`, `name = "lzg"` and the four files, with `src/tools/lzg.c` getting `include_dirs = ["src/include"]`; and near the end the commented lines `# [oracle.whole_program]` and `# args = ["-c"]`, the example Step 12.14 replaces. The whole file, as written on 2026-10-09 (your two `blake3:` codes differ):
+**You should see** a file whose first line is ``# Written by `harness project accept t-lzg` from migration/map/project-map.json.`` Two parts are worth spotting: under `[target]`, `name = "lzg"` and the four files, with `src/tools/lzg.c` getting `include_dirs = ["src/include"]`; and near the end `[oracle.whole_program]` with `args = []`: what accept settled, the program run with no flags, the sample's path after them. The whole file, as written on 2026-12-14 (your two `blake3:` codes differ):
 
 ```text
 # Written by `harness project accept t-lzg` from migration/map/project-map.json.
@@ -6542,11 +6542,10 @@ map = { root_hash = "blake3:<64 characters>", inputs_hash = "blake3:<64 characte
 [oracle]
 allowlist = ["cc", "cargo", "rustc", "nm"]
 
-# The whole-program check is off until this is filled in: verify then runs the C
-# program and its Rust port with these arguments on the same samples and compares
-# what they print. Flags only (at most 4); the sample's path is added last.
-# [oracle.whole_program]
-# args = ["-c"]
+# How the program is run on a sample file (the sample's path is added after these
+# flags), settled by `harness project accept t-lzg`; change it with --run-with.
+[oracle.whole_program]
+args = []
 
 [llm]
 provider = "external"
@@ -6917,7 +6916,7 @@ migrate: u-version promoted and verified — status set to verified
 | `-> RED` | The answer file was changed while pasting. Paste the `cat >` box again, then redo from the `REQ=` box. |
 | `migrate` refuses: `… its generated driver's validation is …` | Step 12.12 did not end GREEN: redo Steps 12.7–12.12. |
 
-#### Step 12.14 — Verify, turn on the whole-program check, and save
+#### Step 12.14 — Verify, run the program as Part 6 does, and save
 
 **Run.**
 
@@ -6932,30 +6931,37 @@ verify: [PASS] symbol-set — 2 exported symbol(s) match the unit's symbols exac
 verify: [PASS] capabilities — no capability beyond the C unit's (allowed: none); no asm
 verify: [PASS] driver-shape — driver object defines only main, references only the unit and allowlisted libc; source lint clean
 verify: [PASS] differential-driver — 284 bytes identical
-verify: [SKIP] whole-program — not run: not configured for this target (add [oracle.whole_program] args = [...] to harness.toml)
+verify: [PASS] whole-program:sample_text.txt — 808 bytes identical
+verify: [PASS] whole-program:sample_rand.bin — 16400 bytes identical
+verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
 verify: u-version GREEN — status set to verified
 ```
 
-Five checks ran and passed. The whole-program check did **not** run (`SKIP` is not a failure): an accepted tool does not know how its program is used, so nobody has told the harness what arguments to give `lzg`. Part 6 had three whole-program checks because `targets/lzg/harness.toml` says `args = ["-9"]`. Give the tool the same.
+Eight checks ran and passed, three of them the whole program run as Step 12.5's accept settled: `lzg <sample>`, with no flags. Part 6 ran it as `lzg -9 <sample>`, because `targets/lzg/harness.toml` says `args = ["-9"]`. Give the tool the same: accepting it again with `--run-with` tries the program with those flags and writes them.
 
-**Run.** Add the program's arguments to the end of the tool's file. Note the **two arrows `>>`**: this adds to the end of the file. With one arrow (`>`) it would replace the whole `harness.toml` the harness wrote. This is one command down to `EOF`.
-
-```bash
-cat >> migration/tools/t-lzg/harness.toml <<'EOF'
-
-[oracle.whole_program]
-args = ["-9"]
-EOF
-```
-
-**Run.** Check the end of the file.
+**Run.**
 
 ```bash
-tail -n 3 migration/tools/t-lzg/harness.toml
+harness project accept t-lzg --run-with=-9
 ```
 
-**You should see** an empty line, `[oracle.whole_program]` and `args = ["-9"]`.
+**You should see.**
+
+```text
+project accept t-lzg: run on the three sample files with -9, the program printed 808 bytes, 16,400 bytes and nothing, and ended well each time: the whole-program check is on with these flags.
+project accept: wrote migration/tools/t-lzg/harness.toml (4 file(s), linked, run as lzg; configuration make, flags -O3 -Isrc/include; its ledger (plan, units, verdicts) is kept); read it with `cat migration/tools/t-lzg/harness.toml`, then scan it: `harness scan --target . --tool t-lzg`; the whole-program check now runs the program with -9, and the piece already in Rust, u-version, was checked with no flags: re-check it: `harness verify u-version --target . --tool t-lzg`
+```
+
+The end of the second line is the consequence: `u-version` was judged with the old flags, so verify it again.
+
+**Run.** Check the end of the file's `[oracle]` part.
+
+```bash
+grep -A1 'oracle.whole_program' migration/tools/t-lzg/harness.toml
+```
+
+**You should see** `[oracle.whole_program]` and `args = ["-9"]`.
 
 **Run.**
 
@@ -7007,19 +7013,19 @@ git log --oneline -1
 
 | You see | Do this |
 |---|---|
-| `error: parse error in …/harness.toml: …` | The file was damaged (perhaps one arrow instead of two). Run `git checkout migration/tools/t-lzg/harness.toml`, then the `cat >>` box again. |
-| still `[SKIP] whole-program` | The `cat >>` box did not run. Run it, then `tail` and verify again. |
+| `[SKIP] whole-program` in the first verify | Step 12.5's accept left the check off: read its line, then run the `--run-with=-9` box and verify again. |
+| `error: --run-with …` | The flags were mistyped: copy the box again (`--run-with=-9`, no space after `=`). |
 | a `[FAIL]` line | See ["Verify" in Troubleshooting](#verify-parts-5-6-8-10-12), with the Part 12 paths shown there. |
 
 #### Answer to 12B
 
-Does everything from Parts 3–6 work the same on an accepted tool? Yes: scan, plan, a driver, a translation and verify all ran with `--tool t-lzg`, and Step 12.14 ended `u-version GREEN` with eight checks.
+Does everything from Parts 3–6 work the same on an accepted tool? Yes: scan, plan, a driver, a translation and verify all ran with `--tool t-lzg`, and Step 12.14 ended `u-version GREEN` with eight checks, before and after `--run-with=-9`.
 
 #### Checkpoint 12B
 
 - [ ] Step 12.12 ended `-> GREEN` and `promoted migration/tools/t-lzg/units/u-version/driver.c …`.
 - [ ] Step 12.13 ended `u-version promoted and verified — status set to verified`.
-- [ ] Step 12.14 showed `[SKIP] whole-program` first, and eight checks after you added `[oracle.whole_program]`.
+- [ ] Step 12.14 showed eight checks, then `accept --run-with=-9` named `u-version` to re-check, and verify showed eight checks again.
 
 ---
 
@@ -7112,9 +7118,9 @@ harness project accept t-lzg
 project accept: wrote migration/tools/t-lzg/harness.toml (4 file(s), linked, run as lzg; configuration make, flags -O3 -Isrc/include; its ledger (plan, units, verdicts) is kept; kept from the harness.toml there: oracle.whole_program (its own comments are not carried over)); read it with `cat migration/tools/t-lzg/harness.toml`, then scan it: `harness scan --target . --tool t-lzg`
 ```
 
-**What it means.** Accepting again rewrites only what the map decides (the files, folders, configuration, picks, run name and the map it came from) and keeps what you added, such as Step 12.14's `[oracle.whole_program]`: the line names what was kept. `git diff migration/tools/t-lzg/harness.toml` shows the change.
+**What it means.** Accepting again rewrites only what the map decides (the files, folders, configuration, picks, run name and the map it came from) and keeps the rest, such as the `[oracle.whole_program]` Step 12.14 settled: the line names what was kept. With no `--run-with`, accept does not try the program again. `git diff migration/tools/t-lzg/harness.toml` shows the change.
 
-**If you do not see that.** If `oracle.whole_program` is not named as kept, run `tail -n 3 migration/tools/t-lzg/harness.toml`; if `args = ["-9"]` is missing, do Step 12.14's `cat >>` box again.
+**If you do not see that.** If `oracle.whole_program` is not named as kept, run `grep -A1 'oracle.whole_program' migration/tools/t-lzg/harness.toml`; if `args = ["-9"]` is missing, run Step 12.14's `--run-with=-9` box again.
 
 #### Step 12.19 — Scan the tool
 
@@ -7518,9 +7524,9 @@ harness migrate u-version --no-promote --tool t-lzg --model guide-written
 
 **Do.** In the cockpit, press `g`, then `Enter`, then `Enter` on `Accept its try a-<4hex> (opens it first)`, then `a`. Wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** before `y` the dialog `Accept a-<12hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more …`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> into u-version — GREEN — 5 checks passed, 1 not set up (whole program)`, the step line `… Test program ✓ · Rust ✓ · Accept Rust ✓`, and `✓ u-version done`.
+**You should see** before `y` the dialog `Accept a-<12hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more …`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> into u-version — GREEN — all 8 checks passed`, the step line `… Test program ✓ · Rust ✓ · Accept Rust ✓`, and `✓ u-version done`.
 
-**What it means.** Every step of `u-version`'s journey is done. `1 not set up (whole program)` is the whole-program check this copy has not been given (Step 12.14 shows how).
+**What it means.** Every step of `u-version`'s journey is done. The eight checks include the three whole-program runs, on since Step 12.29's accept tried `lzg` with no flags.
 
 **If you do not see that.** No `Accept a-…` item: press `g` once more; the cockpit reads the ledger again.
 
@@ -7542,7 +7548,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 
 - [ ] Step 12.2 printed `programs: 3` and held `d1`; after Step 12.3 the screen said `configuration: make, from make (stated in config.toml)`.
 - [ ] Step 12.5's two accepts each wrote a `harness.toml`.
-- [ ] Step 12.14 showed `[SKIP] whole-program` first, and eight checks after you added `[oracle.whole_program]`.
+- [ ] Step 12.14 showed eight checks, then `accept --run-with=-9` named `u-version` to re-check, and verify showed eight checks again.
 - [ ] After changing `version.c`, the map named `t-lzg` as changed, and `state status` began with the note (Steps 12.16–12.17).
 - [ ] Step 12.21 ended `verify: u-version GREEN — status set to verified`.
 - [ ] Step 12.26 wrote `migration/map/config.toml` from the cockpit, and after Step 12.27's map the Next step said `Next: Accept t-lzg — press Space` (a program that links comes before one that needs a decision).
@@ -7696,7 +7702,7 @@ In Part 12 the paths and the flag differ from Parts 1–11: where a row says `ta
 |---|---|---|
 | `verify` ends RED unexpectedly (exit 10) | A check failed. | Read the `[FAIL]` lines. For `differential-driver`, compare the first lines of both outputs: `head -n 2 targets/lzg/migration/build/u-checksum/drv_c.out` and the same for `drv_rs.out` (Part 12: `migration/tools/t-lzg/build/u-version/drv_c.out`). |
 | `verify: skipped <feature>/<scenario>: …` | The C itself could not run that scenario reliably, for example because its output differs between runs. | Do what the line says. A skip never blocks your work. |
-| `verify: [SKIP] whole-program — not run: …` | The tool has no `[oracle.whole_program]` section yet. It is not a failure. | Add the program's arguments to the tool's `harness.toml` (Step 12.14). |
+| `verify: [SKIP] whole-program — not run: …` | The tool has no `[oracle.whole_program]` section yet: accept tried the program and it did not print, or did not end well. It is not a failure. | Say how the program is run: `harness project accept <id> --run-with=<flags>` (Step 12.14). |
 | `git status` shows changed `oracle-latest.*` files after a plain re-verify | Your Rust or clang version changed since the verdict was recorded. | Commit the new verdicts. |
 
 ### Speed (Part 11)

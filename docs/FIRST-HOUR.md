@@ -60,7 +60,7 @@ from = "make"
 flags = ["-O3", "-Isrc/include"]
 EOF
 ```
-Map again and accept the compressor, `t-lzg`, as the program to move; the last line starts `project accept: wrote migration/tools/t-lzg/harness.toml`; `the whole-program check is off` is fine for this page.
+Map again and accept the compressor, `t-lzg`, as the program to move; the last line starts `project accept: wrote migration/tools/t-lzg/harness.toml`, and the line before it says accept tried the program and `the whole-program check is on`.
 ```bash
 harness project map && harness project accept t-lzg
 ```

@@ -29,12 +29,13 @@ Until you write it, the map compiles under a guess with no flags, and nothing ca
 
 `harness project accept t-lzg` checks that the map still matches the files, links the program once more with your picks (`--keep d1=d1.2` names the file to keep), and writes `migration/tools/t-lzg/harness.toml`. That file **is** the acceptance: you never write it by hand. A **tool** is an accepted program, which then plays the target's part (the target being the C project being migrated): it gets its own **ledger** (record folder) in `migration/tools/<id>/`, and every command names it with `--tool t-lzg` where a target is named with `--target`. A command without `--target` works on the folder you are in.
 
-An accepted tool does not know how its program is run, so its whole-program check is off at first: verify shows `[SKIP] whole-program — not run`. Adding the program's arguments to the end of its `harness.toml` turns it on:
+Accept also settles how the program is run for its whole-program check (verify runs the all-C program and the program with its Rust on three sample files and compares what they print). It tries the program on those samples with no flags: when every run ends well and one prints something, the check is on and accept says what it printed (`the program printed 808 bytes, 16,400 bytes and nothing, and ended well each time: the whole-program check is on`). Otherwise the check stays off, verify shows `[SKIP] whole-program — not run`, and the line says why — the program ended with an error (and what it said), printed nothing, or did not finish — and gives the way out. You say how it is run with `--run-with`, flags only (at most four; the sample's path is added after them):
 
-```toml
-[oracle.whole_program]
-args = ["-9"]
+```bash
+harness project accept t-lzg --run-with=-9
 ```
+
+That writes the flags whatever the trial shows, and warns when the program then prints nothing or does not end well. `--run-with=""` means the file alone. Accepting again without `--run-with` keeps what is there. If a piece is already in Rust when the flags change, the closing line names it and the `harness verify` command that re-checks it.
 
 ## What changes later
 
@@ -66,7 +67,7 @@ Look for: a refusal, `error: duplicate set d1 of t-unlzg (LZG_Decode, LZG_Decode
 harness project accept t-unlzg --keep d1=d1.2
 ```
 
-Look for: a line keeping `src/lib/decode.c` over `src/extra/lzgmini.c`, then `the whole-program check is off until you fill in [oracle.whole_program]`, and `wrote migration/tools/t-unlzg/harness.toml`.
+Look for: a line keeping `src/lib/decode.c` over `src/extra/lzgmini.c`, then `the program ended well each time but printed nothing on any sample`, so its whole-program check stays off (the samples are not compressed files, so there is nothing for it to print), and `wrote migration/tools/t-unlzg/harness.toml`.
 
 ```bash
 cat migration/tools/t-lzg/harness.toml

@@ -326,11 +326,10 @@ accept t-lzg ──► migration/tools/t-lzg/harness.toml + its own ledger: t-lz
 
 **Tool and target.** When you accept a program it becomes a **tool**: an accepted program, which then plays the target's part. Its `harness.toml` (the acceptance itself: the program's files, the configuration, your picks and the map it came from) and its own ledger live in `migration/tools/<id>/`, exactly as the example keeps its own under `migration/`. From then on every command names it with `--tool t-lzg` where Parts 1–11 named the folder with `--target targets/lzg`. A command without `--target` works on the folder you are in, which is why Part 12 runs its commands from inside the project.
 
-**The whole-program check.** An accepted tool does not know how its program is run, so it has no whole-program check at first: `accept` says so and leaves a commented example in the tool's `harness.toml`, and `verify` shows that check as `[SKIP] … not run` rather than as passed. Adding the program's arguments turns it on, for example:
+**The whole-program check.** `accept` also settles how the program is run, so verify can compare the whole program: it tries the program on the three sample files with no flags. When every run ends well and one prints something, it writes `args = []` under `[oracle.whole_program]` in the tool's `harness.toml` and says the check is on. Otherwise it leaves the check off (a commented example in the file), says why — the program's error, nothing printed, or a run that did not finish — and `verify` shows that check as `[SKIP] … not run` rather than as passed. You say how the program is run with `--run-with`, flags only, for example:
 
-```toml
-[oracle.whole_program]
-args = ["-9"]
+```bash
+harness project accept t-lzg --run-with=-9
 ```
 
 **When the project changes**, the map says which tools changed and how, and the tool's status starts with the same sentence. When only the tool's own C changed, it says to scan the tool; when what the tool needs or how it links changed, it says to accept it again. Accepting again rewrites the parts of the tool's `harness.toml` that the map decides (the files, the include folders, the configuration, the picks, the run name, the libraries it links with) and keeps the rest: its ledger, and what you added yourself, such as an `[oracle.whole_program]` section or a `model`. The closing line says what was kept.

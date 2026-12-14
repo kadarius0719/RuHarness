@@ -66,14 +66,14 @@ In the cockpit, the `Inputs` row under `Speed` shows the last check and **Check 
 
 ## The program's start
 
-The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness migrate` and `harness verify` on it refuse and name the pieces still C; `harness migrate` also refuses while the whole-program check is off, and says what to add to `harness.toml`. That check is the only judge this piece has, and it is on once the tool's `harness.toml` (for an accepted program, the one in `migration/tools/<its id>/`) ends with the arguments the program is run with on a sample file:
+The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness migrate` and `harness verify` on it refuse and name the pieces still C; `harness migrate` also refuses while the whole-program check is off. That check is the only judge this piece has, and it is on once the tool's `harness.toml` (for an accepted program, the one in `migration/tools/<its id>/`) says the flags the program is run with on a sample file:
 
 ```toml
 [oracle.whole_program]
 args = ["-9"]
 ```
 
-Up to four flags, flags only: the harness adds the sample's path after them. A program that takes only the file gets an empty list, `args = []`. (The map page, under "Accept, tool and target", says the same where a tool is accepted; in the cockpit, press `g` after adding it.)
+For an accepted program you never write this by hand: `harness project accept` tries the program with no flags and writes `args = []` when that works, and `harness project accept <id> --run-with=-9` writes the flags you give (map page, "Accept, tool and target"). Up to four flags, flags only: the harness adds the sample's path after them. A program that takes only the file gets an empty list, `args = []`. (A folder-form target adds the section to its own `harness.toml`; in the cockpit, press `g` after.)
 
 Then `harness migrate u-lzg --target targets/lzg` asks the model for it like any piece, with no test program first (`harness gen-driver` on it says so: migrate it). Its Rust is a small crate of its own: the model (or you, by hand) writes `src/logic.rs` and `src/ffi.rs`, which exports `main` shaped as C's; the harness writes `Cargo.toml` and `src/main.rs` itself, fresh before every build, with every piece's crate as a dependency. The first migrate writes its oracle into the plan: `kind = "program-differential"`, with no test program. A green try is accepted as any is (`harness promote u-lzg <try>`, or by migrate itself unless you pass `--no-promote`), and then `harness state status` ends `it builds with cargo alone`.
 

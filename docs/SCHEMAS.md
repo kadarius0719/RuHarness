@@ -1450,6 +1450,7 @@ bump the version. Every value is the ledger's own, verbatim.
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
 | `no-program-start` | `files` (the files the map says define `main`; empty when it does not say), `words` — `harness plan` and `state status`, once, when no piece holds the program's start (added 2026-12-14) |
+| `whole-program-trial` | `id`, `flags`, `by`, `tried`, `runs [{sample, ended, exit, stdout_bytes, stderr_first_line}]`, `on`, `changed`, … — `project accept`'s trial of how the program is run ("`harness project accept`"; added 2026-12-14) |
 | `error` | `kind` (`locked` / `stale` / `awaiting` / `interrupted` / `answer-unused` / `answer-refused` / `harness`), `message`, `holder` (locked only) |
 
 The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
@@ -2559,7 +2560,7 @@ own files), so its silence means only "the digests match".
 ## `harness project accept` (docs/PROJECT-MAP-DESIGN.md §3.6, §3.8, §5 step e)
 
 `harness project accept <id> --target DIR [--keep d1=d1.2 | --keep d1=<path>]…
-[--run-name NAME] [--allow-unsandboxed] [--adopt]` makes the map's program or library `<id>`
+[--run-name NAME] [--run-with FLAGS] [--allow-unsandboxed] [--adopt]` makes the map's program or library `<id>`
 a tool: it writes `migration/tools/<id>/harness.toml` in the file-list form and nothing else.
 Before any lock it checks that `migration/`, `migration/tools/` and `migration/tools/<id>/` are
 real folders where they exist ("<path> is not a folder (a link or a file), so no tool is
@@ -2596,6 +2597,13 @@ no map file ("there is no project map yet: run `harness project map` first …")
 at a limit; an id or index outside its shape; an id the map does not hold (its ids named); a
 fuzzer or a fuzz driver; `--run-name` for a library ("--run-name names the program a tool runs,
 and <id> is a library, which runs nothing: leave --run-name out (a library's name is its id)");
+`--run-with` for a library ("--run-with says how a program is run on a file, and <id> is a
+library, which runs nothing: leave --run-with out"); `--run-with` flags outside the
+whole-program check's own rule, in its words ("--run-with has 5 entries; at most 4 flags are
+accepted, so nothing is accepted: give only the flags the program is run with on a file, at
+most four, for example --run-with=-9, or --run-with=\"\" when it takes only the file", and
+"--run-with entry \"src/a.c\" is not allowed: only flags (^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$)
+are accepted; the harness appends the sample path itself, so nothing is accepted: …");
 a `--keep` that names no set of the program, or no definer of the set, or two definers for one
 set; the map's digests no longer matching the tree ("the project changed since the map was made (its
 files, its configuration or the compiler): run `harness project map` again, read the screen,
@@ -2627,20 +2635,77 @@ compiled with, then `-idirafter<dir>` for each include folder the map passed wit
 the file's own list), `map = {root_hash, inputs_hash}` (the map's), `picks` (when any); then
 `[oracle] allowlist = ["cc", "cargo", "rustc", "nm"]` with `extra_link_args` the guessed
 outside libraries (`-lm`, `-lz`, `-lpthread`, as the link used them; none for a library); for a
-program with no whole-program check, a commented example — "# The whole-program check is off
-until this is filled in: …", `# [oracle.whole_program]`, `# args = ["-c"]` — and the sentence
-on screen "project accept <id>: the whole-program check is off until you fill in
-[oracle.whole_program] in migration/tools/<id>/harness.toml (a commented example is there)";
+program, `[oracle.whole_program] args = [<flags>]` when accept settled it (below), under a
+two-line comment ("# How the program is run on a sample file … settled by `harness project
+accept <id>`; change it with --run-with."), else, while the check is off, a commented example
+— "# The whole-program check is off: … To turn it on, say how the program is run: `harness
+project accept <id> --run-with=<flags>` …", `# [oracle.whole_program]`, `# args = ["-c"]`;
 and `[llm] provider = "external"`, `max_tokens = 16384` — the case file `bench init` writes —
 with, when no `model` is set, a commented `# model = "my-claude-code"` saying to name who
 answers the hand-offs. A library is compiled by the map and never linked; its target has no
 program and its id as `name`.
 
+**How the program is run: the trial** (2026-12-14). For a program, accept settles
+`[oracle.whole_program]` — the flags the whole-program check runs the program with, the
+sample's path added after them — by trying it, after the picks' lines and before the file is
+written:
+- **Without `--run-with`, on a file with no `[oracle.whole_program]`** (a first accept, or a
+  tool that never had one), accept tries **no flags**. The trial builds the all-C program as
+  the whole-program check builds it and runs it on the check's own three samples, each run
+  confined exactly as the check's C side is (the tool sandbox for the build, the run sandbox for
+  each run, the `[oracle] timeout_secs` limit, 120 s by default; after a run past the limit the
+  others are not made). It keeps, of each run, how it ended, how many bytes it printed on
+  stdout and the first line it printed on stderr (machine paths scrubbed, the sample's path as
+  its file name, made safe for a terminal, cut at 120 characters). The trial **says
+  something** when **every** run ended well (exit 0) and at least one printed a byte on stdout
+  — every run, because the check fails whenever the C side ends badly. Then
+  `args = []` is written: "project accept <id>: run on the three sample files with no flags,
+  the program printed 30,014 bytes, 16,384 bytes and nothing, and ended well each time: the
+  whole-program check is on. If it should be run with flags, accept it again with
+  --run-with." Otherwise the check stays off (the commented example) and the line says why
+  and the way out, with the person's own `--keep` and `--run-name` repeated: "…, the program
+  ended with an error each time (it said: \"Usage: …\"), so the whole-program check is still
+  off: say how the program is run, for example harness project accept <id> --target <DIR>
+  [--keep …] --run-with=-9" ("ended well each time but printed nothing on any sample (the
+  check compares what the program prints)" when it printed nothing; "did not finish within
+  <n> seconds on the text sample and was stopped" for a run past the limit; "could not be
+  tried with no flags (<why>)" when it did not build or the trial could not be set up). The
+  accept itself succeeds either way.
+- **With `--run-with FLAGS`** — one value, split on spaces (`--run-with=-9`,
+  `--run-with="-c -9"`, `--run-with=""` for none), held to the check's own rule (flags only, at
+  most 4) — accept tries those flags and writes the section with them whatever the trial
+  shows: "…with -9, the program printed …, and ended well each time: the whole-program check
+  is on with these flags." When the trial does not say something, the line adds "Note: with
+  these flags the program printed nothing on any sample: the whole-program check will compare
+  nothing until that changes." (or "the C program does not end well on every sample, and the
+  whole-program check fails whenever it does not: every verify will be red until that
+  changes"; "it is written untried, and verify will meet the same problem" when it could not
+  be tried). It replaces any section the file had.
+- **A file that already has the section, and no `--run-with`**: carried over unchanged, no
+  trial, nothing said but the closing line's "kept from the harness.toml there:
+  oracle.whole_program".
+- **No sandbox**: accept is refused unless `--allow-unsandboxed` is given (as before), and
+  with it the trial runs unconfined, as every command that runs the project's code does.
+  (Should a caller settle with running not allowed, the check stays off and the line says the
+  trial needs `--allow-unsandboxed`, or `--run-with`'s flags are written untried.)
+- **A changed setting.** A verdict records no whole-program flags, so turning the check on or
+  changing its flags makes no piece's verdict out of date (`state status` still reads
+  `fresh`). The closing line says it instead, when the check is new or its flags changed and
+  the tool has pieces verified or merged: "…; the whole-program check now runs the program with
+  -9, and the piece already in Rust, u-add, was checked with no flags: re-check it: `harness
+  verify u-add --target <DIR> --tool <id>`" ("the 2 pieces already in Rust (u-a, u-b) were
+  checked while it was off: re-check each: `harness verify <piece> …`"). The program's
+  start's judge, `inputs check` and `export` always run the whole program with the current
+  flags.
+
+The trial writes only its scratch folder `migration/tools/<id>/build/.accept-trial/`, removed
+when it ends (with `build/` when nothing else is there).
+
 **Accepting again** rewrites only the tool's `harness.toml`; its ledger (plan, units, verdicts)
 is kept. `accept` **owns** `schema_version`, the whole `[target]` (files and their folders,
 configuration, map stamp, picks, run name), `[oracle] extra_link_args` and the allowlist's fixed
 entries; the file there is read as a TOML table and **every other key or section is carried
-over unchanged** — `[oracle.whole_program]`, other `[oracle]` keys, the person's own allowlist
+over unchanged** — `[oracle.whole_program]` (unless `--run-with` replaces it), other `[oracle]` keys, the person's own allowlist
 entries (after the fixed ones), the whole `[llm]` with its stage overrides, `[driver]`, any
 other section. The person's comments are not carried over (the file's own are written again).
 The acceptance is the written file, reviewed with `git diff`; there is no separate record. The
@@ -2659,7 +2724,14 @@ move it (docs/PROJECT-MAP-DESIGN.md §3.3).
 
 `--json` adds `project-accept {id, path, library, replaced, files, configuration, flags,
 extra_link_args, run_name, picks: [{set, definers, keep, by}], not_kept, kept?, dropped?}`
-after the picks' `message` lines.
+after the picks' `message` lines; then, for a program whose whole-program check accept
+settled (above; added 2026-12-14), `whole-program-trial {id, flags, by: "accept" | "person",
+tried, not_tried?, runs: [{sample, ended: "well" | "error" | "crash" | "timeout" | "not-run",
+exit?, timeout_secs?, stdout_bytes, stderr_first_line?}], on, changed, recheck?}` — `runs` in
+the samples' order (`sample_text.txt`, `sample_rand.bin`, `sample_empty`; empty when not
+tried), `exit` 0 for `well`, `on` whether `[oracle.whole_program]` is written, `changed`
+whether it is new or its flags changed, `recheck` the pieces verified or merged then — before
+the trial's own `message` line.
 
 **The cockpit** (`harness-tui`), opened on a project with no root `harness.toml` and no
 `--tool` — no mapped tool yet, a map to act on, or several tools — opens on its **Project
