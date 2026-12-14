@@ -511,7 +511,7 @@ fn the_dialog_in_its_four_forms() {
     show("dialog: over an earlier write", &screen);
     let all = words(&screen);
     assert!(
-        all.contains("The files of the earlier export there are replaced."),
+        all.contains("The files written there last time are replaced."),
         "{all}"
     );
     // No name.
@@ -746,8 +746,7 @@ fn the_status_line_while_it_runs_and_as_it_ends() {
                     r#"{{"k":"export","dir":"{dir}","name":"zopfli_bin","pieces":1,"files":["Cargo.toml"],"replaced":0}}"#
                 ),
             ],
-            "Last: Write the Rust program — written to ~/zopfli-rust: build it there with cargo \
-             build --release",
+            "Last: Write the Rust program — written to ~/zopfli-rust",
         ),
         (
             10,
@@ -757,8 +756,7 @@ fn the_status_line_while_it_runs_and_as_it_ends() {
                 r#"{"k":"export-failed","words":"the exported program does not behave like the C program on the judge's samples, so nothing was written"}"#
                     .to_string(),
             ],
-            "Last: Write the Rust program — it does not match the C program on a sample; nothing \
-             was written",
+            "Last: Write the Rust program — not written: it differs from the C on a sample",
         ),
         (
             1,
@@ -845,9 +843,7 @@ fn a_build_that_fails_says_so() {
     app.on_child_exit(ExitStatus::from_raw(10 << 8));
     let last = app.last.clone().unwrap_or_default();
     assert!(
-        last.starts_with(
-            "Write the Rust program — it does not build with cargo; nothing was written"
-        ),
+        last.starts_with("Write the Rust program — not written: it does not build with cargo"),
         "{last}"
     );
     assert!(app.last_bad);

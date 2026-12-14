@@ -38,7 +38,7 @@ pub const BUILT_FIRST: &str =
     "It is built and compared with the C program first; nothing in your project changes.";
 
 /// The dialog's third line, when the folder holds an earlier write.
-pub const REPLACED: &str = "The files of the earlier export there are replaced.";
+pub const REPLACED: &str = "The files written there last time are replaced.";
 
 impl App {
     /// The person's home folder, for paths said with `~`.

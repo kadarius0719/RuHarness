@@ -235,14 +235,15 @@ pub fn refusal_words(text: &str) -> String {
 
 /// How a write ended: exit 0, the folder written (shown as `shown`); exit
 /// 10, a sample that differs (`sample_differs`) or a build that failed.
+/// The outcome comes first and no clause follows a `; `: at 80 columns the
+/// status line cuts these words at their end, so "written to" or "not
+/// written" is what stays in sight (how to build it is on the row's card).
 pub fn ending_words(written_to: Option<&str>, red: bool, sample_differs: bool) -> String {
     match (red, written_to) {
-        (false, Some(dir)) => format!("written to {dir}: build it there with {BUILD_THERE}"),
-        (false, None) => format!("written: build it there with {BUILD_THERE}"),
-        (true, _) if sample_differs => {
-            "it does not match the C program on a sample; nothing was written".into()
-        }
-        (true, _) => "it does not build with cargo; nothing was written".into(),
+        (false, Some(dir)) => format!("written to {dir}"),
+        (false, None) => "written".into(),
+        (true, _) if sample_differs => "not written: it differs from the C on a sample".into(),
+        (true, _) => "not written: it does not build with cargo".into(),
     }
 }
 
@@ -436,15 +437,15 @@ mod tests {
         );
         assert_eq!(
             ending_words(Some("~/cmark-rust"), false, false),
-            "written to ~/cmark-rust: build it there with cargo build --release"
+            "written to ~/cmark-rust"
         );
         assert_eq!(
             ending_words(None, true, true),
-            "it does not match the C program on a sample; nothing was written"
+            "not written: it differs from the C on a sample"
         );
         assert_eq!(
             ending_words(None, true, false),
-            "it does not build with cargo; nothing was written"
+            "not written: it does not build with cargo"
         );
     }
 }
