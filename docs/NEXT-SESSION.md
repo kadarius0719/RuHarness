@@ -1674,6 +1674,19 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   real-inputs step, the finished line ending "; written to <folder>". When it reports:
   read the 80-column drawings, gates (many goldens move: a new row), push, then try it
   with the headless driver on `$S/w11/cmark-map` (`--no-chat`).
+  *P3a-2 is at its builder since 2026-12-14 13:20 PST, from 7fdf5401.* Seen with
+  today's build on the finished scratch project (headless, `$S/w19/drive2`, closed):
+  `Inputs — all agree`, `✓19/19`, "All 8 steps done"; the tool's Next is still "Map the
+  features" (6 scenarios' features not mapped), which comes before the real-inputs
+  step in the order (`app.rs`, the tool's advice, step 5), and with Speed not set up
+  the step after the program will be "Write your workloads file". *Two things to
+  decide after P3a-2 lands:* (1) the end of a plan run could run the real-inputs check
+  and write the program by itself when a folder is known, so the journey's end is not
+  three more key presses; (2) a hand edit (`harness-cli/src/hand_edit.rs`) is not
+  scanned as the model's output is: a `#[path]` or `include!` typed by hand would pull
+  in bytes the digest does not cover; a narrow scan of hand edits for those two would
+  close it. Usage at 13:30 PST: weekly 40 % all models, 64 % Fable, reset 2026-12-16
+  21:00 UTC.
   **THEN THE PERSON'S OWN LAST STEPS on `~/cmark-map` (18 of 18 there since 2026-12-13
   evening, only `u-main` left):** pull, build, open the cockpit: `u-main` reads "ready —
   the last piece"; Space migrates it through the chat; Accept; "Check on real inputs";
