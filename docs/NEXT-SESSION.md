@@ -1595,12 +1595,25 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   cherry-pick, push; then prove on the scratch copy: put `plan.before-main.toml` back
   and remove `units/u-main/u_main_rs`, run `harness migrate u-main --tool t-src-main
   --target … --provider external --model claude-opus-5-5 --promote`, answer the
-  request with an Opus subagent, expect green and 19 of 19. **P3, not started:** the
-  cockpit (the piece's row and card no longer "stays C": "moves last" until the others
-  are in Rust, then one step to migrate it; the plan run takes it last; the finished
-  tool says the program builds with cargo alone) and the folder the person is handed
-  (an export: a cargo workspace with the pieces and the program, a README saying what
-  was checked, the program's real name asked once: the binary is named `main` today).
+  request with an Opus subagent, expect green and 19 of 19. *Also proved after P1:*
+  the full real-inputs check with the cargo-built program as the program as it stands:
+  21,606 runs agree, 19 pieces in the report; `harness state status` ends "19 of 19
+  pieces in Rust, its crate in … — it builds with cargo alone". **P3b the folder the
+  person is handed: AT AN OPUS BUILDER (from e02e8677, 18:00 PST): `harness export
+  --to <dir> [--name <program>]`**: a cargo workspace (`<name>/`, `pieces/<crate>/`,
+  README, the project's licence files, a marker listing what it wrote), assembled and
+  built in the ledger's build folder and compared with the C on the three samples
+  before anything is copied out; refuses a folder inside the project, a non-empty
+  folder that is not a previous export, a piece that is behind, and a missing name
+  when the file is `main.c` (the binary is named after the file today). When it
+  reports: review, gates, cherry-pick (P2 touches harness-cli too: expect a small
+  merge), push; prove on the scratch copy with `--to $S/w17/cmark-rust --name cmark`,
+  then `cargo build --release` there and the 17,775-run script against the C.
+  **P3a, not started: the cockpit** (the piece's row and card no longer "stays C":
+  "moves last" until the others are in Rust, then one step to migrate it, no
+  test-program step; the plan run takes it last; the finished tool says the program
+  builds with cargo alone and offers "Write the Rust program to a folder", default a
+  sibling of the project, asking the name). Brief it when P2 and P3b are on main.
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes
