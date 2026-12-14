@@ -1639,9 +1639,11 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   `build_staticlib` and `build_program`). *Proof on the scratch copy, the very case:* one
   byte of `u-houdini_html_e` changed with its old date kept: RED on its test program
   and on a sample; the right bytes put back with the old date: GREEN. The first build
-  after the change rebuilds each crate once. *Left, small:* a hand override is the one
-  way a `#[path]` or an `include!` of a file outside the crate could enter a piece (the
-  model's output is scanned for both); check that `harness override` runs the same scan.
+  after the change rebuilds each crate once. *Checked, nothing left:* a hand edit
+  (`harness override`) goes through the same judge as a model's answer, its scan for
+  `#[path]`, `include!` and the like included (`record_human_attempt`; the test in
+  `harness-cli/tests/steer_override.rs` sees a hand edit refused by that scan), so no
+  bytes outside the crate's own files can enter a piece.
   **P3a-1 THE COCKPIT, THE LAST PIECE MOVES: ON MAIN (38ad5eb4, 2026-12-14).** (A) while
   another piece is still C: "moves last (the program's start)", the card names what is
   in the way, Migrate greyed with the reason; (B) every other piece accepted: "ready —
@@ -1682,10 +1684,11 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   the step after the program will be "Write your workloads file". *Two things to
   decide after P3a-2 lands:* (1) the end of a plan run could run the real-inputs check
   and write the program by itself when a folder is known, so the journey's end is not
-  three more key presses; (2) a hand edit (`harness-cli/src/hand_edit.rs`) is not
-  scanned as the model's output is: a `#[path]` or `include!` typed by hand would pull
-  in bytes the digest does not cover; a narrow scan of hand edits for those two would
-  close it. Usage at 13:30 PST: weekly 40 % all models, 64 % Fable, reset 2026-12-16
+  three more key presses; (2) turning the whole-program check on from the cockpit
+  (today the card sends the person to the guide's judge page, which since 2026-12-14
+  shows the two lines to add; a stranger should not have to edit a file by hand). (An
+  earlier worry here, that a hand edit is not scanned, was wrong: see above.)
+  Usage at 13:30 PST: weekly 40 % all models, 64 % Fable, reset 2026-12-16
   21:00 UTC.
   **THEN THE PERSON'S OWN LAST STEPS on `~/cmark-map` (18 of 18 there since 2026-12-13
   evening, only `u-main` left):** pull, build, open the cockpit: `u-main` reads "ready —
