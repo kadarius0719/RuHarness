@@ -17,7 +17,7 @@ fn zopfli(tag: &str) -> App {
 
 /// A report of the check over `app`'s pieces in Rust now: 831 runs, every
 /// one the same; `f` changes it before it is written. The app re-read.
-pub(super) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
+pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     let ctx = harness_core::config::TargetContext::open(&app.config.target, None).unwrap();
     let mut r = Report {
         schema: ic::SCHEMA_NAME.into(),

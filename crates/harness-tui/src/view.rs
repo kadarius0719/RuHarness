@@ -7807,7 +7807,7 @@ pub(crate) mod tests {
     /// The chat's connection, and the Project view's model work in chat.
     mod connection;
     /// The whole program on many real inputs (2026-12-13).
-    mod inputs;
+    pub(crate) mod inputs;
     /// The run log while the cockpit waits (docs/RUN-LOG-DESIGN.md §B,
     /// 2026-11-27).
     mod log_waits;
@@ -7830,7 +7830,7 @@ pub(crate) mod tests {
     /// checked with changed: calm, not needing attention (2026-12-09).
     mod recheck_due;
     /// The finished program written to a folder of its own (2026-12-14).
-    mod rust_program;
+    pub(crate) mod rust_program;
     /// A piece that owns exported variables: a try judged before the plan
     /// gave it one, and its card (2026-12-08).
     mod shared_variables;
@@ -7963,13 +7963,17 @@ pub(crate) mod tests {
     ];
 
     /// One run of a row: cells side by side with the same colour.
-    struct Run {
-        x: u16,
-        fg: Color,
-        text: String,
+    pub(crate) struct Run {
+        /// Its first column.
+        pub(crate) x: u16,
+        /// Its colour.
+        pub(crate) fg: Color,
+        /// Its cells' letters.
+        pub(crate) text: String,
     }
 
-    fn runs(buffer: &Buffer, y: u16) -> Vec<Run> {
+    /// Row `y` of `buffer` in its runs of one colour.
+    pub(crate) fn runs(buffer: &Buffer, y: u16) -> Vec<Run> {
         let mut out: Vec<Run> = Vec::new();
         for x in 0..buffer.area.width {
             let cell = &buffer[(x, y)];
@@ -9194,6 +9198,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             pending,
             collect: Default::default(),
             log_from: 0,
+            status: None,
         });
     }
 

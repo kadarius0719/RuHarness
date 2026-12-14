@@ -817,6 +817,9 @@ pub struct RunPanel {
     /// The run log's serial at its start ([`RunLog::serial`]): its rows
     /// are the ones from here on (a pause for the chat folds them).
     pub log_from: usize,
+    /// Once reaped: its exit code and the name of the signal that ended
+    /// it, if one did.
+    pub status: Option<(Option<i32>, Option<String>)>,
 }
 
 /// An `external` hand-off waiting for its response file.
@@ -2437,6 +2440,7 @@ impl App {
             pending: pending.clone(),
             collect: asks::Collected::default(),
             log_from: self.runlog.serial(),
+            status: None,
         });
         self.notice = None;
         // Who allowed it (docs/RUN-LOG-DESIGN.md §2): a dialog's button, or
@@ -2714,6 +2718,7 @@ impl App {
             }
             self.last_ended = Some(ended);
             run.exit = Some(text);
+            run.status = Some((status.code(), signal.clone()));
             self.last = Some(run.narrator.last(
                 status.code(),
                 signal.as_deref(),
@@ -4614,6 +4619,8 @@ impl App {
             }
             (Purpose::RunPlan(pieces), Choice::Run) => {
                 self.plan_run_start(pieces, plan_run::RunChoice::Accept);
+                // It writes outside the project only where its dialog said.
+                self.plan_run_consent_shown(&confirm.body);
                 Command::None
             }
             (Purpose::RunPlan(pieces), Choice::RunLeave) => {

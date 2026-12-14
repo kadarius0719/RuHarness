@@ -17,7 +17,9 @@
 //! stops for the person, for what the run itself cannot go past, and after
 //! three pieces in a row not moved. A run that chose Accept ends with the
 //! one Re-check of the pieces not yet checked on the program as it now
-//! stands, when the cockpit says some need it.
+//! stands, when the cockpit says some need it; when it accepted a piece
+//! itself and the program is then finished, it checks the program on real
+//! inputs and writes it to the folder its dialog named (`finish`).
 //!
 //! Every piece gets a fresh chat (step (b) of "Going on"): whatever state
 //! the last piece left the chat in — mid-turn, a try unanswered, silent,
@@ -474,6 +476,72 @@ struct Recheck {
     started: bool,
 }
 
+/// What the run may write outside the project at its end: decided when
+/// its dialog was confirmed, from what that dialog said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Consent {
+    /// The dialog said the program is written to this folder under this
+    /// name: the run writes it there, and nowhere else.
+    Named {
+        /// The folder, absolute.
+        folder: PathBuf,
+        /// The program's name.
+        name: String,
+    },
+    /// The run holds the program's start, but no folder or no name could
+    /// be proposed: nothing is written, and the end line says how to give
+    /// the program its name.
+    NoName,
+    /// The dialog said nothing of writing (the start not in the run, or a
+    /// dialog that did not show the sentence): nothing is written.
+    NotOffered,
+}
+
+/// The run's two steps after its last re-check, once the program is
+/// finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinishStep {
+    /// Check on real inputs.
+    Inputs,
+    /// Write the Rust program to the folder its dialog named.
+    Write,
+}
+
+impl FinishStep {
+    /// The act the step starts.
+    fn act(self) -> Act {
+        match self {
+            FinishStep::Inputs => Act::CheckInputs,
+            FinishStep::Write => Act::WriteProgram,
+        }
+    }
+
+    /// What the status line says while it runs.
+    fn words(self) -> &'static str {
+        match self {
+            FinishStep::Inputs => "checking on real inputs",
+            FinishStep::Write => "writing the Rust program",
+        }
+    }
+}
+
+/// The run's end, once the program is finished: its step in hand and what
+/// the end line will say.
+#[derive(Debug, Clone)]
+struct Finishing {
+    /// The step in hand.
+    step: FinishStep,
+    /// Its command was handed to the loop to spawn.
+    started: bool,
+    /// The last re-check's words (green), said first.
+    recheck: Option<(String, bool)>,
+    /// The sentences the steps said, in order.
+    said: Vec<String>,
+    /// The state they leave: good (written), bad (a run that differs, a
+    /// write that did not match), else neither.
+    state: Option<bool>,
+}
+
 /// A run in hand.
 #[derive(Debug, Clone)]
 pub struct PlanRun {
@@ -553,6 +621,10 @@ pub struct PlanRun {
     accepting: Option<Accepting>,
     /// The end's Re-check in hand.
     recheck: Option<Recheck>,
+    /// What the run may write at its end (its dialog's word).
+    pub finish: Consent,
+    /// The end's steps after the last re-check, in hand.
+    finishing: Option<Finishing>,
     /// The current piece's chat reached the usage limit: when it resets
     /// (seconds since the epoch), if the chat said.
     limit: Option<Option<i64>>,
@@ -775,6 +847,14 @@ impl App {
         let n = run.pieces.len();
         let (at, id, what) = match run.piece() {
             _ if run.recheck.is_some() => (n, None, "the last re-check".to_string()),
+            _ if run.finishing.is_some() => (
+                n,
+                None,
+                run.finishing
+                    .as_ref()
+                    .map_or("", |f| f.step.words())
+                    .to_string(),
+            ),
             Some(id) if run.accepting.is_some() => (run.at + 1, Some(id), "accepting it".into()),
             Some(id) => (
                 run.at + 1,
@@ -856,6 +936,11 @@ impl App {
              they fail). At the end, the pieces not yet checked on the program as it then \
              stands are re-checked."
                 .into(),
+        ]);
+        if let Some(sentence) = self.plan_run_finish_sentence(&self.plan_run_consent(pieces)) {
+            body.push(sentence);
+        }
+        body.extend([
             "l: each green piece waits for your Accept.".into(),
             "Each piece is given at most an hour; one that cannot be moved is left as it is, with \
              the reason, and the run goes on."
@@ -956,6 +1041,10 @@ impl App {
         );
         // Its record says the failure to write it once per run.
         self.plan_record_failed = false;
+        let finish = match choice {
+            RunChoice::Accept => self.plan_run_consent(&shown),
+            RunChoice::LeaveAccepting => Consent::NotOffered,
+        };
         self.plan_run = Some(PlanRun {
             pieces: shown,
             started: runlog::rfc3339_ms(self.runlog.wall_now()),
@@ -986,6 +1075,8 @@ impl App {
             foreign: false,
             accepting: None,
             recheck: None,
+            finish,
+            finishing: None,
             limit: None,
             pause: None,
         });
@@ -1030,7 +1121,11 @@ impl App {
         if let Some(t) = p.chat.as_deref() {
             return !t.permitted && run.spawning.as_deref() == Some(&t.request_id);
         }
-        // Its own Accept of this piece's try, its end's Re-check.
+        // Its own Accept of this piece's try, its end's Re-check, its end's
+        // check on real inputs and write.
+        if let Some(f) = &run.finishing {
+            return f.started && p.act == f.step.act() && p.chat.is_none();
+        }
         if let Some(a) = &run.accepting {
             return a.started
                 && p.act == Act::Accept
@@ -1046,6 +1141,10 @@ impl App {
     /// (its green try waits for the person's Accept); the end's Re-check is
     /// said to be still to do.
     pub(super) fn plan_run_spawn_failed(&mut self, why: &str) {
+        if let Some(f) = self.plan_run.as_ref().and_then(|r| r.finishing.clone()) {
+            self.plan_run_finish_refused(f, &format!("it could not start: {why}"));
+            return;
+        }
         if self.plan_run.as_ref().is_some_and(|r| r.recheck.is_some()) {
             let words = self.recheck_to_do(&format!("it could not start: {why}"));
             self.plan_run_done(Some(words));
@@ -1072,7 +1171,7 @@ impl App {
         if t.permitted || r.continue_asks || !run.sent || run.esc {
             return false;
         }
-        if run.accepting.is_some() || run.recheck.is_some() {
+        if run.accepting.is_some() || run.recheck.is_some() || run.finishing.is_some() {
             return false;
         }
         if run.ask.is_some() || run.act_open || t.gen != run.gen || t.gen != self.chat.gen {
@@ -1461,6 +1560,9 @@ impl App {
         };
         if self.running {
             return Command::None;
+        }
+        if run.finishing.is_some() {
+            return self.plan_run_finish_step(now);
         }
         if run.recheck.is_some() {
             return self.plan_run_recheck_step(now);
@@ -2293,7 +2395,7 @@ impl App {
             Vec::new()
         };
         if behind.is_empty() {
-            self.plan_run_done(None);
+            self.plan_run_finish_or_done(None);
             return;
         }
         self.runlog.push(
@@ -2509,7 +2611,11 @@ impl App {
                 true,
             )
         };
-        self.plan_run_done(Some(words));
+        if words.1 {
+            self.plan_run_finish_or_done(Some(words));
+        } else {
+            self.plan_run_done(Some(words));
+        }
         Command::None
     }
 
@@ -2534,6 +2640,18 @@ impl App {
     /// The run's end: how many went green (or were accepted), which were
     /// not moved, and the end's Re-check (its words, green or not).
     fn plan_run_done(&mut self, recheck: Option<(String, bool)>) {
+        self.plan_run_done_with(recheck, Vec::new(), None);
+    }
+
+    /// [`App::plan_run_done`], the end's steps' sentences (`said`) after
+    /// the re-check's, the state they leave (`state`: good, bad) giving the
+    /// end line its colour.
+    fn plan_run_done_with(
+        &mut self,
+        recheck: Option<(String, bool)>,
+        said: Vec<String>,
+        state: Option<bool>,
+    ) {
         let Some(run) = self.plan_run.take() else {
             return;
         };
@@ -2546,19 +2664,23 @@ impl App {
             "The plan run is done{totals}: {}",
             counted(&count, &run.not_moved)
         );
-        let good = recheck.as_ref().is_none_or(|(_, g)| *g);
+        let good = recheck.as_ref().is_none_or(|(_, g)| *g) && state != Some(false);
         if let Some((words, _)) = &recheck {
             line.push(' ');
             line.push_str(words);
         }
-        self.plan_record_ended(&run, false, &line);
+        for words in &said {
+            line.push(' ');
+            line.push_str(words);
+        }
+        self.plan_record_ended(&run, false, &line, &said);
         let esc = run.esc;
         self.last_not_moved = run.not_moved;
         self.last_spent = run.spent;
         self.last = Some(line.clone());
         self.last_stopped = false;
-        self.last_bad = false;
-        self.last_good = false;
+        self.last_bad = state == Some(false);
+        self.last_good = state == Some(true);
         self.last_waiting = false;
         self.runlog.push(
             runlog::Kind::Cockpit,
@@ -2626,7 +2748,7 @@ impl App {
                 counted(&capitalized(&green_words(run.green.len())), &run.not_moved)
             ),
         };
-        self.plan_record_ended(&run, true, &line);
+        self.plan_record_ended(&run, true, &line, &[]);
         self.last_not_moved = run.not_moved;
         self.last_spent = run.spent;
         self.last = Some(line.clone());
@@ -2650,6 +2772,8 @@ impl App {
         }
     }
 }
+
+mod finish;
 
 #[cfg(test)]
 mod tests;

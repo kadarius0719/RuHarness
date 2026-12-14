@@ -78,6 +78,12 @@ pub struct Ended {
     pub stopped: bool,
     /// Its end line or stop line, as the status line and the diary got it.
     pub words: String,
+    /// What its end said after its pieces once the program was finished —
+    /// the real inputs, the program written — one sentence each; empty
+    /// (and absent from the file) otherwise. A cockpit that does not know
+    /// it ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub end: Vec<String>,
 }
 
 /// The record of the last plan run.
@@ -341,12 +347,19 @@ impl App {
     }
 
     /// The record of `run`, which ended (`stopped`, or reached its end)
-    /// with `words`, written.
-    pub(super) fn plan_record_ended(&mut self, run: &PlanRun, stopped: bool, words: &str) {
+    /// with `words` — its end's sentences `end` among them — written.
+    pub(super) fn plan_record_ended(
+        &mut self,
+        run: &PlanRun,
+        stopped: bool,
+        words: &str,
+        end: &[String],
+    ) {
         let ended = Ended {
             at: runlog::rfc3339_ms(self.runlog.wall_now()),
             stopped,
             words: words.to_string(),
+            end: end.to_vec(),
         };
         let rec = Record::of(run, self.config.tool.clone(), Some(ended));
         self.plan_record_save(rec);
@@ -479,7 +492,12 @@ impl App {
                 rec.in_hand().unwrap_or_default()
             ),
         };
-        let mut lines = vec![head, String::new()];
+        let mut lines = vec![head];
+        // What its end said of the finished program, under the head.
+        if let Some(e) = &rec.ended {
+            lines.extend(e.end.iter().cloned());
+        }
+        lines.push(String::new());
         // What needs you: the green pieces waiting for an Accept, then the
         // pieces not moved — each with what its card says to do now.
         let mut needs: Vec<(&str, &str)> = Vec::new();

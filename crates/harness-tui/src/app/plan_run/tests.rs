@@ -1013,6 +1013,12 @@ fn the_offer_the_menu_item_and_the_dialog() {
             "y: each green piece is accepted at once, through Accept's own checks (not moved if \
              they fail). At the end, the pieces not yet checked on the program as it then \
              stands are re-checked.",
+            &format!(
+                "With y, once the last piece is accepted the program is also checked on real \
+                 inputs and, when every run agrees, written to {} as zopfli_bin (a folder of its \
+                 own, outside this project).",
+                a.shown_path(&beside(&a.config.target), 40)
+            ),
             "l: each green piece waits for your Accept.",
             "Each piece is given at most an hour; one that cannot be moved is left as it is, \
              with the reason, and the run goes on.",
@@ -3661,6 +3667,7 @@ fn the_report_drawn_at_80_columns() {
             piece("u-zlib_container", Outcome::Waiting, None, None, None),
         ],
         ended: Some(Ended {
+            end: Vec::new(),
             at: "2026-09-21T10:53:40.000Z".into(),
             stopped: true,
             words: "The plan run stopped at u-gzip_container after 47 min, $20.58: your Claude \
@@ -4121,6 +4128,7 @@ fn the_report_drawn_with_the_chats_quote() {
             },
         ],
         ended: Some(Ended {
+            end: Vec::new(),
             at: "2026-12-10T10:03:40.000Z".into(),
             stopped: false,
             words: "The plan run reached its end.".into(),
@@ -4457,6 +4465,7 @@ fn the_report_drawn_with_the_models_reason() {
             },
         ],
         ended: Some(Ended {
+            end: Vec::new(),
             at: "2026-12-10T10:21:58.000Z".into(),
             stopped: false,
             words: "The plan run reached its end.".into(),
@@ -4571,4 +4580,811 @@ fn the_run_takes_the_start_last_and_only_once_it_can_move() {
     a.files.units[m].state = crate::files::unit_state(&a.snapshot.units[m]);
     assert_eq!(a.files.units[m].state, UnitState::MovesLast);
     assert!(a.plan_run_pieces().is_empty(), "{:?}", a.plan_run_pieces());
+}
+
+// The run's end once the program is finished (2026-12-14): the real inputs
+// checked and the program written to the folder its dialog named, each act
+// started by the run itself.
+
+use crate::app::plan_run::Consent;
+use crate::app::rust_program_acts::Draft;
+use crate::view::tests::inputs::with_report;
+use crate::view::tests::rust_program::{
+    accept_start, all_in_rust, beside, write_marker, write_record, MAIN,
+};
+
+/// Print `screen` when asked to (reading the drawings by eye).
+fn show(what: &str, screen: &str) {
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== {what} =====\n{screen}");
+    }
+}
+
+/// The folder the run's dialog names for `a`'s copy, as the screen says it
+/// (its home is the copy's parent): `~/harness-tui-…-rust`.
+fn shown_folder(a: &App) -> String {
+    format!(
+        "~/{}",
+        beside(&a.config.target)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+    )
+}
+
+/// A cockpit over zopfli whose chat is live, its home the copy's parent
+/// (paths read `~/…`).
+fn home_app(tag: &str, tmp: &TmpDir) -> (App, PathBuf) {
+    let (mut a, log) = run_app(tag, tmp);
+    a.home = a.config.target.parent().map(Path::to_path_buf);
+    (a, log)
+}
+
+/// A run with `choice` over zopfli's whole queue — the program's start
+/// last, so its dialog names the folder and the name — cut to its first
+/// piece, u-cache; then the start's Rust accepted on disk, as a run that
+/// moved it would leave it.
+fn finishing_run(tag: &str, tmp: &TmpDir, choice: RunChoice) -> (App, PathBuf) {
+    let (mut a, log) = home_app(tag, tmp);
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces.last().map(String::as_str), Some(MAIN));
+    a.plan_run_start(pieces, choice);
+    assert!(a.plan_run.is_some(), "{}", said(&a));
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    accept_start(&a.config.target);
+    (a, log)
+}
+
+/// The program finished as the read after a step finds it: every piece
+/// in Rust (the copy's ledger holds only a few crates, so the tree is set
+/// as a finished project's read sets it).
+fn finished_now(a: &mut App) {
+    all_in_rust(a);
+    assert_eq!(a.program_missing(), None);
+}
+
+/// u-cache goes green and the run accepts it; the program is then
+/// finished, and u001-katajainen not yet checked on it: the run's last
+/// re-check runs and ends green. The next step decides it.
+fn to_the_last_recheck(a: &mut App, log: &Path) {
+    green_piece(a, log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(a, "u-cache", true);
+    finished_now(a);
+    u001_behind(a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let p = spawned(a);
+    assert_eq!(p.act, Act::RecheckBehind);
+    recheck_ends(a, 0);
+    finished_now(a);
+}
+
+/// The check on real inputs ends: its report written (831 runs,
+/// `different` of them differing), its counts, its exit, the read after.
+fn inputs_end(a: &mut App, different: u64) {
+    let _ = with_report(a, |r| {
+        r.counts.identical = 831 - different;
+        r.counts.different = different;
+    });
+    event(
+        a,
+        &format!(
+            r#"{{"k":"inputs-check","runs":831,"identical":{},"identical_both_error":0,"skipped":0,"different":{different},"linked":true,"path":"x"}}"#,
+            831 - different
+        ),
+    );
+    let code = if different == 0 { 0 } else { 10 };
+    event(a, &format!(r#"{{"k":"result","exit":{code}}}"#));
+    reaped(a, code);
+    finished_now(a);
+}
+
+/// The write ends with `code` after `events`; written (exit 0): its folder
+/// and the project's record of it as the command leaves them.
+fn write_ends(a: &mut App, code: i32, events: &[String]) {
+    for e in events {
+        event(a, e);
+    }
+    if code == 0 {
+        let root = a.config.target.clone();
+        write_marker(&beside(&root), "zopfli_bin");
+        write_record(&root, &beside(&root), "zopfli_bin", false, 0);
+    }
+    event(a, &format!(r#"{{"k":"result","exit":{code}}}"#));
+    reaped(a, code);
+    finished_now(a);
+}
+
+/// The events of a write that wrote `folder`.
+fn written_events(folder: &Path) -> Vec<String> {
+    vec![
+        r#"{"k":"export-check","name":"whole-program:text","passed":true,"detail":"same"}"#.into(),
+        format!(
+            r#"{{"k":"export","dir":"{}","name":"zopfli_bin","pieces":2,"files":["Cargo.toml"],"replaced":0}}"#,
+            folder.display()
+        ),
+    ]
+}
+
+/// The write's command: exactly the folder and the name the dialog named.
+fn assert_write_argv(a: &App, p: &Pending) {
+    let argv = crate::app::tests::strs(&p.argv);
+    let folder = beside(&a.config.target).display().to_string();
+    assert_eq!(
+        argv,
+        [
+            crate::app::tests::HARNESS.to_string(),
+            "--json".into(),
+            "export".into(),
+            "--to".into(),
+            folder,
+            "--name".into(),
+            "zopfli_bin".into(),
+            format!("--target={}", a.config.target.display()),
+        ]
+    );
+}
+
+/// The screen's row that shows the run's line, drawn at 80 columns.
+fn run_row(a: &mut App) -> String {
+    let screen = status_drawn(a, 80);
+    show("the screen while the run's end runs, 80 columns", &screen);
+    screen
+        .lines()
+        .find(|l| l.contains("Running the plan") || l.contains("Piece 1 of 1"))
+        .unwrap_or_else(|| panic!("no run line:\n{screen}"))
+        .to_string()
+}
+
+/// The end line drawn at 80 columns, and the colour of its words.
+fn last_drawn(a: &mut App) -> (String, Option<ratatui::style::Color>) {
+    a.notice = None;
+    let buffer = crate::view::tests::render(a, 80, 24);
+    let screen = crate::view::tests::text(&buffer);
+    show("the screen after the run, 80 columns", &screen);
+    let line = screen
+        .lines()
+        .find(|l| l.contains("The plan run is done"))
+        .unwrap_or_else(|| panic!("no end line:\n{screen}"))
+        .to_string();
+    let colour = (0..buffer.area.height).find_map(|y| {
+        crate::view::tests::runs(&buffer, y)
+            .into_iter()
+            .find(|r| r.text.contains("The plan run is done"))
+            .map(|r| r.fg)
+    });
+    (line, colour)
+}
+
+/// The report that opened by itself at the run's end, drawn at 80
+/// columns.
+fn report_drawn(a: &mut App) -> String {
+    assert!(
+        matches!(&a.mode, Mode::Explain { title, .. } if title == plan_report::TITLE),
+        "{:?}",
+        a.mode
+    );
+    a.notice = None;
+    screen_of(a, 80, 30)
+}
+
+/// The foreground of a theme role.
+fn fg_of(role: crate::theme::Role) -> Option<ratatui::style::Color> {
+    Some(
+        crate::theme::style(role)
+            .fg
+            .unwrap_or(ratatui::style::Color::Reset),
+    )
+}
+
+/// The opening dialog: its sentence about the end, with the folder and the
+/// name, only when the run holds the program's start and both are known —
+/// drawn at 80 columns, its buttons whole; never for a queue without the
+/// start, nor when no name (or no folder) can be proposed. Its Run keeps
+/// that folder and name; a dialog that did not say them leaves nothing to
+/// write; l never writes.
+#[test]
+fn the_dialog_names_the_folder_only_when_the_run_can_finish_the_program() {
+    let tmp = TmpDir::new("plan-fin-dialog");
+    let (mut a, _log) = home_app("plan-fin-dialog", &tmp);
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces.last().map(String::as_str), Some(MAIN));
+    let sentence = format!(
+        "With y, once the last piece is accepted the program is also checked on real inputs \
+         and, when every run agrees, written to {} as zopfli_bin (a folder of its own, outside \
+         this project).",
+        a.shown_path(&beside(&a.config.target), 40)
+    );
+    let body = a.plan_run_body(&pieces);
+    assert!(body[2].starts_with("y: each green piece"), "{body:#?}");
+    assert_eq!(body[3], sentence, "{body:#?}");
+    // Drawn at 80 columns.
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    press(&mut a, KeyCode::Char(' '));
+    assert!(matches!(a.mode, Mode::Dialog(_)), "{}", said(&a));
+    for (w, h) in [(80u16, 24u16), (80, 30)] {
+        let screen = screen_of(&mut a, w, h);
+        show(&format!("the dialog with the folder, {w}x{h}"), &screen);
+        assert!(
+            screen.contains(
+                "[ Cancel  Esc ] [ Run and accept green pieces  y ] [ Run, I accept  l ]"
+            ),
+            "{screen}"
+        );
+        assert!(
+            boxed(&screen, "Run the plan?").contains(&sentence),
+            "{screen}"
+        );
+        assert!(!screen.contains("harness "), "{screen}");
+    }
+    // y: the run keeps that folder and that name.
+    arm(&mut a);
+    press(&mut a, KeyCode::Char('y'));
+    assert_eq!(
+        a.plan_run.as_ref().map(|r| r.finish.clone()),
+        Some(Consent::Named {
+            folder: beside(&a.config.target),
+            name: "zopfli_bin".into()
+        })
+    );
+    // A dialog that did not say it: nothing to write.
+    a.plan_run_consent_shown(&body[..3]);
+    assert_eq!(
+        a.plan_run.as_ref().map(|r| r.finish.clone()),
+        Some(Consent::NotOffered)
+    );
+    // l: nothing is ever written.
+    let tmp = TmpDir::new("plan-fin-dialog-l");
+    let (a, _log) = finishing_run("plan-fin-dialog-l", &tmp, RunChoice::LeaveAccepting);
+    assert_eq!(a.plan_run.as_ref().unwrap().finish, Consent::NotOffered);
+    // A queue without the start: no sentence.
+    let tmp = TmpDir::new("plan-fin-dialog-2");
+    let (mut a, _log) = home_app("plan-fin-dialog-2", &tmp);
+    let body = a.plan_run_body(&["u-cache".into(), "u-hash".into()]);
+    assert!(!body.iter().any(|l| l.starts_with("With y")), "{body:#?}");
+    // No name can be proposed: no sentence; the run says how to name it.
+    a.snapshot.facts = None;
+    assert_eq!(a.write_defaults().name, None);
+    let pieces = a.plan_run_pieces();
+    let body = a.plan_run_body(&pieces);
+    assert!(!body.iter().any(|l| l.starts_with("With y")), "{body:#?}");
+    assert_eq!(a.plan_run_consent(&pieces), Consent::NoName);
+    // No folder can be proposed: the same.
+    let tmp = TmpDir::new("plan-fin-dialog-3");
+    let (mut a, _log) = home_app("plan-fin-dialog-3", &tmp);
+    a.snapshot.rust_program.proposed_folder = None;
+    let pieces = a.plan_run_pieces();
+    assert!(!a
+        .plan_run_body(&pieces)
+        .iter()
+        .any(|l| l.starts_with("With y")));
+    assert_eq!(a.plan_run_consent(&pieces), Consent::NoName);
+    // Without the whole-program check, the real inputs are not promised.
+    let tmp = TmpDir::new("plan-fin-dialog-4");
+    let (a, _log) = home_app("plan-fin-dialog-4", &tmp);
+    let toml = a.config.config_file();
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        text.replace("[oracle.whole_program]", "[oracle.not_whole]"),
+    )
+    .unwrap();
+    let body = a.plan_run_body(&a.plan_run_pieces());
+    assert!(
+        body.contains(&format!(
+            "With y, once the last piece is accepted the program is also written to {} as \
+             zopfli_bin (a folder of its own, outside this project).",
+            a.shown_path(&beside(&a.config.target), 40)
+        )),
+        "{body:#?}"
+    );
+}
+
+/// The whole way: the last piece accepted, the last re-check green; the
+/// run checks the program on real inputs itself (exactly the act's own
+/// command), every run agrees; it writes the program itself to the folder
+/// and under the name its dialog named; written. The status line at each
+/// step, the diary, the end line in the good colour, the Next step after.
+#[test]
+fn the_run_checks_the_real_inputs_and_writes_the_program() {
+    let tmp = TmpDir::new("plan-fin-all");
+    let (mut a, log) = finishing_run("plan-fin-all", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    let want = a.act_argv(Act::CheckInputs, None, None, None).unwrap().argv;
+    // The re-check decided: the check on real inputs is next.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 1 — checking on real inputs · 1 accepted · 0 not moved · \
+         Esc stops after this step"
+    );
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::CheckInputs);
+    assert!(p.chat.is_none());
+    assert_eq!(p.argv, want);
+    let row = run_row(&mut a);
+    show("status: checking on real inputs, 80 columns", &row);
+    assert!(row.contains("checking on real inputs"), "{row}");
+    a.log_pass();
+    assert!(logged(
+        &a,
+        "the plan run: the program is finished — it checks the whole program on real inputs"
+    ));
+    assert!(logged(&a, "the plan run confirmed: Check on real inputs"));
+    assert!(logged(
+        &a,
+        "Check on real inputs — started (allowed by the plan run you confirmed)"
+    ));
+    inputs_end(&mut a, 0);
+    // Every run agrees: the write is next.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "{}", last(&a));
+    assert!(logged(
+        &a,
+        "the plan run: on real inputs, 831 real-input runs agree with the C"
+    ));
+    assert_eq!(
+        status(&a),
+        "Running the plan: piece 1 of 1 — writing the Rust program · 1 accepted · 0 not moved · \
+         Esc stops after this step"
+    );
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::WriteProgram);
+    assert_write_argv(&a, &p);
+    let row = run_row(&mut a);
+    show("status: writing the Rust program, 80 columns", &row);
+    assert!(row.contains("writing the Rust program"), "{row}");
+    a.log_pass();
+    let folder = shown_folder(&a);
+    assert!(logged(
+        &a,
+        &format!("the plan run: it writes the Rust program to {folder} as zopfli_bin")
+    ));
+    assert!(logged(&a, "the plan run confirmed: Write the Rust program"));
+    assert!(logged(
+        &a,
+        "Write the Rust program — started (allowed by the plan run you confirmed)"
+    ));
+    let to = beside(&a.config.target);
+    write_ends(&mut a, 0, &written_events(&to));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    let end = format!(
+        "The plan run is done: 1 piece is in Rust and accepted. The last re-check is green: \
+         u001-katajainen is checked on the program as it now stands. 831 real-input runs agree \
+         with the C. The program is written to {folder}: build it there with cargo build \
+         --release."
+    );
+    assert_eq!(last(&a), end);
+    assert!(logged(&a, &end));
+    assert!(logged(
+        &a,
+        &format!(
+            "the plan run: The program is written to {folder}: build it there with cargo build \
+             --release."
+        )
+    ));
+    assert!(a.last_good && !a.last_bad);
+    // The record keeps the end's sentences (an optional field); read back
+    // after a restart, the card says them again.
+    let written =
+        format!("The program is written to {folder}: build it there with cargo build --release.");
+    assert_eq!(
+        record_file(&a)["ended"]["end"],
+        json!(["831 real-input runs agree with the C.", written.clone()])
+    );
+    let again = plan_report::read(&a.config.target, None).unwrap();
+    assert_eq!(
+        again.ended.as_ref().map(|e| e.end.clone()),
+        Some(vec![
+            "831 real-input runs agree with the C.".to_string(),
+            written
+        ])
+    );
+    // Its report opens by itself: the end's sentences under its head,
+    // whole at 80 columns (the end line is cut there).
+    let screen = report_drawn(&mut a);
+    show("the report after the run, 80 columns", &screen);
+    let words = boxed(&screen, plan_report::TITLE);
+    assert!(
+        words.contains(&format!(
+            "831 real-input runs agree with the C. The program is written to {folder}: build \
+             it there with cargo build --release."
+        )),
+        "{screen}"
+    );
+    a.mode = Mode::Normal;
+    let (line, colour) = last_drawn(&mut a);
+    show("the end line, 80 columns", &line);
+    assert_eq!(colour, fg_of(crate::theme::Role::Good));
+    // The Next step reads as it would anyway: neither act is offered
+    // (this copy's next step is its speed's), and the finished line ends
+    // with the folder.
+    let next = a.next_step().unwrap();
+    show("the Next step after the run", &next.line());
+    assert!(
+        !next.text.contains("real inputs") && !next.text.contains("Write the Rust program"),
+        "{next:?}"
+    );
+    let done = a.tool_done();
+    show("the finished line after the run", &done);
+    assert!(
+        done.ends_with(&format!(
+            "831 real-input runs agree with the C; written to {folder}"
+        )),
+        "{done}"
+    );
+    assert!(!last(&a).contains("harness "), "{}", last(&a));
+}
+
+/// Some real-input runs differ: the write is never started; the end line
+/// says how many, in the failing colour; the Next step is the Inputs row's.
+#[test]
+fn real_inputs_that_differ_leave_the_program_unwritten() {
+    let tmp = TmpDir::new("plan-fin-differ");
+    let (mut a, log) = finishing_run("plan-fin-differ", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::CheckInputs);
+    inputs_end(&mut a, 3);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece is in Rust and accepted. The last re-check is green: \
+         u001-katajainen is checked on the program as it now stands. 3 of 831 real-input runs \
+         differ: the program was not written."
+    );
+    assert!(a.last_bad);
+    let screen = report_drawn(&mut a);
+    show("the report, real inputs differ, 80 columns", &screen);
+    assert!(
+        boxed(&screen, plan_report::TITLE)
+            .contains("3 of 831 real-input runs differ: the program was not written."),
+        "{screen}"
+    );
+    a.mode = Mode::Normal;
+    let (line, colour) = last_drawn(&mut a);
+    show("the end line, real inputs differ, 80 columns", &line);
+    assert_eq!(colour, fg_of(crate::theme::Role::Bad));
+    assert!(!a
+        .runlog
+        .events
+        .iter()
+        .any(|e| e.words.starts_with("Write the Rust program")));
+    let next = a.next_step().unwrap();
+    show("the Next step, real inputs differ", &next.line());
+    assert_eq!(next.text, "3 runs differ on real inputs — open them");
+}
+
+/// The write that does not match (exit 10: a sample that differs, then a
+/// build that fails) and the write refused (exit 1): the end line in the
+/// act's own words — the failing colour for a result, the refusal with its
+/// way out — and the Next step stays the write, where the folder can be
+/// changed.
+#[test]
+fn a_write_that_does_not_hold_is_said_with_the_way_out() {
+    for (tag, code, events, words, bad) in [
+        (
+            "plan-fin-sample",
+            10,
+            vec![r#"{"k":"export-check","name":"whole-program:text","passed":false,"detail":"stdout differs"}"#.to_string()],
+            "The program was not written: it differs from the C on a sample.",
+            true,
+        ),
+        (
+            "plan-fin-build",
+            10,
+            vec![r#"{"k":"export-failed","words":"the exported folder does not build with cargo, so nothing was written: x"}"#.to_string()],
+            "The program was not written: it does not build with cargo.",
+            true,
+        ),
+        (
+            "plan-fin-refused",
+            1,
+            vec![r#"{"k":"error","kind":"refused","message":"export: the folder holds files this harness did not write; choose another folder"}"#.to_string()],
+            "The program was not written: the folder holds files this harness did not write; \
+             choose another folder — Space on the tool row lets you choose another folder.",
+            false,
+        ),
+    ] {
+        let tmp = TmpDir::new(tag);
+        let (mut a, log) = finishing_run(tag, &tmp, RunChoice::Accept);
+        to_the_last_recheck(&mut a, &log);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+        inputs_end(&mut a, 0);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+        write_ends(&mut a, code, &events);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(a.plan_run.is_none(), "{tag}");
+        assert!(
+            last(&a).ends_with(&format!("831 real-input runs agree with the C. {words}")),
+            "{tag}: {}",
+            last(&a)
+        );
+        assert_eq!(a.last_bad, bad, "{tag}");
+        assert!(!a.last_good, "{tag}");
+        let screen = report_drawn(&mut a);
+        show(&format!("the report, {tag}, 80 columns"), &screen);
+        assert!(
+            boxed(&screen, plan_report::TITLE).contains(words),
+            "{tag}:\n{screen}"
+        );
+        a.mode = Mode::Normal;
+        let (line, colour) = last_drawn(&mut a);
+        show(&format!("the end line, {tag}, 80 columns"), &line);
+        let want = if bad {
+            crate::theme::Role::Bad
+        } else {
+            crate::theme::Role::Status
+        };
+        assert_eq!(colour, fg_of(want), "{tag}");
+        let next = a.next_step().unwrap();
+        assert_eq!(next.text, "Write the Rust program to a folder", "{tag}");
+        assert_eq!(next.action, Some(Action::Act(Act::WriteProgram)), "{tag}");
+    }
+}
+
+/// The real inputs already checked on the program as it now stands, every
+/// run agreeing: no new check; the write comes straight after the re-check.
+#[test]
+fn real_inputs_already_agreeing_go_straight_to_the_write() {
+    let tmp = TmpDir::new("plan-fin-agreed");
+    let (mut a, log) = finishing_run("plan-fin-agreed", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    // The report written since, up to date: the read sees it.
+    let _ = with_report(&a, |_| {});
+    a.request_load(LoadWhy::Tick);
+    assert!(a.load_now());
+    finished_now(&mut a);
+    assert_eq!(a.snapshot.inputs.row(), crate::inputs::Row::Agree);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(logged(
+        &a,
+        "the plan run: the real inputs already agree — 831 real-input runs agree with the C"
+    ));
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::WriteProgram, "no new check");
+    assert_write_argv(&a, &p);
+    let to = beside(&a.config.target);
+    write_ends(&mut a, 0, &written_events(&to));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(
+        last(&a).ends_with(&format!(
+            "831 real-input runs agree with the C. The program is written to {}: build it there \
+             with cargo build --release.",
+            shown_folder(&a)
+        )),
+        "{}",
+        last(&a)
+    );
+}
+
+/// A folder typed on the Program row while the run went on: the run writes
+/// to the folder its dialog named, never to the one typed. A run whose
+/// dialog named no folder writes nothing.
+#[test]
+fn the_run_writes_only_where_its_dialog_said() {
+    let tmp = TmpDir::new("plan-fin-folder");
+    let (mut a, log) = finishing_run("plan-fin-folder", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    a.write_draft = Some(Draft {
+        folder: Some(PathBuf::from("/somewhere/else")),
+        name: Some("other".into()),
+    });
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    inputs_end(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let p = spawned(&mut a);
+    assert_write_argv(&a, &p);
+    // The person's typed values are theirs still.
+    assert_eq!(
+        a.write_draft.as_ref().and_then(|d| d.name.clone()),
+        Some("other".into())
+    );
+    // A run whose dialog did not name a folder writes nothing: the Next
+    // step offers it.
+    let tmp = TmpDir::new("plan-fin-folder-2");
+    let (mut a, log) = finishing_run("plan-fin-folder-2", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().finish = Consent::NotOffered;
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    inputs_end(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).ends_with("831 real-input runs agree with the C."),
+        "{}",
+        last(&a)
+    );
+    assert_eq!(
+        a.next_step().unwrap().text,
+        "Write the Rust program to a folder"
+    );
+    // No name could be proposed when it started: said, nothing written.
+    let tmp = TmpDir::new("plan-fin-folder-3");
+    let (mut a, log) = finishing_run("plan-fin-folder-3", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().finish = Consent::NoName;
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    inputs_end(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).ends_with(
+            "831 real-input runs agree with the C. Give the program its name on the Program row \
+             to write it."
+        ),
+        "{}",
+        last(&a)
+    );
+}
+
+/// Esc: before the check on real inputs starts, nothing starts; during it,
+/// the check finishes and the write is not started; during the write, it
+/// finishes and is said.
+#[test]
+fn esc_stops_the_end_after_the_step_in_hand() {
+    // Before the check on real inputs.
+    let tmp = TmpDir::new("plan-fin-esc-1");
+    let (mut a, log) = finishing_run("plan-fin-esc-1", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    a.plan_run_esc();
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing starts");
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).ends_with("checked on the program as it now stands."),
+        "{}",
+        last(&a)
+    );
+    assert_eq!(
+        a.next_step().unwrap().text,
+        "check the whole program on real inputs"
+    );
+    // During the check: it finishes, the write is not started.
+    let tmp = TmpDir::new("plan-fin-esc-2");
+    let (mut a, log) = finishing_run("plan-fin-esc-2", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    a.plan_run_esc();
+    let row = run_row(&mut a);
+    show("status: checking on real inputs, Esc pressed", &row);
+    assert!(row.contains("stopping"), "{row}");
+    inputs_end(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).ends_with("831 real-input runs agree with the C."),
+        "{}",
+        last(&a)
+    );
+    assert_eq!(
+        a.next_step().unwrap().text,
+        "Write the Rust program to a folder"
+    );
+    // During the write: it finishes and is said.
+    let tmp = TmpDir::new("plan-fin-esc-3");
+    let (mut a, log) = finishing_run("plan-fin-esc-3", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    inputs_end(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+    a.plan_run_esc();
+    let to = beside(&a.config.target);
+    write_ends(&mut a, 0, &written_events(&to));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).contains("The program is written to"),
+        "{}",
+        last(&a)
+    );
+}
+
+/// No step of the end was started.
+fn no_end_step(a: &App) {
+    assert!(a.plan_run.is_none(), "{}", last(a));
+    assert!(
+        !a.runlog.events.iter().any(|e| e
+            .words
+            .starts_with("the plan run: the program is finished")
+            || e.words.starts_with("Check on real inputs")
+            || e.words.starts_with("Write the Rust program")),
+        "{:#?}",
+        a.runlog.events.iter().map(|e| &e.words).collect::<Vec<_>>()
+    );
+}
+
+/// Neither step starts after a run with l, a run that accepted nothing, a
+/// red last re-check, a stop by Esc or by three pieces in a row not moved:
+/// the end is as before.
+#[test]
+fn only_a_run_that_finished_the_program_goes_on() {
+    // With l: the green piece waits; nothing more.
+    let tmp = TmpDir::new("plan-fin-l");
+    let (mut a, log) = finishing_run("plan-fin-l", &tmp, RunChoice::LeaveAccepting);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    finished_now(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    no_end_step(&a);
+    assert_eq!(
+        last(&a),
+        "The plan run is done: 1 piece went green and waits for your Accept."
+    );
+    // Accepted nothing (its Accept did not hold).
+    let tmp = TmpDir::new("plan-fin-none");
+    let (mut a, log) = finishing_run("plan-fin-none", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", false);
+    finished_now(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    no_end_step(&a);
+    assert!(
+        last(&a).starts_with("The plan run is done: no piece was accepted"),
+        "{}",
+        last(&a)
+    );
+    // A red last re-check.
+    let tmp = TmpDir::new("plan-fin-red");
+    let (mut a, log) = finishing_run("plan-fin-red", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    finished_now(&mut a);
+    u001_behind(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::RecheckBehind);
+    recheck_ends(&mut a, 10);
+    finished_now(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    no_end_step(&a);
+    assert!(
+        last(&a).contains("The last re-check did not finish"),
+        "{}",
+        last(&a)
+    );
+    // Esc during the piece's Accept: the run stops after it.
+    let tmp = TmpDir::new("plan-fin-esc-stop");
+    let (mut a, log) = finishing_run("plan-fin-esc-stop", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let p = spawned(&mut a);
+    assert_eq!(p.act, Act::Accept);
+    a.plan_run_esc();
+    event(
+        &mut a,
+        &format!(r#"{{"k":"promote","unit":"u-cache","attempt":"{TRY}","result":"verified"}}"#),
+    );
+    promoted(&a, "u-cache", TRY);
+    recheck_ends(&mut a, 0);
+    finished_now(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    no_end_step(&a);
+    assert!(last(&a).contains("you pressed Esc"), "{}", last(&a));
+    // Three pieces in a row not moved: the run stops.
+    let tmp = TmpDir::new("plan-fin-three");
+    let (mut a, _log) = finishing_run("plan-fin-three", &tmp, RunChoice::Accept);
+    a.plan_run.as_mut().unwrap().pieces = vec!["u-cache".into(), "u-hash".into(), "u-lz77".into()];
+    for _ in 0..2 {
+        nothing_asked(&mut a);
+    }
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+    turn_ends(&mut a);
+    finished_now(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "decided");
+    no_end_step(&a);
+    assert!(last(&a).contains("three pieces in a row"), "{}", last(&a));
 }

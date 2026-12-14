@@ -642,6 +642,30 @@ impl Narrator {
         self.inputs
     }
 
+    /// Why a refused run was refused, in the screen's words: its error's
+    /// message (else its last line), without the command's own prefix for a
+    /// real-inputs check or a write of the Rust program.
+    pub fn refusal(&self) -> String {
+        let why = self
+            .error
+            .as_ref()
+            .filter(|(k, _)| k != "awaiting")
+            .map(|(_, m)| m.clone())
+            .or_else(|| self.last_message.clone())
+            .unwrap_or_else(|| "exit 1".into());
+        match self.subcommand.as_str() {
+            "inputs" => crate::inputs::message_words(&why),
+            "export" => crate::rust_program::refusal_words(&why),
+            _ => why,
+        }
+    }
+
+    /// How a reaped run ended, in words: [`Narrator::last`]'s outcome,
+    /// without the label and the time.
+    pub fn outcome_words(&self, code: Option<i32>, signal: Option<&str>) -> String {
+        self.outcome(self.ending(code, signal), code, signal)
+    }
+
     /// How a run ended, in words (the idle line's, after the label).
     fn outcome(&self, ending: Ending, code: Option<i32>, signal: Option<&str>) -> String {
         if let (Ending::Done | Ending::Red, Some(c)) = (ending, &self.inputs) {
@@ -671,22 +695,7 @@ impl Narrator {
                 "Refused: another command is changing this project ({}) — nothing was done",
                 self.locked_by.as_deref().unwrap_or("another command")
             ),
-            Ending::Refused => {
-                let why = self
-                    .error
-                    .as_ref()
-                    .filter(|(k, _)| k != "awaiting")
-                    .map(|(_, m)| m.clone())
-                    .or_else(|| self.last_message.clone())
-                    .unwrap_or_else(|| "exit 1".into());
-                if self.subcommand == "inputs" {
-                    return format!("Refused: {}", crate::inputs::message_words(&why));
-                }
-                if self.subcommand == "export" {
-                    return format!("Refused: {}", crate::rust_program::refusal_words(&why));
-                }
-                format!("Refused: {why}")
-            }
+            Ending::Refused => format!("Refused: {}", self.refusal()),
             Ending::Stopped => match signal {
                 Some(sig) => format!("Stopped ({sig})"),
                 None => "Stopped".into(),

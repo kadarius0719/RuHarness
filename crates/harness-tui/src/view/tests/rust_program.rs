@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 /// zopfli's piece holding `main`.
-const MAIN: &str = "u-zopfli_bin";
+pub(crate) const MAIN: &str = "u-zopfli_bin";
 
 /// Print `screen` when asked to (reading the drawings by eye).
 fn show(what: &str, screen: &str) {
@@ -46,7 +46,7 @@ fn plain_words(screen: &str) {
 }
 
 /// The folder a first write proposes for `root`: beside it, `-rust`.
-fn beside(root: &Path) -> PathBuf {
+pub(crate) fn beside(root: &Path) -> PathBuf {
     let mut name = root.file_name().unwrap().to_os_string();
     name.push("-rust");
     root.parent().unwrap().join(name)
@@ -54,7 +54,7 @@ fn beside(root: &Path) -> PathBuf {
 
 /// The program's start accepted on disk, its crate in place (as the
 /// real-inputs tests make a finished program).
-fn accept_start(root: &Path) {
+pub(crate) fn accept_start(root: &Path) {
     let ledger = Ledger::new(root);
     let plan = ledger.plan_path();
     harness_core::plan::set_oracle_table_if_absent(
@@ -74,7 +74,7 @@ fn accept_start(root: &Path) {
 /// A record of a write of `root`'s program to `folder` as `name`, from
 /// the crates as they are now; `older` crates recorded with another digest
 /// (changed since), `gone` more pieces it knew that are no longer in Rust.
-fn write_record(root: &Path, folder: &Path, name: &str, older: bool, gone: usize) {
+pub(crate) fn write_record(root: &Path, folder: &Path, name: &str, older: bool, gone: usize) {
     let ledger = Ledger::new(root);
     let now = ex::digests_now(&ledger).unwrap();
     let digest = |d: &str| {
@@ -113,7 +113,7 @@ fn write_record(root: &Path, folder: &Path, name: &str, older: bool, gone: usize
 }
 
 /// `folder` holding a written program `name`'s marker.
-fn write_marker(folder: &Path, name: &str) {
+pub(crate) fn write_marker(folder: &Path, name: &str) {
     std::fs::create_dir_all(folder).unwrap();
     let marker = Marker {
         schema: ex::SCHEMA_NAME.into(),
@@ -134,7 +134,7 @@ fn write_marker(folder: &Path, name: &str) {
 
 /// Every piece in Rust as the tree has it (done, and verified in the plan),
 /// the start among them.
-fn all_in_rust(app: &mut App) {
+pub(crate) fn all_in_rust(app: &mut App) {
     for (u, info) in app
         .snapshot
         .units
