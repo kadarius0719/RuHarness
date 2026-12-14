@@ -3323,7 +3323,7 @@ status:   attempts: 1 (1 bound to current source) [a-<12hex>:external:green]
 status: u-decode [pending] plan=fresh verdict=no verdict
 status: u-encode [pending] plan=fresh verdict=no verdict
 status: u-version [pending] plan=fresh verdict=no verdict
-status: u-lzg [pending] holds main — stays C in this version plan=fresh verdict=no verdict
+status: u-lzg [pending] holds main — moves last, when every other piece is in Rust plan=fresh verdict=no verdict
 status: the program as it stands: 1 of 5 pieces in Rust (u-lzg holds main)
 ```
 
@@ -4141,7 +4141,7 @@ status: u-decode [pending] plan=fresh verdict=no verdict
 status: u-encode [pending] plan=fresh verdict=no verdict
 status: u-version [verified] plan=fresh verdict=green (fresh)
 status:   attempts: 1 (1 bound to current source) [a-<12hex>:external:green]
-status: u-lzg [pending] holds main — stays C in this version plan=fresh verdict=no verdict
+status: u-lzg [pending] holds main — moves last, when every other piece is in Rust plan=fresh verdict=no verdict
 status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 ```
 
@@ -4606,7 +4606,7 @@ status: u-encode [verified] plan=fresh verdict=green (fresh)
 status:   attempts: 1 (1 bound to current source) [a-<12hex>:external:green]
 status: u-version [verified] plan=fresh verdict=green (fresh)
 status:   attempts: 1 (1 bound to current source) [a-<12hex>:external:green]
-status: u-lzg [pending] holds main — stays C in this version plan=fresh verdict=no verdict
+status: u-lzg [pending] holds main — moves last, when every other piece is in Rust plan=fresh verdict=no verdict
 status: the program as it stands: 3 of 5 pieces in Rust (u-lzg holds main)
 ```
 
@@ -5566,7 +5566,7 @@ status: u-decode [pending] plan=fresh verdict=no verdict
 status: u-encode [pending] plan=fresh verdict=no verdict
 status: u-version [verified] plan=fresh verdict=green (fresh) features=current
 status:   attempts: 1 (1 bound to current source) [a-<12hex>:external:green]
-status: u-lzg [pending] holds main — stays C in this version plan=fresh verdict=no verdict
+status: u-lzg [pending] holds main — moves last, when every other piece is in Rust plan=fresh verdict=no verdict
 status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 ```
 
@@ -7074,7 +7074,7 @@ status: u-checksum [pending] plan=fresh verdict=no verdict
 status: u-encode [pending] plan=fresh verdict=no verdict
 status: u-version [verified] plan=SOURCE-STALE verdict=green (STALE: source)  << CONTRADICTION: status and verdict evidence disagree
 status:   attempts: 1 (0 bound to current source) [a-<12hex>:external:green]
-status: u-lzg [pending] holds main — stays C in this version plan=fresh verdict=no verdict
+status: u-lzg [pending] holds main — moves last, when every other piece is in Rust plan=fresh verdict=no verdict
 status: the program as it stands: 1 of 4 pieces in Rust (u-lzg holds main)
 ```
 

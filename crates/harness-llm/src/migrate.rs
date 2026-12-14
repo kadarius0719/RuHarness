@@ -610,6 +610,8 @@ std::io::stdout and std::io::stderr are the program's own streams. Arguments and
 are bytes and need not be UTF-8: read an argument with std::ffi::CStr and \
 std::os::unix::ffi::OsStrExt, and never turn bytes into a String where the C keeps them as \
 bytes. std::net and std::env stay banned; of std::process only std::process::exit may be used.
+- The C library's text for an error number (strerror, perror) is what std::io::Error prints \
+before its ` (os error N)` ending: take the text from there, never from memory.
 - Whatever is written through Rust's standard output must be flushed before `main` returns and \
 before any exit: the C library ends the program and does not flush Rust's buffer.
 - The exit code is `main`'s return value. Where the C calls exit(n), flush standard output, then \
