@@ -11442,7 +11442,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // With the chat on, the tool row offers the plan run; the piece by
         // hand with it off (docs/RUN-THE-PLAN-DESIGN.md).
         let next = app.next_step().expect("a Next step");
-        assert_eq!(next.text, "Run the plan — 9 pieces, one after another");
+        assert_eq!(next.text, "Run the plan — 10 pieces, one after another");
         app.chat_on = false;
         let next = app.next_step().expect("a Next step");
         assert!(

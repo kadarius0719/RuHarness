@@ -673,11 +673,16 @@ impl App {
         pieces
     }
 
-    /// The piece holding `main`, when a run takes it, last (after `others`,
-    /// which are then none: it can move only once every other piece is
-    /// accepted): it can move now — before its Rust, nothing in its way —
-    /// and has no green try waiting for the person's Accept. While another
-    /// piece is still C the run does not take it.
+    /// The piece holding `main`, when a run takes it, last (after `others`):
+    /// it can move now, or it will once this run is through — every piece
+    /// still C is one of `others`, which the run moves first, and its judge
+    /// (the whole-program check) is set up — and it has no green try
+    /// waiting for the person's Accept. So one run goes all the way (the
+    /// person, 2026-12-08: a whole program must run in one go). A piece
+    /// still C that this run does not take (it stays C, or it waits for the
+    /// person) keeps the start out; and when its turn comes while a piece
+    /// before it was not moved, the run passes it over
+    /// ([`App::plan_run_start_waits`]).
     fn plan_run_takes_start(&self, others: &[String]) -> Option<String> {
         let (u, s) = self
             .snapshot
@@ -685,9 +690,12 @@ impl App {
             .iter()
             .zip(&self.files.units)
             .find(|(u, _)| u.program_start().is_some())?;
-        let takes = s.state.before_rust()
-            && u.program_start()
-                .is_some_and(crate::model::ProgramStart::can_move)
+        let p = u.program_start()?;
+        let can_move_now = s.state.before_rust() && p.can_move();
+        let after_this_run = s.state == UnitState::MovesLast
+            && p.check_off.is_none()
+            && p.still_c.iter().all(|id| others.contains(id));
+        let takes = (can_move_now || after_this_run)
             && u.cannot_move.is_none()
             && files::acceptable(u).is_none()
             && !others.contains(&u.unit.id);
@@ -695,7 +703,7 @@ impl App {
     }
 
     /// The piece holding `main` is in the run's queue but cannot move now
-    /// (a piece before it went back to C since the run started): the run
+    /// (a piece before it was not moved, or went back to C): the run
     /// passes it over, said in the log as what it is — it moves last —
     /// never as a piece not moved.
     fn plan_run_start_waits(&self, id: &str) -> Option<String> {

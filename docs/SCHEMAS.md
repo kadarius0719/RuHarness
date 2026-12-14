@@ -2746,9 +2746,12 @@ newer than the map, folded to "Step N of 8: <stage>" under 100 columns or where 
 A unit's state word says its stage: "◇ no test program", "◇ test program out of date", "◈ test
 program ready", "◐ Rust tried", "⚑ waiting for your answer" (a try in progress), "✓? Rust green —
 accept it", "✓ done" ("(edited by hand)" after a hand edit, else nothing; a verified one no try is
-known to have made is "✓ done" too, its card saying "origin not recorded"), "· stays C (the program's start)"
-(its plan symbols name `main`; its View and card: "It holds the program's starting point (its main function), which stays in C in this version: its
-test program would have to replace main"), "· stays C (no test found)" (pending, no test
+known to have made is "✓ done" too, its card saying "origin not recorded"), "· moves last (the program's start)"
+(its plan symbols name `main`, and another piece is still C or the whole-program check is not
+set up; its card: "It holds the program's start: it moves last, when every other piece is in
+Rust." with the pieces still C), "◈ ready — the last piece" (the same piece once every other
+piece is accepted: it has no test program, its Rust is checked as the whole program, and from
+there it takes the stage words of any piece), "· stays C (no test found)" (pending, no test
 program, none of its test-program tries in progress, and the newest of them — by when its
 `attempt.json` was written — `blocked` on the plan's `source_hash` and on what its test links today (its `linked`): the model answered that none
 can check it; counted like "holds main", never the next step; Migrate greyed "it stays in C: no
