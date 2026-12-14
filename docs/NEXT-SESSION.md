@@ -1701,41 +1701,61 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   every crate says 0.1.0 and the cockpit has no `--version`; a false note when only
   `harness` was rebuilt. A real build identity in the three programs is a later task.
   Not run on Linux here (the tests are written to pass there; CI will say).
-  **AT AN OPUS BUILDER when this is read, or next: ONE PLAN RUN GOES TO THE END (from
-  496c7b0e).** A run with `y` that accepted a piece and finds the program finished after
-  its last green re-check goes on by itself: "Check on real inputs" (unless its report
-  is up to date and agreeing), then, when every run agrees, "Write the Rust program" to
-  the folder and name its opening dialog named (one new sentence there, shown only when
-  the queue holds the start and both are known: that sentence is the consent to write
-  outside the project). Differing inputs, a red or refused write, no name: the run ends
-  saying so and the Next step stays with the person. `l` never does either. When it
-  reports: read the 80-column drawings, the diff, gates, push, then try the end of a run
-  on a scratch copy if a cheap way exists (the run needs the chat; the tests fake it).
-  **AT A SECOND OPUS BUILDER when this is read, or next: ACCEPT SETTLES HOW THE PROGRAM
-  IS RUN, BY TRYING IT (from b7f477cf; harness-oracle accept, harness-cli, docs; not
-  harness-tui).** Until now `project accept` wrote the tool's `harness.toml` with only
-  a commented `[oracle.whole_program]` and the person added the lines by hand; without
-  them every piece is checked on its own only and the start cannot move, which a
-  stranger learns at the very end. The design: a new `--run-with <FLAGS>` (one value,
-  split on spaces, the oracle's own flag rule; `""` for a program that takes only the
-  file); accept tries the all-C program on the check's three samples inside the safety
-  box (the check's own C-side runner) and keeps each run's ending, bytes printed and
-  first stderr line. With no `--run-with` and no section yet it tries no flags: when
-  at least one sample ends well and prints something, it writes `args = []` and says
-  so with the evidence; else the check stays off and the line quotes what the program
-  said and gives the `--run-with` line to type. With `--run-with` it writes the
-  section whatever the trial shows and warns when the trial says nothing. A section
-  already there is carried over untouched. No safety box and no `--allow-unsandboxed`:
-  no trial. When it reports: its real outputs, what a changed setting does to accepted
-  pieces, the changed accept tests, gates over all five crates, push. THEN the cockpit
-  part (after the plan-run builder is merged): the project view's accept shows the
-  trial's line, and a tool whose check is off gets an early Next step with the typed
-  field, not a sentence at the end.
+  **ONE PLAN RUN GOES TO THE END: ON MAIN (2c629bf6, 7b0c5901; built by an Opus
+  builder, reviewed, gates green).** A run with `y` that accepted a piece itself and
+  finds the program finished after its last green re-check goes on: "Check on real
+  inputs" (skipped when its report is up to date and agreeing), then "Write the Rust
+  program" to the folder and name its opening dialog named. That dialog sentence is
+  the consent: the code checks the sentence was really in the confirmed dialog, and
+  the write's command must carry exactly that folder and name, else nothing is
+  written. Differing inputs, a red or refused write, no name: the run ends saying so.
+  `l` never does either; Esc stops after the step in hand. As built, different from
+  the plan: the outcome sentences sit at the head of the run's card (the card opens
+  by itself at the end; `plan-run.json` gained an optional `ended.end` list), because
+  the end line at 80 columns is cut after "1 piece is in Rust and accepted…" (its
+  wording was out of the builder's scope: STILL TO DO, make the end line lead with
+  the outcome). A run cut short during the two steps comes back as an unfinished run
+  and does not start them again. NOT YET SEEN ON A REAL RUN: the tests fake the chat;
+  the person's own `~/cmark-map` (`u-main` pending) is the first real one: after a
+  pull and a reinstall of the three programs, one plan run there should end with the
+  written folder.
+  **THE SCAN FINDS A START WRITTEN WITH A MACRO, AND SAYS SO WHEN IT MISSES ONE: ON
+  MAIN (4a3bd18a, 701f7326).** `int CJSON_CDECL main(void)` made tree-sitter read
+  `int CJSON_CDECL` as a declaration lacking its semicolon and `main (void) {…}` as a
+  definition typed `main`; `split_head` in `crates/harness-scan/src/lib.rs` now joins
+  the two (only when the declaration ends in a MISSING semicolon, holds only
+  specifiers and one plain name, and the definition starts with a bare type name).
+  On cJSON's three files the scan and the compiler now agree name for name (1, 79 and
+  14 functions). The safety net: `scan:` says which functions the compiler made that
+  the scan did not find (per file, from the map's record of each object), and `plan:`
+  and `status:` say "no piece holds the program's start: …" for a program whose
+  `main` the scan did not read (events `scan-missed`, `no-program-start`). A build
+  that renames with one prefix (lz4's xxhash) is not reported. Left: a macro that
+  expands to whole functions is now reported on every scan (true, and maybe loud); a
+  hand-made `t-` tool over a folder with no `main` at all now gets the plan warning.
+  **ACCEPT SETTLES HOW THE PROGRAM IS RUN, BY TRYING IT: MERGED ON THE BRANCH
+  (33297c82, 273fb91a), ITS GATES RUNNING WHEN THIS WAS WRITTEN (push when green).**
+  `project accept` builds the all-C program in the safety box and runs it on the
+  check's three samples: when every run ends well and one prints, it writes `args =
+  []` and says so with the evidence; else the check stays off and the line quotes
+  what the program said and gives the `--run-with=…` line to type (repeating the
+  person's `--keep`). `--run-with` writes the section whatever the trial shows, with
+  a warning when it shows nothing. A hand-written section is kept and nothing is
+  tried. Event `whole-program-trial`. Changing the flags does NOT make a verdict out
+  of date (the verdict does not record them): accept names the pieces already in
+  Rust with the verify line to type. OPEN DECISION, mine: whether the flags should
+  enter what makes a verdict stale (it would stale every existing tool's verdicts
+  once). Still telling the person to edit the file by hand, to fix with the cockpit
+  part: verify's `[SKIP] whole-program … (add [oracle.whole_program] …)`, the inputs
+  check's refusal, harness-core's program-start refusal, the cockpit's "its card says
+  how". The testing guide's Part 12 was rewritten around it (Step 12.14, 12.34): the
+  builder did not see the cockpit screen of 12.34, the wording is from the code.
   **THE COLD RUN ON cJSON, STARTED 2026-12-14 (the person said yes: "yes go ahead and
   clone cJSON and go at it. Make it the best program").** The clone, untouched:
   `~/code/ruharness-test-downloads/cJSON` (commit 6d9f244, MIT). The working copy a
   stranger would have: `~/code/ruharness-test-downloads/cjson-map` (no `.git`); the
-  three programs used, copied from the build of 496c7b0e:
+  three programs used, copied from the build of 496c7b0e (so WITHOUT the scanner fix
+  and the accept trial: rebuild them from main before the next scan):
   `~/code/ruharness-test-downloads/ruharness-bin/`; every command there runs with
   `RUHARNESS_ADOPTED=~/code/ruharness-test-downloads/cjson-adopted.toml` so the
   person's own trust file is not touched. Rule for hand-offs in this run: the Opus
@@ -1743,10 +1763,17 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   as a model behind an API would. *Done so far:* check-up ok; map (27 programs, 7
   libraries, 14 s); the build stated with no flags; `project accept t-test` (test.c +
   cJSON.c); the whole-program lines added by hand (`args = []`); scan; plan: ONE
-  piece, `u-cJSON` (cJSON.c: 3,206 lines, 78 public functions); the test program's
-  hand-off is at an Opus agent (`units/u-cJSON/driver-traces/ffe8b23d`), then
-  `harness gen-driver u-cJSON --tool t-test --target . --provider external --model
-  claude-opus-5-5` again, then `harness migrate u-cJSON … --promote`.
+  piece, `u-cJSON` (cJSON.c: 3,206 lines, 80.7 KB, 79 external functions); THE TEST
+  PROGRAM IS ACCEPTED, green on the second answer (44 KB of C, 17 of 18 planted
+  mistakes caught). Its first answer built and then ran past 120 s: it compared a
+  1,000-deep object with `cJSON_Compare`, which checks every member from both sides
+  and so doubles its work at each level; the repair found that by reading, in three
+  minutes. THE RUST IS ASKED FOR: `harness migrate u-cJSON --tool t-test --target .
+  --provider external --model claude-opus-5-5 --promote` wrote
+  `units/u-cJSON/traces/d6ba9164.request.json` (111 K characters) and an Opus agent
+  is answering it. Then the same command again, a repair turn the same way if red;
+  then rebuild the three programs, scan and plan again (the start in `test.c` gets
+  its piece), migrate it, the real-inputs check, export, build the folder.
   *What a stranger would have hit, in order (each is work to do):*
   1. The map prints 290 lines; most are about a test framework the project carries
      in `tests/unity/` (files that do not compile, names defined twice). The one
@@ -1757,16 +1784,47 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   3. The build step opens `vi` on a file, although this project needs no flags at
      all (every wanted program links under the guess). Wanted: when the guess
      already links, one key confirms "no flags", and the map runs again by itself.
-  4. A REAL BUG: the scan does not see `int CJSON_CDECL main(void)` (a macro name
-     between the type and `main`), so the plan has no piece for the program's
-     start, says "0 of 1 piece", and nothing warns; the program could never be
-     finished or written out. The map knows the file defines `main` (it reads the
-     compiled object). AT AN OPUS BUILDER (harness-scan), with a cross-check so a
-     start the map knows and the scan misses is said loudly.
-  5. The whole-program lines by hand (the accept builder is fixing it).
-  6. To watch: one piece of 3,206 lines with `max_tokens = 16384` in the written
-     settings: can a test program for 78 functions, then the Rust, come back in one
-     answer each? This is the "file too big for one answer" case on the Later list.
+  4. FIXED (above): the scan missed `int CJSON_CDECL main(void)`.
+  5. FIXED (above, once pushed): the whole-program lines by hand.
+  6. A run that goes past its time says only "timed out after 120s": no word about
+     where. The model that repaired it said the last line the program printed would
+     have made the cause certain. To design: the evidence carries the end of what
+     the run got out before it was stopped (a C program holds back up to a buffer's
+     worth when its output is a pipe, so say "at least this far").
+  7. Running the command again after a hand-off checks every earlier answer again:
+     the first answer's 120 s time-out was waited out a second time. Wanted: a
+     turn's result remembered by its reply, so a re-run goes straight to the turn
+     that waits.
+  8. THE BIG ONE: A REPLY TOO LONG FOR ONE ANSWER. Measured on the person's cmark
+     (written by the chat): the Rust is 1.4 to 1.7 times the C in bytes for the big
+     pieces (blocks 43 KB of C to 72 KB of Rust; inlines+references to 78 KB, the
+     largest single answer so far). cJSON.c at 80.7 KB means a reply of roughly 110
+     to 140 KB, 35 to 40 thousand tokens. Three separate limits meet it:
+     (a) in the chat the whole reply is ONE `harness_answer` call, and a chat
+     model's single response is capped far below that: AT AN OPUS BUILDER NOW (from
+     701f7326, harness-mcp): the reply may come in parts (`more: true`, `part` from
+     1; held in the server's memory only, joined exactly, the last call files it;
+     `part: 1` starts over; a retried part is refused, not appended twice).
+     (b) with a provider behind an API the reply is cut at `[llm] max_tokens`
+     (16,384 in the settings accept writes) and the try ends "truncated" after the
+     money is spent, with no word before. DESIGN, NOT BUILT: ask for the rest. In
+     the provider layer (so the turn loop, the record and verify still see one
+     request and one whole reply): a part is cut when it stops at the cap (or its
+     token count is within the margin of it) and does not end with the end marker;
+     the next request is the same prompt plus the reply so far, cut back to its
+     last whole line, and "go on from the next line, repeat nothing, no new fence";
+     join; at most `max_parts` (8); the recorded reply notes its parts so the
+     near-cap rule reads the last part only; a hand-off file may say `"stop_reason":
+     "max_tokens"` and gets asked for the rest the same way. And say before the
+     run, from the C's size, when a piece will need more than one answer.
+     (c) every repair turn sends the whole of both files again (for cJSON, 35
+     thousand tokens to change one line). Later: a repair may answer with edits to
+     the current files. Watch what the cJSON repairs cost first.
+  9. cJSON is a library, and the tool's finish line is a program. The run uses the
+     small program `t-test` (test.c + cJSON.c) as the stand-in. What a library's
+     owner wants at the end (a Rust crate with the same C interface, which the
+     project's own tests link and pass) does not exist yet: a design to make after
+     this run, not during it.
   **THE README, REWRITTEN 2026-12-14 (528d8e07)** on the person's words: the READMEs
   "are so text heavy and hard to read. We want to make it fun and interactive." The
   front is now: one sentence, a real cockpit screen (cmark, 19 of 19), the journey as
@@ -1776,17 +1834,15 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   reference (unchanged text) folded into five `<details>`. Not yet done in the same
   spirit: the README the export writes into the Rust program's folder, `docs/README.md`
   (an index, fine), the topic pages. Wait for the person's reaction before going on.
-  **FOUR AGENTS OUT when this was written (all Opus, medium):** the plan run to the
-  end (from 496c7b0e, harness-tui); accept settling how the program is run (from
-  b7f477cf, harness-oracle accept + harness-cli); the scanner's missed `main` with its
-  safety net (from 5d806688, harness-scan + harness-cli); the answer to cJSON's first
-  hand-off. Merge order when they report: read each diff, cherry-pick one at a time,
-  gates over the crates it touches plus harness-tui, push; then rebuild the three
-  programs into `~/code/ruharness-test-downloads/ruharness-bin/`, scan and plan cJSON
-  again (the start should get its piece), and go on with the cold run.
+  **NEXT AT BUILDERS, once accept is pushed (all harness-tui, so one at a time or
+  with care):** the project view: accept shows the trial's line, a tool whose check
+  is off gets an early Next step with a typed field for the flags, the build step
+  without `vi` when the guess already links, a hint which program to pick when the
+  project is a library, tests and carried-in frameworks folded; the map's printed
+  list made short the same way (harness-cli); the check-up's MISSING lines at the
+  cockpit's start; the plan run's end line leading with the outcome.
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
-  install step for the three programs; cJSON (the person has the link,
-  `https://github.com/DaveGamble/cJSON.git`, and has NOT said yes: no download).
+  install step for the three programs.
   *Seen on the finished scratch project (headless):* `Inputs — all agree`, `✓19/19`,
   "All 8 steps done"; the tool's Next is "Map the features" while its features are not
   mapped, which comes before the real-inputs step in the order (`app.rs`, the tool's

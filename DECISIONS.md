@@ -128,6 +128,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-13 — **The whole program on many real inputs: `harness inputs check`** — why the product needed its own answer to "does the finished program behave like the C", what the command runs and compares, the proof on cmark, and what waits for a real difference
 - 2026-12-13 — **The finish line is within reach: cmark built by cargo alone, by hand** — a spike: the 18 pieces as they are plus a hand-written Rust `main` build with no C compiler and match the C on 17,775 runs; what that settles for the end-state design and what it leaves open
 - 2026-12-13 — **The program's start in Rust: the design** — the piece holding `main` becomes a piece like any other whose crate is the program and whose judge is the whole program; what the harness owns, what the model writes, when it may move, and what is left
+- 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6231,8 +6232,60 @@ put back with their old date are judged green.
   permission to run unboxed where there is no safety box. Whether the other two
   programs are the same build is told by file dates for now; an identity built into
   the three programs is the honest way and is not built.
-- *One run to the end (being built).* The person's rule is that a whole program runs
-  in one go. A plan run that accepts its pieces will go on to the real-inputs check
-  and the written folder by itself. The run may write outside the project only to the
-  folder its opening dialog named: that sentence is the consent, and a folder changed
-  later is not written to by the run.
+- *One run to the end (2c629bf6, 7b0c5901).* The person's rule is that a whole
+  program runs in one go. A plan run that accepts its pieces goes on to the
+  real-inputs check and the written folder by itself. The run may write outside the
+  project only to the folder its opening dialog named: that sentence is the consent,
+  the code checks it was really shown before it writes, and a folder changed later is
+  not written to by the run. As built, the outcome is said on the run's card and not
+  only on the end line, because at 80 columns the end line is cut before it.
+
+## 2026-12-14 — The first program never seen: cJSON, run cold
+
+**Context.** Step two of "usable by others" is that the tool works on a program it has
+never met, with nobody helping. The person said yes to cJSON. The run is done the way a
+stranger would do it, and every place it stopped is treated as the tool's fault, not the
+project's. The kickoff holds the run's state and the full list of what a stranger would
+have hit; this entry holds what was decided because of it.
+
+- *The scan missed the program's start, silently (4a3bd18a, 701f7326).* cJSON writes
+  `int CJSON_CDECL main(void)`. The parser read that as two things and no function
+  was recorded, so the plan had no piece for the start and the program could never
+  have been finished; nothing said so. Two decisions. The fix is narrow: the two
+  halves are joined only in the exact shape the parser leaves, so an ordinary
+  declaration is never mistaken for a function. And the silence is treated as the
+  worse bug: the map already knows, from the compiled objects, which functions each
+  file really defines, so the scan now says which ones it did not find, and the plan
+  and the status say when no piece holds the program's start. The scan can be wrong
+  again on some other shape; it can no longer be wrong quietly.
+- *Accept finds out how the program is run by running it (33297c82, 273fb91a).* The
+  whole-program check was off until the person added two lines to a file by hand,
+  and they learned that at the very end. Accept now builds the C program and runs it
+  on the check's three samples in the safety box. One rule decides: the check turns
+  on by itself only when every sample ends well and at least one prints something,
+  because a C side that ends badly makes every later check red and a program that
+  prints nothing gives the check nothing to compare. Otherwise the check stays off
+  and the line says what the program said and what to type. Left open on purpose:
+  changing the flags does not make earlier verdicts out of date; accept names the
+  pieces to check again.
+- *A reply may be longer than one answer.* cJSON is one file of 3,206 lines. Measured
+  on the person's cmark, the Rust for a big piece is about one and a half times the
+  C, so this reply is about 120 KB: more than a chat model can put in one tool call,
+  and more than twice the answer size the tool's own settings ask an API for. Until
+  now such a piece simply could not be answered (chat) or ended "truncated" after
+  the money was spent (API). Decided: length is the tool's problem, not the user's.
+  In the chat the answer may come in parts, held in memory by the chat's server and
+  joined exactly (being built). For an API the tool will ask for the rest when a
+  reply stops at the cap, inside the provider layer so that the record of a try
+  still holds one request and one whole reply (designed in the kickoff, not built).
+  Not decided: whether a repair should be allowed to answer with edits, not whole
+  files; the cost of cJSON's repairs will say.
+- *What a time-out does not say.* The first test program for cJSON ran for ever, and
+  the only evidence given back was "timed out after 120s". The model found the cause
+  by reading (a comparison that doubles its work at each of 1,000 levels), but said
+  one line more, the last thing the program printed, would have made it certain. To
+  build: a stopped run gives back the end of what it printed.
+- *cJSON is a library and the finish line is a program.* The run uses a small program
+  that links the library. A library's owner wants a Rust crate with the same C
+  interface that their own tests link and pass; that end does not exist and is the
+  design to make after this run.
