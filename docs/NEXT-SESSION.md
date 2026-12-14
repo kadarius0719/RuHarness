@@ -1560,6 +1560,16 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   a busy machine. A planted one-byte bug in `u-houdini_html_e` was found (30 of 1,560
   runs differ) and the piece named, of 18, in a minute (both in DECISIONS 2026-12-13;
   the scratch copy keeps the features file, the piece and the report were put back).
+  **THE FINISH LINE PROVED BY HAND (2026-12-13, 16:30 PST; DECISIONS same day):** on
+  the scratchpad (`$S/w15/end/`: `pieces/` = the 18 crates copied from
+  `$S/w11/cmark-map`, `cmark/` = one crate depending on them with `main.c` hand-written
+  as `main.rs`) `cargo build --release` alone gives a 576 KB `cmark`, no C compiler,
+  identical to the all-C program on 17,775 runs and on the usage and error paths. So
+  the end-state design (open since 2026-10-21) is now a small design: the pieces need
+  no change; `main` is a translation judged by the real-inputs check; the person is
+  handed a cargo workspace. **This goes ahead of the third program in the order** (it
+  needs no download and is what the person most lacks); write the design (DECISIONS'
+  open list), say it to the person, then build in small tasks.
   **So the next task after B (task C) is the chat's part:** one ask that has the chat
   (1) propose the features file (exists today) and (2) put the project's own test
   inputs into the tool's `inputs/` folder (new: an MCP tool with limits on names, sizes

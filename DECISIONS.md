@@ -126,6 +126,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-10 — **What the third real run showed: one Re-check for everything behind, the model's own words on a piece not moved, a stream a piece is handed, tables the harness should carry** — the first run to reach its own end (8 accepted, 2 not moved, $81.77); both failures traced to the harness, each with its decision; the order proposed for getting to other people
 - 2026-12-11 — **Tables carried by the harness: the design** — which C tables the harness copies into a piece's crate itself (exact or nothing, 512 values or more), where they live, what the model is shown, and what was left out on purpose; and a try an earlier chat left gets a key to press
 - 2026-12-13 — **The whole program on many real inputs: `harness inputs check`** — why the product needed its own answer to "does the finished program behave like the C", what the command runs and compares, the proof on cmark, and what waits for a real difference
+- 2026-12-13 — **The finish line is within reach: cmark built by cargo alone, by hand** — a spike: the 18 pieces as they are plus a hand-written Rust `main` build with no C compiler and match the C on 17,775 runs; what that settles for the end-state design and what it leaves open
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6014,3 +6015,42 @@ features file, and how long a run will take (an estimate from the first runs); i
 the chat extracts from a project's own test files; generated variants of inputs; the project's other programs, its test
 executables, linked with the Rust pieces, which is what a library needs; a change to the
 C alone does not make the report read out of date.
+
+## 2026-12-13 — The finish line is within reach: cmark built by cargo alone, by hand
+
+**Context.** The end-state design has been open since 2026-10-21: the piece holding `main`
+stays C, and nothing hands the person a Rust program. With all 18 movable pieces of cmark
+in Rust on the scratch copy, the question could be answered by building instead of
+planning.
+
+**The spike (scratchpad, nothing in the product).** One new crate, `cmark`, with the 18
+pieces' crates as path dependencies exactly as the harness wrote them (each is already
+`staticlib` and `rlib`), a `use <piece> as _;` line for each so the linker takes it, and
+`main.c` written by hand as `main.rs`: about 200 lines, the standard library for
+arguments, files and output, and unsafe only for the ten calls into the pieces' C-shaped
+functions and one `strerror`. `cargo build --release`, no C compiler, first try: a 576 KB
+`cmark` that links only the system library. Against the all-C program: 17,775 runs (711
+inputs, five formats, five option sets) byte for byte identical, and the same for
+`--version`, `--help`, a bad format, a bad width, a missing width, an unknown option, a
+missing file and input on stdin.
+
+**What this settles.**
+- The pieces need no change to become one Rust program: they already call each other
+  through C-shaped functions that Rust can link as well as C could. The "combined crate"
+  is one small crate that depends on them.
+- The piece holding `main` is a translation like any other; what differs is its judge.
+  No test program can call `main`; the real-inputs check is its judge (the all-C program
+  against the cargo-built one), with the features' wrong-input scenarios for the paths
+  that end in an error.
+- What the person is handed can be a folder: a cargo workspace with the pieces' crates
+  and the program's crate, built by `cargo build`.
+
+**Open, for the design.** Where that folder lives and when it is written (an export
+step, or kept current in the ledger); the rules for a model-written `main.rs` (where
+unsafe may be, how the pieces' functions are declared so a wrong signature cannot pass);
+what compares the cargo-built program with the C (the real-inputs check takes a third
+program, or the cargo build replaces the mixed one once every piece is in Rust); a
+project that is also a library (cmark's `libcmark` and its C API); programs whose `main`
+file holds more than `main`; the C compiler's `-D` flags and generated headers (the
+version text came from a generated header and was typed in by hand here). The Rust still
+reads like C inside; that is a later stage and is said to the person as it is.
