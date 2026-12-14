@@ -68,8 +68,10 @@ pub(crate) fn migrate_preconditions(
             &crate::hint(ctx, &format!("gen-driver {id}"))
         ));
     }
-    if ledger.unit_dir(&unit.id).join("driver-attempts").exists()
-        || ledger.driver_validation_path(&unit.id).exists()
+    // The piece holding `main` has no test program to be fresh.
+    if !unit.holds_main()
+        && (ledger.unit_dir(&unit.id).join("driver-attempts").exists()
+            || ledger.driver_validation_path(&unit.id).exists())
     {
         let state = crate::bench::driver_state(ctx, facts, unit)?;
         if state != "validated" {
@@ -94,8 +96,12 @@ pub(crate) fn current_binding(
     facts: &Facts,
     unit: &Unit,
 ) -> Result<(String, String)> {
-    unit.oracle_param_str("driver")
-        .context("unit has no [unit.oracle] driver")?;
+    // The piece holding `main` has no test program: its attempts bind the
+    // fixed value in its place.
+    if !unit.holds_main() {
+        unit.oracle_param_str("driver")
+            .context("unit has no [unit.oracle] driver")?;
+    }
     Ok(attempts::current_binding(ctx, facts, unit)?)
 }
 
@@ -191,9 +197,11 @@ fn finish(
 }
 
 /// Whether the crate on disk is `record`'s candidate (digest match).
-fn swapped_in(crate_dir: &Path, record: &AttemptRecord) -> bool {
+fn swapped_in(unit: &Unit, crate_dir: &Path, record: &AttemptRecord) -> bool {
     crate_dir.exists()
-        && hash::crate_content_hash(crate_dir).ok().as_deref()
+        && harness_core::program::crate_digest_of(unit, crate_dir)
+            .ok()
+            .as_deref()
             == Some(record.candidate_digest.as_str())
 }
 
@@ -246,7 +254,7 @@ pub(crate) fn recover_promotion(ctx: &TargetContext, ledger: &Ledger, unit: &Uni
         let p = paths(ledger, unit, crate_name, id);
         let record = attempts::load_pinned(ledger, &unit.id, id)?;
         match record {
-            Some(record) if swapped_in(&p.crate_dir, &record) => {
+            Some(record) if swapped_in(unit, &p.crate_dir, &record) => {
                 match verified_in_place(ctx, ledger, unit, &p.crate_dir) {
                     Some(verdict) => {
                         finish(ledger, unit, &verdict, &record, &p)?;
@@ -332,7 +340,7 @@ pub(crate) fn promote_attempt(
     }
     let staged = p.marker.join(crate_name);
     copy_crate_sources(candidate, &staged)?;
-    if hash::crate_content_hash(&staged)? != record.candidate_digest {
+    if harness_core::program::crate_digest_of(unit, &staged)? != record.candidate_digest {
         std::fs::remove_dir_all(&p.marker).ok();
         bail!("staged candidate digest does not match the attempt record; not promoting");
     }
@@ -447,7 +455,7 @@ pub(crate) fn cmd_promote(
     if !candidate.is_dir() {
         bail!("attempt {attempt_id} has no candidate/ to promote (pruned?)");
     }
-    if hash::crate_content_hash(&candidate)? != record.candidate_digest {
+    if harness_core::program::crate_digest_of(unit, &candidate)? != record.candidate_digest {
         bail!("attempt {attempt_id}: candidate/ does not match the record's digest; refusing");
     }
     // 7: a verified unit is replaced only on request.
@@ -458,12 +466,12 @@ pub(crate) fn cmd_promote(
         );
     }
 
-    let oracle = harness_oracle::CAbiDifferential;
+    let oracle = crate::oracle_for(unit);
     // The person's features, once for this command (docs/FEATURES-DESIGN.md
     // §2.2).
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     crate::announce_features(&features);
-    match promote_attempt(&ctx, &ledger, &oracle, unit, &record, &candidate, &features)? {
+    match promote_attempt(&ctx, &ledger, oracle, unit, &record, &candidate, &features)? {
         Promotion::Verified => {
             out(format!(
                 "promote: {unit_id} attempt {attempt_id} promoted and verified — status set to \

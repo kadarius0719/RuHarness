@@ -100,6 +100,45 @@ pub fn crate_content_hash(crate_dir: &Path) -> Result<String, Error> {
     unit_crate_file_set_hash(crate_dir, crate_dir)
 }
 
+/// [`crate_content_hash`] without the files named in `skip` (crate-relative,
+/// `/`-separated, such as `Cargo.toml` or `src/main.rs`): for a crate whose
+/// harness-owned files depend on where it stands (the program crate,
+/// [`crate::program::candidate_digest`]), so its digest still matches after
+/// promotion moves it. With `skip` empty this IS [`crate_content_hash`].
+pub fn crate_content_hash_without(crate_dir: &Path, skip: &[&str]) -> Result<String, Error> {
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    for name in ["Cargo.toml", "Cargo.lock"] {
+        let p = crate_dir.join(name);
+        if p.exists() {
+            files.push(p);
+        }
+    }
+    let src = crate_dir.join("src");
+    if src.exists() {
+        collect_files(&src, &mut files)?;
+    }
+    files.sort();
+    let mut pairs = Vec::with_capacity(files.len());
+    for f in &files {
+        let rel = f
+            .strip_prefix(crate_dir)
+            .map_err(|_| {
+                Error::Invariant(format!(
+                    "{} escapes root {}",
+                    f.display(),
+                    crate_dir.display()
+                ))
+            })?
+            .to_string_lossy()
+            .into_owned();
+        if skip.contains(&rel.as_str()) {
+            continue;
+        }
+        pairs.push((rel, file_hash(f)?));
+    }
+    Ok(file_set_hash(&pairs))
+}
+
 fn collect_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), Error> {
     let entries = std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))?;
     for entry in entries {

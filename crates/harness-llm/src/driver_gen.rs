@@ -405,6 +405,13 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
     if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
         return Err(Error::InvalidPlan(why));
     }
+    // No test program can call `main`: that piece is judged as the whole
+    // program, and its migrate needs none.
+    if unit.holds_main() {
+        return Err(Error::InvalidPlan(
+            harness_core::program::no_test_program_refusal(&unit.id),
+        ));
+    }
     Ok(())
 }
 

@@ -559,6 +559,11 @@ pub fn current_binding(
     let ledger = Ledger::of(ctx);
     let closure = facts.include_closure(&unit.files);
     let unit_source = crate::hash::file_set_hash_on_disk(&ctx.root, &closure)?;
+    // The piece holding `main` has no test program: its attempts bind the
+    // fixed value in its place, whatever file lies where a driver would.
+    if unit.holds_main() {
+        return Ok((unit_source, crate::program::NO_DRIVER_DIGEST.to_string()));
+    }
     let driver_path = match unit.oracle_param_str("driver") {
         Some(rel) => ctx.root.join(rel),
         None => ledger.driver_path(&unit.id),
@@ -572,13 +577,15 @@ pub fn current_binding(
 }
 
 /// The content hash of the unit's crate on disk (`units/<id>/<rust_crate>/`,
-/// crate-relative paths — what every `candidate_digest` is), `None` when the
-/// unit has no `rust_crate` or the crate has no `Cargo.toml`.
+/// crate-relative paths — what every `candidate_digest` is, the program
+/// crate's without its harness files, [`crate::program::crate_digest_of`]),
+/// `None` when the unit has no `rust_crate` or the crate has no
+/// `Cargo.toml`.
 pub fn unit_crate_digest(ledger: &Ledger, unit: &crate::Unit) -> Result<Option<String>, Error> {
     unit.oracle_param_str("rust_crate")
         .map(|name| ledger.unit_dir(&unit.id).join(name))
         .filter(|dir| dir.join("Cargo.toml").is_file())
-        .map(|dir| crate::hash::crate_content_hash(&dir))
+        .map(|dir| crate::program::crate_digest_of(unit, &dir))
         .transpose()
 }
 

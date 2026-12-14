@@ -147,6 +147,11 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         }
         .into());
     }
+    // No test program can call `main`: that piece is judged as the whole
+    // program, and its migrate asks for none.
+    if unit.holds_main() {
+        bail!(harness_core::program::no_test_program_refusal(&unit_id));
+    }
     // Where a promoted driver will live; refuse up front (before any model
     // call) when promotion could only ever clobber a human-written driver.
     let dest = ledger.driver_path(&unit_id);

@@ -34,16 +34,27 @@ pub(crate) fn cmd_override(
     let facts = crate::load_facts(&ctx, &ledger)?;
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "recording a hand edit")?;
     let tables_rs = harness_llm::unit_tables_rs(&ctx, &facts, unit)?;
+    // The piece holding `main`: its crate is the program, whose Cargo.toml
+    // and src/main.rs are the harness's (no file grant: its Rust uses the
+    // standard library's files and streams).
+    let program = unit.holds_main();
     let (logic, ffi, sys_differs) = read_hand_edit(
         &ctx,
         unit,
         &dir,
-        harness_core::grants::file_grant(&facts, unit),
+        !program && harness_core::grants::file_grant(&facts, unit),
         tables_rs.as_deref(),
     )?;
     if sys_differs {
         out(
             "override: the harness wrote its own src/sys.rs; the copy in the edit is not used"
+                .to_string(),
+        );
+    }
+    if program {
+        out(
+            "override: the harness writes the program's Cargo.toml and src/main.rs itself; the \
+             copies in the edit, if any, are not used"
                 .to_string(),
         );
     }
@@ -75,13 +86,13 @@ pub(crate) fn cmd_override(
         }
     }
 
-    let oracle = harness_oracle::CAbiDifferential;
+    let oracle = crate::oracle_for(unit);
     let edit = harness_llm::HumanEdit {
         logic: &logic,
         ffi: &ffi,
         note: note.as_deref(),
     };
-    let outcome = harness_llm::record_human_attempt(&oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
+    let outcome = harness_llm::record_human_attempt(oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
     let record = &outcome.record;
     if let Some(v) = &outcome.verdict {
         report::verdict(
@@ -157,9 +168,13 @@ fn read_hand_edit(
     let crate_name = unit
         .oracle_param_str("rust_crate")
         .context("unit has no rust_crate oracle param")?;
-    let sys_differs = check_src_entries(&dir.join("src"), file_grant, tables_rs)?;
+    let program = unit.holds_main();
+    let sys_differs = check_entries(&dir.join("src"), file_grant, tables_rs, program)?;
     let manifest = dir.join("Cargo.toml");
-    if manifest.exists()
+    // The program crate's manifest names the pieces by where it stands: any
+    // copy is taken as the harness's and never used.
+    if !program
+        && manifest.exists()
         && read_edit_file(&manifest)? != harness_llm::candidate_manifest(crate_name)
     {
         bail!(
@@ -206,7 +221,21 @@ fn read_edit_file(path: &Path) -> Result<String> {
 /// carried tables has the old one and no `tables.rs`). Anything else is
 /// refused. True when that `sys.rs` is there and is not the harness's
 /// current text.
+#[cfg(test)]
 fn check_src_entries(src: &Path, file_grant: bool, tables_rs: Option<&str>) -> Result<bool> {
+    check_entries(src, file_grant, tables_rs, false)
+}
+
+/// [`check_src_entries`], and for the piece holding `main` (`program`) its
+/// own: the harness's `main.rs` of any content (written fresh before every
+/// build, never taken from the edit) instead of a `lib.rs`, which its crate
+/// does not have.
+fn check_entries(
+    src: &Path,
+    file_grant: bool,
+    tables_rs: Option<&str>,
+    program: bool,
+) -> Result<bool> {
     let meta =
         std::fs::symlink_metadata(src).with_context(|| format!("reading {}", src.display()))?;
     if !meta.file_type().is_dir() {
@@ -220,7 +249,8 @@ fn check_src_entries(src: &Path, file_grant: bool, tables_rs: Option<&str>) -> R
         let name = entry?.file_name().to_string_lossy().into_owned();
         match name.as_str() {
             "logic.rs" | "ffi.rs" => {}
-            "lib.rs" => {
+            "main.rs" if program => {}
+            "lib.rs" if !program => {
                 let lib = read_edit_file(&src.join("lib.rs"))?;
                 let owned = lib == harness_llm::candidate_lib_rs(file_grant, false)
                     || (tables_rs.is_some()

@@ -535,6 +535,42 @@ pub fn deny_scan_naming(
     variables: &[&str],
     file_grant: bool,
 ) -> Vec<String> {
+    deny_scan_rules(logic, ffi, stdio, callees, variables, file_grant, false)
+}
+
+/// The deny scan of the piece holding the program's `main` (its request's
+/// `[PROGRAM]` section): [`deny_scan_naming`] with no C library function to
+/// declare and no file grant, except that the program's start uses Rust's
+/// standard library for its files and streams — `std::fs` is no violation,
+/// nor `std::process::exit` (where the C calls `exit`); the rest of
+/// `std::process`, `std::net` and `std::env` still are. `callees` and
+/// `variables` are what its Rust may name of the other pieces
+/// ([`harness_core::deps::Nameable`]). Every other piece's scan is
+/// untouched.
+pub fn deny_scan_program(
+    logic: &str,
+    ffi: &str,
+    callees: &[&str],
+    variables: &[&str],
+) -> Vec<String> {
+    deny_scan_rules(logic, ffi, &[], callees, variables, false, true)
+}
+
+/// The text of `std::process::exit`, the one item of `std::process` the
+/// program's start may use ([`deny_scan_program`]).
+const PROCESS_EXIT: &str = "std::process::exit";
+
+/// The body of [`deny_scan_naming`] and [`deny_scan_program`]: `program`
+/// lets `std::fs` and [`PROCESS_EXIT`] through.
+fn deny_scan_rules(
+    logic: &str,
+    ffi: &str,
+    stdio: &[&str],
+    callees: &[&str],
+    variables: &[&str],
+    file_grant: bool,
+    program: bool,
+) -> Vec<String> {
     let ffi_externs: Vec<&str> = stdio.iter().chain(callees).copied().collect();
     let ffi_externs = ffi_externs.as_slice();
     /// (needle in the whitespace-free text, what to tell the model).
@@ -677,8 +713,20 @@ pub fn deny_scan_naming(
             hits.push("`#[link…]` attribute — no linking against anything".into());
         }
         for (needle, what) in SUBSTRING_RULES {
-            if file_grant && needle == "std::fs" {
+            if (file_grant || program) && needle == "std::fs" {
                 continue; // the file grant: Rust's own files, as its C does
+            }
+            if program && needle == "std::process" {
+                // The program's start ends the program where its C calls
+                // `exit`: that one item, and nothing else of the module.
+                if squeezed.replace(PROCESS_EXIT, "").contains(needle) {
+                    hits.push(
+                        "`std::process` — no process control (of it only `std::process::exit`, \
+                         where the C calls exit)"
+                            .into(),
+                    );
+                }
+                continue;
             }
             if squeezed.contains(needle) {
                 hits.push(what.into());

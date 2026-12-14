@@ -41,6 +41,7 @@ use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::observer::Finding;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
+use harness_core::program as core_program;
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::{Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN};
 use std::collections::BTreeMap;
@@ -572,6 +573,63 @@ fn streams_section(reads: &[&str], file_grant: bool) -> String {
     out
 }
 
+/// The `[PROGRAM]` section's words before the crate's root — present ONLY
+/// for the piece holding the program's `main` (DECISIONS 2026-12-13, "The
+/// program's start in Rust: the design"), which gets it INSTEAD of
+/// `[ORACLE]`, `[STDOUT]`, `[FILES]` and `[STREAMS]` (they describe a test
+/// program and the C streams a piece shares with the C around it), so every
+/// other unit's request is byte for byte what it was. The rules of the
+/// frozen system prompt that do not hold for this piece are named here, as
+/// `[FILES]` names the one it lifts.
+const PROGRAM_PARAGRAPH: &str = "\
+This unit holds the program's `main`. Your two files are the program's start: this crate is a \
+program, not a library, and every other unit of the program is already Rust and is linked with \
+it. For this unit only, what follows replaces what the system prompt says of the crate's root, \
+of std::fs and std::process, and of src/ffi.rs doing ONE call into crate::logic per function.
+- src/ffi.rs defines the program's `main`, shaped as C's, with exactly this signature (c_int and \
+c_char are std::ffi's):
+#[no_mangle]
+pub unsafe extern \"C\" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int
+It reads the arguments from argc and argv, and may call crate::logic, the functions of other \
+units and Rust's standard library as often as the C does. The functions of other units it \
+calls are declared in one `extern \"C\" { ... }` block in src/ffi.rs, exactly as their C \
+declarations are given under [FUNCTIONS OF OTHER PIECES YOU MAY CALL]; no C library function \
+is declared: what the C asks of its library, the Rust asks of std. src/logic.rs holds the \
+safe logic, as for any unit. The unit's other exported functions under [ABI CONTRACT] (a main.c \
+may define more than main) are kept as for any unit.
+- The harness owns the crate's Cargo.toml, which depends on every other unit's crate, and its \
+root src/main.rs (not src/lib.rs): never emit them. The root is shown here, not written by you:";
+
+/// The `[PROGRAM]` section's words after the crate's root.
+const PROGRAM_RULES: &str = "\
+There is no Rust `fn main`: the C library starts the program at your `main` and ends it when \
+`main` returns or at an exit, as it did for the C.
+- Use Rust's standard library for the arguments' bytes, files, standard input, standard output \
+and standard error: the ban on std::fs does not apply to this unit, and std::io::stdin, \
+std::io::stdout and std::io::stderr are the program's own streams. Arguments and file contents \
+are bytes and need not be UTF-8: read an argument with std::ffi::CStr and \
+std::os::unix::ffi::OsStrExt, and never turn bytes into a String where the C keeps them as \
+bytes. std::net and std::env stay banned; of std::process only std::process::exit may be used.
+- Whatever is written through Rust's standard output must be flushed before `main` returns and \
+before any exit: the C library ends the program and does not flush Rust's buffer.
+- The exit code is `main`'s return value. Where the C calls exit(n), flush standard output, then \
+end the program with std::process::exit(n).
+- Everything the C prints (results, usage, errors) is compared byte for byte, standard output \
+and standard error separately, and so are the files it writes and the way it ends (its exit \
+code, or the signal that ends it).
+- There is no test program for this unit: the judge builds the program with cargo alone and \
+compares it with the C program on sample files, on the person's scenarios and on many real \
+files. Every build and run is sandboxed and time-limited; a crash, a panic or a timeout is a \
+failure.";
+
+/// The `[PROGRAM]` section of the piece holding `main`: its words, the
+/// crate's root as the harness writes it (`root`, ending in a newline:
+/// [`harness_core::program::root_text`], whose crate names are plain Rust
+/// names), then its rules.
+fn program_section(root: &str) -> String {
+    format!("\n[PROGRAM]\n{PROGRAM_PARAGRAPH}\n{root}{PROGRAM_RULES}\n")
+}
+
 /// The `[TASK]` line of a translate turn.
 const TRANSLATE_TASK: &str = "\
 Translate the unit now. Reply in the emission contract layout, or with \
@@ -800,7 +858,7 @@ pub fn run_migration(
     unit: &Unit,
     hazards: &[Finding],
 ) -> Result<MigrationOutcome, Error> {
-    let (driver_rel, crate_name) = preconditions(oracle, target, facts, plan, unit)?;
+    let pre = preconditions(oracle, target, facts, plan, unit)?;
 
     let root = target
         .root
@@ -812,20 +870,39 @@ pub fn run_migration(
     // bytes that are put in front of the model.
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
-    let driver = hash::file_hash(&root.join(driver_rel))?;
-    let stdio = stdio_output_calls(facts, &sources);
-    let reads = stream_read_calls(facts, &sources);
+    let driver = pre.driver_digest(&root)?;
+    let tables = crate::trajectory::carried_tables_of(&sources);
+    // The piece holding `main`: its crate is the program, and its request
+    // has `[PROGRAM]` where every other's speaks of a test program and of
+    // the C streams it shares (so none of those, and no file grant).
+    let program = match pre.driver {
+        None => Some(program_parts(
+            target,
+            &ledger,
+            plan,
+            unit,
+            !tables.is_empty(),
+        )?),
+        Some(_) => None,
+    };
+    let (stdio, reads) = if program.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            stdio_output_calls(facts, &sources),
+            stream_read_calls(facts, &sources),
+        )
+    };
     let callees = Callees::of(facts, plan, unit, &sources)?;
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let used = UsedNames::of(facts, plan, unit);
     let helpers = helper_lines(facts, unit);
-    let file_grant = harness_core::grants::file_grant(facts, unit);
+    let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
     let file_calls = if file_grant {
         harness_core::grants::class_calls(facts, unit, "fs")
     } else {
         Vec::new()
     };
-    let tables = crate::trajectory::carried_tables_of(&sources);
     let pinned = pinned_sections(
         unit,
         &unit_source,
@@ -841,6 +918,7 @@ pub fn run_migration(
             files: &file_calls,
             reads: &reads,
             tables: &tables,
+            program: program.as_ref().map(|p| p.root.as_str()),
         },
         target.tool.as_deref(),
     )?;
@@ -850,13 +928,14 @@ pub fn run_migration(
         oracle,
         target,
         unit,
-        crate_name,
+        crate_name: pre.crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
         ffi_externs: stdio_externs(&stdio, &reads, file_grant),
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
         tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
+        program,
     };
     // The person's features, once for the whole command: every turn of a
     // live run is judged under them (docs/FEATURES-DESIGN.md §2.2).
@@ -966,7 +1045,7 @@ fn first_turn(
     if seed.candidate_digest.is_empty() || !candidate.is_dir() {
         return Err(refuse("has no candidate to revise".into()));
     }
-    if hash::crate_content_hash(&candidate)? != seed.candidate_digest {
+    if core_program::crate_digest_of(unit, &candidate)? != seed.candidate_digest {
         return Err(Error::Invariant(format!(
             "attempt {}: integrity: its candidate/ does not match its candidate_digest — the \
              attempt directory was modified after it finished",
@@ -1069,7 +1148,7 @@ pub fn record_human_attempt(
     unit: &Unit,
     edit: &HumanEdit,
 ) -> Result<MigrationOutcome, Error> {
-    let (driver_rel, crate_name) = preconditions(oracle, target, facts, plan, unit)?;
+    let pre = preconditions(oracle, target, facts, plan, unit)?;
     if let Some(note) = edit.note {
         validate_note(note, MAX_HUMAN_NOTE_BYTES, false)?;
     }
@@ -1080,22 +1159,40 @@ pub fn record_human_attempt(
     let ledger = Ledger::of_under(target, root.clone());
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
-    let driver = hash::file_hash(&root.join(driver_rel))?;
-    let stdio = stdio_output_calls(facts, &sources);
-    let reads = stream_read_calls(facts, &sources);
-    let file_grant = harness_core::grants::file_grant(facts, unit);
+    let driver = pre.driver_digest(&root)?;
+    let tables_rs = tables_rs_of(&sources);
+    let program = match pre.driver {
+        None => Some(program_parts(
+            target,
+            &ledger,
+            plan,
+            unit,
+            tables_rs.is_some(),
+        )?),
+        Some(_) => None,
+    };
+    let (stdio, reads) = if program.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            stdio_output_calls(facts, &sources),
+            stream_read_calls(facts, &sources),
+        )
+    };
+    let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let stage = MigrateStage {
         oracle,
         target,
         unit,
-        crate_name,
+        crate_name: pre.crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
         ffi_externs: stdio_externs(&stdio, &reads, file_grant),
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
-        tables_rs: tables_rs_of(&sources),
+        tables_rs,
+        program,
     };
     let response_hash = human_edit_hash(edit.logic, edit.ffi);
     let id = attempts::attempt_id(
@@ -1267,6 +1364,43 @@ struct MigrateStage<'a> {
     /// The unit's C has tables the harness carries: the candidate gets this
     /// text as [`TABLES_PATH`] and the `lib.rs` that declares it.
     tables_rs: Option<String>,
+    /// The piece holding `main`: its candidate is the program crate
+    /// (`Cargo.toml` and `src/main.rs` the harness's, for where it stands)
+    /// and its own deny scan applies ([`emission::deny_scan_program`]).
+    /// `None` for every other piece.
+    program: Option<ProgramParts>,
+}
+
+/// What the migrate stage needs of the piece holding `main`.
+struct ProgramParts {
+    /// Every other piece's accepted crate: what the program crate depends
+    /// on ([`core_program::pieces`]).
+    pieces: Vec<core_program::Piece>,
+    /// The program's name: its binary's
+    /// ([`harness_core::features::program_name`]).
+    name: String,
+    /// The crate's root as the harness writes it
+    /// ([`core_program::root_text`]), shown in the request's `[PROGRAM]`.
+    root: String,
+}
+
+/// [`ProgramParts`] of `unit` under `ledger` (rooted at the canonical
+/// target root, so every piece's folder is absolute); `tables` when the
+/// harness carries tables of its C.
+fn program_parts(
+    target: &TargetContext,
+    ledger: &Ledger,
+    plan: &Plan,
+    unit: &Unit,
+    tables: bool,
+) -> Result<ProgramParts, Error> {
+    let pieces = core_program::pieces(ledger, plan, unit)?;
+    let root = core_program::root_text(&pieces, tables)?;
+    Ok(ProgramParts {
+        pieces,
+        name: harness_core::features::program_name(&target.config),
+        root,
+    })
 }
 
 /// The foreign C library functions `src/ffi.rs` may declare for a unit
@@ -1331,14 +1465,18 @@ impl Stage for MigrateStage<'_> {
         };
         let callees: Vec<&str> = self.callee_externs.iter().map(String::as_str).collect();
         let variables: Vec<&str> = self.variable_externs.iter().map(String::as_str).collect();
-        let mut violations = emission::deny_scan_naming(
-            logic,
-            ffi,
-            &self.ffi_externs,
-            &callees,
-            &variables,
-            self.file_grant,
-        );
+        let mut violations = if self.program.is_some() {
+            emission::deny_scan_program(logic, ffi, &callees, &variables)
+        } else {
+            emission::deny_scan_naming(
+                logic,
+                ffi,
+                &self.ffi_externs,
+                &callees,
+                &variables,
+                self.file_grant,
+            )
+        };
         if self.file_grant && emission::emits_sys_file(ctx.reply) {
             violations.insert(
                 0,
@@ -1367,14 +1505,25 @@ impl Stage for MigrateStage<'_> {
         } else {
             Some(SYS_RS.to_string())
         };
-        let candidate = write_candidate(
-            ctx.work_dir,
-            self.crate_name,
-            logic,
-            ffi,
-            sys_rs.as_deref(),
-            self.tables_rs.as_deref(),
-        )?;
+        let candidate = match &self.program {
+            Some(program) => write_program_candidate(
+                ctx.work_dir,
+                &self.unit.id,
+                self.crate_name,
+                program,
+                logic,
+                ffi,
+                self.tables_rs.as_deref(),
+            )?,
+            None => write_candidate(
+                ctx.work_dir,
+                self.crate_name,
+                logic,
+                ffi,
+                sys_rs.as_deref(),
+                self.tables_rs.as_deref(),
+            )?,
+        };
         let verdict = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
         // A red `driver-shape` indicts the unit's DRIVER, not the candidate:
         // it is never fed to the translator as evidence (and never journaled
@@ -1412,7 +1561,7 @@ impl Stage for MigrateStage<'_> {
         }
         // After the oracle ran: the digest then covers the Cargo.lock its
         // build generated, as promotion will.
-        record.candidate_digest = hash::crate_content_hash(&candidate)?;
+        record.candidate_digest = self.candidate_digest(&candidate)?;
         record.toolchain = verdict.inputs.toolchain.clone();
         let failure = if verdict.green {
             None
@@ -1436,7 +1585,7 @@ impl Stage for MigrateStage<'_> {
     }
 
     fn candidate_digest(&self, path: &Path) -> Result<String, Error> {
-        hash::crate_content_hash(path)
+        core_program::crate_digest_of(self.unit, path)
     }
 }
 
@@ -1459,27 +1608,123 @@ impl MigrateStage<'_> {
     }
 }
 
+/// What [`preconditions`] hands on: the unit's test program and crate name.
+struct Pre<'u> {
+    /// The `driver` oracle param; `None` for the piece holding `main`,
+    /// which has no test program (its attempts bind
+    /// [`core_program::NO_DRIVER_DIGEST`]).
+    driver: Option<&'u str>,
+    /// The `rust_crate` oracle param.
+    crate_name: &'u str,
+}
+
+impl Pre<'_> {
+    /// The driver digest the attempt binds: the test program's file digest,
+    /// or the fixed value of the piece holding `main`.
+    fn driver_digest(&self, root: &Path) -> Result<String, Error> {
+        match self.driver {
+            Some(rel) => hash::file_hash(&root.join(rel)),
+            None => Ok(core_program::NO_DRIVER_DIGEST.to_string()),
+        }
+    }
+}
+
+/// Refuse the piece holding `main` while it cannot move, in this order,
+/// each in one sentence that says the way out: the whole-program check off
+/// (its only judge), another piece still C (it moves last), the build's
+/// names not followed, what the rules cannot grant; then its oracle
+/// (`kind = "program-differential"`, a crate, no test program) and the
+/// judge supplied. Returns its `rust_crate`.
+fn program_preconditions<'u>(
+    oracle: &dyn OracleStrategy,
+    target: &TargetContext,
+    facts: &Facts,
+    plan: &Plan,
+    unit: &'u Unit,
+) -> Result<&'u str, Error> {
+    let id = &unit.id;
+    let refuse = |what: String| Error::InvalidPlan(what);
+    if let Some(why) = core_program::whole_program_off_refusal(target, id) {
+        return Err(refuse(why));
+    }
+    let still = core_program::still_c(&Ledger::of(target), plan, unit)?;
+    if !still.is_empty() {
+        return Err(refuse(core_program::still_c_refusal(id, &still)));
+    }
+    if let Some(blocked_by) = harness_core::deps::unfollowed_names(plan, unit)? {
+        return Err(harness_core::deps::unfollowed_names_refusal(
+            unit, blocked_by,
+        ));
+    }
+    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+        return Err(refuse(why));
+    }
+    if unit.oracle.is_none() {
+        return Err(refuse(format!(
+            "{id} has no [unit.oracle] yet: `harness migrate {id}` writes it (kind \
+             \"{}\", no test program)",
+            core_program::PROGRAM_DIFFERENTIAL_KIND
+        )));
+    }
+    if let Some(words) = core_program::kind_refusal(unit) {
+        return Err(refuse(words));
+    }
+    if !core_program::is_program_unit(unit) {
+        return Err(refuse(format!(
+            "{id} holds the program's main: give it [unit.oracle] kind \"{}\" (no driver), whose \
+             judge is the whole program",
+            core_program::PROGRAM_DIFFERENTIAL_KIND
+        )));
+    }
+    let crate_name = unit.oracle_param_str("rust_crate").ok_or_else(|| {
+        refuse(format!(
+            "{id} has no name for its Rust crate yet: its [unit.oracle] has no rust_crate — add \
+             `rust_crate = \"{}\"` under it in the plan",
+            core_program::crate_name(id)
+        ))
+    })?;
+    if !is_clean_segment(&unit.id) || !is_clean_segment(crate_name) {
+        return Err(Error::InvalidPlan(format!(
+            "unit id {:?} and rust_crate {crate_name:?} must be clean path segments \
+             (^[A-Za-z0-9][A-Za-z0-9._-]*$)",
+            unit.id
+        )));
+    }
+    if oracle.kind() != core_program::PROGRAM_DIFFERENTIAL_KIND {
+        return Err(Error::Invariant(format!(
+            "unit `{id}` needs the `{}` oracle, but the `{}` strategy was supplied",
+            core_program::PROGRAM_DIFFERENTIAL_KIND,
+            oracle.kind()
+        )));
+    }
+    Ok(crate_name)
+}
+
 /// Refuse units the executor cannot migrate; returns the `driver` and
-/// `rust_crate` oracle params.
+/// `rust_crate` oracle params (no `driver` for the piece holding `main`:
+/// [`program_preconditions`]).
 fn preconditions<'u>(
     oracle: &dyn OracleStrategy,
     target: &TargetContext,
     facts: &Facts,
     plan: &Plan,
     unit: &'u Unit,
-) -> Result<(&'u str, &'u str), Error> {
+) -> Result<Pre<'u>, Error> {
     plan.unit(&unit.id)?;
     // The refusal says which stage is missing, in words
     // (docs/COCKPIT-WRAPPER-DESIGN.md §9.4): the unit's test program first.
     let id = &unit.id;
     let make = format!("`harness gen-driver {id}`, or Make the test program in the cockpit");
     let refuse = |what: String| Error::InvalidPlan(what);
-    // The piece holding `main` stays C in this version: its test program
-    // would have to replace `main` (docs/BEYOND-LEAVES-DESIGN.md §1). A
-    // piece that calls others moves: its callees are linked as the program
-    // stands.
+    // The piece holding `main` is judged as the whole program and moves
+    // last (DECISIONS 2026-12-13). A piece that calls others moves: its
+    // callees are linked as the program stands.
     if unit.holds_main() {
-        return Err(refuse(format!("{id} holds main — stays C in this version")));
+        let crate_name = program_preconditions(oracle, target, facts, plan, unit)?;
+        return Ok(Pre {
+            driver: None,
+            crate_name,
+        });
     }
     // A build whose names the plan step could not match to the source's,
     // in the piece or in one it calls: the contract would name functions
@@ -1542,7 +1787,10 @@ fn preconditions<'u>(
             oracle.kind()
         )));
     }
-    Ok((driver, crate_name))
+    Ok(Pre {
+        driver: Some(driver),
+        crate_name,
+    })
 }
 
 /// The C stdio output functions the unit's C calls: unresolved `call` refs
@@ -1925,6 +2173,10 @@ struct OtherCode<'a> {
     /// ([`crate::trajectory::carried_tables_of`]): non-empty for a unit that
     /// gets `[TABLES]`.
     tables: &'a [harness_scan::CarriedTable],
+    /// The program crate's root, for the piece holding `main`: it gets
+    /// `[PROGRAM]` instead of `[ORACLE]`, `[STDOUT]`, `[FILES]` and
+    /// `[STREAMS]`. `None` for every other piece.
+    program: Option<&'a str>,
 }
 
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
@@ -1955,6 +2207,7 @@ fn pinned_sections(
         files,
         reads,
         tables,
+        program,
     } = other;
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -1996,7 +2249,13 @@ fn pinned_sections(
     }
     out.extend(hazard_lines);
 
-    out.push_str(&format!("\n[ORACLE]\n{ORACLE_PARAGRAPH}\n"));
+    // The program's start: no test program, and its streams and files are
+    // Rust's own, as the section says (its caller passes no stdio, file or
+    // stream calls, so none of those sections follows).
+    match program {
+        Some(root) => out.push_str(&program_section(root)),
+        None => out.push_str(&format!("\n[ORACLE]\n{ORACLE_PARAGRAPH}\n")),
+    }
     if !files.is_empty() {
         // The file grant: its section says how stdout and stderr are
         // written too, so `[STDOUT]` (an extern block of C stdio functions)
@@ -2365,6 +2624,35 @@ fn write_candidate(
     if let Some(tables_rs) = tables_rs {
         write_new(&dir.join(TABLES_PATH), tables_rs)?;
     }
+    Ok(dir)
+}
+
+/// Write a FRESH program crate at `<work_dir>/candidate` for the piece
+/// holding `main` (`unit`): the two model-written files and, when given,
+/// the harness's tables (`create_new`, as [`write_candidate`] writes them),
+/// then the harness's `Cargo.toml` and `src/main.rs` for that place
+/// ([`core_program::write_harness_files`]: the manifest reaches every
+/// piece's crate from where the candidate stands). The judge writes those
+/// two again before it builds, so they never decide anything.
+fn write_program_candidate(
+    work_dir: &Path,
+    unit: &str,
+    crate_name: &str,
+    program: &ProgramParts,
+    logic: &str,
+    ffi: &str,
+    tables_rs: Option<&str>,
+) -> Result<PathBuf, Error> {
+    let dir = fresh_candidate_dir(work_dir)?;
+    let src = dir.join("src");
+    std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
+    write_new(&dir.join(core_program::LOGIC_PATH), logic)?;
+    write_new(&dir.join(core_program::FFI_PATH), ffi)?;
+    if let Some(tables_rs) = tables_rs {
+        write_new(&dir.join(core_program::TABLES_PATH), tables_rs)?;
+    }
+    let manifest = core_program::manifest_text(&dir, crate_name, &program.name, &program.pieces)?;
+    core_program::write_harness_files(unit, &dir, &manifest, &program.root, None)?;
     Ok(dir)
 }
 
@@ -6189,6 +6477,8 @@ int add(int a, int b) { return a + b; }\n";
             ("HELPERS_PARAGRAPH", HELPERS_PARAGRAPH),
             ("TABLES_LEAD", TABLES_LEAD),
             ("TABLES_CLOSE", TABLES_CLOSE),
+            ("PROGRAM_PARAGRAPH", PROGRAM_PARAGRAPH),
+            ("PROGRAM_RULES", PROGRAM_RULES),
             ("build", class_explanation("build")),
             ("check", class_explanation("check")),
             ("oracle", class_explanation("oracle")),
@@ -6675,9 +6965,10 @@ int add(int a, int b) { return a + b; }\n";
             assert!(!message.contains("later milestone"), "{message}");
             assert!(seen.borrow().is_empty());
         }
-        // The piece holding `main`: it stays C, said so, never "make one"
-        // (docs/BEYOND-LEAVES-DESIGN.md §1). A piece that only calls others
-        // is no longer refused for that.
+        // The piece holding `main`: judged as the whole program, it is
+        // refused first while that check is off, never "make one" (DECISIONS
+        // 2026-12-13). A piece that only calls others is no longer refused
+        // for that.
         let plan = plan_with_oracle("");
         let mut caller = plan.units[0].clone();
         caller.depends_on = vec!["u-other".into()];
@@ -6708,11 +6999,14 @@ int add(int a, int b) { return a + b; }\n";
         .to_string();
         assert!(
             err.ends_with(&format!(
-                "{} holds main — stays C in this version",
+                "{} cannot move yet: it is judged as the whole program, and the whole-program \
+                 check is not configured for this target (add [oracle.whole_program] args = \
+                 [...] to harness.toml)",
                 caller.id
             )),
             "{err}"
         );
+        assert!(!err.contains("gen-driver"), "{err}");
         assert!(!fx.attempts_dir().exists());
     }
 
@@ -8977,5 +9271,504 @@ int add(int a, int b) { return a + b; }\n";
         )
         .unwrap();
         assert_eq!(denied.record.turns[0].result, "check");
+    }
+
+    // ---- The piece holding `main` (DECISIONS 2026-12-13) ----
+
+    /// The program's C: `main`, calling the one other piece.
+    const PROGRAM_MAIN_C: &str = "#include <stdio.h>\n#include \"mix.h\"\n\
+int main(int argc, char** argv) {\n\
+  if (argc < 2) { fputs(\"usage: prog N\\n\", stderr); return 2; }\n\
+  printf(\"%d\\n\", mix(argc));\n\
+  return 0;\n\
+}\n";
+
+    /// Its safe part.
+    const PROGRAM_LOGIC: &str = "pub fn line(n: i32) -> Vec<u8> {\n    \
+format!(\"{n}\\n\").into_bytes()\n}\n";
+
+    /// Its door: `main`, C-shaped, writing through Rust's own stdout.
+    const PROGRAM_FFI: &str = "use std::ffi::{c_char, c_int};\nuse std::io::Write;\n\
+extern \"C\" {\n    fn mix(a: c_int) -> c_int;\n}\n\
+#[no_mangle]\n\
+pub unsafe extern \"C\" fn main(argc: c_int, _argv: *mut *mut c_char) -> c_int {\n    \
+if argc < 2 {\n        let _ = std::io::stderr().write_all(b\"usage: prog N\\n\");\n        \
+return 2;\n    }\n    \
+let mut out = std::io::stdout().lock();\n    \
+let _ = out.write_all(&crate::logic::line(mix(argc)));\n    \
+let _ = out.flush();\n    \
+0\n}\n";
+
+    /// A fixture whose unit (`UNIT`) holds `main` and calls `u-mix`, which
+    /// is already Rust (verified, its crate on disk); the whole-program
+    /// check on unless `whole_program` is false; `main_oracle` the main
+    /// unit's oracle lines (empty: none) and `mix_status` the other piece's.
+    fn program_fixture_with(
+        name: &str,
+        whole_program: bool,
+        main_oracle: &str,
+        mix_status: &str,
+    ) -> Fx {
+        let mut fx = fixture(name);
+        let root = fx.target.root.clone();
+        let wp = if whole_program {
+            "\n[oracle.whole_program]\nargs = [\"-c\"]\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            root.join("harness.toml"),
+            format!(
+                "schema_version = 1\n\n[target]\nname = \"fixture\"\nsource_dir = \"src\"\n{wp}"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join("src/main.c"), PROGRAM_MAIN_C).unwrap();
+        std::fs::write(root.join("src/mix.h"), "int mix(int a);\n").unwrap();
+        std::fs::write(
+            root.join("src/mix.c"),
+            "#include \"mix.h\"\nint mix(int a) { return a * 3; }\n",
+        )
+        .unwrap();
+        // A stray test program where one would lie: never bound.
+        std::fs::remove_file(fx.unit_dir().join("driver.c")).unwrap();
+        let mix_crate = root.join("migration/units/u-mix/u_mix_rs/src");
+        std::fs::create_dir_all(&mix_crate).unwrap();
+        std::fs::write(mix_crate.join("lib.rs"), "").unwrap();
+        fx.target = TargetContext::load(&root).unwrap();
+        let file = |path: &str, includes: &[&str]| FileRecord {
+            path: path.into(),
+            hash: hash::file_hash(&root.join(path)).unwrap(),
+            includes: includes.iter().map(|s| s.to_string()).collect(),
+        };
+        let symbol = |name: &str, path: &str, signature: &str| harness_core::facts::SymbolRecord {
+            name: name.into(),
+            kind: "function".into(),
+            file: path.into(),
+            visibility: "public".into(),
+            signature: signature.into(),
+            span: (1, 1),
+        };
+        let call = |to: &str, resolved: bool| harness_core::facts::RefRecord {
+            from: "main".into(),
+            file: "src/main.c".into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved,
+        };
+        fx.facts = Facts {
+            frontend: "c-tree-sitter".into(),
+            files: vec![
+                file("src/main.c", &["src/mix.h"]),
+                file("src/mix.c", &["src/mix.h"]),
+                file("src/mix.h", &[]),
+            ],
+            symbols: vec![
+                symbol("main", "src/main.c", "int main(int argc, char** argv)"),
+                symbol("mix", "src/mix.c", "int mix(int a)"),
+            ],
+            refs: vec![
+                call("mix", true),
+                call("printf", false),
+                call("fputs", false),
+            ],
+        };
+        fx.plan = Plan::parse(
+            Path::new("plan.toml"),
+            &format!(
+                "schema_version = 1\ntarget = \"fixture\"\n\n[[unit]]\nid = \"{UNIT}\"\n\
+                 status = \"pending\"\nfiles = [\"src/main.c\"]\n\
+                 interface = [\"int main(int argc, char** argv)\"]\nsymbols = [\"main\"]\n\
+                 depends_on = [\"u-mix\"]\n{main_oracle}\n\
+                 [[unit]]\nid = \"u-mix\"\nstatus = \"{mix_status}\"\nfiles = [\"src/mix.c\"]\n\
+                 symbols = [\"mix\"]\ninterface = [\"int mix(int a)\"]\n\n\
+                 [unit.oracle]\nkind = \"c-abi-differential\"\n\
+                 driver = \"migration/units/u-mix/driver.c\"\nrust_crate = \"u_mix_rs\"\n"
+            ),
+        )
+        .unwrap();
+        fx
+    }
+
+    /// The main unit's oracle as migrate writes it.
+    const PROGRAM_ORACLE: &str =
+        "\n[unit.oracle]\nkind = \"program-differential\"\nrust_crate = \"main_rs\"\n\
+         replaces = [\"src/main.c\"]\n";
+
+    /// [`program_fixture_with`]: everything ready.
+    fn program_fixture(name: &str) -> Fx {
+        program_fixture_with(name, true, PROGRAM_ORACLE, "verified")
+    }
+
+    /// What the program fake saw of the candidate it judged.
+    struct ProgramCall {
+        /// Every file of the crate, crate-relative.
+        files: Vec<String>,
+        /// Its `Cargo.toml`.
+        manifest: String,
+        /// Its `src/main.rs`.
+        root: String,
+    }
+
+    /// The program's judge, faked: scripted verdicts; like the real one,
+    /// it leaves a `Cargo.lock` behind.
+    struct ProgramFake {
+        verdicts: RefCell<VecDeque<Verdict>>,
+        calls: RefCell<Vec<ProgramCall>>,
+    }
+
+    fn program_oracle(verdicts: Vec<Verdict>) -> ProgramFake {
+        ProgramFake {
+            verdicts: RefCell::new(verdicts.into()),
+            calls: RefCell::default(),
+        }
+    }
+
+    impl OracleStrategy for ProgramFake {
+        fn kind(&self) -> &'static str {
+            core_program::PROGRAM_DIFFERENTIAL_KIND
+        }
+        fn verify_with(
+            &self,
+            target: &TargetContext,
+            unit: &Unit,
+            _features: &harness_core::features::FeatureSnapshot,
+        ) -> Result<Verdict, Error> {
+            let ledger = Ledger::new(target.root.clone());
+            let dir = ledger
+                .unit_dir(&unit.id)
+                .join(unit.oracle_param_str("rust_crate").unwrap());
+            let mut files = Vec::new();
+            list_files(&dir, "", &mut files);
+            let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
+            self.calls.borrow_mut().push(ProgramCall {
+                files,
+                manifest: read("Cargo.toml"),
+                root: read("src/main.rs"),
+            });
+            std::fs::write(
+                dir.join("Cargo.lock"),
+                "# generated by cargo\nversion = 4\n",
+            )
+            .unwrap();
+            self.verdicts
+                .borrow_mut()
+                .pop_front()
+                .ok_or_else(|| Error::Invariant("oracle script exhausted".into()))
+        }
+    }
+
+    /// The program's verdict: `rust-build`, its samples, the real inputs.
+    fn program_verdict(real_inputs: Option<&str>) -> Verdict {
+        let mut v = verdict(&[
+            ("rust-build", true, "cargo built the program"),
+            ("whole-program:sample_text.txt", true, "identical"),
+            (
+                "real-inputs",
+                real_inputs.is_none(),
+                real_inputs.unwrap_or("200 files: identical"),
+            ),
+        ]);
+        v.inputs.driver = core_program::NO_DRIVER_DIGEST.to_string();
+        v
+    }
+
+    /// Run the program fixture's migration through `provider` and `oracle`.
+    fn run_program(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        oracle: &dyn OracleStrategy,
+        max_repairs: u32,
+    ) -> Result<MigrationOutcome, Error> {
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "fixture-model",
+            max_tokens: 4096,
+            max_repairs,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        run_migration(
+            &params,
+            oracle,
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+            &[],
+        )
+    }
+
+    /// The main unit's translate and repair requests, byte for byte: the
+    /// sections every unit shares, `[PROGRAM]` where another's has
+    /// `[ORACLE]` (and no `[STDOUT]` though its C prints), and a repair
+    /// whose evidence is the program's own check.
+    #[test]
+    fn program_prompt_fixtures_match_heads_renders() {
+        let fx = program_fixture("pf-program");
+        let (provider, seen) = scripted(
+            "anthropic",
+            false,
+            vec![
+                reply(emit(&PROGRAM_LOGIC.replace("{n}\\n", "{n};"), PROGRAM_FFI)),
+                reply(emit(PROGRAM_LOGIC, PROGRAM_FFI)),
+            ],
+        );
+        let fake = program_oracle(vec![
+            program_verdict(Some(
+                "1 of 200 files differ; the first: data/a.bin: stdout differs at byte 1",
+            )),
+            program_verdict(None),
+        ]);
+        let outcome = run_program(&fx, &provider, &fake, 3).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        let requests = seen.borrow().clone();
+        assert_eq!(requests.len(), 2);
+        check_prompt_fixture_named("migrate-program-translate.txt", &requests[0]);
+        check_prompt_fixture_named("migrate-program-repair.txt", &requests[1]);
+        let user = &requests[0].user;
+        assert!(user.contains("\n[PROGRAM]\n"), "{user}");
+        for absent in [
+            "\n[ORACLE]\n",
+            "\n[STDOUT]\n",
+            "\n[FILES]\n",
+            "\n[STREAMS]\n",
+        ] {
+            assert!(!user.contains(absent), "{absent} in {user}");
+        }
+        // The crate's root, as the harness writes it.
+        assert!(
+            user.contains(
+                "#![no_main]\n#![deny(unsafe_code)]\n#[forbid(unsafe_code)] mod logic;\n\
+                 #[allow(unsafe_code)] mod ffi;\nuse u_mix_rs as _;\n"
+            ),
+            "{user}"
+        );
+        assert!(
+            requests[1].user.contains("real-inputs"),
+            "{}",
+            requests[1].user
+        );
+    }
+
+    /// The attempt binds what an ordinary attempt binds, with the fixed
+    /// value where the test program's digest would be (a stray `driver.c`
+    /// is never read); the candidate is the program crate (the harness's
+    /// manifest and root for where it stands, no `lib.rs`), and its digest
+    /// leaves those two out, so it holds wherever the crate stands.
+    #[test]
+    fn a_program_attempt_binds_no_test_program_and_its_candidate_is_the_program() {
+        let fx = program_fixture("program-binds");
+        std::fs::write(
+            fx.unit_dir().join("driver.c"),
+            "int main(void) { return 1; }\n",
+        )
+        .unwrap();
+        let (provider, _) = scripted(
+            "anthropic",
+            false,
+            vec![reply(emit(PROGRAM_LOGIC, PROGRAM_FFI))],
+        );
+        let fake = program_oracle(vec![program_verdict(None)]);
+        let outcome = run_program(&fx, &provider, &fake, 0).unwrap();
+        let record = &outcome.record;
+        assert_eq!(record.outcome, "green");
+        assert_eq!(record.driver, core_program::NO_DRIVER_DIGEST);
+        assert_eq!(
+            attempts::attempt_id(
+                UNIT,
+                &record.unit_source,
+                core_program::NO_DRIVER_DIGEST,
+                &record.provider_kind,
+                &record.model,
+                &record.turns[0].request_key,
+            ),
+            record.id
+        );
+        let call = &fake.calls.borrow()[0];
+        assert_eq!(
+            call.files,
+            ["Cargo.toml", "src/ffi.rs", "src/logic.rs", "src/main.rs"]
+        );
+        assert!(
+            call.manifest.contains("name = \"main_rs\""),
+            "{}",
+            call.manifest
+        );
+        assert!(
+            call.manifest.contains("u_mix_rs = { path = \"../")
+                && call.manifest.contains("/u-mix/u_mix_rs\" }"),
+            "{}",
+            call.manifest
+        );
+        assert!(call.root.starts_with("#![no_main]\n"), "{}", call.root);
+        let candidate = outcome.candidate_dir.unwrap();
+        assert_eq!(
+            record.candidate_digest,
+            core_program::candidate_digest(&candidate).unwrap()
+        );
+        // Moved elsewhere, its manifest rewritten for there: the same digest.
+        let moved = fx.unit_dir().join("main_rs");
+        std::fs::create_dir_all(moved.join("src")).unwrap();
+        for rel in ["Cargo.lock", "src/logic.rs", "src/ffi.rs", "src/main.rs"] {
+            std::fs::copy(candidate.join(rel), moved.join(rel)).unwrap();
+        }
+        std::fs::write(
+            moved.join("Cargo.toml"),
+            "[package]\nname = \"elsewhere\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            core_program::crate_digest_of(fx.unit(), &moved).unwrap(),
+            record.candidate_digest
+        );
+    }
+
+    /// The main unit's refusals, in order, each one sentence with the way
+    /// out, before any request: the whole-program check off, another piece
+    /// still C, then its oracle (none yet, a test program named, the
+    /// pieces' kind). No `gen-driver` is ever suggested.
+    #[test]
+    fn the_main_units_refusals_come_in_order_and_say_the_way_out() {
+        let id = UNIT;
+        let cases: [(&str, Fx, String); 5] = [
+            (
+                "off",
+                program_fixture_with("program-off", false, PROGRAM_ORACLE, "pending"),
+                format!(
+                    "{id} cannot move yet: it is judged as the whole program, and the \
+                     whole-program check is not configured for this target (add \
+                     [oracle.whole_program] args = [...] to harness.toml)"
+                ),
+            ),
+            (
+                "still-c",
+                program_fixture_with("program-still-c", true, PROGRAM_ORACLE, "pending"),
+                format!("{id} moves last: this piece is still C: u-mix"),
+            ),
+            (
+                "no-oracle",
+                program_fixture_with("program-no-oracle", true, "", "verified"),
+                format!(
+                    "{id} has no [unit.oracle] yet: `harness migrate {id}` writes it (kind \
+                     \"program-differential\", no test program)"
+                ),
+            ),
+            (
+                "driver",
+                program_fixture_with(
+                    "program-driver",
+                    true,
+                    &format!("{PROGRAM_ORACLE}driver = \"migration/units/{id}/driver.c\"\n"),
+                    "verified",
+                ),
+                format!(
+                    "unit `{id}` holds the program's main, so no test program can call it: give \
+                     it [unit.oracle] kind \"program-differential\" (no driver), whose judge is \
+                     the whole program"
+                ),
+            ),
+            (
+                "piece-kind",
+                program_fixture_with(
+                    "program-piece-kind",
+                    true,
+                    &format!(
+                        "\n[unit.oracle]\nkind = \"c-abi-differential\"\n\
+                         driver = \"migration/units/{id}/driver.c\"\nrust_crate = \"main_rs\"\n"
+                    ),
+                    "verified",
+                ),
+                format!(
+                    "unit `{id}` holds the program's main, so no test program can call it: give \
+                     it [unit.oracle] kind \"program-differential\" (no driver), whose judge is \
+                     the whole program"
+                ),
+            ),
+        ];
+        for (name, fx, says) in cases {
+            let (provider, seen) = scripted("anthropic", false, vec![]);
+            let err = run_program(&fx, &provider, &program_oracle(vec![]), 0)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(err, format!("invalid plan: {says}"), "{name}");
+            assert!(!err.contains("gen-driver"), "{name}: {err}");
+            assert!(seen.borrow().is_empty(), "{name}");
+            assert!(!fx.attempts_dir().exists(), "{name}");
+        }
+    }
+
+    /// The main unit's deny scan: Rust's own files and streams and
+    /// `std::process::exit` pass; the rest of `std::process`, `std::env`,
+    /// `std::net` and a C library function declared are refused. An
+    /// ordinary piece's scan still refuses `std::fs` and `exit`.
+    #[test]
+    fn the_program_deny_scan_lets_through_only_what_the_program_start_needs() {
+        let callees = ["mix"];
+        let ffi_with = |body: &str| {
+            format!(
+                "extern \"C\" {{\n    fn mix(a: i32) -> i32;\n}}\n#[no_mangle]\n\
+                 pub unsafe extern \"C\" fn main(argc: i32, argv: *mut *mut u8) -> i32 {{\n{body}\n0\n}}\n"
+            )
+        };
+        let logic = "pub fn read(p: &std::path::Path) -> Vec<u8> { std::fs::read(p).unwrap_or_default() }\n";
+        let fine = ffi_with(
+            "let _ = std::io::Write::flush(&mut std::io::stdout()); std::process::exit(3);",
+        );
+        assert_eq!(
+            emission::deny_scan_program(logic, &fine, &callees, &[]),
+            Vec::<String>::new()
+        );
+        for (body, says) in [
+            (
+                "let _ = std::process::Command::new(\"sh\");",
+                "std::process",
+            ),
+            ("let _ = std::env::args();", "std::env"),
+            ("let _ = std::net::TcpStream::connect(\"x:1\");", "std::net"),
+        ] {
+            let hits = emission::deny_scan_program(logic, &ffi_with(body), &callees, &[]);
+            assert!(hits.iter().any(|h| h.contains(says)), "{body}: {hits:?}");
+        }
+        let strerror = "extern \"C\" {\n    fn mix(a: i32) -> i32;\n    fn strerror(e: i32) -> *const u8;\n}\n";
+        let hits = emission::deny_scan_program(logic, strerror, &callees, &[]);
+        assert!(
+            !hits.is_empty(),
+            "a C library declaration is refused: {hits:?}"
+        );
+        // An ordinary piece: unchanged.
+        let hits = emission::deny_scan_naming(logic, &fine, &[], &callees, &[], false);
+        assert!(hits.iter().any(|h| h.contains("std::fs")), "{hits:?}");
+        assert!(hits.iter().any(|h| h.contains("std::process")), "{hits:?}");
+    }
+
+    /// The external hand-off for the main unit: the request is written and
+    /// the run waits; the answer placed, the same command finishes green.
+    #[test]
+    fn a_program_attempt_goes_through_the_handoff() {
+        let fx = program_fixture("program-handoff");
+        let (provider, _) = handoff(
+            &fx,
+            vec![Err(format!(
+                "awaiting response: {}",
+                fx.traces.join("k.request.json").display()
+            ))],
+        );
+        let err = run_program(&fx, &provider, &program_oracle(vec![]), 0).unwrap_err();
+        assert!(matches!(err, Error::Awaiting { .. }), "{err}");
+        let (provider, seen) = handoff(&fx, vec![reply(emit(PROGRAM_LOGIC, PROGRAM_FFI))]);
+        let outcome = run_program(
+            &fx,
+            &provider,
+            &program_oracle(vec![program_verdict(None)]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        assert!(seen.borrow()[0].user.contains("\n[PROGRAM]\n"));
     }
 }

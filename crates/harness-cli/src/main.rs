@@ -2265,6 +2265,70 @@ pub(crate) fn cannot_move_first(
     Ok(())
 }
 
+/// Refuse, first of all, the piece holding `main` while it cannot move: the
+/// whole-program check is off (its only judge), or another piece is still C
+/// (it moves last). Each refusal is one sentence that says the way out;
+/// every other piece passes untouched.
+pub(crate) fn program_first(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    plan: &Plan,
+    unit: &harness_core::Unit,
+) -> Result<()> {
+    if !unit.holds_main() {
+        return Ok(());
+    }
+    if let Some(why) = harness_core::program::whole_program_off_refusal(ctx, &unit.id) {
+        bail!(why);
+    }
+    let still = harness_core::program::still_c(ledger, plan, unit)?;
+    if !still.is_empty() {
+        bail!(harness_core::program::still_c_refusal(&unit.id, &still));
+    }
+    Ok(())
+}
+
+/// The plan with the piece holding `main` given its judge: when it has no
+/// `[unit.oracle]` yet, the program kind is written into the plan
+/// ([`harness_core::program::oracle_entries`]) and the plan read again —
+/// never by a replay, which writes nothing. A plan that gives it a test
+/// program or the pieces' kind is refused in the words of
+/// [`harness_core::program::kind_refusal`]. Every other piece's plan is
+/// handed back as it was.
+fn program_oracle(
+    ledger: &Ledger,
+    plan: Plan,
+    unit_id: &str,
+    provider: Option<&str>,
+) -> Result<Plan> {
+    let unit = plan.unit(unit_id)?;
+    if !unit.holds_main() {
+        return Ok(plan);
+    }
+    let plan = if unit.oracle.is_none() && provider != Some("replay") {
+        let entries = harness_core::program::oracle_entries(unit_id, &unit.files);
+        harness_core::plan::set_oracle_table_if_absent(&ledger.plan_path(), unit_id, &entries)?;
+        Plan::load(&ledger.plan_path())?
+    } else {
+        plan
+    };
+    if let Some(words) = harness_core::program::kind_refusal(plan.unit(unit_id)?) {
+        bail!(words);
+    }
+    Ok(plan)
+}
+
+/// The judge of `unit`: the whole program for the piece holding `main`
+/// ([`harness_core::program::is_program_unit`]), else a piece's test
+/// program.
+pub(crate) fn oracle_for(unit: &harness_core::Unit) -> &'static dyn OracleStrategy {
+    if harness_core::program::is_program_unit(unit) {
+        &harness_oracle::ProgramDifferential
+    } else {
+        &harness_oracle::CAbiDifferential
+    }
+}
+
 fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let resume = args.resume_command();
     let MigrateArgs {
@@ -2301,6 +2365,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         .execution_order()
         .context("plan.toml is structurally invalid; fix it before migrating")?;
     let unit = plan_doc.unit(&unit_id)?;
+    // The piece holding `main` moves last, judged as the whole program:
+    // refused first while it cannot (DECISIONS 2026-12-13).
+    program_first(&ctx, &ledger, &plan_doc, unit)?;
     unfollowed_names_first(&plan_doc, unit)?;
     promote::recover_promotion(&ctx, &ledger, unit)?;
 
@@ -2309,6 +2376,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     // The plan's staleness rule and R6 (a generated driver must carry a
     // FRESH green validation) — shared with `harness promote`.
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "migrate")?;
+    // Its judge, written into the plan the first time (as gen-driver
+    // writes a piece's when it accepts its test program); a plan that gives
+    // it a test program or the pieces' kind is refused in plain words.
+    let plan_doc = program_oracle(&ledger, plan_doc, &unit_id, provider_flag.as_deref())?;
+    let unit = plan_doc.unit(&unit_id)?;
     // A steer attempt names its seed explicitly: the ledger defines no order
     // over a unit's attempts, so there is no "latest" to default to. A
     // speed steer finds its seed itself: the try its Rust in use came from.
@@ -2451,7 +2523,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
 
     let hazards = confirmed_hazards(&ledger, &plan_doc, &facts, &unit_id)?;
 
-    let oracle = harness_oracle::CAbiDifferential;
+    let oracle = oracle_for(unit);
     let params = harness_llm::migrate::MigrateParams {
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
@@ -2472,7 +2544,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         },
     };
     let run = harness_llm::migrate::run_migration(
-        &params, &oracle, &ctx, &facts, &plan_doc, unit, &hazards,
+        &params, oracle, &ctx, &facts, &plan_doc, unit, &hazards,
     )
     // The refusal names `harness gen-driver <unit>`: spelled for this
     // target and tool, so the command it gives runs as typed.
@@ -2646,7 +2718,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         match promote::promote_attempt(
             &ctx,
             &ledger,
-            &oracle,
+            oracle,
             unit,
             record,
             candidate,

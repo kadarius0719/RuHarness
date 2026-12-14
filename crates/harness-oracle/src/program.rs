@@ -182,7 +182,19 @@ pub(crate) fn prepare_crate(
     }
     let tables = carried_tables_rs(root, facts, unit)?;
     let name = harness_core::features::program_name(&target.config);
-    let manifest = core_program::manifest_text(&crate_dir, crate_name, &name, &pieces)?;
+    // The package is named by the plan's own `rust_crate`: a try's
+    // candidate (`rust_crate` pointed at `attempts/<id>/candidate` for its
+    // judge) gets the accepted crate's name, so the lock cargo writes is
+    // the same in both places and the try's digest still matches once it
+    // is accepted.
+    let package = plan
+        .units
+        .iter()
+        .find(|u| u.id == unit.id)
+        .and_then(|u| u.oracle_param_str("rust_crate"))
+        .filter(|planned| Path::new(planned).components().count() == 1)
+        .unwrap_or(crate_name);
+    let manifest = core_program::manifest_text(&crate_dir, package, &name, &pieces)?;
     let root_rs = core_program::root_text(&pieces, tables.is_some())?;
     core_program::write_harness_files(
         &unit.id,

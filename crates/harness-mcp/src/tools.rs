@@ -516,7 +516,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
              --no-promote --requester=chat`), which never promotes; with the hand-off provider \
              its model turns are answered by you, here. A unit whose `driver` is none or stale \
              has no test program yet: ask for harness_gen_driver first — unless its `stays_c` \
-             says it stays in C: then tell the person, and ask nothing",
+             says it stays in C: then tell the person, and ask nothing. A unit with \
+             `holds_main` never has a test program: it is judged as the whole program and is \
+             migrated last, once every other piece is in Rust",
             vec![p(
                 "unit",
                 Kind::Str,
@@ -532,7 +534,8 @@ pub fn cockpit_tools() -> Vec<Tool> {
              recorded as asked in chat (`harness gen-driver <unit> --requester=chat`); the \
              judge checks it against the C before it is kept; with the hand-off provider its \
              model turns are answered by you, here. A unit whose `driver` is `none` or `stale` \
-             needs one before it can be migrated; one whose `stays_c` says the model answered \
+             needs one before it can be migrated (never one with `holds_main`: it has no test \
+             program, and is migrated directly); one whose `stays_c` says the model answered \
              that none can check it is asked again only when the person wants to (the same \
              question to the same model gets the recorded answer back)",
             vec![p(

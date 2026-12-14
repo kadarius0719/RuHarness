@@ -1444,7 +1444,7 @@ fn replay_all(suite_dir: &Path) -> Result<Vec<String>> {
                     unit.oracle_param_str("rust_crate")
                         .map(|name| ledger.unit_dir(&unit.id).join(name))
                         .filter(|dir| dir.join("Cargo.toml").is_file())
-                        .map(|dir| hash::crate_content_hash(&dir))
+                        .map(|dir| harness_core::program::crate_digest_of(unit, &dir))
                         .transpose()?
                 } else {
                     (!driver_now.is_empty()).then(|| driver_now.clone())

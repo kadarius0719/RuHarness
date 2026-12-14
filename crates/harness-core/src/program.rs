@@ -66,6 +66,57 @@ pub fn crate_name(unit_id: &str) -> String {
     format!("{}_rs", unit_id.replace('-', "_"))
 }
 
+/// What an attempt of the piece holding `main` binds in place of a test
+/// program's digest (its record's `driver`, and an input of its id,
+/// [`crate::attempts::attempt_id_with`]): the empty string, fixed — there
+/// is no test program, and the program's verdict records its `driver` so
+/// too. An ordinary piece's attempt binds its test program's file digest,
+/// never empty (migrate refuses a piece without one), so its ids are what
+/// they always were and no two can be confused.
+pub const NO_DRIVER_DIGEST: &str = "";
+
+/// The harness-owned files of the program crate that depend on where the
+/// crate stands (the manifest's paths to the pieces) or are written fresh
+/// before every build: left out of its digest ([`candidate_digest`]).
+pub const WHERE_IT_STANDS: [&str; 2] = [MANIFEST_PATH, ROOT_PATH];
+
+/// The location-independent digest of a program crate at `crate_dir`, as an
+/// attempt's `candidate_digest` records it: the crate's closed file list
+/// (`Cargo.lock`, everything under `src/`) without [`WHERE_IT_STANDS`] —
+/// the manifest names the pieces by paths relative to the crate, so a
+/// candidate and the accepted crate would differ there, and both files are
+/// the harness's, written fresh before every build. What the model wrote
+/// (and the tables the harness carries, and the lock cargo wrote) is all
+/// in it.
+pub fn candidate_digest(crate_dir: &Path) -> Result<String, Error> {
+    crate::hash::crate_content_hash_without(crate_dir, &WHERE_IT_STANDS)
+}
+
+/// The refusal while the whole-program check is off, or `None`: it is the
+/// only judge of the piece holding `main`, so the piece cannot move without
+/// it. The way to turn it on is said as the whole-program check says it
+/// (`harness.toml`, or the tool's own under its ledger).
+pub fn whole_program_off_refusal(target: &crate::TargetContext, unit_id: &str) -> Option<String> {
+    if target.config.oracle.contains_key("whole_program") {
+        return None;
+    }
+    let file = match &target.tool {
+        Some(_) => format!("{}/harness.toml", target.ledger_rel()),
+        None => "harness.toml".to_string(),
+    };
+    Some(format!(
+        "{unit_id} cannot move yet: it is judged as the whole program, and the whole-program \
+         check is not configured for this target (add [oracle.whole_program] args = [...] to \
+         {file})"
+    ))
+}
+
+/// The refusal of a test program for the piece holding `main`:
+/// `harness gen-driver` on it.
+pub fn no_test_program_refusal(unit_id: &str) -> String {
+    format!("{unit_id} has no test program: it is judged as the whole program — migrate it")
+}
+
 /// The `[unit.oracle]` table of the piece holding `main`: the program kind,
 /// its crate, the files its crate replaces; no test program (`driver`).
 pub fn oracle_entries(unit_id: &str, files: &[String]) -> Vec<(&'static str, OracleValue)> {
@@ -93,6 +144,16 @@ pub fn kind_refusal(unit: &Unit) -> Option<String> {
              whole program",
             unit.id
         )),
+        // The program kind with a test program named: the same words, so
+        // the plan is put right the same way.
+        (Some(PROGRAM_DIFFERENTIAL_KIND), true) if unit.oracle_param_str("driver").is_some() => {
+            Some(format!(
+                "unit `{}` holds the program's main, so no test program can call it: give it \
+                 [unit.oracle] kind \"{PROGRAM_DIFFERENTIAL_KIND}\" (no driver), whose judge is \
+                 the whole program",
+                unit.id
+            ))
+        }
         _ => None,
     }
 }
@@ -109,6 +170,18 @@ pub fn check_kind(unit: &Unit) -> Result<(), Error> {
 /// ([`PROGRAM_DIFFERENTIAL_KIND`]).
 pub fn is_program_unit(unit: &Unit) -> bool {
     unit.holds_main() && unit.oracle_kind() == Some(PROGRAM_DIFFERENTIAL_KIND)
+}
+
+/// The digest an attempt's `candidate_digest` records for `unit`'s crate at
+/// `crate_dir`: [`candidate_digest`] for the piece holding `main` (its
+/// crate is the program, whose manifest depends on where it stands), else
+/// [`crate::hash::crate_content_hash`] — every other piece's, unchanged.
+pub fn crate_digest_of(unit: &Unit, crate_dir: &Path) -> Result<String, Error> {
+    if unit.holds_main() {
+        candidate_digest(crate_dir)
+    } else {
+        crate::hash::crate_content_hash(crate_dir)
+    }
 }
 
 /// One piece the program crate depends on.
