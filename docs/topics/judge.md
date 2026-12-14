@@ -73,7 +73,7 @@ The piece holding `main` moves last. Until every other piece is accepted in Rust
 args = ["-9"]
 ```
 
-Up to four flags, flags only: the harness adds the sample's path after them. (The map page, under "Accept, tool and target", says the same where a tool is accepted; in the cockpit, press `g` after adding it.)
+Up to four flags, flags only: the harness adds the sample's path after them. A program that takes only the file gets an empty list, `args = []`. (The map page, under "Accept, tool and target", says the same where a tool is accepted; in the cockpit, press `g` after adding it.)
 
 Then `harness migrate u-lzg --target targets/lzg` asks the model for it like any piece, with no test program first (`harness gen-driver` on it says so: migrate it). Its Rust is a small crate of its own: the model (or you, by hand) writes `src/logic.rs` and `src/ffi.rs`, which exports `main` shaped as C's; the harness writes `Cargo.toml` and `src/main.rs` itself, fresh before every build, with every piece's crate as a dependency. The first migrate writes its oracle into the plan: `kind = "program-differential"`, with no test program. A green try is accepted as any is (`harness promote u-lzg <try>`, or by migrate itself unless you pass `--no-promote`), and then `harness state status` ends `it builds with cargo alone`.
 

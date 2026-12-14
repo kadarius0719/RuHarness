@@ -1690,6 +1690,21 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   earlier worry here, that a hand edit is not scanned, was wrong: see above.)
   Usage at 13:30 PST: weekly 40 % all models, 64 % Fable, reset 2026-12-16
   21:00 UTC.
+  **A CHECK-UP COMMAND FOR A NEW USER, `harness doctor`: AT A SECOND OPUS BUILDER since
+  2026-12-14 14:15 PST, from 369febdb** (step 3 of "usable by others": starting is
+  easy). It needs no project; through the harness's own runner it checks the C
+  compiler, its memory checks, Rust under the pinned toolchain, C and Rust together (a
+  small C program calling a Rust function, built as the judge builds a piece), `nm`;
+  and says without failing: the safety box, the chat's program, the other two programs
+  and whether they are the same build. One line per thing (`ok` / `MISSING` / `note`)
+  with the way out, a last line "this computer is ready…" or "N things are missing…",
+  exit 0 or 1, `--json` events, nothing installed or left behind. Its scope: a new
+  module in harness-oracle, harness-cli, the docs; not harness-tui (the other builder
+  is there). When it reports: read its real output (with and without `cc` on PATH),
+  gates, push; then the cockpit can show the same findings at start (not built).
+  *Read on the person's own project 2026-12-14 (read only):* 18 pieces verified,
+  `u-main` pending, the whole-program check on (`args = []`), their installed build is
+  old (3b2116b6): after a pull and a build `u-main` will read "ready — the last piece".
   **THEN THE PERSON'S OWN LAST STEPS on `~/cmark-map` (18 of 18 there since 2026-12-13
   evening, only `u-main` left):** pull, build, open the cockpit: `u-main` reads "ready —
   the last piece"; Space migrates it through the chat; Accept; "Check on real inputs";
