@@ -2776,7 +2776,9 @@ is the Next step, one line "Next: <verb phrase> — <key>" ("Next:" in the accen
 guess with no `migration/map/config.toml` yet; "— Enter, or Ask for a proposal in the chat" while
 the chat can be used); "Edit the build configuration — Enter (or harness project map --adopt)" (a
 configuration that came with the project); "Map the project again — Enter" (a configuration written since the map); "Open tool
-<id> — Enter on its row" (right after an Accept); "Accept <id> — Enter on its row, it asks for
+<id> — Enter on its row" (right after an Accept; "Say how <id> is run — Enter on its row" first
+when that accept left the program's whole-program check off, its row's menu then leading with
+it, "↳ recommended: its whole-program check is off"); "Accept <id> — Enter on its row, it asks for
 the file" (a decision); "Accept <id> — Enter on its row" (ready); with every program a tool, the
 tool with the most to do, "Open tool <id> — Enter on its row (not scanned yet)" (then "(N pieces
 to move)", then "(its features are not written)"), and only when every tool is that far "Every
@@ -2816,7 +2818,23 @@ dialog's first 300 ms is not taken), `e` on the empty line opens the editor belo
 then "Edit the build configuration (in <editor>)" once the file exists (the person's editor on a private draft,
 starting from the map's own example — `[[configuration]]`, `name`, `from`, `flags = []` with its
 comment — checked on return by the map's own reader and written by the cockpit only while the
-file is still what the edit started from), "Map the project" (then "Map the project again"), and
+file is still what the edit started from); on an accepted program
+whose tool's `harness.toml` can be read, "Say how <id> is run…": a dialog of one typed line, "How
+is <id> run?", first saying what the session's last accept of it saw (its trial line read back:
+"Tried on the sample files with no flags, the program … , so its whole-program check is off.",
+"It could not be tried with … (…)", "It was not tried: there is no sandbox here …"), or, with no
+such accept this session, the check as its `[oracle.whole_program]` says it ("Its whole-program
+check is on: it is run with -d before its input file." / "… is off until you say how the program
+is run."); `Enter` runs `harness project accept <id> --target <root>` again with the same `--keep`
+and `--run-name` as that accept (else the person's picks and the run name the tool's file
+records) and `--run-with=<the words typed>`, the words held to the check's own rule first (a
+refusal said in the dialog, the line kept); nothing is stored beyond what accept writes. An
+accept that ended well ends its "Last:" line with what its trial found ("…: its whole-program
+check is on, the program run with its input file alone" / "…: its whole-program check is off: it
+printed nothing on the samples"). On a mapped tool's screen, while the piece holding `main` waits
+only for that check, the tool's and the piece's Next step name the dialog, its card says "Say how
+<id> is run: press Space", its menu offers it, and a check not run reads "not configured for this
+target (turn it on: Say how <id> is run)" where `verify` prints the command; "Map the project" (then "Map the project again"), and
 once a map exists, under the model separator, "Ask for a proposal — ask in chat" (while the
 configuration is a guess or nothing is held) or "Ask for advice — ask in chat", then "Ask in
 chat…": the question is typed into the chat, which answers through harness-mcp's

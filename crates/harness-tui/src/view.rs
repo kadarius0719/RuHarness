@@ -1598,7 +1598,10 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     }
     // The piece holding main: that it moves last and what is in its way,
     // or that it is the last piece, under its state.
-    let start = state.map_or_else(Vec::new, |s| crate::files::program_start_lines(unit, s));
+    let run_off = app.open_tool_run_off();
+    let start = state.map_or_else(Vec::new, |s| {
+        crate::files::program_start_lines(unit, s, run_off.as_deref())
+    });
     if !start.is_empty() {
         for why in &start {
             lines.extend(wrapped(why, width, Style::default()));
@@ -7910,6 +7913,9 @@ pub(crate) mod tests {
     /// A piece in Rust whose check is due again because a piece it is
     /// checked with changed: calm, not needing attention (2026-12-09).
     mod recheck_due;
+    /// How is <program> run?: the run dialog after an accept left the
+    /// whole-program check off (2026-12-14).
+    mod run_dialog;
     /// The finished program written to a folder of its own (2026-12-14).
     pub(crate) mod rust_program;
     /// A piece that owns exported variables: a try judged before the plan

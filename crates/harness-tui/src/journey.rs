@@ -274,7 +274,9 @@ impl App {
         Some(match action {
             Action::Project(crate::project::Act::Map) => 1,
             Action::WriteBuildConfig | Action::AskInChat { build: true } => 2,
-            Action::AcceptProgram { .. } | Action::AskInChat { build: false } => 3,
+            Action::AcceptProgram { .. }
+            | Action::RunWith(_)
+            | Action::AskInChat { build: false } => 3,
             Action::Act(Act::Scan) => 4,
             Action::Act(Act::Plan) => 5,
             Action::GenDriver => 6,

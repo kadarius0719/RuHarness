@@ -1126,6 +1126,9 @@ pub struct App {
     /// The folder and name typed into Write the Rust program's dialog,
     /// while it is open (or its field is): `None` means the defaults.
     pub write_draft: Option<rust_program_acts::Draft>,
+    /// The accepts this session ran, by program: their argv and what
+    /// their trial showed (read from their own lines; not kept on disk).
+    pub trials: BTreeMap<String, typed_ask::AcceptSeen>,
     /// The last command wrote the Rust program to its folder: its "Last:
     /// …" is said in the good colour.
     pub last_good: bool,
@@ -1581,6 +1584,7 @@ impl App {
             last_stopped: false,
             last_bad: false,
             write_draft: None,
+            trials: BTreeMap::new(),
             last_good: false,
             home: std::env::var_os("HOME")
                 .filter(|h| !h.is_empty())
@@ -2837,8 +2841,29 @@ impl App {
             .as_ref()
             .filter(|r| r.act == Act::ProjectAccept && status.success() && !failed)
             .and_then(|r| r.pending.unit.clone());
+        // What its trial found, kept for the run dialog, and said in its
+        // ending words: on and how it is run, or off and why.
+        if let (Some(id), Some(run)) = (&accepted, self.run.as_ref()) {
+            let said: Vec<String> = run.lines.iter().map(|l| l.text.clone()).collect();
+            let seen = typed_ask::seen_in(&said, id);
+            let argv = run.pending.argv.clone();
+            let ending = self.accept_ending(id, seen.as_ref());
+            self.trials
+                .insert(id.clone(), typed_ask::AcceptSeen { argv, seen });
+            if let (Some(end), Some(last)) = (ending, self.last.as_mut()) {
+                if let Some(head) = last.strip_suffix("; c for details") {
+                    *last = format!("{head}: {end}; c for details");
+                }
+            }
+        }
         if let (Some(id), Some(p)) = (&accepted, self.project.as_mut()) {
             p.just_accepted = Some(id.clone());
+            // How it is run now, as that accept wrote it (a tool's screen
+            // reads the project again only on the way back).
+            match typed_ask::ToolRun::read(&self.config.target, id) {
+                Some(r) => p.runs.insert(id.clone(), r),
+                None => p.runs.remove(id),
+            };
         }
         self.request_load(LoadWhy::Reaped);
         if let Some(id) = accepted {
@@ -5142,6 +5167,7 @@ impl App {
                 self.ask_discard_draft(features_edit::DraftKind::Workloads)
             }
             Action::WriteBuildConfig => self.open_build_step(),
+            Action::RunWith(id) => self.open_run_with(id),
             Action::DiscardBuildConfigDraft => {
                 self.ask_discard_draft(features_edit::DraftKind::BuildConfig)
             }
@@ -5852,6 +5878,18 @@ impl App {
                         .is_some_and(|p| p.still_c.is_empty() && p.check_off.is_some())
             })
         {
+            // A tool the project map made: its dialog says how.
+            if let Some(tool) = self.open_tool_run_off() {
+                return say(
+                    format!(
+                        "{} — {} can move now, but its judge, the whole-program check, is not \
+                         set up",
+                        typed_ask::run_step(&tool),
+                        u.unit.id
+                    ),
+                    Some(Action::RunWith(tool)),
+                );
+            }
             return say(
                 format!(
                     "{} can move now, but its judge, the whole-program check, is not set up — \

@@ -329,6 +329,22 @@ pub const JUDGE_OFF_LINE: &str = "It cannot move yet: its judge, the whole-progr
                                   set up for this program. The guide's page on the judge says \
                                   how to set it up; then press g.";
 
+/// The card's line for [`JUDGE_OFF`] in a tool the project map made: the
+/// way out is the run dialog, from the Next step or the piece's menu.
+pub fn judge_off_line_mapped(tool: &str) -> String {
+    format!(
+        "It cannot move yet: its judge, the whole-program check, is not set up for this \
+         program. {}: press Space (it is also in this piece's menu).",
+        run_step(tool)
+    )
+}
+
+/// The run step's words: "Say how t-lzg is run" (its dialog asks the
+/// flags an accepted program takes, for its whole-program check).
+pub fn run_step(id: &str) -> String {
+    format!("Say how {} is run", harness_core::text::safe_line(id))
+}
+
 impl ProgramStart {
     /// The words for the log and the status line: how many pieces are
     /// still C, else [`JUDGE_OFF`].

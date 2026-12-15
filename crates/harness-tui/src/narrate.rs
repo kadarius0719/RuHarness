@@ -65,9 +65,9 @@ pub fn check_proves(name: &str) -> Option<&'static str> {
 /// unconfigured whole-program check, recorded `passed: true`): `verify`'s
 /// own screen line ([`harness_oracle::check_screen_line`]) decides, so the
 /// cockpit and the CLI never disagree, and the sentence is the CLI's
-/// ("not configured for this target (…)", with the way to turn it on: for
-/// the mapped tool `tool`, the `project accept` command). `None` for a
-/// check that ran.
+/// ("not configured for this target (…)", with the way to turn it on; for
+/// the mapped tool `tool`, where the CLI names its `project accept`
+/// command, the screen names the run dialog). `None` for a check that ran.
 pub fn not_run_why(name: &str, passed: bool, detail: &str, tool: Option<&str>) -> Option<String> {
     let line = harness_oracle::check_screen_line(
         &harness_core::verdict::Check {
@@ -78,6 +78,15 @@ pub fn not_run_why(name: &str, passed: bool, detail: &str, tool: Option<&str>) -
         tool,
     );
     let rest = line.strip_prefix("[SKIP] ")?;
+    // A mapped tool: the CLI's way out is a command; the screen's is the
+    // run dialog, by its name.
+    if let Some(t) = tool {
+        return Some(format!(
+            "{} (turn it on: {})",
+            harness_oracle::WHOLE_PROGRAM_NOT_CONFIGURED,
+            crate::model::run_step(t)
+        ));
+    }
     Some(
         rest.split_once("not run: ")
             .map_or(rest, |(_, why)| why)
@@ -997,10 +1006,10 @@ mod tests {
             .starts_with("Find risky patterns — Refused: facts.jsonl is stale"));
     }
 
-    /// On a mapped tool (`--tool=<id>`), the check that did not run says the
-    /// command that turns it on, as `verify` prints it for that tool.
+    /// On a mapped tool (`--tool=<id>`), the check that did not run names
+    /// the run dialog that turns it on, where `verify` prints a command.
     #[test]
-    fn a_mapped_tools_unconfigured_check_names_the_accept_command() {
+    fn a_mapped_tools_unconfigured_check_names_the_run_dialog() {
         let mut n = Narrator::new(
             "Re-check u",
             &argv(&["harness", "--json", "verify", "u", "--tool=t-main"]),
@@ -1013,9 +1022,8 @@ mod tests {
         });
         assert_eq!(
             n.step(),
-            "Checked: whole program — not run: not configured for this target (turn it on by \
-             saying how the program is run: `harness project accept t-main --run-with=<flags>`, \
-             or `--run-with=\"\"` when it takes only the file)"
+            "Checked: whole program — not run: not configured for this target (turn it on: Say \
+             how t-main is run)"
         );
     }
 

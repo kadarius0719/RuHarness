@@ -7357,7 +7357,7 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
 
    then `Command:` and the exact command, ending `harness project accept t-unlzg --target /Users/<you>/lzg-cockpit --keep d1=d1.2` (the command names the decision `d1` and the file you chose by its number in the map, `d1.2`), and at the bottom `[ Cancel  Esc ] [ Accept  y ]`.
 
-5. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** `Ready. Last: Accept t-unlzg — done (1 s); c for details`, and the left pane:
+5. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** `Ready. Last: Accept t-unlzg — done (1 s): its whole-program check is off: it printed nothing on the samples; c for details` (the trial of Step 12.5, in words: `t-unlzg` decompresses, and the sample files are not compressed), and the left pane:
 
    ```text
    Programs (3)
@@ -7366,10 +7366,26 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
    ✓ t-unlzg                 accepted
    ```
 
-   with `t-unlzg` still selected: an accepted program's row is its tool's row. The right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Open tool t-unlzg — Enter on its row` (the tool you just accepted comes first, until you move to another row), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`.
+   with `t-unlzg` still selected: an accepted program's row is its tool's row. The right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Say how t-unlzg is run — press Space` (the tool you just accepted comes first, until you move to another row; its whole-program check is off, so how it is run comes before opening it), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`.
 
-6. Press `Enter`. **You should see** a menu whose first item is `Open tool t-unlzg`, with `↳ recommended: it is accepted`.
-7. Press `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features`, `Speed`, `Inputs` and `Program`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
+6. Press `Enter`. **You should see** a menu whose first item is `Say how t-unlzg is run…`, with `↳ recommended: its whole-program check is off`, then `Open tool t-unlzg`. Press `Enter`. **You should see** a small dialog titled `How is t-unlzg run?`:
+
+   ```text
+   Tried on the sample files with no flags, the program ended well each time
+   but printed nothing on any sample (the check compares what the program
+   prints), so its whole-program check is off.
+
+   Type the flags it takes before its input file, such as -d or -c -9. Leave
+   this empty if it takes only the input file.
+
+   Flags: ▏
+
+   Enter accepts it again with these flags: it is tried on the sample files,
+   and the whole-program check runs the C and the Rust this way.
+   ```
+
+   and at its bottom `Enter try it · Esc not now`. Press `Esc`: nothing changes (the line under the panes says `not now: nothing changed`). A decompressor prints something only from a compressed file, so no flags help on these samples; 12D moves `t-lzg`, whose check is on. The dialog stays in the row's menu, for any time you want it.
+7. Press `Enter`, then `↓` (to `Open tool t-unlzg`), then `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features`, `Speed`, `Inputs` and `Program`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
 8. Press `↑` (to `◂ Back to the project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected (the back row has only one thing to do, so `Enter` does it).
 
 **Do.** Press `q`.
@@ -7398,7 +7414,7 @@ harness-tui --target ~/lzg-cockpit --no-chat
 
 **Do.** One key at a time: press `↓` until `t-lzg` (`links`) is highlighted, press `Enter`, then `Enter` again on `Accept this program`, wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** `Ready. Last: Accept t-lzg — done (1 s); c for details`, and the right pane:
+**You should see** `Ready. Last: Accept t-lzg — done (1 s): its whole-program check is on, the program run with its input file alone; c for details` (on a narrow window the line is cut at its right end), and the right pane:
 
 ```text
 Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece

@@ -44,7 +44,7 @@ dialog, then press `y` to run it or `Esc` to back out.
 |---|---|---|
 | 1. Map | `Next: Map the project` | the map: it reads your C files and runs nothing |
 | 2. Configure | `Next: Say how the project is built` | a one-line dialog: the compiler settings, or nothing; Enter maps |
-| 3. Accept program | a program `✓ links` | Accept: the program becomes a tool |
+| 3. Accept program | a program `✓ links` | Accept: the program becomes a tool (when its whole-program check stays off, `Next: Say how <program> is run`: a one-line dialog of the flags it takes; Enter accepts it again with them) |
 | 4. Scan | `Next: Nothing is scanned yet — Scan the project` | the scan of the tool's C files |
 | 5. Plan | `Next: Make the plan` | the plan: the C cut into pieces |
 | 6. Test program | a piece `◇ no test program` | the request in the chat; send it, confirm the chat's ask |

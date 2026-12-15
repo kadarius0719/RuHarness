@@ -56,7 +56,7 @@ Accept also settles how the program is run for its whole-program check (verify r
 harness project accept t-lzg --run-with=-9
 ```
 
-That writes the flags whatever the trial shows, and warns when the program then prints nothing or does not end well. `--run-with=""` means the file alone. Accepting again without `--run-with` keeps what is there. If a piece is already in Rust when the flags change, the closing line names it and the `harness verify` command that re-checks it.
+That writes the flags whatever the trial shows, and warns when the program then prints nothing or does not end well. `--run-with=""` means the file alone. In the cockpit, an accept's ending words say what the trial found (`its whole-program check is on, the program run with its input file alone`, or `its whole-program check is off: it printed nothing on the samples`); when the check is off, the Next step is **Say how t-lzg is run**: a small dialog, `How is t-lzg run?`, that shows what the trial saw and takes the flags on one line (empty for the file alone), and `Enter` accepts the program again with them, keeping its picks and run name. It stays in the program's menu, and on the tool's screen the piece holding `main` leads to it while the check is off. Accepting again without `--run-with` keeps what is there. If a piece is already in Rust when the flags change, the closing line names it and the `harness verify` command that re-checks it.
 
 ## What changes later
 

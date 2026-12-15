@@ -1032,7 +1032,7 @@ fn unit(app: &App, id: &str) -> Explained {
     // The Now line already says it holds the program's start: the card
     // adds only what is in its way, or that it has no test program.
     card.extend(
-        crate::files::program_start_lines(u, &state)
+        crate::files::program_start_lines(u, &state, app.open_tool_run_off().as_deref())
             .into_iter()
             .filter(|l| l != crate::files::MOVES_LAST_WHY)
             .map(|l| {

@@ -44,6 +44,9 @@ pub struct ProjectState {
     /// Each accepted tool's progress, read cheaply from its ledger (its plan
     /// and attempt records) when the project is read (fix pass, item 4).
     pub progress: BTreeMap<String, ToolProgress>,
+    /// How each accepted tool's program is run, from its configuration
+    /// (its whole-program check on or off), when it could be read.
+    pub runs: BTreeMap<String, super::typed_ask::ToolRun>,
 }
 
 /// An accepted tool's progress, as its card and the project's Next say it:
@@ -288,8 +291,13 @@ impl ProjectState {
             .iter()
             .map(|id| (id.clone(), ToolProgress::read(root, id)))
             .collect();
+        let runs = tools
+            .iter()
+            .filter_map(|id| Some((id.clone(), super::typed_ask::ToolRun::read(root, id)?)))
+            .collect();
         ProjectState {
             progress,
+            runs,
             shown: true,
             map,
             tools,
@@ -419,6 +427,7 @@ impl App {
         p.map = fresh.map;
         p.tools = fresh.tools;
         p.progress = fresh.progress;
+        p.runs = fresh.runs;
         p.advice = fresh.advice;
         p.labels = fresh.labels;
         p.config_newer = fresh.config_newer;
@@ -698,6 +707,15 @@ impl App {
         // Right after an Accept, the new tool first, before any other
         // program's held choice.
         if let Some(id) = &p.just_accepted {
+            // Its whole-program check left off: how it is run comes first.
+            if self.run_with_off(id) {
+                return say(
+                    super::typed_ask::run_step(id),
+                    "its whole-program check is off",
+                    Some(Action::RunWith(id.clone())),
+                )
+                .map(|a| a.at(row(id)));
+            }
             return say(
                 format!("Open tool {}", safe_line(id)),
                 "it was just accepted",
@@ -895,6 +913,19 @@ impl App {
             })
         };
         let open = |id: &str| {
+            // Just accepted with its whole-program check left off: how it
+            // is run comes first, as the Next step says.
+            let just = self
+                .project
+                .as_ref()
+                .is_some_and(|p| p.just_accepted.as_deref() == Some(id));
+            if just && self.run_with_off(id) {
+                return say(
+                    super::typed_ask::run_step(id),
+                    "its whole-program check is off",
+                    Some(Action::RunWith(id.to_string())),
+                );
+            }
             say(
                 format!("Open tool {}", safe_line(id)),
                 "it is accepted",
@@ -1056,6 +1087,19 @@ impl App {
                     // An accepted one leads with Open tool; accepting it
                     // again is the second thing (fix pass, item 17).
                     let accepted = self.project_tools().contains(id);
+                    // How an accepted program is run: its dialog, at any
+                    // time (first while its whole-program check is off).
+                    if accepted && o.kind == "main" && self.tool_run(id).is_some() {
+                        let mut it = item(
+                            format!("{}…", super::typed_ask::run_step(id)),
+                            Action::RunWith(id.clone()),
+                            None,
+                        );
+                        it.greyed = busy
+                            .clone()
+                            .or_else(|| self.question_guard(Act::ProjectAccept, Some(id), false));
+                        items.push(it);
+                    }
                     let kinds: &[bool] = if accepted { &[false] } else { &[false, true] };
                     for &run_name in kinds {
                         let label = if accepted {
@@ -1458,6 +1502,7 @@ impl App {
         next.moved = self.moved;
         next.leftovers = std::mem::take(&mut self.leftovers);
         next.kept_drafts = std::mem::take(&mut self.kept_drafts);
+        next.trials = std::mem::take(&mut self.trials);
         // A run cut short is said in the diary once a session.
         next.plan_report_noticed = self.plan_report_noticed;
         next.plan_report_notice();

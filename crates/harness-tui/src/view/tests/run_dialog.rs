@@ -1,0 +1,355 @@
+//! How is <program> run?: after an accept that left the whole-program
+//! check off, the Next step asks for the flags the program takes before
+//! its input file, in a small dialog of one typed line, and Enter accepts
+//! it again with them (the cJSON run, 2026-12-14). The accept's ending
+//! words say what its trial found. Each state drawn at 80 columns. Set
+//! `RUHARNESS_SHOW_DRAWINGS=1` to print the drawings.
+
+use super::project::{cockpit, project};
+use super::*;
+use crate::app::tests::{strs, HARNESS};
+use crate::app::typed_ask::Asked;
+use crate::app::{Act, Pending};
+use crate::menu::Action;
+use crate::project::tests::{map_text, write_map};
+use crate::spawn::ChildMsg;
+use std::ffi::OsString;
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const ID: &str = "t-unlzg";
+
+/// Print `screen` when asked to (reading the drawings by eye).
+fn show(what: &str, screen: &str) {
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== {what} =====\n{screen}");
+    }
+}
+
+/// Words no drawing of the dialog may hold: a command, a file of ours.
+fn plain_words(screen: &str) {
+    for w in [
+        "harness project",
+        "harness.toml",
+        "migration/",
+        "--run-with",
+        "oracle",
+    ] {
+        assert!(!screen.contains(w), "{w}:\n{screen}");
+    }
+}
+
+/// A key pressed once the dialog's quiet time is over.
+fn later(app: &mut App, code: KeyCode) -> Command {
+    app.on_key(
+        KeyEvent::from(code),
+        Instant::now() + crate::dialog::ARM_QUIET + Duration::from_millis(10),
+    )
+}
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        later(app, KeyCode::Char(c));
+    }
+}
+
+fn dialog(app: &App) -> &crate::app::typed_ask::Typed {
+    match &app.mode {
+        Mode::Typed(t) => t,
+        other => panic!("no typed dialog: {other:?} (notice {:?})", app.notice),
+    }
+}
+
+/// The dialog's box at 80 columns, cut to its frame.
+fn drawn(app: &mut App) -> String {
+    let screen = text(&render(app, 80, 24));
+    let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+    let top = lines
+        .iter()
+        .position(|l| l.iter().collect::<String>().contains("How is t-unlzg run?"))
+        .unwrap_or_else(|| panic!("no title:\n{screen}"));
+    let left = lines[top].iter().position(|c| *c == '┌').unwrap();
+    let right = lines[top].iter().rposition(|c| *c == '┐').unwrap();
+    let bottom = lines[top..]
+        .iter()
+        .position(|l| l.get(left) == Some(&'└'))
+        .unwrap_or_else(|| panic!("no bottom:\n{screen}"))
+        + top;
+    lines[top..=bottom]
+        .iter()
+        .map(|l| l[left..=right].iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn words(box80: &str) -> String {
+    box80
+        .lines()
+        .map(|l| l.trim_matches(|c: char| c == '│' || c == ' '))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// t-unlzg accepted under the run name `unlzg2`, keeping src/mini.c of
+/// its held set, with its whole-program check `whole` (none: off).
+fn accepted(root: &Path, whole: &str) {
+    write_map(root, &map_text("stated", false));
+    for f in ["tools/unlzg.c", "src/mini.c"] {
+        std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+        std::fs::write(root.join(f), "int x;\n").unwrap();
+    }
+    let dir = harness_core::config::tool_dir(root, ID);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("harness.toml"),
+        format!(
+            "schema_version = 2\n[target]\nname = \"unlzg2\"\nfiles = [\n\
+             {{ path = \"tools/unlzg.c\", include_dirs = [] }},\n\
+             {{ path = \"src/mini.c\", include_dirs = [] }},\n]\n\
+             configuration = {{ name = \"make\", from = \"stated\", flags = [] }}\n\
+             picks = [{{ definers = [\"src/decode.c\", \"src/mini.c\"], keep = \"src/mini.c\", \
+             by = \"person\" }}]\n{whole}"
+        ),
+    )
+    .unwrap();
+}
+
+/// The accept the cockpit ran, ended as `harness project accept` ends it:
+/// its trial line, then exit 0.
+fn accept_ran(app: &mut App, argv: &[&str], trial: &str) {
+    let p = Pending {
+        act: Act::ProjectAccept,
+        argv: argv.iter().map(OsString::from).collect(),
+        label: format!("Accept {ID}"),
+        unit: Some(ID.into()),
+        attempt: None,
+        cleanup: None,
+        expect_attempt: None,
+        note: None,
+        shown_digest: None,
+        chat: None,
+        stdin: None,
+    };
+    app.on_spawned(&p);
+    for line in [
+        trial,
+        "project accept: wrote the tool's build configuration",
+    ] {
+        app.on_child_msg(ChildMsg::event(crate::events::Event::NotJson {
+            line: line.into(),
+        }));
+    }
+    app.on_child_exit(std::process::ExitStatus::from_raw(0));
+    app.load_now();
+}
+
+const PRINTED_NOTHING: &str = "project accept t-unlzg: run on the three sample files with no \
+     flags, the program printed nothing; it ended well on each, so the whole-program check is \
+     still off: say how the program is run, for example harness project accept t-unlzg \
+     --target /p --keep d1=d1.2 --run-with=-9";
+
+/// Right after an accept that left the check off: its ending words say
+/// what the trial found, with no command; the Next step is the run
+/// dialog, which shows the trial's evidence. Typed flags: Enter accepts it
+/// again exactly as before, with `--run-with=<flags>` added.
+#[test]
+fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
+    let (_tmp, root) = project("rd-session");
+    accepted(&root, "");
+    let mut app = cockpit(&root);
+    let target = root.to_str().unwrap().to_string();
+    let first = [
+        HARNESS, "project", "accept", ID, "--target", &target, "--keep", "d1=d1.2",
+    ];
+    accept_ran(&mut app, &first, PRINTED_NOTHING);
+    let last = app.last.clone().unwrap_or_default();
+    assert!(last.starts_with("Accept t-unlzg — done ("), "{last}");
+    assert!(
+        last.ends_with(
+            "): its whole-program check is off: it printed nothing on the samples; c for details"
+        ),
+        "{last}"
+    );
+    let next = app.project_next().unwrap();
+    assert_eq!(next.text, "Say how t-unlzg is run");
+    assert_eq!(next.action, Some(Action::RunWith(ID.into())));
+    let screen = text(&render(&mut app, 120, 34));
+    assert!(
+        screen.contains("Next: Say how t-unlzg is run — press Space"),
+        "{screen}"
+    );
+    // Its row's menu leads with it, saying why.
+    code(&mut app, KeyCode::Enter);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("no menu: {:?}", app.mode)
+    };
+    assert_eq!(m.items[0].label, "Say how t-unlzg is run…");
+    assert_eq!(m.items[1].label, "Open tool t-unlzg");
+    assert_eq!(m.reason.as_deref(), Some("its whole-program check is off"));
+    code(&mut app, KeyCode::Esc);
+    app.space();
+    assert_eq!(dialog(&app).asked, Asked::RunWith(ID.into()));
+    let box80 = drawn(&mut app);
+    show(
+        "the run dialog after an accept, empty, at 80 columns",
+        &box80,
+    );
+    plain_words(&box80);
+    let flat = words(&box80);
+    for want in [
+        "Tried on the sample files with no flags, the program printed nothing; it ended well \
+         on each, so its whole-program check is off.",
+        "Type the flags it takes before its input file, such as -d or -c -9. Leave this empty \
+         if it takes only the input file.",
+        "Flags: ▏",
+        "Enter accepts it again with these flags",
+        "Enter try it · Esc not now",
+    ] {
+        assert!(flat.contains(want), "{want}:\n{box80}");
+    }
+    typed(&mut app, "-d");
+    let box80 = drawn(&mut app);
+    show("the run dialog, with flags typed, at 80 columns", &box80);
+    assert!(box80.contains("Flags: -d▏"), "{box80}");
+    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+        panic!("no spawn: {:?} {:?}", app.mode, app.notice)
+    };
+    assert_eq!(p.act, Act::ProjectAccept);
+    let mut want: Vec<String> = first.iter().map(|s| s.to_string()).collect();
+    want.push("--run-with=-d".into());
+    assert_eq!(strs(&p.argv), want);
+}
+
+/// After a restart (no trial seen this session): the dialog says the check
+/// is off in a plain line; the accept again keeps the person's pick and
+/// run name from the tool's configuration. A word that is not a flag is
+/// refused in the dialog, the line kept; an empty line is "the input file
+/// alone".
+#[test]
+fn after_a_restart_the_accept_again_keeps_the_picks_and_the_run_name() {
+    let (_tmp, root) = project("rd-restart");
+    accepted(&root, "");
+    let mut app = cockpit(&root);
+    // Its row's menu: the dialog is there whenever the tool is read.
+    app.select(Selection::Program(ID.into()));
+    code(&mut app, KeyCode::Enter);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("no menu: {:?}", app.mode)
+    };
+    let it = m
+        .items
+        .iter()
+        .find(|i| i.action == Action::RunWith(ID.into()))
+        .cloned()
+        .unwrap_or_else(|| panic!("no run item: {:?}", m.items));
+    app.choose(&it);
+    let box80 = drawn(&mut app);
+    show(
+        "the run dialog after a restart, empty, at 80 columns",
+        &box80,
+    );
+    plain_words(&box80);
+    assert!(
+        words(&box80)
+            .contains("Its whole-program check is off until you say how the program is run."),
+        "{box80}"
+    );
+    typed(&mut app, "-c input.txt");
+    assert_eq!(later(&mut app, KeyCode::Enter), Command::None);
+    let t = dialog(&app);
+    assert_eq!(t.input, "-c input.txt");
+    assert!(
+        t.problem
+            .as_deref()
+            .is_some_and(|p| p.starts_with("`input.txt` is not a flag")),
+        "{:?}",
+        t.problem
+    );
+    let box80 = drawn(&mut app);
+    show("the run dialog, after a refusal, at 80 columns", &box80);
+    plain_words(&box80);
+    assert!(
+        box80.contains("Not run: `input.txt` is not a flag"),
+        "{box80}"
+    );
+    for _ in 0.."-c input.txt".len() {
+        later(&mut app, KeyCode::Backspace);
+    }
+    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+        panic!("no spawn: {:?} {:?}", app.mode, app.notice)
+    };
+    assert_eq!(
+        strs(&p.argv),
+        [
+            HARNESS,
+            "project",
+            "accept",
+            ID,
+            "--target",
+            root.to_str().unwrap(),
+            "--keep",
+            "d1=src/mini.c",
+            "--run-name",
+            "unlzg2",
+            "--run-with=",
+        ]
+    );
+}
+
+/// The program's menu offers the dialog at any time, the check on or off;
+/// with it on, the dialog says how it is run, and the Next step is the
+/// tool again.
+#[test]
+fn the_programs_menu_offers_it_and_says_how_it_runs_now() {
+    let (_tmp, root) = project("rd-menu");
+    accepted(&root, "[oracle.whole_program]\nargs = [\"-d\"]\n");
+    let mut app = cockpit(&root);
+    app.project.as_mut().unwrap().just_accepted = Some(ID.into());
+    assert_eq!(app.project_next().unwrap().text, "Open tool t-unlzg");
+    app.select(Selection::Program(ID.into()));
+    code(&mut app, KeyCode::Enter);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("no menu: {:?}", app.mode)
+    };
+    let it = m
+        .items
+        .iter()
+        .find(|i| i.action == Action::RunWith(ID.into()))
+        .unwrap_or_else(|| panic!("no run item: {:?}", m.items));
+    assert_eq!(it.label, "Say how t-unlzg is run…");
+    let it = it.clone();
+    app.choose(&it);
+    let box80 = drawn(&mut app);
+    show("the run dialog with the check on, at 80 columns", &box80);
+    assert!(
+        words(&box80)
+            .contains("Its whole-program check is on: it is run with -d before its input file."),
+        "{box80}"
+    );
+}
+
+/// On the tool's screen, the CLI's way out (a command) is said as the
+/// run dialog's name.
+#[test]
+fn a_check_not_run_names_the_dialog_not_the_command() {
+    let why = crate::narrate::not_run_why(
+        "whole-program",
+        true,
+        harness_oracle::WHOLE_PROGRAM_NOT_CONFIGURED,
+        Some(ID),
+    )
+    .unwrap();
+    assert_eq!(
+        why,
+        "not configured for this target (turn it on: Say how t-unlzg is run)"
+    );
+    assert_eq!(
+        crate::model::judge_off_line_mapped(ID),
+        "It cannot move yet: its judge, the whole-program check, is not set up for this \
+         program. Say how t-unlzg is run: press Space (it is also in this piece's menu)."
+    );
+}

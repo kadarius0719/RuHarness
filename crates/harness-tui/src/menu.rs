@@ -90,6 +90,9 @@ pub enum Action {
     /// `migration/map/config.toml` in the person's editor, or the kept
     /// draft continued.
     WriteBuildConfig,
+    /// How accepted program `id` is run: its small dialog, then Accept
+    /// again with those flags (its whole-program check).
+    RunWith(String),
     /// Discard the kept build configuration draft.
     DiscardBuildConfigDraft,
     /// A command was refused because the folder's results were made
@@ -257,6 +260,9 @@ pub fn about(action: &Action, label: &str) -> String {
         }
         Action::WriteBuildConfig => {
             "Opens the build configuration in your editor: how the project builds."
+        }
+        Action::RunWith(_) => {
+            "Asks the flags the program takes on a file, then accepts it again with them."
         }
         Action::DiscardBuildConfigDraft => {
             "Throws your kept draft of the build configuration away."
@@ -1224,6 +1230,19 @@ impl App {
                 .or_else(|| owner.and_then(|u| self.snapshot.units.get(u)?.cannot_move.clone())),
             _ => None,
         };
+        // The piece holding main of a tool the project map made: how its
+        // program is run (its whole-program check), at any time.
+        if let Some(tool) = start.and_then(|_| self.mapped_tool()) {
+            let mut it = item(
+                format!("{}…", crate::app::typed_ask::run_step(&tool)),
+                Action::RunWith(tool),
+                None,
+            );
+            if self.running {
+                it.greyed = Some("a command is running (one at a time)".into());
+            }
+            items.push(it);
+        }
         // With the chat off, the reason names the command line's way.
         // The chat proposes the features or a workload (§9.6).
         self.proposal_items(sel, &mut items);

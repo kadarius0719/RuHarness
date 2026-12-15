@@ -433,6 +433,19 @@ impl App {
                         "it moves last — it waits for {}, which {which} C for now ({card} why)",
                         crate::app::plan_run::named(&ids)
                     ))
+                } else if let Some(tool) = unit
+                    .program_start()
+                    .filter(|p| p.still_c.is_empty() && p.check_off.is_some())
+                    .and_then(|_| self.open_tool_run_off())
+                {
+                    // A tool the project map made: its dialog says how.
+                    advice(
+                        format!(
+                            "{} — its judge, the whole-program check, is not set up yet",
+                            crate::app::typed_ask::run_step(&tool)
+                        ),
+                        Some(Action::RunWith(tool)),
+                    )
                 } else {
                     idle(moves_last_next(unit.program_start()))
                 }

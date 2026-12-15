@@ -251,6 +251,74 @@ fn a_the_start_waits_for_its_judge() {
     assert_eq!(next.action, Some(Action::OpenUnit(MAIN.into())));
 }
 
+/// A with the check off in a tool the project map made (opened from the
+/// Project view): the tool's Next, the piece's Next and its card lead to
+/// the run dialog, by its name; its menu offers it; Space opens it. No
+/// command or file named on screen.
+#[test]
+fn a_mapped_tools_start_leads_to_the_run_dialog() {
+    let mut app = app_of("targets/zopfli", "start-a-off-run-dialog");
+    chat_on(&mut app);
+    others_done(&mut app);
+    // Opened from a project: a map there, and the tool's configuration
+    // read with its whole-program check off.
+    let map = app
+        .config
+        .target
+        .join(harness_core::ledger::PROJECT_MAP_FILE);
+    std::fs::create_dir_all(map.parent().unwrap()).unwrap();
+    std::fs::write(&map, "{}").unwrap();
+    app.config.tool = Some("t-zopfli".into());
+    let mut p = crate::app::ProjectState::read(&app.config.target);
+    p.shown = false;
+    p.runs.insert(
+        "t-zopfli".into(),
+        crate::app::typed_ask::ToolRun {
+            flags: None,
+            run_name: "zopfli".into(),
+            picks: Vec::new(),
+        },
+    );
+    app.project = Some(p);
+    let m = main_at(&app);
+    app.snapshot.units[m].program = Some(crate::model::ProgramStart {
+        still_c: Vec::new(),
+        check_off: Some("not configured for this target".into()),
+    });
+    app.files.units[m].state = crate::files::unit_state(&app.snapshot.units[m]);
+    rows_again(&mut app);
+    let next = app.next_step().expect("a Next step");
+    assert_eq!(
+        next.text,
+        "Say how t-zopfli is run — u-zopfli_bin can move now, but its judge, the whole-program \
+         check, is not set up"
+    );
+    assert_eq!(next.action, Some(Action::RunWith("t-zopfli".into())));
+    app.select(Selection::Unit(MAIN.into()));
+    let screen = text(&render(&mut app, 80, 30));
+    show("A (check off, a project's tool), 80 columns", &screen);
+    let flat = view_words(&screen);
+    for want in [
+        "Next: Say how t-zopfli is run — its judge, the whole-program check, is not set up yet \
+         — press Space",
+        &crate::model::judge_off_line_mapped("t-zopfli"),
+    ] {
+        assert!(flat.contains(want), "{want}\n{screen}");
+    }
+    for never in ["harness project", "harness.toml", "--run-with"] {
+        assert!(!flat.contains(never), "{never}\n{screen}");
+    }
+    let items = menu_of(&mut app);
+    assert_eq!(item(&items, "Say how t-zopfli is run…"), &None);
+    app.mode = Mode::Normal;
+    app.space();
+    assert!(
+        matches!(&app.mode, Mode::Typed(t) if t.asked == crate::app::typed_ask::Asked::RunWith("t-zopfli".into())),
+        "{:?}",
+        app.mode
+    );
+}
+
 /// A with the whole-program check off on a mapped tool: the core's sentence
 /// now names the command that turns it on (`project accept … --run-with`),
 /// never a hand edit; the card says it in its own plain words, whole at 80
