@@ -1806,8 +1806,7 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   4. FIXED (above): the scan missed `int CJSON_CDECL main(void)`.
   5. FIXED, ON MAIN (above): the whole-program lines by hand. The cockpit's part
      (a dialog, see builder B below) is not built.
-  6. FIXED, MERGED ON THE BRANCH (5ddb083b; with 024900b2, 71b7b24e, 25e0f951; gate
-     `wd` running when this was written, push when green): a run that goes past its
+  6. FIXED, ON MAIN (5ddb083b; with 024900b2, 71b7b24e, 25e0f951): a run that goes past its
      time said only "timed out after 120s". Now: `timed out after 120s; 80412 bytes
      of its output had arrived by then, ending: "<last lines>" (a program holds some
      output back, so it had got at least that far)`. Re-checking a recorded try
@@ -1869,7 +1868,7 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      ("release what the C releases; one state per process stays one") would get the
      better answer first, but it changes every piece's request: not without runs
      that show it does no harm.
-  11. FIXED, MERGED ON THE BRANCH (with 6): `plan` said "next … `harness gen-driver
+  11. FIXED, ON MAIN (with 6): `plan` said "next … `harness gen-driver
      u-test`" for the piece holding the start; it now says to translate it, and
      `verify` on that piece before its Rust exists says the same. The three lines
      that said to edit the settings file by hand now give `harness project accept
@@ -1894,27 +1893,30 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   spirit: the README the export writes into the Rust program's folder, `docs/README.md`
   (an index, fine), the topic pages. Wait for the person's reaction before going on.
   **PICTURES FOR THE README (the person, 2026-12-14: "maybe making gifs or taking
-  pictures to use … something better than a wall of text"): THE MAKER IS ON MAIN
-  (7019e886, built by an Opus agent), THE PICTURES ARE NOT YET IN THE README.**
-  `devtools/screens/` (plain Python, nothing downloaded; `selftest.py`: 59 checks):
-  it drives the cockpit through a scene file (`scenes/*.scene`: keys, waits, named
+  pictures to use … something better than a wall of text"): ON MAIN (maker 7019e886;
+  pictures 17584766, 9de0a0a2, 5cbb7875; built by an Opus agent in three rounds).**
+  `devtools/screens/` (plain Python, nothing downloaded; `selftest.py`: 59 checks)
+  drives the cockpit through a scene file (`scenes/*.scene`: keys, waits, named
   snapshots), keeps every cell's style, and draws SVG that looks like a terminal
-  window (box lines as paths, text placed per cell, so it is crisp anywhere); an
-  animation is frames shown in turn by CSS keyframes with a caption bar. One command:
-  `python3 -I devtools/screens/make.py --bin <folder with harness and harness-tui>
-  --project new=<untouched cJSON clone> --project done=<cjson-map> --work
-  target/screens-work` (3 to 4 minutes; refuses to write a picture that holds a home
-  folder or user name). Looked at as PNG (`qlmanage -t -s 1600`): they read like real
-  screenshots. NOT PUBLISHED YET because the first set (builder's branch commit
-  70912af3: `docs/img/{cockpit,journey,result}.svg` and the README placements) was
-  taken with the build before the folded list and the dialogs, so it shows the very
-  defects since fixed ("Next: Accept t-afl", "(in vi)", a flat list of 47). TO DO:
-  refresh `~/code/ruharness-test-downloads/ruharness-bin/` from main once gate `bd`
-  is pushed, bring the scenes up to the new flow, retake, then place them in
-  `README.md` as that commit does. For the main picture a copy of the person's cmark
-  (18 pieces done) is at `~/code/ruharness-test-downloads/cmark-pic` (14 MB, made
-  2026-12-15 by reading `~/cmark-map`, build leftovers left out). No picture shows
-  the chat pane (`--no-chat`).
+  window; an animation is frames shown in turn by CSS keyframes with a caption bar.
+  In `README.md` now: `docs/img/cockpit.svg` (cmark, 18 of 19 pieces ticked green
+  after 18 real re-checks on this computer, 172 s), `journey.svg` (eight captioned
+  screens on cJSON: opened, mapped, the build question, accepted, planned, every
+  piece in Rust with its Worth knowing line, the real-inputs check and what it shows,
+  written out), `result.svg` (the real quiet `cargo build --release`, the program's
+  output, `cmp` against the C: the same). Regenerate: `python3 -I
+  devtools/screens/make.py --bin ~/code/ruharness-test-downloads/ruharness-bin
+  --project new=<cJSON clone> --project done=<cjson-map> --project cmark=<cmark-pic>
+  --work target/screens-work` (it refuses a picture that holds a home folder or a
+  user name). The copies: `~/code/ruharness-test-downloads/{cJSON, cjson-map,
+  cmark-pic}` (cmark-pic: 14 MB, made 2026-12-15 by reading `~/cmark-map`).
+  `ruharness-bin` holds the build of 2026-12-15 07:22 (the dialogs and the notes).
+  KNOWN WARTS IN THE PICTURES, each a real defect on the list below, RETAKE AFTER
+  THE FIXES: the cmark card reads "Next: Nothing to do here — Migrate — run harness
+  migrate u-xml --no-promote …" (a done piece, the wrong piece, a raw command); the
+  tree header shortens the tool's name ("t…-src-main"). NOT CHECKED: that the
+  animation plays on GitHub (the technique is the usual one; ask the person). No
+  picture shows the chat pane (`--no-chat`).
   **THE FIRST COLD WALK THROUGH THE COCKPIT (the picture builder, 2026-12-14, on the
   build before folding and the dialogs; the person: "making sure the workflow makes
   complete sense").** The scene file is the count of what a newcomer presses before
@@ -1944,29 +1946,70 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   folder the ORIGINAL was written to: writing from the copy would by default go to
   the other project's folder (check what export does when the folder exists). (k)
   with the chat off the Next line shows a whole command (by design; fine).
+  THE SECOND WALK (same builder, 2026-12-15, on the build with folding and the
+  dialogs): opening to the plan is 12 presses (Space, y, Space, Enter, Enter, Enter,
+  y, Space, Space, y, Space, y). Still there: Space proposes `t-afl` (it unfolds
+  "Tests (53)" and jumps there) while `t-test` is selected; the header says "1
+  program · 46 in tests" beside "Tests (53)"; the cut lines; the shortened names;
+  the git line; on the finished copy "All 8 steps done ✓" beside "Next: Nothing to
+  do here — next: accept u-cJSON's changed try…", and "recommended: nothing to do".
+  On the cmark copy: the project view opens on a program that "did not link" with
+  "Step 2 of 8: Configure" over "Next: Open tool t-src-main — 18 pieces to
+  re-check"; RE-CHECKING 18 PIECES IS 36 PRESSES (Space then y, eighteen times: no
+  action re-checks them all); a piece waiting for its re-check reads "Step 8 of 8:
+  Accept Rust"; every card says "written by a model in the chat" with the chat off;
+  the adopt message on the terminal names two commands.
+  THE GUIDE'S DIALOG STEPS WERE DRIVEN FOR REAL (an Opus checker, ae1e1efd on main):
+  12.26 and 12.29 matched, 12.28 was corrected. It found in the dialogs: an empty
+  line and Enter in "How is t-unlzg run?" turns the check ON although the program
+  prints nothing (the note is only in the details; `--bogus` passes too); `-Inowhere`
+  is taken as a build flag; once a statement exists the build dialog cannot be
+  reopened (only "Edit … (in vi)"); the run dialog reopens empty; the check being off
+  is said only right after the accept; the example `--run-with=-9` for a
+  decompressor; and the cut lines and shortened names again.
   THE DESIGN THAT FOLLOWS, MINE: THE SET-UP RUNS IN ONE GO. Scan and plan cost
   nothing and need no decision: after the person accepts a program, the cockpit
-  scans and plans by itself and lands on "Next: move all N pieces to Rust — press
-  Space" (the plan run). The path becomes: open, Space y (map), Enter (build
+  scans and plans by itself. The path becomes: open, Space y (map), Enter (build
   dialog; maps again), pick the program, Enter y (accept, then scan and plan),
-  Space y (the plan run, to the written folder). Builder W1 (project view and
-  set-up: this, b to h); builder W2 (the end state: i, j). Not briefed yet.
-  **THE TWO DIALOGS (builder B): MERGED ON THE BRANCH (ae97da95, af569179, 16aae2dc),
-  GATE `bd` RUNNING WHEN THIS WAS WRITTEN.** `harness project map --flags "<text>"`
-  writes the build statement from the map's own example and maps (refuses when one
-  exists; removes what it wrote if the map then fails). In the cockpit the step is
-  "Say how the project is built": a dialog with one line (Enter maps; `e` on the
-  empty line opens the editor; Esc). After an accept the ending words say what the
-  trial found; a check left off gets "Say how <program> is run": a dialog with the
-  trial's evidence and one line, which runs the same accept again with
-  `--run-with`. TO CHECK: (1) the lzg walk in `docs/TESTING-GUIDE.md` (steps 12.26,
-  12.28, 12.29) has screens the builder worked out by reasoning, not from a run:
-  drive them for real on a scratch copy of liblzg. (2) The dialog reads the trial
-  from the accept's printed words, not from the `whole-program-trial` event: a change
-  of wording on the command line would silently empty the dialog's evidence; move it
-  to the event. (3) "(or harness project map --adopt)" still shows on a Next line.
-  **"WORTH KNOWING" (builder D1): MERGED ON THE BRANCH (40647990, 7a95f46c, 3e183186,
-  3f8eabea, and 'may never be' in the words), SAME GATE.**
+  Space y (the plan run, to the written folder).
+  **AT OPUS BUILDERS NOW, both from 5cbb7875, in parallel, told to keep out of each
+  other's files:** *"Set-up in one go, sane Next"* (project_view.rs, next.rs, the
+  advice in app.rs): the chain after accept; Space does what Next says and never
+  picks a program for the person (the selected row; else the one program outside
+  the folded groups; else "pick one"); the counts agree; plain words after the plan;
+  the tool view's Next says the action; no notices for dot-folders; the project
+  view opens on the accepted tool with step and Next agreeing; the check-off said
+  on the card while it is off. *"Fit text, finish the dialogs"* (view.rs fitting,
+  files.rs rows, typed_ask.rs, the flag rules): no line cut mid-word (a shorter
+  form, or "…" at a word); in rows the name outlives its state; the run dialog's
+  words lead with "printed nothing" when that is so and it reads the
+  `whole-program-trial` event, not the printed sentence; both dialogs reopen filled
+  in (`project map --flags` may replace a statement of the simple shape it writes);
+  a `-I` folder that is not there is refused; a neutral example. WHEN THEY REPORT:
+  review each diff, cherry-pick (expect small conflicts in view tests and the
+  guide), one gate over core, oracle, cli, tui, mcp, push, refresh `ruharness-bin`,
+  retake the pictures.
+  **THEN W2, THE END STATE (not briefed):** a done piece's Next ("Nothing to do here
+  — Migrate — run harness migrate u-xml …": nonsense, the wrong piece, a command); a
+  finished program ends on "Your program is in Rust, in <folder>" (today: "Next:
+  Nothing to do — write it again after a change, if you like — press Space", and
+  before that "Next: Write your features file", an editor); features and speed
+  offered as more, not as Next; "All 8 steps done ✓" never beside ⚠ or a waiting
+  try; "recommended: nothing to do" gone; ONE ACTION THAT RE-CHECKS EVERY PIECE made
+  elsewhere (36 presses today), with the right step name; a piece with no Rust does
+  not lead its menu with "Re-check"; "written by a model in the chat" only where
+  true; the Program card of a copied project must not offer the original's folder
+  (check what export does when the folder exists); the adopt message without
+  commands; the confirm dialogs' "Command:" line (full paths: is it wanted at all on
+  a newcomer's screen, or behind a key?).
+  **THE TWO DIALOGS (builder B): ON MAIN (ae97da95, af569179, 16aae2dc).** `harness
+  project map --flags "<text>"` writes the build statement from the map's own
+  example and maps (refuses when one exists; removes what it wrote if the map then
+  fails). In the cockpit the step is "Say how the project is built": one line (Enter
+  maps; `e` on the empty line opens the editor; Esc). After an accept the ending
+  words say what the trial found; a check left off gets "Say how <program> is run".
+  **"WORTH KNOWING" (builder D1): ON MAIN (40647990, 7a95f46c, 3e183186, 3f8eabea,
+  and "may never be given back" in the words).**
   `crates/harness-core/src/worth_knowing.rs`: the piece's Rust with comments and
   literals blanked, then `Box::leak`, `Name::leak`, `.leak(`, `mem::forget`,
   `ManuallyDrop` (memory kept) and `thread_local!` (state per thread); nothing
@@ -1974,12 +2017,14 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   migrate, promote; one "Worth knowing:" line on a finished piece's view, the long
   form on its `i` card; the finished program's view names the pieces that have any;
   `harness export` counts them and its README lists them. The written folder's
-  README is lighter (a three-row table of what was checked, the date with "UTC"),
-  and builds without the crate-name warning. The real-inputs check says "every
-  input gave the same output: this program does not seem to read its input, so
-  these runs show one behaviour, not 229" (`shapes[].one_output` in its stored
-  result, optional). NEXT: D2, the offered revision (an action on the note that
-  asks for a revision with a note the tool writes, as `--steer-speed` does).
+  README is lighter (a three-row table of what was checked, the date with "UTC") and
+  builds without the crate-name warning. The real-inputs check says "every input
+  gave the same output: this program does not seem to read its input, so these runs
+  show one behaviour, not 229" (`shapes[].one_output`, optional). NEXT: D2, the
+  offered revision (an action on the note that asks for a revision with a note the
+  tool writes, as `--steer-speed` does). In `cjson-map` the revision's try
+  `a-16c4d38ff7b3` is green and waits for its Accept (not promoted, on purpose: the
+  pictures show it).
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
   install step for the three programs.
   *Seen on the finished scratch project (headless):* `Inputs — all agree`, `✓19/19`,
