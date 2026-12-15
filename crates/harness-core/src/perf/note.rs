@@ -46,6 +46,18 @@ const CAUSES: &str = "The usual causes in translated Rust: a checked read or a t
                       read at a time where the C reads a word; an index recomputed so the \
                       compiler cannot lift its bounds check out of the loop; a value rebuilt on \
                       every iteration; a helper too large to be inlined.";
+/// From how many percent slower a gap is called steep (five times as slow).
+const STEEP_PERCENT: f64 = 400.0;
+/// Said before the usual causes, and trimmed with them, when a listed
+/// workload is steeply slower: a gap of that size was, the first time one
+/// was met (cmark's scanners on 2026-12-15, fifty times as slow), not in
+/// any inner loop but in the shim, which walked to the end of the text
+/// before every call; the model found it from the measurement alone and
+/// asked for this hint.
+const STEEP: &str = "A gap this large is rarely a slower inner loop: look first for work that \
+                     grows with the size of the input and is done again on every call, for \
+                     example a whole string or buffer measured, copied or converted (in ffi.rs \
+                     too) before a call that the C answers after reading a few bytes.";
 /// The two rules, never trimmed.
 const RULES: &str = "Keep the behaviour byte for byte: the judge runs every check again. Keep \
                      logic.rs free of unsafe. Change only what these runs need.";
@@ -122,9 +134,11 @@ struct Trim {
 /// interval, the medians of the instructions and the cycles of both sides
 /// with their ratio, and the memory of both sides — each part only when the
 /// row holds its values. Then the earlier failed tries, then the fixed
-/// paragraph. Trimmed to fit, in this order: the arguments, the earlier
-/// tries (counted instead of named), the usual causes, the workloads past
-/// the first; never the two rules.
+/// paragraph (when a listed workload is at least five times as slow, it
+/// says before the usual causes where such a gap usually comes from).
+/// Trimmed to fit, in this order: the arguments, the earlier tries (counted
+/// instead of named), the usual causes (and that sentence with them), the
+/// workloads past the first; never the two rules.
 pub fn speed_note(
     unit: &UnitNow<'_>,
     workloads: Option<&Workloads>,
@@ -229,6 +243,9 @@ fn render(
         para.push(INSTRUCTIONS);
     }
     if trim.causes {
+        if listed.iter().any(|l| l.shift.0 >= STEEP_PERCENT) {
+            para.push(STEEP);
+        }
         para.push(CAUSES);
     }
     para.push(RULES);

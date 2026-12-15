@@ -105,6 +105,15 @@ fixed paragraph: work out from the arguments which functions these runs spend th
 in, and say so when the arguments do not tell; the usual causes in translated Rust; keep
 the behaviour byte for byte; keep `logic.rs` free of `unsafe`. No profiler.
 
+*Since 2026-12-15:* when a listed workload is at least five times as slow, the paragraph
+says, before the usual causes, where a gap of that size usually comes from: "look first for
+work that grows with the size of the input and is done again on every call, for example a
+whole string or buffer measured, copied or converted (in ffi.rs too) before a call that the
+C answers after reading a few bytes". The first such gap met was cmark's scanners, fifty
+times as slow on a long run of unclosed comments: the shim walked to the end of the text
+before every call. The model that revised it found the cause from the measurement alone,
+and said this hint would have pointed there sooner.
+
 **The path after it needs new Next lines.** The check found five places where today's
 screen would say something else or nothing; each is part of this build:
 

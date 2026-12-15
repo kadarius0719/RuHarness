@@ -1576,9 +1576,12 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   (CPU name, the Rust compiler's first line, runs a side; "measured on more than one
   computer" when the rows disagree); the earlier speed tries of the same seed that failed the
   judge (`a-… (<first failed check, or the outcome>)`), which also makes the request a new
-  one; then a fixed paragraph. Always ≤ 2000 bytes and accepted by `note_problem` (trimmed:
-  the arguments, then the earlier tries counted instead of named, then the usual causes, then
-  workloads past the first; never the two rules). A speed try already in progress, seeded
+  one; then a fixed paragraph (*since 2026-12-15* with one sentence more, before the usual
+  causes, when a listed workload is at least five times as slow: "A gap this large is rarely
+  a slower inner loop: look first for work that grows with the size of the input and is done
+  again on every call, …"). Always ≤ 2000 bytes and accepted by `note_problem` (trimmed:
+  the arguments, then the earlier tries counted instead of named, then the usual causes and
+  that sentence, then workloads past the first; never the two rules). A speed try already in progress, seeded
   from that try, is resumed with its STORED note (`steer_note`), so a measurement taken in
   between does not change the request. The resume hint carries `--steer-speed`, never the
   note. The record gains `note_by: "speed"` (below). `harness perf show`/`perf budget`'s

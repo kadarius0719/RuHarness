@@ -217,6 +217,30 @@ fn the_lz4_note_from_its_rows() {
 /// A part whose values the row does not hold is left out, never invented:
 /// no instruction counts (a platform without them), no cycles, no memory;
 /// an input whose size cannot be read; a workload no longer in the file.
+/// A workload at least five times as slow gets one sentence more, before
+/// the usual causes: where a gap of that size usually comes from (cmark's
+/// scanners, 2026-12-15: the shim walked to the end of the text before
+/// every call). A smaller gap does not get it (the lz4 note above).
+#[test]
+fn a_steep_gap_says_where_to_look_first() {
+    let rows = vec![row(
+        "comments",
+        (609_000_000, 115_400_000, 80_500_000),
+        (23_200_000_000, 5_800_000_000, 80_500_000),
+    )];
+    let note = speed_note(&unit(&rows), None, &big, &[]).unwrap();
+    assert!(note.contains("times as slow"), "{note}");
+    let steep = note
+        .find("A gap this large is rarely a slower inner loop: look first for work that grows")
+        .unwrap_or_else(|| panic!("{note}"));
+    let causes = note.find("The usual causes in translated Rust").unwrap();
+    assert!(steep < causes, "{note}");
+    assert!(note.contains("(in ffi.rs too)"), "{note}");
+    assert_fits(&note);
+    let mild = speed_note(&unit(&lz4_rows()), Some(&lz4_workloads()), &big, &[]).unwrap();
+    assert!(!mild.contains("A gap this large"), "{mild}");
+}
+
 #[test]
 fn what_a_row_does_not_hold_is_left_out() {
     let mut rows = lz4_rows();
