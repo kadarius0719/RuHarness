@@ -34,17 +34,19 @@ pub(crate) struct Destination {
     pub previous: Option<Vec<String>>,
 }
 
+/// Reads a marker's bytes: the files it lists, or why it cannot be read.
+pub(crate) type ReadMarker<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<String>, String>;
+
 /// Resolve `to` and refuse a folder the command may not write, in plain
 /// words (`Ok(Err)`): inside the project (`root`, canonical), holding it, a
 /// link, not a folder, or not empty without the command's own `marker`
-/// (one that `read` cannot read too: it gives the files the marker lists,
-/// or why it cannot be read).
+/// (one that `read` cannot read too).
 pub(crate) fn destination(
     to: &Path,
     root: &Path,
     marker: &str,
     max_marker_bytes: u64,
-    read: &dyn Fn(&[u8]) -> Result<Vec<String>, String>,
+    read: ReadMarker<'_>,
     words: &Words,
 ) -> Result<Result<Destination, String>, Error> {
     let shown = to.display();

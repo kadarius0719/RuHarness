@@ -41,7 +41,7 @@ One catch: a test that includes the C file itself (cJSON's tests all do, through
 - **cmark.** Its own tests passed on the program as it stands, all but one: a speed test. One input made to be hard (an unclosed `<!--`) took 6 to 12 seconds where the C took 0.07. Given that input, Speed named the one piece behind it, Make it faster fixed it, and the test passed.
 - **cJSON.** Its own tests passed on the Rust first accepted. A later revision of the same piece, which the judge had passed, crashed three of its test programs: they free memory in a way the judge's test program never does.
 
-The judge compares outputs on its own inputs. It has no time limit, and it only does what its test programs do.
+The judge compares outputs on its own inputs. It does not ask how long the Rust takes beside the C, and it does only what its test programs do.
 
 ## What to do with what you find
 
