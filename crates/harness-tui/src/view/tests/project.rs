@@ -64,11 +64,15 @@ fn choose(app: &mut App, label: &str) -> Command {
     code(app, KeyCode::Enter)
 }
 
-/// The build configuration's menu item, with this machine's editor.
+/// The build configuration's menu item: its dialog while no statement is
+/// written, else this machine's editor.
 fn write_item(app: &App) -> String {
+    let label = app.build_config_label();
+    if label == crate::app::typed_ask::BUILD_STEP {
+        return format!("{label}…");
+    }
     format!(
-        "{} (in {})",
-        app.build_config_label(),
+        "{label} (in {})",
         crate::app::features_edit::editor_name(&app.features_editor())
     )
 }
@@ -342,7 +346,7 @@ fn a_guessed_configuration_asks_for_the_build() {
     let screen = text(&render(&mut app, 220, 40));
     // The chat is off here: its item is not named.
     assert!(
-        screen.contains("│Next: Write the build configuration — press Space "),
+        screen.contains("│Next: Say how the project is built — press Space "),
         "{screen}"
     );
     // The guess is the Next step, not a line of its own (§9.3).
@@ -351,7 +355,7 @@ fn a_guessed_configuration_asks_for_the_build() {
     let screen = text(&render(&mut app, 220, 40));
     assert!(
         screen.contains(
-            "│Next: Write the build configuration, or Ask for a proposal in the chat — press Space "
+            "│Next: Say how the project is built, or Ask for a proposal in the chat — press Space "
         ),
         "{screen}"
     );
@@ -369,7 +373,7 @@ fn a_guessed_configuration_asks_for_the_build() {
             "What is this?".into(),
         ]
     );
-    assert!(write_item(&app).starts_with("Write the build configuration (in "));
+    assert_eq!(write_item(&app), "Say how the project is built…");
     // The reason, not the item again.
     assert_eq!(
         menu(&app).reason.as_deref(),
@@ -391,7 +395,7 @@ fn a_guessed_configuration_asks_for_the_build() {
     };
     assert_eq!(
         at("↳ recommended: the configuration is a guess"),
-        at("Write the build configuration (in ") + 1
+        at("Say how the project is built…") + 1
     );
     assert!(!row_with(&screen, "↳ recommended").contains("uses a model"));
     assert!(at("Map the project again") < at("── Uses a model — can take minutes ──"));
@@ -536,8 +540,8 @@ fn the_status_line_shortens_paths_and_keeps_its_end() {
     assert_eq!(super::super::short_path("a/b/c"), "a/b/c");
 }
 
-/// Write the build configuration: the dialog says what opens and what
-/// follows; the editor gets the map's example; on return the file is
+/// Write the build configuration (`e` in the build step's dialog): the
+/// dialog says what opens and what follows; the editor gets the map's example; on return the file is
 /// checked and written to migration/map/config.toml, the map read again,
 /// and the Next step is Map the project again's menu leads with it.
 /// A draft that does not parse is offered again at its line; nothing is
@@ -552,6 +556,9 @@ fn the_build_configuration_is_written_from_the_cockpit() {
     code(&mut app, KeyCode::Enter);
     let write = write_item(&app);
     choose(&mut app, &write);
+    // The step's dialog first; `e` on its empty line opens the editor's.
+    assert!(matches!(app.mode, Mode::Typed(_)), "{:?}", app.mode);
+    key(&mut app, 'e');
     let Mode::Dialog(c) = &app.mode else {
         panic!("no dialog: {:?}", app.mode)
     };
@@ -1002,10 +1009,7 @@ fn the_card_of_each_selection() {
     let lines = card(&mut app, Selection::Program("l-bad".into()));
     assert!(lines[2].ends_with("✗ did not compile"), "{lines:#?}");
     assert_eq!(lines[4], "✗ src/bad.c: a syntax error");
-    assert_eq!(
-        lines[6],
-        "Enter: Write the build configuration, then Map the project again"
-    );
+    assert_eq!(lines[6], "Enter: Say how the project is built");
     assert_eq!(
         lines[7],
         "The build likely needs flags its build configuration does not give yet."
@@ -1074,9 +1078,9 @@ fn the_next_step_is_one_line_for_each_rule() {
         said,
         [
             "Map the project".to_string(),
-            "Write the build configuration".into(),
-            "Write the build configuration, or Ask for a proposal in the chat".into(),
-            "Write the build configuration (or harness project map --adopt)".into(),
+            "Say how the project is built".into(),
+            "Say how the project is built, or Ask for a proposal in the chat".into(),
+            "Say how the project is built (or harness project map --adopt)".into(),
             "Accept t-lzg".into(),
             "Open tool t-unlzg — not scanned yet".into(),
             "Open tool l-checksum — not scanned yet".into(),
@@ -1773,15 +1777,14 @@ fn a_file_that_did_not_compile_says_why_and_the_way_out() {
     for words in [
         "Its compile stopped at an error (tools/bad.c, line 3).",
         "The build likely needs flags its build configuration does not give yet.",
-        "Write the build configuration, then Map the project again.",
+        "Say how the project is built.",
     ] {
         assert!(pane.contains(words), "{words}\n{pane}");
     }
     let card = crate::explain::explain(&app, &bad);
     assert!(
-        card.card.contains(
-            &"What to do: Write the build configuration, then Map the project again.".to_string()
-        ),
+        card.card
+            .contains(&"What to do: Say how the project is built.".to_string()),
         "{:?}",
         card.card
     );
@@ -1854,5 +1857,5 @@ fn the_next_line_names_a_header_that_is_not_in_the_project() {
     );
     let app = cockpit(&root);
     let next = app.project_next().unwrap().text;
-    assert!(next.starts_with("Write the build configuration"), "{next}");
+    assert!(next.starts_with("Say how the project is built"), "{next}");
 }

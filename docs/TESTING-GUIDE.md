@@ -7253,7 +7253,7 @@ and the right pane, for the selected row (`t-benchmark`):
 
 ```text
 Map ✓ · Configure ○ · Accept program · then: scan, plan, and each piece
-Next: Write the build configuration, or Ask for a proposal in the chat — press Space
+Next: Say how the project is built, or Ask for a proposal in the chat — press Space
 
 t-benchmark                                                     ⚠ needs a decision
 src/tools/benchmark.c · looks like a tool (it is not in a test, example or benchmark folder)
@@ -7264,7 +7264,7 @@ Decision: two files define the same functions. Keep which?
 Advice comes once the build configuration is written and the project mapped again
 ```
 
-(Without Claude Code on this computer the `Next:` line reads `Next: Write the build configuration — press Space` instead.) The first line says where you are among the steps, the `Next:` line the one thing to do now; the rest is the selected program: its file, what the map guesses it is and why, and the decision linking could not make for you. The heading counts the programs by state (`Programs (3) · 1 accepted`) when that fits the pane on one line. `?` says what each state word means.
+(Without Claude Code on this computer the `Next:` line reads `Next: Say how the project is built — press Space` instead.) The first line says where you are among the steps, the `Next:` line the one thing to do now; the rest is the selected program: its file, what the map guesses it is and why, and the decision linking could not make for you. The heading counts the programs by state (`Programs (3) · 1 accepted`) when that fits the pane on one line. `?` says what each state word means.
 
 **Do.** Press `c`. **You should see** the activity details: the map's own screen of Step 12.2 (without the `.git` line: this copy has no git), ending `exit 0`. Press `c` again to close them.
 
@@ -7276,14 +7276,14 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **Do.** One key at a time:
 
-1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Write the build configuration (in nano)` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (The editor's name is your own: `nano` unless you set another. Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat.)
-2. Press `↓` once (to `Accept this program`): the line under the panes says `Accept this program: Accept waits for your build configuration: …`. Then press `Enter`. **You should see**, at the bottom of the menu:
+1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat.)
+2. Press `↓` once (to `Accept this program`): the line under the panes says `Accept this program: Accept waits until you say how the project is built: …`. Then press `Enter`. **You should see**, at the bottom of the menu:
 
    ```text
-   Why not: Accept waits for your build configuration: this map's is a guess (or came with the project) — choose Write the build configuration (or Ask for a proposal — ask in chat), then Map the project again
+   Why not: Accept waits until you say how the project is built: this map's build is a guess (or came with the project) — choose Say how the project is built (or Ask for a proposal — ask in chat) first
    ```
 
-   (Without Claude Code on this computer the reason names no chat item: `… — choose Write the build configuration, then Map the project again`.)
+   (Without Claude Code on this computer the reason names no chat item: `… — choose Say how the project is built first`.)
 
 3. Press `Esc` to close the menu.
 
@@ -7291,56 +7291,33 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **If you do not see that.** If `Accept this program` is not grey and opens a list of files or a dialog, a `config.toml` is already there from an earlier try: press `Esc` until the menu closes, and continue at Step 12.27.
 
-#### Step 12.26 — Write the configuration from the cockpit
+#### Step 12.26 — Say how the project is built, from the cockpit
 
 **Do.** One key at a time:
 
-1. Press `Enter`. **You should see** the menu of Step 12.25, `Write the build configuration (in nano)` first and highlighted.
-2. Press `Enter`. **You should see** a dialog titled `Write the build configuration in nano?`, three lines then the editor's command:
+1. Press `Enter`. **You should see** the menu of Step 12.25, `Say how the project is built…` first and highlighted.
+2. Press `Enter`. **You should see** a small dialog titled `How is this project built?`:
 
    ```text
-   nano opens migration/map/config.toml, filled in with the example the map suggests.
-   In flags, put the -I and -D parts of your compile line, like ["-Isrc/include"].
-   Back here, the cockpit checks it and writes migration/map/config.toml; then Map the project again.
+   If your build passes settings to the compiler, such as -DNAME or
+   -Iinclude, type them here. If it does not, leave this empty.
 
-   Command: nano /var/folders/<…>/harness-tui-config-<…>/config.toml
+   Flags: ▏
+
+   Enter maps the project with no settings. For a build that needs more,
+   press e to write it in your editor.
    ```
 
-   and at the bottom `[ Cancel  Esc ] [ Open nano  y ]`. Press `i` for the rest (what a configuration holds, `flags = []` for none, and how to save and leave nano), then `i` again to come back to the dialog.
-3. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** nano, holding four lines:
+   and at its bottom `Enter map · e editor (line empty) · Esc not now`. (On a window narrower than 80 columns the lines wrap at other words.) Once you type, the last line becomes `Enter maps the project with these settings.`
+3. Type the same flags as Step 12.3, `-O3 -Isrc/include`, then press `Enter`. **You should see** the dialog close and the map run: the line under the panes says `Map the project` while it runs, then `Map the project — done (…); c for details`.
 
-   ```text
-   [[configuration]]
-   name = "make"
-   from = "make"
-   flags = []  # the -I and -D flags the build passes, each joined, like "-Isrc/include"
-   ```
+**What it means.** The dialog wrote the configuration (the four lines of Step 12.3, with these flags) and mapped the project under it, in one go. A flag the harness does not pass, such as `-Wall`, is refused in the dialog itself (`Not run: …`, naming it), with your line kept to correct; nothing is written then. A build that passes no flags at all is an empty line and `Enter`. For a build that needs more than flags, `e` on the empty line opens `migration/map/config.toml` in your editor, filled in with the example the map suggests; once that file exists the menu item is `Edit the build configuration`, in your editor, and you map again after it.
 
-4. Move to the last line with `↓`, cut it with `Ctrl-K`, and type the same flags as Step 12.3 in its place:
+**If you do not see that.** If the dialog says `Not run: …`, correct the line as it says and press `Enter` again. If you prefer the command line, leave the cockpit (`q`) and run `harness project map --target ~/lzg-cockpit --flags "-O3 -Isrc/include"`, then start the cockpit again (`harness-tui --target ~/lzg-cockpit`).
 
-   ```text
-   flags = ["-O3", "-Isrc/include"]
-   ```
+#### Step 12.27 — See the new map
 
-5. Press `Ctrl-O`, then `Enter` (it saves), then `Ctrl-X` (it leaves). **You should see** the cockpit again, with the line `migration/map/config.toml is written — choose Map the project again to map with it` under the activity line, and the right pane begin:
-
-   ```text
-   Next: Map the project again — press Space
-   ```
-
-**What it means.** The second copy now states how it is built, like the first, and the cockpit says the map does not use it yet: the map was made before the file. The cockpit checked the file before writing it; a line it cannot read would have brought back a dialog naming that line, with `Edit again`.
-
-**If you do not see that.** If nano did not open, or you prefer the command line, leave the cockpit (`q`) and write the file as in Step 12.3, in `~/lzg-cockpit` (`cd ~/lzg-cockpit` first), then start the cockpit again (`harness-tui --target ~/lzg-cockpit`).
-
-#### Step 12.27 — Map again from the cockpit
-
-**Do.** One key at a time:
-
-1. Press `Enter`. **You should see** a menu whose first item is `Map the project again`, with `↳ recommended: the build configuration is newer than the map`.
-2. Press `Enter`. **You should see** the dialog of Step 12.24, titled `Map the project again?`.
-3. Wait for `ready: → then Enter, or y`, then press `y`.
-
-**You should see** the right pane now begin:
+**Do.** Read the right pane. **You should see** it begin:
 
 ```text
 Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each piece
@@ -7349,9 +7326,9 @@ Next: Accept t-lzg — press Space
 
 and the card's last line says how advice comes: `No advice yet — Enter, then Ask for advice (the chat answers)` (with `--no-chat`: `No advice yet — run harness project ask (the models topic), or start the cockpit without --no-chat`; without Claude Code on this computer: `… or choose Check the chat's connection`).
 
-**What it means.** As in Step 12.3: programs can now be accepted. Press `c` to see the map's own screen, with `configuration: make, from make (stated in config.toml), …` as its second line; `c` again closes it.
+**What it means.** As in Step 12.3: programs can now be accepted. Press `c` to see the map's own screen: its first line says `project map: wrote migration/map/config.toml (configuration make, flags -O3 -Isrc/include); mapping under it`, and the configuration line says `configuration: make, from make (stated in config.toml), …`; `c` again closes it. `Map the project again` stays in every row's menu for when the project changes.
 
-**If you do not see that.** `Next: Write the build configuration` still: the file of Step 12.26 is missing or in the wrong folder. Redo Step 12.26.
+**If you do not see that.** `Next: Say how the project is built` still: the dialog was closed with `Esc`, or its map failed (press `c` to read why). Redo Step 12.26.
 
 #### Step 12.28 — Accept a program from the cockpit
 

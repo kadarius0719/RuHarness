@@ -1847,7 +1847,7 @@ fn not_compiled(app: &App, path: &str) -> Explained {
         format!("Why: {why}"),
     ];
     let way = m
-        .map(|m| m.way_out(&failure, &app.build_config_label()))
+        .map(|m| m.way_out(&failure, &app.build_step()))
         .unwrap_or_default();
     let last = way.len().saturating_sub(1);
     for (i, l) in way.iter().enumerate() {

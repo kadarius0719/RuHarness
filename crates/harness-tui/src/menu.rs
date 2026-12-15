@@ -252,6 +252,9 @@ pub fn about(action: &Action, label: &str) -> String {
         Action::WriteBuildConfig if has("draft") => {
             "Opens your kept draft of the build configuration again."
         }
+        Action::WriteBuildConfig if label.starts_with(crate::app::typed_ask::BUILD_STEP) => {
+            "Asks for the settings your build gives the compiler, then maps the project."
+        }
         Action::WriteBuildConfig => {
             "Opens the build configuration in your editor: how the project builds."
         }

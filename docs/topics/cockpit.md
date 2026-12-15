@@ -43,7 +43,7 @@ dialog, then press `y` to run it or `Esc` to back out.
 | Step | The screen shows | Space opens, and you confirm |
 |---|---|---|
 | 1. Map | `Next: Map the project` | the map: it reads your C files and runs nothing |
-| 2. Configure | `Next: Write the build configuration` | your editor; save it, then map again |
+| 2. Configure | `Next: Say how the project is built` | a one-line dialog: the compiler settings, or nothing; Enter maps |
 | 3. Accept program | a program `✓ links` | Accept: the program becomes a tool |
 | 4. Scan | `Next: Nothing is scanned yet — Scan the project` | the scan of the tool's C files |
 | 5. Plan | `Next: Make the plan` | the plan: the C cut into pieces |

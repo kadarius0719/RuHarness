@@ -68,8 +68,8 @@ d1, and why?" or "Propose the build configuration for this project from its Make
    refusal names what failed its check: fix that and answer again.
 3. Then tell the person in a line or two what you advised and why, and that it is advice: they
    pick each file in Accept this program (the advice shows beside the choice), or copy the
-   proposal from migration/map/config.proposed.toml with Write the build configuration and map
-   the project again.
+   proposal from migration/map/config.proposed.toml with Say how the project is built (its e key
+   opens the editor) and map the project again.
 
 "Migrate this" (the selection, or a named unit):
 1. harness_status: are the facts fresh and the plan current? If not, ask the person to scan or

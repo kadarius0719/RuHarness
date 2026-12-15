@@ -861,28 +861,25 @@ impl App {
             };
         }
         say(
-            format!("{write}, then Map the project again"),
+            self.build_step(),
             "no program links yet",
             Some(Action::WriteBuildConfig),
         )
     }
 
-    /// The build configuration act's words: "Write the build configuration"
-    /// while there is no `migration/map/config.toml`, else "Edit the build
-    /// configuration"; "Continue my build configuration draft" while one is
-    /// kept.
+    /// The build configuration act's words: "Say how the project is
+    /// built" (its dialog) while there is no `migration/map/config.toml`,
+    /// else "Edit the build configuration"; "Continue my build
+    /// configuration draft" while one is kept.
     pub fn build_config_label(&self) -> String {
         let kind = super::features_edit::DraftKind::BuildConfig;
         if self.draft(kind).is_some() {
             return kind.continue_words();
         }
-        let exists =
-            std::fs::symlink_metadata(self.config.target.join(super::features_edit::CONFIG_FILE))
-                .is_ok();
-        if exists {
-            "Edit the build configuration".into()
+        if self.build_dialog_wanted() {
+            super::typed_ask::BUILD_STEP.into()
         } else {
-            "Write the build configuration".into()
+            "Edit the build configuration".into()
         }
     }
 
@@ -940,7 +937,7 @@ impl App {
                         say(format!("Accept {}", safe_line(id)), "it compiles", accept)
                     }
                     State::DidNotCompile | State::DidNotLink | State::Incomplete => say(
-                        format!("{}, then Map the project again", self.build_config_label()),
+                        self.build_step(),
                         o.state.words(),
                         Some(Action::WriteBuildConfig),
                     ),
@@ -972,7 +969,7 @@ impl App {
             }
         } else {
             Advice {
-                text: format!("{}, then Map the project again", self.build_config_label()),
+                text: self.build_step(),
                 action: Some(Action::WriteBuildConfig),
                 reason: Some("it did not compile".into()),
                 ..Advice::default()
@@ -1086,12 +1083,15 @@ impl App {
             _ => {}
         }
         // The build configuration, once a map exists (it names the example
-        // to start from): the person's editor on migration/map/config.toml.
+        // to start from): its dialog, or the person's editor on
+        // migration/map/config.toml once one is written.
         if map.is_some() {
             let kind = super::features_edit::DraftKind::BuildConfig;
             let label = self.build_config_label();
             let mut it = if self.draft(kind).is_some() {
                 item(label, Action::WriteBuildConfig, None)
+            } else if self.build_dialog_wanted() {
+                item(format!("{label}…"), Action::WriteBuildConfig, None)
             } else {
                 let name = super::features_edit::editor_name(&self.features_editor());
                 item(

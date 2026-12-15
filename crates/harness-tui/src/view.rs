@@ -5599,6 +5599,7 @@ fn overlay_hints(app: &App) -> Option<Vec<(&'static str, &'static str)>> {
             vec![("Enter", "continue"), ("Esc", "cancel")]
         }
         Mode::ProgramField { .. } => vec![("Enter", "keep"), ("Esc", "cancel the edit")],
+        Mode::Typed(_) => vec![("Enter", "run"), ("Esc", "not now")],
         Mode::Log { raw, .. } => {
             let mut h = vec![
                 ("↑↓", "scroll"),
@@ -7065,9 +7066,58 @@ fn draw_program_field(
     app.hits.push((rect, Hit::Overlay));
 }
 
+/// A small dialog of one typed line ([`crate::app::typed_ask`]): what it
+/// asks, the line with its cursor, then why the last Enter did not run (in
+/// the failing colour) or what Enter does; its keys at the bottom.
+fn draw_typed(frame: &mut Frame, app: &mut App, area: Rect, t: &crate::app::typed_ask::Typed) {
+    let words = app.typed_text(t);
+    let width = DIALOG_COLUMNS.min(area.width.saturating_sub(2));
+    let inner = width.saturating_sub(2) as usize;
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for (i, l) in words.lines.iter().enumerate() {
+        if i > 0 {
+            rows.push(Line::from(""));
+        }
+        rows.extend(wrapped(l, inner, Style::default()));
+    }
+    rows.push(Line::from(""));
+    let field = rows.len();
+    rows.extend(
+        hard_wrap(&display::line(&format!("Flags: {}▏", t.input)), inner)
+            .into_iter()
+            .map(|r| Line::from(Span::styled(r, bold()))),
+    );
+    let field_end = rows.len();
+    rows.push(Line::from(""));
+    match &t.problem {
+        Some(why) => rows.extend(wrapped(&format!("Not run: {why}."), inner, bad())),
+        None => rows.extend(wrapped(&words.hint, inner, notice())),
+    }
+    let height = (rows.len() as u16 + 2).min(area.height);
+    let rect = centered(area, width, height);
+    let page = rect.height.saturating_sub(2) as usize;
+    // The line typed stays in sight on a short terminal.
+    let scroll = if rows.len() > page {
+        field_end.saturating_sub(page).min(field)
+    } else {
+        0
+    };
+    overlay(
+        frame,
+        rect,
+        &format!(" {} ", words.title),
+        &rows,
+        scroll,
+        Some(&words.keys),
+        None,
+    );
+    app.hits.push((rect, Hit::Overlay));
+}
+
 fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     match app.mode.clone() {
         Mode::Normal => {}
+        Mode::Typed(t) => draw_typed(frame, app, area, &t),
         Mode::RunName { input, id, .. } => {
             let rect = centered(
                 area,
@@ -7829,6 +7879,9 @@ pub(crate) mod tests {
     use crate::app::tests::{app, app_of, arm, attempt, code, key, LIB_C, PROVENANCE};
     use crate::testutil::READ_SCALEFACTORS;
 
+    /// How is this project built?: the build step's dialog of one typed
+    /// line (2026-12-14).
+    mod build_dialog;
     /// The chat's connection, and the Project view's model work in chat.
     mod connection;
     /// The whole program on many real inputs (2026-12-13).

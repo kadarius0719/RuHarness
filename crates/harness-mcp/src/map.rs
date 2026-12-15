@@ -59,7 +59,8 @@ fn open(root: &Path) -> Result<(MapView, Open), String> {
             return Err(
                 "the map asks for the build, and no build file could be sent (none was found, \
                  or each is over the size caps or reached through a link): the person writes \
-                 migration/map/config.toml (the Project view's Write the build configuration)"
+                 migration/map/config.toml (the Project view's Say how the project is built, whose \
+                 e key opens it in the editor)"
                     .into(),
             );
         }
@@ -197,7 +198,7 @@ pub fn answer(root: &Path, model: &str, batch: u64, text: &str) -> Result<Value,
                 "file": projectask::PROPOSED_FILE,
                 "next": "the proposal is written beside the person's configuration and nothing \
                          else changed: the person copies what they accept into \
-                         migration/map/config.toml (Write the build configuration) and maps the \
+                         migration/map/config.toml (Say how the project is built, then e) and maps the \
                          project again",
             }))
         }

@@ -273,6 +273,7 @@ fn no_act_or_item_lacks_a_line() {
             Action::WriteBuildConfig,
             "Write the build configuration (in nano)",
         ),
+        (Action::WriteBuildConfig, "Say how the project is built…"),
         (
             Action::WriteBuildConfig,
             "Continue my build configuration draft",

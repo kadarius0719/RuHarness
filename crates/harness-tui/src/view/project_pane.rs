@@ -359,7 +359,7 @@ fn not_compiled_card(
     lines.extend(wrapped(&why, width, Style::default()));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(WAY_OUT, bold())));
-    for l in m.way_out(&failure, &app.build_config_label()) {
+    for l in m.way_out(&failure, &app.build_step()) {
         lines.extend(wrapped(&l, width, Style::default()));
     }
 }
@@ -571,12 +571,6 @@ pub fn enter_line(app: &App, sel: &Selection) -> Option<String> {
             if app.project_offered(id).is_some_and(|o| !o.held.is_empty()) =>
         {
             format!("{phrase} — it asks for the file")
-        }
-        Action::WriteBuildConfig
-            if matches!(sel, Selection::Program(_))
-                && app.project_map().is_some_and(|m| !m.unstated()) =>
-        {
-            format!("{phrase}, then Map the project again")
         }
         Action::AcceptProgram { .. }
         | Action::OpenTool(_)

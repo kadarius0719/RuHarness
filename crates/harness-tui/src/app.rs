@@ -27,6 +27,7 @@ mod project_view;
 pub mod propose;
 pub mod rust_program_acts;
 pub mod speed_acts;
+pub mod typed_ask;
 
 pub use project_view::{Pick, ProjectState};
 
@@ -750,6 +751,9 @@ pub enum Mode {
         /// Why the last Enter did not keep it (a name cargo does not take).
         problem: Option<String>,
     },
+    /// A small dialog of one typed line: how the project is built
+    /// ([`typed_ask`]).
+    Typed(Box<typed_ask::Typed>),
     /// Accept under a run name of the person's: typing it.
     RunName {
         /// The name so far.
@@ -5137,7 +5141,7 @@ impl App {
             Action::DiscardWorkloadsDraft => {
                 self.ask_discard_draft(features_edit::DraftKind::Workloads)
             }
-            Action::WriteBuildConfig => self.start_edit(features_edit::DraftKind::BuildConfig),
+            Action::WriteBuildConfig => self.open_build_step(),
             Action::DiscardBuildConfigDraft => {
                 self.ask_discard_draft(features_edit::DraftKind::BuildConfig)
             }
@@ -5962,6 +5966,13 @@ impl App {
                 push_bounded(input, &clean, crate::rust_program::MAX_FOLDER_BYTES),
                 crate::rust_program::MAX_FOLDER_BYTES,
             ),
+            Mode::Typed(t) => {
+                t.problem = None;
+                (
+                    push_bounded(&mut t.input, &clean, typed_ask::MAX_INPUT),
+                    typed_ask::MAX_INPUT,
+                )
+            }
             _ => {
                 self.notice = notice("paste ignored outside a note");
                 return;
@@ -6314,6 +6325,7 @@ impl App {
             Mode::Note { .. }
             | Mode::EditNote { .. }
             | Mode::RunName { .. }
+            | Mode::Typed(_)
             | Mode::ProgramField { .. } => match found {
                 Some((rect, hit @ Hit::Hint(_))) => hold(self, rect, hit, true),
                 _ => Command::None,
@@ -6583,6 +6595,7 @@ impl App {
             Mode::Note { .. }
             | Mode::EditNote { .. }
             | Mode::RunName { .. }
+            | Mode::Typed(_)
             | Mode::ProgramField { .. } => return Command::None,
             Mode::Details { .. } if !over_overlay => {
                 self.scroll_pane(at, by);
@@ -7065,6 +7078,7 @@ impl App {
             } => {
                 return self.on_program_field_key(key, field, input, problem);
             }
+            Mode::Typed(t) => return self.on_typed_key(key, *t, now),
             Mode::RunName {
                 mut input,
                 id,

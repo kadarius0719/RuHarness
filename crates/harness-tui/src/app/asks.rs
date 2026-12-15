@@ -1991,6 +1991,9 @@ impl App {
             Mode::Note { .. } | Mode::EditNote { .. } | Mode::RunName { .. } => {
                 return Some("the chat's migration continues when you finish the note")
             }
+            Mode::Typed(_) => {
+                return Some("the chat's migration continues when you close the dialog")
+            }
             _ => {}
         }
         if self.running {

@@ -2772,10 +2772,10 @@ Accept · then: scan, plan, and each piece" (a done step `✓` in the good colou
 the accent, later ones in the label colour; under 100 columns "Step 2 of 8: Configure", plain, the
 step's name bold, since docs/COCKPIT-WRAPPER-DESIGN.md §9.7); line 2
 is the Next step, one line "Next: <verb phrase> — <key>" ("Next:" in the accent, the phrase bold):
-"Map the project — Enter"; "Write the build configuration — Enter, it is the first item" (a
-guess; "— Enter, or Ask for a proposal in the chat" while the chat can be used); "Write the build
-configuration — Enter (or harness project map --adopt)" (a configuration that came with the
-project); "Map the project again — Enter" (a configuration written since the map); "Open tool
+"Map the project — Enter"; "Say how the project is built — Enter, it is the first item" (a
+guess with no `migration/map/config.toml` yet; "— Enter, or Ask for a proposal in the chat" while
+the chat can be used); "Edit the build configuration — Enter (or harness project map --adopt)" (a
+configuration that came with the project); "Map the project again — Enter" (a configuration written since the map); "Open tool
 <id> — Enter on its row" (right after an Accept); "Accept <id> — Enter on its row, it asks for
 the file" (a decision); "Accept <id> — Enter on its row" (ready); with every program a tool, the
 tool with the most to do, "Open tool <id> — Enter on its row (not scanned yet)" (then "(N pieces
@@ -2807,8 +2807,13 @@ and the accept command's `--keep` flags. The help (`?`) opens on the Project vie
 its keys, "What the states mean" (each mark and state word in one line) and what mapping does. `Enter` on a row opens its menu, the
 recommended item first (a menu that would hold only that item is skipped: its dialog opens):
 "Accept this program" (or "this library") and "Accept it under a run name of your own…", "Open
-tool <id>" on an accepted one, once a map exists "Write the build configuration (in <editor>)"
-("Edit …" once `migration/map/config.toml` exists: the person's editor on a private draft,
+tool <id>" on an accepted one, once a map exists "Say how the project is built…" while no
+`migration/map/config.toml` exists and no draft is kept: a dialog of one typed line, "How is this
+project built?", whose `Enter` runs `harness project map --target <root> --flags <the words
+typed>` at once (the cockpit's own gates first; the words checked by the configuration's own
+rules before it runs, a refusal said in the dialog with the line kept; an `Enter` within the
+dialog's first 300 ms is not taken), `e` on the empty line opens the editor below, `Esc` leaves;
+then "Edit the build configuration (in <editor>)" once the file exists (the person's editor on a private draft,
 starting from the map's own example — `[[configuration]]`, `name`, `from`, `flags = []` with its
 comment — checked on return by the map's own reader and written by the cockpit only while the
 file is still what the edit started from), "Map the project" (then "Map the project again"), and
@@ -2817,9 +2822,9 @@ configuration is a guess or nothing is held) or "Ask for advice — ask in chat"
 chat…": the question is typed into the chat, which answers through harness-mcp's
 `harness_map_questions` and `harness_map_answer` (docs/CHAT-PANE-DESIGN.md §3.6; `harness project
 ask` stays the command line's). While the configuration is a guess (or came with the
-project) Accept is greyed with "Accept waits for your build configuration:
-this map's is a guess (or came with the project) — choose Write the build configuration (or Ask
-for a proposal — ask in chat), then Map the project again". Accept asks each decision first, in a
+project) Accept is greyed with "Accept waits until you say how the project is
+built: this map's build is a guess (or came with the project) — choose Say how the project is
+built (or Ask for a proposal — ask in chat) first". Accept asks each decision first, in a
 menu titled "Accept <id>": "Keep which file for the functions both define?", the files as items
 "1  <path>", the advised one marked "← the model advises this one", none recommended but the highlight starting on it, skipping a
 set whose `under` names no choice made so far; a reply bound to the map's digests gives the

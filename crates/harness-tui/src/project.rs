@@ -273,9 +273,49 @@ pub struct MapView {
     /// one `project map` prints): what "Write the build configuration"
     /// starts from.
     pub example: String,
+    /// The guess compiled every file with no flags at all (no
+    /// `compile_commands.json` entry's flags, no proposed file's): what the
+    /// map found is what a build with no settings gives.
+    pub guess_without_flags: bool,
 }
 
 impl MapView {
+    /// One true line on what the map found under a guess with no flags,
+    /// for the build dialog: every likely program (one not in a test,
+    /// example or benchmark folder) links, or how many did not compile;
+    /// `None` when the guess had flags or no likely program was found.
+    pub fn guess_line(&self) -> Option<String> {
+        if !self.guess_without_flags {
+            return None;
+        }
+        let likely: Vec<&Offered> = self
+            .offered
+            .iter()
+            .filter(|o| o.kind == "main" && o.kind_guess == "tool")
+            .collect();
+        let linked = likely.iter().filter(|o| o.state == State::Linked).count();
+        let failed = likely
+            .iter()
+            .filter(|o| o.state == State::DidNotCompile)
+            .count();
+        match (likely.len(), linked, failed) {
+            (0, _, _) => None,
+            (1, 1, _) => Some("With no settings, the map found its likely program links.".into()),
+            (2, 2, _) => {
+                Some("With no settings, the map found both its likely programs link.".into())
+            }
+            (n, l, _) if l == n => Some(format!(
+                "With no settings, the map found all {n} of its likely programs link."
+            )),
+            (1, _, 1) => {
+                Some("With no settings, its likely program did not compile in the map.".into())
+            }
+            (n, _, f) if f > 0 => Some(format!(
+                "With no settings, {f} of its {n} likely programs did not compile in the map."
+            )),
+            _ => None,
+        }
+    }
     /// Any program holds a set.
     pub fn held(&self) -> bool {
         self.offered.iter().any(|o| !o.held.is_empty())
@@ -382,11 +422,11 @@ impl MapView {
     /// The way out for a file that did not compile, at most three short
     /// lines: for a header not in the project, make every missing header
     /// (or write it), then map again; otherwise the build's flags.
-    pub fn way_out(&self, f: &Failure, write: &str) -> Vec<String> {
+    pub fn way_out(&self, f: &Failure, step: &str) -> Vec<String> {
         if !f.not_in_project {
             return vec![
                 "The build likely needs flags its build configuration does not give yet.".into(),
-                format!("{write}, then Map the project again."),
+                format!("{step}."),
             ];
         }
         let headers = self.missing_headers();
@@ -767,6 +807,10 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
         configuration: s(&c["name"]),
         proposed: c["proposed"].as_bool().unwrap_or(false),
         guessed: c["source"].as_str() == Some("guessed"),
+        guess_without_flags: c["source"].as_str() == Some("guessed")
+            && !c["proposed"].as_bool().unwrap_or(false)
+            && c["from"].as_str() != Some("compile_commands")
+            && list(&c["flags"]).is_empty(),
         digests: (s(&v["root_hash"]), s(&v["inputs_hash"])),
         example: harness_oracle::projectmap::config::example(
             harness_oracle::projectmap::config::example_from(&build_files),
@@ -1133,9 +1177,9 @@ pub fn dialog(act: Act, map: Option<&MapView>, argv: &[String]) -> Vec<String> {
 
 /// Why Accept waits, before any picker, while the configuration is not
 /// stated.
-pub const ACCEPT_NEEDS_STATED: &str = "Accept waits for your build configuration: this map's is \
-     a guess (or came with the project) — choose Write the build configuration (or Ask for a \
-     proposal — ask in chat), then Map the project again";
+pub const ACCEPT_NEEDS_STATED: &str = "Accept waits until you say how the project is built: \
+     this map's build is a guess (or came with the project) — choose Say how the project is built \
+     (or Ask for a proposal — ask in chat) first";
 
 /// Accept's picker: its question for a decision between `files` files.
 pub fn keep_question(files: usize) -> String {
