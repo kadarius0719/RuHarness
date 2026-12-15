@@ -299,7 +299,10 @@ pub fn piece_package(text: &str) -> Result<PiecePackage, String> {
 /// A piece crate's `Cargo.toml` in the export: its own `[package]`
 /// (name, version and edition as it gives them), built as a Rust library
 /// only (`crate-type = ["rlib"]`), nothing else: the workspace holds the
-/// profile.
+/// profile. A crate named after a C file with capitals (`u_cJSON_rs`)
+/// keeps its name, and the lint that would warn of it on every build is
+/// allowed for that crate ([`quiet_name_lints`]); the judge's own build of
+/// the piece is not touched.
 pub fn piece_manifest(package: &PiecePackage) -> String {
     let mut text = format!("[package]\nname = \"{}\"\n", package.name);
     if let Some(version) = &package.version {
@@ -309,7 +312,17 @@ pub fn piece_manifest(package: &PiecePackage) -> String {
         text.push_str(&format!("edition = \"{edition}\"\n"));
     }
     text.push_str("\n[lib]\ncrate-type = [\"rlib\"]\n");
+    if quiet_name_lints(&package.name) {
+        text.push_str("\n[lints.rust]\nnon_snake_case = \"allow\"\n");
+    }
     text
+}
+
+/// Whether a crate named `name` would be warned of as not snake case on
+/// every build (rustc's `non_snake_case` on the crate's name: a capital
+/// letter in it), so its manifest in the export allows that lint.
+pub fn quiet_name_lints(name: &str) -> bool {
+    name.chars().any(|c| c.is_ascii_uppercase())
 }
 
 /// One crate as the README lists it.
@@ -322,6 +335,60 @@ pub struct ReadmePiece {
     pub files: Vec<String>,
 }
 
+/// The real-inputs check as the README's row says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadmeRealInputs {
+    /// Every run agreed: the row gets its tick.
+    pub agree: bool,
+    /// The result in a few words: `229 runs, all agree`, `3 of 229 runs
+    /// differ`.
+    pub result: String,
+}
+
+/// The real-inputs row of a report that is up to date
+/// ([`crate::inputs_check::Report`]).
+pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInputs {
+    let c = &report.counts;
+    let runs = format!(
+        "{} run{}",
+        crate::inputs_check::thousands(c.runs),
+        if c.runs == 1 { "" } else { "s" }
+    );
+    let (agree, result) = if report.mixed_link.is_some() {
+        (false, "the program did not link".to_string())
+    } else if c.different > 0 {
+        (
+            false,
+            format!(
+                "{} of {runs} {}",
+                crate::inputs_check::thousands(c.different),
+                if c.different == 1 {
+                    "differs"
+                } else {
+                    "differ"
+                }
+            ),
+        )
+    } else if c.identical == 0 && c.runs > 0 {
+        (false, "no run could be compared".to_string())
+    } else if c.runs == 1 {
+        (true, format!("{runs}, it agrees"))
+    } else {
+        (true, format!("{runs}, all agree"))
+    };
+    ReadmeRealInputs { agree, result }
+}
+
+/// One crate's notes as the README lists them under "Worth knowing".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadmeNotes {
+    /// Its folder in the export.
+    pub folder: String,
+    /// What its Rust holds that the checks do not say
+    /// ([`crate::worth_knowing::notes`]).
+    pub notes: Vec<crate::worth_knowing::Note>,
+}
+
 /// What the README says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadmeFacts {
@@ -329,7 +396,7 @@ pub struct ReadmeFacts {
     pub name: String,
     /// The project folder's name.
     pub project: String,
-    /// The export's date (UTC, `YYYY-MM-DD`).
+    /// The export's date (UTC, `YYYY-MM-DD`; the README says `UTC`).
     pub date: String,
     /// The program's start: its folder and C files.
     pub start: ReadmePiece,
@@ -337,9 +404,13 @@ pub struct ReadmeFacts {
     pub pieces: Vec<ReadmePiece>,
     /// How many of the person's scenarios the program was compared on.
     pub scenarios: usize,
-    /// The real-inputs report's summary (without `inputs check: `) when it
-    /// is up to date; `None` when there is none or it is out of date.
-    pub real_inputs: Option<String>,
+    /// The real-inputs check when its report is up to date
+    /// ([`readme_real_inputs`]); `None` when there is none or it is out of
+    /// date.
+    pub real_inputs: Option<ReadmeRealInputs>,
+    /// The crates whose Rust has something worth knowing, in the README's
+    /// order (the start first, then the pieces); none for the others.
+    pub worth_knowing: Vec<ReadmeNotes>,
     /// The licence files copied beside the README.
     pub licence_files: Vec<String>,
 }
@@ -354,9 +425,14 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The README of the export, in plain words: what the folder is, how to
-/// build and run it, what was checked and when, what it is and is not, the
-/// pieces and their C files, and the licence.
+/// The tick of a check that passed in the README's table.
+pub const TICK: &str = "✓";
+
+/// The README of the export, in plain words and short: what the folder is,
+/// how to build and run it, what was checked and when (a table of three
+/// rows, a tick for each check that passed), what is worth knowing (each
+/// crate's notes, then what the translation is and is not), the pieces and
+/// their C files, and the licence.
 pub fn readme_text(facts: &ReadmeFacts) -> String {
     let name = &facts.name;
     let project = code_span(&facts.project);
@@ -368,39 +444,58 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
          ## Build and run\n\n\
          ```\ncargo build --release\ntarget/release/{name}\n```\n\n\
          No C compiler is needed.\n\n\
-         ## What was checked ({})\n\n",
+         ## What was checked\n\n\
+         On {} UTC.\n\n\
+         |   | Check | Result |\n\
+         |---|---|---|\n",
         facts.date
     );
+    let row = |tick: bool, check: &str, result: &str| {
+        format!(
+            "| {} | {check} | {result} |\n",
+            if tick { TICK } else { " " }
+        )
+    };
     let n = facts.pieces.len();
-    text.push_str(&if n == 1 {
-        "- Its one piece against its C, with its own test program.\n".to_string()
-    } else {
-        format!("- Each of its {n} pieces against its C, with its own test program.\n")
-    });
-    let scenarios = if facts.scenarios == 0 {
-        "on the judge's three samples (no scenarios of its use were written)".to_string()
+    text.push_str(&row(
+        true,
+        "Each piece against its C, with its own test program",
+        &format!("{n} of {}", count(n, "piece", "pieces")),
+    ));
+    let samples = if facts.scenarios == 0 {
+        "same output on 3 samples".to_string()
     } else {
         format!(
-            "on the judge's three samples and on {} of its use",
+            "same output on 3 samples and {}",
             count(facts.scenarios, "scenario", "scenarios")
         )
     };
-    text.push_str(&format!(
-        "- The whole program against the C program, {scenarios}.\n"
+    text.push_str(&row(
+        true,
+        "The whole program against the C program",
+        &samples,
     ));
+    let inputs = "The whole program on many real inputs";
     match &facts.real_inputs {
-        Some(summary) => text.push_str(&format!(
-            "- The whole program against the C program on many real inputs: {}.\n",
-            summary.trim_end_matches('.')
+        Some(real) => text.push_str(&row(
+            real.agree,
+            inputs,
+            &crate::text::safe_line(&real.result).replace('|', "/"),
         )),
-        None => text.push_str(
-            "- The whole program has not been checked on many real inputs since its last \
-             change.\n",
-        ),
+        None => text.push_str(&row(false, inputs, "not run since the last change")),
+    }
+    text.push_str("\n## Worth knowing\n\n");
+    if !facts.worth_knowing.is_empty() {
+        for crate_notes in &facts.worth_knowing {
+            text.push_str(&format!("- `{}/`\n", code_span(&crate_notes.folder)));
+            for note in &crate_notes.notes {
+                text.push_str(&format!("  - {}\n", crate::text::safe_line(&note.long())));
+            }
+        }
+        text.push_str(&format!("\n{}\n\n", crate::worth_knowing::CLOSING));
     }
     text.push_str(
-        "\n## What this is, and is not\n\n\
-         It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
+        "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
          the pieces still call each other through C-shaped functions, and the code reads like \
          the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\n\
          ## Pieces\n\n",
@@ -827,6 +922,21 @@ mod tests {
             piece_package("[package]\nname = \"x\"\nversion = { workspace = true }\n").is_err()
         );
         assert!(piece_package("not toml [").is_err());
+        // A name with capitals keeps its name; its manifest allows the lint
+        // that would warn of it on every build.
+        let capitals = piece_package("[package]\nname = \"u_cJSON_rs\"\n").expect("package");
+        assert_eq!(
+            piece_manifest(&capitals),
+            "[package]\nname = \"u_cJSON_rs\"\n\n[lib]\ncrate-type = [\"rlib\"]\n\n\
+             [lints.rust]\nnon_snake_case = \"allow\"\n"
+        );
+        let table: toml::Table = piece_manifest(&capitals).parse().expect("parses");
+        assert_eq!(
+            table["lints"]["rust"]["non_snake_case"].as_str(),
+            Some("allow")
+        );
+        assert!(!quiet_name_lints("u_buffer_rs"));
+        assert!(quiet_name_lints("u_cJSON_rs"));
     }
 
     fn facts() -> ReadmeFacts {
@@ -849,11 +959,17 @@ mod tests {
                 },
             ],
             scenarios: 2,
-            real_inputs: Some(
-                "12 runs (4 inputs, 3 ways): the Rust program and the C program agree on every \
-                 one"
-                .into(),
-            ),
+            real_inputs: Some(ReadmeRealInputs {
+                agree: true,
+                result: "12 runs, all agree".into(),
+            }),
+            worth_knowing: vec![ReadmeNotes {
+                folder: "pieces/callee_rs".into(),
+                notes: crate::worth_knowing::notes(&[(
+                    "logic.rs".to_string(),
+                    "thread_local! {}\nfn f() { Box::leak(Box::new(1)); }\n".to_string(),
+                )]),
+            }],
             licence_files: vec!["LICENSE".into()],
         }
     }
@@ -871,13 +987,23 @@ target/release/two\n\
 \n\
 No C compiler is needed.\n\
 \n\
-## What was checked (2026-12-13)\n\
+## What was checked\n\
 \n\
-- Each of its 2 pieces against its C, with its own test program.\n\
-- The whole program against the C program, on the judge's three samples and on 2 scenarios of its use.\n\
-- The whole program against the C program on many real inputs: 12 runs (4 inputs, 3 ways): the Rust program and the C program agree on every one.\n\
+On 2026-12-13 UTC.\n\
 \n\
-## What this is, and is not\n\
+|   | Check | Result |\n\
+|---|---|---|\n\
+| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
+| ✓ | The whole program against the C program | same output on 3 samples and 2 scenarios |\n\
+| ✓ | The whole program on many real inputs | 12 runs, all agree |\n\
+\n\
+## Worth knowing\n\
+\n\
+- `pieces/callee_rs/`\n\
+\x20 - Some memory this Rust takes is never given back while the program runs (`Box::leak` at logic.rs:2). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow.\n\
+\x20 - Some state in this Rust is kept once per thread (`thread_local!` at logic.rs:1). C keeps one copy for the whole program. With one thread there is no difference; with several, each thread sees its own.\n\
+\n\
+The judge compares the C and the Rust from outside, so it cannot see this.\n\
 \n\
 It is a faithful translation: it behaves like the C wherever it was compared. Inside, the pieces still call each other through C-shaped functions, and the code reads like the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\
 \n\
@@ -897,25 +1023,31 @@ This is a translation of the original program, and its licence terms apply. The 
     }
 
     #[test]
-    fn the_readme_without_scenarios_real_inputs_or_licence() {
+    fn the_readme_without_notes_scenarios_real_inputs_or_licence() {
         let mut f = facts();
         f.scenarios = 0;
         f.real_inputs = None;
+        f.worth_knowing.clear();
         f.licence_files.clear();
         f.pieces.truncate(1);
         let text = readme_text(&f);
         assert!(
-            text.contains("- Its one piece against its C, with its own test program.\n"),
+            text.contains(
+                "| ✓ | Each piece against its C, with its own test program | 1 of 1 piece |\n\
+                 | ✓ | The whole program against the C program | same output on 3 samples |\n\
+                 |   | The whole program on many real inputs | not run since the last change |\n"
+            ),
             "{text}"
         );
-        assert!(text.contains(
-            "- The whole program against the C program, on the judge's three samples (no \
-             scenarios of its use were written).\n"
-        ));
-        assert!(text.contains(
-            "- The whole program has not been checked on many real inputs since its last \
-             change.\n"
-        ));
+        // Worth knowing holds only what the translation is and is not.
+        assert!(
+            text.contains(
+                "## Worth knowing\n\nIt is a faithful translation: it behaves like the C \
+                 wherever it was compared."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("cannot see this"), "{text}");
         assert!(text.ends_with(
             "No licence file was found in the root of `two-project`; the original program's \
              terms still apply.\n"
@@ -923,8 +1055,58 @@ This is a translation of the original program, and its licence terms apply. The 
         f.licence_files = vec!["COPYING".into(), "NOTICE".into()];
         f.scenarios = 1;
         let text = readme_text(&f);
-        assert!(text.contains("and on 1 scenario of its use.\n"), "{text}");
+        assert!(
+            text.contains("| same output on 3 samples and 1 scenario |\n"),
+            "{text}"
+        );
         assert!(text.contains("The licence files are copied from `two-project` beside this README: `COPYING`, `NOTICE`.\n"));
+        // A real-inputs check that found differences gets no tick.
+        f.real_inputs = Some(ReadmeRealInputs {
+            agree: false,
+            result: "3 of 12 runs differ".into(),
+        });
+        let text = readme_text(&f);
+        assert!(
+            text.contains("|   | The whole program on many real inputs | 3 of 12 runs differ |\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_real_inputs_row_from_a_report() {
+        let mut report: crate::inputs_check::Report = serde_json::from_str(
+            r#"{"schema": "ruharness-inputs-check", "schema_version": 1,
+                "ran_at": "2026-12-14T00:00:00Z",
+                "programs": {"c": "blake3:c", "mixed": "blake3:m"},
+                "pieces": [], "mixed_link": null, "run_timeout_secs": 10,
+                "shapes": [], "shapes_left_out": 0,
+                "counts": {"inputs_found": 229, "inputs_run": 229, "inputs_left_out": 0,
+                           "inputs_too_large": 0, "inputs_count_stopped": false,
+                           "runs": 229, "identical": 229, "identical_both_error": 0,
+                           "skipped": {}, "different": 0},
+                "differences": [], "named": null}"#,
+        )
+        .expect("a report");
+        let row = |r: &crate::inputs_check::Report| {
+            let x = readme_real_inputs(r);
+            (x.agree, x.result)
+        };
+        assert_eq!(row(&report), (true, "229 runs, all agree".to_string()));
+        report.counts.different = 3;
+        assert_eq!(row(&report), (false, "3 of 229 runs differ".to_string()));
+        report.counts.different = 1;
+        assert_eq!(row(&report), (false, "1 of 229 runs differs".to_string()));
+        report.counts.different = 0;
+        report.counts.identical = 0;
+        assert_eq!(
+            row(&report),
+            (false, "no run could be compared".to_string())
+        );
+        report.mixed_link = Some("ld: nope".into());
+        assert_eq!(
+            row(&report),
+            (false, "the program did not link".to_string())
+        );
     }
 
     fn marker() -> Marker {

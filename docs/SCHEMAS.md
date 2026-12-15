@@ -3732,12 +3732,12 @@ new record replaces the old.
 | File | What |
 |---|---|
 | `Cargo.toml` | `[workspace] members = ["<name>", "pieces/*"]`, `resolver = "2"`, `[profile.release] panic = "abort"` |
-| `README.md` | plain words: what it is, build and run, what was checked (dated, UTC), what it is and is not, the pieces and their C files, the licence |
+| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (each crate's notes from `harness_core::worth_knowing`, with its folder, then what the translation is and is not), the pieces and their C files, the licence |
 | licence files | each regular file of the project's root whose name starts (ASCII, case ignored) with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, at most 1 MiB, byte for byte |
 | `<name>/Cargo.toml` | package and `[[bin]]` named `<name>`, version `0.1.0`, edition 2021, `path = "src/main.rs"`, one `<crate> = { path = "../pieces/<crate>" }` per piece in the plan's order |
 | `<name>/src/main.rs` | `harness_core::program::root_text` |
 | `<name>/src/logic.rs`, `ffi.rs` (and `tables.rs`) | byte for byte from the accepted program crate |
-| `pieces/<crate>/Cargo.toml` | the piece's own `[package]` (name, version, edition as given), `[lib] crate-type = ["rlib"]`, nothing else |
+| `pieces/<crate>/Cargo.toml` | the piece's own `[package]` (name, version, edition as given), `[lib] crate-type = ["rlib"]`, and, only for a crate name with a capital letter (`u_cJSON_rs`), `[lints.rust] non_snake_case = "allow"` so cargo does not warn of the name on every build; nothing else |
 | `pieces/<crate>/src/*.rs` | byte for byte from the accepted piece's crate |
 | `.ruharness-export` | the marker |
 
@@ -3749,7 +3749,10 @@ its program run against the all-C program on the judge's three samples, compared
 `whole-program:<sample>` checks compare. A build that fails or a sample that differs: nothing
 is written to `<dir>`, the checks and one sentence are printed, exit 10. Else an earlier
 export's listed files are removed (a folder they leave empty too; a stranger's file stays),
-the new files written, the marker last; the last line:
+the new files written, the marker last; when a crate has something worth knowing
+(`harness_core::worth_knowing`), `export: 1 piece has something worth knowing (what the checks
+cannot see); the README lists it under Worth knowing` (`N pieces have …`, `… lists them …`); the
+last line:
 `export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
 cargo build --release`. Events (`--json`): `export-check` per sample (`name`, `passed`,
 `detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`) or `export-failed`

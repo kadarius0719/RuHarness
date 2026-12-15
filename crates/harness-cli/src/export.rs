@@ -102,6 +102,22 @@ pub(crate) fn cmd_export(
                 files: &done.files,
                 replaced: done.replaced,
             });
+            if done.worth_knowing > 0 {
+                out(format!(
+                    "export: {} worth knowing (what the checks cannot see); the README \
+                     lists {} under Worth knowing",
+                    if done.worth_knowing == 1 {
+                        "1 piece has something".to_string()
+                    } else {
+                        format!("{} pieces have something", done.worth_knowing)
+                    },
+                    if done.worth_knowing == 1 {
+                        "it"
+                    } else {
+                        "them"
+                    }
+                ));
+            }
             out(format!(
                 "export: wrote {dir}: {} as a Rust program, {} piece{} and its start. Build it \
                  there with: cargo build --release",

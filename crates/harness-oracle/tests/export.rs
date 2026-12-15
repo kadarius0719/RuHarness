@@ -251,12 +251,22 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     let readme = std::fs::read_to_string(out.join("README.md")).expect("readme");
     assert!(readme.starts_with("# two, as a Rust program\n"), "{readme}");
     assert!(
-        readme.contains("and on 2 scenarios of its use.\n"),
+        readme.contains(
+            "| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
+             | ✓ | The whole program against the C program | same output on 3 samples and 2 \
+             scenarios |\n\
+             |   | The whole program on many real inputs | not run since the last change |\n"
+        ),
         "{readme}"
     );
-    assert!(readme.contains(
-        "- The whole program has not been checked on many real inputs since its last change.\n"
-    ));
+    assert!(readme.contains(" UTC.\n"), "{readme}");
+    // Nothing worth knowing in these pieces: the section holds only what
+    // the translation is and is not.
+    assert!(
+        readme.contains("## Worth knowing\n\nIt is a faithful translation:"),
+        "{readme}"
+    );
+    assert_eq!(done.worth_knowing, 0);
     assert!(
         readme.contains("No licence file was found in the root of"),
         "{readme}"
@@ -314,16 +324,18 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
         Some(ex::ExportState::Written)
     );
 
-    // Built by cargo alone in the exported folder, it prints what the C
-    // program prints.
-    let (code, _) = output(
-        Command::new("cargo")
-            .args(["build", "--release", "--offline", "--quiet"])
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_BUILD_TARGET_DIR")
-            .current_dir(&out),
-    );
-    assert_eq!(code, 0);
+    // Built by cargo alone in the exported folder, quietly (no warning),
+    // it prints what the C program prints.
+    let built = Command::new("cargo")
+        .args(["build", "--release", "--offline"])
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .current_dir(&out)
+        .output()
+        .expect("cargo runs");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    assert!(!said.contains("warning"), "{said}");
     let rust = out.join("target/release/two");
     assert!(rust.is_file());
     let input = outside.path().join("input.txt");
@@ -380,8 +392,8 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
         "{readme}"
     );
     assert!(
-        readme.contains("on many real inputs: ")
-            && readme.contains("the Rust program and the C program agree on every one.\n"),
+        readme.contains("| ✓ | The whole program on many real inputs | ")
+            && readme.contains(" runs, all agree |\n"),
         "{readme}"
     );
     let marker =

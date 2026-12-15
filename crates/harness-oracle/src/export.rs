@@ -34,7 +34,7 @@ use crate::{
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::export::{
-    self as ex, Marker, MarkerCrate, ReadmeFacts, ReadmePiece, RecordCrate,
+    self as ex, Marker, MarkerCrate, ReadmeFacts, ReadmeNotes, ReadmePiece, RecordCrate,
 };
 use harness_core::features::FeatureSnapshot;
 use harness_core::inputs_check as ic;
@@ -111,6 +111,10 @@ pub struct Exported {
     pub files: Vec<String>,
     /// How many files of an earlier export were removed first.
     pub replaced: usize,
+    /// How many crates (the program's start among them) have something
+    /// worth knowing, which the README lists
+    /// ([`harness_core::worth_knowing`]).
+    pub worth_knowing: usize,
     /// The sample checks it passed.
     pub checks: Vec<Check>,
 }
@@ -419,6 +423,7 @@ fn export_inner(
         files,
         replaced,
         checks,
+        worth_knowing: assembled.worth_knowing,
     })))
 }
 
@@ -768,6 +773,8 @@ struct Assembled {
     /// Every piece's crate as the ledger's record holds it, in the plan's
     /// order.
     record_pieces: Vec<RecordCrate>,
+    /// How many crates have something worth knowing.
+    worth_knowing: usize,
 }
 
 /// Read a crate's source file, never through a link.
@@ -812,8 +819,24 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
     if tables {
         copied.push(core_program::TABLES_PATH);
     }
+    // What is worth knowing of each crate, from the very files the export
+    // copies (named from the crate's `src/`).
+    let mut worth_knowing: Vec<ReadmeNotes> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for rel in copied {
-        files.push((program(rel), read_source(&main_dir.join(rel))?));
+        let bytes = read_source(&main_dir.join(rel))?;
+        texts.push((
+            rel.strip_prefix("src/").unwrap_or(rel).to_string(),
+            String::from_utf8_lossy(&bytes).into_owned(),
+        ));
+        files.push((program(rel), bytes));
+    }
+    let notes = harness_core::worth_knowing::notes(&texts);
+    if !notes.is_empty() {
+        worth_knowing.push(ReadmeNotes {
+            folder: a.name.to_string(),
+            notes,
+        });
     }
     let program_crate = MarkerCrate {
         unit: a.main.id.clone(),
@@ -875,11 +898,18 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             }
         }
         sources.sort();
+        let mut texts: Vec<(String, String)> = Vec::new();
         for file in sources {
-            files.push((
-                format!("{folder}/src/{file}"),
-                read_source(&src.join(&file))?,
-            ));
+            let bytes = read_source(&src.join(&file))?;
+            texts.push((file.clone(), String::from_utf8_lossy(&bytes).into_owned()));
+            files.push((format!("{folder}/src/{file}"), bytes));
+        }
+        let notes = harness_core::worth_knowing::notes(&texts);
+        if !notes.is_empty() {
+            worth_knowing.push(ReadmeNotes {
+                folder: folder.clone(),
+                notes,
+            });
         }
         marker_pieces.push(MarkerCrate {
             unit: piece.unit.clone(),
@@ -915,14 +945,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
     };
     let report = ic::load(&Ledger::of(a.target));
     let real_inputs = match ic::state(report.as_ref(), &ic::pieces_now(a.target)) {
-        ic::State::Fresh => report.map(|r| {
-            let line = ic::summary_line(&r);
-            line.strip_prefix("inputs check: ")
-                .unwrap_or(&line)
-                .to_string()
-        }),
+        ic::State::Fresh => report.as_ref().map(ex::readme_real_inputs),
         _ => None,
     };
+    let noted = worth_knowing.len();
     let now = harness_core::ledger::now_utc();
     let readme = ex::readme_text(&ReadmeFacts {
         name: a.name.to_string(),
@@ -939,6 +965,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         pieces: readme_pieces,
         scenarios,
         real_inputs,
+        worth_knowing,
         licence_files: a.licences.iter().map(|(f, _)| f.clone()).collect(),
     });
     files.push((ex::README_FILE.to_string(), readme.into_bytes()));
@@ -949,6 +976,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         pieces: marker_pieces,
         record_program,
         record_pieces,
+        worth_knowing: noted,
     }))
 }
 
