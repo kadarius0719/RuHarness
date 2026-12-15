@@ -315,6 +315,8 @@ impl App {
             ));
             return Command::None;
         }
+        // Seen once: the Next step after the set-up moves on.
+        self.ask_run = None;
         self.open_typed(Asked::RunWith(id.to_string()));
         Command::None
     }

@@ -940,6 +940,15 @@ fn run(
                 pacer.changed();
             }
         }
+        // The set-up after an Accept (the tool opened, its scan, its plan),
+        // never while a command runs or once the cockpit is dying.
+        if matches!(command, Command::None) && running.is_none() && !GUARD.dying() {
+            let before = app.setup.clone();
+            command = app.setup_step();
+            if app.setup != before {
+                pacer.changed();
+            }
+        }
         // The plan run's step (docs/RUN-THE-PLAN-DESIGN.md), after the
         // chat's: never while a command runs or once the cockpit is dying.
         if matches!(command, Command::None)

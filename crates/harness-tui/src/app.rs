@@ -26,10 +26,11 @@ pub mod plan_run;
 mod project_view;
 pub mod propose;
 pub mod rust_program_acts;
+pub mod setup;
 pub mod speed_acts;
 pub mod typed_ask;
 
-pub use project_view::{Pick, ProjectState};
+pub use project_view::{Pick, ProjectState, PICK_PROGRAM};
 
 use crate::chat::{self, Chat};
 use crate::dialog::{Choice, Dialog, Kind, Outcome};
@@ -552,6 +553,25 @@ pub enum Command {
     /// Read the project's accepted tool and open it (the Project view's
     /// "Open tool" row, docs/PROJECT-MAP-DESIGN.md §3.7).
     OpenTool(String),
+}
+
+/// What a plan that ended well changed, in one plain sentence (the cold
+/// walk on cJSON, 2026-12-14: a git command and a file of ours were on
+/// screen): `changed` pieces of the `total` the plan now has; `c` shows the
+/// lines.
+pub fn plan_notice_words(changed: usize, total: usize) -> String {
+    let pieces = |n: usize| format!("{n} piece{}", if n == 1 { "" } else { "s" });
+    if changed == 0 {
+        "The plan did not change".into()
+    } else if changed >= total {
+        format!("The plan has {} now — c shows what changed", pieces(total))
+    } else {
+        format!(
+            "The plan changed {} of its {} — c shows what changed",
+            changed,
+            pieces(total)
+        )
+    }
 }
 
 /// Why a read of the ledger was asked for (the requests fold, the strongest
@@ -1158,6 +1178,13 @@ pub struct App {
     pub driver_repairs: u32,
     /// The plan run in hand, if any (docs/RUN-THE-PLAN-DESIGN.md).
     pub plan_run: Option<plan_run::PlanRun>,
+    /// The set-up after an Accept, while it goes on: the tool opened, its
+    /// scan, its plan ([`setup`]).
+    pub setup: Option<setup::Setup>,
+    /// The tool whose program's run is offered as the Next step once the
+    /// set-up made its plan (its whole-program check stayed off), until
+    /// its dialog is opened.
+    pub ask_run: Option<String>,
     /// The last plan run's pieces not moved, each with its reason (in
     /// memory: each one's card says why until a new run starts).
     pub last_not_moved: Vec<(String, String)>,
@@ -1567,6 +1594,8 @@ impl App {
             migrate_turns,
             driver_repairs,
             plan_run: None,
+            setup: None,
+            ask_run: None,
             last_not_moved: Vec::new(),
             last_spent: Vec::new(),
             plan_report: None,
@@ -1938,21 +1967,7 @@ impl App {
         self.refresh_view(why >= LoadWhy::Reaped);
         self.check_response();
         if let Some(n) = self.plan_before.take() {
-            self.plan_notice = Some(if n == 0 {
-                "plan: no changes".into()
-            } else if self.in_git() {
-                format!(
-                    "plan changed {n} piece{} — review `git diff {}/plan.toml` (c for the lines)",
-                    if n == 1 { "" } else { "s" },
-                    self.snapshot.ledger_rel()
-                )
-            } else {
-                // No git here: its diff is no way to look (fix pass, item 6).
-                format!(
-                    "plan changed {n} piece{} — review the plan's changes with c",
-                    if n == 1 { "" } else { "s" }
-                )
-            });
+            self.plan_notice = Some(plan_notice_words(n, self.snapshot.units.len()));
         }
         if why == LoadWhy::Key {
             self.notice = notice("re-read");
@@ -2470,6 +2485,8 @@ impl App {
             "allowed by the chat's continuation permission"
         } else if self.plan_run_spawns(pending) {
             "allowed by the plan run you confirmed"
+        } else if self.setup.is_some() && matches!(pending.act, Act::Scan | Act::Plan) {
+            "allowed by the Accept you confirmed"
         } else {
             "allowed by you"
         };
@@ -2800,6 +2817,11 @@ impl App {
                 }
             }
         }
+        // The set-up after an Accept: a failed scan stops it there, the
+        // plan ends it.
+        if let Some(act) = self.run.as_ref().map(|r| r.act) {
+            self.setup_ended(act, status.success() && !failed);
+        }
         if let Some(aw) = self.run_awaiting.take() {
             // One entry per awaited attempt.
             self.awaiting.retain(|o| o.attempt != aw.attempt);
@@ -2866,6 +2888,12 @@ impl App {
             };
         }
         self.request_load(LoadWhy::Reaped);
+        // Confirmed in the cockpit (never a chat's): the tool's scan and
+        // plan follow by themselves.
+        let by_person = self.run.as_ref().is_some_and(|r| r.pending.chat.is_none());
+        if let Some(id) = accepted.as_ref().filter(|_| by_person) {
+            self.setup_after_accept(id);
+        }
         if let Some(id) = accepted {
             // An accepted program's row is its tool's row.
             if let Some(sel) = [Selection::Program(id.clone()), Selection::Tool(id)]
@@ -5498,6 +5526,12 @@ impl App {
                     self.notice = notice(self.tool_done());
                     return Command::None;
                 }
+                // On the Project view the line itself is said (its "pick
+                // the program to move" is what Space can only say).
+                SpaceStep::Nothing if self.in_project_view() && !a.text.is_empty() => {
+                    self.notice = notice(crate::next::Advice::line(&a).replacen("Next: ", "", 1));
+                    return Command::None;
+                }
                 SpaceStep::Nothing => {
                     self.notice = notice("nothing to do now — the Next line says why");
                     return Command::None;
@@ -5639,6 +5673,11 @@ impl App {
                 reason: Some("no plan yet".into()),
                 ..Advice::default()
             });
+        }
+        // Right after the set-up made the plan: how the program is run, when
+        // its whole-program check stayed off (it never held the set-up up).
+        if let Some(a) = self.run_ask_advice() {
+            return Some(a);
         }
         // A harness command is writing a piece's records right now: said,
         // and nowhere to go until it is done (a few seconds).
@@ -5826,7 +5865,15 @@ impl App {
         // The one count about moving: the pieces that can move are the
         // denominator (the whole-journey check, item 4).
         let (pieces, done, _) = crate::explain::piece_counts(self);
-        let how_many = crate::explain::moved_words(done, pieces);
+        // Which piece it is, of those that can move: the line says what
+        // Space does, the count after it (the cold walk on cJSON,
+        // 2026-12-14: "Its one piece that can move is not in Rust yet —
+        // open u-cJSON" led with a fact).
+        let which = match (pieces, done) {
+            (0 | 1, _) => "the one piece that can move".to_string(),
+            (m, 0) => format!("the first of the {m} pieces that can move"),
+            (m, d) => format!("the next piece to move ({d} of {m} in Rust)"),
+        };
         // With the chat on, every piece that can move in one go
         // (docs/RUN-THE-PLAN-DESIGN.md); a piece's own row keeps its steps.
         if run_pieces > 0 {
@@ -5840,11 +5887,14 @@ impl App {
             .filter(movable)
             .find(|(_, s)| !s.needs_test_program())
         {
-            return say(format!("{how_many} — Migrate {id}"), Some(Action::Migrate));
+            return say(
+                format!("Migrate {id}, {which} — the chat writes its Rust"),
+                Some(Action::Migrate),
+            );
         }
         if let Some((id, _)) = in_order.iter().find(movable) {
             return say(
-                format!("{how_many} — open {id}"),
+                format!("Open {id}, {which}"),
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
@@ -9812,12 +9862,13 @@ pub(crate) mod tests {
         }
         app.on_child_exit(ExitStatus::from_raw(0));
         app.load_now();
-        // No git here: the details are the way to look (fix pass, item 6).
+        // One plain sentence, no command and no file of ours (the cold walk
+        // on cJSON, 2026-12-14): the details are the way to look.
         assert_eq!(
             app.plan_notice.as_deref(),
-            Some("plan changed 1 piece — review the plan's changes with c")
+            Some("The plan has 1 piece now — c shows what changed")
         );
-        // In a git checkout, its diff.
+        // In a git checkout, the same words.
         std::fs::create_dir_all(app.config.target.join(".git")).unwrap();
         let p = app.act_argv(Act::Plan, None, None, None).unwrap();
         app.on_spawned(&p);
@@ -9828,7 +9879,7 @@ pub(crate) mod tests {
         app.load_now();
         assert_eq!(
             app.plan_notice.as_deref(),
-            Some("plan changed 1 piece — review `git diff migration/plan.toml` (c for the lines)")
+            Some("The plan has 1 piece now — c shows what changed")
         );
         app.on_spawned(&app.act_argv(Act::Scan, None, None, None).unwrap());
         assert_eq!(app.plan_notice, None);

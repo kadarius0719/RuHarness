@@ -2813,7 +2813,7 @@ step's name bold, since docs/COCKPIT-WRAPPER-DESIGN.md §9.7); line 2
 is the Next step, one line "Next: <verb phrase> — <key>" ("Next:" in the accent, the phrase bold):
 "Map the project — Enter"; "Say how the project is built — Enter, it is the first item" (a
 guess with no `migration/map/config.toml` yet; "— Enter, or Ask for a proposal in the chat" while
-the chat can be used); "Edit the build configuration — Enter (or harness project map --adopt)" (a
+the chat can be used); "Edit the build configuration — the project's own is only a proposal" (a
 configuration that came with the project); "Map the project again — Enter" (a configuration written since the map); "Open tool
 <id> — Enter on its row" (right after an Accept; "Say how <id> is run — Enter on its row" first
 when that accept left the program's whole-program check off, its row's menu then leading with

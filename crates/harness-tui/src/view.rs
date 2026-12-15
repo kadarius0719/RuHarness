@@ -7918,6 +7918,9 @@ pub(crate) mod tests {
     mod run_dialog;
     /// The finished program written to a folder of its own (2026-12-14).
     pub(crate) mod rust_program;
+    /// The newcomer's flow from a map to a plan: the set-up after an
+    /// Accept, and the plain words on its way (2026-12-15).
+    mod setup_chain;
     /// A piece that owns exported variables: a try judged before the plan
     /// gave it one, and its card (2026-12-08).
     mod shared_variables;
@@ -8683,7 +8686,7 @@ pub(crate) mod tests {
         app.files.units.insert(0, info);
         assert_eq!(app.snapshot.units[0].unit.id, "u-lz77");
         let next = app.next_step().expect("a Next step");
-        assert!(next.text.ends_with("— open u-cache"), "{}", next.text);
+        assert!(next.text.starts_with("Open u-cache, "), "{}", next.text);
         let order: Vec<&str> = app
             .snapshot
             .execution_order()
@@ -11593,11 +11596,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.chat_on = false;
         let next = app.next_step().expect("a Next step");
         assert!(!next.text.contains("u-cache"), "{}", next.text);
-        assert!(
-            next.text.contains("1 of the 9 that can move is in Rust"),
-            "{}",
-            next.text
-        );
+        assert!(next.text.ends_with("(1 of 9 in Rust)"), "{}", next.text);
         app.chat_on = chat;
         // Every other piece in Rust: done as far as this version goes.
         for info in app.files.units.iter_mut() {
@@ -11735,9 +11734,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(next.text, "Run the plan — 10 pieces, one after another");
         app.chat_on = false;
         let next = app.next_step().expect("a Next step");
-        assert!(
-            next.text
-                .ends_with("1 of the 10 that can move is in Rust — open u-cache"),
+        assert_eq!(
+            next.text, "Open u-cache, the next piece to move (1 of 10 in Rust)",
             "{}",
             next.text
         );
@@ -11768,11 +11766,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(!screen.contains(" │ ~"), "{screen}");
         app.chat_on = false;
         let next = app.next_step().expect("a Next step");
-        assert!(
-            next.text
-                .ends_with("1 of the 10 that can move is in Rust — Migrate u-cache"),
-            "{}",
-            next.text
+        assert_eq!(
+            next.text,
+            "Migrate u-cache, the next piece to move (1 of 10 in Rust) — the chat writes its Rust"
         );
         app.chat_on = true;
         assert_eq!(next.action, Some(crate::menu::Action::Migrate));

@@ -46,15 +46,17 @@ pub fn title(app: &App) -> String {
         Some(Err(_)) => "its map cannot be read".to_string(),
         Some(Ok(None)) | None => "not mapped yet".to_string(),
         Some(Ok(Some(m))) => {
-            // The likely programs, then how many sit in each folded group
-            // (its libraries left out, as here they always were).
+            // The likely programs, then how many sit in each folded group,
+            // its libraries too: the number its row shows (the cold walk on
+            // cJSON, 2026-12-14: "46 in tests" beside "Tests (53)").
             let likely = m.group(Group::Likely).program_count();
             let mut parts = vec![format!(
                 "{likely} program{}",
                 if likely == 1 { "" } else { "s" }
             )];
             for g in Group::FOLDED {
-                let n = m.group(g).program_count();
+                let v = m.group(g);
+                let n = v.program_count() + v.libraries.len();
                 if n > 0 {
                     parts.push(format!("{n} in {}", g.plural()));
                 }
@@ -152,6 +154,16 @@ pub fn project_view(
     }
     let width = width.min(CARD_MAX);
     if let Some(next) = app.pane_next(&app.selection) {
+        // While a command runs, the line says so: the step it leads to
+        // shows once it ends (the cold walk on cJSON, 2026-12-14: the map
+        // the build dialog started read "Edit the build configuration").
+        let next = match app.run.as_ref().filter(|_| app.running) {
+            Some(run) => crate::next::Advice {
+                text: format!("wait — {} is running", run.pending.label),
+                ..crate::next::Advice::default()
+            },
+            None => next,
+        };
         lines.extend(next_rows(app, &next, width));
         lines.push(Line::from(""));
     }
@@ -187,6 +199,7 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
             head(id, "✓", "accepted", width, lines);
             lines.extend(wrapped(&build_file(id), width, Style::default()));
             progress_line(app, id, width, lines);
+            run_off_line(app, id, width, lines);
         }
         (_, Err(why)) => {
             lines.extend(wrapped(
@@ -386,6 +399,22 @@ fn progress_line(app: &App, id: &str, width: usize, lines: &mut Vec<Line<'static
     }
 }
 
+/// An accepted program whose whole-program check is off says so, for as
+/// long as it is off, with the way to turn it on (its Enter menu's item).
+fn run_off_line(app: &App, id: &str, width: usize, lines: &mut Vec<Line<'static>>) {
+    if app.run_with_off(id) {
+        lines.extend(wrapped(&run_off_words(id), width, attention()));
+    }
+}
+
+/// [`run_off_line`]'s words.
+pub fn run_off_words(id: &str) -> String {
+    format!(
+        "Its whole-program check is off: \"{}\" in its Enter menu turns it on.",
+        crate::app::typed_ask::run_step(id)
+    )
+}
+
 /// An accepted tool's build configuration, in words with its path.
 fn build_file(id: &str) -> String {
     format!(
@@ -433,6 +462,7 @@ fn program_card(app: &App, o: &Offered, width: usize, lines: &mut Vec<Line<'stat
     if accepted {
         lines.extend(wrapped(&build_file(&o.id), width, Style::default()));
         progress_line(app, &o.id, width, lines);
+        run_off_line(app, &o.id, width, lines);
         return;
     }
     if !o.problem.is_empty() {

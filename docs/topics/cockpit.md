@@ -27,7 +27,10 @@ A project not mapped yet opens on the **project view** first: `Map
 the project`, each program the map found (`✓ links`, `⚠ needs a decision`,
 `✗ did not compile`), and each tool you accepted. The project's tests,
 examples and benchmarks are folded into one row each (`▸ Tests (6)`, `Enter`
-or `→` opens it): you can leave them alone. On a tool, Space opens it;
+or `→` opens it): you can leave them alone. On a program that can be
+accepted, Space accepts it; elsewhere, with one program outside those folded
+rows, Space goes to it; with several, the Next line asks you to pick one
+(`↑↓`, then Space). On a tool, Space opens it;
 `Enter` shows what else can be done with it. A program file that did not
 compile says why and what to do on its row, under **What to do** — for a
 header that is not in the project (one the project's own build makes), make
@@ -38,15 +41,18 @@ and press Space: the Next line's step is Map the project again.
 
 The line under each title shows the eight steps: `Map ✓ · Configure ✓ ·
 Accept program ✓ · Scan ○ · …`. At each step press **Space**, read the
-dialog, then press `y` to run it or `Esc` to back out.
+dialog, then press `y` to run it or `Esc` to back out. Steps 4 and 5 run by
+themselves: once an Accept you confirmed ends well, the cockpit opens the
+tool, scans it and makes its plan (no model, nothing to decide), and stops
+at a scan or a plan that fails, showing why.
 
 | Step | The screen shows | Space opens, and you confirm |
 |---|---|---|
 | 1. Map | `Next: Map the project` | the map: it reads your C files and runs nothing |
 | 2. Configure | `Next: Say how the project is built` | a one-line dialog: the compiler settings, or nothing; Enter maps |
-| 3. Accept program | a program `✓ links` | Accept: the program becomes a tool (when its whole-program check stays off, `Next: Say how <program> is run`: a one-line dialog of the flags it takes; Enter accepts it again with them) |
-| 4. Scan | `Next: Nothing is scanned yet — Scan the project` | the scan of the tool's C files |
-| 5. Plan | `Next: Make the plan` | the plan: the C cut into pieces |
+| 3. Accept program | a program `✓ links` | Accept: the program becomes a tool, then its scan and plan run by themselves (when its whole-program check stays off, the Next step after the plan is `Say how <program> is run`: a one-line dialog of the flags it takes; Enter accepts it again with them) |
+| 4. Scan | runs by itself after the Accept (`Scan the project` stays in the tool row's menu) | the scan of the tool's C files |
+| 5. Plan | runs by itself after the scan (`Make the plan` stays in the menu); `The plan has 2 pieces now — c shows what changed` | the plan: the C cut into pieces |
 | 6. Test program | a piece `◇ no test program` | the request in the chat; send it, confirm the chat's ask |
 | 7. Rust | a piece `◈ test program ready` | the same, for the piece's Rust |
 | 8. Accept Rust | a piece `✓? Rust green — accept it` | the try: look over its code, then Accept |

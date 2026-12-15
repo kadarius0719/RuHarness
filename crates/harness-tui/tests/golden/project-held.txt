@@ -1,6 +1,6 @@
 ┌ Project ─────────────────────────────┐┌ liblzg · 3 programs · 1 in tests ────────────────────────────────────────────┐
 │Programs (3)                          ││Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each piece     │
-│✓ t-lzg                          links││Next: Accept t-lzg — press Space                                              │
+│✓ t-lzg                          links││Next: Accept t-unlzg — it asks for the file — press Space                     │
 │⚠ t-unlzg             needs a decision││                                                                              │
 │✗ tools/broken.c       did not compile││t-unlzg                                                     ⚠ needs a decision│
 │▸ Tests (1)                           ││tools/unlzg.c · looks like a tool (it is not in a test, example or benchmark  │
@@ -19,7 +19,7 @@
 │                                      ││No advice yet — run harness project ask (the models topic), or start the      │
 │                                      ││cockpit without --no-chat                                                     │
 │                                      ││                                                                              │
-│                                      ││Enter: Accept t-unlzg — it asks for the file                                  │
+│                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │

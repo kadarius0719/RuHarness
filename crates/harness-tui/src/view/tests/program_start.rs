@@ -423,7 +423,7 @@ fn b_the_start_is_ready_the_last_piece() {
     app.chat_on = false;
     let next = app.next_step().expect("a Next step");
     assert!(
-        next.text.ends_with("— Migrate u-zopfli_bin"),
+        next.text.starts_with("Migrate u-zopfli_bin, "),
         "{}",
         next.text
     );

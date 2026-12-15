@@ -28,27 +28,14 @@ snap       "3 · Say how it is built: for cJSON, nothing to add" --hint Space
 key        Enter                # maps again with no settings
 wait       "Step 3 of 8" --timeout 300
 
-# Next proposes a test program here (see the walk's notes): the project's
-# own program, already selected, is accepted from its menu.
-key        Enter
-wait       "Accept this program"
-key        Enter
+# The project's own program is selected and the Next step: Space accepts
+# it; the cockpit then opens it, scans and plans it by itself.
+key        Space
 wait       "Accept  y"
+snap       "4 · Accept its program: it is tried once, then read and planned" --hint Space
 key        y
-wait       "Ready. Last: Accept t-test" --timeout 300
-snap       "4 · Accept its program: the cockpit tries it once" --hint Enter
-
-key        Space                # open the tool
-wait       "Scan the project — press Space"
-key        Space
-wait       "Run  y"
-key        y
-wait       "Make the plan — press Space" --timeout 120
-key        Space
-wait       "Run  y"
-key        y
-wait       "Pieces (2)" --timeout 120
-snap       "5 · Plan it: the C cut into pieces, the program's start last" --hint Space
+wait       "Pieces (2)" --timeout 300
+snap       "5 · Planned by itself: the C cut into pieces, the program's start last" --hint y
 stop
 
 # --- The same project after the whole journey.

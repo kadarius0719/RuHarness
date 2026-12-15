@@ -112,6 +112,23 @@ fn check_row(app: &mut App, sel: &Selection, label: &str) -> Result<(), String> 
         if is_report(&next.text) {
             return Ok(());
         }
+        // The person picks the program: Space only says so, and changes
+        // nothing (the cold walk on cJSON, 2026-12-14).
+        if next.text == crate::app::PICK_PROGRAM {
+            let before = fingerprint(app);
+            let command = app.space();
+            let said = app.notice.as_ref().map(|n| n.text.clone());
+            let unchanged = command == Command::None && fingerprint(app) == before;
+            app.mode = Mode::Normal;
+            app.select(sel.clone());
+            return if unchanged && said.as_deref() == Some(crate::app::PICK_PROGRAM) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{label} {sel:?}: Space on the pick line did more (said {said:?})"
+                ))
+            };
+        }
         return Err(format!("{label} {sel:?}: no step: {:?}", next.text));
     }
     let before = fingerprint(app);

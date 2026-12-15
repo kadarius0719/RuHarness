@@ -21,7 +21,6 @@ use crate::files::{FileState, UnitState};
 use crate::menu::Action;
 use crate::model::UnitView;
 use crate::theme::{self, Role};
-use crate::tree::Selection;
 use ratatui::text::Span;
 
 /// The eight stages, in the cockpit's words.
@@ -421,11 +420,10 @@ impl App {
     fn project_journey(&self) -> Journey {
         let map = self.project_map();
         let newer = self.project.as_ref().is_some_and(|p| p.config_newer);
-        let tools = self.project_tools();
-        let accepted = match &self.selection {
-            Selection::Program(id) | Selection::Tool(id) => tools.contains(id),
-            _ => !tools.is_empty(),
-        };
+        // A program is accepted once any is: the line and the Next line
+        // agree on every row (the copy of cmark, 2026-12-14: a program that
+        // did not link read "Configure" beside "Open tool").
+        let accepted = !self.project_tools().is_empty();
         // A configuration written since the map is the person's: Configure
         // stays done while the map is redone (fix pass, item 7).
         let done = [
@@ -439,9 +437,14 @@ impl App {
         let current = if blocked {
             Some(1)
         } else {
-            self.advice(&self.selection)
-                .and_then(|a| a.action)
-                .and_then(|a| self.action_stage(&a))
+            // The stage the pane's own Next line names.
+            self.pane_next(&self.selection)
+                .and_then(|a| match a.action {
+                    Some(action) => self.action_stage(&action),
+                    // A program to pick is the Accept stage.
+                    None if a.text == crate::app::PICK_PROGRAM => Some(3),
+                    None => None,
+                })
                 .filter(|s| *s <= 3)
         };
         let j = Journey::of(&done, [None; 8], current, Some(PROJECT_THEN));
@@ -457,6 +460,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::tests::{app, app_of};
+    use crate::tree::Selection;
 
     fn texts(j: &Journey) -> (String, String) {
         (j.long(), j.short())

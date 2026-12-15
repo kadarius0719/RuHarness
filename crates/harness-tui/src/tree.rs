@@ -384,7 +384,15 @@ pub fn rows(
     // Then the source tree, and what its walk could not list.
     let dirs = dirs_of(files);
     dir_rows(&mut rows, 1, "", &dirs, files, expansion);
-    for (path, files) in &walk.skipped_folders {
+    // A hidden folder (`.git`, `.github`) is no news: the map's record and
+    // the command line keep it, the tree does not (the cold walk on cJSON,
+    // 2026-12-14).
+    for (path, files) in walk.skipped_folders.iter().filter(|(path, _)| {
+        !path
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with('.'))
+    }) {
         rows.push(Row {
             depth: 1,
             kind: RowKind::Note(format!(

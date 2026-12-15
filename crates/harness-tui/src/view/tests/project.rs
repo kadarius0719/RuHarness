@@ -700,7 +700,8 @@ fn the_project_view_after_a_map_with_a_held_choice() {
         "needs a decision",
         "✗ tools/broken.c",
         "Libraries (2)",
-        "│Next: Accept t-lzg — press Space ",
+        // The program the cursor is on: its own Accept.
+        "│Next: Accept t-unlzg — it asks for the file — press Space ",
         // The card: what it is, its decisions, the advice, what Enter does.
         "│tools/unlzg.c · looks like a tool (it is not in a test, example or benchmark folder)",
         "│Decision: two files define the same functions. Keep which? ",
@@ -793,7 +794,8 @@ fn the_project_view_after_a_map_with_a_held_choice() {
     assert_eq!(
         c.body[1],
         "Keeps src/decode.c for the functions both files define (the model advised \
-         src/mini.c instead). Keeps src/check_b.c for the functions both files define."
+         src/mini.c instead). Keeps src/check_b.c for the functions both files define. \
+         Then it reads the program's files and makes its plan, by itself (no model)."
     );
     assert_eq!(c.body.len(), 3, "{:#?}", c.body);
     assert_eq!(
@@ -810,7 +812,8 @@ fn the_project_view_after_a_map_with_a_held_choice() {
     let Mode::Dialog(c) = &app.mode else { panic!() };
     assert_eq!(
         c.body[1],
-        "Keeps src/mini.c for the functions both files define (the model advised this file)."
+        "Keeps src/mini.c for the functions both files define (the model advised this file). \
+         Then it reads the program's files and makes its plan, by itself (no model)."
     );
 }
 
@@ -1005,7 +1008,9 @@ fn the_card_of_each_selection() {
         lines[3],
         "src/checksum.c · looks like a library (nothing in it has a main)"
     );
-    assert_eq!(lines[5], "Enter: Accept l-checksum");
+    // The cursor on it: its Accept is the Next step, no Enter line again.
+    assert_eq!(lines[0], "Next: Accept l-checksum — press Space");
+    assert!(!lines.iter().any(|l| l.starts_with("Enter:")), "{lines:#?}");
     let lines = card(&mut app, Selection::Program("l-bad".into()));
     assert!(lines[2].ends_with("✗ did not compile"), "{lines:#?}");
     assert_eq!(lines[4], "✗ src/bad.c: a syntax error");
@@ -1061,6 +1066,8 @@ fn the_next_step_is_one_line_for_each_rule() {
     };
     tool("t-unlzg");
     app.reload_project();
+    // Off the program rows (on one that can be accepted, its Accept).
+    app.select(Selection::NotCompiled("tools/broken.c".into()));
     next(&app); // a tool with work ready, before a program that links
     tool("t-lzg");
     tool("l-checksum");
@@ -1080,7 +1087,7 @@ fn the_next_step_is_one_line_for_each_rule() {
             "Map the project".to_string(),
             "Say how the project is built".into(),
             "Say how the project is built, or Ask for a proposal in the chat".into(),
-            "Say how the project is built (or harness project map --adopt)".into(),
+            "Say how the project is built — the project's own is only a proposal".into(),
             "Accept t-lzg".into(),
             "Open tool t-unlzg — not scanned yet".into(),
             "Open tool l-checksum — not scanned yet".into(),
@@ -1641,10 +1648,15 @@ fn a_tool_with_work_waiting_comes_first_and_its_card_says_so() {
         screen.contains("⚑ 1 piece · 1 waits for your Accept"),
         "{screen}"
     );
-    // The selected program's own next, when it differs, shows too.
+    // A program the cursor is on that can be accepted: its Accept is the
+    // Next step there (the cold walk on cJSON, 2026-12-14), and Space
+    // does that.
     app.select(Selection::Program("t-unlzg".into()));
     let screen = text(&render(&mut app, 160, 40));
-    assert!(screen.contains("Enter: Accept t-unlzg"), "{screen}");
+    assert!(
+        screen.contains("Next: Accept t-unlzg — it asks for the file — press Space"),
+        "{screen}"
+    );
 }
 
 /// A map like cmark's first: every `.c` stops at `cmark_export.h`, which

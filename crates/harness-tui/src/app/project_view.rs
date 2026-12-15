@@ -17,6 +17,32 @@ use harness_core::text::safe_line;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// The Project view's Next step when more than one program could be the
+/// one to move, or none is outside the folded groups: the person picks it,
+/// and Space only says so.
+pub const PICK_PROGRAM: &str = "Pick the program to move: ↑↓ to choose, then Space";
+
+/// Accept `o`, in the Next step's words, with why for the menu.
+fn accept_advice(o: &Offered) -> Advice {
+    let (text, why) = match o.state {
+        State::Held => (
+            format!("Accept {} — it asks for the file", safe_line(&o.id)),
+            "it needs a decision",
+        ),
+        State::Linked => (format!("Accept {}", safe_line(&o.id)), "it links"),
+        _ => (format!("Accept {}", safe_line(&o.id)), "it compiles"),
+    };
+    Advice {
+        text,
+        action: Some(Action::AcceptProgram {
+            id: o.id.clone(),
+            run_name: false,
+        }),
+        reason: Some(why.to_string()),
+        ..Advice::default()
+    }
+}
+
 /// What the Project view knows of the project.
 #[derive(Debug, Clone)]
 pub struct ProjectState {
@@ -375,7 +401,33 @@ impl App {
         app.selection = Selection::MapProject;
         app.rebuild_rows();
         app.select_first_project_row();
+        app.select_work_row();
         app
+    }
+
+    /// On opening, where the work is: the accepted tool's row (the most
+    /// advanced when there are several), its group opened when it sits in
+    /// one (the copy of cmark, 2026-12-14: the view opened on a program
+    /// that did not link while the work was in the tool).
+    fn select_work_row(&mut self) {
+        let Some(p) = &self.project else {
+            return;
+        };
+        let key = |id: &String| {
+            let pr = p.progress.get(id).cloned().unwrap_or_default();
+            (pr.planned, pr.moved(), pr.done, pr.pieces)
+        };
+        let Some(id) = p.tools.iter().max_by_key(|id| key(id)).cloned() else {
+            return;
+        };
+        self.reveal_project_row(&Selection::Program(id.clone()));
+        self.rebuild_rows();
+        if let Some(sel) = [Selection::Program(id.clone()), Selection::Tool(id)]
+            .into_iter()
+            .find(|sel| crate::tree::row_of(&self.rows, sel).is_some())
+        {
+            self.selection = sel;
+        }
     }
 
     /// A tool's screen opened on a project (`--tool`, or its only tool):
@@ -723,6 +775,15 @@ impl App {
             )
             .map(|a| a.at(row(id)));
         }
+        // The program the cursor is on, when it can be accepted: Accept it
+        // (the cold walk on cJSON, 2026-12-14: Next named a test program
+        // while the person's own program was selected). A map the build
+        // configuration is newer than is made again first.
+        if !p.config_newer {
+            if let Some(a) = self.selected_accept(m) {
+                return Some(a);
+            }
+        }
         // Work waiting in a tool comes before a new program (fix pass,
         // item 4).
         if let Some((id, pr)) = p.progress.iter().find(|(_, pr)| pr.waiting()) {
@@ -778,7 +839,7 @@ impl App {
             // The project's own configuration is only proposed: the person
             // writes theirs (or adopts the project's on the command line).
             return say(
-                format!("{write} (or harness project map --adopt)"),
+                format!("{write} — the project's own is only a proposal"),
                 "the configuration came with the project",
                 Some(Action::WriteBuildConfig),
             );
@@ -829,41 +890,33 @@ impl App {
         if let Some((_, id, why)) = most.as_ref() {
             return open_tool(id, why);
         }
-        if let Some(o) = m
-            .offered
-            .iter()
-            .filter(open)
-            .find(|o| matches!(o.state, State::Linked | State::Compiles))
-        {
-            return say(
-                format!("Accept {}", safe_line(&o.id)),
-                if o.state == State::Linked {
-                    "it links"
-                } else {
-                    "it compiles"
-                },
-                Some(Action::AcceptProgram {
-                    id: o.id.clone(),
-                    run_name: false,
-                }),
-            )
-            .map(|a| a.at(Selection::Program(o.id.clone())));
-        }
-        if let Some(o) = m
-            .offered
-            .iter()
-            .filter(open)
-            .find(|o| o.state == State::Held)
-        {
-            return say(
-                format!("Accept {} — it asks for the file", safe_line(&o.id)),
-                "it needs a decision",
-                Some(Action::AcceptProgram {
-                    id: o.id.clone(),
-                    run_name: false,
-                }),
-            )
-            .map(|a| a.at(Selection::Program(o.id.clone())));
+        // A program to accept: the one listed outside the folded groups
+        // (tests, examples, benchmarks) when there is exactly one, never
+        // one inside them; otherwise the person picks (Space only says so).
+        let can = |o: &&Offered| {
+            open(o) && matches!(o.state, State::Linked | State::Compiles | State::Held)
+        };
+        if m.offered.iter().any(|o| can(&o)) {
+            // Its programs first; a library only when no program is there.
+            let outside_of = |library: bool| -> Vec<&Offered> {
+                m.offered
+                    .iter()
+                    .filter(can)
+                    .filter(|o| o.group() == Group::Likely && (o.kind == "library") == library)
+                    .collect()
+            };
+            let mut outside = outside_of(false);
+            if outside.is_empty() {
+                outside = outside_of(true);
+            }
+            if let [o] = outside.as_slice() {
+                return Some(accept_advice(o).at(Selection::Program(o.id.clone())));
+            }
+            // With a tool accepted, a program left only in the folded
+            // groups is not proposed: the tools' line below.
+            if !outside.is_empty() || p.tools.is_empty() {
+                return say(PICK_PROGRAM.into(), "pick the program to move", None);
+            }
         }
         if let Some(first) = p.tools.first() {
             return match most {
@@ -883,6 +936,25 @@ impl App {
             "no program links yet",
             Some(Action::WriteBuildConfig),
         )
+    }
+
+    /// Accept the program the cursor is on, when it can be accepted now:
+    /// a program or library of the map, not accepted yet, that links,
+    /// compiles or asks for a file, its configuration stated and no
+    /// question open.
+    fn selected_accept(&self, m: &MapView) -> Option<Advice> {
+        let Selection::Program(id) = &self.selection else {
+            return None;
+        };
+        let o = m.get(id)?;
+        let can = o.acceptable()
+            && !self.project_tools().contains(id)
+            && matches!(o.state, State::Linked | State::Compiles | State::Held)
+            && !m.unstated()
+            && self
+                .question_guard(Act::ProjectAccept, Some(id), false)
+                .is_none();
+        can.then(|| accept_advice(o))
     }
 
     /// The build configuration act's words: "Say how the project is
@@ -1410,7 +1482,13 @@ impl App {
         if act == project::Act::Accept {
             // Each decision in words, before the command's --keep flags.
             let picks = self.keep_words(p.unit.as_deref().unwrap_or_default(), &words);
+            let n = picks.len();
             body.splice(1..1, picks);
+            // What follows by itself once it ends well (the set-up).
+            body.insert(
+                (1 + n).min(body.len()),
+                super::setup::ACCEPT_THEN.to_string(),
+            );
         }
         (title, body)
     }
@@ -1503,6 +1581,9 @@ impl App {
         next.leftovers = std::mem::take(&mut self.leftovers);
         next.kept_drafts = std::mem::take(&mut self.kept_drafts);
         next.trials = std::mem::take(&mut self.trials);
+        // The set-up after an Accept goes on in the tool it opened.
+        next.setup = self.setup.take();
+        next.ask_run = self.ask_run.take();
         // A run cut short is said in the diary once a session.
         next.plan_report_noticed = self.plan_report_noticed;
         next.plan_report_notice();

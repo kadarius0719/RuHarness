@@ -943,6 +943,20 @@ impl App {
             if let Some(Action::OpenUnit(id)) = self.next_step().and_then(|n| n.action) {
                 items.push(item(format!("Open piece {id}"), Action::OpenUnit(id), None));
             }
+            // A tool the project map made whose program's whole-program
+            // check is off: how it is run, here too (the Next step after
+            // the set-up names it, and Space opens it from this row).
+            if let Some(tool) = self.open_tool_run_off() {
+                let mut it = item(
+                    format!("{}…", crate::app::typed_ask::run_step(&tool)),
+                    Action::RunWith(tool),
+                    None,
+                );
+                if self.running {
+                    it.greyed = Some("a command is running (one at a time)".into());
+                }
+                items.push(it);
+            }
         }
         // Fold only on a row that has something under it (the
         // whole-journey check, item 18): never on `Features (none yet)`.
