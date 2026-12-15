@@ -1792,22 +1792,27 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   person's cmark has none of this (checked: no `Box::leak`, no `thread_local!` in any
   of its 18 pieces). (3) Nothing went through the cockpit or the chat.
   *What a stranger would have hit, in order (each is work to do):*
-  1. The map prints 290 lines; most are about a test framework the project carries
-     in `tests/unity/` (files that do not compile, names defined twice). The one
-     thing the person needs (which program to pick) is buried.
-  2. The cockpit's project view lists 47 programs flat, most of them tests and that
-     framework's examples; nothing says "this project is a library; to migrate it,
-     pick a program that uses it: t-test".
+  1. FIXED, ON MAIN (15e3e3da, b073a5eb): the map printed 290 lines, most about a
+     test framework the project carries in `tests/unity/`. Now 32 lines: likely
+     programs first, tests, examples and benchmarks folded to one line each;
+     `harness project map --all` prints everything.
+  2. FIXED, ON MAIN (same commits): the cockpit's project view listed 47 programs
+     flat. Now `t-test` first, then `▸ Tests (n)` and the other groups, folded.
+     Still small: the short map's closing line names test-only headers, and "tests:
+     46 programs" beside "programs: 27" reads as a contradiction.
   3. The build step opens `vi` on a file, although this project needs no flags at
      all (every wanted program links under the guess). Wanted: when the guess
      already links, one key confirms "no flags", and the map runs again by itself.
   4. FIXED (above): the scan missed `int CJSON_CDECL main(void)`.
-  5. FIXED (above, once pushed): the whole-program lines by hand.
-  6. A run that goes past its time says only "timed out after 120s": no word about
-     where. The model that repaired it said the last line the program printed would
-     have made the cause certain. To design: the evidence carries the end of what
-     the run got out before it was stopped (a C program holds back up to a buffer's
-     worth when its output is a pipe, so say "at least this far").
+  5. FIXED, ON MAIN (above): the whole-program lines by hand. The cockpit's part
+     (a dialog, see builder B below) is not built.
+  6. FIXED, MERGED ON THE BRANCH (5ddb083b; with 024900b2, 71b7b24e, 25e0f951; gate
+     `wd` running when this was written, push when green): a run that goes past its
+     time said only "timed out after 120s". Now: `timed out after 120s; 80412 bytes
+     of its output had arrived by then, ending: "<last lines>" (a program holds some
+     output back, so it had got at least that far)`. Re-checking a recorded try
+     compares a time-out's evidence without those words (they depend on the
+     machine's speed), so an older try still re-checks cleanly.
   7. Running the command again after a hand-off checks every earlier answer again:
      the first answer's 120 s time-out was waited out a second time. Wanted: a
      turn's result remembered by its reply, so a re-run goes straight to the turn
@@ -1817,11 +1822,12 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      pieces (blocks 43 KB of C to 72 KB of Rust; inlines+references to 78 KB, the
      largest single answer so far). cJSON.c at 80.7 KB means a reply of roughly 110
      to 140 KB, 35 to 40 thousand tokens. Three separate limits meet it:
-     (a) in the chat the whole reply is ONE `harness_answer` call, and a chat
-     model's single response is capped far below that: AT AN OPUS BUILDER NOW (from
-     701f7326, harness-mcp): the reply may come in parts (`more: true`, `part` from
-     1; held in the server's memory only, joined exactly, the last call files it;
-     `part: 1` starts over; a retried part is refused, not appended twice).
+     (a) in the chat the whole reply was ONE `harness_answer` call, and a chat
+     model's single response is capped far below that: FIXED, ON MAIN (3b8b254f,
+     3b125da6): the reply may come in parts (`more: true`, `part` from 1; held in
+     memory only, joined exactly, the last call files it; `part: 1` starts over; a
+     part out of step is said plainly and is not the piece's trouble in a plan run).
+     NOT YET SEEN WITH A REAL CHAT: the person's next long piece is the first.
      (b) with a provider behind an API the reply is cut at `[llm] max_tokens`
      (16,384 in the settings accept writes) and the try ends "truncated" after the
      money is spent, with no word before. DESIGN, NOT BUILT: ask for the rest. In
@@ -1842,18 +1848,33 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      owner wants at the end (a Rust crate with the same C interface, which the
      project's own tests link and pass) does not exist yet: a design to make after
      this run, not during it.
-  10. GREEN IS NOT THE WHOLE STORY (see "keep in mind" above). To design, mine:
-     "notes on a green verdict": the accepted Rust is read for known compromises
-     (`Box::leak`, `mem::forget`, `thread_local!` where the C's state is shared,
-     `static mut`) and each is said in plain words on the piece's card, in the status
-     and in the written folder's README; and whether the request should forbid some
-     of them outright (a leak ban may make a piece like cJSON impossible under the
-     safe-logic rule: then the honest answer is a third file where `unsafe` is
-     allowed and counted, a decision for the person: trade-offs go to the user).
-  11. `plan` said "next, write the first unit's differential driver: `harness
-     gen-driver u-test`" for the piece holding the start; that command refuses ("it is
-     judged as the whole program — migrate it"). AT A BUILDER (with 6 and the three
-     lines that still say to edit the settings file by hand).
+  10. GREEN IS NOT THE WHOLE STORY (see "keep in mind" above). TRIED THE SAME DAY
+     (the person: "go with your recommendation"): a revision was asked for the way a
+     person would (`harness migrate u-cJSON … --from a-5043b36fb8c5 --steer "<never
+     gives memory back, state per thread; revise>"`); ONE answer (105 KB), GREEN ON
+     THE FIRST TURN: attempt `a-16c4d38ff7b3`, recorded and NOT promoted (the first
+     Rust is still the one in use in `cjson-map` and in `cjson-rust`). It frees
+     every string and buffer where the C does (a shared table behind a lock) and
+     keeps hooks and error position once per process. It still cannot free the
+     64-byte nodes: they go on a free list and are reused (so memory stays bounded
+     by the most nodes alive at once), because freeing one needs a single `unsafe`
+     step and neither file may hold it. Not measured: what the lock on every string
+     read costs. LESSONS: (1) the first answer took the lazy way and a reviewer's
+     note got a much better one, so the tool must SHOW the compromise and OFFER the
+     revision: "notes on a green verdict" (builder D1 below), then an action that
+     asks for the revision with a note the tool writes, as `--steer-speed` does for
+     speed (D2, after D1 is seen on screen). (2) A counted place for `unsafe`
+     helpers in the shim would let such a piece free nodes exactly as the C does:
+     the person's decision, not needed for this result. (3) A rule in the request
+     ("release what the C releases; one state per process stays one") would get the
+     better answer first, but it changes every piece's request: not without runs
+     that show it does no harm.
+  11. FIXED, MERGED ON THE BRANCH (with 6): `plan` said "next … `harness gen-driver
+     u-test`" for the piece holding the start; it now says to translate it, and
+     `verify` on that piece before its Rust exists says the same. The three lines
+     that said to edit the settings file by hand now give `harness project accept
+     <id> --run-with=<flags>` for a mapped tool. (In the cockpit's narration that
+     puts a command on screen: builder B's dialog is to replace it there.)
   12. A program that does not read its input: the real-inputs check ran 229 inputs
      and said "agree on every one", which is one run 229 times. Wanted: when every
      input gives the same output, say so ("this program printed the same on every
@@ -1872,13 +1893,39 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   reference (unchanged text) folded into five `<details>`. Not yet done in the same
   spirit: the README the export writes into the Rust program's folder, `docs/README.md`
   (an index, fine), the topic pages. Wait for the person's reaction before going on.
-  **NEXT AT BUILDERS, once accept is pushed (all harness-tui, so one at a time or
-  with care):** the project view: accept shows the trial's line, a tool whose check
-  is off gets an early Next step with a typed field for the flags, the build step
-  without `vi` when the guess already links, a hint which program to pick when the
-  project is a library, tests and carried-in frameworks folded; the map's printed
-  list made short the same way (harness-cli); the check-up's MISSING lines at the
-  cockpit's start; the plan run's end line leading with the outcome.
+  **PICTURES FOR THE README (the person, 2026-12-14: "maybe making gifs or taking
+  pictures to use … something better than a wall of text"): AT AN OPUS BUILDER** (from
+  f57f2270; `devtools/screens/`, plain Python, nothing downloaded): the cockpit's real
+  screen drawn as SVG from what it prints (stills, and an animation by CSS keyframes,
+  which GitHub plays inside a README image), three pictures into `docs/img/` (the
+  cockpit on cmark, the journey on cJSON in 5 to 8 captioned frames, the result), and
+  placed in `README.md`. It also reports every workflow defect it meets while driving
+  the cockpit as a newcomer: read that list, it is the first cold walk through the
+  cockpit (the person: "making sure the workflow makes complete sense"). Pictures are
+  taken with `--no-chat`: no picture shows the chat pane.
+  **NEXT AT BUILDERS, from main once the `wd` gate is pushed:**
+  *B, the two dialogs (harness-tui + harness-cli):* (1) the build step without an
+  editor: `harness project map --flags "<text>"` (empty = no special settings)
+  writes the build statement from the map's own example and maps again; in the
+  cockpit the Next step on a guessed map opens "How is this project built?" with one
+  typed line (Enter = use it and map again; `e` = write the file myself; Esc = not
+  now). (2) how the program is run: after accept, a check that came on is said in
+  the ending words; a check left off gets a Next step "Say how <program> is run" with
+  the trial's evidence and one typed line, which runs accept again with the same
+  keeps; reachable from the actions too, and it replaces every cockpit line that
+  shows the accept command or "its card says how".
+  *D1, notes on a green verdict (harness-core, -cli, -tui):* a pure function over a
+  piece's accepted Rust (comments and strings left out) that finds memory kept for
+  the program's life (`Box::leak`, `.leak()`, `mem::forget`, `ManuallyDrop`) and
+  state kept per thread (`thread_local!`); said in plain words where a green is said
+  (verify, migrate, promote), as one line "Worth knowing" on the piece's card with
+  the explanation behind `?`, and in the README the export writes. Presence and the
+  lines, not counts (the first cJSON Rust has two `Box::leak` and leaks everything).
+  With it: the real-inputs check says when every input gave the same output (12),
+  and the written folder builds without the name warning (13).
+  *Then:* D2 (the offered revision), the plan run's end line leading with the
+  outcome, the check-up's MISSING lines at the cockpit's start, the small map
+  wording in 2.
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
   install step for the three programs.
   *Seen on the finished scratch project (headless):* `Inputs — all agree`, `✓19/19`,
