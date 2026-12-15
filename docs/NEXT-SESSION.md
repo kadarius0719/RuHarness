@@ -2048,29 +2048,42 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   with plain `free()` (the header allows it) the next block at that address is
   freed in use. The judge's test program releases only through `cJSON_free`, so it
   saw nothing. WHAT FOLLOWS, IN ORDER:
-  (1) AT AN OPUS BUILDER NOW ("Narrow the offered revision", from 29acee3f): the
-  tool no longer asks a model to release memory. The note covers state per thread
-  only and tells the model to leave memory as it is; the memory finding says "The
-  tool offers no revision for this yet: under its rules the Rust cannot give
-  memory back the way C does."; the hint line and the cockpit's menu item appear
-  only when something can be asked for; `--steer-worth-knowing` on a memory-only
-  piece refuses in plain words; a revision that stops keeping memory is shown with
-  a caution. WHEN IT REPORTS: review the diff, cherry-pick, redraw goldens, gate
-  (core, cli, tui, mcp), push, refresh `ruharness-bin`. THEN the real test of the
-  narrowed offer: on `cjson-steer` (set the green try a-3ff29d9fd8a5 aside or
-  leave it; it is not promoted) run `--steer-worth-knowing` again, have an Opus
-  subagent answer from the request alone, judge it, and run cJSON's own 107 cases
-  on the result (the libspike takes one more crate).
-  (2) RUNNING, AN EXPERIMENT BY HAND (`cjson-memspike/`, an Opus agent): a Rust
-  cJSON under today's rules plus ONE tool-owned module for C's own allocator
-  (like the streams module of 2026-11-28), which must pass the judge's test
-  program, the 107 cases with plain `free()`, and give all memory back (measured
-  over 1,000 and 100,000 rounds beside the C and the first Rust). It reports the
-  module's text, whether releasing can stay out of `logic.rs`, what a request
-  would have to say, and the risks. ITS RESULT IS A TRADE-OFF FOR THE PERSON (what
-  "the model's Rust holds no `unsafe`" still promises once it can free): put it to
-  them in plain words with my recommendation; do not build the module into the
-  tool before they answer.
+  (1) BUILT, IN THE GATE AS THIS IS WRITTEN (fb764110 on the branch): the tool no
+  longer asks a model to release memory. The note covers state per thread only
+  and tells the model to leave memory as it is; the memory finding ends "The tool
+  offers no revision for this yet: under its rules the Rust cannot give memory
+  back the way C does."; the hint line ("To ask a model to revise the state kept
+  per thread: …") and the cockpit's menu item appear only when something can be
+  asked for; `--steer-worth-knowing` on a memory-only piece refuses in plain
+  words; any steered try that stops keeping memory is shown with a caution. STILL
+  TO DO: the real test of the narrowed offer on `cjson-steer` (run
+  `--steer-worth-knowing` again with the new build, an Opus subagent answers from
+  the request alone, judge it, then run cJSON's own 107 cases on the result: the
+  libspike takes one more crate).
+  ALSO IN THAT GATE: `harness verify --made-elsewhere` (58b8a66d: one command
+  re-checks every piece a copied project brought, goes on past a failure, one
+  summary line; status and adoption name it; a write record that came with a copy
+  is no longer shown as written here, and `export` without `--to` refuses it),
+  and one sentence more in the speed note when a workload is at least five times
+  as slow (see (3)).
+  (2) PROVED BY HAND, AND NOW A DECISION FOR THE PERSON (`cjson-memspike/`,
+  `scripts/all.sh`; DECISIONS.md, last entry, "The memory module"): a Rust cJSON
+  under today's rules plus ONE tool-owned module for C's allocator (`cmem.rs`, 303
+  lines) passes the judge's test program (plain and under the sanitizers), cJSON's
+  own 107 cases 20 times over with plain `free()`, gives all memory back (0 leaks;
+  the first Rust keeps 88 MB after one 200,000-item document), follows a caller's
+  own allocator call for call, and runs at 1.3 times the C where the first Rust
+  takes 2 times. The cost: `logic.rs` still has no `unsafe`, but whether a release
+  is right is decided there and only running it shows; of ten deliberate mistakes
+  two do not compile, the tool's test program catches six of the other eight.
+  ASK THE PERSON, in plain words, with my recommendation (build it: a second
+  tool-owned module, given only to a piece whose C hands memory across its
+  interface; with it, run the Rust-linked test program under the sanitizers too
+  (today only the C side is, `crates/harness-oracle/src/lib.rs` step 7) and have
+  the test-program request release memory every way the header allows; pieces
+  already accepted stay as they are). DO NOT BUILD IT BEFORE THEY ANSWER. The
+  spike's report also holds a draft of the request's `[MEMORY]` section and how
+  the scan could tell which pieces need it.
   (3) DONE: the same outside question on cmark (`cmark-ownspike/`, `scripts/all.sh`,
   `results/summary.txt`): the program as it stands (C `main`, 18 Rust pieces)
   passes cmark's own tests as the C does (spec 652/652, smart punctuation 20/20,
@@ -2087,16 +2100,21 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   `unclosed-comments` in `migration/tools/t-src-main/perf/workloads.toml`, inputs
   in `bench/`): as it stands 50.1× as slow (2.61 s against 46 ms), u-scanners
   alone 50.5×, the other 17 at the C's speed, ordinary text 3.9 % slower.
-  RUNNING: "make it faster" asked for real there (`harness migrate u-scanners
-  --steer-speed --tool t-src-main --target . --provider external --model
-  claude-opus-5-5`, request `9efef101`, note 1,169 bytes from the measurement; an
-  Opus subagent answers from the request alone). WHEN ITS RESPONSE IS THERE:
-  re-run that command, read the verdict; if green, promote on the copy
-  (`harness promote`), `harness perf run --tool t-src-main --workload
-  unclosed-comments`, and run cmark's pathological tests on the new program (the
-  ownspike's scripts). THEN TELL THE PERSON, with the exact steps for their own
-  project (a workloads file with that input, Speed, Make it faster): they run
-  them, I do not touch `cmark-map`. Other things that run showed: the map says
+  "MAKE IT FASTER" THEN WORKED END TO END THERE: `harness migrate u-scanners
+  --steer-speed …` (note 1,169 bytes from the measurement), one Opus answer from
+  the request alone, GREEN on the first turn (try a-127e4b636fc9), promoted on the
+  copy (`harness promote u-scanners a-127e4b636fc9 --replace …`), measured again:
+  36 ms for the C's 32 (was 2.02 s). The fix is inside the rules (the piece's
+  entry point, which knows the text's length, runs the scanner on it directly).
+  The model asked for a hint the note lacked; built (the "gap this large" sentence
+  in `crates/harness-core/src/perf/note.rs`). AND cmark'S OWN TESTS ON THE
+  PROGRAM WITH THE REVISED SCANNERS: every command passes, the pathological ones
+  27 of 27 (26 before), no case more than twice the C ("unclosed `<!--`" 0.087 s
+  for the C's 0.079, was 6.2 s), 0 differences in every example thirteen ways
+  (`cmark-ownspike/results-revised-scanners/summary.txt`). TELL
+  THE PERSON the exact steps for their own project (a workloads file with a hard
+  input, Speed, Make it faster, Accept): they run them, I do not touch
+  `cmark-map`. Other things that run showed: the map says
   `api_test` "did not link" because one of its files is C++ (the map compiles
   only C; say so on screen: "needs a C++ compiler step the map does not do");
   cmark's `entity_tests.py` tests nothing in this version (0 passed, 0 failed: a

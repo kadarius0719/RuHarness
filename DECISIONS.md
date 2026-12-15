@@ -6423,5 +6423,71 @@ What it shows:
   careless translation: a third thing a tool-owned module could give safe Rust is a
   C string read as it goes, with no walk to its end.
 
-**Revisit when.** The memory module is proved or disproved on cJSON; the speed
-revision of the scanners has been judged.
+**The speed revision, judged the same day.** On the scratch copy the tool wrote its
+note from the measurement, a model answered from the request alone, and the judge
+passed it on the first turn. Accepted there and measured again: the scanners piece
+went from 2.02 s to 36 ms on that input, the C taking 32 ms. The model found the
+cause without being shown the input (the shim counting the whole remaining text
+before each call) and fixed it inside the rules: the piece's own entry point, which
+knows the text's length, now runs the scanner directly on it, and the shim is
+unchanged. It also said what would have pointed it there sooner: the note's list of
+usual causes is all inner loops, and this was work per call that grows with the
+input. Built the same day: when a workload is at least five times as slow, the note
+says so first ("look first for work that grows with the size of the input and is
+done again on every call … in ffi.rs too"). So the whole loop exists and works:
+a hard input, the Speed measurement naming the piece, Make it faster, the judge,
+the measurement again. What was missing was only the hard input. cmark's own tests,
+run again on the program with the revised scanners, pass in full: the pathological
+ones 27 of 27, no case more than twice the C ("unclosed `<!--`" 0.087 s for the C's
+0.079), and not one difference in any example.
+
+**The memory module, proved by hand the same day** (`cjson-memspike/`,
+`scripts/all.sh` repeats every check; the crate is in its `crate/`). A Rust cJSON
+written under today's rules plus one module the tool would own (`cmem.rs`, 303
+lines, nothing about cJSON in it: C's `malloc`, `calloc`, `realloc`, `free` declared
+once, and safe items over them):
+- the judge's test program prints the same 111,633 bytes as the C, plain and under
+  the sanitizers; `test.c` the same 873;
+- cJSON's own 107 cases pass in each of 20 runs with plain `free()`, the ten of
+  `cJSON_Utils` on top included, and under the sanitizers;
+- memory comes back: after one document of 200,000 items the C and this Rust give
+  everything back, where the accepted first Rust keeps 88 MB in 1.2 million blocks;
+  after 100,000 rounds of parse, print, edit and release the `leaks` tool counts 0
+  leaks (189 blocks alive at exit, the C 203);
+- with a caller's own allocator installed, every allocation and release goes through
+  it in the C's order with the C's sizes (19,760 and 17,798 lines, identical);
+- no `thread_local!`, no leak, no table of addresses; `logic.rs` still compiles with
+  unsafe code forbidden; and it is faster: 1.3 times the C's time on that loop where
+  the first Rust takes 2 times.
+
+What the module gives safe code: a block of bytes it owns (given back when dropped,
+or handed to the C side for good), a value placed in C memory as a struct the C side
+may free, a C string field, the caller's two allocator functions, and a list of
+"blocks to give back" that `logic.rs` fills and only the shim may carry out after the
+call. One place in cJSON needs a release in the middle of a call (it frees an old key
+and then allocates the new one; done after the call, the order differs from the C in
+196 lines of the hook trace), and for that the module has one safe-looking release.
+
+What it costs, said plainly: the word `unsafe` stays out of the model's `logic.rs`,
+but whether a release is right is decided there, and the compiler cannot check that.
+Ten deliberate mistakes were tried: two do not compile; of the eight that do, the
+tool's test program catches six (some only under the sanitizers, and one only it
+catches), cJSON's own tests catch four, the two leaks are seen only by counting
+hooks or the `leaks` tool, and a mistake where no test goes is caught by nothing.
+The accepted first Rust already carries most of these risks in kind (its shim turns
+any C pointer into a reference that lives for ever, and its safe code already calls
+a caller's `free` function), so the module adds less risk than it seems to, and
+removes the reason for the table of addresses that broke.
+
+Not decided here: building it. It changes what "the model's Rust holds no `unsafe`"
+promises, which is the person's to weigh (2026-12-14, "a counted place for
+`unsafe`"). My recommendation to them: build it as a second tool-owned module beside
+the one for streams, given only to a piece whose C takes memory from C's allocator
+and hands it across its interface (the scan already lists those calls), together
+with two things that make the judge see what it cannot see today: the test program
+built with the Rust is run under the sanitizers too (today only the C side is), and
+the request for a test program asks it to release memory in every way the header
+allows. Pieces already accepted stay as they are.
+
+**Revisit when.** The person has answered on the memory module; the own-tests step
+is designed.
