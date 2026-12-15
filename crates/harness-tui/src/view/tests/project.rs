@@ -332,6 +332,39 @@ pub(super) fn with_chat(app: &mut App) {
     app.chat.installed = true;
 }
 
+/// With the chat off, a chat item chosen says why in the one sentence the
+/// Next lines use, with the way to turn the chat on — never a bare flag
+/// (the checker's walk of 2026-12-15: "Why not: the chat is off
+/// (--no-chat)"). Drawn at 80 columns.
+#[test]
+fn a_chat_item_refused_with_the_chat_off_says_how_to_turn_it_on() {
+    let (_tmp, root) = project("chat-off-why");
+    guessed_map(&root);
+    let mut app = cockpit(&root);
+    assert!(!app.chat_on);
+    assert_eq!(
+        app.chat_unavailable().as_deref(),
+        Some(crate::app::faster::CHAT_OFF_WAY)
+    );
+    app.select(Selection::Program("t-lzg".into()));
+    code(&mut app, KeyCode::Enter);
+    choose(&mut app, "Ask for a proposal — ask in chat");
+    let screen = text(&render(&mut app, 80, 30));
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== a chat item refused, chat off, at 80 columns =====\n{screen}");
+    }
+    let flat: String = screen
+        .lines()
+        .map(|l| l.trim_matches(|c: char| c == '│' || c == ' '))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        flat.contains("Why not: the chat is off — to use it, quit (q) and start the cockpit"),
+        "{screen}"
+    );
+    assert!(!flat.contains("(--no-chat)"), "{screen}");
+}
+
 /// While the configuration is a guess: the Next step names Write the build
 /// configuration (or Ask for a proposal — ask in chat, while the chat can
 /// be used); Write leads every menu, with its reason; the ask-in-chat items

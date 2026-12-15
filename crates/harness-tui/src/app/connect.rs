@@ -57,7 +57,8 @@ impl App {
     /// can (the connection is checked when one is chosen).
     pub fn chat_unavailable(&self) -> Option<String> {
         if !self.chat_on {
-            return Some("the chat is off (--no-chat)".into());
+            // The one sentence every Next line uses: how to turn it on.
+            return Some(super::faster::CHAT_OFF_WAY.into());
         }
         if let Some(p) = &self.chat.problem {
             return Some(p.reason());
@@ -70,7 +71,7 @@ impl App {
     /// reason is said) and nothing else happens.
     pub(crate) fn chat_connected(&mut self) -> bool {
         if !self.chat_on {
-            self.say("the chat is off (--no-chat)");
+            self.say(super::faster::CHAT_OFF_WAY);
             return false;
         }
         if self.chat.check().is_some() {

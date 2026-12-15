@@ -335,7 +335,7 @@ used. Change or remove it, and propose the corrected features file";
         app.select(sel.clone());
         let it = find(&app, FIX_FEATURES).expect("the item");
         assert!(it.model, "{it:?}");
-        assert_eq!(it.greyed.as_deref(), Some("the chat is off (--no-chat)"));
+        assert_eq!(it.greyed.as_deref(), Some(crate::app::faster::CHAT_OFF_WAY));
         let a = app.advice(&sel).unwrap();
         assert_eq!(a.action, Some(Action::EditFeatures), "{a:?}");
         app.select(Selection::Feature("help".into()));

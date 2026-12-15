@@ -395,7 +395,7 @@ pub(crate) mod tests {
             app.select(sel.clone());
             let it = find(&app, label).unwrap_or_else(|| panic!("{label}"));
             assert!(it.model, "{it:?}");
-            assert_eq!(it.greyed.as_deref(), Some("the chat is off (--no-chat)"));
+            assert_eq!(it.greyed.as_deref(), Some(crate::app::faster::CHAT_OFF_WAY));
         }
         let a = app.advice(&Selection::Features).unwrap();
         assert_eq!(a.action, Some(Action::EditFeatures), "{a:?}");
