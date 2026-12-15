@@ -55,7 +55,7 @@ pub const FINISH_THEN: &str = "then: finish the program";
 
 /// The tool's tail when its eight stages are done and this row's Next line
 /// is an extra (the features file, speed): not needed to finish.
-pub const EXTRA_THEN: &str = "this row's step is an extra";
+pub const EXTRA_THEN: &str = "an extra: not needed to finish";
 
 /// The tool's tail when no piece can move in this version.
 pub const NOTHING_MOVES: &str = "no piece can move to Rust in this version";
