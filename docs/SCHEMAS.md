@@ -2964,7 +2964,7 @@ not pass: <checks> — ask the chat to make it again". While a dialog, a menu or
 every cell behind it is drawn in the role `backdrop` (243 dark, 242 light, the terminal's bright
 black, dim in mono; no bold, no state colours, no reverse), and the box's cells sit on the role
 `panel`'s background (237 dark, 254 light, none in terminal and mono): its frame and title in the
-section role, bold, its `Command:` line in the label role, only the focused button reversed (the
+section role, bold, its `Command:` line (shown on `c`, hidden again on `c`) in the label role, only the focused button reversed (the
 safe one plain, the armed one in the accent). Both roles may be set in `cockpit.toml`'s `[colors]`.
 Since 2026-10-20 (docs/COCKPIT-WRAPPER-DESIGN.md §9.7) the theme, when none is named (`--theme`,
 `RUHARNESS_THEME`, `cockpit.toml`, `NO_COLOR`), is chosen from the terminal's answer to
@@ -2996,7 +2996,7 @@ live), then "Next: Enter, then <the menu's recommended item>", drawn like a dial
 buttons; Esc or `i` closes it. Both come from `crates/harness-tui/src/explain.rs`, one function per
 row kind; neither says `harness.toml` (but a tool's card, on its "Its build configuration:" path
 line), "stated", "held", "choice d1", "d1.1", "ledger", "oracle" or "verdict". An act's dialog
-holds at most three lines before `Command:` — what happens, what it writes, and the chat's line
+holds at most three lines — its `Command:` only on `c` (the key line says `c show command`) — what happens, what it writes, and the chat's line
 ("Asked in chat by <model>; it answers the model's turns here, up to 4") or a model call's cost;
 running without the sandbox is always said there — and `i` in it opens the act's card with the
 rest; closing the card goes back to the dialog with its latch starting again. A greyed menu item

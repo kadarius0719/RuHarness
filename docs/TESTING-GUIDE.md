@@ -2750,11 +2750,14 @@ The cockpit acts on whatever is selected, so you select the unit first.
 - `Asks a model for u-checksum's Rust: a new try, never accepted by itself.`
 - `Writes: a new try under migration/units/u-checksum/attempts/.`
 - `Asked in chat by <model>; it answers the model's turns here, up to 4.`
-- `Command:`, followed by the exact command, which looks like this:
+
+and on the key line at the bottom `c show command`. Press `c`: **you should see** the dialog add `Command:`, followed by the exact command (your home folder written `~`), which looks like this:
 
 ```text
-/Users/<you>/.cargo/bin/harness --json migrate u-checksum --target=/Users/<you>/code/RuHarness/targets/lzg --no-promote --provider=external --model=<model> --requester=chat
+~/.cargo/bin/harness --json migrate u-checksum --target=~/code/RuHarness/targets/lzg --no-promote --provider=external --model=<model> --requester=chat
 ```
+
+Press `c` again to hide it.
 
 If the bottom of the dialog asks you to scroll, press `↓` until it says `ready: → then Enter` in green. (Press `i` to read the rest — the provider and model, and that nothing is accepted without you — and `Esc` to come back; the dialog then waits for `ready` again.)
 
@@ -5383,7 +5386,7 @@ harness-tui --target targets/lzg
 **Do** these, one press at a time, and check the screen after each:
 
 1. With `u-checksum` highlighted, press `Enter`. **You should see** a menu of actions for this unit, one of them **Re-check with the judge**. Every action in the cockpit starts from a menu like this one; when the View has a Next step that an item does, that item is first and highlighted, with a `↳ recommended: …` line under it.
-2. Press `↓` until **Re-check with the judge** is highlighted, then press `Enter`. **You should see** a dialog that says what it will write and shows the command, `… verify u-checksum --target=…`. After a moment the dialog says `ready`. The cockpit always shows the exact command before it runs it; it is the same `harness verify` you ran in Part 5.
+2. Press `↓` until **Re-check with the judge** is highlighted, then press `Enter`. **You should see** a dialog that says what it will write, and `c show command` on the key line at the bottom; press `c` and it shows the command, `… verify u-checksum --target=…` (`c` again hides it). After a moment the dialog says `ready`. The cockpit always lets you see the exact command before it runs it; it is the same `harness verify` you ran in Part 5.
 3. Press `→`, then `Enter`. **You should see** the activity line at the bottom say `Running the judge…`.
 
 **You should see**, once the same checks as Part 5's `harness verify` have run:
@@ -7237,7 +7240,7 @@ Mapping finds its programs and libraries, the files each one needs, what they sh
    It writes: migration/map/project-map.json (and migration/.gitignore the first time); the project's own files are not changed.
    ```
 
-   then `Command:` and the exact command (the path is your own: `… harness project map --target /Users/<you>/lzg-cockpit`), and at the bottom `[ Cancel  Esc ] [ Run  y ]`.
+   then at the bottom `[ Cancel  Esc ] [ Run  y ]`, and `c show command` on the key line: `c` adds `Command:` and the exact command (the path is your own, your home folder written `~`: `… harness project map --target ~/lzg-cockpit`), and `c` again hides it.
 3. Wait until the dialog's last line reads `ready: → then Enter, or y`, then press `y`. **You should see** the activity line count the seconds, then `Ready. Last: Map the project — done (1 s); c for details`.
 
 **You should see** the left pane list what the map found, each program with its state in words:
@@ -7356,7 +7359,7 @@ Next: Accept t-benchmark — it asks for the file — press Space
    It writes: the tool's build configuration, migration/tools/t-unlzg/harness.toml (a tool accepted before keeps its results and what you added to that file).
    ```
 
-   then `Command:` and the exact command, ending `harness project accept t-unlzg --target /Users/<you>/lzg-cockpit --keep d1=d1.2` (the command names the decision `d1` and the file you chose by its number in the map, `d1.2`), and at the bottom `[ Cancel  Esc ] [ Accept  y ]`.
+   then at the bottom `[ Cancel  Esc ] [ Accept  y ]`; `c` shows `Command:` and the exact command, ending `harness project accept t-unlzg --target ~/lzg-cockpit --keep d1=d1.2` (the command names the decision `d1` and the file you chose by its number in the map, `d1.2`).
 
 5. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** the line under the panes say `Accept t-unlzg` running, then the tool's screen open by itself, and `Scan the project` and then `Make the plan` run one after the other (each named on the line under the panes while it runs). When they end, the screen shows the tool `t-unlzg` with its pieces under `Pieces`, the line under the panes `The plan has N pieces now — c shows what changed`, and the Next line `Next: Say how t-unlzg is run — its whole-program check is off until you do — press Space`. Press `c` to read the Accept's own words: `its whole-program check is off: it printed nothing on the samples` (the trial of Step 12.5, in words: `t-unlzg` decompresses, and the sample files are not compressed); `c` again closes it. Had the scan or the plan failed, the cockpit would have stopped there with the failure on screen, and `Scan the project` and `Make the plan` stay in the tool row's menu.
 6. Press `Space`. **You should see** a small dialog titled `How is t-unlzg run?`:

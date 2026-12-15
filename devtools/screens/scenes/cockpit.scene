@@ -1,13 +1,15 @@
 # The cockpit on cmark, far along (the project given as --project cmark=DIR,
 # tool t-src-main): 18 of its 19 pieces in Rust, the program's start left.
 # The copy is adopted here, so each piece's last check was made elsewhere:
-# the scene re-checks the 18 with the judge, one by one, through the
-# cockpit's own Next (Space opens "Re-check … with the judge?", y runs it).
-# These are real runs on this computer; a red one stops the scene. The
-# start, u-main, needs a model and stays as it is.
+# the scene re-checks the 18 with the judge in one action, through the
+# cockpit's own Next (Space opens "Re-check all 18 pieces on this
+# computer?", y runs them one after another). These are real runs on this
+# computer; a red one ends the run with "17 of 18 checked ✓ — …", and the
+# wait for "18 pieces checked ✓" fails the scene. The start, u-main, needs
+# a model and stays as it is.
 picture  cockpit.svg
 title    "harness-tui · cmark"
-label    "The RuHarness cockpit on cmark, the CommonMark reference program: on the left its 19 pieces, 18 in Rust and each checked again by the judge on this computer, the program's start waiting last; on the right the card of the XML renderer's piece, its six checks passed."
+label    "The RuHarness cockpit on cmark, the CommonMark reference program: on the left its 19 pieces, 18 in Rust and each checked again by the judge on this computer, the program's start waiting last; on the right the tool's own view, its 18 pieces done and its one line under the panes: 18 pieces checked on this computer."
 size     100 30
 home
 copy     cmark cmark
@@ -20,75 +22,7 @@ key      Down
 key      Space
 wait     "Pieces (19)" --timeout 60
 key      Space
-wait     "with the judge?" --timeout 60
+wait     "on this computer?" --timeout 60
 type     y
-wait     "✓1/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓2/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓3/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓4/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓5/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓6/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓7/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓8/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓9/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓10/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓11/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓12/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓13/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓14/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓15/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓16/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓17/19" --timeout 900
-key      Space
-wait     "with the judge?" --timeout 60
-type     y
-wait     "✓18/19" --timeout 900
+wait     "18 pieces checked ✓" --timeout 1800
 snap
