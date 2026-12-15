@@ -1972,43 +1972,62 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   scans and plans by itself. The path becomes: open, Space y (map), Enter (build
   dialog; maps again), pick the program, Enter y (accept, then scan and plan),
   Space y (the plan run, to the written folder).
-  **AT OPUS BUILDERS NOW, both from 5cbb7875, in parallel, told to keep out of each
-  other's files:** *"Set-up in one go, sane Next"* (project_view.rs, next.rs, the
-  advice in app.rs): the chain after accept; Space does what Next says and never
-  picks a program for the person (the selected row; else the one program outside
-  the folded groups; else "pick one"); the counts agree; plain words after the plan;
-  the tool view's Next says the action; no notices for dot-folders; the project
-  view opens on the accepted tool with step and Next agreeing; the check-off said
-  on the card while it is off. *"Fit text, finish the dialogs"* (view.rs fitting,
-  files.rs rows, typed_ask.rs, the flag rules): no line cut mid-word (a shorter
-  form, or "…" at a word); in rows the name outlives its state; the run dialog's
-  words lead with "printed nothing" when that is so and it reads the
-  `whole-program-trial` event, not the printed sentence; both dialogs reopen filled
-  in (`project map --flags` may replace a statement of the simple shape it writes);
-  a `-I` folder that is not there is refused; a neutral example. STATE 2026-12-15
-  MIDDAY: "Set-up in one go" REPORTED AND IS CHERRY-PICKED ON THE BRANCH (b8f0273c,
-  from the builder's fb448410; NOT GATED BY ME, NOT PUSHED): a fresh cJSON reaches
-  its plan in 6 presses (Space y Space Enter Space y) where it took 12; new
-  `crates/harness-tui/src/app/setup.rs`; its builder did not drive the guide's
-  steps 12.27 to 12.30 on liblzg for real (drive them, as was done for the
-  dialogs), and it changed `devtools/screens/scenes/journey.scene` without running
-  it. "Fit text, finish the dialogs" was still on its own gates. WHEN THEY REPORT:
-  review each diff, cherry-pick (expect small conflicts in view tests and the
-  guide), one gate over core, oracle, cli, tui, mcp, push, refresh `ruharness-bin`,
-  retake the pictures.
-  **THEN W2, THE END STATE (not briefed):** a done piece's Next ("Nothing to do here
-  — Migrate — run harness migrate u-xml …": nonsense, the wrong piece, a command); a
-  finished program ends on "Your program is in Rust, in <folder>" (today: "Next:
-  Nothing to do — write it again after a change, if you like — press Space", and
-  before that "Next: Write your features file", an editor); features and speed
-  offered as more, not as Next; "All 8 steps done ✓" never beside ⚠ or a waiting
-  try; "recommended: nothing to do" gone; ONE ACTION THAT RE-CHECKS EVERY PIECE made
-  elsewhere (36 presses today), with the right step name; a piece with no Rust does
-  not lead its menu with "Re-check"; "written by a model in the chat" only where
-  true; the Program card of a copied project must not offer the original's folder
-  (check what export does when the folder exists); the adopt message without
-  commands; the confirm dialogs' "Command:" line (full paths: is it wanted at all on
-  a newcomer's screen, or behind a key?).
+  **THE START OF THE JOURNEY, THREE BUILDERS' WORK, MERGED ON THE BRANCH (2026-12-15
+  afternoon; b8f0273c set-up in one go, f75e8762 text that fits, 0b398f15 the
+  dialogs, 519daf81 my fixes where they meet; gate `w1` over core, oracle, cli, tui,
+  mcp RUNNING when this was written: read `$S/gates-w1.log`, push when green).**
+  What it is: a fresh cJSON reaches its plan in 6 presses (Space y Space Enter Space
+  y) where it took 12: after an Accept made in the cockpit, the tool opens and its
+  scan and plan run by themselves (`crates/harness-tui/src/app/setup.rs`; a failure
+  stops the chain and is shown); Space accepts the program under the cursor, else
+  the one program outside the folded groups, else "Pick the program to move: ↑↓ to
+  choose, then Space", and never unfolds a group; the title's counts agree with the
+  group rows; "The plan has 2 pieces now — c shows what changed"; the tool's Next
+  says the action ("Open u-cJSON, the one piece that can move"); no notices for
+  dot-folders; the project view opens on the accepted tool; "Wait — Map the project
+  is running". Fitting lives in `crates/harness-tui/src/view/fit.rs`: a line too
+  long gets its own shorter form or ends after a whole word with "…"; a list row
+  keeps its name whole and gives up its state first ("decide", "not scanned", then
+  only its mark). The dialogs: the accept runs with `--json` added at its spawn and
+  the cockpit reads the `whole-program-trial` event (not the printed sentence);
+  flags that leave the program printing nothing say so first ("nothing to compare
+  yet: …") and "Say how X is run" stays recommended; both dialogs reopen holding
+  what is in force (`project map --flags` replaces a statement of the simple shape
+  it writes, refuses any other); a `-I` folder that is not in the project is
+  refused, named. DECIDED BY ME ON REVIEW: that last rule lives in the shared flag
+  rules, so an existing statement naming a folder that is gone is refused at the
+  next map too (the person's two projects name only folders that are there: checked
+  by reading); the dialog's sentence leads with what follows ("on as you said, but
+  it compares nothing yet: run with --bogus, the program …"). LEFT OPEN: the trial
+  is not kept on disk, so after a restart the cockpit no longer knows that typed
+  flags compared nothing (the dialog still opens holding them); a statement that
+  came with a project and happens to have the simple shape would be replaced by the
+  dialog. NOT YET DONE ON THE MERGED BUILD: a real drive (run the picture maker's
+  journey scene, which the set-up builder rewrote without running; have a checker
+  drive the guide's steps 12.27 to 12.30 on liblzg, as was done for the dialogs),
+  then refresh `ruharness-bin`.
+  **AT OPUS BUILDERS NOW, both from 519daf81, in parallel, told to keep out of each
+  other's parts:** *"The journey's end says so"*: a done piece's Next is the tool's
+  next step, never "Nothing to do here — Migrate — run harness migrate …"; with the
+  chat off a step that needs a model says so in words, the command behind a key;
+  once every piece is in Rust the Next line leads only to the finish (real inputs,
+  then writing out; features and speed are extras) and the end reads "Done ✓ — your
+  program is in Rust, in <folder>" with no "press Space"; "All 8 steps done ✓" never
+  beside something owed; no "recommended: nothing to do"; "written by a model in
+  the chat" only where the record says it; a menu starts with what the piece needs;
+  the Program card never points at a folder that is not there (and what writing
+  does to a folder that exists). *"Re-check all, quieter dialogs"*: ONE ACTION
+  RE-CHECKS EVERY PIECE made elsewhere (36 presses for cmark's 18 today), reusing
+  the plan run's queue, a failure not stopping the others, one summing-up line, the
+  right step label; confirm dialogs without the "Command:" line (one key shows it,
+  home as `~`); the `i` card scrolls and never cuts its last line; the adopt
+  question in plain words; and the cockpit half of the offered revision (a menu
+  item on a piece with a "Worth knowing" line, mirroring how the Speed revision is
+  offered; to be left alone if the Speed revision is not an action there). WHEN
+  THEY REPORT: review each diff, cherry-pick, redraw the goldens
+  (`RUHARNESS_UPDATE_TUI_GOLDENS=1 cargo test -p harness-tui --lib`, then read the
+  diff), one gate, push, refresh `ruharness-bin`, RETAKE THE PICTURES (the cmark
+  scene should use the one re-check action), then ask the person to walk it.
   **THE TWO DIALOGS (builder B): ON MAIN (ae97da95, af569179, 16aae2dc).** `harness
   project map --flags "<text>"` writes the build statement from the map's own
   example and maps (refuses when one exists; removes what it wrote if the map then
