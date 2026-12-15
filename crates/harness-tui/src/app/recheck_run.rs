@@ -413,7 +413,8 @@ impl App {
         self.last_bad = !run.failed().is_empty();
         self.last_stopped = run.done.len() < run.pieces.len();
         self.last_waiting = false;
-        self.say(line);
+        // The status line says it ("Ready. Last: …"): no notice repeating it.
+        self.notice = None;
     }
 
     /// Esc while the run is on: it stops after the piece in hand.
