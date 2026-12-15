@@ -2800,7 +2800,9 @@ needs, within 30 columns and a third of the screen while the View keeps 80; `fil
 before a map one row, "Map the project"; after a map the heading "Programs (n)", with the counts
 of the states present ("· 1 accepted · 2 need a decision", "did not compile" and "did not link"
 too) only when the whole heading fits the pane on one line, then one row per program from the
-pane's edge — its mark, its id (cut with "…" when needed, never the state), its state at the right:
+pane's edge — its mark, its id (whole as long as it can be: its state goes to a short form,
+"decide", "not scanned", "fuzzer", then goes, its mark staying, before the id is cut in the
+middle with "…"; 2026-12-15), its state at the right:
 "✓ accepted", "⚠ needs a decision", "✓ links", "✗ did not compile", "✗ did not link", "·
 incomplete", "· fuzzer, not a tool" — an accepted program's row being its tool's row (a tool
 the map does not name keeps a row of its own); a file holding a `main` that did not compile is

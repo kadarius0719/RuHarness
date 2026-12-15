@@ -220,19 +220,39 @@ impl Journey {
         }
     }
 
+    /// The folded line without what follows its stages, when it has a tail
+    /// (`Map, Configure and Accept program ✓`): its shortest form, for a
+    /// pane too narrow for the tail. `None` when the folded line has no
+    /// tail to drop.
+    pub fn shortest_spans(&self) -> Option<Vec<Span<'static>>> {
+        let mut short = self.short_spans();
+        if self.current().is_some() || self.tail.is_none() || short.len() < 3 {
+            return None;
+        }
+        short.truncate(2);
+        Some(short)
+    }
+
     /// The line for a pane `width` wide on a screen `screen` columns wide:
     /// whole, or folded under [`FOLD_UNDER`] columns or where it does not
-    /// fit.
+    /// fit, then without its tail where the folded line does not fit
+    /// either (the owner's rule, 2026-12-15: a shorter form, never a cut
+    /// mid-word; the view cuts the last form after a whole word).
     pub fn spans(&self, width: usize, screen: u16) -> Vec<Span<'static>> {
+        let w = |spans: &[Span<'static>]| -> usize {
+            spans
+                .iter()
+                .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()))
+                .sum()
+        };
         let long = self.long_spans();
-        let w: usize = long
-            .iter()
-            .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()))
-            .sum();
-        if screen < FOLD_UNDER || w > width {
-            self.short_spans()
-        } else {
-            long
+        if screen >= FOLD_UNDER && w(&long) <= width {
+            return long;
+        }
+        let short = self.short_spans();
+        match self.shortest_spans() {
+            Some(shortest) if w(&short) > width => shortest,
+            _ => short,
         }
     }
 }

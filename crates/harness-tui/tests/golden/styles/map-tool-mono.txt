@@ -1,5 +1,5 @@
-┌ Files ───────────────┐┌ harness-tui-popup-map-dump-0000000000 · its one piece┐
-  @0-79 fg - DIM "┌ Files ───────────────┐┌ harness-tui-popup-map-dump-0000000000 · its one piece┐"
+┌ Files ───────────────┐┌ harness-tui-popup-map-dump-0000000000 · 1/1 in Rust ─┐
+  @0-79 fg - DIM "┌ Files ───────────────┐┌ harness-tui-popup-map-dump-0000000000 · 1/1 in Rust ─┐"
 │┌ Help · Where things are ───────────────────────────────────────────────────┐│
   @0-0 fg - DIM "│"
   @1-78 fg - BOLD "┌ Help · Where things are ───────────────────────────────────────────────────┐"

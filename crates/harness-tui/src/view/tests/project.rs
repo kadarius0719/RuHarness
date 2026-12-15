@@ -483,7 +483,7 @@ fn a_hand_off_pause_waits_for_the_answer_and_never_fails() {
     assert!(
         status.starts_with(
             " Ready. Last: Ask in chat — waiting for your answer: …/handoffs/requests/\
-             434dba59.response.json — write the"
+             434dba59.response.json — write…"
         ),
         "{status}"
     );
@@ -1190,11 +1190,12 @@ fn text_of_render(app: &mut App) -> String {
     text(&render(app, 120, 30))
 }
 
-/// At 100 columns the left pane keeps every state word whole: the id
-/// gives way, cut with "…"; the rows start at the pane's edge (no tree
-/// here), and the selected row shows when the focus is on the card.
+/// At 100 columns the left pane keeps every id whole (the owner's rule,
+/// 2026-12-15): the state word goes to its short form (`decide`,
+/// `fuzzer`), never cut; the rows start at the pane's edge (no tree here),
+/// and the selected row shows when the focus is on the card.
 #[test]
-fn narrow_rows_keep_the_state_and_the_selection_shows() {
+fn narrow_rows_keep_the_name_and_the_selection_shows() {
     let (_tmp, root) = project("narrow");
     let text_map = map_text("stated", false).replace("t-unlzg", "t-unlzg-decoder");
     write_map(&root, &text_map);
@@ -1204,20 +1205,27 @@ fn narrow_rows_keep_the_state_and_the_selection_shows() {
     app.select(Selection::Program("t-unlzg-decoder".into()));
     let buffer = render(&mut app, 100, 30);
     let screen = text(&buffer);
-    let row = row_with(&screen, "needs a decision");
-    // The id cut in the middle, the state whole (§9.4).
-    assert!(row.starts_with("│⚠ t-un…oder needs a decision│"), "{row}");
-    // Indented under its group, the id cut, the state whole.
+    let row = row_with(&screen, "│⚠ t-unlzg-decoder");
+    // The id whole, the state in its short form.
+    let left = |row: &str| row.split('│').nth(1).unwrap_or_default().to_string();
+    let first = left(row);
     assert!(
-        row_with(&screen, "fuzzer, not a tool│").starts_with("│  · t-…zz fuzzer, not a tool│"),
+        first.starts_with("⚠ t-unlzg-decoder ") && first.ends_with(" decide"),
+        "{row}"
+    );
+    // Indented under its group, likewise.
+    let fuzz = left(row_with(&screen, "│  · t-fuzz"));
+    assert!(
+        fuzz.starts_with("  · t-fuzz ") && fuzz.ends_with(" fuzzer"),
         "{screen}"
     );
+    assert!(!screen.contains("t-un…"), "{screen}");
     // The focus on the card: the selected row still reversed.
     code(&mut app, KeyCode::Tab);
     let buffer = render(&mut app, 100, 30);
     let y = text(&buffer)
         .lines()
-        .position(|l| l.contains("needs a decision│"))
+        .position(|l| l.contains("decide│"))
         .unwrap() as u16;
     assert!(buffer[(2, y)].modifier.contains(Modifier::REVERSED));
     assert!(!buffer[(2, y)].modifier.contains(Modifier::BOLD));

@@ -175,7 +175,9 @@ fn the_likely_program_first_and_the_groups_folded() {
     for words in [
         "│▾ Tests (6) ",
         "│  ✓ t-afl        links│",
-        "│  ✗ t-…ts did not link│",
+        // The name whole before the state (the owner's rule, 2026-12-15):
+        // its mark says it did not link.
+        "│  ✗ t-all_tests       │",
         "Enter folds the list.",
     ] {
         assert!(screen.contains(words), "{words}\n{screen}");

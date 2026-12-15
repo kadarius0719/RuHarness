@@ -6,10 +6,10 @@
 │      ◇ u-hash         no test program││This piece                                                                    │
 │      ◇ u-lz77         no test program││  5 exported functions in 1 file — src/zopfli/cache.c                         │
 │      ◇ u-tree         no test program││                                                                              │
-│      ◇ u-block…queeze no test program││Where it stands                                                               │
-│      ◇ u-gzip_…tainer no test program││  No Rust yet                                                                 │
+│      ◇ u-blocksplitter…eflate-squeeze││Where it stands                                                               │
+│      ◇ u-gzip_container       no test││  No Rust yet                                                                 │
 │      ◇ u-util         no test program││  5 of your features run it · still C — see Features                          │
-│      ◇ u-zlib_…tainer no test program││  Tries: none yet                                                             │
+│      ◇ u-zlib_container       no test││  Tries: none yet                                                             │
 │      ◇ u-zopfli_lib   no test program││                                                                              │
 │      · u-zopfli_bin              last││Functions (5)  lines of C                                                     │
 │  ▾ Features (7)                      ││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11                         │
@@ -19,7 +19,7 @@
 │      ◉ Say what it does         holds││▸ C source (Tab to the View, then Enter)                                      │
 │      ◉ Compress quickly         holds││                                                                              │
 │      ◌ Show the help      still all C││                                                                              │
-│      ◌ Report a …ing file still all C││                                                                              │
+│      ◌ Report a missing file    all C││                                                                              │
 │    Speed — not set up                ││                                                                              │
 │    Inputs — not run                  ││                                                                              │
 │    Program — not yet                 ││                                                                              │

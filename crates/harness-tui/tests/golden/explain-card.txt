@@ -1,11 +1,11 @@
 ┌ Files ───────────────────────────────┐┌ u-lib's Rust · from try a-13c9 ──────────────────────────────────────────────┐
-│▾ harness-tui-hin…line-0000000000 ✓1/1││All 8 steps done ✓                                                            │
+│▾ harness-tui-hint-line-0000000000    ││All 8 steps done ✓                                                            │
 │  ▾ Pieces (1)                        ││✓ u-lib done                                                                  │
 │    ▾ ✓ u-lib                     done││Next: Nothing to do here — next: write your workloads file — press Space      │
 │        Rust           from try a-13c9││Its Rust: from try a-13c9 · the judge says green, up to date                  │
 │        ✓ a-13c9          green in use││This is the piece's Rust in use now: what an Accept (or a hand edit) put      │
 │        ✗ a-d2e5                   red││there, built in place of its C.                                               │
-│        ✓ a-28d8      green superseded││C  read_scalefactors (lib.c:17)       ⇄ Rust  read_scalefactors (src/ffi.rs:1…│
+│        ✓ a-28d8      green superseded││C  read_scalefactors (lib.c:17)       ⇄ Rust  read_scalefactors…              │
 │    Features (none ye┌ u-lib's Rust ────────────────────────────────────────────────────────────┐tern "C" fn read_sca›│
 │    Speed — not set u│The Rust of u-lib: kept in migration/units/u-lib/u_lib_rs/.               │BsT,                 │
 │    Inputs — not yet │                                                                          │ u8,                 │

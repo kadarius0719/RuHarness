@@ -1,25 +1,25 @@
 ┌ Files ───────────────┐┌ u-cache · no test program ───────────────────────────┐
-│▾ harness…000000 ✓1/10││Step 6 of 8: Test program                             │
+│▾ harness-tu…000000000││Step 6 of 8: Test program                             │
 │  ▾ Pieces (11)       ││◇ u-cache no test program                             │
-│    ▸ ✓ u001…inen done││Next: Make the test program — run harness gen-driver  │
-│      ◇ u-c…he no test││u-cache (the chat is off)                             │
+│    ▸ ✓ u001-ka…jainen││Next: Make the test program — run harness gen-driver  │
+│      ◇ u-cache       ││u-cache (the chat is off)                             │
 │      ◇ u-hash no test││                                                      │
 │      ◇ u-lz77 no test││This piece                                            │
 │      ◇ u-tree no test││  5 exported functions in 1 file — src/zopfli/cache.c │
-│      ◇ u-b…ze no test││                                                      │
-│      ◇ u-g…er no test││Where it stands                                       │
+│      ◇ u-block…queeze││                                                      │
+│      ◇ u-gzip_…tainer││Where it stands                                       │
 │      ◇ u-util no test││  No Rust yet                                         │
-│      ◇ u-z…er no test││  5 of your features run it · still C — see Features  │
-│      ◇ u-z…ib no test││  Tries: none yet                                     │
-│      · u-zo…_bin last││                                                      │
+│      ◇ u-zlib_…tainer││  5 of your features run it · still C — see Features  │
+│      ◇ u-zopfli_lib  ││  Tries: none yet                                     │
+│      · u-zopfli_bin  ││                                                      │
 │  ▾ Features (7)      ││Functions (5)  lines of C                             │
-│      ◉ Comp…zip holds││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
-│      ◉ Comp…lib holds││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
-│      ◉ Comp…ate holds││  ZopfliInitCache       19                            │
-│      ◉ Say …oes holds││                                                      │
-│      ◉ Comp…kly holds││▸ C source (Tab to the View, then Enter)              │
-│      ◌ Show…elp all C││                                                      │
-│      ◌ Repo…ile all C││                                                      │
+│      ◉ Compress… gzip││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
+│      ◉ Compress… zlib││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
+│      ◉ Compress…     ││  ZopfliInitCache       19                            │
+│      ◉ Say what… does││                                                      │
+│      ◉ Compress…     ││▸ C source (Tab to the View, then Enter)              │
+│      ◌ Show the help ││                                                      │
+│      ◌ Report a… file││                                                      │
 │    Speed — not set up││                                                      │
 │    Inputs — not run  ││                                                      │
 │    Program — not yet ││                                                      │

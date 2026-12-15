@@ -3,24 +3,23 @@
   @1-7 fg - BOLD | REVERSED "Files"
   @8-23 fg - BOLD "───────────────┐"
   @25-51 fg - BOLD "u-cache · no test program"
-│▾ harness…000000 ✓1/10││Step 6 of 8: Test program                             │
+│▾ harness-tu…000000000││Step 6 of 8: Test program                             │
   @0-0 fg - BOLD "│"
-  @3-16 fg - BOLD "harness…000000"
-  @23-23 fg - BOLD "│"
+  @3-23 fg - BOLD "harness-tu…000000000│"
   @38-49 fg - BOLD "Test program"
 │  ▾ Pieces (11)       ││◇ u-cache no test program                             │
   @0-0 fg - BOLD "│"
   @5-15 fg - BOLD "Pieces (11)"
   @23-23 fg - BOLD "│"
   @27-34 fg - BOLD "u-cache"
-│    ▸ ✓ u001…inen done││Next: Make the test program — run harness gen-driver  │
+│    ▸ ✓ u001-ka…jainen││Next: Make the test program — run harness gen-driver  │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
   @25-29 fg - BOLD | UNDERLINED "Next:"
   @30-76 fg - BOLD "Make the test program — run harness gen-driver"
-│      ◇ u-c…he no test││u-cache (the chat is off)                             │
+│      ◇ u-cache       ││u-cache (the chat is off)                             │
   @0-0 fg - BOLD "│"
-  @1-22 fg - BOLD | REVERSED "◇ u-c…he no test"
+  @1-15 fg - BOLD | REVERSED "◇ u-cache"
   @23-23 fg - BOLD "│"
   @25-49 fg - BOLD "u-cache (the chat is off)"
 │      ◇ u-hash no test││                                                      │
@@ -33,24 +32,24 @@
 │      ◇ u-tree no test││  5 exported functions in 1 file — src/zopfli/cache.c │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◇ u-b…ze no test││                                                      │
+│      ◇ u-block…queeze││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◇ u-g…er no test││Where it stands                                       │
+│      ◇ u-gzip_…tainer││Where it stands                                       │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
   @25-39 fg - BOLD "Where it stands"
 │      ◇ u-util no test││  No Rust yet                                         │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◇ u-z…er no test││  5 of your features run it · still C — see Features  │
+│      ◇ u-zlib_…tainer││  5 of your features run it · still C — see Features  │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◇ u-z…ib no test││  Tries: none yet                                     │
+│      ◇ u-zopfli_lib  ││  Tries: none yet                                     │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
   @27-32 fg - BOLD "Tries:"
-│      · u-zo…_bin last││                                                      │
+│      · u-zopfli_bin  ││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
 │  ▾ Features (7)      ││Functions (5)  lines of C                             │
@@ -58,25 +57,25 @@
   @5-16 fg - BOLD "Features (7)"
   @23-23 fg - BOLD "│"
   @25-37 fg - BOLD "Functions (5)"
-│      ◉ Comp…zip holds││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
+│      ◉ Compress… gzip││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◉ Comp…lib holds││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
+│      ◉ Compress… zlib││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◉ Comp…ate holds││  ZopfliInitCache       19                            │
+│      ◉ Compress…     ││  ZopfliInitCache       19                            │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◉ Say …oes holds││                                                      │
+│      ◉ Say what… does││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◉ Comp…kly holds││▸ C source (Tab to the View, then Enter)              │
+│      ◉ Compress…     ││▸ C source (Tab to the View, then Enter)              │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◌ Show…elp all C││                                                      │
+│      ◌ Show the help ││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
-│      ◌ Repo…ile all C││                                                      │
+│      ◌ Report a… file││                                                      │
   @0-0 fg - BOLD "│"
   @23-23 fg - BOLD "│"
 │    Speed — not set up││                                                      │

@@ -1,15 +1,15 @@
-┌ Files ───────────────────────────────┐┌ src/zopfli · 1 failing · 1 needs attention · 1 changed since the scan · 1 not┐
-│▾ harness…0000000 ✗1 ⚠1 !1 +1 ?1 ✓3/10││Map ✓ · Configure ✓ · Accept program ✓ · Scan ○ · Plan                        │
+┌ Files ───────────────────────────────┐┌ src/zopfli · 1 failing · 1 needs attention · 1 changed since the scan · 1… ──┐
+│▾ harness-tui-gglyph-0000000000  ✓3/10││Map ✓ · Configure ✓ · Accept program ✓ · Scan ○ · Plan                        │
 │  ▾ Pieces (11)                       ││Next: Nothing to do here — next: 1 file changed since the scan — Scan the     │
 │    ▸ ⊘ u001-katajainen      set aside││project again — press Space                                                   │
 │      ⚠ u-cache        needs attention││                                                                              │
 │      ✗ u-hash                 failing││1 failing · 1 needs attention · 1 changed since the scan · 1 not scanned yet ·│
 │      ✓ u-lz77                    done││1 missing · 2 of 14 C files in Rust · 3 more verified, origin not recorded    │
 │      ✓ u-tree                    done││✓  blocksplitter.c  done                                                      │
-│      ✓ u-blocksplit…late-squeeze done││·  blocksplitter.h  header                                                    │
-│      ✓? u-g…er Rust green — accept it││⚠  cache.c  needs attention                                                   │
+│      ✓ u-blocksplitter…eflate-squeeze││·  blocksplitter.h  header                                                    │
+│      ✓? u-gzip_container      accept?││⚠  cache.c  needs attention                                                   │
 │      ◐ u-util              Rust tried││·  cache.h  header                                                            │
-│      ◈ u-zli…ainer test program ready││✓  deflate.c  done                                                            │
+│      ◈ u-zlib_container         ready││✓  deflate.c  done                                                            │
 │      ◇ u-zopfli_lib   no test program││·  deflate.h  header                                                          │
 │      u-zopfli_bin         in progress││!  edited.c  changed since scan                                               │
 │  ▾ Features (7)                      ││+  fresh.c  not scanned yet                                                   │
@@ -19,12 +19,12 @@
 │      ◉ Say what it does         holds││✗  hash.c  failing                                                            │
 │      ◉ Compress quickly         holds││·  hash.h  header                                                             │
 │      ◌ Show the help      still all C││○  katajainen.c  not in the plan                                              │
-│      ◌ Report a …ing file still all C││·  katajainen.h  header                                                       │
+│      ◌ Report a missing file    all C││·  katajainen.h  header                                                       │
 │    Speed — not set up                ││○  loose.c  not in the plan                                                   │
 │    Inputs — not run                  ││✓  lz77.c  done                                                               │
 │    Program — not yet                 ││·  lz77.h  header                                                             │
 │  ▾ src/  ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+3 ✓?)││✓  squeeze.c  done                                                            │
-│    ▾ zopfli/ ✗1 ⚠1 !1 +1 ?1 ✓2/14 (+…││·  squeeze.h  header                                                          │
+│    ▾ zopfli/                    ✓2/14││·  squeeze.h  header                                                          │
 │      ▸ ✓ blocksplitter.c         done││–  statics.c  no exported functions                                           │
 │        · blocksplitter.h       header││·  symbols.h  header                                                          │
 │      ▸ ⚠ cache.c      needs attention││✓  tree.c  done                                                               │

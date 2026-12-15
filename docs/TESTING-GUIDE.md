@@ -7268,7 +7268,7 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **Do.** Press `c`. **You should see** the activity details: the map's own screen of Step 12.2 (without the `.git` line: this copy has no git), ending `exit 0`. Press `c` again to close them.
 
-**What it means.** The cockpit ran exactly Step 12.2's command, through the same kind of dialog as every other act, then read the map again. On a narrower window a row's state word may not fit beside its name; its mark (`⚠`, `✓`) still shows, and the selected row's card says its state in words.
+**What it means.** The cockpit ran exactly Step 12.2's command, through the same kind of dialog as every other act, then read the map again. On a narrower window a row keeps its name whole: its state word goes short first (`decide` for `needs a decision`, `not scanned` for `not scanned yet`), then goes; its mark (`⚠`, `✓`) still shows, and the selected row's card says its state in words.
 
 **If you do not see that.** If the left pane still shows only `Map the project`, the map failed: press `c` to read its words, and see ["The project map" in Troubleshooting](#the-project-map-part-12).
 

@@ -1,5 +1,5 @@
 ┌ Files ───────────────────────────────┐┌ Chat — waiting for you · haiku-4-5 ───────────────────[New]─[?]─ View ─ Chat ┐
-│▾ harness-tui-cha…dens-0000000000 ✓1/1││› Please migrate u-lib.                                                       │
+│▾ harness-tui-chat-goldens-0000000000 ││› Please migrate u-lib.                                                       │
 │  ▾ Pieces (1)                        ││                                                                              │
 │    ▸ ✓ u-lib                     done││I will ask to migrate u-lib.                                                  │
 │    Features (none yet)               ││                                                                              │

@@ -1,25 +1,25 @@
-┌ Files ───────────────┐┌ harness-tui-heads00-0000000000 · 1 of the 10 that can┐
-│▾ harness…000000 ✓1/10││Step 6 of 8: Test program 1/10                        │
-│  ▾ Pieces (11)       ││Next: Open u-cache, the next piece to move (1 of 10 in│
-│    ▸ ✓ u001…inen done││Rust) — press Space                                   │
-│      ◇ u-c…he no test││                                                      │
+┌ Files ───────────────┐┌ harness-tui-heads00-0000000000 · 1/10 in Rust ───────┐
+│▾ harness-tu…000000000││Step 6 of 8: Test program 1/10                        │
+│  ▾ Pieces (11)       ││Next: 1 of the 10 that can move is in Rust — open     │
+│    ▸ ✓ u001-ka…jainen││u-cache — press Space                                 │
+│      ◇ u-cache       ││                                                      │
 │      ◇ u-hash no test││26 files scanned                                      │
 │      ◇ u-lz77 no test││Pieces (11): 1 ✓ done · 9 ◇ no test program · 1 ·     │
 │      ◇ u-tree no test││moves last (the program's start)                      │
-│      ◇ u-b…ze no test││                                                      │
-│      ◇ u-g…er no test││Features: 7 — 5 hold so far, 2 still all C            │
+│      ◇ u-block…queeze││                                                      │
+│      ◇ u-gzip_…tainer││Features: 7 — 5 hold so far, 2 still all C            │
 │      ◇ u-util no test││                                                      │
-│      ◇ u-z…er no test││                                                      │
-│      ◇ u-z…ib no test││                                                      │
-│      · u-zo…_bin last││                                                      │
+│      ◇ u-zlib_…tainer││                                                      │
+│      ◇ u-zopfli_lib  ││                                                      │
+│      · u-zopfli_bin  ││                                                      │
 │  ▾ Features (7)      ││                                                      │
-│      ◉ Comp…zip holds││                                                      │
-│      ◉ Comp…lib holds││                                                      │
-│      ◉ Comp…ate holds││                                                      │
-│      ◉ Say …oes holds││                                                      │
-│      ◉ Comp…kly holds││                                                      │
-│      ◌ Show…elp all C││                                                      │
-│      ◌ Repo…ile all C││                                                      │
+│      ◉ Compress… gzip││                                                      │
+│      ◉ Compress… zlib││                                                      │
+│      ◉ Compress…     ││                                                      │
+│      ◉ Say what… does││                                                      │
+│      ◉ Compress…     ││                                                      │
+│      ◌ Show the help ││                                                      │
+│      ◌ Report a… file││                                                      │
 │    Speed — not set up││                                                      │
 │    Inputs — not run  ││                                                      │
 │    Program — not yet ││                                                      │

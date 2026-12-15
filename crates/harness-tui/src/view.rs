@@ -42,6 +42,8 @@ pub const SPLIT_VIEW_MIN: u16 = 78;
 pub const DIALOG_COLUMNS: u16 = 76;
 
 mod chat_pane;
+/// Words fitted to a row: never cut mid-word; a name outlives its state.
+mod fit;
 /// The popups read like the panes (§9.8, as built (e)).
 mod popup;
 pub(crate) mod project_pane;
@@ -321,15 +323,10 @@ fn clip(text: &str, width: usize) -> String {
     out
 }
 
-/// `raw` filtered and cut to `width`, ending in `…` when it was cut.
+/// `raw` filtered and fitted to `width`: whole, else cut after its last
+/// whole word that fits, ending in `…` ([`fit::word_cut`]: never mid-word).
 fn ellipsis(raw: &str, width: usize) -> String {
-    let text = display::line(raw);
-    if width_of(&text) <= width {
-        return text;
-    }
-    let mut out = clip(&text, width.saturating_sub(1));
-    out.push('…');
-    out
+    fit::words(raw, width)
 }
 
 fn width_of(text: &str) -> usize {
@@ -868,7 +865,7 @@ fn row_label(app: &App, sel: &Selection) -> (&'static str, String) {
     }
 }
 
-fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static> {
+fn tree_row(app: &App, row: &Row, width: usize) -> Line<'static> {
     let indent = "  ".repeat(row.depth);
     let sel = match &row.kind {
         RowKind::Note(text) => {
@@ -894,27 +891,25 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
             let lead = indent.clone();
             let word = "did not compile";
             let room = width.saturating_sub(width_of(&lead) + 2);
-            let show_word = room > 8 + word.len();
-            // The path, else its file name when the path does not fit
-            // beside the word.
-            let name = if !show_word {
-                ellipsis(path, room)
-            } else if width_of(path) < room - word.len() {
-                display::line(path)
+            // The path beside the word; else its file name, which is the
+            // row's name by the rule of every row ([`fit::name_and_state`]):
+            // whole before the word, the word dropped (its mark stays)
+            // before the name is cut, in the middle.
+            let (name, pad, word_text) = if width_of(path) + 1 + word.len() <= room {
+                let pad = room - width_of(path) - word.len();
+                (path.to_string(), pad, word.to_string())
             } else {
-                ellipsis(
-                    path.rsplit('/').next().unwrap_or(path),
-                    room - word.len() - 1,
-                )
+                let file = path.rsplit('/').next().unwrap_or(path);
+                fit::name_and_state(file, &[word.to_string()], room, false, |w| middle(file, w))
             };
             let mut spans = vec![
                 Span::raw(lead),
                 Span::styled("✗ ", glyph_style("✗")),
-                Span::raw(name.clone()),
+                Span::raw(name),
             ];
-            if show_word {
-                spans.push(Span::raw(" ".repeat(room - width_of(&name) - word.len())));
-                spans.push(Span::styled(word, muted()));
+            if !word_text.is_empty() {
+                spans.push(Span::raw(" ".repeat(pad)));
+                spans.push(Span::styled(word_text, muted()));
             }
             return Line::from(spans);
         }
@@ -941,55 +936,25 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
     };
     let name = node_name(app, sel);
     let head = width_of(&lead) + width_of(&glyph_text);
-    // A name that does not fit is cut in the middle (`u-check…sum`); the
-    // project row keeps its tool's name whole (§9.4).
+    let room = width.saturating_sub(head);
+    // The owner's rule for every list (2026-12-15, [`fit::name_and_state`]):
+    // the name stays whole for as long as it can; the state word goes to its
+    // short form first (`no test`, `decide`, `not scanned`), then goes — its
+    // mark says it, and the View's title says it in words — and only then
+    // is the name cut: in the middle (`u-check…sum`), a phrase after a
+    // word; the project row keeps its tool's name whole (§9.4). A state
+    // with no mark keeps its shortest word: it is its only sign (review
+    // USE-6).
     let cut = |room: usize| match sel {
         Selection::Project => project_name_fit(app, room),
-        _ => middle(&name, room),
+        _ => fit::name_cut(&name, room),
     };
-    let room = width.saturating_sub(head);
-    let word_w = width_of(&display::line(&word));
-    let name_w = width_of(&display::line(&name));
-    // The word shows at the right edge, whole: the name is what gives way
-    // (cut with "…", keeping at least MIN_NAME columns) — the state word is
-    // never the one shortened (the newcomer's ten minutes, finding 13). Only
-    // when even that does not fit is the word dropped, except on the
-    // selected row (review USE-8), and for a state with no glyph (the
-    // fallback), whose word is its only sign (review USE-6).
-    // A feature's name is what tells it apart, and its mark says its state
-    // (the View says it in words): its name keeps at least half the row.
-    let min_name = if matches!(sel, Selection::Feature(_)) {
-        room / 2
-    } else {
-        MIN_NAME
-    };
-    const MIN_NAME: usize = 8;
-    let show_word = !word.is_empty()
-        && !internal
-        && (name_w.min(min_name) + 1 + word_w <= room
-            || selected
-            || (glyph.is_empty() && matches!(sel, Selection::Unit(_) | Selection::File(_))));
-    // A file outside the tool keeps its name whole: its mark says the
-    // rest (and the View's title says it in words), so its word is what
-    // gives way — dropped when too little of it would show.
-    let name_first = glyph == files::NOT_IN_TOOL;
-    let show_word = show_word && !(name_first && room.saturating_sub(name_w + 1) < 4);
-    // A Project view program: its state is what it says, so the id gives
-    // way (cut with "…"), never the state word.
-    let project_row = app.in_project_view()
-        && matches!(sel, Selection::Program(_) | Selection::Tool(_))
-        && !word.is_empty();
-    // A unit's state on its row (or its file's): the name keeps at least 6
-    // letters; the word's padding goes first, then the word gets short
-    // (`no test`, `ready`, …), then the name is cut (fix pass, item 8).
-    let unit_words = match sel {
-        // A feature's state word, likewise: never cut — a shorter word
-        // first, the name cut before it (the whole-journey check, item 17).
+    let short = match sel {
         Selection::Feature(id) => app
             .features
             .feature(id)
-            .map(|f| (word.clone(), f.state.short_word().to_string())),
-        Selection::Unit(_) | Selection::File(_) if !internal && !name_first => {
+            .map(|f| f.state.short_word().to_string()),
+        Selection::Unit(_) | Selection::File(_) => {
             let state = match sel {
                 Selection::File(p) => match app.files.file(p).map(|f| &f.state) {
                     Some(FileState::Owned(u)) => app.files.units.get(*u).map(|i| &i.state),
@@ -1000,65 +965,20 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
                     .and_then(|u| app.files.units.get(u))
                     .map(|i| &i.state),
             };
-            state.map(|s| (word.clone(), s.short_word()))
+            state.map(|s| s.short_word())
         }
         _ => None,
     };
-    let (mut name_text, pad, word_text) = if let Some((full, short)) = unit_words {
-        // A feature's mark and word say its state; its name gives way
-        // further (to 4 columns) before the word goes (item 17).
-        let keep_at_least = if matches!(sel, Selection::Feature(_)) {
-            4
-        } else {
-            6
-        };
-        let keep = name_w.min(keep_at_least);
-        let word_text = [full, short]
-            .into_iter()
-            .find(|w| keep + 1 + width_of(&display::line(w)) <= room)
-            .unwrap_or_default();
-        if word_text.is_empty() {
-            (cut(room), 0, String::new())
-        } else {
-            let w = width_of(&display::line(&word_text));
-            let name_text = cut(room.saturating_sub(w + 1));
-            let pad = room.saturating_sub(width_of(&name_text) + w);
-            (name_text, pad, word_text)
-        }
-    } else if project_row {
-        let word_text = ellipsis(&word, room.saturating_sub(2));
-        let name_room = room.saturating_sub(width_of(&word_text) + 1).max(1);
-        let name_text = cut(name_room);
-        let pad = room.saturating_sub(width_of(&name_text) + width_of(&word_text));
-        (name_text, pad, word_text)
-    } else if show_word {
-        let name_keep = if name_first {
-            name_w.min(room)
-        } else if selected
-            && matches!(
-                sel,
-                Selection::Unit(_)
-                    | Selection::File(_)
-                    | Selection::Function(..)
-                    | Selection::Crate(_)
-                    | Selection::Attempt(..)
-            )
-        {
-            // The selected row: the View's title names it whole, so its
-            // name gives way further (to 4 columns) before its word does.
-            name_w.min(min_name.min(room.saturating_sub(word_w + 1)).max(4))
-        } else {
-            name_w.min(min_name)
-        };
-        let word_room = room.saturating_sub(name_keep + 1).max(1);
-        let word_text = ellipsis(&word, word_room.min(word_w));
-        let name_room = room.saturating_sub(width_of(&word_text) + 1);
-        let name_text = cut(name_room);
-        let pad = room.saturating_sub(width_of(&name_text) + width_of(&word_text));
-        (name_text, pad, word_text)
+    let forms: Vec<String> = if internal || word.is_empty() {
+        Vec::new()
     } else {
-        (cut(room), 0, String::new())
+        [Some(word.clone()), short, fit::short_state(&word)]
+            .into_iter()
+            .flatten()
+            .collect()
     };
+    let keep = glyph.is_empty() && matches!(sel, Selection::Unit(_) | Selection::File(_));
+    let (mut name_text, pad, word_text) = fit::name_and_state(&name, &forms, room, keep, cut);
     // A file-list target's tree greys the project's other files, and a
     // folder holding only those.
     let not_in_tool = |f: &files::FileInfo| f.state == FileState::NotInTool;
@@ -1294,8 +1214,11 @@ fn middle(raw: &str, width: usize) -> String {
     format!("{head}…{tail}")
 }
 
-/// The project row's name cut to `width`: the folder gives way from its
-/// front, never the tool's name (`…zg-map · tool t-benchmark`, §9.4).
+/// The project row's name cut to `width`: the tool's name is kept whole
+/// (§9.4) — the word "tool" goes first (`cmark · t-src-main`), then the
+/// folder gives way from its front (`…zg-map · t-benchmark`), then the
+/// folder goes; only a tool's name wider than the row is cut, in the
+/// middle.
 fn project_name_fit(app: &App, width: usize) -> String {
     let name = display::line(&node_name(app, &Selection::Project));
     if width_of(&name) <= width {
@@ -1303,10 +1226,14 @@ fn project_name_fit(app: &App, width: usize) -> String {
     }
     match name.split_once(" · tool ") {
         Some((folder, tool)) => {
-            let tail = format!(" · tool {tool}");
+            let shorter = format!("{folder} · {tool}");
+            if width_of(&shorter) <= width {
+                return shorter;
+            }
+            let tail = format!(" · {tool}");
             let room = width.saturating_sub(width_of(&tail));
-            if room < 2 {
-                return middle(&name, width);
+            if room < 4 {
+                return middle(tool, width);
             }
             let chars: Vec<char> = folder.chars().collect();
             let mut kept: Vec<char> = Vec::new();
@@ -1452,7 +1379,7 @@ fn draw_files(frame: &mut Frame, app: &mut App, area: Rect) {
         .take(height)
     {
         let selected = i == cursor && row.selection() == Some(&app.selection);
-        let mut line = tree_row(app, row, width, selected);
+        let mut line = tree_row(app, row, width);
         // The selection shows whichever pane has the focus: reversed, and
         // bold while this pane has it.
         if selected {
@@ -1522,6 +1449,28 @@ fn view_title(app: &App) -> String {
         }
     }
     format!(" {} ", display::line(&title))
+}
+
+/// The View's title in its forms, longest first ([`fit::first_fitting`]
+/// gives the first that fits): the tool's whole screen keeps the project,
+/// the tool and a count — `cjson · tool t-test · 0/1 in Rust` — and drops
+/// the sentence, then keeps only its name.
+fn view_title_forms(app: &App) -> Vec<String> {
+    let whole = view_title(app);
+    if app.in_project_view() || app.selection != Selection::Project {
+        return vec![whole];
+    }
+    let name = display::line(&node_name(app, &Selection::Project));
+    let mut forms = vec![whole];
+    if !app.snapshot.units.is_empty() {
+        let (pieces, done, _) = crate::explain::piece_counts(app);
+        let in_rust = done + crate::explain::not_checked_here(app);
+        if pieces > 0 {
+            forms.push(format!(" {name} · {in_rust}/{pieces} in Rust "));
+        }
+    }
+    forms.push(format!(" {name} "));
+    forms
 }
 
 fn unit_state<'a>(app: &'a App, unit: &UnitView) -> Option<&'a UnitState> {
@@ -2489,17 +2438,10 @@ pub(crate) fn unit_features_line(app: &App, unit_id: &str) -> Option<String> {
     Some(text)
 }
 
-/// The spans filtered and clipped, one after the other, to `width`.
+/// The spans filtered and fitted, as one line, to `width`: cut after the
+/// line's last whole word that fits, with `…` ([`fit::spans`]).
 fn clipped(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
-    let mut used = 0;
-    spans
-        .into_iter()
-        .map(|span| {
-            let text = safe(&span.content, width.saturating_sub(used));
-            used += width_of(&text);
-            Span::styled(text, span.style)
-        })
-        .collect()
+    fit::spans(spans, width)
 }
 
 /// How a check came out, for the checks strip.
@@ -4650,13 +4592,19 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused =
         app.focus == Focus::View && matches!(app.mode, Mode::Normal | Mode::Details { .. });
     // The chat's strip on this border: the title is cut before it (review
-    // USE-10).
+    // USE-10). The frame's two corners are not the title's.
     let room = if app.chat_on && area.width >= 20 {
         (area.width as usize).saturating_sub(20)
     } else {
-        area.width as usize
+        (area.width as usize).saturating_sub(2)
     };
-    let block = pane_block(ellipsis(&view_title(app), room.max(4)), focused);
+    let title = fit::first_fitting(&view_title_forms(app), room.max(4));
+    // A title cut after a word keeps the blank before the frame.
+    let title = match title.strip_suffix('…') {
+        Some(head) if width_of(&title) < room => format!("{head}… "),
+        _ => title,
+    };
+    let block = pane_block(title, focused);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     title_band(frame, area, focused);
@@ -7887,6 +7835,8 @@ pub(crate) mod tests {
     mod build_dialog;
     /// The chat's connection, and the Project view's model work in chat.
     mod connection;
+    /// Nothing cut mid-word; a row's name outlives its state (2026-12-15).
+    mod fitting;
     /// The whole program on many real inputs (2026-12-13).
     pub(crate) mod inputs;
     /// The run log while the cockpit waits (docs/RUN-LOG-DESIGN.md §B,
@@ -8700,20 +8650,24 @@ pub(crate) mod tests {
         );
     }
 
-    /// Fix pass, item 8: a unit row keeps its state word in a narrow pane —
-    /// short (`no test`) when the whole one does not fit — and never cuts
-    /// its name below 6 letters.
+    /// The owner's rule for rows (2026-12-15, after fix pass item 8): a
+    /// unit row keeps its name whole as long as it can — its state word
+    /// goes short (`no test`) first, then goes (its mark stays) — and only
+    /// then is its name cut, in the middle, its ending kept.
     #[test]
-    fn narrow_rows_use_short_words_and_keep_six_letters() {
+    fn narrow_rows_keep_the_name_and_shorten_the_state() {
         let mut app = app_of("targets/zopfli", "narrow-words");
         app.files_width = Some(24);
         let screen = text(&render(&mut app, 80, 30));
         let row = row_with(&screen, "u-hash");
         assert!(row.contains("u-hash no test"), "{row}");
-        // Cut in the middle, six letters kept, the word short.
-        assert!(screen.contains("◇ u-c…he no test"), "{screen}");
-        assert!(screen.contains("◇ u-b…ze no test"), "{screen}");
-        assert!(screen.contains("· u-zo…_bin last"), "{screen}");
+        // No room for a word beside the whole name: the word goes.
+        let row = row_with(&screen, "◇ u-cache");
+        assert!(row.contains("◇ u-cache       │"), "{row}");
+        let row = row_with(&screen, "· u-zopfli_bin");
+        assert!(row.contains("· u-zopfli_bin  │"), "{row}");
+        // Only a name wider than the row is cut, in the middle.
+        assert!(screen.contains("◇ u-block…queeze"), "{screen}");
         assert!(UnitState::TestProgramReady.short_word() == "ready");
         assert_eq!(UnitState::RustGreen.short_word(), "accept?");
     }
@@ -8804,12 +8758,19 @@ pub(crate) mod tests {
         assert_eq!(width_of(&middle("u-blocksplitter-deflate-squeeze", 17)), 17);
         let mut app = app_of("targets/zopfli", "fit-name");
         app.config.tool = Some("t-benchmark".into());
+        // The word "tool" goes first, then the folder's front, then the
+        // folder; the tool's name stays whole.
         let fit = project_name_fit(&app, 30);
         assert!(
-            fit.starts_with('…') && fit.ends_with(" · tool t-benchmark"),
+            fit.starts_with('…') && fit.ends_with(" · t-benchmark"),
             "{fit}"
         );
         assert_eq!(width_of(&fit), 30, "{fit}");
+        assert_eq!(project_name_fit(&app, 14), "t-benchmark");
+        app.config.target = PathBuf::from("/p/cmark");
+        app.config.tool = Some("t-src-main".into());
+        assert_eq!(project_name_fit(&app, 30), "cmark · tool t-src-main");
+        assert_eq!(project_name_fit(&app, 20), "cmark · t-src-main");
     }
 
     /// The scratch copy's path appears in some texts: replaced so goldens
@@ -15307,9 +15268,10 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(expandable("u001-katajainen"));
     }
 
-    /// The whole-journey check, item 17: a selected feature row keeps its
-    /// state word whole — a shorter word, then the name cut — at 100 and
-    /// 80 columns.
+    /// The whole-journey check, item 17, under the owner's rule for rows
+    /// (2026-12-15): a selected feature row never cuts its state word —
+    /// whole, or its shorter word, or none (its mark says it) — and keeps
+    /// its name whole before any word, at 100 and 80 columns.
     #[test]
     fn a_feature_row_never_cuts_its_state_word() {
         let text_ = format!(
@@ -15325,10 +15287,18 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
                 .find(|l| l.split('│').nth(1).is_some_and(|f| f.contains("⚑ C")))
                 .unwrap_or_else(|| panic!("{screen}"));
             let files = row.split('│').nth(1).unwrap_or(row).trim_end();
+            // Its name (a phrase) whole, else cut between whole words, its
+            // ending kept; its word never cut, or gone.
+            assert!(files.contains("⚑ Compress"), "{w}: {row}");
             assert!(
-                files.ends_with("a scenario cannot run") || files.ends_with("can't run"),
+                files.ends_with("a scenario cannot run")
+                    || files.ends_with("can't run")
+                    || files.ends_with(" gzip"),
                 "{w}: {row}"
             );
+            if w == 100 {
+                assert!(files.contains("⚑ Compress to gzip"), "{w}: {row}");
+            }
         }
     }
 
@@ -15536,7 +15506,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             open: false,
         };
         let shown = |width| -> String {
-            let line = tree_row(&app, &row, width, true);
+            let line = tree_row(&app, &row, width);
             line.spans.iter().map(|s| s.content.as_ref()).collect()
         };
         assert!(shown(40).contains("decode.c"), "{:?}", shown(40));

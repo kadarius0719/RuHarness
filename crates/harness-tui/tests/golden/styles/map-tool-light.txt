@@ -1,5 +1,5 @@
-  Files                    harness-tui-popup-map-dump-0000000000 · its one piec
-  @0-79 fg 242 NONE "Files                    harness-tui-popup-map-dump-0000000000 · its one piec"
+  Files                    harness-tui-popup-map-dump-0000000000 · 1/1 in Rust
+  @0-79 fg 242 NONE "Files                    harness-tui-popup-map-dump-0000000000 · 1/1 in Rust"
 │┌ Help · Where things are ───────────────────────────────────────────────────┐│
   @0-0 fg 242 NONE "│"
   @1-78 fg 25 bg 254 BOLD "┌ Help · Where things are ───────────────────────────────────────────────────┐"

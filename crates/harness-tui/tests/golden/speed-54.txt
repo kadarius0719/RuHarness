@@ -1,25 +1,25 @@
 ┌ Files ───────────────┐┌ Speed (1 of 1) ──────────────────────────────────────┐
-│▾ harness…000000 ✓1/10││Step 6 of 8: Test program 1/10                        │
+│▾ harness-tu…000000000││Step 6 of 8: Test program 1/10                        │
 │  ▾ Pieces (11)       ││Next: u001-katajainen's Rust is slower than the C —   │
-│    ▸ ✓ u001…inen done││make it faster or accept it — press Space             │
-│      ◇ u-c…he no test││                                                      │
+│    ▸ ✓ u001-ka…jainen││make it faster or accept it — press Space             │
+│      ◇ u-cache       ││                                                      │
 │      ◇ u-hash no test││Speed — your workloads, the C against the Rust in use │
 │      ◇ u-lz77 no test││Budget: not set                                       │
 │      ◇ u-tree no test││measured on Apple M3 with 2 compilers — see each row ·│
-│      ◇ u-b…ze no test││built the way the judge builds them · 15 runs each ·  │
-│      ◇ u-g…er no test││compares what the program prints and how it ends      │
+│      ◇ u-block…queeze││built the way the judge builds them · 15 runs each ·  │
+│      ◇ u-gzip_…tainer││compares what the program prints and how it ends      │
 │      ◇ u-util no test││                                                      │
-│      ◇ u-z…er no test││The original C                                        │
-│      ◇ u-z…ib no test││  big-text                  CPU 1.22 s · 12.4 MB      │
-│      · u-zo…_bin last││  many-small                too short to time         │
+│      ◇ u-zlib_…tainer││The original C                                        │
+│      ◇ u-zopfli_lib  ││  big-text                  CPU 1.22 s · 12.4 MB      │
+│      · u-zopfli_bin  ││  many-small                too short to time         │
 │  ▾ Features (7)      ││  compress-a-big-text-file  CPU 12.4 s · 124 MB       │
-│      ◉ Comp…zip holds││    last try: the C ends or prints differently from   │
-│      ◉ Comp…lib holds││    one run to the next                               │
-│      ◉ Comp…ate holds││As it stands (1 of 2 pieces — 1 left out)             │
-│      ◉ Say …oes holds││  big-text                  slower 6.2 % (5.6–6.8 %)  │
-│      ◉ Comp…kly holds││  many-small                too short to time         │
-│      ◌ Show…elp all C││u001-katajainen                                       │
-│      ◌ Repo…ile all C││  big-text                  slower 6.2 % (5.6–6.8 %)  │
+│      ◉ Compress… gzip││    last try: the C ends or prints differently from   │
+│      ◉ Compress… zlib││    one run to the next                               │
+│      ◉ Compress…     ││As it stands (1 of 2 pieces — 1 left out)             │
+│      ◉ Say what… does││  big-text                  slower 6.2 % (5.6–6.8 %)  │
+│      ◉ Compress…     ││  many-small                too short to time         │
+│      ◌ Show the help ││u001-katajainen                                       │
+│      ◌ Report a… file││  big-text                  slower 6.2 % (5.6–6.8 %)  │
 │    Speed (1 of 1)    ││  many-small                too short to time         │
 │    Inputs — not run  ││  compress-a-big-text-file  slower 6.2 % · parallel   │
 │    Program — not yet ││                                                      │
