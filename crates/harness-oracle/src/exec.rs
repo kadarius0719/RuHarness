@@ -353,10 +353,17 @@ pub(crate) struct RunOutput {
 /// mapped to a failed [`harness_core::verdict::Check`], never a harness error.
 #[derive(Debug)]
 pub(crate) enum RunFailure {
-    /// The wall-clock timeout expired and the binary was killed.
+    /// The wall-clock timeout expired and the binary was killed. What had
+    /// arrived on its stdout by then is said after the normative
+    /// `timed out after Ns` (a repair needs to know how far the program got).
     TimedOut {
         /// The configured timeout.
         secs: u64,
+        /// How many bytes of stdout had arrived when it was stopped.
+        stdout_len: usize,
+        /// The last line(s) of them, ready to show ([`output_ending`]):
+        /// empty when nothing but blank lines had arrived.
+        ending: String,
     },
     /// Spawn failure or output overflow.
     Failed(String),
@@ -380,7 +387,35 @@ pub(crate) enum RunFailure {
 impl std::fmt::Display for RunFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunFailure::TimedOut { secs } => write!(f, "timed out after {secs}s"),
+            RunFailure::TimedOut {
+                secs,
+                stdout_len,
+                ending,
+            } => {
+                // Always these words first: other code reads them
+                // (`doctor::timed_out_secs`, the repair's failure class).
+                write!(f, "timed out after {secs}s; ")?;
+                // A C program writing to a pipe holds its output back in a
+                // buffer: what arrived is a floor, never the exact spot.
+                match (*stdout_len, ending.is_empty()) {
+                    (0, _) => f.write_str(
+                        "none of its output had arrived by then (a program holds some output \
+                         back, so it may have printed a little)",
+                    ),
+                    (n, true) => write!(
+                        f,
+                        "{n} {} of its output had arrived by then, only blank lines (a program \
+                         holds some output back, so it had got at least that far)",
+                        bytes_word(n)
+                    ),
+                    (n, false) => write!(
+                        f,
+                        "{n} {} of its output had arrived by then, ending: {ending} (a program \
+                         holds some output back, so it had got at least that far)",
+                        bytes_word(n)
+                    ),
+                }
+            }
             RunFailure::Failed(msg) => f.write_str(msg),
             RunFailure::Exited { words, .. } => f.write_str(words),
         }
@@ -703,9 +738,24 @@ impl Runner {
                 stdout_len: out.stdout.len(),
                 stderr: out.stderr,
             }),
-            ChildEnd::TimedOut => Err(RunFailure::TimedOut {
-                secs: self.timeout.as_secs(),
-            }),
+            ChildEnd::TimedOut => {
+                // The run's own temp dir reads as a clean run's output reads
+                // it (`confine::TMPDIR_TOKEN`); every other machine path is
+                // scrubbed before the cut, so a cut never leaves half a path.
+                let tmpdir = extra_env
+                    .iter()
+                    .find(|(key, _)| *key == "TMPDIR")
+                    .map(|(_, value)| *value);
+                Err(RunFailure::TimedOut {
+                    secs: self.timeout.as_secs(),
+                    stdout_len: out.stdout.len(),
+                    ending: output_ending(
+                        &out.stdout,
+                        tmpdir,
+                        &crate::scrub::Scrubber::from_env(&self.root),
+                    ),
+                })
+            }
             ChildEnd::OutputOverflow => Err(RunFailure::Failed(format!(
                 "`{shown}` produced more than {} bytes of output",
                 self.max_output
@@ -846,6 +896,94 @@ pub(crate) fn stderr_excerpt(stderr: &[u8]) -> String {
         String::from_utf8_lossy(&stderr[..STDERR_EXCERPT]),
         stderr.len() - STDERR_EXCERPT
     )
+}
+
+/// At most this many lines end a timed-out run's words ([`output_ending`]).
+const ENDING_LINES: usize = 3;
+
+/// At most this many bytes of them, separators included.
+const ENDING_BYTES: usize = 240;
+
+/// How many bytes from the end of stdout are looked at for them: far more
+/// than [`ENDING_BYTES`], so the lines shown are whole whenever they fit.
+const ENDING_WINDOW: usize = 4096;
+
+/// What a timed-out run's stdout ended with, ready to go into a check's
+/// words: its last complete lines (a trailing part line is left out when a
+/// whole line came before it; blank lines are skipped), at most
+/// [`ENDING_LINES`] of them and [`ENDING_BYTES`] in all, each quoted and
+/// joined by ` / `. Lines go whole, the oldest dropped first; a last line
+/// too long on its own is cut from the front on a character boundary,
+/// marked `…`. The run's temp dir `tmpdir` reads `$TMPDIR` as in a clean
+/// run's compared output, `scrubber` takes the machine paths out BEFORE
+/// the cut, and every character unsafe to show reads `?`
+/// (`harness_core::text::safe_line`): a program controls its output, and
+/// these words reach a terminal and a model's prompt. Empty when nothing
+/// but blank lines arrived.
+pub(crate) fn output_ending(
+    stdout: &[u8],
+    tmpdir: Option<&std::ffi::OsStr>,
+    scrubber: &crate::scrub::Scrubber,
+) -> String {
+    let whole = match stdout.iter().rposition(|b| *b == b'\n') {
+        Some(end) => &stdout[..end],
+        None => stdout,
+    };
+    let start = whole.len().saturating_sub(ENDING_WINDOW);
+    let mut window = whole[start..].to_vec();
+    if let Some(tmp) = tmpdir {
+        window = crate::confine::replace_bytes(
+            &window,
+            tmp.as_encoded_bytes(),
+            crate::confine::TMPDIR_TOKEN,
+        );
+    }
+    let text = scrubber.apply(&String::from_utf8_lossy(&window));
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    // A window that starts inside the output starts inside a line: that
+    // first piece is never shown as a whole line.
+    if start > 0 && lines.len() > 1 {
+        lines.remove(0);
+    }
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|l| harness_core::text::safe_line(l.strip_suffix('\r').unwrap_or(l)))
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let quoted = |l: &str| format!("\"{l}\"");
+    let mut shown: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    for line in lines.iter().rev().take(ENDING_LINES) {
+        let cost = line.len() + 2 + if shown.is_empty() { 0 } else { 3 };
+        if used + cost > ENDING_BYTES {
+            break;
+        }
+        used += cost;
+        shown.push(quoted(line));
+    }
+    if shown.is_empty() {
+        let Some(last) = lines.last() else {
+            return String::new();
+        };
+        // Too long on its own: its end, cut on a character boundary.
+        let keep = ENDING_BYTES - 2 - "…".len();
+        let mut cut = last.len() - keep;
+        while !last.is_char_boundary(cut) {
+            cut += 1;
+        }
+        return quoted(&format!("…{}", &last[cut..]));
+    }
+    shown.reverse();
+    shown.join(" / ")
+}
+
+/// "byte" or "bytes" for `n`.
+fn bytes_word(n: usize) -> &'static str {
+    if n == 1 {
+        "byte"
+    } else {
+        "bytes"
+    }
 }
 
 /// Build a [`Command`] for `argv` with the environment cleared and only
@@ -1118,6 +1256,11 @@ mod tests {
         r.built_with_profile(Path::new(bin), args, None)
     }
 
+    /// [`built`] for a program at `bin`.
+    fn r_built(r: &Runner, bin: &Path) -> Result<Vec<u8>, RunFailure> {
+        r.built_with_profile(bin, &[], None)
+    }
+
     fn env_keys(stdout: &[u8]) -> Vec<String> {
         String::from_utf8_lossy(stdout)
             .lines()
@@ -1231,13 +1374,150 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    /// What a timed-out run that printed nothing says after its seconds.
+    const NONE_ARRIVED: &str = "; none of its output had arrived by then (a program holds some \
+                                output back, so it may have printed a little)";
+
+    /// `body` (the inside of `main`, with `<stdio.h>` included) built by
+    /// `cc` into `dir`.
+    fn c_program(dir: &Path, body: &str) -> PathBuf {
+        let src = dir.join("forever.c");
+        std::fs::write(
+            &src,
+            format!("#include <stdio.h>\nstatic volatile unsigned long spin;\nint main(void) {{\n{body}\n}}\n"),
+        )
+        .expect("source");
+        let bin = dir.join("forever");
+        let status = Command::new("cc")
+            .arg("-o")
+            .arg(&bin)
+            .arg(&src)
+            .status()
+            .expect("cc runs");
+        assert!(status.success(), "the program compiles");
+        bin
+    }
+
+    /// The cJSON cold run (2026-12-14): a test program that went round for
+    /// ever said only "timed out after 120s". Now it says how many bytes of
+    /// its output had arrived, and how they ended.
+    #[test]
+    fn a_timed_out_run_says_how_far_its_output_had_got() {
+        let tmp = crate::testutil::TempDir::new("exec-forever");
+        let bin = c_program(
+            tmp.path(),
+            "printf(\"start\\n\");\nprintf(\"nest n=64 obj=1 len=385 ok=1\\n\");\n\
+             printf(\"part\");\nfflush(stdout);\nfor (;;) spin++;",
+        );
+        let failure = r_built(&runner(Duration::from_secs(1)), &bin).expect_err("must time out");
+        assert!(matches!(
+            failure,
+            RunFailure::TimedOut {
+                secs: 1,
+                stdout_len: 39,
+                ..
+            }
+        ));
+        // The part line after the last whole one is left out.
+        assert_eq!(
+            failure.to_string(),
+            "timed out after 1s; 39 bytes of its output had arrived by then, ending: \"start\" / \
+             \"nest n=64 obj=1 len=385 ok=1\" (a program holds some output back, so it had got \
+             at least that far)"
+        );
+    }
+
+    #[test]
+    fn a_timed_out_run_that_printed_nothing_says_so() {
+        let tmp = crate::testutil::TempDir::new("exec-silent");
+        let bin = c_program(tmp.path(), "for (;;) spin++;");
+        let failure = r_built(&runner(Duration::from_secs(1)), &bin).expect_err("must time out");
+        assert_eq!(
+            failure.to_string(),
+            format!("timed out after 1s{NONE_ARRIVED}")
+        );
+    }
+
+    /// A program controls its output: a control character never reaches a
+    /// terminal or a prompt raw, a machine path is scrubbed, and a very long
+    /// last line is cut from the front.
+    #[test]
+    fn a_timed_out_runs_ending_is_cut_and_made_safe() {
+        let tmp = crate::testutil::TempDir::new("exec-unsafe");
+        let home = std::env::var("HOME").expect("HOME is set");
+        let bin = c_program(
+            tmp.path(),
+            &format!(
+                "printf(\"one\\n\");\nprintf(\"bell\\a and esc\\033[31m red\\n\");\n\
+                 printf(\"at {home}/secret/file\\n\");\nfflush(stdout);\nfor (;;) spin++;"
+            ),
+        );
+        let text = r_built(&runner(Duration::from_secs(1)), &bin)
+            .expect_err("must time out")
+            .to_string();
+        assert!(
+            text.contains(
+                "ending: \"one\" / \"bell? and esc?[31m red\" / \"at <home>/secret/file\""
+            ),
+            "{text}"
+        );
+        assert!(!text.contains(&home), "{text}");
+        assert!(!text.chars().any(|c| c.is_control()), "{text}");
+
+        let long = c_program(
+            tmp.path(),
+            "printf(\"short\\n\");\nfor (int i = 0; i < 100; i++) printf(\"word%02d \", i);\n\
+             printf(\"END\\n\");\nfflush(stdout);\nfor (;;) spin++;",
+        );
+        let failure = r_built(&runner(Duration::from_secs(1)), &long).expect_err("must time out");
+        let RunFailure::TimedOut { ending, .. } = &failure else {
+            panic!("{failure}");
+        };
+        assert!(ending.starts_with("\"…"), "{ending}");
+        assert!(ending.ends_with("word99 END\""), "{ending}");
+        assert!(ending.len() <= ENDING_BYTES, "{}", ending.len());
+        assert!(!ending.contains("short"), "{ending}");
+    }
+
+    #[test]
+    fn an_ending_keeps_whole_lines_and_at_most_three() {
+        let scrub = crate::scrub::Scrubber::from_env(Path::new("/nowhere/at/all"));
+        let five = b"a\nb\n\n  \nc\nd\ne\n";
+        assert_eq!(output_ending(five, None, &scrub), "\"c\" / \"d\" / \"e\"");
+        // Only a part line: it is all there is to show.
+        assert_eq!(output_ending(b"part", None, &scrub), "\"part\"");
+        assert_eq!(output_ending(b"\n\n", None, &scrub), "");
+        // Whole lines that do not all fit: the oldest go, never half a line.
+        let a = "a".repeat(150);
+        let b = "b".repeat(100);
+        let both = format!("{a}\n{b}\n");
+        assert_eq!(
+            output_ending(both.as_bytes(), None, &scrub),
+            format!("\"{b}\"")
+        );
+        // A run's temp dir reads as in a clean run's output.
+        let tmp = std::ffi::OsStr::new("/var/run-tmp-x");
+        assert_eq!(
+            output_ending(b"wrote /var/run-tmp-x/out\n", Some(tmp), &scrub),
+            "\"wrote $TMPDIR/out\""
+        );
+        // A multibyte last line is cut on a character boundary.
+        let wide = "é".repeat(200);
+        let cut = output_ending(format!("{wide}\n").as_bytes(), None, &scrub);
+        assert!(cut.starts_with("\"…é"), "{cut}");
+        assert!(cut.len() <= ENDING_BYTES, "{}", cut.len());
+    }
+
     #[test]
     fn a_built_binary_timeout_is_a_run_failure_with_the_normative_detail() {
         let started = Instant::now();
         let failure = built(&runner(Duration::from_secs(1)), "/bin/sleep", &["30"])
             .expect_err("must time out");
-        assert!(matches!(failure, RunFailure::TimedOut { secs: 1 }));
-        assert_eq!(failure.to_string(), "timed out after 1s");
+        assert!(matches!(failure, RunFailure::TimedOut { secs: 1, .. }));
+        assert_eq!(
+            failure.to_string(),
+            format!("timed out after 1s{NONE_ARRIVED}")
+        );
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
@@ -1255,7 +1535,10 @@ mod tests {
                 Some("(version 1)(allow default)"),
             )
             .expect_err("must time out");
-        assert_eq!(failure.to_string(), "timed out after 1s");
+        assert_eq!(
+            failure.to_string(),
+            format!("timed out after 1s{NONE_ARRIVED}")
+        );
         // sandbox-exec execs in place, so kill() reaches the real child and
         // the pipes close at once — well inside the drain grace.
         assert!(started.elapsed() < Duration::from_secs(3));

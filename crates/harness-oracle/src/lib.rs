@@ -230,7 +230,8 @@ pub fn check_screen_line(check: &Check) -> String {
 ///   `-l<name>` entries (`^-l[A-Za-z0-9_+.-]+$`, e.g. `["-lm"]`) are accepted,
 ///   anything else is an [`Error::InvalidPlan`] before any subprocess runs;
 /// - `timeout_secs` — wall-clock limit for every child process (default 120).
-///   A built binary that exceeds it is a failed check (`timed out after Ns`);
+///   A built binary that exceeds it is a failed check (`timed out after Ns`,
+///   then how much of its output had arrived and how it ended);
 ///   a tool that exceeds it is an error (a red `rust-build` for the unit
 ///   crate's `cargo build`).
 ///
@@ -1775,7 +1776,8 @@ fn sanitizer_check(run: Result<RunOutput, RunFailure>) -> Check {
 }
 
 /// A failed check for a run where at least one side did not exit cleanly
-/// (crash, non-zero exit, or timeout — detail `timed out after Ns`).
+/// (crash, non-zero exit, or timeout — detail `timed out after Ns; …`, with
+/// what had arrived of its output by then).
 /// Baseline (C-side) and candidate failures are both evidence — M0's oracle
 /// found a real C-baseline SIGBUS exactly this way.
 fn run_failure_check(
@@ -2929,25 +2931,48 @@ mod tests {
                 stdout: b"fine".to_vec(),
                 stderr: Vec::new(),
             }),
-            Err(RunFailure::TimedOut { secs: 120 }),
+            Err(RunFailure::TimedOut {
+                secs: 120,
+                stdout_len: 80_412,
+                ending: "\"nest n=64 obj=1 len=385 ok=1\"".into(),
+            }),
         );
         assert!(!check.passed);
         assert_eq!(check.name, "differential-driver");
-        assert_eq!(check.detail, "candidate run failed: timed out after 120s");
+        assert_eq!(
+            check.detail,
+            "candidate run failed: timed out after 120s; 80412 bytes of its output had arrived \
+             by then, ending: \"nest n=64 obj=1 len=385 ok=1\" (a program holds some output \
+             back, so it had got at least that far)"
+        );
 
         let both = run_failure_check(
             "x",
             Err(RunFailure::Failed("boom".into())),
-            Err(RunFailure::TimedOut { secs: 3 }),
+            Err(RunFailure::TimedOut {
+                secs: 3,
+                stdout_len: 0,
+                ending: String::new(),
+            }),
         );
         assert_eq!(
             both.detail,
-            "C-side run failed: boom | candidate run failed: timed out after 3s"
+            "C-side run failed: boom | candidate run failed: timed out after 3s; none of its \
+             output had arrived by then (a program holds some output back, so it may have \
+             printed a little)"
         );
 
-        let san = sanitizer_check(Err(RunFailure::TimedOut { secs: 9 }));
+        let san = sanitizer_check(Err(RunFailure::TimedOut {
+            secs: 9,
+            stdout_len: 1,
+            ending: String::new(),
+        }));
         assert!(!san.passed);
-        assert_eq!(san.detail, "timed out after 9s");
+        assert_eq!(
+            san.detail,
+            "timed out after 9s; 1 byte of its output had arrived by then, only blank lines (a \
+             program holds some output back, so it had got at least that far)"
+        );
         let san = sanitizer_check(Err(RunFailure::Failed("asan: heap-use-after-free".into())));
         assert_eq!(san.detail, "sanitizer reported errors");
         let san = sanitizer_check(Ok(RunOutput::default()));

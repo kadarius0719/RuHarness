@@ -36,10 +36,17 @@ int main(void) {\n\
 /// A score unit target; returns (context, unit, root). Only `cc` and `nm`
 /// are allowlisted: validation needs nothing else.
 fn score_target(root: &Path) -> (TargetContext, Unit) {
+    score_target_with(root, "")
+}
+
+/// [`score_target`] with `oracle_extra` added to its `[oracle]` table.
+fn score_target_with(root: &Path, oracle_extra: &str) -> (TargetContext, Unit) {
     write(
         &root.join("harness.toml"),
-        "schema_version = 1\n\n[target]\nname = \"score\"\nsource_dir = \"src/score\"\n\n\
-         [oracle]\nallowlist = [\"cc\", \"nm\"]\n",
+        &format!(
+            "schema_version = 1\n\n[target]\nname = \"score\"\nsource_dir = \"src/score\"\n\n\
+             [oracle]\nallowlist = [\"cc\", \"nm\"]\n{oracle_extra}"
+        ),
     );
     write(
         &root.join("src/score/unit.h"),
@@ -364,5 +371,40 @@ fn a_slow_driver_cannot_buy_mutation_kills_with_the_clock() {
         v.mutation.is_none(),
         "mutation must not run: {}",
         describe(&v)
+    );
+}
+
+/// A test program that never ends: its `determinism` check says how far it
+/// had got — the bytes of its output that had arrived and its last line —
+/// so a repair need not guess where it went round for ever (the cJSON cold
+/// run, 2026-12-14).
+#[test]
+fn a_test_program_that_never_ends_says_how_far_it_got() {
+    let tmp = TempDir::new("dv-forever");
+    let (target, unit) = score_target_with(tmp.path(), "timeout_secs = 5\n");
+    let driver = "#include <stdio.h>\n#include \"unit.h\"\n\
+                  static volatile unsigned long spin;\n\
+                  int main(void) {\n\
+                    printf(\"score %d\\n\", unit_score(1, 2));\n\
+                    printf(\"twice %d\\n\", unit_twice(3));\n\
+                    fflush(stdout);\n\
+                    for (;;) spin++;\n\
+                  }\n";
+    let path = tmp
+        .path()
+        .join("migration/units/u-score/driver-attempts/d-000000000000/candidate/driver.c");
+    write(&path, driver);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let det = v
+        .checks
+        .iter()
+        .find(|c| c.name == "determinism")
+        .expect("determinism ran");
+    assert!(!det.passed, "{}", describe(&v));
+    assert_eq!(
+        det.detail,
+        "run 1 failed: timed out after 5s; 17 bytes of its output had arrived by then, ending: \
+         \"score 12\" / \"twice 7\" (a program holds some output back, so it had got at least \
+         that far)",
     );
 }

@@ -256,7 +256,7 @@ fn run_trial(
                 stdout_bytes: stdout_len as u64,
                 stderr_line: first_line(&stderr),
             },
-            Err(RunFailure::TimedOut { secs }) => SampleRun {
+            Err(RunFailure::TimedOut { secs, .. }) => SampleRun {
                 sample: name.clone(),
                 ending: Ending::TimedOut { secs },
                 stdout_bytes: 0,

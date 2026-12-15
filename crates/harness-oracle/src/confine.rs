@@ -611,7 +611,7 @@ pub(crate) fn same_inode(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 
 /// `hay` with every non-overlapping occurrence of `needle` (non-empty)
 /// replaced by `with`, left to right.
-fn replace_bytes(hay: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
+pub(crate) fn replace_bytes(hay: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
     if needle.is_empty() {
         return hay.to_vec();
     }
