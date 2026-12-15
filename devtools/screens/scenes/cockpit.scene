@@ -11,6 +11,8 @@ picture  cockpit.svg
 title    "harness-tui · cmark"
 label    "The RuHarness cockpit on cmark, the CommonMark reference program: on the left its 19 pieces, 18 in Rust and each checked again by the judge on this computer, the program's start waiting last; on the right the tool's own view, its 18 pieces done and its one line under the panes: 18 pieces checked on this computer."
 size     100 30
+hold     2.5
+hold-last 6
 home
 copy     cmark cmark
 start
@@ -21,8 +23,18 @@ wait     "Open tool t-src-main" --timeout 60
 key      Down
 key      Space
 wait     "Pieces (19)" --timeout 60
+# The pieces start folded: open them, so each one's mark shows as the judge
+# reaches it, and go back to the tool's row, whose Next is the re-check.
+key      Down
+key      Right
+wait     "u-main" --timeout 30
+key      Up
 key      Space
 wait     "on this computer?" --timeout 60
 type     y
+wait     "piece 4 of 18" --timeout 900
+snap     "The judge at work: each piece's Rust is built and compared with the C"
+wait     "piece 11 of 18" --timeout 900
+snap     "One piece after another, no model: a piece is done only when every check passes"
 wait     "18 pieces checked ✓" --timeout 1800
-snap
+snap     "18 of cmark's 19 pieces in Rust, checked on this computer; the program's start is next"
