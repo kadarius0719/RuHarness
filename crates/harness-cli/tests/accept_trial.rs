@@ -508,8 +508,14 @@ fn a_green_verify_says_what_its_checks_do_not() {
                  thread there is no difference; with several, each thread sees its own.\n\
                  verify: worth knowing: The judge compares the C and the Rust from outside, so it \
                  cannot see this.\n";
+    // Then the way to ask a model for a revision, spelled for this tool.
+    let ask = format!(
+        "verify: worth knowing: To ask a model to revise this Rust: harness migrate u-add \
+         --steer-worth-knowing --tool t-main --target {}\n",
+        tmp.arg()
+    );
     assert!(
-        v.stdout.contains(&format!("{green}{words}")),
+        v.stdout.contains(&format!("{green}{words}{ask}")),
         "{}",
         v.stdout
     );

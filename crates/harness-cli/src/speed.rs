@@ -50,14 +50,92 @@ pub(crate) fn seed_and_note(
     asker: Asker<'_>,
 ) -> Result<Posed> {
     let id = &unit.id;
+    let InUse { seed, records } = seed_in_use(
+        ctx,
+        ledger,
+        facts,
+        unit,
+        from,
+        Words {
+            then: "; then measure its speed",
+            note: "a speed note",
+        },
+    )?;
+    // A speed try already waiting, seeded from this try: its stored note,
+    // the same request — the one asked the same way first.
+    if let Some(w) = waiting(&records, &seed.id, &asker, attempts::NOTE_BY_SPEED) {
+        let note = w.steer_note.clone().unwrap_or_default();
+        return Ok(Posed {
+            said: format!(
+                "migrate: resuming {}, waiting to make {id} faster from {} (its note, written \
+                 from the Speed measurement, is kept)",
+                w.id, seed.id
+            ),
+            from: seed.id.clone(),
+            note,
+        });
+    }
+    let earlier = failed_speed_tries(ledger, id, &records, &seed.id);
+    let note = match perf::speed_note(ctx, id, &earlier)? {
+        Ok(note) => note,
+        Err(why) => bail!(why),
+    };
+    Ok(Posed {
+        said: format!(
+            "migrate: making {id} faster from {} with a note written from the Speed measurement \
+             ({} bytes)",
+            seed.id,
+            note.len()
+        ),
+        from: seed.id.clone(),
+        note,
+    })
+}
+
+/// The words a refusal of [`seed_in_use`] changes by the note asked for.
+pub(crate) struct Words<'a> {
+    /// After "has no Rust in use — accept a try first: …": what comes next
+    /// ("; then measure its speed"), or nothing.
+    pub(crate) then: &'a str,
+    /// The note the harness writes ("a speed note"), in "the harness
+    /// writes <it> only over a model's try".
+    pub(crate) note: &'a str,
+}
+
+/// The try a harness-written steer note is posed over, and the piece's
+/// records.
+pub(crate) struct InUse {
+    /// The try the piece's Rust in use came from (or the one `--from`
+    /// named, sharing its Rust), its candidate's two files present.
+    pub(crate) seed: AttemptRecord,
+    /// Every record of the piece.
+    pub(crate) records: Vec<AttemptRecord>,
+}
+
+/// The try a harness-written steer note is seeded from — or the refusal,
+/// with its true reason and the way out. Refused when the piece has no Rust
+/// in use; when its Rust in use was edited by hand or no try made it; when
+/// the try in use cannot be continued (its files gone, or judged against an
+/// older test program or C); when `from` is neither that try nor one
+/// sharing its Rust.
+pub(crate) fn seed_in_use(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+    from: Option<&str>,
+    words: Words<'_>,
+) -> Result<InUse> {
+    let id = &unit.id;
     let crate_digest = attempts::unit_crate_digest(ledger, unit)?;
     let in_use = matches!(unit.status, UnitStatus::Verified | UnitStatus::Merged);
     let Some(crate_digest) = crate_digest.filter(|_| in_use) else {
         bail!(
             "{id} has no Rust in use — accept a try first: {} makes one, and accepting it \
-             (Accept in the cockpit, or {}) puts it in use; then measure its speed",
+             (Accept in the cockpit, or {}) puts it in use{}",
             hint(ctx, &format!("migrate {id}")),
-            hint(ctx, &format!("promote {id} <try>"))
+            hint(ctx, &format!("promote {id} <try>")),
+            words.then
         );
     };
     let records = attempts::load_unit_attempts(ledger, id)?;
@@ -86,13 +164,14 @@ pub(crate) fn seed_and_note(
     let found = match attempts::try_in_use(&records, &unit_source, &driver, &crate_digest) {
         Ok(found) => found,
         Err(NoTryInUse::HandEdited(r)) => bail!(by_hand(&format!(
-            "{id}'s Rust in use was edited by hand ({}): the harness writes a speed note only \
-             over a model's try",
-            r.id
+            "{id}'s Rust in use was edited by hand ({}): the harness writes {} only over a \
+             model's try",
+            r.id, words.note
         ))),
         Err(NoTryInUse::NoMatch) => bail!(by_hand(&format!(
             "{id}'s Rust in use matches no try (it was changed outside the harness): the \
-             harness writes a speed note only over the try the Rust came from"
+             harness writes {} only over the try the Rust came from",
+            words.note
         ))),
         Err(NoTryInUse::Unbound {
             id: t,
@@ -108,10 +187,10 @@ pub(crate) fn seed_and_note(
             hint(ctx, &format!("migrate {id}"))
         ),
     };
-    let seed: &AttemptRecord = match from {
-        None => found.found,
+    let seed: AttemptRecord = match from {
+        None => found.found.clone(),
         Some(f) => match found.sharing.iter().find(|r| r.id == f) {
-            Some(r) => r,
+            Some(r) => (*r).clone(),
             None => bail!(
                 "--from {}: not the try {id}'s Rust in use came from ({}) — leave --from out, \
                  and the harness finds it",
@@ -134,14 +213,24 @@ pub(crate) fn seed_and_note(
             shown(&ctx.root, &candidate)
         );
     }
-    // A speed try already waiting, seeded from this try: its stored note,
-    // the same request — the one asked the same way first.
+    Ok(InUse { seed, records })
+}
+
+/// A steer try already waiting, seeded from `seed`, whose note the harness
+/// wrote the same way (`note_by`): the one asked the same way first, then
+/// the lowest id. It is resumed with its STORED note.
+pub(crate) fn waiting<'r>(
+    records: &'r [AttemptRecord],
+    seed: &str,
+    asker: &Asker<'_>,
+    note_by: &str,
+) -> Option<&'r AttemptRecord> {
     let mut waiting: Vec<&AttemptRecord> = records
         .iter()
         .filter(|r| {
             r.outcome == "in-progress"
-                && r.seeded_from.as_deref() == Some(seed.id.as_str())
-                && attempts::speed_note_by(r)
+                && r.seeded_from.as_deref() == Some(seed)
+                && attempts::harness_note_by(r) == Some(note_by)
                 && r.steer_note.is_some()
         })
         .collect();
@@ -151,33 +240,7 @@ pub(crate) fn seed_and_note(
             && r.requester.as_deref() == asker.requester;
         (!same, r.id.clone())
     });
-    if let Some(w) = waiting.first() {
-        let note = w.steer_note.clone().unwrap_or_default();
-        return Ok(Posed {
-            said: format!(
-                "migrate: resuming {}, waiting to make {id} faster from {} (its note, written \
-                 from the Speed measurement, is kept)",
-                w.id, seed.id
-            ),
-            from: seed.id.clone(),
-            note,
-        });
-    }
-    let earlier = failed_speed_tries(ledger, id, &records, &seed.id);
-    let note = match perf::speed_note(ctx, id, &earlier)? {
-        Ok(note) => note,
-        Err(why) => bail!(why),
-    };
-    Ok(Posed {
-        said: format!(
-            "migrate: making {id} faster from {} with a note written from the Speed measurement \
-             ({} bytes)",
-            seed.id,
-            note.len()
-        ),
-        from: seed.id.clone(),
-        note,
-    })
+    waiting.first().copied()
 }
 
 /// The finished speed tries seeded from `seed` that did not come back green,
@@ -222,9 +285,10 @@ fn failed_speed_tries(
     out
 }
 
-/// `Some("speed")` when a hand-given note over `from` is the very note the
-/// harness wrote for a speed try of the same seed (a retry of one in its
-/// own run shape): the new record stays marked as the harness's.
+/// The harness's mark (`speed`, `worth-knowing`) when a hand-given note over
+/// `from` is the very note the harness wrote for a steer try of the same
+/// seed (a retry of one in its own run shape): the new record stays marked
+/// as the harness's.
 pub(crate) fn wrote_it(
     ledger: &Ledger,
     unit: &str,
@@ -232,14 +296,11 @@ pub(crate) fn wrote_it(
     note: &str,
 ) -> Result<Option<&'static str>> {
     let records = attempts::load_unit_attempts(ledger, unit)?;
-    Ok(records
-        .iter()
-        .any(|r| {
-            r.seeded_from.as_deref() == Some(from)
-                && r.steer_note.as_deref() == Some(note)
-                && attempts::speed_note_by(r)
-        })
-        .then_some(attempts::NOTE_BY_SPEED))
+    Ok(records.iter().find_map(|r| {
+        (r.seeded_from.as_deref() == Some(from) && r.steer_note.as_deref() == Some(note))
+            .then(|| attempts::harness_note_by(r))
+            .flatten()
+    }))
 }
 
 /// Refuse, before any model call, a steer try over `seed` through a direct

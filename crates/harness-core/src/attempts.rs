@@ -56,13 +56,33 @@ pub const MAX_HUMAN_NOTE_BYTES: usize = 400;
 /// measurement (`harness migrate --steer-speed`,
 /// docs/SPEED-BUDGET-DESIGN.md §4).
 pub const NOTE_BY_SPEED: &str = "speed";
+/// `note_by` of a steer attempt whose note the harness wrote from what is
+/// worth knowing of the piece's Rust in use (`harness migrate
+/// --steer-worth-knowing`, [`crate::worth_knowing::revision_note`]).
+pub const NOTE_BY_WORTH_KNOWING: &str = "worth-knowing";
 /// Every `note_by` value (closed).
-pub const NOTE_BY: &[&str] = &[NOTE_BY_SPEED];
+pub const NOTE_BY: &[&str] = &[NOTE_BY_SPEED, NOTE_BY_WORTH_KNOWING];
 
 /// Whether `r` is a steer attempt whose note the harness wrote from the
 /// Speed measurement.
 pub fn speed_note_by(r: &AttemptRecord) -> bool {
     r.seeded_from.is_some() && r.note_by.as_deref() == Some(NOTE_BY_SPEED)
+}
+
+/// Whether `r` is a steer attempt whose note the harness wrote from what is
+/// worth knowing of the piece's Rust.
+pub fn worth_knowing_note_by(r: &AttemptRecord) -> bool {
+    r.seeded_from.is_some() && r.note_by.as_deref() == Some(NOTE_BY_WORTH_KNOWING)
+}
+
+/// The harness's mark on a steer attempt's note, when it wrote it: one of
+/// [`NOTE_BY`] (as the constant), on a seeded record; `None` otherwise.
+pub fn harness_note_by(r: &AttemptRecord) -> Option<&'static str> {
+    r.seeded_from.as_ref()?;
+    NOTE_BY
+        .iter()
+        .copied()
+        .find(|n| r.note_by.as_deref() == Some(*n))
 }
 
 /// Why a note cannot travel into a prompt or a record, or `None`: empty
@@ -179,7 +199,8 @@ pub struct AttemptRecord {
     pub note: Option<String>,
     /// Who wrote a steer attempt's note when it was not the person: closed,
     /// [`NOTE_BY_SPEED`] (the harness wrote it from the Speed measurement,
-    /// `harness migrate --steer-speed`). Additive and optional: omitted
+    /// `harness migrate --steer-speed`) or [`NOTE_BY_WORTH_KNOWING`] (from
+    /// what is worth knowing of the Rust, `--steer-worth-knowing`). Additive and optional: omitted
     /// otherwise, so every other record stays byte-identical. Not an input
     /// of the attempt's id (the note itself is, through its request).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1470,7 +1491,18 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         speed.store(&root).unwrap();
         assert_eq!(AttemptRecord::load(&root).unwrap(), speed);
+        assert_eq!(harness_note_by(&speed), Some(NOTE_BY_SPEED));
+        // The note written from what is worth knowing: its own mark.
+        let mut worth = speed.clone();
+        worth.note_by = Some(NOTE_BY_WORTH_KNOWING.into());
+        worth.store(&root).unwrap();
+        assert_eq!(AttemptRecord::load(&root).unwrap(), worth);
+        assert!(worth_knowing_note_by(&worth) && !speed_note_by(&worth));
+        assert!(!worth_knowing_note_by(&speed));
+        assert_eq!(harness_note_by(&worth), Some(NOTE_BY_WORTH_KNOWING));
+        assert_eq!(harness_note_by(&rec), None);
         speed.note_by = Some("someone".into());
+        assert_eq!(harness_note_by(&speed), None);
         let err = speed.store(&root).unwrap_err().to_string();
         assert!(err.contains("an unknown note_by"), "{err}");
         let _ = std::fs::remove_dir_all(&root);

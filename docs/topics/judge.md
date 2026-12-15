@@ -55,11 +55,14 @@ verify: u-cJSON GREEN — status set to verified
 verify: worth knowing: Some memory this Rust takes may never be given back while the program runs (`Box::leak` at logic.rs:266 and `Box::leak` at logic.rs:356). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow.
 verify: worth knowing: Some state in this Rust is kept once per thread (`thread_local!` at logic.rs:113). C keeps one copy for the whole program. With one thread there is no difference; with several, each thread sees its own.
 verify: worth knowing: The judge compares the C and the Rust from outside, so it cannot see this.
+verify: worth knowing: To ask a model to revise this Rust: harness migrate u-cJSON --steer-worth-knowing --tool t-test
 ```
 
 Two things are looked for today: memory kept until the program ends (`Box::leak`, a `.leak()` call, `mem::forget`, `ManuallyDrop`), and state kept once per thread (`thread_local!`). Only code counts: a comment or a string that names them is not a finding. The places say where to look; how many there are says nothing about how much memory is kept (one `Box::leak` in a loop keeps everything).
 
 The piece stays green: the exit code, its status and its verdict are what they would be without the note, and nothing is stored (the notes are read from the Rust each time). `verify`, a green `migrate` (accepted or not) and `promote` say them. In the cockpit, a finished piece says it in one line under Where it stands (`Worth knowing: keeps some memory until the program ends`), its card (`i`) gives the long form with the places, and once every piece is in Rust the Program row's View says how many pieces have something worth knowing and names up to three. `harness export` lists them in the README it writes, under Worth knowing. Whether it matters is yours to judge: cJSON's first Rust kept every node and buffer for good, and asked again with a note saying so, the model gave most of it back in one answer.
+
+To ask for that revision, run the command the last line names: `harness migrate u-cJSON --steer-worth-knowing`. The harness finds the try the Rust in use came from and writes the note itself, one paragraph for each thing found, with its places: give memory back where the C does, keep one copy of the state for every thread, keep every output identical and every rule of the first request. The judge checks the answer like any try; when it is green, a line says what changed (`the revision no longer keeps state per thread; it still keeps some memory (…)`), and you accept it or not as usual. While the answer is awaited, the same command resumes the same try with the same note. With nothing worth knowing in the Rust it is refused and changes nothing.
 
 ## Many real inputs
 

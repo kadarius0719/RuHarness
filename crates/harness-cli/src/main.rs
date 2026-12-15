@@ -19,6 +19,7 @@ mod project_accept;
 mod project_ask;
 mod promote;
 mod report;
+mod revise;
 mod speed;
 
 use anyhow::{bail, Context, Result};
@@ -384,6 +385,14 @@ enum Cmd {
         /// note
         #[arg(long, conflicts_with = "steer")]
         steer_speed: bool,
+        /// Ask for a revision of what is worth knowing: a steer attempt
+        /// over the try its Rust in use came from (found as for
+        /// --steer-speed; --from may name it or a try sharing its Rust),
+        /// with a note the harness writes from what the judge cannot see in
+        /// that Rust (memory never given back, state kept per thread). A
+        /// waiting one resumes with its stored note
+        #[arg(long, conflicts_with_all = ["steer", "steer_speed"])]
+        steer_worth_knowing: bool,
         /// Who asked for the attempt, when not the pipeline: `chat` (a chat
         /// agent). Recorded, mixed into the attempt id; its hand-offs live
         /// in the unit's `traces/chat/`; never scored as pipeline output
@@ -1045,6 +1054,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             steer,
             from,
             steer_speed,
+            steer_worth_knowing,
             requester,
             answer,
             answer_key,
@@ -1062,6 +1072,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             steer,
             from,
             steer_speed,
+            steer_worth_knowing,
             requester,
             answer,
             answer_key,
@@ -1690,6 +1701,7 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         say_worth_knowing(
             "verify",
             &harness_core::worth_knowing::notes_of_unit(&ledger, unit),
+            Some(&revise::command(&ctx, &unit_id)),
         );
         Ok(0)
     } else {
@@ -1715,11 +1727,23 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
 
 /// Say what a green piece's Rust holds that its passed checks do not say
 /// (`harness_core::worth_knowing`), after its green line: one line per
-/// note, its long form, then the closing sentence; nothing without notes.
-/// The piece stays green: nothing is stored and no status changes.
-pub(crate) fn say_worth_knowing(command: &str, notes: &[harness_core::worth_knowing::Note]) {
+/// note, its long form, then the closing sentence, then — with `ask`, the
+/// command that asks for a revision of the Rust in use — the line that
+/// names it; nothing without notes. The piece stays green: nothing is
+/// stored and no status changes.
+pub(crate) fn say_worth_knowing(
+    command: &str,
+    notes: &[harness_core::worth_knowing::Note],
+    ask: Option<&str>,
+) {
     for line in harness_core::worth_knowing::long_lines(notes) {
         out(format!("{command}: worth knowing: {line}"));
+    }
+    if let Some(ask) = ask.filter(|_| !notes.is_empty()) {
+        out(format!(
+            "{command}: worth knowing: {}",
+            harness_core::worth_knowing::ask_line(ask)
+        ));
     }
 }
 
@@ -2276,6 +2300,7 @@ struct MigrateArgs {
     steer: Option<String>,
     from: Option<String>,
     steer_speed: bool,
+    steer_worth_knowing: bool,
     requester: Option<String>,
     answer: Option<PathBuf>,
     answer_key: Option<String>,
@@ -2325,6 +2350,9 @@ impl MigrateArgs {
         // The flag, never the note: the waiting try keeps its note.
         if self.steer_speed {
             cmd.push_str(" --steer-speed");
+        }
+        if self.steer_worth_knowing {
+            cmd.push_str(" --steer-worth-knowing");
         }
         if let Some(requester) = &self.requester {
             cmd.push_str(&format!(" --requester={}", q(requester)));
@@ -2518,6 +2546,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         steer,
         from,
         steer_speed,
+        steer_worth_knowing,
         requester,
         answer,
         answer_key,
@@ -2557,8 +2586,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let unit = plan_doc.unit(&unit_id)?;
     // A steer attempt names its seed explicitly: the ledger defines no order
     // over a unit's attempts, so there is no "latest" to default to. A
-    // speed steer finds its seed itself: the try its Rust in use came from.
-    if !steer_speed && steer.is_some() != from.is_some() {
+    // speed steer and a revision of what is worth knowing find their seed
+    // themselves: the try the Rust in use came from.
+    if !steer_speed && !steer_worth_knowing && steer.is_some() != from.is_some() {
         let (unit_source, driver) = harness_core::attempts::current_binding(&ctx, &facts, unit)?;
         let mut finished: Vec<String> =
             harness_core::attempts::load_unit_attempts(&ledger, &unit_id)?
@@ -2624,9 +2654,37 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             Some(posed.note),
             Some(attempts::NOTE_BY_SPEED),
         )
+    } else if steer_worth_knowing {
+        // A revision of what the judge cannot see: the same seed, the note
+        // written from what is worth knowing of the Rust in use — or the
+        // one a waiting revision already holds.
+        if provider_name == "replay" {
+            bail!(
+                "--steer-worth-knowing poses a new try; replay only verifies a recorded one — \
+                 pass --attempt <try> without --steer-worth-knowing"
+            );
+        }
+        let posed = revise::seed_and_note(
+            &ctx,
+            &ledger,
+            &facts,
+            unit,
+            from.as_deref(),
+            speed::Asker {
+                provider: &provider_name,
+                model: &model,
+                requester: requester.as_deref(),
+            },
+        )?;
+        out(posed.said);
+        (
+            Some(posed.from),
+            Some(posed.note),
+            Some(attempts::NOTE_BY_WORTH_KNOWING),
+        )
     } else {
-        // A hand-given note the harness wrote (a retry of a speed try in its
-        // own run shape) stays marked as the harness's.
+        // A hand-given note the harness wrote (a retry of a speed try or a
+        // revision in its own run shape) stays marked as the harness's.
         let note_by = match (&from, &steer) {
             (Some(f), Some(n)) => speed::wrote_it(&ledger, &unit_id, f, n)?,
             _ => None,
@@ -2858,6 +2916,14 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             attempt_event(record.promoted, "not promoted: not green");
             return Ok(EXIT_ORACLE_RED);
         }
+        // A revision of what is worth knowing: what it changed.
+        if let Some(candidate) = &outcome.candidate_dir {
+            revise::say_what_changed(&ledger, &unit_id, record, candidate);
+        }
+        // The way to ask for a revision closes the notes of the Rust in use,
+        // never after a revision itself.
+        let ask =
+            (!attempts::worth_knowing_note_by(record)).then(|| revise::command(&ctx, &unit_id));
 
         // Promotion (docs/SCHEMAS.md; docs/CLI-HARDENING.md §2). Precedence:
         // --promote > --no-promote > [llm.migrate] promote_on_green > default;
@@ -2887,9 +2953,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 "migrate: green attempt recorded; not promoted ({reason})"
             ));
             if let Some(candidate) = &outcome.candidate_dir {
+                // Not in use: no revision of it can be asked for this way.
                 say_worth_knowing(
                     "migrate",
                     &harness_core::worth_knowing::notes_in_crate(candidate),
+                    None,
                 );
             }
             attempt_event(record.promoted, &format!("not promoted: {reason}"));
@@ -2911,6 +2979,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 say_worth_knowing(
                     "migrate",
                     &harness_core::worth_knowing::notes_in_crate(candidate),
+                    ask.as_deref(),
                 );
                 attempt_event(true, &format!("promoted: {reason}"));
                 Ok(0)
@@ -2980,6 +3049,7 @@ mod tests {
                 steer: Some(note.into()),
                 from: Some("a-0123456789ab".into()),
                 steer_speed: false,
+                steer_worth_knowing: false,
             };
             let hint = args.resume_command();
             let cli =

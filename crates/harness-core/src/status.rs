@@ -118,7 +118,9 @@ pub struct AttemptSummary {
     /// Bound to the CURRENT unit source (the R-5 provenance rule).
     pub bound: bool,
     /// `speed` when its note was written by the harness from the Speed
-    /// measurement (`harness migrate --steer-speed`); omitted otherwise.
+    /// measurement (`harness migrate --steer-speed`), `worth-knowing` when
+    /// from what is worth knowing of the Rust (`--steer-worth-knowing`);
+    /// omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_by: Option<String>,
 }
@@ -126,6 +128,10 @@ pub struct AttemptSummary {
 /// How a try whose note the harness wrote from the Speed measurement is
 /// described where its note is (`state status`, the chat's read).
 pub const SPEED_NOTE_WORDS: &str = "note written from the Speed measurement";
+
+/// How a try whose note the harness wrote from what is worth knowing of the
+/// Rust is described where its note is (`state status`).
+pub const WORTH_KNOWING_NOTE_WORDS: &str = "note written from what is worth knowing";
 
 /// Everything `harness state status` knows about one unit.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -532,6 +538,10 @@ impl UnitReport {
                     "{}:{}:{} ({SPEED_NOTE_WORDS})",
                     a.id, a.provider_kind, a.outcome
                 ),
+                Some(attempts::NOTE_BY_WORTH_KNOWING) => format!(
+                    "{}:{}:{} ({WORTH_KNOWING_NOTE_WORDS})",
+                    a.id, a.provider_kind, a.outcome
+                ),
                 _ => format!("{}:{}:{}", a.id, a.provider_kind, a.outcome),
             })
             .collect();
@@ -757,7 +767,7 @@ fn compute(
     let attempts = attempts::load_unit_attempts(ledger, &unit.id)?
         .into_iter()
         .map(|a| AttemptSummary {
-            note_by: attempts::speed_note_by(&a).then(|| attempts::NOTE_BY_SPEED.to_string()),
+            note_by: attempts::harness_note_by(&a).map(str::to_string),
             bound: a.unit_source == source_now,
             id: a.id,
             provider_kind: a.provider_kind,
