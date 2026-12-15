@@ -2018,40 +2018,73 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   cockpit steps (12.23 to 12.35, 4.3, 4.11, 6.x, 9.4) and `docs/topics/cockpit.md`
   were corrected to the real screen. Not reachable without a model: steps 4.4 to
   4.13, Parts 9 and 11.6, the chat-on wordings.
-  **AT AN OPUS BUILDER NOW, from fd27e909 ("Fix what the guide walk found"):** (1) a
-  Next line that says "Say how t-unlzg is run … press Space" where Space does
-  nothing and the tool row's menu has lost the item (after `--bogus` typed from the
-  tool's screen; the Next line also lagged until a key was pressed); (2) after the
-  set-up chain `c` shows only the plan's words, the Accept's (with its trial) are
-  nowhere; (3) a finished piece's step line shows the next piece's "Test program ○";
-  (4) two counts on one screen ("0/3 in Rust" beside "src/ ✓0/4"; cmark "18 of 19"
-  beside "src/ ✓19/20"); (5) "Why not: the chat is off (--no-chat)" with no way
-  out; (6) small: the Help legend's "did not build" against the rows' "did not
-  compile", "◂ Back… project view" at 80 columns, the Needs-attention list
-  repeating one sentence under 18 pieces, "export" in a refused write's words, the
-  cursor left on the try's row after an Accept. WHEN IT REPORTS: review the diff,
-  cherry-pick, redraw the goldens (`RUHARNESS_UPDATE_TUI_GOLDENS=1 cargo test -p
-  harness-tui --lib`, read the diff), gate (`$S/gates5.sh`), drive (the picture
-  maker is the real drive), push, copy the built programs to `ruharness-bin`,
-  retake the pictures.
-  **TWO EXPERIMENTS RUNNING BESIDE IT (2026-12-15 midday; the person: "just keep
-  going. I am not worried about the limit"), both outside the repo, under
-  `~/code/ruharness-test-downloads/`:** (a) THE OFFERED REVISION, FOR REAL:
-  `cjson-steer` is a copy of `cjson-map`, adopted (`RUHARNESS_ADOPTED=
-  …/cjson-steer-adopted.toml`), both pieces verified here; `harness migrate u-cJSON
-  --steer-worth-knowing --tool t-test --target . --provider external --model
-  claude-opus-5-5` posed request `d88be959` (its [GUIDANCE] is the tool's own note,
-  731 bytes, naming `Box::leak` at logic.rs:266 and 356 and `thread_local!` at
-  logic.rs:113); an Opus subagent is answering it from the request alone; WHEN THE
-  RESPONSE FILE IS THERE, re-run that same command and read the verdict and the
-  "what changed" line; compare with the hand-written note's result (try a-16c4).
-  (b) A LIBRARY'S OWN FINISH LINE, FIRST EVIDENCE: an Opus agent builds the Rust
-  cJSON (first Rust and the revision) as a static library and runs cJSON's OWN test
-  suite against it in the sandbox (`cjson-libspike/`): which tests use only the
-  public interface, which reach into the C file's private functions, which fail on
-  the Rust and why (the tests that install their own malloc through the hooks are
-  the ones to watch), and cJSON_Utils (still C) on top of the Rust. Its report
-  decides the design of the library finish line (mine, then a builder).
+  **WHAT THE GUIDE WALK FOUND: FIXED AND ON MAIN (687ea5fb … 4a407b5e, six commits;
+  gate: cockpit 876, chat tools 98, guide pass):** a Next line that says "Say how
+  <program> is run … press Space" opens that dialog from both screens, and the
+  tool's menu always offers it for a mapped program; after the set-up chain `c`
+  shows the Accept, the scan and the plan each under its heading (opening at the
+  failed step when one failed) and the session log keeps the Accept's lines; a
+  finished piece shows the tool's own step line; a folder counts the same thing as
+  the title (pieces that can move, once there is a plan); every "chat is off"
+  refusal says how to turn it on; small ones (legend "did not compile", "◂ Project
+  view" when narrow, pieces checked elsewhere grouped in Needs attention, "write"
+  not "export" on screen, the cursor back on the piece after an Accept). Left by
+  that builder, unassigned: the project view says "Step 3 of 8: Accept program"
+  beside an accepted tool; a refused write's sentence is cut at 80 columns (whole
+  only in `c` and `L`); `docs/COCKPIT-WRAPPER-DESIGN.md` still quotes the old
+  per-piece "not made on this computer" line; in the cockpit driver the key is
+  `Esc` (`key Escape` types the word).
+  **THE DAY'S REAL FINDING (2026-12-15 afternoon; DECISIONS.md, last entry): A
+  REVISION THE JUDGE PASSED BREAKS cJSON'S OWN TESTS.** cJSON's own suite was run
+  against the Rust (`~/code/ruharness-test-downloads/cjson-libspike/`,
+  `scripts/all.sh` repeats it; results in its `results/`): 107 of its 163 cases
+  use only the public interface (the other 55 reach into the C file's private
+  functions). The FIRST Rust (a-5043, which keeps its memory) passes all 107,
+  `cJSON_Utils.c` in C on top of it included. BOTH revisions that release memory
+  (a-16c4 from the hand-written note; a-3ff29d9fd8a5 in `cjson-steer`, made today
+  from the tool's own note and green on the first turn) crash or print wrong text
+  (95 of 107, varying by run): having no way to call C's `free`, each keeps a
+  table of the blocks it handed out, and when the caller frees a printed string
+  with plain `free()` (the header allows it) the next block at that address is
+  freed in use. The judge's test program releases only through `cJSON_free`, so it
+  saw nothing. WHAT FOLLOWS, IN ORDER:
+  (1) AT AN OPUS BUILDER NOW ("Narrow the offered revision", from 29acee3f): the
+  tool no longer asks a model to release memory. The note covers state per thread
+  only and tells the model to leave memory as it is; the memory finding says "The
+  tool offers no revision for this yet: under its rules the Rust cannot give
+  memory back the way C does."; the hint line and the cockpit's menu item appear
+  only when something can be asked for; `--steer-worth-knowing` on a memory-only
+  piece refuses in plain words; a revision that stops keeping memory is shown with
+  a caution. WHEN IT REPORTS: review the diff, cherry-pick, redraw goldens, gate
+  (core, cli, tui, mcp), push, refresh `ruharness-bin`. THEN the real test of the
+  narrowed offer: on `cjson-steer` (set the green try a-3ff29d9fd8a5 aside or
+  leave it; it is not promoted) run `--steer-worth-knowing` again, have an Opus
+  subagent answer from the request alone, judge it, and run cJSON's own 107 cases
+  on the result (the libspike takes one more crate).
+  (2) RUNNING, AN EXPERIMENT BY HAND (`cjson-memspike/`, an Opus agent): a Rust
+  cJSON under today's rules plus ONE tool-owned module for C's own allocator
+  (like the streams module of 2026-11-28), which must pass the judge's test
+  program, the 107 cases with plain `free()`, and give all memory back (measured
+  over 1,000 and 100,000 rounds beside the C and the first Rust). It reports the
+  module's text, whether releasing can stay out of `logic.rs`, what a request
+  would have to say, and the risks. ITS RESULT IS A TRADE-OFF FOR THE PERSON (what
+  "the model's Rust holds no `unsafe`" still promises once it can free): put it to
+  them in plain words with my recommendation; do not build the module into the
+  tool before they answer.
+  (3) RUNNING: the same outside question on cmark (`cmark-ownspike/`, an Opus
+  agent): the project's own tests (`spec_tests.py --program …`, the pathological
+  and round-trip tests, `api_test`) on the program as it stands, C `main` with 18
+  Rust pieces: counts, causes of any difference, times, memory.
+  (4) TO DESIGN AFTER (2) AND (3), mine: "run the project's own tests on the Rust"
+  as a step of the journey, the finish line a library needs. What cJSON showed it
+  takes: the map already lists the 21 test programs but not that they include the
+  C file, nor their data files; the project's build statement (make) does not
+  build them; a test that includes the C file cannot judge the Rust until it is
+  given the header instead (a stand-in `common.h`, four changes, made by script
+  here); results read from the exit code and the test framework's lines.
+  (5) Small, when the test-program request is next changed: have it release
+  memory in every way the header allows (it changes every such piece's request,
+  so not without runs).
   LEFT OPEN, NOT AT A BUILDER: the trial is not kept on disk (after a restart the
   cockpit no longer knows that typed flags compared nothing); a build statement
   that came with a project and happens to have the dialog's simple shape would be
@@ -2065,10 +2098,12 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   **THE PICTURES, RETAKEN ON THIS BUILD (see the commit after this one):** the cmark
   picture is now three frames of the judge at work (piece 4 of 18, piece 11, all 18
   ticked); the journey's ending is every step by Space on the cockpit's own Next
-  line (re-check all, accept the revised try, re-check the piece built on it, real
-  inputs, write, "Done ✓"). The picture maker refuses a frame that shows a home
-  folder, which is how it caught the old "Command:" line. Retake after the builder
-  above lands (frame 6 shows a finished piece's step line).
+  line. RETAKEN AGAIN the same afternoon on the fixed build (29acee3f): the ending
+  no longer accepts a revised try (re-check both pieces, real inputs, write, "Done
+  ✓"), on a new scratch copy `cjson-pic` (the finished project with its first Rust
+  only, without its `inputs-check.json` and `export.json`: `--project done=` must
+  be such a copy, see `devtools/screens/README.md`). The picture maker refuses a
+  frame that shows a home folder, which is how it caught the old "Command:" line.
   **THE TWO DIALOGS (builder B): ON MAIN (ae97da95, af569179, 16aae2dc).** `harness
   project map --flags "<text>"` writes the build statement from the map's own
   example and maps (refuses when one exists; removes what it wrote if the map then
@@ -2094,10 +2129,11 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   notes, built as `--steer-speed` is (shared code in `speed.rs`, new `revise.rs`,
   `note_by: worth-knowing`); a green ending says what the revision changed ("no
   longer keeps state per thread; it still keeps some memory (…)"); the
-  worth-knowing lines end with the command. Not yet tried on cJSON with a real
-  answer. Its cockpit action comes after W1 and W2 (same files). In `cjson-map` the revision's try
-  `a-16c4d38ff7b3` is green and waits for its Accept (not promoted, on purpose: the
-  pictures show it).
+  worth-knowing lines end with the command. TRIED ON cJSON WITH A REAL ANSWER
+  2026-12-15: green on the first turn AND WRONG (see "THE DAY'S REAL FINDING"
+  above); the offer is being narrowed. In `cjson-map` the revision's try
+  `a-16c4d38ff7b3` is green and NOT to be accepted (it is the faulty one; the
+  pictures no longer use it).
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
   install step for the three programs.
   *Seen on the finished scratch project (headless):* `Inputs — all agree`, `✓19/19`,

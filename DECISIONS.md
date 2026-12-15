@@ -129,6 +129,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-13 — **The finish line is within reach: cmark built by cargo alone, by hand** — a spike: the 18 pieces as they are plus a hand-written Rust `main` build with no C compiler and match the C on 17,775 runs; what that settles for the end-state design and what it leaves open
 - 2026-12-13 — **The program's start in Rust: the design** — the piece holding `main` becomes a piece like any other whose crate is the program and whose judge is the whole program; what the harness owns, what the model writes, when it may move, and what is left
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
+- 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6320,3 +6321,72 @@ revision, with the note written by the tool, as it does for speed; the person de
 every piece's request, and one case is not evidence that it does no harm elsewhere.
 (3) A counted place for `unsafe` helpers in the shim stays an open option for the
 person; this result did not need it.
+
+## 2026-12-15 — A revision the judge passed breaks the library's own tests: what the judge cannot see about memory
+
+**Seen.** The outside question was asked for the first time: does a project's OWN test
+suite pass on the Rust? cJSON has 163 test cases in 21 programs. 55 of them reach into
+`cJSON.c`'s private functions (every test includes the C file itself through
+`tests/common.h`), so they test the C whatever is linked; the other 107 use the public
+interface and were built against the Rust as a static library, with a stand-in for
+`common.h`, and run in the sandbox (`~/code/ruharness-test-downloads/cjson-libspike/`,
+`scripts/all.sh` repeats it).
+
+- The first Rust (the one accepted on 2026-12-14, which keeps its memory) passes all
+  107, the ten cases of `cJSON_Utils.c` (still C) running on top of it included.
+- The revision of 2026-12-14 (asked for with a hand-written note; the entry above
+  called it the better answer) and a second revision made today from the tool's own
+  note (`--steer-worth-knowing`, built this morning) were both passed by the judge on
+  the first turn. Both crash three of the test programs and print wrong text in
+  others: 95 of 107 as whole programs, and not the same cases from run to run.
+- One cause. Under the rules the Rust may not call C's `free`, so to release a string
+  it must know what it handed out: both revisions keep a table of every block, by
+  address. cJSON's header lets the caller release a printed string with plain
+  `free()`. The table then still holds that address, and the next block the system
+  puts there is freed while in use. With every `free(` in the tests turned into
+  `cJSON_free(`, both revisions pass everything.
+- Why the judge passed them: its test program releases only through `cJSON_free`, so
+  it never does what the tests do; the whole program on 229 real inputs did not hit it
+  either. The first Rust is right by being simple: it never touches a block again, and
+  on these systems Rust's own allocator is C's, so the caller's `free` just works.
+
+**What this changes.**
+1. The entry above concluded "the rules are not the wall they looked like". They are,
+   for memory that crosses to the C side: within them a model can release memory only
+   by keeping a record of it, and that record is wrong the moment the C side frees
+   something itself.
+2. The offered revision was asking for exactly that. Decided, and at a builder the same
+   day: the tool no longer asks a model to release memory. The note it writes covers
+   state kept per thread only, and tells the model to leave memory as it is; the memory
+   finding stays as information and says why no revision is offered; a revision that
+   stops keeping memory (a person can still ask for one with their own note) is shown
+   with a caution. The README's journey picture no longer accepts a revised try.
+3. The judge needs a second witness, and the project has one: its own tests. They
+   found in a second what 111,633 bytes of generated test output did not. "Run the
+   project's own tests on the Rust" becomes a step to design (the finish line a
+   library needs, asked for on 2026-12-14), with what this run showed it takes: the
+   map already lists the 21 test programs, but not that they include the C file, not
+   their data files, and the project's build statement (make) does not build them; a
+   test that includes the C file cannot judge the Rust until it is given the header
+   instead. The same question is being asked of cmark, a program whose tests are
+   scripts that take the program's path.
+4. The real fix for memory is to let a piece use C's own allocator, through a module
+   the tool owns and writes itself, the way pieces that read standard input already go
+   through one (2026-11-28). Then what the Rust hands out can be freed by either side,
+   no record is needed, and nodes can be freed too. Being proved by hand on cJSON
+   before anything is designed (`cjson-memspike/`): a Rust that passes the judge's
+   test program, the 107 cases with plain `free()`, and gives all memory back. What it
+   does to the promise that the model's Rust holds no `unsafe` (it can then free
+   twice, and only running it will show) is the trade-off to put to the person with
+   that result in hand. This is the "counted place for `unsafe`" left open on
+   2026-12-14, made concrete.
+
+**Rejected.** A rule in the note alone ("keep no record of memory handed out"): the
+judge still could not see whether the model kept it. Keeping the offer and trusting
+the green: two of two were wrong. Telling the generated test program to release
+memory in every way the header allows: worth doing when that request is next changed
+(it changes the request of every such piece, so not without runs), but it is a
+model's choice each time, and the project's own tests are not.
+
+**Revisit when.** The memory module is proved or disproved on cJSON; cmark's own tests
+have been run on its 18 Rust pieces.
