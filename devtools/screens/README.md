@@ -24,7 +24,9 @@ python3 -I devtools/screens/make.py \
   (`frames/`), and each snapshot as text.
 - `--out` (default `docs/img`), `--only journey cockpit` to make some.
 
-About three minutes: mapping cJSON compiles it twice, and the judge re-checks the finished copy.
+About three minutes for the journey: mapping cJSON compiles it twice, and the judge re-checks the
+finished copy. About three minutes for the cockpit: the judge re-checks cmark's 18 pieces one by one
+(5 to 10 s each here; allow up to 15 minutes on a slower computer).
 A picture that would show this computer's home folder or user name is refused.
 
 ## Check it without a cockpit

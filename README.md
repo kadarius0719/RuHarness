@@ -11,9 +11,9 @@ a judge runs the C and the Rust side by side and compares what they do.
 
 </div>
 
-<img src="docs/img/cockpit.svg" alt="The RuHarness cockpit in a terminal, on cmark: on the left the file tree with its 19 pieces, 18 of them carrying a Rust try and marked in amber to be checked again on this computer, the program's start last; on the right the card of the piece holding cmark's XML renderer, its Rust passed by the judge on six checks, made on another computer." width="100%">
+<img src="docs/img/cockpit.svg" alt="The RuHarness cockpit in a terminal, on cmark: on the left the file tree with its 19 pieces, 18 of them in Rust and ticked green as checked again by the judge on this computer, and the program's start last, marked ready; on the right the card of the piece holding cmark's XML renderer, its six checks passed." width="100%">
 
-<p align="center"><i>A real screen: cmark, the CommonMark reference program, opened on a new computer with 18 of its 19 pieces in Rust, each waiting for the judge to check it again here.</i></p>
+<p align="center"><i>A real screen: cmark, the CommonMark reference program, with 18 of its 19 pieces in Rust and checked by the judge on this computer; one to go, the program's start.</i></p>
 
 ## How it works
 
