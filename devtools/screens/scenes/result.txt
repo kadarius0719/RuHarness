@@ -1,8 +1,6 @@
 $ cargo build --release
-warning: crate `u_cJSON_rs` should have a snake case name
-  |
-  = help: convert the identifier to snake case: `u_c_json_rs`
-  = note: `#[warn(non_snake_case)]` (part of `#[warn(nonstandard_style)]`) on by default
+~ (two Compiling lines, naming this computer's folders)
+    Finished `release` profile [optimized] target(s) in 0.77s
 $ ./target/release/cjson-demo
 ~ ⋮  (the first 37 of its 48 lines)
 		"Latitude":	37.371991,

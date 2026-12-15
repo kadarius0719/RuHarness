@@ -11,9 +11,9 @@ a judge runs the C and the Rust side by side and compares what they do.
 
 </div>
 
-<img src="docs/img/cockpit.svg" alt="The RuHarness cockpit in a terminal, on cJSON: on the left the file tree with the project's two pieces, both marked done with a green tick; on the right the card of the piece holding cJSON.c, its 79 functions in Rust and the six checks the judge passed, each ticked green." width="100%">
+<img src="docs/img/cockpit.svg" alt="The RuHarness cockpit in a terminal, on cmark: on the left the file tree with its 19 pieces, 18 of them carrying a Rust try and marked in amber to be checked again on this computer, the program's start last; on the right the card of the piece holding cmark's XML renderer, its Rust passed by the judge on six checks, made on another computer." width="100%">
 
-<p align="center"><i>A real screen: cJSON, a C library the tool had never seen, with both of its pieces moved to Rust and checked.</i></p>
+<p align="center"><i>A real screen: cmark, the CommonMark reference program, opened on a new computer with 18 of its 19 pieces in Rust, each waiting for the judge to check it again here.</i></p>
 
 ## How it works
 
@@ -31,7 +31,7 @@ flowchart LR
     H --> I([A Rust program<br/>cargo build])
 ```
 
-<img src="docs/img/journey.svg" alt="An animation of the cockpit, seven screens in turn: cJSON opened for the first time; mapped, 47 programs found and whether each links; its own program picked and accepted; the plan cutting it into two pieces; both pieces in Rust and checked by the judge; the whole program compared with the C on 229 real inputs, all agreeing; and the Rust program written out to a folder of its own." width="100%">
+<img src="docs/img/journey.svg" alt="An animation of the cockpit, eight screens in turn: cJSON opened for the first time; mapped, its one program found and the tests set aside; asked how it is built, with nothing to add; its program accepted; the plan cutting it into two pieces, the program's start last; both pieces in Rust and checked, with a line on what is worth knowing; the whole program compared with the C on 229 real inputs, all agreeing, with a note that the program does not read its input, so they show one behaviour; and the Rust program written out to a folder of its own." width="100%">
 
 | | |
 |---|---|

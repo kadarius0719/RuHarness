@@ -1,38 +1,26 @@
-# The cockpit on a finished project: cJSON after the whole journey (the
-# project given as --project done=DIR), both pieces in Rust. The cursor rests
-# on the library's piece: its card lists every check the judge passed.
+# The cockpit on cmark, far along (the project given as --project cmark=DIR,
+# tool t-src-main): 18 of its 19 pieces in Rust, the program's start left.
+# The copy is adopted here, so each piece's last check was made elsewhere:
+# the tree says so (⚠) until the judge checks it again on this computer.
+# No re-check is run: the picture shows the copy as it is opened.
 picture  cockpit.svg
-title    "harness-tui · cjson"
-label    "The RuHarness cockpit on cJSON, a C library: on the left the file tree with its two pieces, both marked done; on the right the card of the piece holding cJSON.c, its 79 functions in Rust, with every check the judge ran passed."
+title    "harness-tui · cmark"
+label    "The RuHarness cockpit on cmark, the CommonMark reference program: on the left its 19 pieces, 18 in Rust and marked to be checked again on this computer, the program's start last; on the right the card of the XML renderer's piece, its Rust passed by the judge on six checks."
 size     100 30
 
 home                       # paths the cockpit shows as ~/… stay neutral
-copy     done cjson
+copy     cmark cmark
 start
-wait     "Adopt this folder?"
+wait     "Adopt this folder?" --timeout 60
 type     y
 key      Enter
-wait     "Open tool t-test" --timeout 120
-key      Space
-wait     "Pieces (2)"
-# Adopted results were made elsewhere: the judge checks each piece again
-# here, from each piece's menu (Enter, then its first line).
-key      Down 2
-wait     "79 exported functions"
-key      Enter
-wait     "Re-check with the judge"
-key      Enter
-wait     "Run  y"
-key      y
-wait     "u-cJSON — GREEN" --timeout 600
+wait     "Open tool t-src-main" --timeout 60
+key      Down              # the program's row: its card says 18 of 19 in Rust
+key      Space             # open it
+wait     "Pieces (19)" --timeout 60
 key      Down
-wait     "1 exported function in 1 file — test.c"
-key      Enter
-wait     "Re-check with the judge"
-key      Enter
-wait     "Run  y"
-key      y
-wait     "u-test — GREEN" --timeout 600
-key      Up
-wait     "79 exported functions"
+key      Right             # unfold the pieces
+wait     "u-main"
+key      Down 18           # the last piece in Rust: the XML renderer
+wait     "src/xml.c"
 snap

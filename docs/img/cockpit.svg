@@ -1,113 +1,147 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 594" width="864" height="594" role="img" aria-label="The RuHarness cockpit on cJSON, a C library: on the left the file tree with its two pieces, both marked done; on the right the card of the piece holding cJSON.c, its 79 functions in Rust, with every check the judge ran passed." xml:space="preserve">
-<style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;font-size:14px;white-space:pre}.s{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif}.c0{fill:#1e1e1e}.c1{fill:#5fafff}.c2{fill:#d0d0d0}.c3{fill:#a8a8a8}.c4{fill:#bcbcbc}.c5{fill:#87d787}.c6{fill:#5fd7ff}.c7{fill:#d787d7}.b{font-weight:700}.i{font-style:italic}.d{opacity:.6}</style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 594" width="864" height="594" role="img" aria-label="The RuHarness cockpit on cmark, the CommonMark reference program: on the left its 19 pieces, 18 in Rust and marked to be checked again on this computer, the program's start last; on the right the card of the XML renderer's piece, its Rust passed by the judge on six checks." xml:space="preserve">
+<style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;font-size:14px;white-space:pre}.s{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif}.c0{fill:#1e1e1e}.c1{fill:#5fafff}.c2{fill:#d0d0d0}.c3{fill:#a8a8a8}.c4{fill:#bcbcbc}.c5{fill:#ffaf00}.c6{fill:#5fd7ff}.c7{fill:#87d787}.b{font-weight:700}.i{font-style:italic}.d{opacity:.6}</style>
 <rect x="0.5" y="0.5" width="863" height="593" rx="10" fill="#2d2d2d" stroke="#4a4a4a"/>
 <path d="M1 30H863V584A9 9 0 0 1 854 593H10A9 9 0 0 1 1 584Z" fill="#1e1e1e"/>
 <circle cx="18" cy="15.0" r="6" fill="#ff5f57"/>
 <circle cx="38" cy="15.0" r="6" fill="#febc2e"/>
 <circle cx="58" cy="15.0" r="6" fill="#28c840"/>
-<text x="432" y="19.5" text-anchor="middle" class="s" font-size="13" fill="#a8a8a8">harness-tui · cjson</text>
+<text x="432" y="19.5" text-anchor="middle" class="s" font-size="13" fill="#a8a8a8">harness-tui · cmark</text>
 <rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
 <rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
-<rect x="20.4" y="114" width="50.4" height="18" fill="#a8a8a8"/>
-<rect x="70.8" y="114" width="16.8" height="18" fill="#87d787"/>
-<rect x="87.6" y="114" width="134.4" height="18" fill="#d0d0d0"/>
-<rect x="222" y="114" width="33.6" height="18" fill="#bcbcbc"/>
+<rect x="20.4" y="420" width="50.4" height="18" fill="#a8a8a8"/>
+<rect x="70.8" y="420" width="16.8" height="18" fill="#ffaf00"/>
+<rect x="87.6" y="420" width="92.4" height="18" fill="#d0d0d0"/>
+<rect x="180" y="420" width="75.6" height="18" fill="#bcbcbc"/>
 <path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
 <path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
 <text x="28.8" y="55.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0 b">Files</text>
-<text x="289.2" y="55.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c1 b">u-cJSON · done</text>
+<text x="289.2" y="55.32" textLength="193.2" lengthAdjust="spacingAndGlyphs" class="c1 b">u-xml · needs attention</text>
 <text x="37.2" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">◂</text>
 <text x="54" y="73.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c2">Back to the project view</text>
 <text x="280.8" y="73.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">Step 8 of 8:</text>
 <text x="390" y="73.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Accept Rust</text>
 <text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▾</text>
-<text x="37.2" y="91.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c2 b">cjson · tool t-test</text>
-<text x="222" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">✓</text>
-<text x="230.4" y="91.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c4">2/2</text>
-<text x="280.8" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="297.6" y="91.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2 b">u-cJSON</text>
-<text x="364.8" y="91.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c2">done</text>
+<text x="37.2" y="91.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2 b">cmark · …rc-main</text>
+<text x="180" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">⚠</text>
+<text x="188.4" y="91.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c4">19</text>
+<text x="213.6" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">✓</text>
+<text x="222" y="91.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">0/19</text>
+<text x="280.8" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="297.6" y="91.32" textLength="487.2" lengthAdjust="spacingAndGlyphs" class="c5">u-xml needs attention: its last check was not made on this</text>
 <text x="37.2" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▾</text>
-<text x="54" y="109.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">Pieces (2)</text>
-<text x="280.8" y="109.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6 b">Next:</text>
-<text x="331.2" y="109.32" textLength="470.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Accept the changed try a-16c4 — the judge found the same</text>
-<text x="54" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">▸</text>
-<text x="70.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">✓</text>
-<text x="87.6" y="127.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c0 b">u-cJSON         done</text>
-<text x="280.8" y="127.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2 b">behaviour</text>
-<text x="364.8" y="127.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c3">— press Space</text>
+<text x="54" y="109.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Pieces (19)</text>
+<text x="280.8" y="109.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c5">computer</text>
+<text x="54" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="127.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-cma…type</text>
+<text x="180" y="127.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="280.8" y="127.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6 b">Next:</text>
+<text x="331.2" y="127.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2 b">Its last check was not made on this computer — Re-check with</text>
 <text x="54" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
-<text x="70.8" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="87.6" y="145.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-test</text>
-<text x="222" y="145.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">done</text>
-<text x="54" y="163.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
-<text x="129.6" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c3">(none yet)</text>
-<text x="280.8" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">This piece</text>
-<text x="54" y="181.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
-<text x="104.4" y="181.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c3">— not set up</text>
-<text x="297.6" y="181.32" textLength="344.4" lengthAdjust="spacingAndGlyphs" class="c2">79 exported functions in 1 file — cJSON.c</text>
-<text x="54" y="199.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
-<text x="112.8" y="199.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c5">— all agree</text>
-<text x="54" y="217.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c1 b">Program</text>
-<text x="121.2" y="217.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c5">— written</text>
-<text x="280.8" y="217.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c1 b">Where it stands</text>
-<text x="37.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
-<text x="54" y="235.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c4">fuzzing/</text>
-<text x="297.6" y="235.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c3">Its Rust: from try a-5043 · the judge says green, up to date</text>
-<text x="37.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
-<text x="54" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c4">tests/</text>
-<text x="297.6" y="253.32" textLength="512.4" lengthAdjust="spacingAndGlyphs" class="c2">Its changed try a-16c4 passed every check — it waits for your</text>
-<text x="37.2" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
-<text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="70.8" y="271.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.c</text>
-<text x="222" y="271.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">done</text>
-<text x="297.6" y="271.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">Accept</text>
-<text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">·</text>
-<text x="70.8" y="289.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.h</text>
-<text x="205.2" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c4">header</text>
+<text x="70.8" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="145.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-buffer</text>
+<text x="180" y="145.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="280.8" y="145.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2 b">the judge</text>
+<text x="364.8" y="145.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c3">— press Space</text>
+<text x="54" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-hou…ef_e</text>
+<text x="180" y="163.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="54" y="181.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="181.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="181.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-hou…ml_e</text>
+<text x="180" y="181.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="280.8" y="181.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">This piece</text>
+<text x="54" y="199.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="199.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="199.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-node</text>
+<text x="180" y="199.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="297.6" y="199.32" textLength="344.4" lengthAdjust="spacingAndGlyphs" class="c2">1 exported function in 1 file — src/xml.c</text>
+<text x="54" y="217.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="217.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="217.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-iterator</text>
+<text x="180" y="217.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="54" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="235.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-scanners</text>
+<text x="180" y="235.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="280.8" y="235.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c1 b">Where it stands</text>
+<text x="54" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-html</text>
+<text x="180" y="253.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="297.6" y="253.32" textLength="520.8" lengthAdjust="spacingAndGlyphs" class="c3">The judge's last check: green, but not made on this computer ·</text>
+<text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="271.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-utf8</text>
+<text x="180" y="271.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="297.6" y="271.32" textLength="470.4" lengthAdjust="spacingAndGlyphs" class="c3">its Rust from try a-bf13, written by a model in the chat</text>
+<text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="289.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-hou…ml_u</text>
+<text x="180" y="289.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
 <text x="297.6" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Tries:</text>
-<text x="356.4" y="289.32" textLength="386.4" lengthAdjust="spacingAndGlyphs" class="c2">2 — 2 green (listed under its row in the tree)</text>
-<text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">⊖</text>
-<text x="70.8" y="307.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">cJSON_Utils.c</text>
-<text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">⊖</text>
-<text x="70.8" y="325.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">cJSON_Utils.h</text>
+<text x="356.4" y="289.32" textLength="386.4" lengthAdjust="spacingAndGlyphs" class="c2">1 — 1 green (listed under its row in the tree)</text>
+<text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="307.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-inl…nces</text>
+<text x="180" y="307.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="325.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-blocks</text>
+<text x="180" y="325.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
 <text x="280.8" y="325.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Checks</text>
-<text x="348" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="364.8" y="325.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c5">same exports</text>
-<text x="482.4" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="499.2" y="325.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c5">allowed calls only</text>
-<text x="667.2" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="684" y="325.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c5">test program shape</text>
-<text x="37.2" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
-<text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="70.8" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">test.c</text>
-<text x="222" y="343.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">done</text>
-<text x="348" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="364.8" y="343.32" textLength="142.8" lengthAdjust="spacingAndGlyphs" class="c5">same outputs as C</text>
-<text x="524.4" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="541.2" y="343.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c5">whole program ×3</text>
-<text x="692.4" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="709.2" y="343.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c5">sanitizers</text>
-<text x="54" y="361.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c7">skipped folder .github:…</text>
-<text x="280.8" y="379.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c1 b">Functions (79)</text>
-<text x="415.2" y="379.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c3">lines of C</text>
-<text x="297.6" y="397.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddArrayToObject</text>
-<text x="642" y="397.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c3">11</text>
-<text x="297.6" y="415.32" textLength="176.4" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddBoolToObject</text>
-<text x="642" y="415.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c3">11</text>
-<text x="297.6" y="433.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddFalseToObject</text>
-<text x="642" y="433.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c3">11</text>
-<text x="297.6" y="451.32" textLength="243.6" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddItemReferenceToArray</text>
-<text x="650.4" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">9</text>
-<text x="297.6" y="469.32" textLength="252" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddItemReferenceToObject</text>
-<text x="650.4" y="469.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">9</text>
-<text x="297.6" y="487.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddItemToArray</text>
-<text x="650.4" y="487.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">4</text>
-<text x="297.6" y="505.32" textLength="176.4" lengthAdjust="spacingAndGlyphs" class="c2">cJSON_AddItemToObject</text>
-<text x="650.4" y="505.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">4</text>
-<text x="20.4" y="541.32" textLength="546" lengthAdjust="spacingAndGlyphs" class="c4">Ready. Last: Re-check u-test — GREEN — all 4 checks passed (23 s)</text>
-<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
-<text x="20.4" y="559.32" textLength="680.4" lengthAdjust="spacingAndGlyphs" class="c4">u-cJSON: one piece of the program; its Rust is done and passed the judge's check.</text>
+<text x="348" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✓</text>
+<text x="364.8" y="325.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c7">same exports</text>
+<text x="482.4" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✓</text>
+<text x="499.2" y="325.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c7">allowed calls only</text>
+<text x="667.2" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✓</text>
+<text x="684" y="325.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c7">test program shape</text>
+<text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="343.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cmark</text>
+<text x="180" y="343.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="348" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✓</text>
+<text x="364.8" y="343.32" textLength="142.8" lengthAdjust="spacingAndGlyphs" class="c7">same outputs as C</text>
+<text x="524.4" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✓</text>
+<text x="541.2" y="343.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c7">whole program ×3</text>
+<text x="692.4" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✓</text>
+<text x="709.2" y="343.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c7">sanitizers</text>
+<text x="54" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="361.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-render</text>
+<text x="180" y="361.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="54" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="379.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-com…mark</text>
+<text x="180" y="379.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="280.8" y="379.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c1 b">Functions (1)</text>
+<text x="406.8" y="379.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c3">lines of C</text>
+<text x="54" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="397.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-latex</text>
+<text x="180" y="397.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="297.6" y="397.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">cmark_render_xml</text>
+<text x="440.4" y="397.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c3">21</text>
+<text x="54" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3">▸</text>
+<text x="70.8" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="87.6" y="415.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">u-man</text>
+<text x="180" y="415.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">attention</text>
+<text x="54" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">▸</text>
+<text x="70.8" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">⚠</text>
+<text x="87.6" y="433.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c0 b">u-xml      attention</text>
+<text x="280.8" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">▸</text>
+<text x="297.6" y="433.32" textLength="319.2" lengthAdjust="spacingAndGlyphs" class="c2">C source (Tab to the View, then Enter)</text>
+<text x="70.8" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">◈</text>
+<text x="87.6" y="451.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-main</text>
+<text x="213.6" y="451.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c4">ready</text>
+<text x="54" y="469.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
+<text x="129.6" y="469.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c3">(none yet)</text>
+<text x="54" y="487.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
+<text x="104.4" y="487.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c3">— not set up</text>
+<text x="54" y="505.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
+<text x="112.8" y="505.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c3">— not run</text>
+<text x="20.4" y="541.32" textLength="411.6" lengthAdjust="spacingAndGlyphs" class="c4">u-xml: one piece of the program; needs attention.</text>
 <text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
 <text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c3">next step</text>
 <text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>

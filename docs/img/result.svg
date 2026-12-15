@@ -1,34 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880.8 432" width="880.8" height="432" role="img" aria-label="A terminal in the written-out folder: cargo build --release, then the Rust program runs and prints JSON; compared with what the C program printed, the output is the same, byte for byte." xml:space="preserve">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880.8 396" width="880.8" height="396" role="img" aria-label="A terminal in the written-out folder: cargo build --release, then the Rust program runs and prints JSON; compared with what the C program printed, the output is the same, byte for byte." xml:space="preserve">
 <style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;font-size:14px;white-space:pre}.s{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif}.c0{fill:#87d787}.c1{fill:#d0d0d0}.c2{fill:#bcbcbc}.b{font-weight:700}.i{font-style:italic}.d{opacity:.6}</style>
-<rect x="0.5" y="0.5" width="879.8" height="431" rx="10" fill="#2d2d2d" stroke="#4a4a4a"/>
-<path d="M1 30H879.8V422A9 9 0 0 1 870.8 431H10A9 9 0 0 1 1 422Z" fill="#1e1e1e"/>
+<rect x="0.5" y="0.5" width="879.8" height="395" rx="10" fill="#2d2d2d" stroke="#4a4a4a"/>
+<path d="M1 30H879.8V386A9 9 0 0 1 870.8 395H10A9 9 0 0 1 1 386Z" fill="#1e1e1e"/>
 <circle cx="18" cy="15.0" r="6" fill="#ff5f57"/>
 <circle cx="38" cy="15.0" r="6" fill="#febc2e"/>
 <circle cx="58" cy="15.0" r="6" fill="#28c840"/>
 <text x="440.4" y="19.5" text-anchor="middle" class="s" font-size="13" fill="#a8a8a8">cjson-rust — the program in Rust</text>
 <text x="12" y="55.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">$</text>
 <text x="28.8" y="55.32" textLength="176.4" lengthAdjust="spacingAndGlyphs" class="c1 b">cargo build --release</text>
-<text x="12" y="73.32" textLength="478.8" lengthAdjust="spacingAndGlyphs" class="c1">warning: crate `u_cJSON_rs` should have a snake case name</text>
-<text x="28.8" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">|</text>
-<text x="28.8" y="109.32" textLength="495.6" lengthAdjust="spacingAndGlyphs" class="c1">= help: convert the identifier to snake case: `u_c_json_rs`</text>
-<text x="28.8" y="127.32" textLength="722.4" lengthAdjust="spacingAndGlyphs" class="c1">= note: `#[warn(non_snake_case)]` (part of `#[warn(nonstandard_style)]`) on by default</text>
-<text x="12" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">$</text>
-<text x="28.8" y="145.32" textLength="226.8" lengthAdjust="spacingAndGlyphs" class="c1 b">./target/release/cjson-demo</text>
-<text x="12" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 i">⋮</text>
-<text x="37.2" y="163.32" textLength="252" lengthAdjust="spacingAndGlyphs" class="c2 i">(the first 37 of its 48 lines)</text>
-<text x="146.4" y="181.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Latitude&quot;:     37.371991,</text>
-<text x="146.4" y="199.32" textLength="210" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Longitude&quot;:    -122.026,</text>
-<text x="146.4" y="217.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Address&quot;:      &quot;&quot;,</text>
-<text x="146.4" y="235.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">&quot;City&quot;: &quot;SUNNYVALE&quot;,</text>
-<text x="146.4" y="253.32" textLength="176.4" lengthAdjust="spacingAndGlyphs" class="c1">&quot;State&quot;:        &quot;CA&quot;,</text>
-<text x="146.4" y="271.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Zip&quot;:  &quot;94085&quot;,</text>
-<text x="146.4" y="289.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Country&quot;:      &quot;US&quot;</text>
-<text x="79.2" y="307.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c1">}]</text>
-<text x="12" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">{</text>
-<text x="79.2" y="343.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">&quot;number&quot;:       null</text>
-<text x="12" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">}</text>
-<text x="12" y="379.32" textLength="411.6" lengthAdjust="spacingAndGlyphs" class="c2 i">out_c.txt: what the C program printed (873 bytes)</text>
-<text x="12" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">$</text>
-<text x="28.8" y="397.32" textLength="831.6" lengthAdjust="spacingAndGlyphs" class="c1 b">./target/release/cjson-demo | cmp - out_c.txt &amp;&amp; echo &quot;same output as the C program, byte for byte&quot;</text>
-<text x="12" y="415.32" textLength="361.2" lengthAdjust="spacingAndGlyphs" class="c0 b">same output as the C program, byte for byte</text>
+<text x="12" y="73.32" textLength="445.2" lengthAdjust="spacingAndGlyphs" class="c2 i">(two Compiling lines, naming this computer's folders)</text>
+<text x="45.6" y="91.32" textLength="478.8" lengthAdjust="spacingAndGlyphs" class="c1">Finished `release` profile [optimized] target(s) in 0.77s</text>
+<text x="12" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">$</text>
+<text x="28.8" y="109.32" textLength="226.8" lengthAdjust="spacingAndGlyphs" class="c1 b">./target/release/cjson-demo</text>
+<text x="12" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 i">⋮</text>
+<text x="37.2" y="127.32" textLength="252" lengthAdjust="spacingAndGlyphs" class="c2 i">(the first 37 of its 48 lines)</text>
+<text x="146.4" y="145.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Latitude&quot;:     37.371991,</text>
+<text x="146.4" y="163.32" textLength="210" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Longitude&quot;:    -122.026,</text>
+<text x="146.4" y="181.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Address&quot;:      &quot;&quot;,</text>
+<text x="146.4" y="199.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">&quot;City&quot;: &quot;SUNNYVALE&quot;,</text>
+<text x="146.4" y="217.32" textLength="176.4" lengthAdjust="spacingAndGlyphs" class="c1">&quot;State&quot;:        &quot;CA&quot;,</text>
+<text x="146.4" y="235.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Zip&quot;:  &quot;94085&quot;,</text>
+<text x="146.4" y="253.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">&quot;Country&quot;:      &quot;US&quot;</text>
+<text x="79.2" y="271.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c1">}]</text>
+<text x="12" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">{</text>
+<text x="79.2" y="307.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">&quot;number&quot;:       null</text>
+<text x="12" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">}</text>
+<text x="12" y="343.32" textLength="411.6" lengthAdjust="spacingAndGlyphs" class="c2 i">out_c.txt: what the C program printed (873 bytes)</text>
+<text x="12" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">$</text>
+<text x="28.8" y="361.32" textLength="831.6" lengthAdjust="spacingAndGlyphs" class="c1 b">./target/release/cjson-demo | cmp - out_c.txt &amp;&amp; echo &quot;same output as the C program, byte for byte&quot;</text>
+<text x="12" y="379.32" textLength="361.2" lengthAdjust="spacingAndGlyphs" class="c0 b">same output as the C program, byte for byte</text>
 </svg>
