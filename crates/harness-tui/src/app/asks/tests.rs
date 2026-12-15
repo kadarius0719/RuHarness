@@ -991,6 +991,14 @@ fn an_answer_in_parts_is_held_then_asked_whole() {
         assert!(wait_denial(&log, rid).contains(&held_now), "{rid}");
         assert_eq!(held(&a), 2, "{rid}");
     }
+    // A part out of step is said plainly, not as a refused request: a plan
+    // run does not give the piece up over a slip in the numbering.
+    let said = transcript(&mut a);
+    assert!(
+        said.contains("a part of the chat's answer: 2 parts"),
+        "{said}"
+    );
+    assert!(!said.contains("refused: 2 parts"), "{said}");
     ask(&mut a, "r4", "harness_answer", part(None, three, false));
     assert!(wait_denial(&log, "r4").contains(
         "2 parts of this reply are held: send the last as part 3, or pass part 1 to send the \

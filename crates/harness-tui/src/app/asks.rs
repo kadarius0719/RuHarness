@@ -210,6 +210,10 @@ enum AnswerPart {
     Held(String, u64, usize),
     /// The last call: the whole answer; `fresh` when it starts it over.
     Whole(String, bool),
+    /// A part out of step (a wrong number, an empty part, too long): the
+    /// sentence that says what is held and what to send. The chat sends
+    /// the right part next; nothing is wrong with the piece.
+    OutOfStep(String),
 }
 
 /// A chat act's outcome, waiting for the first read after its reap.
@@ -564,6 +568,14 @@ impl App {
         if tool == "harness_answer" {
             match self.chat_answer_part(gen, input, model.as_deref()) {
                 Err(why) => return self.chat_refused(gen, &request_id, why),
+                Ok(AnswerPart::OutOfStep(why)) => {
+                    // Refused, and the chat hears what to send; but a slip
+                    // in the numbering is not the piece's trouble, so a
+                    // plan run does not give the piece up over it.
+                    self.chat.deny(&request_id, &refused(&why));
+                    self.chat_line(T::Dim, format!("a part of the chat's answer: {why}"));
+                    return;
+                }
                 Ok(AnswerPart::Held(result, parts, bytes)) => {
                     self.chat.deny(&request_id, &result);
                     self.chat_line(
@@ -704,7 +716,11 @@ impl App {
         let need = |key: &str| arg(input, key).ok_or_else(|| format!("`{key}` is missing"));
         let (unit, key, text) = (need("unit")?, need("request_key")?, need("text")?);
         self.chat_continue_check(gen, unit, attempt, key, &model)?;
-        match crate::parts::step(&held, more, part, text, MAX_ANSWER_BYTES)? {
+        let step = match crate::parts::step(&held, more, part, text, MAX_ANSWER_BYTES) {
+            Ok(step) => step,
+            Err(why) => return Ok(AnswerPart::OutOfStep(why)),
+        };
+        match step {
             crate::parts::Step::Hold(held) => {
                 let result = json!({
                     "held": {"parts": held.parts, "bytes": held.text.len()},
