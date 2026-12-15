@@ -27,6 +27,7 @@
 
 use harness_core::config;
 use harness_core::text::safe_line;
+pub use harness_oracle::projectmap::groups::Group;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -177,6 +178,16 @@ impl Offered {
         }
     }
 
+    /// The group its row is in (harness-oracle's one rule): a program by
+    /// the map's guess, a library by its first file's folder.
+    pub fn group(&self) -> Group {
+        if self.kind == "library" {
+            Group::of_path(&self.path)
+        } else {
+            Group::of_word(&self.kind_guess)
+        }
+    }
+
     /// A `main` program or a library: what `accept` takes.
     pub fn acceptable(&self) -> bool {
         self.kind == "main" || self.kind == "library"
@@ -307,6 +318,27 @@ impl MapView {
         self.offered.iter().find(|o| o.id == id)
     }
 
+    /// What group `g` holds: its programs, its files that did not compile
+    /// and its libraries, each in the map's order.
+    pub fn group(&self, g: Group) -> GroupView<'_> {
+        let of = |library: bool| {
+            self.offered
+                .iter()
+                .filter(|o| (o.kind == "library") == library && o.group() == g)
+                .collect()
+        };
+        GroupView {
+            programs: of(false),
+            not_compiled: self
+                .not_compiled
+                .iter()
+                .filter(|p| Group::of_path(p) == g)
+                .map(String::as_str)
+                .collect(),
+            libraries: of(true),
+        }
+    }
+
     /// Why `path` did not compile, when the map says.
     pub fn failure(&self, path: &str) -> Option<&Failure> {
         self.failures.get(path)
@@ -376,6 +408,45 @@ impl MapView {
         }
         lines.push("Map the project again.".into());
         lines
+    }
+}
+
+/// What one group of the map holds ([`MapView::group`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupView<'a> {
+    /// Its programs (fuzzers and drivers too).
+    pub programs: Vec<&'a Offered>,
+    /// Its files holding a `main` that did not compile, by path.
+    pub not_compiled: Vec<&'a str>,
+    /// Its libraries.
+    pub libraries: Vec<&'a Offered>,
+}
+
+impl GroupView<'_> {
+    /// Its programs and files that did not compile, counted as the title
+    /// counts programs.
+    pub fn program_count(&self) -> usize {
+        self.programs.len() + self.not_compiled.len()
+    }
+
+    /// Nothing in it.
+    pub fn is_empty(&self) -> bool {
+        self.program_count() + self.libraries.len() == 0
+    }
+
+    /// Where its files are: `tests/ and fuzzing/`.
+    pub fn folders(&self) -> String {
+        let paths = self
+            .programs
+            .iter()
+            .chain(&self.libraries)
+            .map(|o| o.path.as_str())
+            .chain(self.not_compiled.iter().copied());
+        let folders: Vec<String> = harness_oracle::projectmap::groups::first_folders(paths)
+            .iter()
+            .map(|f| safe_line(f))
+            .collect();
+        and_list(&folders)
     }
 }
 

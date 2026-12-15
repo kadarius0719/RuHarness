@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::menu::Action;
-use crate::project::{HeldSet, Offered, State};
+use crate::project::{Group, HeldSet, Offered, State};
 
 /// The project's folder name (never the full path).
 pub fn folder(app: &App) -> String {
@@ -28,6 +28,13 @@ pub fn node_name(app: &App, sel: &Selection) -> String {
         Selection::Program(id) | Selection::Tool(id) => id.clone(),
         Selection::NotCompiled(path) => display::line(path),
         Selection::ProjectHome => "◂ Back to the project view".into(),
+        Selection::ProjectGroup(g) => {
+            let n = map.map_or(0, |m| {
+                let v = m.group(*g);
+                v.program_count() + v.libraries.len()
+            });
+            format!("{} ({n})", g.title())
+        }
         _ => String::new(),
     }
 }
@@ -39,12 +46,23 @@ pub fn title(app: &App) -> String {
         Some(Err(_)) => "its map cannot be read".to_string(),
         Some(Ok(None)) | None => "not mapped yet".to_string(),
         Some(Ok(Some(m))) => {
-            let programs =
-                m.offered.iter().filter(|o| o.kind != "library").count() + m.not_compiled.len();
-            format!(
-                "{programs} program{} found",
-                if programs == 1 { "" } else { "s" }
-            )
+            // The likely programs, then how many sit in each folded group
+            // (its libraries left out, as here they always were).
+            let likely = m.group(Group::Likely).program_count();
+            let mut parts = vec![format!(
+                "{likely} program{}",
+                if likely == 1 { "" } else { "s" }
+            )];
+            for g in Group::FOLDED {
+                let n = m.group(g).program_count();
+                if n > 0 {
+                    parts.push(format!("{n} in {}", g.plural()));
+                }
+            }
+            if parts.len() == 1 {
+                parts[0].push_str(" found");
+            }
+            parts.join(" · ")
         }
     };
     format!(" {} ", display::line(&format!("{} · {state}", folder(app))))
@@ -83,6 +101,12 @@ pub const STATE_GLOSSES: &[(&str, &str)] = &[
         "the map could not tell every file it needs.",
     ),
 ];
+
+/// What the folded rows are, for the help: the project's own tests,
+/// examples and benchmarks, by the folder a file sits in.
+pub const GROUPS_WORDS: &str = "▸ Tests, Examples, Benchmarks: the programs in the project's \
+     test, example and benchmark folders, folded into one row each; Enter or → opens one, ← \
+     folds it.";
 
 /// The gloss of a program that did not compile or link.
 const FAILED_GLOSS: &str =
@@ -141,7 +165,15 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
         return;
     };
     let sel = app.selection.clone();
+    // A row in a folded group says so first: it can be left alone.
+    if let Some(line) = in_group_line(app, &sel) {
+        lines.extend(wrapped(&line, width, label_role()));
+    }
     match (&sel, &p.map) {
+        (Selection::ProjectGroup(g), Ok(Some(m))) => {
+            group_card(app, m, *g, width, lines);
+            return;
+        }
         (Selection::Program(id), Ok(Some(m))) => match m.get(id) {
             Some(o) => program_card(app, o, width, lines),
             None => return,
@@ -193,6 +225,116 @@ fn card(app: &App, width: usize, lines: &mut Vec<Line<'static>>) {
             lines.extend(wrapped(FAILED_GLOSS, width, label_role()));
         }
     }
+}
+
+/// The first line of the card of a row in a folded group, unless it is
+/// accepted (the person picked it): where it sits, and that it can be left
+/// alone.
+pub fn in_group_line(app: &App, sel: &Selection) -> Option<String> {
+    let g = app.project_group_of(sel).filter(|g| *g != Group::Likely)?;
+    if let Selection::Program(id) = sel {
+        if app.project_tools().contains(id) {
+            return None;
+        }
+    }
+    let path = match sel {
+        Selection::Program(id) => app.project_offered(id)?.path.clone(),
+        Selection::NotCompiled(path) => path.clone(),
+        _ => return None,
+    };
+    let folder = path.split_once('/').map_or("", |(first, _)| first);
+    Some(format!(
+        "It sits in {} {} folder ({}/); leave it alone unless it is the program you want to move.",
+        article(g.folder_kind()),
+        g.folder_kind(),
+        display::line(folder)
+    ))
+}
+
+/// "a" or "an" before `word`.
+fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
+/// What a folded group means, in its card's words.
+fn group_meaning(g: Group) -> &'static str {
+    match g {
+        Group::Tests => "These are the project's own tests, not the program to move.",
+        Group::Examples => {
+            "These are the project's examples: leave them alone unless one is the program you \
+             want to move."
+        }
+        Group::Benchmarks => "These are the project's benchmarks, not the program to move.",
+        Group::Likely => "",
+    }
+}
+
+/// When the map found no program outside the folded groups: what that
+/// means, on the card of the group that starts open.
+pub const LOOKS_LIKE_A_LIBRARY: &str = "No program outside the test and example folders: this \
+     looks like a library. To move a library, pick a small program that uses it; one of its \
+     tests will do.";
+
+/// The card of a folded group's row: what is in it, counted, where it is,
+/// that it can be left alone, and what Enter does.
+fn group_card(
+    app: &App,
+    m: &crate::project::MapView,
+    g: Group,
+    width: usize,
+    lines: &mut Vec<Line<'static>>,
+) {
+    let view = m.group(g);
+    let open = app.expansion.is_open(&Selection::ProjectGroup(g));
+    lines.extend(wrapped(
+        &node_name(app, &Selection::ProjectGroup(g)),
+        width,
+        bold(),
+    ));
+    if app.project_open_group() == Some(g) {
+        lines.extend(wrapped(LOOKS_LIKE_A_LIBRARY, width, Style::default()));
+        lines.push(Line::from(""));
+    }
+    let n = view.program_count();
+    let libraries = view.libraries.len();
+    let kind = g.folder_kind();
+    let mut what = if n > 0 {
+        let counts = app.group_counts(&view, 0, true);
+        format!(
+            "{n} program{} in {kind} folders ({}): {}.",
+            if n == 1 { "" } else { "s" },
+            view.folders(),
+            counts.join(", ")
+        )
+    } else {
+        format!(
+            "{libraries} librar{} in {kind} folders ({}).",
+            if libraries == 1 { "y" } else { "ies" },
+            view.folders()
+        )
+    };
+    if n > 0 && libraries > 0 {
+        what.push_str(&format!(
+            " It holds {libraries} librar{} too.",
+            if libraries == 1 { "y" } else { "ies" }
+        ));
+    }
+    lines.extend(wrapped(&what, width, Style::default()));
+    lines.extend(wrapped(group_meaning(g), width, Style::default()));
+    lines.push(Line::from(""));
+    lines.extend(wrapped(
+        if open {
+            "Enter folds the list."
+        } else {
+            "Enter opens the list."
+        },
+        width,
+        Style::default(),
+    ));
 }
 
 /// The heading of a file's way out, on its pane and its card.

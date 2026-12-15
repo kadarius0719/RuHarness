@@ -11,7 +11,7 @@
 use super::{notice, os, Act, App, Config, Focus, Menu, Mode, Pending};
 use crate::menu::{item, Action, Item};
 use crate::next::Advice;
-use crate::project::{self, MapView, Offered, State};
+use crate::project::{self, Group, MapView, Offered, State};
 use crate::tree::{Row, RowKind, Selection};
 use harness_core::text::safe_line;
 use std::collections::BTreeMap;
@@ -338,6 +338,16 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// A file holding a `main` that did not compile: a program's row.
+fn failed(depth: usize, path: &str) -> Row {
+    Row {
+        depth,
+        kind: RowKind::Failed(Selection::NotCompiled(path.to_string())),
+        expandable: false,
+        open: false,
+    }
+}
+
 fn node(depth: usize, sel: Selection) -> Row {
     Row {
         depth,
@@ -422,6 +432,12 @@ impl App {
         }
         self.rebuild_rows();
         if crate::tree::row_of(&self.rows, &self.selection).is_none() {
+            // A row folded away is shown again (its group opened).
+            let sel = self.selection.clone();
+            self.reveal_project_row(&sel);
+            self.rebuild_rows();
+        }
+        if crate::tree::row_of(&self.rows, &self.selection).is_none() {
             self.select_first_project_row();
         }
     }
@@ -450,7 +466,6 @@ impl App {
         if map.is_none_or(|m| m.offered.is_empty() && m.not_compiled.is_empty()) {
             rows.push(node(0, Selection::MapProject));
         }
-        let accepted = |o: &Offered| p.tools.contains(&o.id);
         // Tools the map does not name (or no map is read).
         let others: Vec<&String> = p
             .tools
@@ -468,65 +483,159 @@ impl App {
             }
             return rows;
         };
-        let programs: Vec<&Offered> = m.offered.iter().filter(|o| o.kind != "library").collect();
-        let by = |f: &dyn Fn(&Offered) -> bool| programs.iter().filter(|o| f(o)).count();
-        let n_accepted = by(&|o| accepted(o)) + others.len();
-        let n_held = by(&|o| !accepted(o) && o.state == State::Held);
-        let n_links = by(&|o| !accepted(o) && o.state == State::Linked);
-        let n_not_compiled =
-            by(&|o| !accepted(o) && o.state == State::DidNotCompile) + m.not_compiled.len();
-        let n_not_linked = by(&|o| !accepted(o) && o.state == State::DidNotLink);
-        let counts: Vec<String> = [
-            (n_accepted, count(n_accepted, "accepted", "accepted")),
-            (n_held, count(n_held, "needs a decision", "need a decision")),
-            (n_links, count(n_links, "links", "link")),
-            (
-                n_not_compiled,
-                count(n_not_compiled, "did not compile", "did not compile"),
-            ),
-            (
-                n_not_linked,
-                count(n_not_linked, "did not link", "did not link"),
-            ),
-        ]
-        .into_iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(_, words)| words)
-        .collect();
-        rows.extend(headings(
-            format!(
-                "Programs ({})",
-                programs.len() + m.not_compiled.len() + others.len()
-            ),
-            &counts,
-            width,
-        ));
-        for o in programs {
+        let likely = m.group(Group::Likely);
+        // The likely programs, open: the heading with its counts, then
+        // each row as it always was.
+        if likely.program_count() + others.len() > 0 {
+            rows.extend(headings(
+                format!("Programs ({})", likely.program_count() + others.len()),
+                &self.group_counts(&likely, others.len(), false),
+                width,
+            ));
+        }
+        for o in &likely.programs {
             rows.push(node(0, Selection::Program(o.id.clone())));
         }
         for id in others {
             rows.push(node(0, Selection::Tool(id.clone())));
         }
-        for path in &m.not_compiled {
+        for path in &likely.not_compiled {
+            rows.push(failed(0, path));
+        }
+        // The project's own tests, examples and benchmarks: one row each,
+        // folded until opened, its rows indented under it.
+        for g in Group::FOLDED {
+            let view = m.group(g);
+            if view.is_empty() {
+                continue;
+            }
+            let sel = Selection::ProjectGroup(g);
+            let open = self.expansion.is_open(&sel);
             rows.push(Row {
                 depth: 0,
-                kind: RowKind::Failed(Selection::NotCompiled(path.clone())),
-                expandable: false,
-                open: false,
+                kind: RowKind::Node(sel),
+                expandable: true,
+                open,
             });
+            if open {
+                for o in &view.programs {
+                    rows.push(node(1, Selection::Program(o.id.clone())));
+                }
+                for path in &view.not_compiled {
+                    rows.push(failed(1, path));
+                }
+                for o in &view.libraries {
+                    rows.push(node(1, Selection::Program(o.id.clone())));
+                }
+            }
         }
-        let libraries: Vec<&Offered> = m.offered.iter().filter(|o| o.kind == "library").collect();
-        if !libraries.is_empty() {
+        if !likely.libraries.is_empty() {
             rows.extend(headings(
-                format!("Libraries ({})", libraries.len()),
+                format!("Libraries ({})", likely.libraries.len()),
                 &[],
                 width,
             ));
-            for o in libraries {
+            for o in &likely.libraries {
                 rows.push(node(0, Selection::Program(o.id.clone())));
             }
         }
         rows
+    }
+
+    /// The Project view's group that starts open: the first folded group
+    /// that holds anything, when the map found no likely program (and no
+    /// tool it does not name).
+    pub(crate) fn project_open_group(&self) -> Option<Group> {
+        let p = self.project.as_ref()?;
+        let m = p.map()?;
+        let others = p.tools.iter().any(|id| m.get(id).is_none());
+        if others || m.group(Group::Likely).program_count() > 0 {
+            return None;
+        }
+        Group::FOLDED.into_iter().find(|g| !m.group(*g).is_empty())
+    }
+
+    /// The group a Project view row is in — a program's or a library's, a
+    /// file's that did not compile — by the map's one rule (`None` for any
+    /// other row).
+    pub fn project_group_of(&self, sel: &Selection) -> Option<Group> {
+        let m = self.project_map()?;
+        match sel {
+            Selection::Program(id) => m.get(id).map(Offered::group),
+            Selection::NotCompiled(path) => Some(Group::of_path(path)),
+            _ => None,
+        }
+    }
+
+    /// Open the folded group `sel` is in, so that its row shows: a Next
+    /// step, a jump or a re-read never selects a row folded away.
+    pub(crate) fn reveal_project_row(&mut self, sel: &Selection) {
+        if let Some(g) = self.project_group_of(sel).filter(|g| *g != Group::Likely) {
+            self.expansion.set(&Selection::ProjectGroup(g), true);
+        }
+    }
+
+    /// A group's counts by state, in words ("1 accepted", "2 need a
+    /// decision", "20 link", "21 did not compile", "2 did not link"), with
+    /// `others` tools the map does not name among the accepted; with
+    /// `every`, the fuzzers, drivers and incomplete ones too, so that the
+    /// counts add up to the group's programs.
+    pub(crate) fn group_counts(
+        &self,
+        view: &project::GroupView<'_>,
+        others: usize,
+        every: bool,
+    ) -> Vec<String> {
+        let tools = self.project_tools();
+        let accepted = |o: &Offered| tools.contains(&o.id);
+        let by = |f: &dyn Fn(&Offered) -> bool| view.programs.iter().filter(|o| f(o)).count();
+        let state = |s: State| by(&|o| !accepted(o) && o.state == s);
+        let n_accepted = by(&|o| accepted(o)) + others;
+        let n_not_compiled = state(State::DidNotCompile) + view.not_compiled.len();
+        let mut counts = vec![
+            (n_accepted, count(n_accepted, "accepted", "accepted")),
+            (
+                state(State::Held),
+                count(state(State::Held), "needs a decision", "need a decision"),
+            ),
+            (
+                state(State::Linked),
+                count(state(State::Linked), "links", "link"),
+            ),
+            (
+                n_not_compiled,
+                count(n_not_compiled, "did not compile", "did not compile"),
+            ),
+            (
+                state(State::DidNotLink),
+                count(state(State::DidNotLink), "did not link", "did not link"),
+            ),
+        ];
+        if every {
+            counts.extend([
+                (
+                    state(State::Fuzzer),
+                    count(state(State::Fuzzer), "is a fuzzer", "are fuzzers"),
+                ),
+                (
+                    state(State::Driver),
+                    count(
+                        state(State::Driver),
+                        "is a fuzzing driver",
+                        "are fuzzing drivers",
+                    ),
+                ),
+                (
+                    state(State::Incomplete),
+                    count(state(State::Incomplete), "is incomplete", "are incomplete"),
+                ),
+            ]);
+        }
+        counts
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(_, words)| words)
+            .collect()
     }
 
     /// The project's Next step, from its state: no map → Map; a guess →
@@ -1383,7 +1492,12 @@ impl App {
         self.pairs.clear();
         self.source = None;
         self.reload_project();
-        // The tool just left is selected: its program's row, or its own.
+        // The tool just left is selected: its program's row (its group
+        // opened), or its own.
+        if let Some(id) = &tool {
+            self.reveal_project_row(&Selection::Program(id.clone()));
+            self.rebuild_rows();
+        }
         match tool
             .into_iter()
             .flat_map(|id| [Selection::Program(id.clone()), Selection::Tool(id)])

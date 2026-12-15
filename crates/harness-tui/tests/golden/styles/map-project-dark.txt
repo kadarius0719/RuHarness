@@ -1,5 +1,5 @@
-  Project                  liblzg · 4 programs found
-  @0-79 fg 243 NONE "Project                  liblzg · 4 programs found"
+  Project                  liblzg · 3 programs · 1 in tests
+  @0-79 fg 243 NONE "Project                  liblzg · 3 programs · 1 in tests"
 │┌ Help · Where things are ───────────────────────────────────────────────────┐│
   @0-0 fg 243 NONE "│"
   @1-78 fg 75 bg 237 BOLD "┌ Help · Where things are ───────────────────────────────────────────────────┐"

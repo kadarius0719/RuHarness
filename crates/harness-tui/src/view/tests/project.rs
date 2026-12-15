@@ -687,7 +687,7 @@ fn the_project_view_after_a_map_with_a_held_choice() {
     golden("project-held.txt", &app, &buffer);
     let screen = text(&render(&mut app, 220, 44));
     for words in [
-        "│Programs (4) ",
+        "│Programs (3) ",
         "✓ t-lzg",
         "⚠ t-unlzg",
         "needs a decision",
@@ -1010,10 +1010,17 @@ fn the_card_of_each_selection() {
         lines[7],
         "The build likely needs flags its build configuration does not give yet."
     );
+    // A fuzzer sits in a test folder: its card says so first.
     let lines = card(&mut app, Selection::Program("t-fuzz".into()));
-    assert!(lines[2].ends_with("· fuzzer, not a tool"), "{lines:#?}");
     assert_eq!(
-        lines[3],
+        lines[2],
+        "It sits in a test folder (fuzz/); leave it alone unless it is the program you want to \
+         move.",
+        "{lines:#?}"
+    );
+    assert!(lines[3].ends_with("· fuzzer, not a tool"), "{lines:#?}");
+    assert_eq!(
+        lines[4],
         "fuzz/f.c · a fuzzer (it defines LLVMFuzzerTestOneInput, no main)"
     );
     assert!(!lines.iter().any(|l| l.starts_with("Enter:")), "{lines:#?}");
@@ -1113,7 +1120,9 @@ fn every_program_a_tool_leaves_nothing_here() {
     );
     app.select(before);
     let screen = text_of_render(&mut app);
-    assert!(screen.contains("│Programs (4) "), "{screen}");
+    // The fuzzer sits in a test folder: folded under its group's row.
+    assert!(screen.contains("│Programs (3) "), "{screen}");
+    assert!(screen.contains("│▸ Tests (1) "), "{screen}");
     assert!(!screen.contains("Libraries"), "{screen}");
     assert!(
         row_with(&screen, "✓ t-lzg").contains("not scanned yet"),
@@ -1179,14 +1188,17 @@ fn narrow_rows_keep_the_state_and_the_selection_shows() {
     let text_map = map_text("stated", false).replace("t-unlzg", "t-unlzg-decoder");
     write_map(&root, &text_map);
     let mut app = cockpit(&root);
+    // The fuzzer's group opened (selecting a row in it opens it).
+    app.select(Selection::Program("t-fuzz".into()));
     app.select(Selection::Program("t-unlzg-decoder".into()));
     let buffer = render(&mut app, 100, 30);
     let screen = text(&buffer);
     let row = row_with(&screen, "needs a decision");
     // The id cut in the middle, the state whole (§9.4).
     assert!(row.starts_with("│⚠ t-un…oder needs a decision│"), "{row}");
+    // Indented under its group, the id cut, the state whole.
     assert!(
-        row_with(&screen, "t-fuzz").contains("fuzzer, not a tool│"),
+        row_with(&screen, "fuzzer, not a tool│").starts_with("│  · t-…zz fuzzer, not a tool│"),
         "{screen}"
     );
     // The focus on the card: the selected row still reversed.
@@ -1438,7 +1450,7 @@ fn the_project_view_after_an_accept() {
     let screen = text(&render(&mut app, 220, 44));
     for words in [
         // The counts do not fit the pane on one line: the heading alone.
-        "│Programs (4) ",
+        "│Programs (3) ",
         // Accepted: its path, no longer what the map guessed.
         "│tools/lzg.c ",
         "│Its build configuration: migration/tools/t-lzg/harness.toml ",

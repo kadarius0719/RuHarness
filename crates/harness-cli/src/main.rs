@@ -589,6 +589,11 @@ enum ProjectCmd {
         /// (needed when it holds several)
         #[arg(long, value_name = "NAME")]
         configuration: Option<String>,
+        /// Print every program and file: the programs in the project's
+        /// test, example and benchmark folders too (by default each of
+        /// those groups is one line; --json and the map file hold all)
+        #[arg(long)]
+        all: bool,
     },
     /// Accept a mapped program or library as a tool: checks the map still
     /// describes the project, links the program again and writes
@@ -950,8 +955,9 @@ fn run(cmd: Cmd) -> Result<u8> {
                     target,
                     allow_unsandboxed,
                     configuration,
+                    all,
                 },
-        } => project::cmd_map(target, allow_unsandboxed, configuration),
+        } => project::cmd_map(target, allow_unsandboxed, configuration, all),
         Cmd::Project {
             cmd:
                 ProjectCmd::Accept {

@@ -20,6 +20,7 @@ use harness_core::adopt;
 use harness_core::ledger::{Ledger, WriterLock, MIGRATION_DIR};
 use harness_core::text::safe_line;
 use harness_oracle::projectmap::evidence::CompileCommands;
+use harness_oracle::projectmap::groups::{self, Group};
 use harness_oracle::projectmap::mapfile::{
     self, ClosureRec, CompiledRec, DuplicateRec, LinkedRec, MadeByRec, MapFile, ProgramRec,
 };
@@ -38,6 +39,7 @@ pub(crate) fn cmd_map(
     target: PathBuf,
     allow_unsandboxed: bool,
     configuration: Option<String>,
+    all: bool,
 ) -> Result<u8> {
     if !target.is_dir() {
         bail!(
@@ -60,7 +62,7 @@ pub(crate) fn cmd_map(
         );
     }
     let had_migration = std::fs::symlink_metadata(root.join(MIGRATION_DIR)).is_ok();
-    let result = map_locked(&root, configuration);
+    let result = map_locked(&root, configuration, all);
     if result.is_err() && !had_migration {
         // A refusal leaves nothing this run created but what it wrote on
         // purpose (a map cut short at a limit keeps its file facts).
@@ -85,8 +87,9 @@ fn undo_created(root: &Path) {
 }
 
 /// The map under the project lock (and a folder-form target's ledger
-/// lock), written and shown.
-fn map_locked(root: &Path, configuration: Option<String>) -> Result<u8> {
+/// lock), written and shown: with `all`, every program and file; without,
+/// the project's own tests, examples and benchmarks one line each.
+fn map_locked(root: &Path, configuration: Option<String>, all: bool) -> Result<u8> {
     // The project lock, then a folder-form target's ledger lock (§3.7).
     let _project = WriterLock::acquire_project(root, "project map")?;
     let _ledger = if root.join("harness.toml").is_file() {
@@ -148,7 +151,7 @@ fn map_locked(root: &Path, configuration: Option<String>) -> Result<u8> {
             mapfile::MAP_FILE
         );
     }
-    show(&map, &file, json);
+    show(&map, &file, json, all);
     show_changes(&map, &file, json);
     // A folder-form ledger left behind by a harness.toml that is gone: no
     // command reads it while the project is mapped.
@@ -1113,8 +1116,139 @@ fn show_program(p: &ProgramRec, c: Option<&ClosureRec>, file: &MapFile) {
     }
 }
 
-/// The screen (§3.6, §3.8): events under `--json`, lines otherwise.
-fn show(map: &FolderMap, file: &MapFile, json: bool) {
+/// The group a program's lines are in: by the map's guess.
+fn program_group(p: &ProgramRec) -> Group {
+    Group::of_word(p.kind_guess)
+}
+
+/// One folded group's line (`--all` not given): how many programs, where,
+/// how they stand, its libraries; e.g. `tests: 43 programs under fuzzing/
+/// and tests/ (20 linked, 2 did not link, 21 did not compile); list them
+/// with --all`. `None` when the group holds nothing.
+fn group_line(file: &MapFile, g: Group) -> Option<String> {
+    let programs: Vec<&ProgramRec> = file
+        .programs
+        .iter()
+        .filter(|p| program_group(p) == g)
+        .collect();
+    let not_compiled: Vec<&String> = file
+        .programs_not_compiled
+        .iter()
+        .filter(|p| Group::of_path(p) == g)
+        .collect();
+    let libraries: Vec<&mapfile::LibraryRec> = file
+        .libraries
+        .iter()
+        .filter(|l| l.files.first().is_some_and(|f| Group::of_path(f) == g))
+        .collect();
+    let n = programs.len() + not_compiled.len();
+    if n + libraries.len() == 0 {
+        return None;
+    }
+    let failed: BTreeSet<&str> = file
+        .files
+        .iter()
+        .filter(|f| matches!(f.compiled, Some(CompiledRec::Failed { .. })))
+        .map(|f| f.path.as_str())
+        .collect();
+    // Each program's state, in the words its own lines use.
+    let (mut linked, mut held, mut not_linked, mut unchecked, mut fuzzers, mut drivers) =
+        (0, 0, 0, 0, 0, 0);
+    let mut did_not_compile = not_compiled.len();
+    for p in &programs {
+        let c = file.closures.iter().find(|c| c.program == p.id);
+        match (p.kind, c) {
+            ("fuzz", _) => fuzzers += 1,
+            ("driver", _) => drivers += 1,
+            (_, Some(c)) if c.files.iter().any(|f| failed.contains(f.as_str())) => {
+                did_not_compile += 1
+            }
+            (_, Some(c)) if !c.questions.is_empty() => held += 1,
+            (
+                _,
+                Some(ClosureRec {
+                    linked: Some(LinkedRec::Ok(_)),
+                    ..
+                }),
+            ) => linked += 1,
+            (
+                _,
+                Some(ClosureRec {
+                    linked: Some(LinkedRec::Failed { .. }),
+                    ..
+                }),
+            ) => not_linked += 1,
+            _ => unchecked += 1,
+        }
+    }
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let states: Vec<String> = [
+        (linked, plural(linked, "linked", "linked")),
+        (held, plural(held, "held on a choice", "held on a choice")),
+        (
+            not_linked,
+            plural(not_linked, "did not link", "did not link"),
+        ),
+        (
+            unchecked,
+            plural(unchecked, "not link-checked", "not link-checked"),
+        ),
+        (
+            did_not_compile,
+            plural(did_not_compile, "did not compile", "did not compile"),
+        ),
+        (fuzzers, plural(fuzzers, "fuzzer", "fuzzers")),
+        (drivers, plural(drivers, "fuzz driver", "fuzz drivers")),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(_, w)| w)
+    .collect();
+    let folders = groups::first_folders(
+        programs
+            .iter()
+            .map(|p| p.path.as_str())
+            .chain(not_compiled.iter().map(|p| p.as_str()))
+            .chain(
+                libraries
+                    .iter()
+                    .filter_map(|l| l.files.first().map(String::as_str)),
+            ),
+    );
+    let folders = and_list(&folders.iter().map(|f| safe_line(f)).collect::<Vec<_>>());
+    let libraries = plural(libraries.len(), "library", "libraries");
+    let (what, them) = match (n, libraries.starts_with("0 ")) {
+        (0, _) => (format!("{libraries} under {folders}"), "them"),
+        (_, true) => (
+            format!(
+                "{} under {folders} ({})",
+                plural(n, "program", "programs"),
+                states.join(", ")
+            ),
+            if n == 1 { "it" } else { "them" },
+        ),
+        (_, false) => (
+            format!(
+                "{} under {folders} ({}) and {libraries}",
+                plural(n, "program", "programs"),
+                states.join(", ")
+            ),
+            "them",
+        ),
+    };
+    let them = if what.starts_with("1 library") {
+        "it"
+    } else {
+        them
+    };
+    Some(format!("{}: {what}; list {them} with --all", g.plural()))
+}
+
+/// The screen (§3.6, §3.8): events under `--json`, lines otherwise; the
+/// lines of the programs in the project's test, example and benchmark
+/// folders folded into one line per group unless `all`.
+fn show(map: &FolderMap, file: &MapFile, json: bool, all: bool) {
     if json {
         for f in &map.files {
             report::event(&file_event(f));
@@ -1197,12 +1331,26 @@ fn show(map: &FolderMap, file: &MapFile, json: bool) {
             format!(" ({})", kinds.join(", "))
         }
     ));
+    // A path whose lines are shown: every one with --all, else those
+    // outside the project's test, example and benchmark folders.
+    let shown_path = |path: &str| all || Group::of_path(path) == Group::Likely;
     // Shown in path order (a `main` program's index follows it).
-    let mut programs: Vec<&ProgramRec> = file.programs.iter().collect();
+    let mut programs: Vec<&ProgramRec> = file
+        .programs
+        .iter()
+        .filter(|p| all || program_group(p) == Group::Likely)
+        .collect();
     programs.sort_by(|a, b| a.path.cmp(&b.path));
     for p in programs {
         let c = file.closures.iter().find(|c| c.program == p.id);
         show_program(p, c, file);
+    }
+    if !all {
+        for g in Group::FOLDED {
+            if let Some(line) = group_line(file, g) {
+                out(line);
+            }
+        }
     }
     if !file.programs.is_empty() {
         out(
@@ -1221,7 +1369,11 @@ fn show(map: &FolderMap, file: &MapFile, json: bool) {
             list(&s.programs)
         ));
     }
-    for l in &file.libraries {
+    for l in file
+        .libraries
+        .iter()
+        .filter(|l| l.files.first().is_none_or(|f| shown_path(f)))
+    {
         let needs = if l.needs_from_outside.is_empty() {
             String::new()
         } else {
@@ -1244,14 +1396,30 @@ fn show(map: &FolderMap, file: &MapFile, json: bool) {
             }
         }
     }
+    // A function defined only in the folded groups' files: counted, not
+    // listed.
+    let mut folded_duplicates = 0;
     for d in &file.between_program_duplicates {
+        if !d.definers.iter().any(|f| shown_path(f)) {
+            folded_duplicates += 1;
+            continue;
+        }
         out(format!(
             "defined in two programs' files that never meet (listed, never asked): {} in {}",
             safe_line(&d.sym),
             list(&d.definers)
         ));
     }
-    for p in &file.programs_not_compiled {
+    if folded_duplicates > 0 {
+        out(format!(
+            "defined in two programs' files that never meet (listed, never asked): {} more \
+             function{} defined only in test, example or benchmark folders; list {} with --all",
+            folded_duplicates,
+            if folded_duplicates == 1 { "" } else { "s" },
+            if folded_duplicates == 1 { "it" } else { "them" }
+        ));
+    }
+    for p in file.programs_not_compiled.iter().filter(|p| shown_path(p)) {
         out(format!("a program that did not compile: {}", safe_line(p)));
     }
     // Every `.c` no program, closure or library holds.
@@ -1281,8 +1449,13 @@ fn show(map: &FolderMap, file: &MapFile, json: bool) {
             list(&unreached)
         ));
     }
+    let mut folded_failures = 0;
     for f in &file.files {
         if let Some(c @ CompiledRec::Failed { .. }) = &f.compiled {
+            if !shown_path(&f.path) {
+                folded_failures += 1;
+                continue;
+            }
             out(format!(
                 "did not compile: {} — {}",
                 safe_line(&f.path),
@@ -1303,6 +1476,14 @@ fn show(map: &FolderMap, file: &MapFile, json: bool) {
                 safe_line(&f.path)
             ));
         }
+    }
+    if folded_failures > 0 {
+        out(format!(
+            "did not compile: {folded_failures} more file{} in test, example or benchmark \
+             folders; list {} with --all",
+            if folded_failures == 1 { "" } else { "s" },
+            if folded_failures == 1 { "it" } else { "them" }
+        ));
     }
     let mut ambiguous: BTreeMap<(&str, &[String]), Option<&str>> = BTreeMap::new();
     for f in &file.files {

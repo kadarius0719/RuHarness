@@ -87,11 +87,11 @@ impl ProgramKind {
 pub enum KindGuess {
     /// Anything else.
     Tool,
-    /// `tests`, `test`, `fuzz`, `ossfuzz`, `fuzzers`.
+    /// `tests`, `test`, `fuzz`, `fuzzing`, `ossfuzz`, `fuzzers`.
     Test,
-    /// `examples`.
+    /// `examples`, `example`, `sample`, `samples`, `demo`, `demos`.
     Example,
-    /// `bench`, `benchmarks`.
+    /// `bench`, `benchmark`, `benchmarks`.
     Benchmark,
 }
 
@@ -112,9 +112,9 @@ impl KindGuess {
             return KindGuess::Tool;
         };
         match first.to_ascii_lowercase().as_str() {
-            "tests" | "test" | "fuzz" | "ossfuzz" | "fuzzers" => KindGuess::Test,
-            "examples" => KindGuess::Example,
-            "bench" | "benchmarks" => KindGuess::Benchmark,
+            "tests" | "test" | "fuzz" | "fuzzing" | "ossfuzz" | "fuzzers" => KindGuess::Test,
+            "examples" | "example" | "sample" | "samples" | "demo" | "demos" => KindGuess::Example,
+            "bench" | "benchmark" | "benchmarks" => KindGuess::Benchmark,
             _ => KindGuess::Tool,
         }
     }

@@ -753,7 +753,8 @@ fn node_name(app: &App, sel: &Selection) -> String {
         | Selection::Program(_)
         | Selection::Tool(_)
         | Selection::NotCompiled(_)
-        | Selection::ProjectHome => project_pane::node_name(app, sel),
+        | Selection::ProjectHome
+        | Selection::ProjectGroup(_) => project_pane::node_name(app, sel),
     }
 }
 
@@ -919,8 +920,9 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
         }
         RowKind::Node(sel) => sel,
     };
-    // The Project view's rows do not fold: no marker column.
-    let marker = if app.in_project_view() {
+    // The Project view's rows do not fold, but for its groups: no marker
+    // column, the group's own mark.
+    let marker = if app.in_project_view() && !row.expandable {
         ""
     } else if !row.expandable {
         "  "
@@ -1120,7 +1122,7 @@ fn tree_row(app: &App, row: &Row, width: usize, selected: bool) -> Line<'static>
         tail_style = rust_program_row_style(app.rust_program_row());
     } else if matches!(
         sel,
-        Selection::Units | Selection::Features | Selection::Speed
+        Selection::Units | Selection::Features | Selection::Speed | Selection::ProjectGroup(_)
     ) && glyph.is_empty()
     {
         name_style = section_role();
@@ -1184,7 +1186,11 @@ fn row_need(app: &App, row: &Row) -> usize {
             indent + 2 + width_of(&path) + 2 + 15
         }
         RowKind::Node(sel) => {
-            let marker = if app.in_project_view() { 0 } else { 2 };
+            let marker = if app.in_project_view() && !row.expandable {
+                0
+            } else {
+                2
+            };
             let (glyph, word) = row_label(app, sel);
             let glyph_w = if glyph.is_empty() {
                 0
@@ -6175,6 +6181,7 @@ fn help_project_states(width: usize) -> Vec<Line<'static>> {
             2,
         ));
     }
+    rows.extend(wrapped(project_pane::GROUPS_WORDS, width, Style::default()));
     rows.extend(wrapped(
         project_pane::MAPPING_WORDS,
         width,
@@ -7824,6 +7831,9 @@ pub(crate) mod tests {
     mod program_start;
     /// The Project view (pass 3 of the 2026-10-18 critique).
     mod project;
+    /// The Project view's groups: tests, examples and benchmarks folded
+    /// (2026-12-14).
+    pub(crate) mod project_groups;
     /// The guards while a question is open (2026-11-27).
     mod question_guards;
     /// A piece in Rust whose check is due again because a piece it is
@@ -8007,7 +8017,16 @@ pub(crate) mod tests {
                 "Program",
             ],
         ),
-        ("the Project view's tree", &["Programs (", "Libraries ("]),
+        (
+            "the Project view's tree",
+            &[
+                "Programs (",
+                "Libraries (",
+                "Tests (",
+                "Examples (",
+                "Benchmarks (",
+            ],
+        ),
         (
             "a View",
             &[

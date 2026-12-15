@@ -2356,6 +2356,10 @@ impl App {
             Selection::NotCompiled(_) => {
                 "a program file that did not compile, on the project view (the project map)".into()
             }
+            Selection::ProjectGroup(g) => format!(
+                "the project's {} on the project view (the project map)",
+                g.plural()
+            ),
             Selection::Unit(id) => unit_word(id),
             Selection::Crate(id) => format!("the crate of {}", unit_word(id)),
             Selection::Attempt(u, a) => {

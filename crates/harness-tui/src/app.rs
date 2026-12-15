@@ -1697,6 +1697,16 @@ impl App {
     pub(crate) fn rebuild_rows(&mut self) {
         self.rows_gen = self.rows_gen.wrapping_add(1);
         if self.in_project_view() {
+            // A group starts open only when the map found no likely
+            // program; one the person opened or folded stays so.
+            let defaults = tree::Defaults {
+                project_open: self.project_open_group(),
+                ..self.expansion.defaults()
+            };
+            if self.expansion.set_defaults(defaults) {
+                let sel = self.selection.clone();
+                self.reveal_project_row(&sel);
+            }
             self.rows = self.project_rows();
             return;
         }
@@ -1737,6 +1747,9 @@ impl App {
             return;
         }
         tree::reveal(&mut self.expansion, &sel);
+        if self.in_project_view() {
+            self.reveal_project_row(&sel);
+        }
         self.selection = sel;
         self.moved = true;
         // "Open the tool you just accepted" lasts until the selection
@@ -5524,7 +5537,8 @@ impl App {
             | Selection::Program(_)
             | Selection::Tool(_)
             | Selection::NotCompiled(_)
-            | Selection::ProjectHome => None,
+            | Selection::ProjectHome
+            | Selection::ProjectGroup(_) => None,
             Selection::Crate(_)
             | Selection::Attempt(..)
             | Selection::File(_)
@@ -7226,6 +7240,13 @@ impl App {
             KeyCode::Enter if self.focus == Focus::View && self.code_folded() => {
                 self.code_open = true;
             }
+            // A Project view group's one act: Enter opens or folds it, as →
+            // and ← do.
+            KeyCode::Enter if matches!(self.selection, Selection::ProjectGroup(_)) => {
+                let sel = self.selection.clone();
+                let open = !self.expansion.is_open(&sel);
+                self.set_open(&sel, open);
+            }
             KeyCode::Enter => return self.open_menu(),
             KeyCode::Char('x') => {
                 if self.running {
@@ -7281,7 +7302,15 @@ impl App {
                 match row {
                     Some(r) if r.open => self.set_open(&sel, false),
                     _ => {
-                        if let Some(p) = sel.parent() {
+                        // A Project view row in a group goes up to the
+                        // group's row, as a piece goes up to Pieces.
+                        let group = self
+                            .project_group_of(&sel)
+                            .filter(|g| {
+                                self.in_project_view() && *g != crate::project::Group::Likely
+                            })
+                            .map(Selection::ProjectGroup);
+                        if let Some(p) = sel.parent().or(group) {
                             self.select(p);
                         }
                     }
@@ -7492,7 +7521,9 @@ impl App {
     /// The glyph and word of the node `sel` (for rows, titles and tests).
     pub fn node_label(&self, sel: &Selection) -> (&'static str, String) {
         match sel {
-            Selection::MapProject | Selection::ProjectHome => ("", String::new()),
+            Selection::MapProject | Selection::ProjectHome | Selection::ProjectGroup(_) => {
+                ("", String::new())
+            }
             Selection::NotCompiled(_) => ("✗", "did not compile".into()),
             // A tool the map does not name.
             // An accepted tool's row carries its progress (2026-10-20).

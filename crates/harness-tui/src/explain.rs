@@ -92,7 +92,12 @@ fn explained(app: &App, sel: &Selection) -> Explained {
         Selection::Tool(id) => tool(app, id),
         Selection::NotCompiled(path) => not_compiled(app, path),
         Selection::ProjectHome => home(app),
+        Selection::ProjectGroup(g) => group(app, *g),
     };
+    // A row in a folded group says so, right after what it is.
+    if let Some(line) = crate::view::project_pane::in_group_line(app, sel) {
+        e.card.insert(1.min(e.card.len()), line);
+    }
     // `fit` keeps its shorter forms behind the sentence.
     let all = std::mem::take(&mut e.hint);
     let mut forms = all.split(FORMS).map(str::to_string);
@@ -1847,6 +1852,50 @@ fn not_compiled(app: &App, path: &str) -> Explained {
             format!("{shown}: it did not compile — {short}."),
             format!("{shown}: it did not compile."),
         ]),
+        shorter: Vec::new(),
+        card,
+    }
+}
+
+/// A folded group of the Project view: what is in it, and that it can be
+/// left alone.
+fn group(app: &App, g: crate::project::Group) -> Explained {
+    let sel = Selection::ProjectGroup(g);
+    let title = crate::view::project_pane::node_name(app, &sel);
+    let kind = g.folder_kind();
+    let mut card = Vec::new();
+    if app.project_open_group() == Some(g) {
+        card.push(crate::view::project_pane::LOOKS_LIKE_A_LIBRARY.to_string());
+    }
+    if let Some(m) = app.project_map() {
+        let view = m.group(g);
+        card.push(format!(
+            "The rows in {kind} folders ({}): {}.",
+            view.folders(),
+            app.group_counts(&view, 0, true).join(", ")
+        ));
+    }
+    card.push(
+        "The map guesses from a file's first folder; leave them alone unless one is the program \
+         you want to move."
+            .into(),
+    );
+    card.push("Enter opens or folds the list; → opens it, ← folds it.".into());
+    card.push("The project's map: migration/map/project-map.json".into());
+    let hint = if app.expansion.is_open(&sel) {
+        format!(
+            "{title}: the project's {}; Enter folds the list.",
+            g.plural()
+        )
+    } else {
+        format!(
+            "{title}: the project's {}, folded; Enter opens the list.",
+            g.plural()
+        )
+    };
+    Explained {
+        hint: fit(&[hint, format!("{title}: the project's {}.", g.plural())]),
+        title,
         shorter: Vec::new(),
         card,
     }

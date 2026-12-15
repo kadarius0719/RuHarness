@@ -360,7 +360,8 @@ impl App {
             | Selection::Program(_)
             | Selection::Tool(_)
             | Selection::NotCompiled(_)
-            | Selection::ProjectHome => self.project_row_advice(sel),
+            | Selection::ProjectHome
+            | Selection::ProjectGroup(_) => self.project_row_advice(sel),
         }
     }
 

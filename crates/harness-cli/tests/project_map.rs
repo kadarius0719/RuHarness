@@ -546,7 +546,8 @@ fn three_mains(tmp: &Tmp) {
 fn three_mains_are_mapped_written_and_shown() {
     let tmp = Tmp::new("three");
     three_mains(&tmp);
-    let run = harness(&["project", "map", "--target", tmp.arg()]);
+    // Every program listed: the test under tests/ too.
+    let run = harness(&["project", "map", "--target", tmp.arg(), "--all"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let map = map_json(&tmp.0);
     assert_eq!(map["schema"], "ruharness-project-map");
@@ -1383,4 +1384,103 @@ fn runtime_names_are_folded_into_a_count() {
         run.stdout
     );
     assert!(!run.stdout.contains("__stderrp"), "{}", run.stdout);
+}
+
+/// A small library with its tests and an example, like cJSON: `cli.c` at
+/// the top uses the library; `tests/` holds a test that links and a file
+/// that does not compile (a header nowhere in the project); `examples/`
+/// one program.
+fn library_with_tests(tmp: &Tmp) {
+    tmp.write("lib/core.h", "int core_add(int a, int b);\n");
+    tmp.write(
+        "lib/core.c",
+        "#include \"core.h\"\nint core_add(int a, int b) { return a + b; }\n",
+    );
+    tmp.write(
+        "cli.c",
+        "#include \"lib/core.h\"\nint main(void) { return core_add(1, 2) == 3 ? 0 : 1; }\n",
+    );
+    tmp.write(
+        "tests/test_core.c",
+        "#include \"../lib/core.h\"\nint main(void) { return core_add(1, 1) == 2 ? 0 : 1; }\n",
+    );
+    tmp.write(
+        "tests/broken.c",
+        "#include \"funky.h\"\nint main(void) { return funky(); }\n",
+    );
+    tmp.write(
+        "examples/demo.c",
+        "#include \"../lib/core.h\"\nint main(void) { return core_add(2, 2) == 4 ? 0 : 1; }\n",
+    );
+}
+
+/// The printed map in short: the likely program in full, the project's own
+/// tests and examples one line each with real counts and where they are,
+/// their files that did not compile folded into a count; `--all` prints
+/// everything as before; `--json` and the map file stay complete.
+#[test]
+fn the_tests_and_examples_are_one_line_each_unless_all() {
+    let tmp = Tmp::new("groups");
+    library_with_tests(&tmp);
+    let run = harness(&["project", "map", "--target", tmp.arg()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for says in [
+        "the harness's own flags on every compile",
+        "configuration: a guess",
+        "programs: 3",
+        "  p1 t-cli — cli.c (main; kind guess from its folder: tool)",
+        "      link check: linked",
+        "tests: 2 programs under tests/ (1 linked, 1 did not compile); list them with --all",
+        "examples: 1 program under examples/ (1 linked); list it with --all",
+        "did not compile: 1 more file in test, example or benchmark folders; list it with --all",
+        "what the link check proves:",
+        "project map: wrote migration/map/project-map.json",
+        "then run `harness project map` again",
+    ] {
+        assert!(run.stdout.contains(says), "{says}\n{}", run.stdout);
+    }
+    for gone in [
+        "t-test_core —",
+        "t-demo —",
+        "a program that did not compile: tests/broken.c",
+        "did not compile: tests/broken.c",
+    ] {
+        assert!(!run.stdout.contains(gone), "{gone}\n{}", run.stdout);
+    }
+    // Every line, with --all.
+    let all = harness(&["project", "map", "--target", tmp.arg(), "--all"]);
+    assert_eq!(all.code, 0, "{}{}", all.stdout, all.stderr);
+    for says in [
+        "  p1 t-cli — cli.c (main; kind guess from its folder: tool)",
+        "t-test_core — tests/test_core.c (main; kind guess from its folder: test)",
+        "t-demo — examples/demo.c (main; kind guess from its folder: example)",
+        "a program that did not compile: tests/broken.c",
+        "did not compile: tests/broken.c — a header was not found (funky.h)",
+    ] {
+        assert!(all.stdout.contains(says), "{says}\n{}", all.stdout);
+    }
+    assert!(
+        !all.stdout.contains("list them with --all"),
+        "{}",
+        all.stdout
+    );
+    assert!(!all.stdout.contains("list it with --all"), "{}", all.stdout);
+    // The closing lines are the same in both (the first run also wrote
+    // migration/.gitignore).
+    assert_eq!(
+        closing(&run.stdout).replace(" and migration/.gitignore", ""),
+        closing(&all.stdout)
+    );
+    // The map file and the events are complete.
+    let map = map_json(&tmp.0);
+    assert_eq!(map["programs"].as_array().unwrap().len(), 3);
+    assert_eq!(strings(&map["programs_not_compiled"]), ["tests/broken.c"]);
+    let json = harness(&["project", "map", "--target", tmp.arg(), "--json"]);
+    assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
+    let programs: Vec<String> = events(&json.stdout)
+        .iter()
+        .filter(|e| e["k"] == "project-program")
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(programs, ["t-cli", "t-demo", "t-test_core"]);
 }

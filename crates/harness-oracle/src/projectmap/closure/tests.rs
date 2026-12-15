@@ -169,6 +169,32 @@ fn three_mains() -> Vec<FileFacts> {
 }
 
 #[test]
+fn the_kind_guess_reads_the_first_folder_only_ignoring_case() {
+    for (path, guess) in [
+        ("test.c", KindGuess::Tool),
+        ("src/tools/benchmark.c", KindGuess::Tool),
+        ("src/tests/t.c", KindGuess::Tool),
+        ("tests/t.c", KindGuess::Test),
+        ("Test/t.c", KindGuess::Test),
+        ("fuzz/f.c", KindGuess::Test),
+        ("fuzzing/afl.c", KindGuess::Test),
+        ("ossfuzz/f.c", KindGuess::Test),
+        ("fuzzers/f.c", KindGuess::Test),
+        ("examples/e.c", KindGuess::Example),
+        ("example/e.c", KindGuess::Example),
+        ("Samples/s.c", KindGuess::Example),
+        ("sample/s.c", KindGuess::Example),
+        ("demo/d.c", KindGuess::Example),
+        ("DEMOS/d.c", KindGuess::Example),
+        ("bench/b.c", KindGuess::Benchmark),
+        ("benchmark/b.c", KindGuess::Benchmark),
+        ("benchmarks/b.c", KindGuess::Benchmark),
+    ] {
+        assert_eq!(KindGuess::of(path), guess, "{path}");
+    }
+}
+
+#[test]
 fn three_mains_with_a_duplicate_and_a_test() {
     let run = Run::new(three_mains());
     // Without linking: the duplicate is pending, nothing added for it.

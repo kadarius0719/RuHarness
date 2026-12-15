@@ -17,6 +17,7 @@
 use crate::featmap::FeatureModel;
 use crate::files::{Files, TreeWalk};
 use crate::model::Snapshot;
+use crate::project::Group;
 use harness_core::walk::Why;
 use std::collections::BTreeSet;
 
@@ -64,6 +65,9 @@ pub enum Selection {
     NotCompiled(String),
     /// A tool's row back to the Project view.
     ProjectHome,
+    /// A folded group of the Project view (the project's tests, examples
+    /// or benchmarks): Enter or → opens it, ← or Enter folds it.
+    ProjectGroup(Group),
 }
 
 impl Selection {
@@ -91,7 +95,8 @@ impl Selection {
             | Selection::Program(_)
             | Selection::Tool(_)
             | Selection::NotCompiled(_)
-            | Selection::ProjectHome => None,
+            | Selection::ProjectHome
+            | Selection::ProjectGroup(_) => None,
         }
     }
 }
@@ -109,6 +114,9 @@ pub struct Defaults {
     /// The features group (its rows would push Speed and the source
     /// folder off).
     pub features_folded: bool,
+    /// The Project view's group that starts open: the first one, when the
+    /// map found no likely program (every other group starts folded).
+    pub project_open: Option<Group>,
 }
 
 impl Defaults {
@@ -122,6 +130,7 @@ impl Defaults {
             Selection::Dir(d) => !self.source_folded || d.contains('/'),
             Selection::Units => !self.units_folded,
             Selection::Features => !self.features_folded,
+            Selection::ProjectGroup(g) => self.project_open == Some(*g),
             _ => false,
         }
     }
@@ -154,6 +163,7 @@ pub fn defaults(
         source_folded: units > 0,
         units_folded,
         features_folded,
+        project_open: None,
     }
 }
 
@@ -168,6 +178,11 @@ impl Expansion {
     /// Whether `sel` is expanded.
     pub fn is_open(&self, sel: &Selection) -> bool {
         self.defaults.open(sel) != self.changed.contains(sel)
+    }
+
+    /// The defaults it follows now.
+    pub fn defaults(&self) -> Defaults {
+        self.defaults
     }
 
     /// Open or fold `sel`.
@@ -438,7 +453,8 @@ pub fn exists(
         | Selection::Program(_)
         | Selection::Tool(_)
         | Selection::NotCompiled(_)
-        | Selection::ProjectHome => true,
+        | Selection::ProjectHome
+        | Selection::ProjectGroup(_) => true,
     }
 }
 

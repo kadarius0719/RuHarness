@@ -1659,6 +1659,7 @@ fn classify(root: &Path, stderr: &str) -> (Compiled, Option<String>) {
 
 pub mod accept;
 pub mod closure;
+pub mod groups;
 pub mod ids;
 pub mod link;
 pub mod mapfile;

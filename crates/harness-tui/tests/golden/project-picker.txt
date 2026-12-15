@@ -1,9 +1,9 @@
-┌ Project ────────────────────────┐┌ liblzg · 4 programs found ────────────────────────────────────────────────────────┐
-│Programs (4)                     ││Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each piece          │
+┌ Project ────────────────────────┐┌ liblzg · 3 programs · 1 in tests ─────────────────────────────────────────────────┐
+│Programs (3)                     ││Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each piece          │
 │✓ t-lzg                     links││Next: Accept t-lzg — press Space                                                   │
 │⚠ t-unlzg        needs a decision││                                                                                   │
-│· t-fuzz       fuzzer, not a tool││t-unlzg                                                          ⚠ needs a decision│
-│✗ tools/broken.c  did not compile││tools/unlzg.c · looks like a tool (it is not in a test, example or benchmark       │
+│✗ tools/broken.c  did not compile││t-unlzg                                                          ⚠ needs a decision│
+│▸ Tests (1)                      ││tools/unlzg.c · looks like a tool (it is not in a test, example or benchmark       │
 │Libraries (2)                    ││folder)                                                                            │
 │✓ l-checksum             compiles││                                                                                   │
 │✗ l-bad           did not compile││Decision: two files define the same functions. Keep which?                         │

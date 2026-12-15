@@ -1,5 +1,5 @@
-┌ Project ─────────────┐┌ liblzg · 4 programs found ───────────────────────────┐
-  @0-79 fg - DIM "┌ Project ─────────────┐┌ liblzg · 4 programs found ───────────────────────────┐"
+┌ Project ─────────────┐┌ liblzg · 3 programs · 1 in tests ────────────────────┐
+  @0-79 fg - DIM "┌ Project ─────────────┐┌ liblzg · 3 programs · 1 in tests ────────────────────┐"
 │┌ Help · Where things are ───────────────────────────────────────────────────┐│
   @0-0 fg - DIM "│"
   @1-78 fg - BOLD "┌ Help · Where things are ───────────────────────────────────────────────────┐"

@@ -306,6 +306,20 @@ pub(super) fn each_project_screen(tag: &str, mut visit: impl FnMut(&mut App, &st
     std::fs::write(dir.join("harness.toml"), "schema_version = 2\n").unwrap();
     app.reload_project();
     visit(&mut app, "a tool");
+    // The project's tests and examples: their rows folded, then opened.
+    for (source, label) in [("guessed", "groups, a guess"), ("stated", "groups")] {
+        crate::project::tests::write_map(&root, &super::project_groups::groups_map(source, true));
+        app.reload_project();
+        visit(&mut app, &format!("{label}, folded"));
+        for g in [
+            crate::project::Group::Tests,
+            crate::project::Group::Examples,
+        ] {
+            app.expansion.set(&Selection::ProjectGroup(g), true);
+        }
+        app.rebuild_rows();
+        visit(&mut app, &format!("{label}, opened"));
+    }
 }
 
 /// The selectable rows of the Project view now.
