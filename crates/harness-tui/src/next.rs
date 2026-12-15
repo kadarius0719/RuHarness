@@ -353,6 +353,23 @@ impl App {
         }
     }
 
+    /// `sel` is a finished piece's row (the piece, its try, its crate or
+    /// one of its files): in Rust with nothing of its own to do, so its
+    /// Next line is the tool's step — and its step line the tool row's.
+    pub(crate) fn finished_piece_row(&self, sel: &Selection) -> bool {
+        let Some(u) = self.owning_unit(sel) else {
+            return false;
+        };
+        let done = self
+            .snapshot
+            .units
+            .get(u)
+            .zip(self.files.units.get(u))
+            .and_then(|(unit, info)| crate::journey::unit_stage(unit, &info.state))
+            == Some(9);
+        done && self.advice_of(sel).is_some_and(|a| a.idle)
+    }
+
     fn advice_of(&self, sel: &Selection) -> Option<Advice> {
         match sel {
             Selection::Project | Selection::Units => self.next_step(),

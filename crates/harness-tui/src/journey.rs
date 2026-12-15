@@ -359,7 +359,16 @@ impl App {
             return self.project_journey();
         }
         use crate::tree::Selection;
-        let line = self.tool_journey(&self.selection);
+        // A finished piece's row shows the tool's step, so its step line is
+        // the tool row's, exactly, in every width's form and with the tool's
+        // counts (the checker's walk of 2026-12-15: "✓ u-version done" stood
+        // beside "Test program ○", the next piece's step on a done one).
+        let sel = if self.finished_piece_row(&self.selection) {
+            Selection::Project
+        } else {
+            self.selection.clone()
+        };
+        let line = self.tool_journey(&sel);
         // Every stage done while the Next line still names a step past
         // them (the real inputs, the write, or an extra such as the
         // features file): said so, never "All 8 steps done" beside a step
@@ -369,19 +378,19 @@ impl App {
         // marked done: no stage current is what "All 8 steps done" says.)
         let all_done =
             line.steps.len() == STAGES.len() && line.tail.is_none() && line.current().is_none();
-        if !all_done || self.selection == Selection::ProjectHome {
+        if !all_done || sel == Selection::ProjectHome {
             return line;
         }
-        let Some(a) = self.advice(&self.selection) else {
+        let Some(a) = self.advice(&sel) else {
             return line;
         };
         // The tool row's line as shown (a chat step while the chat is off
         // said in words).
         let tool = self.advice(&Selection::Project);
-        // The row says the tool's own step (a finished piece): the tool
-        // row's line, when it has a stage to show — a step the chat must
-        // do while it is off has no action, and is still a step.
-        if self.selection != Selection::Project && tool.as_ref().is_some_and(|t| t.text == a.text) {
+        // The row says the tool's own step: the tool row's line, when it
+        // has a stage to show — a step the chat must do while it is off has
+        // no action, and is still a step.
+        if sel != Selection::Project && tool.as_ref().is_some_and(|t| t.text == a.text) {
             let of_tool = self.tool_journey(&Selection::Project);
             if of_tool.current().is_some() {
                 return of_tool;
@@ -716,8 +725,39 @@ mod tests {
         // Every stage of its own done, while the Next line is the tool's
         // step on another piece: that step is marked, never "All 8 steps
         // done" beside a step to do (the cold walk of 2026-12-15).
-        app.select(Selection::Unit("u001-katajainen".into()));
-        assert_eq!(app.journey().short(), "Step 6 of 8: Test program");
+        // A finished piece shows the tool row's line exactly, its counts
+        // and every width's form (the checker's walk of 2026-12-15: its
+        // own line read "Rust ✓ · Accept Rust ✓" beside "Test program ○",
+        // the next piece's step).
+        app.select(Selection::Project);
+        let tool = app.journey();
+        let finished = app
+            .rows
+            .iter()
+            .filter_map(|r| r.selection().cloned())
+            .filter(|s| {
+                app.owning_unit(s)
+                    .is_some_and(|u| app.snapshot.units[u].unit.id == "u001-katajainen")
+            })
+            .collect::<Vec<_>>();
+        assert!(!finished.is_empty());
+        for sel in finished
+            .into_iter()
+            .chain([Selection::Unit("u001-katajainen".into())])
+        {
+            app.select(sel.clone());
+            assert!(app.finished_piece_row(&sel), "{sel:?}");
+            assert_eq!(app.journey(), tool, "{sel:?}");
+            for width in [60, 200] {
+                assert_eq!(app.journey().spans(width, 80), tool.spans(width, 80));
+                assert_eq!(app.journey().spans(width, 200), tool.spans(width, 200));
+            }
+        }
+        assert!(
+            tool.short().starts_with("Step 6 of 8: Test program "),
+            "{}",
+            tool.short()
+        );
         assert!(app.journey().steps[..5]
             .iter()
             .all(|s| s.mark == Mark::Done));

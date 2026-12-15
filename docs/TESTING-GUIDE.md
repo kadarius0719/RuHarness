@@ -7512,7 +7512,7 @@ harness migrate u-version --no-promote --tool t-lzg --model guide-written
 
 **Do.** In the cockpit, with `u-version` highlighted, press `g`, then `Enter`, then `Enter` on `Accept its try a-<4hex> (opens it first)`, then `a`. (`Space` twice does the same: the first opens the try, the second its Accept dialog.) Wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** before `y` the dialog `Accept a-<4hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more.`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> as u-version's Rust — GREEN — all 8 checks passed (<time>)`, `✓ u-version done`, and the Next line `Next: Open u-checksum, the next piece to move (1 of 3 in Rust) — press Space`. The step line ends `… Plan ✓ · Test program ○ · Rust ✓ · Accept Rust ✓` (on a narrower window `Step 6 of 8: Test program`): the `○` sits on the step the Next line names, `u-checksum`'s test program.
+**You should see** before `y` the dialog `Accept a-<4hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more.`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> as u-version's Rust — GREEN — all 8 checks passed (<time>)`, `✓ u-version done`, and the Next line `Next: Open u-checksum, the next piece to move (1 of 3 in Rust) — press Space`. The step line is the tool row's, with its counts: it ends `… Plan ✓ · Test program 1/3 ○ · Rust 1/3 · Accept Rust 1/3` (on a narrower window `Step 6 of 8: Test program 1/3`): a finished piece shows where the tool stands, and the `○` sits on the step the Next line names, `u-checksum`'s test program.
 
 **What it means.** Every step of `u-version`'s journey is done, and the Next line is the tool's next step. The eight checks include the three whole-program runs, on since Step 12.29's accept tried `lzg` with no flags.
 
@@ -7543,7 +7543,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 - [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=d1.2`.
 - [ ] After Step 12.29's Accept, the step line showed `Test program 0/3 ○`, with `u-lzg` as `moves last (the program's start)`.
 - [ ] Step 12.33 showed `⚑ u-version waiting for your answer` before the answer.
-- [ ] Step 12.34 ended `✓ u-version done`, its step line showing `Rust ✓ · Accept Rust ✓`.
+- [ ] Step 12.34 ended `✓ u-version done`, its step line the tool row's, `… Test program 1/3 ○ · Rust 1/3 · Accept Rust 1/3`.
 
 ### If you need to start this part again
 

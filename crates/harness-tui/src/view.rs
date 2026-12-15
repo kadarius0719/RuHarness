@@ -7881,6 +7881,10 @@ pub(crate) mod tests {
     /// How is this project built?: the build step's dialog of one typed
     /// line (2026-12-14).
     mod build_dialog;
+    /// The checker's walk of 2026-12-15 on liblzg and cmark: a finished
+    /// piece's step line, a folder's count, the chat-off refusals, and the
+    /// small things beside them.
+    mod checker_walk;
     /// The chat's connection, and the Project view's model work in chat.
     mod connection;
     /// Nothing cut mid-word; a row's name outlives its state (2026-12-15).
