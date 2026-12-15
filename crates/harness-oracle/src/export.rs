@@ -25,6 +25,7 @@
 use crate::confine::Confinement;
 use crate::exec::Runner;
 use crate::features::place;
+use crate::out_folder;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
 use crate::{
@@ -55,9 +56,6 @@ const TREE_DIR: &str = "tree";
 /// The tools the export runs by name: the C compiler for the all-C
 /// program, cargo and rustc for the export.
 const EXPORT_TOOLS: [&str; 3] = ["cc", "cargo", "rustc"];
-
-/// Finder's folder notes: an otherwise empty folder holding one is empty.
-const DS_STORE: &str = ".DS_Store";
 
 /// Most pieces a "behind" refusal names before "and N more".
 const MAX_BEHIND_NAMED: usize = 5;
@@ -284,7 +282,7 @@ fn export_inner(
         std::fs::write(&path, bytes).map_err(|e| Error::io(&path, e))?;
     }
     let new_files: BTreeSet<String> = assembled.files.iter().map(|(r, _)| r.clone()).collect();
-    if let Some(words) = collision(&dest, &new_files, request.to) {
+    if let Some(words) = out_folder::collision(&dest, &new_files, request.to, &WORDS) {
         return Ok(ExportOutcome::Refused(words));
     }
 
@@ -377,7 +375,7 @@ fn export_inner(
 
     // 8. Handed over: an earlier export's files out, the new ones in, the
     // marker last.
-    let replaced = remove_previous(&dest)?;
+    let replaced = out_folder::remove_previous(&dest, ex::MARKER_FILE)?;
     std::fs::create_dir_all(&dest.dir).map_err(|e| Error::io(&dest.dir, e))?;
     for (rel, bytes) in &assembled.files {
         let path = dest.dir.join(rel);
@@ -522,205 +520,24 @@ fn licence_files(root: &Path) -> Result<Vec<(String, Vec<u8>)>, Error> {
     Ok(out)
 }
 
-/// The folder the export writes.
-#[derive(Debug)]
-struct Destination {
-    /// Absolute and resolved (its existing part canonical).
-    dir: PathBuf,
-    /// The earlier export's marker, when the folder holds one.
-    previous: Option<Marker>,
-}
+/// How the folder rules ([`crate::out_folder`]) speak of the export.
+const WORDS: out_folder::Words = out_folder::Words {
+    to: "export to",
+    earlier: "earlier export",
+    this: "this export",
+};
 
-/// Resolve `to` and refuse a folder the export may not write, in plain
-/// words (`Ok(Err)`): inside the project (`root`, canonical), a link, not
-/// a folder, or not empty without an earlier export's marker (a marker
-/// that cannot be read too).
-fn destination(to: &Path, root: &Path) -> Result<Result<Destination, String>, Error> {
-    let shown = to.display();
-    let absolute = if to.is_absolute() {
-        to.to_path_buf()
-    } else {
-        let cwd = std::env::current_dir().map_err(|e| Error::io(Path::new("."), e))?;
-        cwd.join(to)
-    };
-    let meta = std::fs::symlink_metadata(&absolute);
-    let exists = meta.is_ok();
-    if let Ok(meta) = &meta {
-        if meta.file_type().is_symlink() {
-            return Ok(Err(format!(
-                "{shown} is a link: export to a real folder (where it points, for example)"
-            )));
-        }
-        if !meta.is_dir() {
-            return Ok(Err(format!(
-                "{shown} is a file, not a folder: export to a new folder"
-            )));
-        }
-    }
-    // The existing part resolved, the part still to make added by name.
-    let mut existing = absolute.clone();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    let resolved = loop {
-        match existing.canonicalize() {
-            Ok(canon) => break canon,
-            Err(_) => {
-                let Some(last) = existing.file_name().map(|n| n.to_os_string()) else {
-                    return Ok(Err(format!(
-                        "{shown} cannot be made: export to another folder"
-                    )));
-                };
-                tail.push(last);
-                if !existing.pop() {
-                    return Ok(Err(format!(
-                        "{shown} cannot be made: export to another folder"
-                    )));
-                }
-            }
-        }
-    };
-    let mut dir = resolved;
-    for part in tail.iter().rev() {
-        dir.push(part);
-    }
-    if dir.starts_with(root) {
-        return Ok(Err(format!(
-            "{shown} is inside the project, where the harness reads every file: export to a \
-             folder outside it"
-        )));
-    }
-    if root.starts_with(&dir) {
-        return Ok(Err(format!(
-            "{shown} holds the project: export to a folder of its own outside it"
-        )));
-    }
-    if !exists {
-        return Ok(Ok(Destination {
-            dir,
-            previous: None,
-        }));
-    }
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))? {
-        let entry = entry.map_err(|e| Error::io(&dir, e))?;
-        names.push(entry.file_name().to_string_lossy().into_owned());
-    }
-    names.retain(|n| n != DS_STORE);
-    if names.is_empty() {
-        return Ok(Ok(Destination {
-            dir,
-            previous: None,
-        }));
-    }
-    if !names.iter().any(|n| n == ex::MARKER_FILE) {
-        return Ok(Err(format!(
-            "{shown} is not empty and holds no earlier export: export to an empty folder, or to \
-             a new one"
-        )));
-    }
-    let marker_path = dir.join(ex::MARKER_FILE);
-    let read = harness_core::ledger::read_regular(&marker_path, ex::MAX_MARKER_BYTES)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| Marker::parse(&bytes));
-    match read {
-        Ok(marker) => Ok(Ok(Destination {
-            dir,
-            previous: Some(marker),
-        })),
-        Err(why) => Ok(Err(format!(
-            "{shown} holds a {} that cannot be read ({why}): export to an empty folder, or to a \
-             new one",
-            ex::MARKER_FILE
-        ))),
-    }
-}
-
-/// What the folder holds at `rel` (relative to `dir`), links never
-/// followed: `None` when nothing.
-fn entry_kind(dir: &Path, rel: &str) -> Option<std::fs::FileType> {
-    std::fs::symlink_metadata(dir.join(rel))
-        .ok()
-        .map(|m| m.file_type())
-}
-
-/// Every folder above `rel` inside the export (`a`, `a/b` for `a/b/c`).
-fn ancestors(rel: &str) -> Vec<String> {
-    let parts: Vec<&str> = rel.split('/').collect();
-    (1..parts.len()).map(|n| parts[..n].join("/")).collect()
-}
-
-/// The refusal when the folder holds something of its own where the
-/// export would write (`new`): a file the earlier export did not list, or a
-/// link or a file where a folder goes. `None` when the way is clear.
-fn collision(dest: &Destination, new: &BTreeSet<String>, to: &Path) -> Option<String> {
-    let listed: BTreeSet<&str> = dest
-        .previous
-        .as_ref()
-        .map(|m| m.files.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    for rel in new {
-        for folder in ancestors(rel) {
-            match entry_kind(&dest.dir, &folder) {
-                None => break,
-                Some(t) if t.is_dir() => {}
-                Some(_) if listed.contains(folder.as_str()) => break,
-                Some(_) => {
-                    return Some(format!(
-                        "{} holds {folder}, which is not a folder, where this export writes \
-                         {rel}: move it away, or export to another folder",
-                        to.display()
-                    ))
-                }
-            }
-        }
-        if entry_kind(&dest.dir, rel).is_some() && !listed.contains(rel.as_str()) {
-            return Some(format!(
-                "{} holds {rel}, which this export would write and the earlier export did not: \
-                 move it away, or export to another folder",
-                to.display()
-            ));
-        }
-    }
-    None
-}
-
-/// Remove the files the earlier export listed (a file or a link, never
-/// through a link: a listed path under a folder that is now a link is left
-/// alone), then each folder they leave empty; the count removed.
-fn remove_previous(dest: &Destination) -> Result<usize, Error> {
-    let Some(marker) = &dest.previous else {
-        return Ok(0);
-    };
-    let mut removed = 0;
-    let mut folders: BTreeSet<String> = BTreeSet::new();
-    for rel in &marker.files {
-        let real_folders = ancestors(rel)
-            .iter()
-            .all(|f| entry_kind(&dest.dir, f).is_some_and(|t| t.is_dir()));
-        if !real_folders {
-            continue;
-        }
-        match entry_kind(&dest.dir, rel) {
-            Some(t) if !t.is_dir() => {
-                let path = dest.dir.join(rel);
-                std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
-                removed += 1;
-                folders.extend(ancestors(rel));
-            }
-            _ => {}
-        }
-    }
-    // Deepest first; a folder that still holds something stays.
-    let mut folders: Vec<String> = folders.into_iter().collect();
-    folders.sort_by_key(|f| std::cmp::Reverse(f.matches('/').count()));
-    for folder in folders {
-        let path = dest.dir.join(&folder);
-        if entry_kind(&dest.dir, &folder).is_some_and(|t| t.is_dir()) {
-            let _ = std::fs::remove_dir(&path);
-        }
-    }
-    let marker_path = dest.dir.join(ex::MARKER_FILE);
-    std::fs::remove_file(&marker_path).map_err(|e| Error::io(&marker_path, e))?;
-    Ok(removed)
+/// Resolve `to` under the shared folder rules, the marker read as an
+/// export's ([`Marker::parse`]).
+fn destination(to: &Path, root: &Path) -> Result<Result<out_folder::Destination, String>, Error> {
+    out_folder::destination(
+        to,
+        root,
+        ex::MARKER_FILE,
+        ex::MAX_MARKER_BYTES,
+        &|bytes| Marker::parse(bytes).map(|m| m.files),
+        &WORDS,
+    )
 }
 
 /// Empty the scratch folder `dir` (it stays).
@@ -978,15 +795,4 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         record_pieces,
         worth_knowing: noted,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_folders_above_a_file() {
-        assert_eq!(ancestors("a/b/c"), ["a", "a/b"]);
-        assert!(ancestors("README.md").is_empty());
-    }
 }

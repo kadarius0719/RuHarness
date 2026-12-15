@@ -91,26 +91,106 @@ pub(crate) fn not_configured(target: &TargetContext) -> String {
 pub const NO_PIECE_IN_RUST: &str = "no piece is in Rust yet: the two programs would be the same \
                                     — accept a piece's Rust first, then run this again";
 
-/// The body of [`inputs_check`].
-fn check_inner(
+/// The refusal when every accepted piece's Rust fails to build now.
+const NO_RUST_BUILDS: &str = "no piece's Rust builds now, so the two programs would be the same — \
+                              verify the pieces to see why";
+
+/// The all-C program and the program as it stands, built ([`build_two`]):
+/// what the real-inputs check runs, and what `harness build --to` hands
+/// over (the same builds, so the two can never differ).
+pub(crate) struct Two {
+    /// The target's resolution.
+    pub base: Base,
+    /// The build folder under the ledger's `build/` (canonical).
+    pub build: PathBuf,
+    /// The host folders, when the sandbox is `sandbox-exec`.
+    pub host: Option<HostDirs>,
+    /// Runs the builds (the tool profile).
+    pub runner: Runner,
+    /// `[oracle] extra_link_args`.
+    pub link_args: Vec<String>,
+    /// `[oracle.whole_program] args`.
+    pub wp_args: Vec<String>,
+    /// The program's C files.
+    pub c_files: Vec<PathBuf>,
+    /// Every accepted piece as the program as it stands links it (its
+    /// staticlib, or its C when its crate does not build now), in the
+    /// plan's execution order.
+    pub inputs: Vec<deps::Input>,
+    /// Every piece the program as it stands holds, in the plan's order,
+    /// the piece holding `main` included once it is accepted.
+    pub pieces: Vec<Piece>,
+    /// The accepted piece holding `main`, when the program as it stands is
+    /// the one cargo built from its crate.
+    pub main: Option<String>,
+    /// The program's name ([`features::program_name`]): both programs are
+    /// `<build>/c/<name>` and `<build>/m/<name>`.
+    pub name: String,
+    /// The all-C program.
+    pub c_bin: PathBuf,
+    /// Its digest, taken right after the build.
+    pub c_digest: String,
+    /// The program as it stands.
+    pub m_bin: PathBuf,
+    /// `Err(words)` when the program as it stands did not build or link,
+    /// in the linker's (or cargo's) words; `m_bin` is then not there.
+    pub mixed: Result<(), String>,
+}
+
+impl Two {
+    /// The Rust pieces' static libraries in the order the program as it
+    /// stands links them (callers before their callees, as
+    /// [`deps::as_it_stands`] orders them), each with its unit id.
+    pub(crate) fn libraries(&self) -> Vec<(String, PathBuf)> {
+        let order = deps::as_it_stands(&[], &self.inputs).1;
+        order
+            .into_iter()
+            .filter_map(|lib| {
+                self.inputs
+                    .iter()
+                    .find(|i| i.dependency.kind == DependencyKind::Rust && i.link.contains(&lib))
+                    .map(|i| (i.dependency.unit.clone(), lib))
+            })
+            .collect()
+    }
+}
+
+/// What [`build_two`] came to.
+pub(crate) enum TwoBuilt {
+    /// Not built; the sentence says why and the way out.
+    Refused(String),
+    /// Both built (or the second does not link: [`Two::mixed`]).
+    Built(Box<Two>),
+}
+
+/// Build the two programs of `target` into the ledger's build folder
+/// `dir_name`: the all-C program (its not building is an error), and the
+/// program as it stands — the Rust of every accepted piece whose crate
+/// builds, in release mode, the C of the rest; once the piece holding
+/// `main` is accepted, the program cargo builds from its crate. Refused
+/// before anything is built when the whole-program check is off, and, with
+/// `need_rust`, when no piece is in Rust or none of their Rust builds now.
+/// A piece whose crate does not build is said through `progress` and
+/// linked as its C.
+pub(crate) fn build_two(
     target: &TargetContext,
-    max_inputs: usize,
+    dir_name: &str,
+    need_rust: bool,
     progress: &mut dyn InputsProgress,
-    scrubber: &Scrubber,
-) -> Result<InputsCheck, Error> {
+) -> Result<TwoBuilt, Error> {
     // 1. Preconditions, before anything is built.
     let Some(wp_args) = whole_program_args(target)? else {
-        return Ok(InputsCheck::Refused(not_configured(target)));
+        return Ok(TwoBuilt::Refused(not_configured(target)));
     };
-    if features::accepted_rust(target).is_empty() {
-        return Ok(InputsCheck::Refused(NO_PIECE_IN_RUST.to_string()));
+    if need_rust && features::accepted_rust(target).is_empty() {
+        return Ok(TwoBuilt::Refused(NO_PIECE_IN_RUST.to_string()));
     }
     let facts = crate::load_facts(target)?;
     let link_args = extra_link_args(target)?;
-    let base = Base::resolve(target, INPUTS_CHECK_BUILD_DIR, &REQUIRED_TOOLS)?;
+    let base = Base::resolve(target, dir_name, &REQUIRED_TOOLS)?;
     let root = base.root.clone();
-    let (_, build) = base.build_dirs(INPUTS_CHECK_BUILD_DIR)?;
-    let plan = deps::accepted_except(target, &root, &facts, INPUTS_CHECK_BUILD_DIR, None)?;
+    let (_, build) = base.build_dirs(dir_name)?;
+    let plan = deps::accepted_except(target, &root, &facts, dir_name, None)?;
     // The piece holding `main`, once accepted: the program as it stands is
     // then the one cargo builds from its crate (its files written and the
     // crates checked here, before anything is built).
@@ -150,21 +230,12 @@ fn check_inner(
         None => None,
     };
     let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
-    let run_runner = Runner {
-        timeout: Duration::from_secs(ic::RUN_TIMEOUT_SECS),
-        ..runner.clone()
-    };
-    let confined = Confinement {
-        runner: &run_runner,
-        host: host.as_ref(),
-        target_root: &root,
-    };
 
     // 3. The two programs. The all-C one not building is the set-up's
     // problem: an error. Each program sits in its own folder under one
     // name, so a program that prints its own path prints `$PROGDIR/<name>`
     // on both sides.
-    let c_files = program_c_files_in(&base, INPUTS_CHECK_BUILD_DIR)?;
+    let c_files = program_c_files_in(&base, dir_name)?;
     if let Some(odd) = irregular_c_file(&c_files) {
         return Err(Error::Invariant(format!(
             "{} is not a regular file, so the C program cannot be built from it",
@@ -173,7 +244,7 @@ fn check_inner(
     }
     let name = features::program_name(&target.config);
     progress.message("building the C program…");
-    let c_bin = fresh_dir(&build, "c")?.join(&name);
+    let c_bin = fresh_dir_for(&build, "c", dir_name)?.join(&name);
     crate::perf::build::whole_cc_into(&base, &link_args, &runner, &c_bin, &c_files)
         .map_err(|e| Error::Invariant(format!("the C program does not build: {e}")))?;
     let c_digest = harness_core::hash::file_hash(&c_bin)?;
@@ -229,15 +300,74 @@ fn check_inner(
             piece.unit
         ));
     }
-    if pieces.iter().all(|p| p.in_use == "c") {
-        return Ok(InputsCheck::Refused(
-            "no piece's Rust builds now, so the two programs would be the same — verify the \
-             pieces to see why"
-                .to_string(),
-        ));
+    if need_rust && pieces.iter().all(|p| p.in_use == "c") {
+        return Ok(TwoBuilt::Refused(NO_RUST_BUILDS.to_string()));
     }
     progress.message("building the program as it stands…");
-    let m_bin = fresh_dir(&build, "m")?.join(&name);
+    let m_bin = fresh_dir_for(&build, "m", dir_name)?.join(&name);
+    let mixed = match &program_built {
+        // The program crate cargo built, placed under the program's name.
+        Some(Ok(bin)) => crate::features::place(bin, &m_bin).map(Ok)?,
+        Some(Err(words)) => Err(words.clone()),
+        None => as_it_stands(&base, &link_args, &runner, &c_files, &inputs, None, &m_bin)?,
+    };
+    Ok(TwoBuilt::Built(Box::new(Two {
+        base,
+        build,
+        host,
+        runner,
+        link_args,
+        wp_args,
+        c_files,
+        inputs,
+        pieces,
+        main: program.map(|(_, main)| main.id),
+        name,
+        c_bin,
+        c_digest,
+        m_bin,
+        mixed,
+    })))
+}
+
+/// The body of [`inputs_check`].
+fn check_inner(
+    target: &TargetContext,
+    max_inputs: usize,
+    progress: &mut dyn InputsProgress,
+    scrubber: &Scrubber,
+) -> Result<InputsCheck, Error> {
+    let two = match build_two(target, INPUTS_CHECK_BUILD_DIR, true, progress)? {
+        TwoBuilt::Refused(why) => return Ok(InputsCheck::Refused(why)),
+        TwoBuilt::Built(two) => two,
+    };
+    let Two {
+        base,
+        build,
+        host,
+        runner,
+        link_args,
+        wp_args,
+        c_files,
+        inputs,
+        pieces,
+        main,
+        name,
+        c_bin,
+        c_digest,
+        m_bin,
+        mixed,
+    } = *two;
+    let root = base.root.clone();
+    let run_runner = Runner {
+        timeout: Duration::from_secs(ic::RUN_TIMEOUT_SECS),
+        ..runner.clone()
+    };
+    let confined = Confinement {
+        runner: &run_runner,
+        host: host.as_ref(),
+        target_root: &root,
+    };
     let gathered = ic::gather(&root, &base.ledger, max_inputs);
     let snapshot = FeatureSnapshot::load(target);
     let scenarios = match &snapshot {
@@ -269,13 +399,7 @@ fn check_inner(
         differences: Vec::new(),
         named: None,
     };
-    let built = match &program_built {
-        // The program crate cargo built, placed under the program's name.
-        Some(Ok(bin)) => crate::features::place(bin, &m_bin).map(Ok)?,
-        Some(Err(words)) => Err(words.clone()),
-        None => as_it_stands(&base, &link_args, &runner, &c_files, &inputs, None, &m_bin)?,
-    };
-    match built {
+    match mixed {
         Ok(()) => report.programs.mixed = Some(harness_core::hash::file_hash(&m_bin)?),
         Err(words) => {
             // The result: red, in the linker's words, nothing run.
@@ -331,7 +455,7 @@ fn check_inner(
                 inputs: &inputs,
                 c_bin: &c_bin,
                 swap_bin: &fresh_dir(&build, "s")?.join(&name),
-                main: program.as_ref().map(|(_, main)| main.id.as_str()),
+                main: main.as_deref(),
             },
             shape,
             input,

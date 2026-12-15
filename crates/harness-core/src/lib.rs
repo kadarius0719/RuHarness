@@ -12,6 +12,7 @@
 pub mod adopt;
 pub mod attempts;
 pub mod bench;
+pub mod build_to;
 pub mod config;
 pub mod deps;
 pub mod driver;

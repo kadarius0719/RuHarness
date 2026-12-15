@@ -772,6 +772,8 @@ pub const STARTER: &str = r#"schema_version = 1
 # Use the options and an input your program is really used with. Put the input file in the
 # project (a real file, not a link; at most 64 MiB; not under migration/ or .git; no part of
 # its path starting with "." or "-") and commit it, or a fresh clone cannot measure.
+# If the project has stress tests or inputs made to be hard ("pathological" ones), use them too:
+# a translation that is right but far slower than the C shows only on such inputs.
 # perf compares what the program prints and how it ends, not files it writes.
 # A program that starts other programs cannot be measured.
 #
@@ -809,6 +811,15 @@ mod tests {
     fn the_starter_has_no_workload() {
         let w = parse(STARTER, Path::new("w.toml")).expect("the starter parses");
         assert!(w.workloads.is_empty());
+        // What cmark's own tests showed (DECISIONS 2026-12-15): a slow piece
+        // shows only on an input made to be hard, so the starter says to
+        // use such inputs. Short: at most 16 lines.
+        assert!(
+            STARTER.contains("inputs made to be hard (\"pathological\" ones), use them too")
+                && STARTER.contains("far slower than the C shows only on such inputs"),
+            "{STARTER}"
+        );
+        assert!(STARTER.lines().count() <= 16, "{STARTER}");
         // Uncommented, its example is a valid workload.
         let example: String = STARTER
             .lines()

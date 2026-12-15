@@ -77,6 +77,7 @@
 pub mod bench;
 mod boundary;
 mod boundary_run;
+mod build_to;
 mod capabilities;
 mod confine;
 mod deps;
@@ -91,6 +92,7 @@ mod inputs_check;
 mod left;
 mod link_failure;
 mod objsyms;
+mod out_folder;
 mod perf;
 mod probebuild;
 mod probecopy;
@@ -106,6 +108,7 @@ mod unit_crate;
 mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
+pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
 pub use doctor::{
     check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
     Step,

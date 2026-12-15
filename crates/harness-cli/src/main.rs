@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod bench;
+mod build;
 mod doctor;
 mod drop_try;
 mod export;
@@ -133,6 +134,7 @@ impl Cmd {
                 cmd: InputsCmd::Check { target, .. },
             } => project(&target.target),
             Cmd::Export { target, .. } => project(&target.target),
+            Cmd::Build { target, .. } => project(&target.target),
             Cmd::Project {
                 cmd:
                     ProjectCmd::Map { target, .. }
@@ -181,6 +183,7 @@ impl Cmd {
                 cmd: InputsCmd::Check { target, .. },
             } => target,
             Cmd::Export { target, .. } => target,
+            Cmd::Build { target, .. } => target,
             Cmd::Perf { cmd } => match cmd {
                 PerfCmd::Run { target, .. }
                 | PerfCmd::Init { target }
@@ -306,6 +309,27 @@ enum Cmd {
         #[command(flatten)]
         target: TargetArg,
         /// Build and run target-derived code even though no sandbox is
+        /// available
+        #[arg(long)]
+        allow_unsandboxed: bool,
+    },
+    /// Build two programs into a folder of yours, so you can run your
+    /// project's own tests on the Rust: the all-C program (c/<name>) and the
+    /// program as it stands (as-it-stands/<name>: C where pieces are still C,
+    /// Rust where they have moved), with each Rust piece as a static library
+    /// in as-it-stands/lib/, in the order to link them
+    /// (docs/topics/own-tests.md). It compiles and links only: it runs
+    /// nothing. The second program holds Rust a model wrote and the judge
+    /// checked
+    Build {
+        /// The folder to write: new, empty, or written by an earlier
+        /// `harness build` (what that wrote is replaced, nothing else);
+        /// outside the project
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+        #[command(flatten)]
+        target: TargetArg,
+        /// Build target- and model-derived code even though no sandbox is
         /// available
         #[arg(long)]
         allow_unsandboxed: bool,
@@ -985,6 +1009,11 @@ fn run(cmd: Cmd) -> Result<u8> {
             target,
             allow_unsandboxed,
         } => export::cmd_export(target, to.as_deref(), name.as_deref(), allow_unsandboxed),
+        Cmd::Build {
+            to,
+            target,
+            allow_unsandboxed,
+        } => build::cmd_build(target, &to, allow_unsandboxed),
         Cmd::Project {
             cmd:
                 ProjectCmd::Map {
