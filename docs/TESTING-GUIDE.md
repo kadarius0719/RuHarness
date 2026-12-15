@@ -7309,9 +7309,9 @@ Advice comes once the build configuration is written and the project mapped agai
    ```
 
    and at its bottom `Enter map · e editor (line empty) · Esc not now`. (On a window narrower than 80 columns the lines wrap at other words.) Once you type, the last line becomes `Enter maps the project with these settings.`
-3. Type the same flags as Step 12.3, `-O3 -Isrc/include`, then press `Enter`. **You should see** the dialog close and the map run: the line under the panes says `Map the project` while it runs, then `Map the project — done (…); c for details`.
+3. Type the same flags as Step 12.3, `-O3 -Isrc/include`, then press `Enter`. **You should see** the dialog close and the map run: the line under the panes begins `Map the project:` while it runs, then reads `Ready. Last: Map the project — done (1 s); c for details`.
 
-**What it means.** The dialog wrote the configuration (the four lines of Step 12.3, with these flags) and mapped the project under it, in one go. A flag the harness does not pass, such as `-Wall`, is refused in the dialog itself (`Not run: …`, naming it), with your line kept to correct; nothing is written then. A build that passes no flags at all is an empty line and `Enter`. For a build that needs more than flags, `e` on the empty line opens `migration/map/config.toml` in your editor, filled in with the example the map suggests; once that file exists the menu item is `Edit the build configuration`, in your editor, and you map again after it.
+**What it means.** The dialog wrote the configuration (the four lines of Step 12.3, with these flags) and mapped the project under it, in one go. A flag the harness does not pass, such as `-Wall`, is refused in the dialog itself (`Not run: …`, naming it), with your line kept to correct; nothing is written then. A build that passes no flags at all is an empty line and `Enter`. For a build that needs more than flags, `e` on the empty line opens a dialog, `Write the build configuration in <your editor>?`; its `y` opens the configuration in your editor, filled in with the example the map suggests, and back in the cockpit it is checked and written to `migration/map/config.toml`. Once that file exists the menu item is `Edit the build configuration`, in your editor, and you map again after it.
 
 **If you do not see that.** If the dialog says `Not run: …`, correct the line as it says and press `Enter` again. If you prefer the command line, leave the cockpit (`q`) and run `harness project map --target ~/lzg-cockpit --flags "-O3 -Isrc/include"`, then start the cockpit again (`harness-tui --target ~/lzg-cockpit`).
 
@@ -7324,9 +7324,9 @@ Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each pie
 Next: Accept t-lzg — press Space
 ```
 
-and the card's last line says how advice comes: `No advice yet — Enter, then Ask for advice (the chat answers)` (with `--no-chat`: `No advice yet — run harness project ask (the models topic), or start the cockpit without --no-chat`; without Claude Code on this computer: `… or choose Check the chat's connection`).
+and the card says how advice comes: `No advice yet — Enter, then Ask for advice (the chat answers)` (with `--no-chat`: `No advice yet — run harness project ask --target /Users/<you>/lzg-cockpit (the models topic), or start the cockpit without --no-chat`; without Claude Code on this computer: `… or choose Check the chat's connection`), then its last line, `Enter: Accept t-benchmark — it asks for the file`.
 
-**What it means.** As in Step 12.3: programs can now be accepted. Press `c` to see the map's own screen: its first line says `project map: wrote migration/map/config.toml (configuration make, flags -O3 -Isrc/include); mapping under it`, and the configuration line says `configuration: make, from make (stated in config.toml), …`; `c` again closes it. `Map the project again` stays in every row's menu for when the project changes.
+**What it means.** As in Step 12.3: programs can now be accepted. Press `c` to see the map's own screen: under the command (`$ … harness project map --target … --flags '-O3 -Isrc/include'`) its first line says `project map: wrote migration/map/config.toml (configuration make, flags -O3 -Isrc/include); mapping under it`, and the configuration line says `configuration: make, from make (stated in config.toml), …`; `c` again closes it. `Map the project again` stays in every row's menu for when the project changes.
 
 **If you do not see that.** `Next: Say how the project is built` still: the dialog was closed with `Esc`, or its map failed (press `c` to read why). Redo Step 12.26.
 
@@ -7363,10 +7363,10 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
    Programs (3)
    ⚠ t-benchmark     needs a decision
    ✓ t-lzg                      links
-   ✓ t-unlzg                 accepted
+   ✓ t-unlzg          not scanned yet
    ```
 
-   with `t-unlzg` still selected: an accepted program's row is its tool's row. The right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Say how t-unlzg is run — press Space` (the tool you just accepted comes first, until you move to another row; its whole-program check is off, so how it is run comes before opening it), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`.
+   with `t-unlzg` still selected: an accepted program's row is its tool's row, and its state word is the tool's progress. The right pane begins `Map ✓ · Configure ✓ · Accept program ○ · then: scan, plan, and each piece` (on a narrower window, such as 100 columns, `Step 3 of 8: Accept program`) and `Next: Say how t-unlzg is run — press Space` (the tool you just accepted comes first, until you move to another row; its whole-program check is off, so how it is run comes before opening it, and the `○` stays on `Accept program` until then), and the card says `Its build configuration: migration/tools/t-unlzg/harness.toml`, then `not scanned and planned yet`.
 
 6. Press `Enter`. **You should see** a menu whose first item is `Say how t-unlzg is run…`, with `↳ recommended: its whole-program check is off`, then `Open tool t-unlzg`. Press `Enter`. **You should see** a small dialog titled `How is t-unlzg run?`:
 
@@ -7386,7 +7386,7 @@ and the card's last line says how advice comes: `No advice yet — Enter, then A
 
    and at its bottom `Enter try it · Esc not now`. Press `Esc`: nothing changes (the line under the panes says `not now: nothing changed`). A decompressor prints something only from a compressed file, so no flags help on these samples; 12D moves `t-lzg`, whose check is on. The dialog stays in the row's menu, for any time you want it.
 7. Press `Enter`, then `↓` (to `Open tool t-unlzg`), then `Enter`. **You should see** the tool's screen: `Next: Nothing is scanned yet — Scan the project — press Space`, and in Files, first, the row `◂ Back to the project view`. Under it come the tool, `Features`, `Speed`, `Inputs` and `Program`, then the project's folders and files, open (the tool has no pieces yet: once it has, the folders start folded and `Pieces` comes first). The project's files that are not part of the tool are greyed out and marked `⊖`.
-8. Press `↑` (to `◂ Back to the project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected (the back row has only one thing to do, so `Enter` does it).
+8. Press `↑` (to `◂ Back to the project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected (the back row has only one thing to do, so `Enter` does it). Now the right pane begins `Map ✓ · Configure ✓ · Accept program ✓ · then: scan, plan, and each piece` and `Next: Open tool t-unlzg — press Space`: you have moved off the row and back, so opening the tool comes first, and `Say how t-unlzg is run…` is the menu's second item.
 
 **Do.** Press `q`.
 
