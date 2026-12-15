@@ -718,7 +718,7 @@ harness state status --target targets/zopfli --adopt
 
 ```text
 adopt: /Users/<you>/code/RuHarness/targets/zopfli is now trusted on this computer (11 units, 1 verified)
-adopt: 1 verified unit came with it, marked "made elsewhere" until you run `harness verify <unit> --target targets/zopfli` here (`harness state status --target targets/zopfli` lists them)
+adopt: 1 verified unit came with it, marked "made elsewhere" until you run `harness verify --made-elsewhere --target targets/zopfli` here (`harness state status --target targets/zopfli` lists them)
 status: facts fresh (26 files, 0 stale vs tree)
 status: u001-katajainen [verified] plan=fresh verdict=green (fresh) features=current made-elsewhere
 status:   attempts: 3 (3 bound to current source) [a-82a651aef9fa:openai-compat:truncated, a-d6b377fb9257:anthropic:truncated, a-ef81857896e5:external:green]
@@ -735,7 +735,7 @@ status: u-zopfli_bin [pending] plan=fresh verdict=no verdict
 status: 1 verdict (u001-katajainen) was made elsewhere, before you adopted this folder; run `harness verify u001-katajainen --target targets/zopfli` to make it here
 ```
 
-The `<unit>` on the second line is the harness's own wording, not something to fill in. Look for three things: the two `adopt:` lines at the top, the `u001-katajainen [verified]` line ending in `made-elsewhere`, and the last line, which asks you to run `harness verify`. The ten `[pending]` units belong to zopfli's own plan; ignore them.
+The second line names the command that re-checks every unit that came verified, all in one go; here there is one, and the last line names its own command. Look for three things: the two `adopt:` lines at the top, the `u001-katajainen [verified]` line ending in `made-elsewhere`, and the last line, which asks you to run `harness verify`. The ten `[pending]` units belong to zopfli's own plan; ignore them.
 
 **You should see instead**, if this Mac already trusted zopfli (you ran this step before, perhaps in an earlier try of this guide), one `adopt:` line in place of the two:
 
@@ -5600,7 +5600,7 @@ status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 | `features=behind(…)` | The verdict was not made with your current features. | `harness verify u-checksum --target targets/lzg` (the words in brackets are explained under "For the curious"). |
 | `<< promotion of … interrupted — the next writing command recovers it` | An Accept was cut off, for example by closing the window. | `harness verify u-checksum --target targets/lzg`. It first prints a `recover: …` line. |
 | `attempts: … :in-progress` | An attempt stopped at a hand-off. | See "If an attempt is paused at a hand-off" below. |
-| `made-elsewhere` | The results came from another computer or copy. | `harness verify u-checksum --target targets/lzg`. If the status command itself was refused, see ["Getting ready" in Troubleshooting](#getting-ready-parts-02). |
+| `made-elsewhere` | The results came from another computer or copy. | `harness verify --made-elsewhere --target targets/lzg` (it re-checks every unit marked so, one after another). If the status command itself was refused, see ["Getting ready" in Troubleshooting](#getting-ready-parts-02). |
 
 ### If an attempt is paused at a hand-off
 

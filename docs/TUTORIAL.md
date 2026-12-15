@@ -74,7 +74,7 @@ targets/zopfli/              the target: the C project
     └── tools/<id>/          each accepted program, with its own ledger (section 13)
 ```
 
-**Trust, and "made elsewhere".** The judge builds and runs the code a ledger holds: drivers, Rust, features and workloads. A ledger that came with a download or a copy was made on another computer, by someone you may not know. So the first time the harness meets one, it refuses: "this folder already holds migration results made elsewhere … to trust them here, add `--adopt` once". The cockpit asks the same question in words before it opens ("Adopt this folder? Type y and Enter to adopt it."), and afterwards offers to re-check every finished piece here in one action. Adopting records the folder as trusted on this computer, deletes the build folders that came with it, and marks each verdict that came with it "made elsewhere" (the unit shows `⚠` in the cockpit) until the judge runs it again here. It is asked once per copy: another copy of the same project is asked again. zopfli comes with one verified unit, so this is the first thing Part 0 meets.
+**Trust, and "made elsewhere".** The judge builds and runs the code a ledger holds: drivers, Rust, features and workloads. A ledger that came with a download or a copy was made on another computer, by someone you may not know. So the first time the harness meets one, it refuses: "this folder already holds migration results made elsewhere … to trust them here, add `--adopt` once". The cockpit asks the same question in words before it opens ("Adopt this folder? Type y and Enter to adopt it."), and afterwards offers to re-check every finished piece here in one action. Adopting records the folder as trusted on this computer, deletes the build folders that came with it, and marks each verdict that came with it "made elsewhere" (the unit shows `⚠` in the cockpit) until the judge runs it again here; `harness verify --made-elsewhere` runs it on every such piece in one command. It is asked once per copy: another copy of the same project is asked again. zopfli comes with one verified unit, so this is the first thing Part 0 meets.
 
 ## 4. From C to a plan
 
@@ -409,7 +409,7 @@ Each word in a sentence, with the section that explains it.
 | `harness detect` · `observe` · `review` | Flags risky C patterns; asks a model to review each flag and writes the risk report; records a person's review of a flag. |
 | `harness gen-driver <unit>` | Asks a model for the unit's driver and tests it against the C before it may be used. |
 | `harness migrate <unit>` | Asks a model for the Rust, runs the judge, gives up to three repair turns, records the attempt; a GREEN one is accepted unless you add `--no-promote`. |
-| `harness verify <unit>` | Runs the judge on the unit's current Rust and records the verdict. |
+| `harness verify <unit>` | Runs the judge on the unit's current Rust and records the verdict. `--made-elsewhere` instead of a unit: every piece whose verdict came with an adopted copy, one after another. |
 | `harness promote <unit> <attempt>` | Accepts a GREEN attempt: it becomes the unit's Rust. |
 | `harness override <unit> <folder>` | Records your own edit of the Rust as a human attempt, judged like any other; never accepted by itself. |
 | `harness state status` | Checks every record against the files: what is fresh, what is stale. |

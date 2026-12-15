@@ -807,6 +807,17 @@ pub fn record_state(ctx: &crate::config::TargetContext) -> Option<(ExportRecord,
     Some((record, state))
 }
 
+/// The record of the last write came with an adopted folder: written
+/// before the person adopted it here, as a verdict made elsewhere is told
+/// ([`crate::adopt::made_before_adoption`]). The folder it names is the
+/// original's, not this project's (it may not exist on this computer), so
+/// nothing says the program "is written" there: `state status` says it was
+/// written on another computer, and the cockpit treats it as not written.
+pub fn written_elsewhere(ctx: &crate::config::TargetContext) -> bool {
+    let record = record_path(&crate::ledger::Ledger::of(ctx));
+    crate::adopt::made_before_adoption(&ctx.root, &record)
+}
+
 /// The folder proposed for a first export: `<the project folder's
 /// parent>/<the project folder's name>-rust`; `None` when `root` has no
 /// name or no parent.

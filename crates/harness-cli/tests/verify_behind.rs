@@ -5,12 +5,23 @@
 //! their "(1 of 2)" lines; a red piece stops the sweep with verify's own
 //! exit code; without a features file, a piece whose partner changed is
 //! re-checked all the same; and a piece together with `--behind`, or
-//! neither, refused.
+//! neither, refused. Beside it, its sibling `harness verify
+//! --made-elsewhere` on a copy of that project adopted for real.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn copy_dir(src: &Path, dst: &Path) {
+    copy_tree(src, dst);
+    // A copied ledger is adopted for this test process, as the person's
+    // `--adopt` would.
+    if dst.join("migration").is_dir() {
+        harness_core::adopt::testing::adopt(dst);
+    }
+}
+
+/// `src` copied to `dst` as a person copies a project, not adopted.
+fn copy_tree(src: &Path, dst: &Path) {
     // Every child inherits the test process's own adoption file, never the
     // person's (docs/PROJECT-MAP-DESIGN.md §3.7).
     harness_core::adopt::testing::adoption_file();
@@ -25,15 +36,10 @@ fn copy_dir(src: &Path, dst: &Path) {
         let from = entry.path();
         let to = dst.join(&name);
         if from.is_dir() {
-            copy_dir(&from, &to);
+            copy_tree(&from, &to);
         } else {
             std::fs::copy(&from, &to).unwrap();
         }
-    }
-    // A copied ledger is adopted for this test process, as the person's
-    // `--adopt` would.
-    if dst.join("migration").is_dir() {
-        harness_core::adopt::testing::adopt(dst);
     }
 }
 
@@ -289,6 +295,178 @@ fn verify_takes_a_piece_or_behind_exactly_one() {
         r.stderr
     );
     assert!(r.stdout.is_empty(), "{}", r.stdout);
+}
+
+/// `--made-elsewhere` with a piece, or with `--behind`: refused before
+/// anything runs, in words that say what to type.
+#[test]
+fn made_elsewhere_takes_no_piece_and_not_behind() {
+    let r = harness(&["verify", "u-util", "--made-elsewhere"]);
+    assert_eq!(r.code, 2, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains(
+            "give one piece to verify, or --made-elsewhere for every piece last checked on \
+             another computer — not both"
+        ),
+        "{}",
+        r.stderr
+    );
+    for args in [
+        &["verify", "--behind", "--made-elsewhere"][..],
+        &["verify", "u-util", "--behind", "--made-elsewhere"][..],
+    ] {
+        let r = harness(args);
+        assert_eq!(r.code, 2, "{}\n{}", r.stdout, r.stderr);
+        assert!(
+            r.stderr.contains(
+                "--behind and --made-elsewhere pick different pieces: give one of them (harness \
+                 verify --behind, or harness verify --made-elsewhere), not both"
+            ),
+            "{}",
+            r.stderr
+        );
+        assert!(r.stdout.is_empty(), "{}", r.stdout);
+    }
+    let r = harness(&["verify"]);
+    assert!(
+        r.stderr
+            .contains(", or --made-elsewhere for every piece last checked on another computer"),
+        "{}",
+        r.stderr
+    );
+}
+
+const NOTHING_ELSEWHERE: &str =
+    "verify: nothing here was checked on another computer: there is nothing to re-check\n";
+
+/// Set `path`'s modification time long before any adoption: a verdict as
+/// a copy brings it along.
+fn age(path: &Path) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
+        .unwrap();
+}
+
+/// A project copied with two verified pieces (u001 and u-util) and adopted
+/// for real (`--adopt`): the adoption and status lines name the one
+/// command; `verify --made-elsewhere` checks both in plan order, goes on
+/// past a red one, ends with its summary and verify's exit code; then
+/// nothing is left to re-check; and, both made elsewhere again, both green
+/// in one go — said in the events stream too. The original, never copied,
+/// has nothing made elsewhere.
+#[test]
+fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one() {
+    let t = two_pieces("elsewhere");
+    let original = t.to_str().unwrap();
+    let r = harness(&["verify", "--made-elsewhere", "--target", original]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(r.stdout, NOTHING_ELSEWHERE, "{}", r.stderr);
+
+    // The project copied as another computer would receive it.
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("verify-elsewhere-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_tree(&t, &copy);
+    let c = copy.canonicalize().unwrap();
+    let target = c.to_str().unwrap();
+    let r = harness(&["state", "status", "--target", target, "--adopt"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains(&format!(
+            "adopt: 2 verified units came with it, marked \"made elsewhere\" until you run \
+             `harness verify --made-elsewhere --target {target}` here (`harness state status \
+             --target {target}` lists them)\n"
+        )),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        r.stdout.contains(&format!(
+            "status: 2 verdicts (u001-katajainen, u-util) were made elsewhere, before you \
+             adopted this folder; run `harness verify --made-elsewhere --target {target}` to make \
+             them here\n"
+        )),
+        "{}",
+        r.stdout
+    );
+
+    // u001's Rust no longer builds: red, and u-util is checked all the same.
+    let lib = c.join("migration/units/u001-katajainen/katajainen_rs/src/lib.rs");
+    let good = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, format!("{good}\nthis does not build\n")).unwrap();
+    let r = harness(&["verify", "--made-elsewhere", "--target", target]);
+    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    let at = |line: &str| {
+        r.stdout
+            .find(line)
+            .unwrap_or_else(|| panic!("{line:?} in\n{}", r.stdout))
+    };
+    let first = at("verify: u001-katajainen (1 of 2)\n");
+    let red = at("verify: u001-katajainen RED — status demoted verified -> in-progress\n");
+    let second = at("verify: u-util (2 of 2)\n");
+    let green = at("verify: u-util GREEN — status set to verified\n");
+    assert!(
+        first < red && red < second && second < green,
+        "{}",
+        r.stdout
+    );
+    assert!(
+        r.stdout.ends_with(&format!(
+            "verify: 1 of 2 pieces checked on this computer; u001-katajainen failed: `harness \
+             verify u001-katajainen --target {target}` shows why\n"
+        )),
+        "{}",
+        r.stdout
+    );
+    // Both verdicts are now this computer's: nothing left to re-check.
+    let r = harness(&["state", "status", "--target", target]);
+    assert!(!r.stdout.contains("made elsewhere"), "{}", r.stdout);
+    let r = harness(&["verify", "--made-elsewhere", "--target", target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(r.stdout, NOTHING_ELSEWHERE, "{}", r.stderr);
+
+    // The Rust mended, and both verdicts made elsewhere again: both green
+    // in one go, in the events stream.
+    std::fs::write(&lib, &good).unwrap();
+    for unit in ["u001-katajainen", "u-util"] {
+        age(&c.join(format!("migration/units/{unit}/oracle-latest.json")));
+    }
+    let r = harness(&["--json", "verify", "--made-elsewhere", "--target", target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let events: Vec<serde_json::Value> = r
+        .stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l:?}: {e}")))
+        .collect();
+    assert_eq!(events.first().unwrap()["k"], "header", "{}", r.stdout);
+    let last = events.last().unwrap();
+    assert_eq!((&last["k"], &last["exit"]), (&"result".into(), &0.into()));
+    let said: Vec<&str> = events
+        .iter()
+        .filter(|e| e["k"] == "message")
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    let pos = |text: &str| {
+        said.iter()
+            .position(|s| *s == text)
+            .unwrap_or_else(|| panic!("{text:?} in {said:?}"))
+    };
+    assert!(pos("verify: u001-katajainen (1 of 2)") < pos("verify: u-util (2 of 2)"));
+    assert_eq!(
+        said.last(),
+        Some(&"verify: 2 pieces checked on this computer")
+    );
+    let verdicts: Vec<&str> = events
+        .iter()
+        .filter(|e| e["k"] == "verdict")
+        .filter_map(|e| e["unit"].as_str())
+        .collect();
+    assert_eq!(verdicts, ["u001-katajainen", "u-util"], "{}", r.stdout);
+    let _ = std::fs::remove_dir_all(&copy);
+    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// With NO features file: a piece in Rust whose check is out of date only

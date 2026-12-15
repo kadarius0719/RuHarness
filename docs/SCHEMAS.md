@@ -334,10 +334,26 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   re-checked` (`— it was the last piece to re-check` when none is left); all green ends with
   `verify: 3 pieces re-checked on the program as it stands — all green` (`1 piece … — green`),
   exit 0. Nothing behind: `verify: every piece in Rust is checked on the
-  program as it stands — nothing to do`, exit 0. UNIT and `--behind` together, or neither, is a
-  usage error (exit 2). With `--json` the stream is each verify's usual events, one after the
+  program as it stands — nothing to do`, exit 0. UNIT and `--behind` together, or neither (nor
+  `--made-elsewhere`), is a usage error (exit 2). With `--json` the stream is each verify's usual events, one after the
   other (their `check` and `verdict` events carry `unit`), between one header and one result;
   the lines above are `message` events.
+- `harness verify --made-elsewhere [--target DIR]` — `verify` on every piece whose verdict was
+  made elsewhere (written before the person adopted the folder: what `state status` marks
+  `made-elsewhere`, below under "Made elsewhere"), in plan order. Each piece's verify is exactly
+  `harness verify <UNIT>`, preceded by `verify: <unit> (1 of 3)`. Unlike `--behind`, a piece
+  that does not end GREEN does not stop the others: a red verdict is recorded as usual, and a
+  verify that cannot run (a stale plan, say) is said as `verify: <unit> could not be checked:
+  <why>` and counted as failed. It ends with one line: `verify: 18 pieces checked on this
+  computer` (`1 piece …`), exit 0; or `verify: 17 of 18 pieces checked on this computer; u-x
+  failed: `harness verify u-x` shows why` (several: `u-x, u-y and u-z failed: `harness verify
+  <unit>` on each shows why`), with the first failing piece's own exit code (1 for one that
+  could not run). Nothing made elsewhere: `verify: nothing here was checked on another
+  computer: there is nothing to re-check`, exit 0. With a UNIT, or with `--behind`, it is a
+  usage error (exit 2) that says what to type. With `--json` the stream is as `--behind`'s:
+  each verify's usual events (their `check` and `verdict` events carry `unit`), the lines above
+  as `message` events, between one header and one result; a verify that cannot run gives no
+  `error` event (the run goes on), only its `message`.
 - `harness inputs check [--target DIR]` — the all-C program and the program as it stands on
   many inputs, in every way it is run; writes `<ledger>/inputs-check.json`, changes no status
   or verdict; exit 10 when a run differs. See "Many real inputs" below.
@@ -2227,8 +2243,8 @@ root's ledger and in each tool's under `migration/tools/`: `build/`, each unit c
 is deleted itself, never its target; a linked folder is never descended into) — and records
 the root, a fresh token and the time. It says, each only when it is true, "adopt: deleted N
 build folder(s) made elsewhere; the harness builds what it needs again here" and "adopt: M
-verified unit(s) came with it, marked "made elsewhere" until you run `harness verify <unit>`
-here (`harness state status` lists them)" (both commands spelled with `--tool` when one is
+verified unit(s) came with it, marked "made elsewhere" until you run `harness verify
+--made-elsewhere` here (`harness state status` lists them)" (both commands spelled with `--tool` when one is
 given). On a root already listed with its token it deletes nothing. `--adopt` is never carried
 into a resume command. The cockpit asks the same question in a dialog before it takes the
 terminal (only a typed `y` adopts; declining names the way back: start the cockpit again).
@@ -2236,9 +2252,18 @@ terminal (only a typed `y` adopts; declining names the way back: start the cockp
 **Made elsewhere** — a verdict whose file was written before the adoption's time is a claim
 made elsewhere until `verify` writes it here: `state status` adds `made-elsewhere` to its unit
 line (and `"made_elsewhere": true` to the `unit` event and to harness-mcp's status), then one
-line naming those units and the `verify` command to run; the cockpit shows the unit as needing
-attention, "its verdict was made elsewhere, before you adopted this folder — Re-check it to
-make it here". A verdict records no time of its own (it binds content, never timestamps), so
+line naming those units and the one command to run: "status: 2 verdicts (u-a, u-b) were made
+elsewhere, before you adopted this folder; run `harness verify --made-elsewhere` to make them
+here" (for one verdict, "1 verdict (u-a) was …; run `harness verify u-a` to make it here");
+the cockpit shows the unit as needing attention, "its verdict was made elsewhere, before you
+adopted this folder — Re-check it to make it here". A record of the Rust program's last write
+(`export.json`) written before the adoption was made elsewhere the same way: `state status`
+says "status: the Rust program: written to <folder> on another computer, before you adopted
+this folder; `harness export --to <folder>` writes it here" instead of the export line,
+`export` without `--to` refuses rather than write into the folder the record names ("export:
+the program was written to <folder> on another computer, before you adopted this folder: say
+where to write it here: --to <folder>"), and the cockpit counts the program as not written
+here. A verdict records no time of its own (it binds content, never timestamps), so
 the verdict file's modification time stands in: a copy or a checkout gives it the time of the
 copy, before the adoption, as it should; a tool that sets file times, or a clock set back, can
 mislead it. A root made here, or adopted before the time was kept, marks nothing.
@@ -3807,7 +3832,11 @@ is read: `export: say where to write the program: --to <folder>, for example --t
 folder's parent>/<its name>-rust`; and with a record whose folder is gone (deleted, moved, or
 written on another computer: the ledger travels with the project) it is refused too, `export:
 the folder the program was written to is no longer there (<to>): say where to write it now:
---to <folder>`, so a record alone never decides where files are written. Without `--name`,
+--to <folder>`, so a record alone never decides where files are written. A record written
+before the person adopted the folder (it came with a copy) is refused even when its folder is
+there, since that folder is the original's: `export: the program was written to <to> on
+another computer, before you adopted this folder: say where to write it here: --to <folder>`.
+Without `--name`,
 the record's `name`, else the stem rule below. An explicit `--to` or `--name` always wins, and the export's
 new record replaces the old.
 

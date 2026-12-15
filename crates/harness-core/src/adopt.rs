@@ -198,7 +198,7 @@ impl Adoption {
             lines.push(format!(
                 "adopt: {n} verified unit{s} came with it, marked \"made elsewhere\" until you run \
                  `{}` here (`{}` lists them)",
-                crate::runtime_view::command_line("verify <unit>", tool),
+                crate::runtime_view::command_line("verify --made-elsewhere", tool),
                 crate::runtime_view::command_line("state status", tool),
             ));
         }
@@ -1472,7 +1472,8 @@ mod tests {
             [
                 "adopt: /p is now trusted on this computer (4 units, 2 verified)".to_string(),
                 "adopt: 2 verified units came with it, marked \"made elsewhere\" until you run \
-                 `harness verify <unit> --tool t-lzg` here (`harness state status --tool t-lzg` \
+                 `harness verify --made-elsewhere --tool t-lzg` here (`harness state status \
+                 --tool t-lzg` \
                  lists them)"
                     .to_string(),
             ]

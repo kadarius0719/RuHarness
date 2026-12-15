@@ -33,6 +33,14 @@ pub(crate) fn cmd_export(
     let record = ex::load_record(&ledger);
     let to: PathBuf = match (to, &record) {
         (Some(to), _) => to.to_path_buf(),
+        // A record that came with an adopted folder names the original's
+        // folder, which may be another project's on this computer: never
+        // written into unasked (`state status` says the same).
+        (None, Some(record)) if ex::written_elsewhere(&ctx) => bail!(
+            "export: the program was written to {} on another computer, before you adopted \
+             this folder: say where to write it here: --to <folder>",
+            harness_core::text::safe_line(&record.to)
+        ),
         // The recorded folder is used only while it is still there with
         // this program's marker: a record whose folder is gone (deleted,
         // moved, or written on another computer: the ledger travels with

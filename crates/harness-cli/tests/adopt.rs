@@ -123,8 +123,8 @@ fn a_ledger_made_elsewhere_is_refused_until_adopted_once() {
     assert!(
         r.stdout.contains(&format!(
             "adopt: 1 verified unit came with it, marked \"made elsewhere\" until you run \
-             `harness verify <unit> --target {t}` here (`harness state status --target {t}` \
-             lists them)\n"
+             `harness verify --made-elsewhere --target {t}` here (`harness state status \
+             --target {t}` lists them)\n"
         )),
         "{}",
         r.stdout
@@ -143,8 +143,11 @@ fn a_ledger_made_elsewhere_is_refused_until_adopted_once() {
         .find(|l| l.contains("made elsewhere, before you adopted this folder"))
         .unwrap_or_else(|| panic!("{}", r.stdout));
     assert!(elsewhere.contains("u001-katajainen"), "{elsewhere}");
+    // One verdict: the piece's own command names it.
     assert!(
-        elsewhere.contains(&format!("--target {t}` to make")),
+        elsewhere.contains(&format!(
+            "run `harness verify u001-katajainen --target {t}` to make it here"
+        )),
         "{elsewhere}"
     );
     assert!(!crate_target.exists());
@@ -178,6 +181,82 @@ fn a_ledger_made_elsewhere_is_refused_until_adopted_once() {
     let r = harness(&["state", "status", "--target", t]);
     assert_eq!(r.code, 1);
     assert!(r.stderr.contains(REFUSAL_HEAD), "{}", r.stderr);
+}
+
+/// A copy whose ledger records a write of the Rust program made on the
+/// other computer: once adopted, `state status` says it was written there,
+/// not here, with the command that writes it here, and `export` without
+/// `--to` never writes into the folder the record names.
+#[test]
+fn a_write_that_came_with_the_copy_is_not_written_here() {
+    let root = tmp("written");
+    copy_dir(&repo().join("targets/zopfli"), &root);
+    // The folder the record names exists on this computer, holding the
+    // program's marker: another project's, never to be written into.
+    let theirs = tmp("theirs");
+    let marker = harness_core::export::Marker {
+        schema: harness_core::export::SCHEMA_NAME.into(),
+        schema_version: harness_core::export::SCHEMA_VERSION,
+        written_at: "2026-12-14T09:30:00Z".into(),
+        tool: None,
+        program: "zopfli".into(),
+        program_crate: harness_core::export::MarkerCrate {
+            unit: "u001-katajainen".into(),
+            crate_name: "katajainen_rs".into(),
+            digest: "blake3:x".into(),
+        },
+        pieces: Vec::new(),
+        files: vec!["Cargo.toml".into()],
+    };
+    let marker_path = theirs.join(harness_core::export::MARKER_FILE);
+    std::fs::write(&marker_path, marker.to_bytes().unwrap()).unwrap();
+    let ledger = root.join("migration");
+    let record = harness_core::export::ExportRecord {
+        schema: harness_core::export::RECORD_SCHEMA_NAME.into(),
+        schema_version: harness_core::export::RECORD_SCHEMA_VERSION,
+        to: theirs.to_string_lossy().into_owned(),
+        name: "zopfli".into(),
+        written_at: "2026-12-14T09:30:00Z".into(),
+        program: harness_core::export::RecordCrate {
+            unit: "u001-katajainen".into(),
+            digest: "blake3:x".into(),
+        },
+        pieces: Vec::new(),
+        files: 1,
+    };
+    std::fs::write(
+        ledger.join(harness_core::export::RECORD_FILE),
+        record.to_bytes().unwrap(),
+    )
+    .unwrap();
+    let t = root.to_str().unwrap();
+    let r = harness(&["state", "status", "--target", t, "--adopt"]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains(&format!(
+            "status: the Rust program: written to {} on another computer, before you adopted \
+             this folder; `harness export --to <folder> --target {t}` writes it here\n",
+            theirs.display()
+        )),
+        "{}",
+        r.stdout
+    );
+    let r = harness(&["export", "--target", t]);
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains(&format!(
+            "export: the program was written to {} on another computer, before you adopted this \
+             folder: say where to write it here: --to <folder>",
+            theirs.display()
+        )),
+        "{}",
+        r.stderr
+    );
+    let left: Vec<_> = std::fs::read_dir(&theirs)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(left, [marker_path], "nothing written there");
 }
 
 #[test]

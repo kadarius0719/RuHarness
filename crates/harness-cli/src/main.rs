@@ -250,7 +250,8 @@ enum Cmd {
     /// Run a unit's oracle and record the verdict
     Verify {
         /// Unit id from plan.toml (or --behind, for every piece not yet
-        /// checked on the program as it stands)
+        /// checked on the program as it stands, or --made-elsewhere, for
+        /// every piece last checked on another computer)
         unit: Option<String>,
         /// Verify, in plan order, every piece in Rust whose check is not
         /// yet made on the program as it stands (your features not yet
@@ -258,6 +259,11 @@ enum Cmd {
         /// stop at the first that is not green
         #[arg(long)]
         behind: bool,
+        /// Verify, in plan order, every piece whose last check was made on
+        /// another computer (it came with the folder, before you adopted
+        /// it); a piece that fails does not stop the others
+        #[arg(long)]
+        made_elsewhere: bool,
         #[command(flatten)]
         target: TargetArg,
         /// Run target/model-derived code even though no sandbox is available
@@ -930,17 +936,26 @@ fn run(cmd: Cmd) -> Result<u8> {
         Cmd::Verify {
             unit: Some(unit),
             behind: false,
+            made_elsewhere: false,
             target,
             allow_unsandboxed,
         } => cmd_verify(unit, target, allow_unsandboxed),
         Cmd::Verify {
             unit: None,
             behind: true,
+            made_elsewhere: false,
             target,
             allow_unsandboxed,
         } => cmd_verify_behind(target, allow_unsandboxed),
+        Cmd::Verify {
+            unit: None,
+            behind: false,
+            made_elsewhere: true,
+            target,
+            allow_unsandboxed,
+        } => cmd_verify_made_elsewhere(target, allow_unsandboxed),
         // Refused in `main` before anything runs (`verify_usage`).
-        Cmd::Verify { .. } => bail!("say which piece to verify, or --behind"),
+        Cmd::Verify { .. } => bail!("say which piece to verify, or --behind, or --made-elsewhere"),
         Cmd::State {
             cmd: StateCmd::Status { target },
         } => cmd_status(target),
@@ -1517,10 +1532,26 @@ pub(crate) fn safe_ledger_dir(ctx: &TargetContext, components: &[&str]) -> Resul
     Ok(cur)
 }
 
-/// `verify` takes a piece or `--behind`, exactly one: the refusal's words
-/// when it was given both or neither.
+/// `verify` takes a piece, `--behind` or `--made-elsewhere`, exactly one:
+/// the refusal's words when it was given two of them, or none.
 fn verify_usage(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
+        Cmd::Verify {
+            behind: true,
+            made_elsewhere: true,
+            ..
+        } => Some(
+            "--behind and --made-elsewhere pick different pieces: give one of them (harness \
+             verify --behind, or harness verify --made-elsewhere), not both",
+        ),
+        Cmd::Verify {
+            unit: Some(_),
+            made_elsewhere: true,
+            ..
+        } => Some(
+            "give one piece to verify, or --made-elsewhere for every piece last checked on \
+             another computer — not both",
+        ),
         Cmd::Verify {
             unit: Some(_),
             behind: true,
@@ -1532,10 +1563,12 @@ fn verify_usage(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Verify {
             unit: None,
             behind: false,
+            made_elsewhere: false,
             ..
         } => Some(
             "say which piece to verify (harness verify <UNIT>), or --behind for every piece \
-             not yet checked on the program as it stands",
+             not yet checked on the program as it stands, or --made-elsewhere for every piece \
+             last checked on another computer",
         ),
         _ => None,
     }
@@ -1552,6 +1585,17 @@ fn pieces(n: usize) -> String {
 /// checked on it, or a piece it is checked with changed since), the rule the
 /// cockpit counts with. Works without a features file.
 fn behind_units(target: &TargetArg) -> Result<Vec<String>> {
+    let (_, picked) = pieces_where(target, harness_core::status::needs_recheck)?;
+    Ok(picked)
+}
+
+/// The pieces `pick` takes, in plan order, read as `state status` reads
+/// them ([`harness_core::status::unit_report`]), with the target they were
+/// read in: what `verify --behind` and `verify --made-elsewhere` share.
+fn pieces_where(
+    target: &TargetArg,
+    pick: impl Fn(&Ledger, &harness_core::plan::Unit, &harness_core::status::UnitReport) -> bool,
+) -> Result<(TargetContext, Vec<String>)> {
     let ctx = target.load()?;
     let ledger = Ledger::of(&ctx);
     let plan_doc = Plan::load(&ledger.plan_path())?;
@@ -1574,11 +1618,17 @@ fn behind_units(target: &TargetArg) -> Result<Vec<String>> {
             unit,
             now.as_ref(),
         )?;
-        if harness_core::status::needs_recheck(&ledger, unit, &r) {
+        if pick(&ledger, unit, &r) {
             picked.push(unit.id.clone());
         }
     }
-    Ok(picked)
+    Ok((ctx, picked))
+}
+
+/// The line before each piece of a many-pieces verify: `verify: u-a (1 of
+/// 3)`.
+fn piece_of(unit: &str, i: usize, n: usize) -> String {
+    format!("verify: {unit} ({} of {n})", i + 1)
 }
 
 /// `harness verify --behind`: [`cmd_verify`] on each piece
@@ -1597,7 +1647,7 @@ fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
         return Ok(0);
     }
     for (i, unit) in picked.iter().enumerate() {
-        out(format!("verify: {unit} ({} of {n})", i + 1));
+        out(piece_of(unit, i, n));
         let ended = cmd_verify(unit.clone(), target.clone(), allow_unsandboxed);
         if !matches!(ended, Ok(0)) {
             let left = n - i - 1;
@@ -1618,6 +1668,72 @@ fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
         if n == 1 { "green" } else { "all green" }
     ));
     Ok(0)
+}
+
+/// The one line `verify --made-elsewhere` says when nothing came checked
+/// from another computer.
+const NOTHING_MADE_ELSEWHERE: &str =
+    "verify: nothing here was checked on another computer: there is nothing to re-check";
+
+/// `harness verify --made-elsewhere`: [`cmd_verify`] on every piece whose
+/// last check was made on another computer, before the person adopted
+/// this folder (`made-elsewhere` in `state status`), in plan order, each
+/// preceded by its "(1 of 3)" line. Unlike `--behind`, a piece that fails
+/// (red, or a verify that cannot run) does not stop the others: each is a
+/// claim of its own, to be made here. It ends with one summary line, and
+/// exits 0 only when every piece ended green; otherwise with the first
+/// failing piece's own exit (1 for a verify that could not run).
+fn cmd_verify_made_elsewhere(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
+    require_sandbox(allow_unsandboxed, "harness verify")?;
+    let (ctx, picked) = pieces_where(&target, |_, _, r| r.made_elsewhere)?;
+    let n = picked.len();
+    if n == 0 {
+        out(NOTHING_MADE_ELSEWHERE.to_string());
+        return Ok(0);
+    }
+    let mut failed: Vec<String> = Vec::new();
+    let mut exit = 0;
+    for (i, unit) in picked.iter().enumerate() {
+        out(piece_of(unit, i, n));
+        let code = match cmd_verify(unit.clone(), target.clone(), allow_unsandboxed) {
+            Ok(code) => code,
+            Err(e) => {
+                out(format!("verify: {unit} could not be checked: {e:#}"));
+                1
+            }
+        };
+        if code != 0 {
+            failed.push(unit.clone());
+            if exit == 0 {
+                exit = code;
+            }
+        }
+    }
+    out(made_elsewhere_summary(&ctx, n, &failed));
+    Ok(exit)
+}
+
+/// The last line of `verify --made-elsewhere`, in the cockpit's words:
+/// `verify: 18 pieces checked on this computer`, or `verify: 17 of 18
+/// pieces checked on this computer; u-x failed: `harness verify u-x` shows
+/// why` (several failed: each named, and the command for each).
+fn made_elsewhere_summary(ctx: &TargetContext, n: usize, failed: &[String]) -> String {
+    let (names, command) = match failed {
+        [] => return format!("verify: {} checked on this computer", pieces(n)),
+        [one] => (
+            one.clone(),
+            format!("`{}` shows why", hint(ctx, &format!("verify {one}"))),
+        ),
+        [rest @ .., last] => (
+            format!("{} and {last}", rest.join(", ")),
+            format!("`{}` on each shows why", hint(ctx, "verify <unit>")),
+        ),
+    };
+    format!(
+        "verify: {} of {} checked on this computer; {names} failed: {command}",
+        n - failed.len(),
+        pieces(n)
+    )
 }
 
 fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
@@ -1916,20 +2032,26 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
 }
 
 /// The line under the units when some verdicts were made elsewhere (written
-/// before the person adopted the folder): which, and the command that makes
-/// each one here.
+/// before the person adopted the folder): which, and the one command that
+/// makes them here — the piece's own `verify` for one, `verify
+/// --made-elsewhere` for several.
 fn made_elsewhere_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
     let first = units.first()?;
-    let (n, s, were, verify) = match units.len() {
-        1 => (1, "", "was", format!("verify {first}")),
-        n => (n, "s", "were", "verify <unit>".to_string()),
+    let (n, s, were, verify, them) = match units.len() {
+        1 => (1, "", "was", format!("verify {first}"), "it"),
+        n => (
+            n,
+            "s",
+            "were",
+            "verify --made-elsewhere".to_string(),
+            "them",
+        ),
     };
     Some(format!(
         "status: {n} verdict{s} ({}) {were} made elsewhere, before you adopted this folder; run \
-         `{}` to make {} here",
+         `{}` to make {them} here",
         units.join(", "),
         hint(ctx, &verify),
-        if n == 1 { "it" } else { "each one" }
     ))
 }
 
@@ -3017,6 +3139,57 @@ mod tests {
             .split_terminator('\0')
             .map(str::to_string)
             .collect()
+    }
+
+    /// `verify --made-elsewhere`'s last line: all checked; one failed and
+    /// its own command; several failed, each named, and the command for
+    /// each — spelled for the open tool. The status line under the pieces
+    /// names the piece's own command for one, the one command for several.
+    #[test]
+    fn the_made_elsewhere_lines() {
+        let ctx = TargetContext {
+            root: PathBuf::from("/p"),
+            ledger: PathBuf::from("/p/migration/tools/t-y"),
+            tool: Some("t-y".into()),
+            config: serde_json::from_str(
+                r#"{"schema_version": 1, "target": {"name": "t", "source_dir": "src"}}"#,
+            )
+            .expect("config"),
+        };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            made_elsewhere_summary(&ctx, 18, &[]),
+            "verify: 18 pieces checked on this computer"
+        );
+        assert_eq!(
+            made_elsewhere_summary(&ctx, 1, &[]),
+            "verify: 1 piece checked on this computer"
+        );
+        assert_eq!(
+            made_elsewhere_summary(&ctx, 18, &ids(&["u-x"])),
+            "verify: 17 of 18 pieces checked on this computer; u-x failed: `harness verify u-x \
+             --tool t-y` shows why"
+        );
+        assert_eq!(
+            made_elsewhere_summary(&ctx, 18, &ids(&["u-x", "u-y", "u-z"])),
+            "verify: 15 of 18 pieces checked on this computer; u-x, u-y and u-z failed: `harness \
+             verify <unit> --tool t-y` on each shows why"
+        );
+        assert_eq!(made_elsewhere_line(&ctx, &[]), None);
+        assert_eq!(
+            made_elsewhere_line(&ctx, &ids(&["u-a"])).as_deref(),
+            Some(
+                "status: 1 verdict (u-a) was made elsewhere, before you adopted this folder; run \
+                 `harness verify u-a --tool t-y` to make it here"
+            )
+        );
+        assert_eq!(
+            made_elsewhere_line(&ctx, &ids(&["u-a", "u-b"])).as_deref(),
+            Some(
+                "status: 2 verdicts (u-a, u-b) were made elsewhere, before you adopted this \
+                 folder; run `harness verify --made-elsewhere --tool t-y` to make them here"
+            )
+        );
     }
 
     /// docs/TUI-DESIGN.md §R2 5: the `awaiting` hint, run through a shell,

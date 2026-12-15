@@ -947,10 +947,30 @@ pub fn export_line(
 }
 
 /// [`export_line`] for `ctx` as it stands ([`crate::export::record_state`]):
-/// `None` without a record, or when anything cannot be read.
+/// `None` without a record, or when anything cannot be read. A record that
+/// came with an adopted folder ([`crate::export::written_elsewhere`]) is
+/// [`written_elsewhere_line`] instead.
 pub fn export_line_now(ctx: &TargetContext) -> Option<String> {
+    if crate::export::written_elsewhere(ctx) {
+        let record = crate::export::load_record(&crate::ledger::Ledger::of(ctx))?;
+        return Some(written_elsewhere_line(&record, ctx.tool.as_deref()));
+    }
     let (record, state) = crate::export::record_state(ctx)?;
     Some(export_line(&record, &state))
+}
+
+/// The line for a write made on another computer, before the person
+/// adopted this folder: "the Rust program: written to <to> on another
+/// computer, before you adopted this folder; `harness export --to <folder>`
+/// writes it here" (`tool`, the mapped tool open, spelled into the command
+/// so it runs as printed).
+pub fn written_elsewhere_line(record: &crate::export::ExportRecord, tool: Option<&str>) -> String {
+    format!(
+        "the Rust program: written to {} on another computer, before you adopted this folder; \
+         `{}` writes it here",
+        crate::text::safe_line(&record.to),
+        crate::runtime_view::command_line("export --to <folder>", tool)
+    )
 }
 
 /// The pieces whose entry differs between today's list (`now`, `None` when
@@ -2067,6 +2087,89 @@ mod tests {
         ] {
             assert!(format!("status: {line}").chars().count() <= 100, "{line}");
         }
+    }
+
+    /// A write recorded before the person adopted the folder was made on
+    /// another computer ([`crate::export::written_elsewhere`]): the line
+    /// says so and names the command that writes it here (with the open
+    /// tool); a write recorded after the adoption is this computer's.
+    #[test]
+    fn a_write_recorded_before_the_adoption_was_made_elsewhere() {
+        crate::adopt::testing::adoption_file();
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-export-elsewhere-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let mut ctx = target(
+            &root,
+            "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"",
+        );
+        let ledger = Ledger::of(&ctx);
+        std::fs::create_dir_all(ledger.dir()).expect("ledger");
+        std::fs::write(ledger.dir().join("facts.jsonl"), "").expect("facts");
+        std::fs::write(
+            ledger.plan_path(),
+            "schema_version = 1\n\n[[unit]]\nid = \"u-a\"\nstatus = \"verified\"\n\
+             symbols = [\"a\"]\nfiles = []\n",
+        )
+        .expect("plan");
+        let record = crate::export::ExportRecord {
+            schema: crate::export::RECORD_SCHEMA_NAME.into(),
+            schema_version: crate::export::RECORD_SCHEMA_VERSION,
+            to: "/Users/someone/t-rust".into(),
+            name: "t".into(),
+            written_at: "2026-12-14T09:30:00Z".into(),
+            program: crate::export::RecordCrate {
+                unit: "u-a".into(),
+                digest: "blake3:x".into(),
+            },
+            pieces: Vec::new(),
+            files: 1,
+        };
+        let write_record = || {
+            crate::ledger::write_atomic(
+                &crate::export::record_path(&ledger),
+                &record.to_bytes().expect("bytes"),
+            )
+            .expect("record");
+        };
+        write_record();
+        // Made here (never adopted): not elsewhere.
+        assert!(!crate::export::written_elsewhere(&ctx));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::adopt::adopt(&root).expect("adopt");
+        let canonical = root.canonicalize().expect("root");
+        ctx.root = canonical.clone();
+        ctx.ledger = canonical.join("migration");
+        assert!(crate::export::written_elsewhere(&ctx));
+        assert_eq!(
+            export_line_now(&ctx).as_deref(),
+            Some(
+                "the Rust program: written to /Users/someone/t-rust on another computer, before \
+                 you adopted this folder; `harness export --to <folder>` writes it here"
+            )
+        );
+        ctx.tool = Some("t-x".into());
+        assert_eq!(
+            export_line_now(&ctx).as_deref(),
+            Some(
+                "the Rust program: written to /Users/someone/t-rust on another computer, before \
+                 you adopted this folder; `harness export --to <folder> --tool t-x` writes it here"
+            )
+        );
+        ctx.tool = None;
+        // Written again here, after the adoption: this computer's write.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_record();
+        assert!(!crate::export::written_elsewhere(&ctx));
+        assert_ne!(
+            export_line_now(&ctx)
+                .as_deref()
+                .map(|l| l.contains("another computer")),
+            Some(true)
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Read from a target: no line without a record; written, changed and
