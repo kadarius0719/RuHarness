@@ -1484,8 +1484,8 @@ pub const CARGO_ALONE_WORDS: &str = "; the program builds with cargo alone";
 
 /// [`finished_line`] shortened until `fits` takes it: first without "the
 /// program builds with cargo alone", then with the folder (after "written
-/// to ") cut in the middle, down to 12 characters; the shortest form when
-/// even that does not fit.
+/// to ", or the finish line's ", in ") cut in the middle, down to 12
+/// characters; the shortest form when even that does not fit.
 pub fn finished_line_in(line: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(line) {
         return line.to_string();
@@ -1494,7 +1494,12 @@ pub fn finished_line_in(line: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(&shorter) {
         return shorter;
     }
-    let lead = "; written to ";
+    // The finish line names its folder after ", in ".
+    let lead = if shorter.starts_with(crate::next::FINISHED_LEAD) {
+        ", in "
+    } else {
+        "; written to "
+    };
     let Some(at) = shorter.rfind(lead) else {
         return shorter;
     };
@@ -5699,9 +5704,11 @@ impl App {
                     self.notice = notice(self.tool_done());
                     return Command::None;
                 }
-                // On the Project view the line itself is said (its "pick
-                // the program to move" is what Space can only say).
-                SpaceStep::Nothing if self.in_project_view() && !a.text.is_empty() => {
+                // The line itself is said: a step the cockpit cannot take
+                // now says why in its own words (the chat off), and the
+                // Project view's "pick the program to move" is what Space
+                // can only say.
+                SpaceStep::Nothing if !a.text.is_empty() => {
                     self.notice = notice(crate::next::Advice::line(&a).replacen("Next: ", "", 1));
                     return Command::None;
                 }
@@ -6020,9 +6027,13 @@ impl App {
         }
         // The round after Make it faster goes on (docs/COCKPIT-WRAPPER-DESIGN.md
         // §9.8): accepted and re-checked, the piece whose Rust changed since
-        // its speed was measured is measured again, before a new piece moves.
-        if let Some(a) = self.piece_tool_advice(true) {
-            return Some(a);
+        // its speed was measured is measured again, before a new piece moves
+        // — only while one is left to move: once every piece is in Rust the
+        // line leads to the finish alone, and speed stays on its rows.
+        if states.iter().any(|(_, s)| s.before_rust()) {
+            if let Some(a) = self.piece_tool_advice(true) {
+                return Some(a);
+            }
         }
         // Units with no Rust yet that can move: the first, in the plan's
         // execution order (leaves first), so the program gains its Rust
@@ -6062,6 +6073,7 @@ impl App {
         let which = match (pieces, done) {
             (0 | 1, _) => "the one piece that can move".to_string(),
             (m, 0) => format!("the first of the {m} pieces that can move"),
+            (m, d) if d + 1 == m => format!("the last piece to move ({d} of {m} in Rust)"),
             (m, d) => format!("the next piece to move ({d} of {m} in Rust)"),
         };
         // With the chat on, every piece that can move in one go
@@ -6139,49 +6151,28 @@ impl App {
                 Some(Action::OpenUnit(u.unit.id.clone())),
             );
         }
-        if matches!(self.features.group, featmap::Group::NoFile)
-            && !self.features.no_single_main
-            && self.snapshot.facts.is_some()
-        {
-            return say(
-                "Write your features file".into(),
-                Some(Action::EditFeatures),
-            );
+        // Every piece in Rust and checked: the line leads only to the finish
+        // (the cold walk of 2026-12-15). Features and Speed are extras: they
+        // keep their rows and menus and are never the step here — but a
+        // measurement that found the program behaving differently is about
+        // what it does, not its speed, and is said first.
+        if let Some(a) = self.difference_tool_advice() {
+            return Some(a);
         }
         // The whole program on real inputs (docs/topics/judge.md "Many
-        // real inputs"): below every step that asks for work on a piece,
-        // and before the workloads file, which only speed needs.
-        let inputs = self.inputs_tool_advice();
-        // Then the finished program written to a folder (docs/SCHEMAS.md
-        // "`harness export`"): right after the real inputs, which keep a
-        // difference's step first; never for an unfinished program.
-        let write = self.rust_program_tool_advice();
-        if matches!(self.speed.group, crate::speed::Group::NoFile) {
-            if let Some(a) = inputs.or(write) {
-                return Some(a);
-            }
-            return Some(
-                Advice {
-                    text: "Write your workloads file".into(),
-                    ..Advice::default()
-                }
-                .at(Selection::Speed),
-            );
-        }
-        // The rest of the journey (docs/COCKPIT-WRAPPER-DESIGN.md §9.8),
-        // every step a row below would show, in its order: the Speed row's
-        // own step (the program measured again, the budget's reading: a piece
-        // over it, or slower, opened to make it faster or accept its speed);
-        // then any piece's own speed step. A piece accepted, or the program
-        // within its budget, asks nothing here.
-        if let Some(a) = self.speed_tool_advice() {
+        // real inputs"), when there is a check to run or its differences to
+        // read; then the finished program written to a folder (docs/
+        // SCHEMAS.md "`harness export`"), or written again after a change;
+        // never for an unfinished program.
+        if let Some(a) = self
+            .inputs_tool_advice()
+            .or_else(|| self.rust_program_tool_advice())
+        {
             return Some(a);
         }
-        if let Some(a) = self.piece_tool_advice(false) {
-            return Some(a);
-        }
-        if let Some(a) = inputs.or(write) {
-            return Some(a);
+        // Written, and nothing newer: the finish line, an end, not a step.
+        if let Some(words) = self.finished_program_words() {
+            return say(words, None);
         }
         let done = self.finished_words(stay);
         // Up to date and every run agreed, written and up to date: the
@@ -7960,6 +7951,23 @@ fn code_width(line: &CodeLine) -> usize {
     }
 }
 
+/// The Rust of a try asked for with the chat's label (`requester: chat`):
+/// the record says which try and which model answered, not where (a chat
+/// in the cockpit, or the command line with the label — the cold walk of
+/// 2026-12-15 saw "written by a model in the chat" on Rust the command
+/// line made with the chat off): `from try a-1cd0, written by
+/// claude-fable-5-2`, or `from try a-1cd0` when no model is recorded.
+pub fn chat_try_words(unit: &UnitView, id: &str) -> String {
+    let model = unit
+        .attempt(id)
+        .map(|a| harness_core::text::safe_line(a.record.model.trim()))
+        .filter(|m| !m.is_empty());
+    match model {
+        Some(m) => format!("from try {}, written by {m}", short_id(id)),
+        None => format!("from try {}", short_id(id)),
+    }
+}
+
 /// A unit crate's provenance in words.
 pub fn provenance_words(unit: &UnitView) -> String {
     match &unit.provenance {
@@ -7975,9 +7983,7 @@ pub fn provenance_words(unit: &UnitView) -> String {
             format!("from try {}, made in a speed round", short_id(id))
         }
         ProvenanceView::Steered(id) => format!("from try {}, changed with a note", short_id(id)),
-        ProvenanceView::Chat(id) => {
-            format!("from try {}, written by a model in the chat", short_id(id))
-        }
+        ProvenanceView::Chat(id) => chat_try_words(unit, id),
         ProvenanceView::Human { attempt, origin } if attempt == origin => {
             format!("from try {}, edited by hand", short_id(origin))
         }
@@ -9824,23 +9830,64 @@ pub(crate) mod tests {
         );
     }
 
+    /// The card says who wrote a piece's Rust only as its try's record
+    /// says it: the model it names, or nothing ("written by a model in the
+    /// chat" was said of every chat try, the cold walk of 2026-12-15).
+    #[test]
+    fn who_wrote_the_rust_is_what_the_record_says() {
+        let mut app = app("who-wrote");
+        let u = &mut app.snapshot.units[0];
+        u.provenance = ProvenanceView::Chat(PROVENANCE.into());
+        let short = short_id(PROVENANCE);
+        let a = u
+            .attempts
+            .iter_mut()
+            .find(|a| a.record.id == PROVENANCE)
+            .expect("the fixture's try");
+        a.record.model = "claude-opus-5-5".into();
+        assert_eq!(
+            provenance_words(&app.snapshot.units[0]),
+            format!("from try {short}, written by claude-opus-5-5")
+        );
+        let id = app.snapshot.units[0].unit.id.clone();
+        let card = crate::explain::explain(&app, &Selection::Unit(id.clone())).card;
+        assert!(
+            card.iter()
+                .any(|l| l.contains(&format!("from try {short}, written by claude-opus-5-5"))),
+            "{card:#?}"
+        );
+        assert!(!card.join(" ").contains("a model in the chat"), "{card:#?}");
+        // No model recorded: the try alone.
+        let a = app.snapshot.units[0]
+            .attempts
+            .iter_mut()
+            .find(|a| a.record.id == PROVENANCE)
+            .unwrap();
+        a.record.model = String::new();
+        assert_eq!(
+            provenance_words(&app.snapshot.units[0]),
+            format!("from try {short}")
+        );
+    }
+
     /// §3 Next step: stated as a fact, first match wins; never model work.
     #[test]
     fn the_next_step_is_a_fact() {
         let mut app = app("next");
-        // Every unit in Rust and green: speed is what is left.
+        // Every unit in Rust and green (this case has no program's start,
+        // so nothing to write): the tool is done; Features and Speed are
+        // extras, never the step (the cold walk of 2026-12-15).
         let all_green = app.next_step().unwrap();
-        assert_eq!(all_green.text, "Write your workloads file");
-        // Speed set up too, nothing measured yet: the Speed row's own step
-        // (docs/COCKPIT-WRAPPER-DESIGN.md §9.8), which Space does there.
+        assert_eq!(
+            all_green.text,
+            "Done as far as this version goes — every piece is in Rust"
+        );
         let speed = app.speed.group.clone();
         app.speed.group = crate::speed::Group::NotYetRun;
-        let measure = app.next_step().unwrap();
-        assert_eq!(measure.text, "Speed: nothing measured yet — Measure speed");
-        assert_eq!(measure.at, Some(Selection::Speed));
+        assert_eq!(app.next_step().unwrap().text, all_green.text);
         app.speed.group = speed;
         assert_eq!(all_green.action, None);
-        assert_eq!(all_green.at, Some(Selection::Speed));
+        assert_eq!(all_green.at, None);
         let lib = app.config.target.join(LIB_C);
         let c = std::fs::read_to_string(&lib).unwrap();
         std::fs::write(&lib, format!("{c}\n")).unwrap();

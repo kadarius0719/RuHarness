@@ -100,8 +100,14 @@ When a run ends on its own, or stops for a reason of its own, the card `The last
 what needs you first (each piece with its reason and its Next step), then the pieces in Rust and
 accepted, then those not reached. It is kept on disk, so after closing the cockpit (or if the
 cockpit ended while the run was on) the tool row's Enter menu still has `The last run's report`.
-Features and Speed come once pieces are in Rust; Space leads there too. At the
-end the line reads `Nothing to do — every piece that can move is in Rust and checked`.
+Once every piece is in Rust and checked, Space leads only to the finish: the check on real
+inputs, then writing the Rust program to a folder. Features and Speed are extras: their rows and
+menus stay, but they are never the Next step then. At the end the line reads
+`Done ✓ — your program is in Rust, in ~/cjson-rust`, with no `press Space`; after a change it
+offers writing it again and says why. A finished piece's own Next line is the tool's next step,
+naming its piece (`Open u-main, the last piece to move (18 of 19 in Rust) — press Space`).
+While the chat is off, a step that needs it says so in words, with the way to turn it on; the
+piece's card (`i`) ends with the command that does it in a terminal.
 
 ## When something needs you
 

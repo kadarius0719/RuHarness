@@ -23,6 +23,31 @@ use crate::tree::Selection;
 use harness_core::text::safe_line;
 use std::time::Duration;
 
+/// The Next line of a chat step the chat cannot take: the step, then that
+/// it needs the chat (`why`: "needs the chat, and the chat is off — …").
+/// A lead that names the step ("Migrate u-cJSON, …", "Make the test
+/// program") is followed by "it"; a lead that states a fact ("no Rust yet")
+/// by the step in words ("migrating it").
+pub fn chat_down_line(lead: &str, action: Option<&Action>, why: &str) -> String {
+    let named = ["Migrate", "Make", "Ask", "Run"]
+        .iter()
+        .any(|v| lead.starts_with(v));
+    let step = match action {
+        _ if named => "it",
+        Some(Action::Migrate) => "migrating it",
+        Some(Action::GenDriver) => "making its test program",
+        Some(Action::MakeFaster) => "making it faster",
+        Some(Action::RunPlan) => "running the plan",
+        _ => "it",
+    };
+    let mut chars = lead.chars();
+    let lead: String = match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    };
+    format!("{lead} — {step} {why}")
+}
+
 /// The question typed for a proposal of the build configuration.
 pub const PROPOSAL_QUESTION: &str =
     "Propose the build configuration for this project from its Makefiles";
@@ -217,86 +242,91 @@ impl App {
             .map(|(u, _)| u.unit.id.clone())
     }
 
-    /// A model item's way when the chat is off (`--no-chat`): the command
-    /// line's, or the chat on (fix pass, item 1).
+    /// Why a model item is greyed while the chat is off (`--no-chat`), and
+    /// the way out — in words: the command for a terminal is on the row's
+    /// `i` card ([`Advice::terminal`]), never in a menu.
     pub(crate) fn chat_off_way(&self, gen_driver: bool) -> Option<String> {
         if self.chat_on {
             return None;
         }
-        let unit = self.model_step_unit(gen_driver)?;
-        let act = if gen_driver { "gen-driver" } else { "migrate" };
-        Some(format!(
-            "the chat is off — run {}, or start the cockpit without --no-chat",
-            self.command_line_way(act, &unit)
-        ))
+        self.model_step_unit(gen_driver)?;
+        Some(super::faster::CHAT_OFF_WAY.to_string())
     }
 
-    /// A Next step that recommends a chat item while the chat is
-    /// unavailable says why instead, and leads to the walk-through; with the
-    /// chat off it names the command line's way (fix pass, item 1).
-    pub(crate) fn unless_chat_down(&self, a: Advice) -> Advice {
+    /// The command that does a model step in a terminal while the chat
+    /// cannot (`migrate <unit> --no-promote` or `gen-driver <unit>`, for
+    /// this tool and target), for the row's `i` card; `None` for a step
+    /// the command line has no one command for.
+    fn terminal_way(&self, action: Option<&Action>) -> Option<String> {
+        let gen_driver = match action? {
+            Action::GenDriver => true,
+            Action::Migrate => false,
+            _ => return None,
+        };
+        let unit = self.model_step_unit(gen_driver)?;
+        Some(self.command_line_way(if gen_driver { "gen-driver" } else { "migrate" }, &unit))
+    }
+
+    /// Why the chat cannot run a step now, with the way out, in words —
+    /// `None` when it can: started with the chat off; Claude Code not
+    /// installed, not signed in, stopped, or its harness tools out of date
+    /// (Space opens the walk-through: the line's act); the chat's own tools
+    /// not found beside the cockpit.
+    fn chat_down_words(&self) -> Option<(String, Option<Action>)> {
         if !self.chat_on {
-            if a.action == Some(Action::MakeFaster) && self.model_step_unit(false).is_some() {
-                // No command on screen (fix 18 of the newcomer walk): what
-                // the person can do from here is said instead.
-                return Advice {
-                    text: format!(
-                        "{} — {}",
-                        crate::menu::reason_of(&a.text),
-                        super::faster::CHAT_OFF_WAY
-                    ),
-                    action: None,
-                    reason: None,
-                    ..Advice::default()
-                };
-            }
-            let gen_driver = match a.action {
-                Some(Action::GenDriver) => Some(true),
-                Some(Action::Migrate) => Some(false),
-                _ => None,
-            };
-            if let Some(unit) = gen_driver.and_then(|g| self.model_step_unit(g).map(|u| (g, u))) {
-                let (g, unit) = unit;
-                let (verb, act) = if g {
-                    ("Make the test program", "gen-driver")
-                } else {
-                    ("Migrate", "migrate")
-                };
-                return Advice {
-                    text: format!(
-                        "{verb} — run {} (the chat is off)",
-                        self.command_line_way(act, &unit)
-                    ),
-                    action: None,
-                    reason: None,
-                    ..Advice::default()
-                };
-            }
+            return Some((
+                format!("needs the chat, and {}", super::faster::CHAT_OFF_WAY),
+                None,
+            ));
+        }
+        if let Some(p) = &self.chat.problem {
+            return Some((
+                format!(
+                    "needs the chat, and the chat is off: {} — see how to fix it",
+                    p.title()
+                ),
+                Some(Action::CheckChat),
+            ));
+        }
+        self.chat.bins.as_ref().err().map(|_| {
+            (
+                "needs the chat, and the chat is off: its tools were not found beside the \
+                 cockpit — install them with the cockpit, then start it again"
+                    .to_string(),
+                None,
+            )
+        })
+    }
+
+    /// A Next step that recommends a chat item while the chat cannot run
+    /// it says so in words instead: what the step is, that it needs the
+    /// chat, that the chat is off, and the way out for that case (the
+    /// cold walk of 2026-12-15: a raw command stood there). The command for
+    /// a terminal goes to the row's `i` card ([`Advice::terminal`]).
+    pub(crate) fn unless_chat_down(&self, a: Advice) -> Advice {
+        let chat_item = matches!(
+            a.action,
+            Some(
+                Action::Migrate
+                    | Action::GenDriver
+                    | Action::MakeFaster
+                    | Action::AskChat
+                    | Action::AskInChat { .. }
+                    | Action::RunPlan
+            )
+        );
+        if !chat_item {
             return a;
         }
-        let chat_item = self.chat_on
-            && matches!(
-                a.action,
-                Some(
-                    Action::Migrate
-                        | Action::GenDriver
-                        | Action::MakeFaster
-                        | Action::AskChat
-                        | Action::AskInChat { .. }
-                        | Action::RunPlan
-                )
-            );
-        match self.chat_unavailable() {
-            Some(why) if chat_item => Advice {
-                text: format!(
-                    "{} — the chat does that, and it is unavailable: {why}",
-                    crate::menu::reason_of(&a.text)
-                ),
-                action: self.chat.problem.is_some().then_some(Action::CheckChat),
+        match self.chat_down_words() {
+            Some((why, action)) => Advice {
+                text: chat_down_line(&crate::menu::reason_of(&a.text), a.action.as_ref(), &why),
+                terminal: self.terminal_way(a.action.as_ref()),
+                action,
                 reason: None,
                 ..Advice::default()
             },
-            _ => a,
+            None => a,
         }
     }
 }

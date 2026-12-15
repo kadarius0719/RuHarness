@@ -49,6 +49,14 @@ pub const STARTING_POINT: &str = "this piece holds the program's start: it moves
 /// test program (its Rust is checked as the whole program).
 pub const NO_TEST_PROGRAM_STEP: &str = "No test program";
 
+/// The tool's tail when its eight stages are done and the Next line leads
+/// to the finish (the real inputs, the write).
+pub const FINISH_THEN: &str = "then: finish the program";
+
+/// The tool's tail when its eight stages are done and this row's Next line
+/// is an extra (the features file, speed): not needed to finish.
+pub const EXTRA_THEN: &str = "this row's step is an extra";
+
 /// The tool's tail when no piece can move in this version.
 pub const NOTHING_MOVES: &str = "no piece can move to Rust in this version";
 
@@ -215,6 +223,14 @@ impl Journey {
                 Span::styled("✓", theme::style(Role::Good)),
                 Span::styled(format!(" · {PROJECT_THEN}"), label),
             ],
+            None if matches!(self.tail.as_deref(), Some(FINISH_THEN | EXTRA_THEN)) => vec![
+                Span::raw(format!("The {} steps ", STAGES.len())),
+                Span::styled("✓", theme::style(Role::Good)),
+                Span::styled(
+                    format!(" · {}", self.tail.as_deref().unwrap_or_default()),
+                    label,
+                ),
+            ],
             None if self.tail.is_some() => vec![
                 Span::raw("Scan and Plan "),
                 Span::styled("✓", theme::style(Role::Good)),
@@ -342,6 +358,51 @@ impl App {
         if self.in_project_view() {
             return self.project_journey();
         }
+        use crate::tree::Selection;
+        let line = self.tool_journey(&self.selection);
+        // Every stage done while the Next line still names a step past
+        // them (the real inputs, the write, or an extra such as the
+        // features file): said so, never "All 8 steps done" beside a step
+        // to do (the cold walk of 2026-12-15) — not on the row back to the
+        // project view, whose step is only a way back.
+        // (The piece holding main has its "No test program" stage never
+        // marked done: no stage current is what "All 8 steps done" says.)
+        let all_done =
+            line.steps.len() == STAGES.len() && line.tail.is_none() && line.current().is_none();
+        if !all_done || self.selection == Selection::ProjectHome {
+            return line;
+        }
+        let Some(a) = self.advice(&self.selection) else {
+            return line;
+        };
+        // The tool row's line as shown (a chat step while the chat is off
+        // said in words).
+        let tool = self.advice(&Selection::Project);
+        // The row says the tool's own step (a finished piece): the tool
+        // row's line, when it has a stage to show — a step the chat must
+        // do while it is off has no action, and is still a step.
+        if self.selection != Selection::Project && tool.as_ref().is_some_and(|t| t.text == a.text) {
+            let of_tool = self.tool_journey(&Selection::Project);
+            if of_tool.current().is_some() {
+                return of_tool;
+            }
+        }
+        if !a.has_step() || a.is_done() || a.idle {
+            return line;
+        }
+        let finish = matches!(
+            a.action,
+            Some(Action::Act(Act::CheckInputs | Act::WriteProgram))
+        ) || tool.is_some_and(|t| t.text == a.text && t.action == a.action);
+        Journey {
+            tail: Some(if finish { FINISH_THEN } else { EXTRA_THEN }.to_string()),
+            ..line
+        }
+    }
+
+    /// [`App::journey`] on a tool's screen, before its words for a step
+    /// past the eight stages.
+    fn tool_journey(&self, sel: &crate::tree::Selection) -> Journey {
         let mut done = [true; 8];
         let mut counts = [None; 8];
         let scanned = self.snapshot.facts_state.as_ref().is_some_and(|s| {
@@ -367,16 +428,16 @@ impl App {
             .zip(&self.files.units)
             .filter_map(|(u, i)| unit_stage(u, &i.state))
             .collect();
-        let current = self.advice(&self.selection).and_then(|a| {
+        let current = self.advice(sel).and_then(|a| {
             let at = a.action.as_ref().and_then(|x| self.action_stage(x));
             // The unit's own row: its state's stage when its Next names no
             // act of the journey.
             at.or_else(|| {
-                self.owning_unit(&self.selection)
+                self.owning_unit(sel)
                     .and_then(|u| self.unit_journey_stage(u))
             })
         });
-        match self.owning_unit(&self.selection) {
+        match self.owning_unit(sel) {
             Some(u) => {
                 let stage = self
                     .snapshot
@@ -448,7 +509,13 @@ impl App {
                 // whole-journey check, item 8); the tool's own stages first.
                 let current = match current.filter(|c| *c <= 5 && !done[c - 1]) {
                     Some(c) => Some(c),
-                    None => (5..done.len()).find(|&i| !done[i]).map(|i| i + 1),
+                    // Every piece past its stages, while the Next line names
+                    // one (a try waiting for its Accept, a re-check): that
+                    // stage, never "All 8 steps done" beside a step to do.
+                    None => (5..done.len())
+                        .find(|&i| !done[i])
+                        .map(|i| i + 1)
+                        .or(current.filter(|c| *c > 5)),
                 };
                 let line = Journey::of(&done, counts, current, None);
                 // The tool's step is the re-check here of the pieces checked
@@ -646,8 +713,14 @@ mod tests {
         }
         app.select(Selection::Unit("u-cache".into()));
         assert_eq!(app.journey().short(), "Step 6 of 8: Test program");
+        // Every stage of its own done, while the Next line is the tool's
+        // step on another piece: that step is marked, never "All 8 steps
+        // done" beside a step to do (the cold walk of 2026-12-15).
         app.select(Selection::Unit("u001-katajainen".into()));
-        assert_eq!(app.journey().current(), None);
+        assert_eq!(app.journey().short(), "Step 6 of 8: Test program");
+        assert!(app.journey().steps[..5]
+            .iter()
+            .all(|s| s.mark == Mark::Done));
         app.select(Selection::Unit("u-lz77".into()));
         assert_eq!(app.journey().short(), "Step 6 of 8: Test program");
         app.select(Selection::Unit("u-zopfli_bin".into()));
@@ -683,6 +756,11 @@ mod tests {
                     continue;
                 };
                 let j = app.journey();
+                // The piece holding main (or one set aside) has no stages
+                // of its own: its line says why instead.
+                if j.current().is_none() && j.tail.is_some() {
+                    continue;
+                }
                 assert_eq!(
                     j.current().map(|(n, _)| n),
                     Some(stage),

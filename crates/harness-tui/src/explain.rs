@@ -67,9 +67,18 @@ pub fn explain(app: &App, sel: &Selection) -> Explained {
             ""
         };
         e.card.push(format!("{}{suffix}", next.line()));
+        // A step the chat cannot take now: its command for a terminal, in
+        // this one place (never on the Next line or in a menu).
+        if let Some(command) = &next.terminal {
+            e.card.push(format!("{TERMINAL_LEAD}{command}"));
+        }
     }
     e
 }
+
+/// The lead of the `i` card's line that gives a model step's command for
+/// a terminal, while the chat cannot take it.
+pub const TERMINAL_LEAD: &str = "To do it in a terminal instead, run: ";
 
 /// What `sel` is: its hint and its card's own lines.
 fn explained(app: &App, sel: &Selection) -> Explained {
@@ -1206,9 +1215,7 @@ fn origin_words(u: &UnitView) -> Option<String> {
         ProvenanceView::Pipeline(a) => format!("written by try {}", short_id(a)),
         // The tree's row says only `done` (fix 7 of the newcomer walk):
         // where the Rust came from is said here.
-        ProvenanceView::Chat(a) => {
-            format!("from try {}, written by a model in the chat", short_id(a))
-        }
+        ProvenanceView::Chat(a) => crate::app::chat_try_words(u, a),
         ProvenanceView::Steered(a) if u.made_faster() => format!(
             "from try {}, made in a speed round (changed with a note from the Speed measurement)",
             short_id(a)

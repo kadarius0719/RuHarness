@@ -2714,17 +2714,17 @@ fn a_piece_that_stays_c_is_refused_in_chat_and_greyed_in_the_menu() {
         assert_eq!(it.greyed.as_deref(), Some(why), "{label}");
     }
     let next = a.advice(&a.selection).expect("a Next step");
-    assert_eq!(next.action, None, "{}", next.text);
-    // Nothing to do on it: the line names the tool's step (§9.8).
+    // Nothing to do on it: the line is the tool's own step (§9.8), which
+    // Space takes from the tool row — never "nothing to do here" before it.
     let unit = a.owning_unit(&a.selection).unwrap();
     let own = a.unit_advice(unit).unwrap();
     assert_eq!(own.text, "nothing to do on it in this version");
     assert!(own.idle);
-    assert!(
-        next.text.starts_with("Nothing to do here — next: "),
-        "{}",
-        next.text
-    );
+    let tool = a.next_step().unwrap();
+    assert_eq!(next.text, tool.text);
+    assert_eq!(next.action, tool.action, "{}", next.text);
+    assert_eq!(next.at, Some(Selection::Project), "{}", next.text);
+    assert!(!next.text.contains("Nothing to do here"), "{}", next.text);
 }
 
 /// A piece handed a stream whose test program was checked before test

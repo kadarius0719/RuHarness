@@ -1,23 +1,23 @@
 ┌ Files ───────────────────────────────┐┌ u-cache · no test program ───────────────────────────────────────────────────┐
 │▾ harness-tui-fit-0000000000     ✓1/10││Step 6 of 8: Test program                                                     │
 │  ▾ Pieces (11)                       ││◇ u-cache no test program                                                     │
-│    ▸ ✓ u001-katajainen           done││Next: Make the test program — run harness gen-driver u-cache (the chat is off)│
-│      ◇ u-cache        no test program││                                                                              │
-│      ◇ u-hash         no test program││This piece                                                                    │
-│      ◇ u-lz77         no test program││  5 exported functions in 1 file — src/zopfli/cache.c                         │
-│      ◇ u-tree         no test program││                                                                              │
-│      ◇ u-blocksplitter…eflate-squeeze││Where it stands                                                               │
-│      ◇ u-gzip_container       no test││  No Rust yet                                                                 │
-│      ◇ u-util         no test program││  5 of your features run it · still C — see Features                          │
-│      ◇ u-zlib_container       no test││  Tries: none yet                                                             │
-│      ◇ u-zopfli_lib   no test program││                                                                              │
-│      · u-zopfli_bin              last││Functions (5)  lines of C                                                     │
-│  ▾ Features (7)                      ││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11                         │
-│      ◉ Compress to gzip         holds││  ZopfliCleanCache       5   ZopfliSublenToCache   32                         │
-│      ◉ Compress to zlib         holds││  ZopfliInitCache       19                                                    │
-│      ◉ Compress to raw deflate  holds││                                                                              │
-│      ◉ Say what it does         holds││▸ C source (Tab to the View, then Enter)                                      │
-│      ◉ Compress quickly         holds││                                                                              │
+│    ▸ ✓ u001-katajainen           done││Next: Make the test program — it needs the chat, and the chat is off — to use │
+│      ◇ u-cache        no test program││it, quit (q) and start the cockpit again without --no-chat                    │
+│      ◇ u-hash         no test program││                                                                              │
+│      ◇ u-lz77         no test program││This piece                                                                    │
+│      ◇ u-tree         no test program││  5 exported functions in 1 file — src/zopfli/cache.c                         │
+│      ◇ u-blocksplitter…eflate-squeeze││                                                                              │
+│      ◇ u-gzip_container       no test││Where it stands                                                               │
+│      ◇ u-util         no test program││  No Rust yet                                                                 │
+│      ◇ u-zlib_container       no test││  5 of your features run it · still C — see Features                          │
+│      ◇ u-zopfli_lib   no test program││  Tries: none yet                                                             │
+│      · u-zopfli_bin              last││                                                                              │
+│  ▾ Features (7)                      ││Functions (5)  lines of C                                                     │
+│      ◉ Compress to gzip         holds││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11                         │
+│      ◉ Compress to zlib         holds││  ZopfliCleanCache       5   ZopfliSublenToCache   32                         │
+│      ◉ Compress to raw deflate  holds││  ZopfliInitCache       19                                                    │
+│      ◉ Say what it does         holds││                                                                              │
+│      ◉ Compress quickly         holds││▸ C source (Tab to the View, then Enter)                                      │
 │      ◌ Show the help      still all C││                                                                              │
 │      ◌ Report a missing file    all C││                                                                              │
 │    Speed — not set up                ││                                                                              │

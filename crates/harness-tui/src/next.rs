@@ -44,9 +44,13 @@ pub struct Advice {
     /// or Make it faster"): Space opens the row's menu on the recommended
     /// item.
     pub choice: bool,
-    /// Nothing to do on this row: [`App::advice`] says so and names the
-    /// tool's next step instead.
+    /// Nothing to do on this row: [`App::advice`] names the tool's next
+    /// step instead.
     pub idle: bool,
+    /// The step needs the chat, which cannot run it now: the command that
+    /// does it in a terminal, shown only on the row's `i` card (never on
+    /// the Next line or in a menu).
+    pub terminal: Option<String>,
 }
 
 /// The words Space and a finished tool's rows say when the whole tool has
@@ -57,6 +61,10 @@ pub const TOOL_DONE: &str = "Nothing to do — every piece that can move is in R
 
 /// The lead of the tool row's line once everything that can move is done.
 pub const DONE_LEAD: &str = "Done as far as this version goes";
+
+/// The lead of the finish line: every piece in Rust and checked, and the
+/// Rust program written to its folder, nothing newer since.
+pub const FINISHED_LEAD: &str = "Done ✓ — your program is in Rust";
 
 /// What the Next line ends with when Space does its step.
 pub const SPACE_SUFFIX: &str = " — press Space";
@@ -91,7 +99,9 @@ impl Advice {
 
     /// The tool row's line once nothing is left.
     pub fn is_done(&self) -> bool {
-        self.text.starts_with(DONE_LEAD) || self.text.starts_with(TOOL_DONE)
+        self.text.starts_with(DONE_LEAD)
+            || self.text.starts_with(TOOL_DONE)
+            || self.text.starts_with(FINISHED_LEAD)
     }
 
     /// The View's line: "Next: " and the sentence, capitalised — not
@@ -215,16 +225,17 @@ impl App {
         if idle.at.as_ref() == Some(sel) {
             return Some(advice(capital_first(&a.text), None));
         }
-        Some(match idle.text.strip_prefix("Nothing to do here") {
-            Some(rest) => Advice {
-                text: format!(
-                    "{}{}",
-                    capital_first(&a.text),
-                    rest.replacen(" — next: ", "; next: ", 1)
-                ),
-                ..idle
-            },
-            None => idle,
+        // How far off it is, then the tool's step, which Space takes.
+        if !idle.has_step() || idle.is_done() {
+            return Some(idle);
+        }
+        Some(Advice {
+            text: format!(
+                "{}; next: {}",
+                capital_first(&a.text),
+                lower_first(&idle.text)
+            ),
+            ..idle
         })
     }
 
@@ -259,11 +270,16 @@ impl App {
         }
     }
 
-    /// [`TOOL_DONE`], then `; 2 stay in C (i on each says why)` when pieces
-    /// stay in C, `; 831 real-input runs agree with the C` when the
-    /// real-inputs check is up to date and agreed, and `; written to
-    /// ~/cmark-rust` when the program's folder is up to date.
+    /// The finish line once the program is written and nothing is newer
+    /// ([`App::finished_program_words`]); else [`TOOL_DONE`], then `; 2 stay
+    /// in C (i on each says why)` when pieces stay in C, `; 831 real-input
+    /// runs agree with the C` when the real-inputs check is up to date and
+    /// agreed, and `; written to ~/cmark-rust` when the program's folder is
+    /// up to date.
     pub fn tool_done(&self) -> String {
+        if let Some(words) = self.finished_program_words() {
+            return words;
+        }
         let done = match crate::explain::piece_counts(self).2 {
             0 => TOOL_DONE.to_string(),
             1 => format!("{TOOL_DONE}; 1 stays in C (i on it says why)"),
@@ -276,9 +292,11 @@ impl App {
         )
     }
 
-    /// A row with nothing to do (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): it
-    /// says so and names the tool's next step, which Space takes — from the
-    /// row that step lives on; the tool done, it says that.
+    /// A row with nothing to do (docs/COCKPIT-WRAPPER-DESIGN.md §9.8): the
+    /// tool's next step itself, naming its piece, which Space takes — from
+    /// the row that step lives on; the tool done, its finish line. Never
+    /// "nothing to do here" before a step (the cold walk of 2026-12-15: a
+    /// finished piece read as if it owed an act).
     pub fn idle_advice(&self) -> Advice {
         let tool = self
             .next_step()
@@ -289,17 +307,24 @@ impl App {
         };
         if !tool.has_step() {
             // The tool's line only reports (a command writing a piece's
-            // records): said as it is.
-            return advice(format!("Nothing to do here — {}", tool.text), None);
+            // records), or says a step the cockpit cannot take now (the
+            // chat off): said as it is.
+            return Advice {
+                text: tool.text,
+                terminal: tool.terminal,
+                ..Advice::default()
+            };
         }
         let at = tool.at.clone().or_else(|| match &tool.action {
             Some(Action::OpenUnit(id)) => Some(Selection::Unit(id.clone())),
             _ => Some(Selection::Project),
         });
+        // The tool's act kept: the journey line names its stage; a menu
+        // here recommends it only when it holds it.
         Advice {
-            text: format!("Nothing to do here — next: {}", lower_first(&tool.text)),
             at,
-            ..Advice::default()
+            reason: None,
+            ..tool
         }
     }
 
@@ -1351,6 +1376,41 @@ impl App {
             return None;
         }
         Some(on_speed_row(a, true))
+    }
+
+    /// The tool row's line once every piece is in Rust, from the speed
+    /// measurements: only a difference in what the program does (the
+    /// program as it stands, or a piece's Rust, behaving differently on a
+    /// workload) — the rest of Speed is an extra that keeps its rows.
+    pub fn difference_tool_advice(&self) -> Option<Advice> {
+        let differs = |a: &Advice| {
+            matches!(a.action, Some(Action::CompareOutputs(..)))
+                || a.text.contains("behaves differently")
+        };
+        if let Some(a) = self.speed_tool_advice().filter(differs) {
+            return Some(a);
+        }
+        self.snapshot
+            .execution_order()
+            .into_iter()
+            .filter(|&i| {
+                self.files.units.get(i).is_some_and(|info| {
+                    matches!(
+                        info.state,
+                        UnitState::Migrated(_) | UnitState::OriginUnknown
+                    )
+                })
+            })
+            .find_map(|i| {
+                let id = self.snapshot.units.get(i)?.unit.id.clone();
+                let a = self.unit_advice(i).filter(differs)?;
+                let at = a.at.clone().or(Some(Selection::Unit(id.clone())));
+                Some(Advice {
+                    text: format!("{id}: {}", a.text),
+                    at,
+                    ..a
+                })
+            })
     }
 
     /// The tool row's line for a piece in Rust whose own line asks

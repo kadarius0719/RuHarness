@@ -337,11 +337,28 @@ impl App {
             },
             Row::ToWrite => say(WRITE_NEXT.into(), write()),
             Row::Changed => say(self.write_again_next(), write()),
+            // An end, not a step: writing it again stays in the menu.
             Row::Written => say(
-                "nothing to do — write it again after a change, if you like".into(),
-                write(),
+                self.finished_program_words()
+                    .unwrap_or_else(|| crate::next::FINISHED_LEAD.to_string()),
+                None,
             ),
         }
+    }
+
+    /// The finish line, once every piece is in Rust and checked and the
+    /// program is written to its folder with nothing newer since: `Done ✓ —
+    /// your program is in Rust, in ~/cjson-rust`. `None` otherwise.
+    pub fn finished_program_words(&self) -> Option<String> {
+        if self.rust_program_row() != Row::Written {
+            return None;
+        }
+        let r = self.snapshot.rust_program.still_there()?;
+        Some(format!(
+            "{}, in {}",
+            crate::next::FINISHED_LEAD,
+            self.shown_path(Path::new(&r.to), usize::MAX)
+        ))
     }
 
     /// `Write the Rust program again — 2 pieces changed since it was

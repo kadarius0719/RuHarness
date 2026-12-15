@@ -755,12 +755,8 @@ fn an_earlier_rust_and_go_back() {
     let mut app = add_try(&slower("faster-earlier"), EARLIER, "green", true, true);
     app.select(Selection::Attempt(U.into(), EARLIER.into()));
     let next = app.advice(&app.selection.clone()).unwrap();
-    // Nothing to do on it: its line names the tool's step (§9.8).
-    assert!(
-        next.line().starts_with("Next: Nothing to do here — next: "),
-        "{}",
-        next.line()
-    );
+    // Nothing to do on it: its line is the tool's step (§9.8).
+    assert_eq!(next.text, app.next_step().unwrap().text, "{}", next.line());
     let item = app
         .menu_items()
         .into_iter()

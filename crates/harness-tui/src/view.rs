@@ -205,7 +205,9 @@ pub(crate) fn next_rows(app: &App, next: &crate::next::Advice, width: usize) -> 
     // without "the program builds with cargo alone", then with its folder
     // cut in the middle.
     let shorter;
-    let next = if next.text.starts_with(crate::app::ALL_IN_RUST_WORDS) {
+    let next = if next.text.starts_with(crate::app::ALL_IN_RUST_WORDS)
+        || next.text.starts_with(crate::next::FINISHED_LEAD)
+    {
         let suffix = if app.space_does(next) {
             app.space_suffix()
         } else {
@@ -8543,18 +8545,55 @@ pub(crate) mod tests {
         theme::set(Palette::default());
     }
 
-    /// Fix pass, item 1: with the chat off, the test-program step names the
-    /// command line's way, on the Next line and on the greyed item.
+    /// With the chat off, the test-program step says in words that it needs
+    /// the chat, that the chat is off and the way out; the command for a
+    /// terminal is on the `i` card only, never on the line or the menu;
+    /// Space says the same sentence (the cold walk of 2026-12-15).
     #[test]
     fn with_the_chat_off_the_command_line_way_is_named() {
+        let show = |what: &str, screen: &str| {
+            if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+                eprintln!("── {what} ──\n{screen}");
+            }
+        };
         let mut app = app_of("targets/zopfli", "chat-off-way");
         app.chat_on = false;
-        app.select(Selection::Unit("u-cache".into()));
-        let next = app.advice(&app.selection.clone()).unwrap();
+        let sel = Selection::Unit("u-cache".into());
+        app.select(sel.clone());
+        let next = app.advice(&sel).unwrap();
+        let words = "Make the test program — it needs the chat, and the chat is off — to use it, \
+                     quit (q) and start the cockpit again without --no-chat";
+        assert_eq!(next.text, words);
+        assert_eq!(next.action, None);
+        assert_eq!(next.terminal.as_deref(), Some("harness gen-driver u-cache"));
+        let screen = text(&render(&mut app, 80, 30));
+        show("chat off: the piece's Next line at 80 columns", &screen);
+        assert!(!screen.contains("harness gen-driver"), "{screen}");
+        // The card: the sentence, then the command in one place.
+        let card = crate::explain::explain(&app, &sel).card;
+        let at = card
+            .iter()
+            .position(|l| l.starts_with("Next: Make the test program"))
+            .expect("the Next line on the card");
         assert_eq!(
-            next.text,
-            "Make the test program — run harness gen-driver u-cache (the chat is off)"
+            card[at + 1],
+            format!(
+                "{}harness gen-driver u-cache",
+                crate::explain::TERMINAL_LEAD
+            ),
+            "{card:#?}"
         );
+        crate::app::tests::key(&mut app, 'i');
+        let shown = text(&render(&mut app, 80, 30));
+        show("chat off: the piece's card at 80 columns", &shown);
+        assert!(shown.contains("harness gen-driver u-cache"), "{shown}");
+        app.mode = Mode::Normal;
+        app.notice = None;
+        // Space: the same sentence, nothing run.
+        let command = app.space();
+        assert_eq!(command, crate::app::Command::None);
+        assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+        assert_eq!(app.notice.as_ref().map(|n| n.text.as_str()), Some(words));
         app.open_menu();
         let Mode::Menu(m) = &app.mode else {
             panic!("a menu")
@@ -8566,7 +8605,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             make.greyed.as_deref(),
-            Some("the chat is off — run harness gen-driver u-cache, or start the cockpit without --no-chat")
+            Some(crate::app::faster::CHAT_OFF_WAY)
         );
     }
 
@@ -8681,8 +8720,7 @@ pub(crate) mod tests {
         app.chat_on = false;
         app.select(Selection::Unit("u-cache".into()));
         app.open_menu();
-        let reason = "the chat is off — run harness gen-driver u-cache, or start the cockpit \
-                      without --no-chat";
+        let reason = crate::app::faster::CHAT_OFF_WAY;
         let screen = text(&render(&mut app, 200, 40));
         assert!(!screen.contains(reason), "{screen}");
         // The menu is as wide as its longest label, well under 100 columns.
@@ -11511,10 +11549,10 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             screen.contains("· u-cache stays C (no test found)"),
             "{screen}"
         );
-        // Nothing to do on it: the line names the tool's step (§9.8); why
-        // it stays C is the line above.
+        // Nothing to do on it: the line is the tool's step (§9.8); why it
+        // stays C is the line above.
         assert!(
-            screen.contains("Next: Nothing to do here — next: "),
+            screen.contains("Next: Run the plan — 8 pieces, one after another — press Space"),
             "{screen}"
         );
         let card = crate::explain::explain(&app, &sel).card;
@@ -11587,10 +11625,11 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         app.speed.group = crate::speed::Group::NotYetRun;
         let next = app.next_step().expect("a Next step");
         assert!(!next.text.contains("u-cache"), "{}", next.text);
+        // Only the finish: the check on real inputs, never features or
+        // speed (the cold walk of 2026-12-15).
         assert!(
             next.text == "Done as far as this version goes — 2 pieces stay C"
-                || next.text.starts_with("Write your features")
-                || next.text.starts_with("Speed: "),
+                || next.text == crate::inputs::CHECK_NEXT,
             "{}",
             next.text
         );
@@ -12075,9 +12114,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert_eq!(app.scroll, 6);
         crate::app::tests::code(&mut app, KeyCode::Home);
         render(&mut app, 120, 16);
-        // The first link is the list's fifth row (under the Next line, a
-        // blank row and the roll-up).
-        assert_eq!(app.scroll, 4, "a key in the View follows the link");
+        // The first link is the list's fourth row (under the one-row Next
+        // line, a blank row and the roll-up).
+        assert_eq!(app.scroll, 3, "a key in the View follows the link");
     }
 
     /// Checks N-C1-5 / N-C2-4 / N-C3-4, N-C2-3 / N-C3-6: a double click on
@@ -14341,7 +14380,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             ),
             "{screen}"
         );
-        assert!(screen.contains("Next: Nothing to do"), "{screen}");
+        // Nothing to do on it: the tool's step, naming its piece.
+        assert!(screen.contains("Next: Open u-cache, "), "{screen}");
         // The summary: counts only, no dense parenthetical.
         app.select(Selection::Project);
         let screen = text(&render(&mut app, 160, 40));

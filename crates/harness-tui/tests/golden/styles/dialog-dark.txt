@@ -4,10 +4,10 @@
   @0-99 fg 243 NONE "│▾ harness-tui-t…g-0000000000│ │All 8 steps done ✓                                                 │"
 │  ▾ Pieces (1)              │ │✓ u-lib done                                                       │
   @0-99 fg 243 NONE "│  ▾ Pieces (1)              │ │✓ u-lib done                                                       │"
-│    ▸ ✓ u-lib           done│ │Next: Nothing to do here — next: write your workloads file — press │
-  @0-99 fg 243 NONE "│    ▸ ✓ u-lib           done│ │Next: Nothing to do here — next: write your workloads file — press │"
-│    Features (none yet)     │ │Space                                                              │
-  @0-99 fg 243 NONE "│    Features (none yet)     │ │Space                                                              │"
+│    ▸ ✓ u-lib           done│ │Next: Nothing to do — every piece that can move is in Rust and     │
+  @0-99 fg 243 NONE "│    ▸ ✓ u-lib           done│ │Next: Nothing to do — every piece that can move is in Rust and     │"
+│    Features (none yet)     │ │checked                                                            │
+  @0-99 fg 243 NONE "│    Features (none yet)     │ │checked                                                            │"
 │    Speed — not set up      │ │                                                                   │
   @0-99 fg 243 NONE "│    Speed — not set up      │ │                                                                   │"
 │    Inputs — not yet        │ │This piece                                                         │

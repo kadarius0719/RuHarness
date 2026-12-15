@@ -506,7 +506,12 @@ fn the_dialog_in_its_four_forms() {
     // Over an earlier write: its files replaced.
     let mut app = written("prog-dialog-again");
     app.select(Selection::RustProgram);
-    key(&mut app, ' ');
+    let item = app
+        .menu_items()
+        .into_iter()
+        .find(|i| i.action == Action::Act(Act::WriteProgram))
+        .unwrap();
+    app.choose(&item);
     let screen = text(&render(&mut app, 80, 30));
     show("dialog: over an earlier write", &screen);
     let all = words(&screen);
@@ -608,7 +613,21 @@ fn the_acts_command_and_when_it_is_greyed() {
         write_record(root, &other, "mytool", false, 0);
     });
     app.select(Selection::RustProgram);
+    // Written and up to date: Space says the finish line, and runs
+    // nothing; writing it again is the row's menu item.
     key(&mut app, ' ');
+    assert!(matches!(app.mode, crate::app::Mode::Normal));
+    assert_eq!(
+        app.notice.as_ref().map(|n| n.text.clone()),
+        Some(app.tool_done())
+    );
+    assert!(app.tool_done().starts_with(crate::next::FINISHED_LEAD));
+    let item = app
+        .menu_items()
+        .into_iter()
+        .find(|i| i.action == Action::Act(Act::WriteProgram))
+        .unwrap();
+    app.choose(&item);
     let argv = crate::app::tests::dialog_argv(&app);
     let other_s = other.display().to_string();
     assert_eq!(
@@ -927,11 +946,30 @@ fn the_finished_line() {
         .to_string_lossy()
         .into_owned();
     assert_eq!(words, format!("written to ~/{name}"));
-    assert!(
-        app.tool_done().ends_with(&format!("; written to ~/{name}")),
-        "{}",
-        app.tool_done()
-    );
+    // Written and up to date: the finish line, an end, on the tool row
+    // and the Program row alike (the cold walk of 2026-12-15).
+    let finish = format!("Done ✓ — your program is in Rust, in ~/{name}");
+    assert_eq!(app.tool_done(), finish);
+    let tool = app.next_step().unwrap();
+    assert_eq!(tool.text, finish);
+    assert!(tool.action.is_none() && !app.space_does(&tool), "{tool:?}");
+    let row = app.rust_program_advice();
+    assert_eq!(row.text, finish);
+    assert!(row.action.is_none() && !app.space_does(&row), "{row:?}");
+    // Its long folder cut in the middle, to two rows at 80 columns.
+    let long = crate::next::Advice {
+        text: "Done ✓ — your program is in Rust, in ~/code/projects/markdown/parsers/cmark/\
+               build/out/cmark-rust"
+            .into(),
+        ..Default::default()
+    };
+    let rows: Vec<String> = next_rows(&app, &long, 54)
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    show("finish line at 80 columns, a long folder", &rows.join("\n"));
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    assert!(rows.join(" ").contains('…'), "{rows:#?}");
     // The line with a typical folder.
     let line = crate::app::finished_line(
         crate::app::ALL_IN_RUST_WORDS,
@@ -989,4 +1027,135 @@ fn the_finished_line() {
         "Done — every piece is in Rust; 831 real-input runs agree with the C; written to \
          ~/cmark-rust"
     );
+}
+
+/// Every piece in Rust and checked: the tool row leads only to the finish
+/// — the real-inputs check when one is to run, then the write — never to
+/// the features file or speed, which keep their own rows (the cold walk of
+/// 2026-12-15). Written and up to date: the finish line, an end, on the
+/// tool row and the Program row; Space says it. Changed since: Space
+/// writes it again.
+#[test]
+fn the_finish_comes_before_features_and_speed() {
+    let no_features = |root: &Path| {
+        std::fs::remove_dir_all(root.join("migration/features")).unwrap();
+    };
+    // The real inputs not run yet; no features file; speed not set up.
+    let root = crate::testutil::scratch_target_without_features("targets/zopfli", "prog-order");
+    accept_start(&root);
+    let mut app = crate::app::tests::app_of_path(&root);
+    all_in_rust(&mut app);
+    app.speed.group = crate::speed::Group::NoFile;
+    let next = app.next_step().unwrap();
+    assert_eq!(next.text, crate::inputs::CHECK_NEXT);
+    assert_eq!(next.action, Some(Action::Act(Act::CheckInputs)));
+    // The real inputs agree: the write.
+    let mut app = finished("prog-order-write", no_features);
+    app.speed.group = crate::speed::Group::NoFile;
+    let next = app.next_step().unwrap();
+    assert_eq!(next.text, "Write the Rust program to a folder");
+    assert_eq!(next.action, Some(Action::Act(Act::WriteProgram)));
+    // Written, nothing newer: the finish line, with no "press Space".
+    let mut app = finished("prog-order-done", |root| {
+        no_features(root);
+        write_marker(&beside(root), "zopfli_bin");
+        write_record(root, &beside(root), "zopfli_bin", false, 0);
+    });
+    app.speed.group = crate::speed::Group::NoFile;
+    let name = beside(&app.config.target)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let finish = format!("Done ✓ — your program is in Rust, in ~/{name}");
+    let next = app.next_step().unwrap();
+    assert_eq!(next.text, finish);
+    assert_eq!(next.action, None);
+    for sel in [Selection::Project, Selection::RustProgram] {
+        app.select(sel.clone());
+        let screen = text(&render(&mut app, 80, 30));
+        show(
+            &format!("the finish line on {sel:?}, at 80 columns"),
+            &screen,
+        );
+        let all = view_words(&screen);
+        assert!(all.contains(&format!("Next: {finish}")), "{screen}");
+        assert!(!all.contains("press Space"), "{screen}");
+        assert!(!all.contains("All 8 steps done ✓ Next: Write"), "{screen}");
+        key(&mut app, ' ');
+        assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+        assert_eq!(
+            app.notice.as_ref().map(|n| n.text.as_str()),
+            Some(finish.as_str())
+        );
+        app.notice = None;
+    }
+    // The Program row's menu still writes it again, and recommends nothing.
+    app.select(Selection::RustProgram);
+    app.open_menu();
+    let screen = text(&render(&mut app, 80, 30));
+    show(
+        "the Program row's menu once written, at 80 columns",
+        &screen,
+    );
+    assert!(
+        screen.contains("Write the Rust program to a folder"),
+        "{screen}"
+    );
+    assert!(!screen.contains("recommended"), "{screen}");
+    app.mode = Mode::Normal;
+    // Changed since: written again, Space opening the dialog.
+    let mut app = finished("prog-order-changed", |root| {
+        write_marker(&beside(root), "zopfli_bin");
+        write_record(root, &beside(root), "zopfli_bin", true, 0);
+    });
+    let next = app.next_step().unwrap();
+    assert_eq!(
+        next.text,
+        "Write the Rust program again — 1 piece changed since it was written"
+    );
+    app.select(Selection::Project);
+    key(&mut app, ' ');
+    assert!(matches!(app.mode, Mode::Dialog(_)), "{:?}", app.mode);
+}
+
+/// A copy of a project brings the original's record of its write: written
+/// before this computer adopted the copy, it is not this project's write,
+/// and the cockpit reads no write from it (so the card names no folder of
+/// the original's); written again here, after the adoption, it is (the
+/// cold walk of 2026-12-15).
+#[test]
+fn a_write_recorded_before_the_adoption_is_not_this_projects() {
+    harness_core::adopt::testing::adoption_file();
+    let root = std::env::temp_dir().join(format!(
+        "harness-tui-prog-elsewhere-{:010}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::testutil::copy(&crate::testutil::repo().join("targets/zopfli"), &root);
+    let root = root.canonicalize().unwrap();
+    accept_start(&root);
+    let original = root.with_file_name("cjson-original-rust");
+    write_record(&root, &original, "cjson-demo", false, 0);
+    // The person adopts the copy after the record was written.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    harness_core::adopt::adopt(&root).unwrap();
+    let ctx = harness_core::config::TargetContext::open(&root, None).unwrap();
+    assert!(
+        ex::record_state(&ctx).is_some(),
+        "the copied record is there"
+    );
+    assert!(crate::rust_program::written_elsewhere(&ctx));
+    assert!(crate::rust_program::read(&ctx).written.is_none());
+    let app = crate::app::tests::app_of_path(&root);
+    let card = crate::explain::explain(&app, &Selection::RustProgram).card;
+    let all = card.join(" ");
+    assert!(!all.contains("cjson-original-rust"), "{card:#?}");
+    assert!(!all.contains("cjson-demo"), "{card:#?}");
+    // Written here, after the adoption: this project's write.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_record(&root, &original, "cjson-demo", false, 0);
+    assert!(!crate::rust_program::written_elsewhere(&ctx));
+    assert!(crate::rust_program::read(&ctx).written.is_some());
+    let _ = std::fs::remove_dir_all(&root);
 }

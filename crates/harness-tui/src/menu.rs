@@ -337,21 +337,31 @@ pub const NO_TEST_POSSIBLE_GREY: &str = "it stays in C: no test program can chec
 /// critique.md, pass 1): the item that does what the View's "Next step" says,
 /// when the menu holds it and it can run now. Returns its one-line reason,
 /// the Next step up to its first " — ". A greyed item keeps its place and
-/// its reason; nothing moves when no item does it.
+/// its reason; nothing moves when no item does it. No recommendation when
+/// the Next line has nothing to do ("↳ recommended: nothing to do" was
+/// drawn under an act the line did not ask for).
 pub fn recommend(items: &mut Vec<Item>, advice: Option<&crate::next::Advice>) -> Option<String> {
     let advice = advice?;
     let want = advice.action.as_ref()?;
+    let reason = advice
+        .reason
+        .clone()
+        .unwrap_or_else(|| reason_of(&advice.text));
+    if advice.idle || advice.is_done() || nothing_to_do(&reason) {
+        return None;
+    }
     let at = items
         .iter()
         .position(|i| &i.action == want && i.greyed.is_none())?;
     let it = items.remove(at);
     items.insert(0, it);
-    Some(
-        advice
-            .reason
-            .clone()
-            .unwrap_or_else(|| reason_of(&advice.text)),
-    )
+    Some(reason)
+}
+
+/// A reason that recommends nothing: empty, or "nothing to do".
+fn nothing_to_do(reason: &str) -> bool {
+    let r = reason.trim().to_lowercase();
+    r.is_empty() || r.starts_with("nothing to do")
 }
 
 /// The menu item that re-checks the `n` pieces behind the program as it
@@ -903,12 +913,23 @@ impl App {
         if unit.verdict.as_ref().is_some_and(|v| !v.checks.is_empty()) {
             items.push(item(of("Show the checks"), Action::ShowChecks, Some("v")));
         }
-        let mut recheck =
-            self.act_item(of("Re-check with the judge"), Act::Verify, Some(unit), None);
-        if recheck.greyed.is_none() {
-            recheck.greyed = self.recheck_gate(u);
+        // Offered only where there is Rust to check (the cold walk of
+        // 2026-12-15: a piece with no Rust listed it first, greyed): its
+        // crate on disk, or a state past moving.
+        let has_rust = unit.crate_dir.is_some()
+            || self
+                .files
+                .units
+                .get(u)
+                .is_some_and(|i| !i.state.before_rust() && !i.state.stays_c());
+        if has_rust {
+            let mut recheck =
+                self.act_item(of("Re-check with the judge"), Act::Verify, Some(unit), None);
+            if recheck.greyed.is_none() {
+                recheck.greyed = self.recheck_gate(u);
+            }
+            items.push(recheck);
         }
-        items.push(recheck);
         // The tries that can be accepted: not accepted yet, or an earlier
         // Rust of the piece (accepted, then replaced) — the faster or
         // changed try waiting first ([`App::accept_order`]).
@@ -1330,18 +1351,11 @@ impl App {
             } else if needs_driver {
                 // Never the chat's item while the chat cannot be used
                 // (the whole-journey check, item 13).
-                Some(
-                    match (self.chat_unavailable(), self.model_step_unit(true)) {
-                        (Some(_), Some(u)) => format!(
-                            "it has no test program yet — make one first: run {}",
-                            self.command_line_way("gen-driver", &u)
-                        ),
-                        (Some(_), None) => "it has no test program yet — make one first".into(),
-                        (None, _) => {
-                            "it has no test program yet — Make the test program first".into()
-                        }
-                    },
-                )
+                // In words: the command for a terminal is on the `i` card.
+                Some(match self.chat_unavailable() {
+                    Some(_) => "it has no test program yet — make one first".into(),
+                    None => "it has no test program yet — Make the test program first".into(),
+                })
             } else {
                 chat_off(false).or_else(draft)
             };
@@ -1717,13 +1731,13 @@ mod tests {
         assert_eq!(m.items[0].label, "Migrate — ask in chat");
         assert_eq!(m.focus, 0);
         assert_eq!(m.reason.as_deref(), Some("no Rust yet"));
-        // Its Re-check stays greyed with its reason, and is not moved up.
-        let recheck = m
-            .items
-            .iter()
-            .find(|i| i.label == "Re-check with the judge")
-            .expect("Re-check listed");
-        assert_eq!(recheck.greyed.as_deref(), Some("the piece has no Rust yet"));
+        // No Rust to check: no Re-check at all (the cold walk of
+        // 2026-12-15: a piece with no Rust listed it first, greyed).
+        assert!(
+            !m.items.iter().any(|i| i.label == "Re-check with the judge"),
+            "{:?}",
+            m.items
+        );
         // The chat off: Migrate is greyed, so nothing is recommended.
         app.mode = crate::app::Mode::Normal;
         app.chat.bins = Err("no `claude` on PATH".into());
@@ -1924,6 +1938,53 @@ mod tests {
         assert!(app.source.is_some(), "its source, not an empty pairs view");
         let recheck = find(&app, &Action::Act(crate::app::Act::Verify));
         assert!(recheck.greyed.unwrap().contains("open the piece"));
+    }
+
+    /// No recommendation when the Next line has nothing to do: nothing
+    /// moves up and no "↳ recommended:" line is drawn ("recommended: nothing
+    /// to do" stood under an act the line did not ask for, the cold walk of
+    /// 2026-12-15).
+    #[test]
+    fn nothing_to_do_recommends_nothing() {
+        let act = Action::Act(crate::app::Act::WriteProgram);
+        let items = || {
+            vec![
+                item("Other", Action::ShowChecks, None),
+                item("Write", act.clone(), None),
+            ]
+        };
+        for text in [
+            "Nothing to do — write it again after a change, if you like",
+            "nothing to do here",
+        ] {
+            let advice = crate::next::Advice {
+                text: text.into(),
+                action: Some(act.clone()),
+                ..Default::default()
+            };
+            let mut list = items();
+            assert_eq!(recommend(&mut list, Some(&advice)), None, "{text}");
+            assert_eq!(list[0].label, "Other", "{text}");
+        }
+        // A finished line, and an idle row's: none either.
+        let done = crate::next::Advice {
+            text: crate::next::FINISHED_LEAD.into(),
+            action: Some(act.clone()),
+            ..Default::default()
+        };
+        assert_eq!(recommend(&mut items(), Some(&done)), None);
+        // A step to do: moved up, with its reason.
+        let step = crate::next::Advice {
+            text: "Write the Rust program to a folder".into(),
+            action: Some(act.clone()),
+            ..Default::default()
+        };
+        let mut list = items();
+        assert_eq!(
+            recommend(&mut list, Some(&step)).as_deref(),
+            Some("Write the Rust program to a folder")
+        );
+        assert_eq!(list[0].label, "Write");
     }
 
     /// Mutation-checked rules, over every node of both committed targets:

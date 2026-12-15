@@ -141,11 +141,18 @@ fn a_green_try_from_before_the_variable_is_not_offered_for_accept() {
     // Its order: with the older tries, after any made for today's plan.
     assert!(u.attempts.iter().all(|a| !a.bound));
     let next = app.advice(&Selection::Unit("u-lib".into())).unwrap();
-    // The chat is off in this fixture: the Next line asks for its Rust by
-    // command, never for an Accept.
+    // The chat is off in this fixture: the Next line says its Rust needs
+    // the chat, in words, never an Accept; the command is on the card.
     assert_eq!(
         next.text,
-        "Migrate — run harness migrate u-lib --no-promote (the chat is off)"
+        format!(
+            "Tried, none accepted — migrating it needs the chat, and {}",
+            crate::app::faster::CHAT_OFF_WAY
+        )
+    );
+    assert_eq!(
+        next.terminal.as_deref(),
+        Some("harness migrate u-lib --no-promote")
     );
     let short = attempts::attempt_dir(&Ledger::new(&root), "u-lib", &green);
     assert!(short.is_dir());

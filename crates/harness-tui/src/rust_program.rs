@@ -51,9 +51,19 @@ pub struct ProgramRead {
 pub fn read(ctx: &TargetContext) -> ProgramRead {
     let root = ctx.root.canonicalize().unwrap_or_else(|_| ctx.root.clone());
     ProgramRead {
-        written: ex::record_state(ctx),
+        written: ex::record_state(ctx).filter(|_| !written_elsewhere(ctx)),
         proposed_folder: ex::proposed_folder(&root),
     }
+}
+
+/// The record of the last write came with an adopted folder (written
+/// before the person adopted it here, as a verdict made elsewhere is told,
+/// [`harness_core::adopt::made_before_adoption`]): the folder it names is
+/// the original's, not this project's, so the card never says the program
+/// "is written" there (the cold walk of 2026-12-15, on a copied project).
+pub fn written_elsewhere(ctx: &TargetContext) -> bool {
+    let record = ex::record_path(&harness_core::ledger::Ledger::of(ctx));
+    harness_core::adopt::made_before_adoption(&ctx.root, &record)
 }
 
 impl ProgramRead {

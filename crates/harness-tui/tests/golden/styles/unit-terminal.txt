@@ -13,73 +13,74 @@
   @5-15 fg LightBlue BOLD "Pieces (11)"
   @23-23 fg LightBlue BOLD "│"
   @27-34 fg - BOLD "u-cache"
-│    ▸ ✓ u001-ka…jainen││Next: Make the test program — run harness gen-driver  │
+│    ▸ ✓ u001-ka…jainen││Next: Make the test program — it needs the chat, and  │
   @0-0 fg LightBlue BOLD "│"
   @7-8 fg Green NONE "✓"
   @23-23 fg LightBlue BOLD "│"
   @25-29 fg Cyan BOLD "Next:"
-  @30-76 fg - BOLD "Make the test program — run harness gen-driver"
-│      ◇ u-cache       ││u-cache (the chat is off)                             │
+  @30-76 fg - BOLD "Make the test program — it needs the chat, and"
+│      ◇ u-cache       ││the chat is off — to use it, quit (q) and start the   │
   @0-0 fg LightBlue BOLD "│"
   @1-15 fg - BOLD | REVERSED "◇ u-cache"
   @23-23 fg LightBlue BOLD "│"
-  @25-49 fg - BOLD "u-cache (the chat is off)"
-│      ◇ u-hash no test││                                                      │
+  @25-75 fg - BOLD "the chat is off — to use it, quit (q) and start the"
+│      ◇ u-hash no test││cockpit again without --no-chat                       │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│      ◇ u-lz77 no test││This piece                                            │
+  @25-55 fg - BOLD "cockpit again without --no-chat"
+│      ◇ u-lz77 no test││                                                      │
+  @0-0 fg LightBlue BOLD "│"
+  @23-23 fg LightBlue BOLD "│"
+│      ◇ u-tree no test││This piece                                            │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
   @25-34 fg LightBlue BOLD "This piece"
-│      ◇ u-tree no test││  5 exported functions in 1 file — src/zopfli/cache.c │
+│      ◇ u-block…queeze││  5 exported functions in 1 file — src/zopfli/cache.c │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│      ◇ u-block…queeze││                                                      │
+│      ◇ u-gzip_…tainer││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│      ◇ u-gzip_…tainer││Where it stands                                       │
+│      ◇ u-util no test││Where it stands                                       │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
   @25-39 fg LightBlue BOLD "Where it stands"
-│      ◇ u-util no test││  No Rust yet                                         │
+│      ◇ u-zlib_…tainer││  No Rust yet                                         │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│      ◇ u-zlib_…tainer││  5 of your features run it · still C — see Features  │
+│      ◇ u-zopfli_lib  ││  5 of your features run it · still C — see Features  │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
-│      ◇ u-zopfli_lib  ││  Tries: none yet                                     │
+│      · u-zopfli_bin  ││  Tries: none yet                                     │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
   @27-32 fg - BOLD "Tries:"
-│      · u-zopfli_bin  ││                                                      │
-  @0-0 fg LightBlue BOLD "│"
-  @23-23 fg LightBlue BOLD "│"
-│  ▾ Features (7)      ││Functions (5)  lines of C                             │
+│  ▾ Features (7)      ││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @5-16 fg LightBlue BOLD "Features (7)"
   @23-23 fg LightBlue BOLD "│"
+│      ◉ Compress… gzip││Functions (5)  lines of C                             │
+  @0-0 fg LightBlue BOLD "│"
+  @7-8 fg Green NONE "◉"
+  @23-23 fg LightBlue BOLD "│"
   @25-37 fg LightBlue BOLD "Functions (5)"
-│      ◉ Compress… gzip││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
+│      ◉ Compress… zlib││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
   @0-0 fg LightBlue BOLD "│"
   @7-8 fg Green NONE "◉"
   @23-23 fg LightBlue BOLD "│"
-│      ◉ Compress… zlib││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
+│      ◉ Compress…     ││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
   @0-0 fg LightBlue BOLD "│"
   @7-8 fg Green NONE "◉"
   @23-23 fg LightBlue BOLD "│"
-│      ◉ Compress…     ││  ZopfliInitCache       19                            │
+│      ◉ Say what… does││  ZopfliInitCache       19                            │
   @0-0 fg LightBlue BOLD "│"
   @7-8 fg Green NONE "◉"
   @23-23 fg LightBlue BOLD "│"
-│      ◉ Say what… does││                                                      │
+│      ◉ Compress…     ││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @7-8 fg Green NONE "◉"
   @23-23 fg LightBlue BOLD "│"
-│      ◉ Compress…     ││▸ C source (Tab to the View, then Enter)              │
-  @0-0 fg LightBlue BOLD "│"
-  @7-8 fg Green NONE "◉"
-  @23-23 fg LightBlue BOLD "│"
-│      ◌ Show the help ││                                                      │
+│      ◌ Show the help ││▸ C source (Tab to the View, then Enter)              │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 │      ◌ Report a… file││                                                      │

@@ -304,8 +304,11 @@ fn a_card_has_one_shape() {
         assert!(blank(next.1 - 1), "{}", text(&buffer));
         assert_eq!(look(&buffer, next), role(p, Role::Accent));
         assert_eq!(look(&buffer, (next.0 + 6, next.1)), role(p, Role::Heading));
-        let space = find_from(&buffer, next.1, "press Space").unwrap();
-        assert!(!buffer[space].modifier.contains(Modifier::BOLD));
+        // This finished tool's line is an end, with no Space step; where
+        // a line has one, its "press Space" is never bold.
+        if let Some(space) = find_from(&buffer, next.1, "press Space") {
+            assert!(!buffer[space].modifier.contains(Modifier::BOLD));
+        }
     }
     theme::set(Palette::default());
     // Narrow (under 60 columns of card): `Label: text` inline, as before.

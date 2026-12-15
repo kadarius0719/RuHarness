@@ -33,6 +33,9 @@ const REPORTS: &[&str] = &[
     "change its Rust as said below",
 ];
 
+/// The words of a step that needs the chat while it is off.
+const CHAT_NEEDED: &str = "needs the chat, and the chat is off";
+
 fn is_report(text: &str) -> bool {
     REPORTS.iter().any(|r| text.contains(r))
 }
@@ -129,6 +132,23 @@ fn check_row(app: &mut App, sel: &Selection, label: &str) -> Result<(), String> 
                 ))
             };
         }
+        // A step that needs the chat, while it is off: Space says the
+        // sentence, and changes nothing (the cold walk of 2026-12-15).
+        if next.text.contains(CHAT_NEEDED) {
+            let before = fingerprint(app);
+            let command = app.space();
+            let said = app.notice.as_ref().map(|n| n.text.clone());
+            let unchanged = command == Command::None && fingerprint(app) == before;
+            app.mode = Mode::Normal;
+            app.select(sel.clone());
+            return if unchanged && said.as_deref() == Some(next.text.as_str()) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{label} {sel:?}: Space on a chat-off line did more (said {said:?})"
+                ))
+            };
+        }
         return Err(format!("{label} {sel:?}: no step: {:?}", next.text));
     }
     let before = fingerprint(app);
@@ -144,9 +164,14 @@ fn check_row(app: &mut App, sel: &Selection, label: &str) -> Result<(), String> 
         // An act the row offers that cannot run now says why (its greyed
         // reason, "{label}: {why}"): Space found it.
         || notice.as_deref().is_some_and(|n| n.contains(": "))
-        // The tool row's own report, reached from a row with nothing to do.
-        || notice.as_deref() == Some("nothing to do now — the Next line says why")
-            && app.pane_next(&app.selection.clone()).is_some_and(|a| is_report(&a.text));
+        // The row reached needs the chat, which is off: its sentence, said.
+        || notice.as_deref().is_some_and(|n| n.contains(CHAT_NEEDED))
+        // The row reached only reports (a command running, a crate changed
+        // outside the harness): Space says why there is nothing to do now.
+        || notice.is_some()
+            && app
+                .pane_next(&app.selection.clone())
+                .is_some_and(|a| is_report(&a.text) || is_report(&a.text.to_lowercase()));
     app.mode = Mode::Normal;
     app.back = back;
     app.select(sel.clone());
@@ -500,14 +525,17 @@ fn a_row_with_nothing_to_do_takes_the_tools_step() {
             .unwrap();
         app.select(Selection::Dir(dir.clone()));
         let next = app.pane_next(&app.selection.clone()).unwrap();
-        assert!(
-            next.text.starts_with("Nothing to do here — next: "),
-            "{}",
-            next.text
-        );
+        // The tool's step itself, naming its piece — never "nothing to do
+        // here" before it (the cold walk of 2026-12-15).
+        assert_eq!(next.text, tool.text);
+        assert!(next.text.starts_with("Open u-cache, "), "{}", next.text);
         let shown = screen(&mut app, width);
         assert!(
-            flat(&shown).contains("Next: Nothing to do here — next: "),
+            flat(&shown).contains("Next: Open u-cache, "),
+            "{width}: {shown}"
+        );
+        assert!(
+            !flat(&shown).contains("Nothing to do here"),
             "{width}: {shown}"
         );
         assert!(flat(&shown).contains("— press Space"), "{width}: {shown}");
@@ -745,7 +773,8 @@ fn the_tool_row_walks_the_speed_journey_in_order() {
     );
     key(&mut app, ' ');
     // The first caller (in plan order), re-checked: its dialog — or, in this
-    // model state whose callers have no crate on disk, its greyed reason.
+    // model state whose callers have no crate on disk (so no Re-check is
+    // offered there), Space stops on it.
     match &app.mode {
         Mode::Dialog(_) => {
             let argv = dialog_argv(&app);
@@ -757,44 +786,47 @@ fn the_tool_row_walks_the_speed_journey_in_order() {
                 "{other:?} {:?}",
                 app.selection
             );
-            let said = app
-                .notice
-                .as_ref()
-                .map(|n| n.text.clone())
-                .unwrap_or_default();
-            assert!(said.starts_with("Re-check with the judge"), "{said}");
         }
     }
-    // 3. Its Rust changed since its speed was measured: measure the piece.
+    // From here every piece is in Rust and checked: the tool row leads only
+    // to the finish, never to speed (the cold walk of 2026-12-15) — each
+    // speed step stays on its own row, and Space there does it.
+    // 3. Its Rust changed since its speed was measured: the piece's row
+    // measures it.
     let mut app = changed_rust(&base);
     only_u001(&mut app);
     let next = tool(&mut app);
-    assert_eq!(next.text, format!("Measure {U}'s speed — its Rust changed"));
+    assert_eq!(next.text, crate::inputs::CHECK_NEXT, "{next:?}");
+    app.select(Selection::Unit(U.into()));
+    let own = app.advice(&app.selection.clone()).unwrap();
+    assert_eq!(own.text, "Measure this piece's speed — its Rust changed");
     key(&mut app, ' ');
-    assert_eq!(app.selection, Selection::Unit(U.into()));
     let argv = dialog_argv(&app);
     assert!(argv.iter().any(|a| a.ends_with(U)), "{argv:?}");
-    // 4. The piece measured, the program's rows out of date: measure it.
+    // 4. The piece measured, the program's rows out of date: the Speed
+    // row measures it.
     let mut app = program_changed(&slower("space-journey-program"));
     only_u001(&mut app);
     app.speed.measurable.push("u-tree".into());
     let next = tool(&mut app);
+    assert!(!next.text.contains("Measure"), "{next:?}");
+    app.select(Selection::Speed);
+    let own = app.advice(&Selection::Speed).unwrap();
     assert_eq!(
-        next.text,
-        "Speed: Measure the program as it stands — it was last measured before \
-         u001-katajainen's Rust changed"
+        own.text,
+        "Measure the program as it stands — it was last measured before u001-katajainen's \
+         Rust changed"
     );
     key(&mut app, ' ');
-    assert_eq!(app.selection, Selection::Speed);
     assert!(matches!(app.mode, Mode::Dialog(_)), "{:?}", app.mode);
-    // 5. The budget's reading: slower than the C, not accepted — the piece's
-    // menu, accept its speed or make it faster.
+    // 5. The budget's reading: slower than the C, not accepted — the
+    // piece's own menu, accept its speed or make it faster.
     let mut app = slower("space-journey-raised");
     only_u001(&mut app);
     let next = tool(&mut app);
-    assert_eq!(next.action, Some(Action::OpenUnit(U.into())), "{next:?}");
+    assert_ne!(next.action, Some(Action::OpenUnit(U.into())), "{next:?}");
+    app.select(Selection::Unit(U.into()));
     key(&mut app, ' ');
-    assert_eq!(app.selection, Selection::Unit(U.into()));
     let Mode::Menu(m) = &app.mode else {
         panic!("a menu: {:?}", app.mode)
     };
@@ -827,4 +859,100 @@ fn program_changed(app: &App) -> App {
     }
     res::write_program(&path, &program).unwrap();
     super::make_faster::reread(app)
+}
+
+/// Print `screen` when asked to (reading the drawings by eye).
+fn show(what: &str, screen: &str) {
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== {what} =====\n{screen}");
+    }
+}
+
+/// A finished piece takes the tool's own next step, which names its piece
+/// ("Open u-cache, the next piece to move (1 of 10 in Rust)"), and Space
+/// does it — never "Nothing to do here" before an action; the last piece
+/// to move is called so (the cold walk of 2026-12-15).
+#[test]
+fn a_finished_piece_takes_the_tools_step() {
+    let mut app = app_of("targets/zopfli", "space-finished-piece");
+    let tool = app.next_step().unwrap();
+    assert_eq!(
+        tool.text,
+        "Open u-cache, the next piece to move (1 of 10 in Rust)"
+    );
+    let done = Selection::Unit("u001-katajainen".into());
+    app.select(done.clone());
+    let next = app.advice(&done).unwrap();
+    assert_eq!(next.text, tool.text);
+    assert_eq!(next.action, Some(Action::OpenUnit("u-cache".into())));
+    let screen = text(&render(&mut app, 80, 30));
+    show("a finished piece, at 80 columns", &screen);
+    assert!(!screen.contains("Nothing to do here"), "{screen}");
+    assert!(screen.contains("Step 6 of 8: Test program"), "{screen}");
+    // Space: to u-cache.
+    key(&mut app, ' ');
+    assert_eq!(app.selection, Selection::Unit("u-cache".into()));
+    // Its menu (the chat on): the piece's own next action first; no
+    // Re-check (no Rust).
+    app.mode = Mode::Normal;
+    app.chat_on = true;
+    app.chat.bins = Ok(crate::chat::runtime::Binaries {
+        claude: "/bin/sh".into(),
+        mcp: "/bin/sh".into(),
+    });
+    app.open_menu();
+    let Mode::Menu(m) = &app.mode else {
+        panic!("a menu: {:?}", app.mode)
+    };
+    assert!(
+        m.items[0].label.starts_with("Make the test program"),
+        "{:?}",
+        m.items
+    );
+    assert!(
+        !m.items.iter().any(|i| i.label == "Re-check with the judge"),
+        "{:?}",
+        m.items
+    );
+    let shown = text(&render(&mut app, 80, 30));
+    show("u-cache's menu, at 80 columns", &shown);
+    // The last piece to move.
+    let mut app = app_of("targets/zopfli", "space-last-piece");
+    let last = app
+        .snapshot
+        .units
+        .iter()
+        .zip(app.files.units.iter())
+        .filter(|(_, i)| i.state.before_rust())
+        .map(|(u, _)| u.unit.id.clone())
+        .next_back()
+        .unwrap();
+    for (u, info) in app.snapshot.units.iter().zip(app.files.units.iter_mut()) {
+        if info.state.before_rust() && u.unit.id != last {
+            info.state = UnitState::Migrated(crate::files::Origin::Pipeline);
+        }
+    }
+    let tool = app.next_step().unwrap();
+    assert_eq!(
+        tool.text,
+        format!("Open {last}, the last piece to move (9 of 10 in Rust)")
+    );
+}
+
+/// A try waiting for its Accept is the step shown on a piece whose own
+/// stages are all done: "Step 8 of 8: Accept Rust", never "All 8 steps
+/// done" beside a Next line that names something (the cold walk of
+/// 2026-12-15).
+#[test]
+fn a_try_waiting_for_its_accept_is_the_step_shown() {
+    use super::make_faster::{add_try, slower, FASTER, U};
+    let mut app = add_try(&slower("space-step-accept"), FASTER, "green", true, false);
+    only_u001(&mut app);
+    app.select(Selection::Unit(U.into()));
+    let next = app.advice(&app.selection.clone()).unwrap();
+    assert!(next.text.starts_with("Accept the faster try "), "{next:?}");
+    assert_eq!(app.journey().short(), "Step 8 of 8: Accept Rust");
+    let screen = text(&render(&mut app, 80, 30));
+    show("a try waiting, its step at 80 columns", &screen);
+    assert!(!screen.contains("All 8 steps done"), "{screen}");
 }

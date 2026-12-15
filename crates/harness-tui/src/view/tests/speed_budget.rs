@@ -340,9 +340,10 @@ fn the_speed_rows_next_lines_in_their_order() {
     assert_eq!(next.action, Some(Action::Act(Act::Measure)));
     // Within: nothing is raised, on the Speed row or the tool row.
     let app = with_budget(&app_of_slower_again("budget-within"), &percent(Some(10)));
-    // Nothing to do on the Speed row: its line names the tool's step (§9.8).
-    assert!(
-        speed_next(&app).starts_with("Next: Nothing to do"),
+    // Nothing to do on the Speed row: its line is the tool's step (§9.8).
+    assert_eq!(
+        app.advice(&Selection::Speed).unwrap().text,
+        app.next_step().unwrap().text,
         "{}",
         speed_next(&app)
     );
@@ -405,14 +406,15 @@ fn an_accepted_piece_is_no_longer_raised() {
     assert_eq!(items[0].label, "Set the speed budget…");
     // Over the budget only by it: ordinary words, no call to act.
     let app = with_budget(&app, &file(Some(2)));
-    // Nothing to do on the Speed row: its line names the tool's step
+    // Nothing to do on the Speed row: its line is the tool's step
     // (docs/COCKPIT-WRAPPER-DESIGN.md §9.8); the budget's line says why.
     assert_eq!(
         app.over_by_accepted().as_deref(),
         Some(format!("over your budget of 2 % by a piece you accepted ({U})").as_str())
     );
-    assert!(
-        speed_next(&app).starts_with("Next: Nothing to do"),
+    assert_eq!(
+        app.advice(&Selection::Speed).unwrap().text,
+        app.next_step().unwrap().text,
         "{}",
         speed_next(&app)
     );

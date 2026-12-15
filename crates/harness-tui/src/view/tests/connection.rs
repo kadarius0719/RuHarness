@@ -289,9 +289,17 @@ fn while_the_chat_is_unavailable_its_items_are_greyed_and_never_recommended() {
     let next = tool.advice(&tool.selection.clone()).unwrap();
     assert_eq!(
         next.text,
-        format!("Make the test program — the chat does that, and it is unavailable: {reason}")
+        "Make the test program — it needs the chat, and the chat is off: Claude Code is not \
+         signed in — see how to fix it"
     );
     assert_eq!(next.action, Some(Action::CheckChat));
+    // The command for a terminal: only on the card, never on the line.
+    assert!(!next.text.contains("harness "), "{}", next.text);
+    assert_eq!(
+        next.terminal.as_deref(),
+        Some("harness gen-driver u-cache"),
+        "{next:?}"
+    );
     let project = tool.next_step().map(|a| tool.unless_chat_down(a)).unwrap();
     assert_ne!(project.action, Some(Action::Migrate), "{}", project.text);
     code(&mut tool, KeyCode::Enter);
@@ -304,11 +312,12 @@ fn while_the_chat_is_unavailable_its_items_are_greyed_and_never_recommended() {
         .iter()
         .find(|i| i.label == "Migrate — ask in chat")
         .unwrap();
-    // Never the chat's item while the chat cannot be used: the command
-    // line's way (the whole-journey check, item 13).
+    // Never the chat's item while the chat cannot be used (the
+    // whole-journey check, item 13); the command for a terminal is on the
+    // card, not in the menu.
     assert_eq!(
         migrate.greyed.as_deref(),
-        Some("it has no test program yet — make one first: run harness gen-driver u-cache")
+        Some("it has no test program yet — make one first")
     );
     let make = m
         .items

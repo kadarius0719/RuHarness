@@ -1063,7 +1063,8 @@ fn the_offer_the_menu_item_and_the_dialog() {
     let next = a.pane_next(&Selection::Project).unwrap();
     assert!(
         next.text
-            .starts_with("Run the plan — the chat does that, and it is unavailable"),
+            == "Run the plan — it needs the chat, and the chat is off: Claude Code is not \
+                signed in — see how to fix it",
         "{}",
         next.text
     );
@@ -4999,23 +5000,17 @@ fn the_run_checks_the_real_inputs_and_writes_the_program() {
     let (line, colour) = last_drawn(&mut a);
     show("the end line, 80 columns", &line);
     assert_eq!(colour, fg_of(crate::theme::Role::Good));
-    // The Next step reads as it would anyway: neither act is offered
-    // (this copy's next step is its speed's), and the finished line ends
-    // with the folder.
+    // The Next step is the finish line: neither act is offered, nor
+    // speed (an extra), and it names the folder; Space says the same.
     let next = a.next_step().unwrap();
     show("the Next step after the run", &next.line());
-    assert!(
-        !next.text.contains("real inputs") && !next.text.contains("Write the Rust program"),
-        "{next:?}"
-    );
+    let finish = format!("Done ✓ — your program is in Rust, in {folder}");
+    assert_eq!(next.text, finish, "{next:?}");
+    assert_eq!(next.action, None);
+    assert!(next.is_done() && !a.space_does(&next));
     let done = a.tool_done();
     show("the finished line after the run", &done);
-    assert!(
-        done.ends_with(&format!(
-            "831 real-input runs agree with the C; written to {folder}"
-        )),
-        "{done}"
-    );
+    assert_eq!(done, finish);
     assert!(!last(&a).contains("harness "), "{}", last(&a));
 }
 

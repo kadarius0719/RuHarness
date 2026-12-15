@@ -2702,7 +2702,6 @@ The cockpit acts on whatever is selected, so you select the unit first.
 **You should see** a menu with:
 
 - first and highlighted, **Migrate — ask in chat**, with the line `↳ recommended: no Rust yet · uses a model` under it: the cockpit puts the View's Next step first;
-- `Re-check with the judge`, greyed out, because the unit has no Rust yet;
 - `Re-read the project`;
 - below the line `── Uses a model — can take minutes ──`: `Ask a question — ask in chat`;
 - last, `What is this?`, which opens a card saying what the unit is.
@@ -2880,7 +2879,7 @@ Accepting is your decision, so look first.
 Ready. Last: Accept a-<4hex> as u-checksum's Rust — GREEN — all 8 checks passed (<time>)
 ```
 
-In Files, `u-checksum` now shows `✓` (so does `checksum.c`, inside the folded `src/` folder). The View's line under the step line reads `✓ u-checksum done`, and the step line has every step ticked (`All 8 steps done ✓` on a narrower window). The attempt row reads `✓ a-<4hex> green in use asked in chat` (`in use` marks the try the unit's Rust came from).
+In Files, `u-checksum` now shows `✓` (so does `checksum.c`, inside the folded `src/` folder). The View's line under the step line reads `✓ u-checksum done`, and its Next line is now the tool's own next step, naming its piece (such as `Next: Open u-<name>, the next piece to move (<n> of <m> in Rust) — press Space`, or `Done as far as this version goes` when nothing is left); the step line marks the step that Next line names, never `All 8 steps done ✓` beside a step to do. The attempt row reads `✓ a-<4hex> green in use asked in chat` (`in use` marks the try the unit's Rust came from).
 
 **What it means.** The cockpit ran `harness --json promote u-checksum a-<12hex> --target=…`. That created the crate `migration/units/u-checksum/u_checksum_rs/`, ran every check again in that final place, wrote the verdict files (`oracle-latest.json`, `oracle-latest.md`, `oracle-last-green.json`) and set `status = "verified"` in `plan.toml`. This answers the part's question: yes.
 
@@ -5357,7 +5356,7 @@ harness-tui --target targets/lzg
 **You should see** in the View, in words first:
 
 - `✓ u-checksum done`;
-- a `Next:` line: nothing to do on this piece, so it names the tool's next step, such as `Next: Nothing to do here — next: … — press Space`;
+- a `Next:` line: nothing to do on this piece, so it is the tool's next step, which names its own piece, such as `Next: Open u-decode, … — press Space`;
 - `1 exported function: _LZG_CalcChecksum (… lines)` and `Its C: 1 file — …checksum.c`;
 - a line about its Rust that ends `the judge says green, up to date`;
 - a cyan line saying how many of your features run this unit (the colour depends on your Terminal's theme);
@@ -7404,7 +7403,7 @@ If I edit the C, does the harness notice? Yes: the map named `t-lzg` as changed 
 
 ### 12D — The journey in the cockpit
 
-The cockpit walks a program through every step: scan, plan, the test program, the Rust, and your Accept. With the chat off (`--no-chat`) it names the command for each step a model would do, and you answer that step by hand in a second Terminal window, as in 12B. This uses `~/lzg-cockpit` from 12C and your two answer files from 12B (`~/lzg-practice/version-driver.c` and `~/lzg-practice/version-answer.txt`). The screens below were seen on a 200-column window; on a narrower one the step line is shorter (`Step 6 of 8: Test program`) and long lines wrap.
+The cockpit walks a program through every step: scan, plan, the test program, the Rust, and your Accept. With the chat off (`--no-chat`) its Next line says that each step a model would do needs the chat, and its card (`i`) names the command for it, and you answer that step by hand in a second Terminal window, as in 12B. This uses `~/lzg-cockpit` from 12C and your two answer files from 12B (`~/lzg-practice/version-driver.c` and `~/lzg-practice/version-answer.txt`). The screens below were seen on a 200-column window; on a narrower one the step line is shorter (`Step 6 of 8: Test program`) and long lines wrap.
 
 #### Step 12.29 — Open the cockpit with the chat off and accept the compressor
 
@@ -7450,10 +7449,10 @@ and under `Pieces (4)`: `◇ u-checksum no test program`, `◇ u-encode no test 
 ```text
 Map ✓ · Configure ✓ · Accept program ✓ · Scan ✓ · Plan ✓ · Test program ○ · Rust · Accept Rust
 ◇ u-version no test program
-Next: Make the test program — run harness gen-driver u-version --tool t-lzg --target /Users/<you>/lzg-cockpit (the chat is off)
+Next: Make the test program — it needs the chat, and the chat is off — to use it, quit (q) and start the cockpit again without --no-chat
 ```
 
-**What it means.** The chat is off, so the cockpit names the command that makes the test program. With the chat on, `Enter` would offer `Make the test program — ask in chat` instead, and the chat would write it.
+**What it means.** The chat is off, so the cockpit says the step in words and how to turn the chat on. `i` opens the piece's card, whose last line gives the command that does the step in a terminal: `To do it in a terminal instead, run: harness gen-driver u-version --tool t-lzg --target /Users/<you>/lzg-cockpit`. With the chat on, `Enter` would offer `Make the test program — ask in chat` instead, and the chat would write it.
 
 **If you do not see that.** A line ending `then ask in chat` means the cockpit was started without `--no-chat`: quit (`q`) and start it again as in Step 12.29.
 
@@ -7475,7 +7474,7 @@ harness gen-driver u-version --tool t-lzg --model guide-written
 
 **Do.** Back in the cockpit's window, press `g`.
 
-**You should see** `◈ u-version test program ready`, the step line `… Test program ✓ · Rust ○ · Accept Rust`, and `Next: Migrate — run harness migrate u-version --no-promote --tool t-lzg --target /Users/<you>/lzg-cockpit (the chat is off)`.
+**You should see** `◈ u-version test program ready`, the step line `… Test program ✓ · Rust ○ · Accept Rust`, and `Next: No Rust yet — migrating it needs the chat, and the chat is off — to use it, quit (q) and start the cockpit again without --no-chat` (its card, `i`, ends with the command for a terminal: `harness migrate u-version --no-promote --tool t-lzg --target /Users/<you>/lzg-cockpit`).
 
 **What it means.** The judge checked your test program against the C and kept it. `◈` marks a piece whose Rust is next.
 

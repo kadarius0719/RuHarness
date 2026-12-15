@@ -242,7 +242,18 @@ fn the_card_in_each_state() {
         "{all}"
     );
     assert!(all.contains("Ways it was run:"), "{all}");
-    assert!(all.contains("check again after a change"), "{all}");
+    // Nothing to do on it: the tool's step, never "Nothing to do — …
+    // — press Space" (the cold walk of 2026-12-15); checking again stays
+    // in its menu.
+    assert!(all.contains("Next: Open u-cache, "), "{all}");
+    assert!(!all.contains("Nothing to do"), "{all}");
+    app.select(Selection::Inputs);
+    assert!(
+        app.menu_items()
+            .iter()
+            .any(|i| i.action == Action::Act(crate::app::Act::CheckInputs) && i.greyed.is_none()),
+        "check again offered in the menu"
+    );
     // Differ: three, the first's piece named, Next opens it.
     let mut app = with_report(&zopfli("in-card-differ"), differ);
     let lines = card(&mut app);

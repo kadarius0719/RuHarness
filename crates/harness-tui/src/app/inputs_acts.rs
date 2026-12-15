@@ -99,10 +99,14 @@ impl App {
                 "turn the whole-program check on first, as said below".into(),
                 None,
             ),
-            Row::Agree => say(
-                "nothing to do — check again after a change, if you like".into(),
-                check(),
-            ),
+            // Nothing to do here: the row takes the tool's next step (the
+            // cold walk of 2026-12-15: "Nothing to do — … — press Space");
+            // checking again stays in its menu.
+            Row::Agree => Advice {
+                text: "nothing to do — check again after a change, from its menu".into(),
+                idle: true,
+                ..Advice::default()
+            },
             Row::NoneCompared => say(
                 "no run could be compared — see why below, then check again".into(),
                 check(),

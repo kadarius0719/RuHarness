@@ -1,24 +1,24 @@
 ┌ Files ───────────────┐┌ u-cache · no test program ───────────────────────────┐
 │▾ harness-tu…000000000││Step 6 of 8: Test program                             │
 │  ▾ Pieces (11)       ││◇ u-cache no test program                             │
-│    ▸ ✓ u001-ka…jainen││Next: Make the test program — run harness gen-driver  │
-│      ◇ u-cache       ││u-cache (the chat is off)                             │
-│      ◇ u-hash no test││                                                      │
-│      ◇ u-lz77 no test││This piece                                            │
-│      ◇ u-tree no test││  5 exported functions in 1 file — src/zopfli/cache.c │
-│      ◇ u-block…queeze││                                                      │
-│      ◇ u-gzip_…tainer││Where it stands                                       │
-│      ◇ u-util no test││  No Rust yet                                         │
-│      ◇ u-zlib_…tainer││  5 of your features run it · still C — see Features  │
-│      ◇ u-zopfli_lib  ││  Tries: none yet                                     │
-│      · u-zopfli_bin  ││                                                      │
-│  ▾ Features (7)      ││Functions (5)  lines of C                             │
-│      ◉ Compress… gzip││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
-│      ◉ Compress… zlib││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
-│      ◉ Compress…     ││  ZopfliInitCache       19                            │
-│      ◉ Say what… does││                                                      │
-│      ◉ Compress…     ││▸ C source (Tab to the View, then Enter)              │
-│      ◌ Show the help ││                                                      │
+│    ▸ ✓ u001-ka…jainen││Next: Make the test program — it needs the chat, and  │
+│      ◇ u-cache       ││the chat is off — to use it, quit (q) and start the   │
+│      ◇ u-hash no test││cockpit again without --no-chat                       │
+│      ◇ u-lz77 no test││                                                      │
+│      ◇ u-tree no test││This piece                                            │
+│      ◇ u-block…queeze││  5 exported functions in 1 file — src/zopfli/cache.c │
+│      ◇ u-gzip_…tainer││                                                      │
+│      ◇ u-util no test││Where it stands                                       │
+│      ◇ u-zlib_…tainer││  No Rust yet                                         │
+│      ◇ u-zopfli_lib  ││  5 of your features run it · still C — see Features  │
+│      · u-zopfli_bin  ││  Tries: none yet                                     │
+│  ▾ Features (7)      ││                                                      │
+│      ◉ Compress… gzip││Functions (5)  lines of C                             │
+│      ◉ Compress… zlib││  ZopfliCacheToSublen   22   ZopfliMaxCachedSublen 11 │
+│      ◉ Compress…     ││  ZopfliCleanCache       5   ZopfliSublenToCache   32 │
+│      ◉ Say what… does││  ZopfliInitCache       19                            │
+│      ◉ Compress…     ││                                                      │
+│      ◌ Show the help ││▸ C source (Tab to the View, then Enter)              │
 │      ◌ Report a… file││                                                      │
 │    Speed — not set up││                                                      │
 │    Inputs — not run  ││                                                      │
