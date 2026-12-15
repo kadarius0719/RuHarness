@@ -1985,7 +1985,14 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   words lead with "printed nothing" when that is so and it reads the
   `whole-program-trial` event, not the printed sentence; both dialogs reopen filled
   in (`project map --flags` may replace a statement of the simple shape it writes);
-  a `-I` folder that is not there is refused; a neutral example. WHEN THEY REPORT:
+  a `-I` folder that is not there is refused; a neutral example. STATE 2026-12-15
+  MIDDAY: "Set-up in one go" REPORTED AND IS CHERRY-PICKED ON THE BRANCH (b8f0273c,
+  from the builder's fb448410; NOT GATED BY ME, NOT PUSHED): a fresh cJSON reaches
+  its plan in 6 presses (Space y Space Enter Space y) where it took 12; new
+  `crates/harness-tui/src/app/setup.rs`; its builder did not drive the guide's
+  steps 12.27 to 12.30 on liblzg for real (drive them, as was done for the
+  dialogs), and it changed `devtools/screens/scenes/journey.scene` without running
+  it. "Fit text, finish the dialogs" was still on its own gates. WHEN THEY REPORT:
   review each diff, cherry-pick (expect small conflicts in view tests and the
   guide), one gate over core, oracle, cli, tui, mcp, push, refresh `ruharness-bin`,
   retake the pictures.
@@ -2021,12 +2028,14 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   builds without the crate-name warning. The real-inputs check says "every input
   gave the same output: this program does not seem to read its input, so these runs
   show one behaviour, not 229" (`shapes[].one_output`, optional). D2, THE OFFERED
-  REVISION: its command-line half is AT AN OPUS BUILDER (from 008a4777, harness-cli
-  and docs only): `harness migrate <unit> --steer-notes`, a steer attempt over the
-  try in use with a note the tool writes from the piece's notes, built as
-  `--steer-speed` is; a green ending says what the revision changed ("no longer
-  keeps state per thread; still keeps some memory (…)"); the worth-knowing lines
-  end with the command. Its cockpit action comes after W1 and W2 (same files). In `cjson-map` the revision's try
+  REVISION: its command-line half is ON MAIN (1a3cb91f): `harness migrate <unit>
+  --steer-worth-knowing` (the builder's name: it matches the words on screen), a
+  steer attempt over the try in use with a note the tool writes from the piece's
+  notes, built as `--steer-speed` is (shared code in `speed.rs`, new `revise.rs`,
+  `note_by: worth-knowing`); a green ending says what the revision changed ("no
+  longer keeps state per thread; it still keeps some memory (…)"); the
+  worth-knowing lines end with the command. Not yet tried on cJSON with a real
+  answer. Its cockpit action comes after W1 and W2 (same files). In `cjson-map` the revision's try
   `a-16c4d38ff7b3` is green and waits for its Accept (not promoted, on purpose: the
   pictures show it).
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
