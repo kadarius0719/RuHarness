@@ -274,17 +274,17 @@ fn flags_that_compare_nothing_are_said_so_and_the_step_stays() {
             "",
             "nothing to compare yet: run this way the program printed \
              nothing on the samples",
-            "Its whole-program check is on as you said, but run with --bogus the program ended \
-             well each time but printed nothing on any sample, so it compares nothing yet.",
+            "Its whole-program check is on as you said, but it compares nothing yet: run with \
+             --bogus, the program ended well each time but printed nothing on any sample.",
         ),
         (
             "error",
             "unlzg: unknown option --bogus",
             "every check will fail: run this way the program ended with an error \
              on the samples (it said: \"unlzg: unknown option --bogus\")",
-            "Its whole-program check is on as you said, but run with --bogus the program ended \
-             with an error on the samples (it said: \"unlzg: unknown option --bogus\"), so \
-             every check of it fails until that changes.",
+            "Its whole-program check is on as you said, but every check of it will fail: run \
+             with --bogus, the program ended with an error on the samples (it said: \"unlzg: \
+             unknown option --bogus\").",
         ),
     ] {
         let (_tmp, root) = project(&format!("rd-vain-{ended}"));

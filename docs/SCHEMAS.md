@@ -2871,9 +2871,10 @@ is <id> run?", first saying what the session's last accept of it saw (read from 
 spawn, the command it shows and offers again staying without it): "Tried on the sample files
 with no flags, the program … , so its whole-program check is off.", "It was not tried: there is
 no sandbox here …", and for flags the person typed that give the check nothing to compare "Its
-whole-program check is on as you said, but run with --bogus the program ended well each time
-but printed nothing on any sample, so it compares nothing yet." (or "… ended with an error on
-the samples (it said: "…"), so every check of it fails until that changes."); or, with no such
+whole-program check is on as you said, but it compares nothing yet: run with --bogus, the
+program ended well each time but printed nothing on any sample." (or "… but every check of it
+will fail: run with --bogus, the program ended with an error on the samples (it said: "…").");
+or, with no such
 accept this session, the check as its `[oracle.whole_program]` says it ("Its whole-program
 check is on: it is run with -d before its input file." / "… is off until you say how the program
 is run."). Its line opens holding the flags the check runs with now (empty while it is off);

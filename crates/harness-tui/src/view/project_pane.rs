@@ -399,20 +399,28 @@ fn progress_line(app: &App, id: &str, width: usize, lines: &mut Vec<Line<'static
     }
 }
 
-/// An accepted program whose whole-program check is off says so, for as
-/// long as it is off, with the way to turn it on (its Enter menu's item).
+/// An accepted program whose whole-program check is off (or on with flags
+/// that gave it nothing to compare) says so, for as long as that holds,
+/// with the way out (its Enter menu's item).
 fn run_off_line(app: &App, id: &str, width: usize, lines: &mut Vec<Line<'static>>) {
     if app.run_with_off(id) {
-        lines.extend(wrapped(&run_off_words(id), width, attention()));
+        let typed = app.tool_run(id).is_some_and(|r| r.flags.is_some());
+        lines.extend(wrapped(&run_off_words(id, typed), width, attention()));
     }
 }
 
-/// [`run_off_line`]'s words.
-pub fn run_off_words(id: &str) -> String {
-    format!(
-        "Its whole-program check is off: \"{}\" in its Enter menu turns it on.",
-        crate::app::typed_ask::run_step(id)
-    )
+/// [`run_off_line`]'s words: `typed` when the check is on with flags the
+/// person typed and this session's trial saw it compare nothing.
+pub fn run_off_words(id: &str, typed: bool) -> String {
+    let step = crate::app::typed_ask::run_step(id);
+    if typed {
+        format!(
+            "Its whole-program check compares nothing yet, run as you said: \"{step}\" in its \
+             Enter menu changes that."
+        )
+    } else {
+        format!("Its whole-program check is off: \"{step}\" in its Enter menu turns it on.")
+    }
 }
 
 /// An accepted tool's build configuration, in words with its path.

@@ -206,14 +206,15 @@ impl Trial {
             };
         }
         if self.typed_in_vain() {
+            // The consequence first: it is what the person has to know.
             let what = if self.ended_well() {
-                "so it compares nothing yet"
+                "it compares nothing yet"
             } else {
-                "so every check of it fails until that changes"
+                "every check of it will fail"
             };
             return format!(
-                "Its whole-program check is on as you said, but run with {flags} the program {}, \
-                 {what}.",
+                "Its whole-program check is on as you said, but {what}: run with {flags}, the \
+                 program {}.",
                 self.evidence()
             );
         }

@@ -9,23 +9,23 @@
   @25-25 fg 244 NONE "│"
   @39-55 fg - BOLD "Test program 1/10"
   @79-79 fg 244 NONE "│"
-│  ▾ Pieces (11)       │ │Next: 1 of the 10 that can move is in Rust — open    │
+│  ▾ Pieces (11)       │ │Next: Open u-cache, the next piece to move (1 of 10  │
   @0-0 fg 75 BOLD "│"
   @1-4 fg 248 NONE "▾"
   @5-15 fg 75 BOLD "Pieces (11)"
   @23-23 fg 75 BOLD "│"
   @25-25 fg 244 NONE "│"
   @26-30 fg 81 BOLD "Next:"
-  @31-74 fg - BOLD "1 of the 10 that can move is in Rust — open"
+  @31-76 fg - BOLD "Open u-cache, the next piece to move (1 of 10"
   @79-79 fg 244 NONE "│"
-│    ▸ ✓ u001-ka…jainen│ │u-cache — press Space                                │
+│    ▸ ✓ u001-ka…jainen│ │in Rust) — press Space                               │
   @0-0 fg 75 BOLD "│"
   @1-6 fg 248 NONE "▸"
   @7-8 fg 114 NONE "✓"
   @23-23 fg 75 BOLD "│"
   @25-25 fg 244 NONE "│"
-  @26-33 fg - BOLD "u-cache"
-  @34-46 fg 248 NONE "— press Space"
+  @26-34 fg - BOLD "in Rust)"
+  @35-47 fg 248 NONE "— press Space"
   @79-79 fg 244 NONE "│"
 │      ◇ u-cache       │ │                                                     │
   @0-0 fg 75 BOLD "│"

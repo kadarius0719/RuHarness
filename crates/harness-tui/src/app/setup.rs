@@ -125,11 +125,15 @@ impl App {
         if self.setup.is_some() || self.config.tool.as_ref() != Some(id) || !self.run_with_off(id) {
             return None;
         }
+        // On with flags the person typed that gave it nothing to compare,
+        // or off: each said as it is.
+        let why = if self.tool_run(id).is_some_and(|r| r.flags.is_some()) {
+            "its whole-program check compares nothing yet"
+        } else {
+            "its whole-program check is off until you do"
+        };
         Some(Advice {
-            text: format!(
-                "{} — its whole-program check is off until you do",
-                super::typed_ask::run_step(id)
-            ),
+            text: format!("{} — {why}", super::typed_ask::run_step(id)),
             action: Some(Action::RunWith(id.clone())),
             ..Advice::default()
         })
