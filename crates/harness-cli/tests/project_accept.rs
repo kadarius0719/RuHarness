@@ -999,7 +999,7 @@ fn accepting_again_keeps_what_the_person_added() {
             "project accept t-main: run on the three sample files with no flags, the program \
              ended well each time but printed nothing on any sample (the check compares what the \
              program prints), so the whole-program check is still off: say how the program is \
-             run, for example harness project accept t-main --target {} --run-with=-9",
+             run, for example harness project accept t-main --target {} --run-with=<flags>",
             tmp.arg()
         )),
         "{}",

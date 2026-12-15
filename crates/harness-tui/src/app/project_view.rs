@@ -763,7 +763,7 @@ impl App {
             if self.run_with_off(id) {
                 return say(
                     super::typed_ask::run_step(id),
-                    "its whole-program check is off",
+                    self.run_with_why(id),
                     Some(Action::RunWith(id.clone())),
                 )
                 .map(|a| a.at(row(id)));
@@ -994,7 +994,7 @@ impl App {
             if just && self.run_with_off(id) {
                 return say(
                     super::typed_ask::run_step(id),
-                    "its whole-program check is off",
+                    self.run_with_why(id),
                     Some(Action::RunWith(id.to_string())),
                 );
             }

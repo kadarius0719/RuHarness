@@ -9261,6 +9261,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             collect: Default::default(),
             log_from: 0,
             status: None,
+            trial_event: None,
         });
     }
 

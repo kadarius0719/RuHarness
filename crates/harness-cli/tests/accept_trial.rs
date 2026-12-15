@@ -220,7 +220,7 @@ fn verify(tmp: &Tmp) -> Run {
 fn way_out(tmp: &Tmp) -> String {
     format!(
         "say how the program is run, for example harness project accept t-main --target {} \
-         --run-with=-9",
+         --run-with=<flags>",
         tmp.arg()
     )
 }

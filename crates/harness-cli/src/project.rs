@@ -38,8 +38,9 @@ use std::path::{Path, PathBuf};
 ///
 /// With `flags` (`--flags`), the build statement `migration/map/config.toml`
 /// is written first, from the example the map proposes with these flags,
-/// then the project is mapped under it: refused, nothing written, when the
-/// file exists or a flag is outside the configuration's rules.
+/// then the project is mapped under it (a statement of that same shape is
+/// replaced): refused, nothing written, when the
+/// file states more than flags or a flag is outside the configuration's rules.
 pub(crate) fn cmd_map(
     target: PathBuf,
     allow_unsandboxed: bool,
@@ -111,42 +112,70 @@ fn map_locked(
     let Some(raw) = flags else {
         return map_under_lock(root, configuration, all);
     };
-    let wrote = state_build(root, raw)?;
+    let (wrote, before) = state_build(root, raw)?;
     let result = map_under_lock(root, configuration, all);
     if result.is_err() {
         // The statement goes with a map that did not finish: the next run
-        // with --flags starts from where this one did.
-        let _ = std::fs::remove_file(&wrote);
+        // with --flags starts from where this one did (the statement it
+        // replaced, if any, is put back).
+        match before {
+            Some(text) => {
+                let _ = std::fs::write(&wrote, text);
+            }
+            None => {
+                let _ = std::fs::remove_file(&wrote);
+            }
+        }
     }
     result
 }
 
 /// `--flags`: write the build statement the map proposes, with the words of
 /// `raw` as its flags, after checking them by the configuration's own
-/// rules; refused, nothing written, when a statement exists. Returns the
-/// file written.
-fn state_build(root: &Path, raw: &str) -> Result<PathBuf> {
+/// rules. A statement of that same simple shape (only its flags its own)
+/// is replaced; any other is refused, nothing written. Returns the file
+/// written and the statement it replaced.
+fn state_build(root: &Path, raw: &str) -> Result<(PathBuf, Option<Vec<u8>>)> {
     use projectmap::config::{self, CONFIG_FILE};
     use std::io::Write;
     let path = root.join(CONFIG_FILE);
-    if std::fs::symlink_metadata(&path).is_ok() {
+    let from = config::example_from(&projectmap::build_files(root));
+    let meta = std::fs::symlink_metadata(&path).ok();
+    let exists = meta.is_some();
+    // Only a plain file is replaced, never one reached through a link.
+    let simple = meta.is_some_and(|m| m.file_type().is_file())
+        && config::simple_statement_flags(root, from).is_some();
+    if exists && !simple {
         bail!(
-            "{CONFIG_FILE} already states how the project is built, so --flags writes nothing: \
-             change the flags there, or remove the file and run this again"
+            "{CONFIG_FILE} already states how the project is built in more than flags, so \
+             --flags writes nothing: change the flags there, or remove the file and run this \
+             again"
         );
     }
     let words = projectmap::accept::flag_words(raw);
     config::check_flags(root, &words).map_err(|why| {
         anyhow::anyhow!("--flags: {why}; nothing was written and the project was not mapped")
     })?;
-    let from = config::example_from(&projectmap::build_files(root));
     let text = config::statement(from, &words);
     // The statement passes the file's own check before it is written.
     config::check_text(root, &text).map_err(|why| anyhow::anyhow!("--flags: {why}"))?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
+    let before = if exists {
+        Some(std::fs::read(&path)?)
+    } else {
+        None
+    };
+    let mut file = if exists {
+        // A regular file of the simple shape (it was read as one above).
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)?
+    } else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?
+    };
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     // The person's statement, never one that came with the project.
@@ -160,7 +189,7 @@ fn state_build(root: &Path, raw: &str) -> Result<PathBuf> {
         "project map: wrote {CONFIG_FILE} (configuration {}, {flags}); mapping under it",
         if from == "stated" { "plain" } else { from }
     ));
-    Ok(path)
+    Ok((path, before))
 }
 
 /// The map itself, the locks held.

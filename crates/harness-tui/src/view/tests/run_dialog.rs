@@ -118,8 +118,9 @@ fn accepted(root: &Path, whole: &str) {
     .unwrap();
 }
 
-/// The accept the cockpit ran, ended as `harness project accept` ends it:
-/// its trial line, then exit 0.
+/// The accept the cockpit ran, ended as `harness --json project accept`
+/// ends it: its trial's event, its trial line and its closing line as
+/// messages, then exit 0.
 fn accept_ran(app: &mut App, argv: &[&str], trial: &str) {
     let p = Pending {
         act: Act::ProjectAccept,
@@ -134,23 +135,59 @@ fn accept_ran(app: &mut App, argv: &[&str], trial: &str) {
         chat: None,
         stdin: None,
     };
+    // Spawned with the events stream on; shown and offered again without.
+    assert_eq!(
+        crate::app::spawn_argv(&p)[..2],
+        [OsString::from(HARNESS), OsString::from("--json")]
+    );
     app.on_spawned(&p);
     for line in [
-        trial,
-        "project accept: wrote the tool's build configuration",
+        r#"{"k":"header","schema":"ruharness-events","schema_version":1}"#.to_string(),
+        trial.to_string(),
+        r#"{"k":"message","text":"project accept t-unlzg: the trial line, in words"}"#.into(),
+        r#"{"k":"message","text":"project accept: wrote the tool's build configuration"}"#.into(),
+        r#"{"k":"result","exit":0}"#.into(),
     ] {
-        app.on_child_msg(ChildMsg::event(crate::events::Event::NotJson {
-            line: line.into(),
-        }));
+        app.on_child_msg(ChildMsg::event(crate::events::parse_line(&line)));
     }
     app.on_child_exit(std::process::ExitStatus::from_raw(0));
     app.load_now();
+    // The events are read, never shown: the messages are the lines.
+    let lines: Vec<&str> = app
+        .run
+        .as_ref()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "project accept t-unlzg: the trial line, in words",
+            "project accept: wrote the tool's build configuration"
+        ]
+    );
 }
 
-const PRINTED_NOTHING: &str = "project accept t-unlzg: run on the three sample files with no \
-     flags, the program printed nothing; it ended well on each, so the whole-program check is \
-     still off: say how the program is run, for example harness project accept t-unlzg \
-     --target /p --keep d1=d1.2 --run-with=-9";
+/// A `whole-program-trial` event of t-unlzg: by `by`, with `flags`, three
+/// runs that each ended `ended`, printed `bytes` and said `said`.
+fn trial(by: &str, flags: &str, ended: &str, bytes: u64, said: &str, on: bool) -> String {
+    let said = if said.is_empty() {
+        String::new()
+    } else {
+        format!(r#","stderr_first_line":"{said}""#)
+    };
+    let run = |sample: &str| {
+        format!(r#"{{"sample":"{sample}","ended":"{ended}","stdout_bytes":{bytes}{said}}}"#)
+    };
+    format!(
+        r#"{{"k":"whole-program-trial","id":"t-unlzg","flags":[{flags}],"by":"{by}","tried":true,"runs":[{},{},{}],"on":{on},"changed":true}}"#,
+        run("empty"),
+        run("text"),
+        run("binary")
+    )
+}
 
 /// Right after an accept that left the check off: its ending words say
 /// what the trial found, with no command; the Next step is the run
@@ -165,7 +202,7 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
     let first = [
         HARNESS, "project", "accept", ID, "--target", &target, "--keep", "d1=d1.2",
     ];
-    accept_ran(&mut app, &first, PRINTED_NOTHING);
+    accept_ran(&mut app, &first, &trial("accept", "", "well", 0, "", false));
     let last = app.last.clone().unwrap_or_default();
     assert!(last.starts_with("Accept t-unlzg — done ("), "{last}");
     assert!(
@@ -201,8 +238,9 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
     plain_words(&box80);
     let flat = words(&box80);
     for want in [
-        "Tried on the sample files with no flags, the program printed nothing; it ended well \
-         on each, so its whole-program check is off.",
+        "Tried on the sample files with no flags, the program ended well each time but printed \
+         nothing on any sample (the check compares what the program prints), so its \
+         whole-program check is off.",
         "Type the flags it takes before its input file, such as -d or -c -9. Leave this empty \
          if it takes only the input file.",
         "Flags: ▏",
@@ -222,6 +260,76 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
     let mut want: Vec<String> = first.iter().map(|s| s.to_string()).collect();
     want.push("--run-with=-d".into());
     assert_eq!(strs(&p.argv), want);
+}
+
+/// Flags the person typed that give the check nothing to compare (the
+/// liblzg walk, 2026-12-15: `--bogus`, or an empty line): the ending words
+/// lead with that, the Next step is still the run dialog, and the dialog
+/// reopened says the same, its line holding the flags as they are.
+#[test]
+fn flags_that_compare_nothing_are_said_so_and_the_step_stays() {
+    for (ended, said, ending, line) in [
+        (
+            "well",
+            "",
+            "nothing to compare yet: run this way the program printed \
+             nothing on the samples",
+            "Its whole-program check is on as you said, but run with --bogus the program ended \
+             well each time but printed nothing on any sample, so it compares nothing yet.",
+        ),
+        (
+            "error",
+            "unlzg: unknown option --bogus",
+            "every check will fail: run this way the program ended with an error \
+             on the samples (it said: \"unlzg: unknown option --bogus\")",
+            "Its whole-program check is on as you said, but run with --bogus the program ended \
+             with an error on the samples (it said: \"unlzg: unknown option --bogus\"), so \
+             every check of it fails until that changes.",
+        ),
+    ] {
+        let (_tmp, root) = project(&format!("rd-vain-{ended}"));
+        accepted(&root, "[oracle.whole_program]\nargs = [\"--bogus\"]\n");
+        let mut app = cockpit(&root);
+        let target = root.to_str().unwrap().to_string();
+        let argv = [
+            HARNESS,
+            "project",
+            "accept",
+            ID,
+            "--target",
+            &target,
+            "--run-with=--bogus",
+        ];
+        let event = trial("person", r#""--bogus""#, ended, 0, said, true);
+        accept_ran(&mut app, &argv, &event);
+        let last = app.last.clone().unwrap_or_default();
+        assert!(
+            last.ends_with(&format!("): {ending}; c for details")),
+            "{last}"
+        );
+        let next = app.project_next().unwrap();
+        assert_eq!(next.text, "Say how t-unlzg is run");
+        assert_eq!(
+            next.reason.as_deref(),
+            Some("its whole-program check compares nothing yet")
+        );
+        let screen = text(&render(&mut app, 80, 24));
+        show(
+            &format!("the project view after --bogus ({ended}), at 80 columns"),
+            &screen,
+        );
+        app.space();
+        assert_eq!(dialog(&app).input, "--bogus");
+        let box80 = drawn(&mut app);
+        show(
+            &format!("the run dialog reopened after --bogus ({ended}), at 80 columns"),
+            &box80,
+        );
+        plain_words(&box80);
+        let flat = words(&box80);
+        assert!(flat.contains(line), "{line}:\n{box80}");
+        assert!(box80.contains("Flags: --bogus▏"), "{box80}");
+    }
 }
 
 /// After a restart (no trial seen this session): the dialog says the check
@@ -330,6 +438,9 @@ fn the_programs_menu_offers_it_and_says_how_it_runs_now() {
             .contains("Its whole-program check is on: it is run with -d before its input file."),
         "{box80}"
     );
+    // It opens with the flags it runs with now, to change or keep.
+    assert_eq!(dialog(&app).input, "-d");
+    assert!(box80.contains("Flags: -d▏"), "{box80}");
 }
 
 /// On the tool's screen, the CLI's way out (a command) is said as the

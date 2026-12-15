@@ -2323,8 +2323,12 @@ first writes `migration/map/config.toml`, under the project lock: the example a 
 prints (one `[[configuration]]`, its `name` and `from` from the build files found), with
 `flags` set to the words of `FLAGS` split on blanks, as `project accept --run-with` splits
 its flags (`--flags ""` is `flags = []`). The words pass the configuration's own checks
-first; a refused flag (exit 1) names every refused word and writes nothing, and so does an
-existing `config.toml`, whatever it holds (it is changed there, or removed first). The file
+first (a path flag must name a folder or file the project holds: `-Inowhere` is refused
+naming `nowhere`; an absolute path is outside the grammar already); a refused flag (exit 1)
+names every refused word and writes nothing. An existing `config.toml` of the shape `--flags`
+writes (one configuration, the example's own `name` and `from`, no `system_headers`: only its
+flags its own) is replaced, and put back as it was when the map does not finish; any other is
+refused, nothing written (it is changed there, or removed first; 2026-12-15). The file
 written is the person's statement, never one that came with the project (the adoption file
 records it so, and records the root as made on this computer when it was not yet). A map that
 does not finish removes the file it wrote. One `--flags` line comes before the map's screen:
@@ -2723,7 +2727,7 @@ written:
   and the way out, with the person's own `--keep` and `--run-name` repeated: "…, the program
   ended with an error each time (it said: \"Usage: …\"), so the whole-program check is still
   off: say how the program is run, for example harness project accept <id> --target <DIR>
-  [--keep …] --run-with=-9" ("ended well each time but printed nothing on any sample (the
+  [--keep …] --run-with=<flags>" ("ended well each time but printed nothing on any sample (the
   check compares what the program prints)" when it printed nothing; "did not finish within
   <n> seconds on the text sample and was stopped" for a run past the limit; "could not be
   tried with no flags (<why>)" when it did not build or the trial could not be set up). The
@@ -2851,28 +2855,40 @@ its keys, "What the states mean" (each mark and state word in one line) and what
 recommended item first (a menu that would hold only that item is skipped: its dialog opens):
 "Accept this program" (or "this library") and "Accept it under a run name of your own…", "Open
 tool <id>" on an accepted one, once a map exists "Say how the project is built…" while no
-`migration/map/config.toml` exists and no draft is kept: a dialog of one typed line, "How is this
+draft is kept and `migration/map/config.toml` is absent or of the shape `--flags` writes (its
+line then opens holding those flags, and `Enter` replaces it): a dialog of one typed line, "How is this
 project built?", whose `Enter` runs `harness project map --target <root> --flags <the words
 typed>` at once (the cockpit's own gates first; the words checked by the configuration's own
 rules before it runs, a refusal said in the dialog with the line kept; an `Enter` within the
 dialog's first 300 ms is not taken), `e` on the empty line opens the editor below, `Esc` leaves;
-then "Edit the build configuration (in <editor>)" once the file exists (the person's editor on a private draft,
+then "Edit the build configuration (in <editor>)" once the file says more than flags (the person's editor on a private draft,
 starting from the map's own example — `[[configuration]]`, `name`, `from`, `flags = []` with its
 comment — checked on return by the map's own reader and written by the cockpit only while the
 file is still what the edit started from); on an accepted program
 whose tool's `harness.toml` can be read, "Say how <id> is run…": a dialog of one typed line, "How
-is <id> run?", first saying what the session's last accept of it saw (its trial line read back:
-"Tried on the sample files with no flags, the program … , so its whole-program check is off.",
-"It could not be tried with … (…)", "It was not tried: there is no sandbox here …"), or, with no
-such accept this session, the check as its `[oracle.whole_program]` says it ("Its whole-program
+is <id> run?", first saying what the session's last accept of it saw (read from that accept's
+`whole-program-trial` event: the cockpit runs `project accept` with `--json` added at its
+spawn, the command it shows and offers again staying without it): "Tried on the sample files
+with no flags, the program … , so its whole-program check is off.", "It was not tried: there is
+no sandbox here …", and for flags the person typed that give the check nothing to compare "Its
+whole-program check is on as you said, but run with --bogus the program ended well each time
+but printed nothing on any sample, so it compares nothing yet." (or "… ended with an error on
+the samples (it said: "…"), so every check of it fails until that changes."); or, with no such
+accept this session, the check as its `[oracle.whole_program]` says it ("Its whole-program
 check is on: it is run with -d before its input file." / "… is off until you say how the program
-is run."); `Enter` runs `harness project accept <id> --target <root>` again with the same `--keep`
+is run."). Its line opens holding the flags the check runs with now (empty while it is off);
+`Enter` runs `harness project accept <id> --target <root>` again with the same `--keep`
 and `--run-name` as that accept (else the person's picks and the run name the tool's file
 records) and `--run-with=<the words typed>`, the words held to the check's own rule first (a
 refusal said in the dialog, the line kept); nothing is stored beyond what accept writes. An
 accept that ended well ends its "Last:" line with what its trial found ("…: its whole-program
 check is on, the program run with its input file alone" / "…: its whole-program check is off: it
-printed nothing on the samples"). On a mapped tool's screen, while the piece holding `main` waits
+printed nothing on the samples" / "…: nothing to compare yet: run this way
+the program printed nothing on the samples", for flags the person typed, or "…: every
+check will fail: run this way the program ended with an error on the samples (it
+said: "…")"); in those last cases the
+Next step stays "Say how <id> is run", its reason "its whole-program check compares nothing
+yet". On a mapped tool's screen, while the piece holding `main` waits
 only for that check, the tool's and the piece's Next step name the dialog, its card says "Say how
 <id> is run: press Space", its menu offers it, and a check not run reads "not configured for this
 target (turn it on: Say how <id> is run)" where `verify` prints the command; "Map the project" (then "Map the project again"), and

@@ -200,10 +200,65 @@ fn a_refused_flag_is_named_and_nothing_is_written() {
 }
 
 #[test]
+fn a_statement_written_by_flags_is_replaced_by_flags() {
+    let tmp = Tmp::new("replace");
+    plain(&tmp);
+    let first = harness(&["project", "map", "--target", tmp.arg(), "--flags", ""]);
+    assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
+    let run = harness(&[
+        "project",
+        "map",
+        "--target",
+        tmp.arg(),
+        "--flags",
+        "-DOTHER",
+    ]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        tmp.config().unwrap(),
+        harness_oracle::projectmap::config::statement("stated", &["-DOTHER".to_string()])
+    );
+    assert_eq!(
+        map_json(&tmp.0)["configuration"]["flags"],
+        serde_json::json!(["-DOTHER"])
+    );
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_refused_by_name() {
+    let tmp = Tmp::new("nowhere");
+    plain(&tmp);
+    let run = harness(&[
+        "project",
+        "map",
+        "--target",
+        tmp.arg(),
+        "--flags",
+        "-Inowhere",
+    ]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.contains(
+            "the flag `-Inowhere` names the folder nowhere, which is not in the project; name a \
+             folder that is there"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!tmp.0.join("migration").exists());
+}
+
+#[test]
 fn an_existing_statement_is_refused_and_kept() {
     let tmp = Tmp::new("exists");
     plain(&tmp);
-    let first = harness(&["project", "map", "--target", tmp.arg(), "--flags", ""]);
+    // A statement that says more than its flags: a header of the system's.
+    tmp.write(
+        "migration/map/config.toml",
+        "[[configuration]]\nname = \"plain\"\nfrom = \"stated\"\nflags = []\n\
+         system_headers = [\"unistd.h\"]\n",
+    );
+    let first = harness(&["project", "map", "--target", tmp.arg()]);
     assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
     let before = tmp.config().unwrap();
     let map_before =
@@ -219,8 +274,9 @@ fn an_existing_statement_is_refused_and_kept() {
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stderr.contains(
-            "migration/map/config.toml already states how the project is built, so --flags \
-             writes nothing: change the flags there, or remove the file and run this again"
+            "migration/map/config.toml already states how the project is built in more than \
+             flags, so --flags writes nothing: change the flags there, or remove the file and \
+             run this again"
         ),
         "{}",
         run.stderr

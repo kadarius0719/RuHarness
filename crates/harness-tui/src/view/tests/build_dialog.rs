@@ -142,6 +142,7 @@ fn the_build_step_is_a_dialog_of_one_line() {
 fn enter_maps_with_the_flags_typed() {
     let (_tmp, root) = project("bd-flags");
     guessed_map(&root);
+    std::fs::create_dir_all(root.join("src/include")).unwrap();
     let mut app = cockpit(&root);
     key(&mut app, ' ');
     // An Enter typed ahead of the dialog is not taken.
@@ -269,4 +270,77 @@ fn a_written_statement_is_edited_in_the_editor() {
         panic!("no editor dialog: {:?}", app.mode)
     };
     assert_eq!(c.purpose, crate::app::Purpose::OpenEditor);
+}
+
+/// A statement of the dialog's own shape (one configuration, the map's own
+/// name and source, only its flags the person's): the step opens the
+/// dialog again, its line holding those flags, and Enter maps with the
+/// line as it is then (the statement replaced). Any other statement keeps
+/// the editor.
+#[test]
+fn a_statement_the_dialog_wrote_reopens_it_with_its_flags() {
+    let (_tmp, root) = project("bd-reopen");
+    guessed_map(&root);
+    std::fs::create_dir_all(root.join("src/include")).unwrap();
+    let from = harness_oracle::projectmap::config::example_from(
+        &harness_oracle::projectmap::build_files(&root),
+    );
+    std::fs::write(
+        root.join("migration/map/config.toml"),
+        harness_oracle::projectmap::config::statement(
+            from,
+            &["-DOLD".to_string(), "-Isrc/include".to_string()],
+        ),
+    )
+    .unwrap();
+    let mut app = cockpit(&root);
+    assert_eq!(app.build_config_label(), BUILD_STEP);
+    app.choose(&crate::menu::item("x", Action::WriteBuildConfig, None));
+    assert_eq!(dialog(&app).input, "-DOLD -Isrc/include");
+    let box80 = drawn(&mut app);
+    show("the build dialog reopened, at 80 columns", &box80);
+    plain_words(&box80);
+    assert!(box80.contains("Flags: -DOLD -Isrc/include▏"), "{box80}");
+    for _ in 0.." -Isrc/include".len() {
+        later(&mut app, KeyCode::Backspace);
+    }
+    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+        panic!("no spawn: {:?} {:?}", app.mode, app.notice)
+    };
+    let argv = strs(&p.argv);
+    assert_eq!(argv[argv.len() - 2..], ["--flags", "-DOLD"]);
+    // A statement that says more (a header of the system's): the editor.
+    std::fs::write(
+        root.join("migration/map/config.toml"),
+        format!(
+            "{}system_headers = [\"unistd.h\"]\n",
+            harness_oracle::projectmap::config::statement(from, &[])
+        ),
+    )
+    .unwrap();
+    assert_eq!(app.build_config_label(), "Edit the build configuration");
+}
+
+/// A folder the project does not hold is refused in the dialog, named.
+#[test]
+fn a_folder_that_is_not_there_is_refused_by_name() {
+    let (_tmp, root) = project("bd-nowhere");
+    guessed_map(&root);
+    let mut app = cockpit(&root);
+    key(&mut app, ' ');
+    typed(&mut app, "-Inowhere");
+    assert_eq!(later(&mut app, KeyCode::Enter), Command::None);
+    assert_eq!(
+        dialog(&app).problem.as_deref(),
+        Some(
+            "the flag `-Inowhere` names the folder nowhere, which is not in the project; name \
+             a folder that is there"
+        )
+    );
+    let box80 = drawn(&mut app);
+    show(
+        "the build dialog, a folder not there, at 80 columns",
+        &box80,
+    );
+    plain_words(&box80);
 }

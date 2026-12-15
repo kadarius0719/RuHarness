@@ -601,7 +601,8 @@ enum ProjectCmd {
         /// State how the project is built, then map, in one run: writes
         /// migration/map/config.toml with these compiler flags as one
         /// value, split on blanks (--flags "-DNAME -Iinclude"; --flags ""
-        /// when the build passes none). Refused when that file exists
+        /// when the build passes none). A file written this way is replaced;
+        /// one that states more than its flags is refused, nothing written
         #[arg(
             long,
             value_name = "FLAGS",

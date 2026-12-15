@@ -393,7 +393,7 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
                 "project accept {id}: the program was not tried, since there is no sandbox here \
                  and the trial would run the project's code unconfined, so the whole-program \
                  check is still off: pass --allow-unsandboxed to try it, or say how the program \
-                 is run, for example {again} --run-with=-9"
+                 is run, for example {again} --run-with=<flags>"
             )
         };
     };
@@ -422,7 +422,7 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
         ),
         (false, false) => format!(
             "{what}, so the whole-program check is still off: say how the program is run, for \
-             example {again} --run-with=-9"
+             example {again} --run-with=<flags>"
         ),
         (true, true) => format!("{what}: the whole-program check is on with these flags."),
         (true, false) => {

@@ -44,7 +44,7 @@ harness project map --flags ""                    # the build passes no flags
 harness project map --flags "-DNDEBUG -Isrc/include"
 ```
 
-The file it writes is the example the map prints, with these flags (split on blanks). A flag outside the rules above is refused and nothing is written; so is `--flags` when the file already exists (change it there, or remove it first). In the cockpit the same step is a small dialog, **How is this project built?**: type the flags, or leave the line empty, and press `Enter`; `e` on the empty line opens the file in your editor instead.
+The file it writes is the example the map prints, with these flags (split on blanks). A flag outside the rules above is refused and nothing is written, and so is a folder the project does not hold (`-Inowhere`: "the flag `-Inowhere` names the folder nowhere, which is not in the project"). Run it again to change the flags: a file `--flags` wrote is replaced. A file that says more than its flags (a second configuration, `system_headers`, a name of your own) is refused, nothing written: change it there, or remove it first. In the cockpit the same step is a small dialog, **How is this project built?**: type the flags, or leave the line empty, and press `Enter`; `e` on the empty line opens the file in your editor instead. Opened again, its line holds the flags you gave last.
 
 ## Accept, tool and target
 

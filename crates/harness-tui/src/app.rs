@@ -844,6 +844,8 @@ pub struct RunPanel {
     /// Once reaped: its exit code and the name of the signal that ended
     /// it, if one did.
     pub status: Option<(Option<i32>, Option<String>)>,
+    /// A project accept's `whole-program-trial` event, as printed.
+    pub trial_event: Option<String>,
 }
 
 /// An `external` hand-off waiting for its response file.
@@ -1336,6 +1338,18 @@ pub struct App {
 
 fn os(s: impl Into<OsString>) -> OsString {
     s.into()
+}
+
+/// The argv `pending` is spawned with: as confirmed, but a project accept
+/// with the events stream on (`--json` after the harness), so its trial is
+/// read from its `whole-program-trial` event; the command the dialog
+/// shows, and the one offered again, stay the person's own.
+pub fn spawn_argv(pending: &Pending) -> Vec<OsString> {
+    let mut argv = pending.argv.clone();
+    if pending.act == Act::ProjectAccept && argv.len() > 1 && argv[1] != "--json" {
+        argv.insert(1, OsString::from("--json"));
+    }
+    argv
 }
 
 /// A POSIX-shell-quoted rendering of an argv, for display only.
@@ -2204,11 +2218,23 @@ impl App {
             }
             ChildMsg::Eof(_) => return,
             // A `harness project …` command prints the command line's own
-            // words: each line as it is, its last one the step.
-            ChildMsg::Event {
-                event: Event::NotJson { line },
-                ..
-            } if run.act.project().is_some() => {
+            // words: each line as it is, its last one the step. An accept
+            // runs with events (its trial is read from them, never from
+            // its sentences): its messages are those same lines, its trial
+            // is kept for the run dialog, and the rest is not shown (its
+            // error is on its stderr too).
+            ChildMsg::Event { event, .. } if run.act.project().is_some() => {
+                let line = match event {
+                    Event::NotJson { line } => line,
+                    Event::Message { text } => text,
+                    Event::Other { k, line } => {
+                        if k == "whole-program-trial" {
+                            run.trial_event = Some(line);
+                        }
+                        return;
+                    }
+                    _ => return,
+                };
                 run.narrator
                     .on_event(&Event::NotJson { line: line.clone() });
                 push(run, Tone::Plain, line);
@@ -2477,6 +2503,7 @@ impl App {
             collect: asks::Collected::default(),
             log_from: self.runlog.serial(),
             status: None,
+            trial_event: None,
         });
         self.notice = None;
         // Who allowed it (docs/RUN-LOG-DESIGN.md §2): a dialog's button, or
@@ -2866,12 +2893,14 @@ impl App {
         // What its trial found, kept for the run dialog, and said in its
         // ending words: on and how it is run, or off and why.
         if let (Some(id), Some(run)) = (&accepted, self.run.as_ref()) {
-            let said: Vec<String> = run.lines.iter().map(|l| l.text.clone()).collect();
-            let seen = typed_ask::seen_in(&said, id);
+            let trial = run
+                .trial_event
+                .as_deref()
+                .and_then(|line| typed_ask::Trial::from_event(id, line));
             let argv = run.pending.argv.clone();
-            let ending = self.accept_ending(id, seen.as_ref());
+            let ending = self.accept_ending(id, trial.as_ref());
             self.trials
-                .insert(id.clone(), typed_ask::AcceptSeen { argv, seen });
+                .insert(id.clone(), typed_ask::AcceptSeen { argv, trial });
             if let (Some(end), Some(last)) = (ending, self.last.as_mut()) {
                 if let Some(head) = last.strip_suffix("; c for details") {
                     *last = format!("{head}: {end}; c for details");

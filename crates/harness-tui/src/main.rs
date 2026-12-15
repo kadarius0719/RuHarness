@@ -1012,7 +1012,7 @@ fn run(
             // Nothing starts once the signal path owns the process.
             Command::Spawn(_) if GUARD.dying() => park(),
             Command::Spawn(pending) => match Running::spawn_with_input(
-                pending.argv.clone(),
+                harness_tui::app::spawn_argv(&pending),
                 slot.clone(),
                 // A chat's answer rides on the command's stdin, never a
                 // file (docs/CHAT-PANE-DESIGN.md §3.4).

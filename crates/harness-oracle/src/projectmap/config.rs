@@ -263,6 +263,20 @@ pub fn statement(from: &str, flags: &[String]) -> String {
     )
 }
 
+/// The flags of the build statement at `root` when it has the shape
+/// [`statement`] writes for `from` (one configuration, the example's own
+/// name and source, no system headers: only its flags its own), so `project
+/// map --flags` and the cockpit's build dialog may replace it; `None` for
+/// any other statement, one that does not read, or none.
+pub fn simple_statement_flags(root: &Path, from: &str) -> Option<Vec<String>> {
+    let file = read_entries(root).ok()?;
+    let [only] = file.entries.as_slice() else {
+        return None;
+    };
+    let written = check_text(root, &statement(from, &only.flags)).ok()?;
+    (written.as_slice() == std::slice::from_ref(only)).then(|| only.flags.clone())
+}
+
 /// One entry's checks.
 fn check_entry(root: &Path, entry: &ConfigEntry) -> Result<(), String> {
     let name_ok = !entry.name.is_empty()
@@ -314,7 +328,8 @@ fn droppable(flag: &str) -> bool {
 
 /// Every flag through the grammar, and every path flag's path resolved
 /// against `root` with links followed: inside the root, outside
-/// `migration/`. `Err` names every refused flag in one message: a path flag
+/// `migration/`, and there (a folder or file the project does not hold is
+/// refused, named). `Err` names every refused flag in one message: a path flag
 /// written with a blank (`-I src/include`) is told to be written joined, and
 /// warning and tuning flags are named together as ones to drop.
 pub fn check_flags(root: &Path, list: &[String]) -> Result<(), String> {
@@ -340,6 +355,21 @@ pub fn check_flags(root: &Path, list: &[String]) -> Result<(), String> {
                 "the flag `{shown}` names a path that leaves the project or reaches migration/ \
                  through a link; name the real folder inside the project"
             )),
+            // A folder that is not there gives the compiler nothing: most
+            // often a typing slip, said now rather than met as a header
+            // not found.
+            Ok(Flag::Path(path)) if !root.join(path).exists() => {
+                let what = if flag.starts_with("-include") {
+                    "file"
+                } else {
+                    "folder"
+                };
+                refused.push(format!(
+                    "the flag `{shown}` names the {what} {}, which is not in the project; name a \
+                     {what} that is there",
+                    safe_line(path)
+                ))
+            }
             Ok(_) => {}
         }
     }
