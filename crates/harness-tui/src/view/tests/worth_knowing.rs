@@ -274,3 +274,86 @@ fn the_finished_programs_card_counts_them() {
         )
     );
 }
+
+/// The card's inner rows on `screen` (between its side borders, from its
+/// title row to its bottom border), each trimmed at its end.
+fn card_rows(screen: &str) -> Vec<String> {
+    let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+    let title = format!("┌ {PIECE} ─");
+    let top = lines
+        .iter()
+        .position(|l| l.iter().collect::<String>().contains(&title))
+        .expect("the card's title row");
+    let left = lines[top].iter().position(|c| *c == '┌').unwrap();
+    let right = left + 1 + lines[top][left + 1..].iter().position(|c| *c == '┐').unwrap();
+    let mut rows = Vec::new();
+    for l in &lines[top + 1..] {
+        if l.get(left) != Some(&'│') {
+            break;
+        }
+        let text: String = l[left + 1..right].iter().collect();
+        rows.push(text.trim_end().to_string());
+    }
+    rows
+}
+
+/// The `i` card of a piece with long Worth knowing notes is never cut: at
+/// 80×24 and 80×30 (and around them) it either fits whole or says "↓ more
+/// below" on its bottom edge and scrolls with ↓ to its last line — every
+/// row of the card seen, in order, none lost.
+#[test]
+fn a_long_card_scrolls_and_never_cuts_its_last_line() {
+    let mut app = with_notes("wk-card-scroll", both());
+    app.select(Selection::Unit(PIECE.into()));
+    key(&mut app, 'i');
+    // The whole card, drawn where it fits.
+    let tall = text(&render(&mut app, 80, 80));
+    let whole = card_rows(&tall);
+    assert!(
+        whole.iter().any(|r| r.starts_with("Next:")),
+        "the card ends with its Next line:\n{tall}"
+    );
+    for height in [20u16, 24, 26, 28, 30, 32, 36] {
+        code(&mut app, KeyCode::Esc);
+        key(&mut app, 'i');
+        let first = text(&render(&mut app, 80, height));
+        if height == 24 || height == 30 {
+            show(&format!("card (i), long notes, 80×{height}"), &first);
+        }
+        let shown = card_rows(&first);
+        let fits = shown.len() >= whole.len();
+        assert_eq!(
+            first.contains("↓ more below"),
+            !fits,
+            "80×{height}: says more below exactly when it does not fit\n{first}"
+        );
+        // Scroll one row at a time to the end: what was seen, in order,
+        // is the whole card.
+        let mut seen: Vec<String> = shown.clone();
+        for _ in 0..whole.len() {
+            key(&mut app, 'j');
+            let rows = card_rows(&text(&render(&mut app, 80, height)));
+            if let Some(last) = rows.last() {
+                if seen.last() != Some(last) || rows.len() < 2 {
+                    seen.push(last.clone());
+                }
+            }
+        }
+        let last = text(&render(&mut app, 80, height));
+        if height == 24 {
+            show("card (i), long notes, 80×24, scrolled to its end", &last);
+        }
+        assert!(!last.contains("↓ more below"), "80×{height}\n{last}");
+        assert_eq!(
+            card_rows(&last).last(),
+            whole.last(),
+            "80×{height}: its last line\n{last}"
+        );
+        let mut dedup = seen.clone();
+        dedup.dedup();
+        assert!(
+            whole.iter().all(|r| r.is_empty() || dedup.contains(r)),
+            "80×{height}: a row never seen\nwhole: {whole:#?}\nseen: {dedup:#?}"
+        );
+    }
+}
