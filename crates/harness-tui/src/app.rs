@@ -23,9 +23,10 @@ pub mod fix;
 pub mod inputs_acts;
 pub mod plan_report;
 pub mod plan_run;
-pub mod recheck_run;
 mod project_view;
 pub mod propose;
+pub mod recheck_run;
+pub mod revision;
 pub mod rust_program_acts;
 pub mod setup;
 pub mod speed_acts;
@@ -276,6 +277,10 @@ pub enum Act {
     /// whose note the harness writes from the Speed rows
     /// (docs/SPEED-BUDGET-DESIGN.md §4).
     MakeFaster,
+    /// The chat's revision: `migrate <unit> --no-promote --from=<try in
+    /// use> --steer-worth-knowing --requester=chat`, a steer try whose note
+    /// the harness writes from what is worth knowing of the Rust in use.
+    Revise,
     /// `inputs check`: the all-C program and the program with every
     /// accepted piece's Rust in it, run on many real files and compared
     /// (docs/topics/judge.md "Many real inputs"); changes no piece.
@@ -288,7 +293,7 @@ pub enum Act {
 
 impl Act {
     /// Every act, for the checks that each has its words.
-    pub const ALL: [Act; 30] = [
+    pub const ALL: [Act; 31] = [
         Act::Scan,
         Act::Plan,
         Act::Detect,
@@ -317,6 +322,7 @@ impl Act {
         Act::AcceptSpeed,
         Act::UnacceptSpeed,
         Act::MakeFaster,
+        Act::Revise,
         Act::CheckInputs,
         Act::WriteProgram,
     ];
@@ -352,6 +358,7 @@ impl Act {
             Act::AcceptSpeed => "Accept its speed as it is",
             Act::UnacceptSpeed => "Stop accepting its speed",
             Act::MakeFaster => "Make it faster",
+            Act::Revise => "Ask for a revision",
             Act::CheckInputs => "Check on real inputs",
             Act::WriteProgram => "Write the Rust program to a folder",
         }
@@ -406,6 +413,7 @@ impl Act {
                 "Removes that acceptance: a slower piece asks for a decision again."
             }
             Act::MakeFaster => "Asks a model for a faster try, from the numbers Speed measured.",
+            Act::Revise => "Asks a model for a try that changes what is worth knowing of the Rust.",
             Act::CheckInputs => {
                 "Compares the C and your Rust program on many real files; changes no piece."
             }
@@ -446,6 +454,7 @@ impl Act {
             | Act::AcceptSpeed
             | Act::UnacceptSpeed
             | Act::MakeFaster
+            | Act::Revise
             | Act::CheckInputs
             | Act::WriteProgram => None,
         }
@@ -463,6 +472,7 @@ impl Act {
                 | Act::Continue
                 | Act::ProjectAsk
                 | Act::MakeFaster
+                | Act::Revise
         )
     }
 
@@ -3355,6 +3365,7 @@ impl App {
             }
             Act::HandEdit => Err("the hand edit is prepared by the editor flow".into()),
             Act::MakeFaster => self.faster_argv(find_unit()?, attempt),
+            Act::Revise => self.revise_argv(find_unit()?, attempt),
             Act::Migrate | Act::GenDriver | Act::Continue => {
                 Err("only the chat asks for this act".into())
             }
@@ -3759,6 +3770,19 @@ impl App {
                 format!("Writes: a new try under {ledger}/units/{unit}/attempts/."),
                 model_line(),
             ],
+            // A revision's says too that the Rust in use stays until the new
+            // try is accepted (three lines all the same).
+            Act::Revise => vec![
+                full.iter()
+                    .find(|l| l.starts_with("A new try of"))
+                    .cloned()
+                    .unwrap_or_default(),
+                format!(
+                    "Writes: a new try under {ledger}/units/{unit}/attempts/. The Rust in use \
+                     stays as it is until you accept the new try."
+                ),
+                model_line(),
+            ],
         }
     }
 
@@ -4038,7 +4062,7 @@ impl App {
                 )
             }
             Act::GenDriver => self.gen_driver_words(p, unit),
-            Act::MakeFaster => {
+            Act::MakeFaster | Act::Revise => {
                 let arg = |flag: &str| {
                     p.argv
                         .iter()
@@ -4051,10 +4075,12 @@ impl App {
                 } else {
                     format!("{model} (the target's migrate routing)")
                 };
-                let (title, mut body) = self.faster_dialog(
-                    p,
-                    format!("A model call: provider {provider}, model {model}."),
-                );
+                let model = format!("A model call: provider {provider}, model {model}.");
+                let (title, mut body) = if p.act == Act::Revise {
+                    self.revise_dialog(p, model)
+                } else {
+                    self.faster_dialog(p, model)
+                };
                 if let Some(tag) = &p.chat {
                     asks::chat_words(tag, &mut body, self.migrate_turns);
                 }
@@ -5216,6 +5242,12 @@ impl App {
                 }
                 Command::None
             }
+            Action::Revise => {
+                if self.chat_connected() {
+                    self.chat_revise_item();
+                }
+                Command::None
+            }
             Action::AskChat => {
                 if self.chat_connected() {
                     self.move_focus(Focus::Chat);
@@ -5422,6 +5454,7 @@ impl App {
             ],
             Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),
             Act::MakeFaster => self.faster_card(),
+            Act::Revise => self.revise_card(),
             _ => vec!["The dialog says all this act does.".into()],
         }
     }
@@ -5535,7 +5568,8 @@ impl App {
         // (the whole-journey check, item 18): the dialog's lines go.
         // Make it faster's card says what the dialog cannot: what the model
         // is told, what guards it, what it costs, what comes after.
-        if card.iter().all(|l| short.contains(l)) || p.act == Act::MakeFaster {
+        if card.iter().all(|l| short.contains(l)) || matches!(p.act, Act::MakeFaster | Act::Revise)
+        {
             card = self.act_more(p);
         }
         // The full words, and what the dialog says that they do not: where
@@ -7006,6 +7040,9 @@ impl App {
                                 // the same.
                                 None if it.action == Action::MakeFaster => {
                                     Some((it.label.clone(), self.faster_card()))
+                                }
+                                None if it.action == Action::Revise => {
+                                    Some((it.label.clone(), self.revise_card()))
                                 }
                                 None => None,
                             },
@@ -8644,6 +8681,7 @@ pub(crate) mod tests {
             Act::AcceptSpeed,
             Act::UnacceptSpeed,
             Act::MakeFaster,
+            Act::Revise,
             Act::CheckInputs,
             Act::WriteProgram,
         ];
@@ -8678,6 +8716,7 @@ pub(crate) mod tests {
                 | Act::AcceptSpeed
                 | Act::UnacceptSpeed
                 | Act::MakeFaster
+                | Act::Revise
                 | Act::CheckInputs
                 | Act::WriteProgram => {}
             }

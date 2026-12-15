@@ -7860,6 +7860,9 @@ pub(crate) mod tests {
     /// Every piece checked on another computer, re-checked here in one go
     /// (2026-12-15).
     mod recheck_here;
+    /// Ask for a revision of this Rust, from what is worth knowing of it
+    /// (2026-12-15).
+    mod revision;
     /// How is <program> run?: the run dialog after an accept left the
     /// whole-program check off (2026-12-14).
     mod run_dialog;

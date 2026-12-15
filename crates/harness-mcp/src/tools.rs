@@ -86,8 +86,14 @@ fn p(name: &'static str, kind: Kind, required: bool, description: &'static str) 
 
 /// `harness_steer`'s `speed` parameter.
 const SPEED_PARAM: &str = "true: make the piece faster — the harness writes the note from the \
-stored Speed measurement (`--steer-speed`), so give no `steer`. Exactly one of `steer` and \
-`speed: true`.";
+stored Speed measurement (`--steer-speed`), so give no `steer`. Exactly one of `steer`, \
+`speed: true` and `worth_knowing: true`.";
+
+/// `harness_steer`'s `worth_knowing` parameter.
+const WORTH_KNOWING_PARAM: &str = "true: ask for a revision of the piece's Rust in use — the \
+harness writes the note from what is worth knowing of it, the differences from the C the judge \
+cannot see (`--steer-worth-knowing`), so give no `steer`. Exactly one of `steer`, `speed: true` \
+and `worth_knowing: true`.";
 
 const TARGET: &str = "A target directory; absent = the server's --target. Only a directory \
 strictly inside one of the server's --target-root directories (with a harness.toml) is served.";
@@ -298,7 +304,11 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  Rust in use came from (`from` optional) and writes the note itself from the \
                  Speed measurement — you cannot word it; it refuses, saying why and what to do, \
                  when the piece is not measured now, not slower, or its Rust was edited by \
-                 hand. Exactly one of `steer` and `speed: true`. Recorded with authorship \
+                 hand. With `worth_knowing: true` and no `steer`, ask for a revision of what \
+                 is worth knowing of its Rust in use instead (`--steer-worth-knowing`): the \
+                 harness writes that note too, and refuses when there is nothing worth \
+                 knowing. Exactly one of `steer`, `speed: true` and `worth_knowing: true`. \
+                 Recorded with authorship \
                  `steered`: the \
                  benchmark reports it as a problem, never a score. Never promotes. `provider` \
                  defaults to `external` when this server allows it; `model` is required \
@@ -316,17 +326,18 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                     "from",
                     Kind::Str,
                     false,
-                    "The finished attempt to revise: required with `steer`; with `speed`, \
-                     optional (the try the Rust in use came from, or one sharing it).",
+                    "The finished attempt to revise: required with `steer`; with `speed` or \
+                     `worth_knowing`, optional (the try the Rust in use came from, or one sharing it).",
                 ),
                 p(
                     "steer",
                     Kind::Str,
                     false,
                     "The note: 1..2000 bytes, printable (newlines and tabs allowed), no line \
-                     shaped like a prompt section header ([WORDS]). Omitted with `speed`.",
+                     shaped like a prompt section header ([WORDS]). Omitted with `speed` or `worth_knowing`.",
                 ),
                 p("speed", Kind::Bool, false, SPEED_PARAM),
+                p("worth_knowing", Kind::Bool, false, WORTH_KNOWING_PARAM),
                 p(
                     "model",
                     Kind::Str,
@@ -580,7 +591,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
             "modify a finished attempt with a note: a steer attempt seeded from `from`, \
              recorded as asked in chat; never promotes. With `speed: true` and no note, make a \
              piece faster after a Speed measurement: the harness finds the try in use and \
-             writes the note from the measurement (do not write one)",
+             writes the note from the measurement (do not write one). With `worth_knowing: \
+             true` and no note, ask for a revision of what is worth knowing of the piece's Rust \
+             in use: the harness writes that note too (do not write one)",
             vec![
                 p("unit", Kind::Str, true, "The unit id."),
                 p(
@@ -588,16 +601,18 @@ pub fn cockpit_tools() -> Vec<Tool> {
                     Kind::Str,
                     false,
                     "The finished attempt to revise (it needs a candidate and a verdict): \
-                     required with `steer`; optional with `speed`.",
+                     required with `steer`; optional with `speed` or `worth_knowing`.",
                 ),
                 p(
                     "steer",
                     Kind::Str,
                     false,
                     "The note: 1..2000 bytes, printable (newlines and tabs allowed), no line \
-                     shaped like a prompt section header ([WORDS]). Omitted with `speed`.",
+                     shaped like a prompt section header ([WORDS]). Omitted with `speed` or \
+                     `worth_knowing`.",
                 ),
                 p("speed", Kind::Bool, false, SPEED_PARAM),
+                p("worth_knowing", Kind::Bool, false, WORTH_KNOWING_PARAM),
             ],
         ),
         act(

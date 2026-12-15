@@ -831,6 +831,56 @@ impl App {
                 })
             }
             "harness_steer"
+                if input.get("worth_knowing").and_then(Value::as_bool) == Some(true) =>
+            {
+                // A revision of what is worth knowing: the harness writes
+                // the note, so the call carries none.
+                if input.get("steer").is_some()
+                    || input.get("speed").and_then(Value::as_bool) == Some(true)
+                {
+                    return Err(
+                        "give one of `steer` (your note), `speed: true` and `worth_knowing: \
+                         true` (the harness writes those notes), not both"
+                            .into(),
+                    );
+                }
+                if !harness_core::plan::is_clean_segment(&unit) {
+                    return Err(format!("{unit:?} is not a plain piece id"));
+                }
+                let u = self
+                    .snapshot
+                    .unit(&unit)
+                    .ok_or_else(|| format!("piece {unit} is not in the plan"))?;
+                let from = arg(input, "from").map(|f| self.chat_named_try(&unit, f.to_string()));
+                if let Some(f) = &from {
+                    if !harness_core::plan::is_clean_segment(f) {
+                        return Err(format!("{f:?} is not a plain id"));
+                    }
+                    if u.attempt(f).is_none() {
+                        return Err(u.no_such_try(f));
+                    }
+                }
+                let mut p =
+                    self.act_argv_unchecked(Act::Revise, Some(&unit), from.as_deref(), None)?;
+                chat_shape(&mut p.argv, &model, external);
+                p.label = format!("Ask for a revision of {unit}'s Rust (asked in chat)");
+                p.chat = Some(Box::new(tag(grant)));
+                let from = p.attempt.as_deref().map(short_id).unwrap_or_default();
+                Ok(Request {
+                    words: format!(
+                        "Ask for a revision of {unit}'s Rust from {from} — a model call{}",
+                        if external {
+                            ", answered here in chat"
+                        } else {
+                            ""
+                        }
+                    ),
+                    pending: p,
+                    shown_at: None,
+                    continue_asks: false,
+                })
+            }
+            "harness_steer"
                 if input.get("speed").and_then(Value::as_bool) == Some(true)
                     || input.get("steer").is_none() =>
             {
@@ -2549,6 +2599,10 @@ pub(super) fn request_input(p: &Pending) -> Value {
         Act::Retry => v["attempt"] = json!(p.attempt.clone().unwrap_or_default()),
         Act::MakeFaster => {
             v["speed"] = json!(true);
+            v["from"] = json!(p.attempt.clone().unwrap_or_default());
+        }
+        Act::Revise => {
+            v["worth_knowing"] = json!(true);
             v["from"] = json!(p.attempt.clone().unwrap_or_default());
         }
         _ => {}

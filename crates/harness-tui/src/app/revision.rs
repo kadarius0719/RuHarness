@@ -1,0 +1,219 @@
+//! Ask for a revision of a piece's Rust from what is worth knowing of it
+//! (`harness migrate <piece> --steer-worth-knowing`), mirroring Make it
+//! faster ([`super::faster`]): on a piece whose Rust in use holds something
+//! the judge cannot see (memory never given back, state kept per thread —
+//! [`harness_core::worth_knowing`]), the chat is asked in a plain sentence;
+//! it calls `harness_steer` with `worth_knowing: true`, the cockpit shows
+//! what runs and runs it on yes. The harness writes the note to the model
+//! itself; the Rust in use is unchanged until the new try is accepted.
+
+use super::faster::CHAT_OFF_WAY;
+use super::{os, Act, App, Focus, Pending};
+use crate::menu::{item, Action, Item};
+use crate::model::{short_id, UnitView};
+
+/// The act's label, on a piece's menu.
+pub const REVISE: &str = "Ask for a revision of this Rust — ask in chat";
+
+/// The sentence typed into the chat's input for piece `unit`.
+pub fn revise_request(unit: &str) -> String {
+    format!("Ask for a revision of {unit}'s Rust, from what is worth knowing of it.")
+}
+
+/// What a piece's Rust allows, before the chat, the lock, a question open
+/// and a draft are looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Revision {
+    /// Not offered: no Rust in use, or nothing worth knowing in it.
+    NotOffered,
+    /// Offered, from this try (the one the Rust in use came from).
+    Ready {
+        /// The try the new one is seeded from.
+        from: String,
+    },
+    /// Offered and greyed, with the true reason and the way out.
+    Greyed(String),
+}
+
+impl App {
+    /// Whether a revision is offered on `unit`, from which try, or why it
+    /// is greyed: only when its Rust in use holds something worth knowing,
+    /// and the try that Rust came from can be continued (the refusals of
+    /// `--steer-worth-knowing`, as Make it faster's).
+    pub fn revision(&self, unit: &UnitView) -> Revision {
+        if unit.cannot_move.is_some() || unit.worth_knowing.is_empty() {
+            return Revision::NotOffered;
+        }
+        let Some(in_use) = &unit.in_use else {
+            return Revision::NotOffered;
+        };
+        match self.seed_in_use(unit, in_use) {
+            Ok(from) => Revision::Ready { from },
+            Err(why) => Revision::Greyed(why),
+        }
+    }
+
+    /// The menu's revision item for piece `u`, when it is offered: greyed
+    /// by its own rules, a question open on the piece, the chat not
+    /// connected, another command holding the lock, or a draft in the chat.
+    pub(crate) fn revise_item(&self, u: usize) -> Option<Item> {
+        let unit = self.snapshot.units.get(u)?;
+        let mut it = item(REVISE, Action::Revise, None);
+        it.model = true;
+        it.greyed = match self.revision(unit) {
+            Revision::NotOffered => return None,
+            Revision::Greyed(why) => Some(why),
+            Revision::Ready { .. } => None,
+        }
+        .or_else(|| {
+            (!unit.waiting.is_empty()).then(|| {
+                "a question is open on it — answer it first (open its waiting try), or drop the \
+                 waiting try"
+                    .to_string()
+            })
+        })
+        .or_else(|| {
+            self.config
+                .providers
+                .is_empty()
+                .then(|| crate::model::NO_PROVIDER.to_string())
+        })
+        .or_else(|| (!self.chat_on).then(|| CHAT_OFF_WAY.to_string()))
+        .or_else(|| self.chat_unavailable())
+        .or_else(|| self.busy())
+        .or_else(|| {
+            (!self.chat.input.is_empty())
+                .then(|| "the chat has a draft — send or clear it first".to_string())
+        });
+        Some(it)
+    }
+
+    /// The revision's argv: `migrate <unit> --no-promote --provider=<p>
+    /// --model=<m> --from=<try in use> --steer-worth-knowing` — `attempt`,
+    /// when the chat named one, must share the Rust in use.
+    pub(super) fn revise_argv(
+        &self,
+        unit: &UnitView,
+        attempt: Option<&str>,
+    ) -> Result<Pending, String> {
+        let id = unit.unit.id.as_str();
+        let found = match self.revision(unit) {
+            Revision::Ready { from } => from,
+            Revision::Greyed(why) => return Err(why),
+            Revision::NotOffered if unit.in_use.is_none() => {
+                return Err(format!("{id} has no Rust in use — accept a try first"))
+            }
+            Revision::NotOffered => {
+                return Err(format!(
+                    "nothing worth knowing in {id}'s Rust: there is no revision to ask for"
+                ))
+            }
+        };
+        let from = match attempt {
+            None => found,
+            Some(a) if unit.in_use_tries().contains(&a) => a.to_string(),
+            Some(a) => {
+                return Err(format!(
+                    "{a} is not the try {id}'s Rust in use came from ({}) — leave `from` out, \
+                     and the harness finds it",
+                    unit.in_use_tries().join(", ")
+                ))
+            }
+        };
+        let provider = self
+            .config
+            .providers
+            .first()
+            .ok_or(crate::model::NO_PROVIDER)?;
+        let rest = vec![
+            os("migrate"),
+            os(id),
+            self.target_arg(),
+            os("--no-promote"),
+            os(format!("--provider={provider}")),
+            os(format!("--model={}", self.migrate_model)),
+            os(format!("--from={from}")),
+            os("--steer-worth-knowing"),
+        ];
+        Ok(Pending {
+            stdin: None,
+            act: Act::Revise,
+            argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
+            label: format!("Ask for a revision of {id}'s Rust"),
+            unit: Some(id.to_string()),
+            attempt: Some(from),
+            cleanup: None,
+            expect_attempt: None,
+            note: None,
+            shown_digest: None,
+            chat: None,
+        })
+    }
+
+    /// The menu's revision item: the sentence typed into the chat's input
+    /// (never over a draft), the chat focused — as Make it faster.
+    pub(crate) fn chat_revise_item(&mut self) {
+        if !self.chat.input.is_empty() {
+            self.say("the chat has a draft — send or clear it first");
+            self.move_focus(Focus::Chat);
+            return;
+        }
+        let Some(id) = self
+            .owning_unit(&self.selection)
+            .and_then(|u| self.snapshot.units.get(u))
+            .map(|u| u.unit.id.clone())
+        else {
+            return;
+        };
+        self.chat.input.insert(&revise_request(&id));
+        self.move_focus(Focus::Chat);
+    }
+
+    /// The revision's dialog: what is asked, of which model, and that the
+    /// Rust in use stays as it is until the new try is accepted.
+    pub(super) fn revise_dialog(&self, p: &Pending, model: String) -> (String, Vec<String>) {
+        let unit = p.unit.as_deref().unwrap_or_default();
+        let from = p.attempt.as_deref().map(short_id).unwrap_or_default();
+        let what = self
+            .snapshot
+            .unit(unit)
+            .filter(|u| !u.worth_knowing.is_empty())
+            .map(|u| harness_core::worth_knowing::short_words(&u.worth_knowing))
+            .unwrap_or_else(|| "what is worth knowing".into());
+        (
+            format!("Ask for a revision of {unit}'s Rust?"),
+            vec![
+                model,
+                format!(
+                    "A new try of {unit} from {from}, asked to change what the judge cannot see: \
+                     it {what}. The harness writes the note to the model; the outputs must stay \
+                     the same."
+                ),
+                "The Rust in use stays as it is until you accept the new try; the judge runs \
+                 every check again on it first."
+                    .into(),
+            ],
+        )
+    }
+
+    /// The revision's card (`i` in its dialog): what the model is told,
+    /// what guards it, what it costs, what comes after.
+    pub(super) fn revise_card(&self) -> Vec<String> {
+        vec![
+            "What the model is told: what is worth knowing of this piece's Rust — each way it \
+             differs from the C that the judge cannot see, with its places in the code — and to \
+             keep every output identical. The harness writes that note; the chat does not word \
+             it."
+            .into(),
+            "What guards it: the judge runs every check again on the new Rust. A try that does \
+             not behave the same is never offered to accept, and the Rust in use stays as it is."
+                .into(),
+            "What it costs: one model call, answered here in chat (more turns only if the judge \
+             sends it back)."
+                .into(),
+            "What comes after: a green try waits under the piece's row; accept it to use it, then \
+             re-check the pieces that call it — the Worth knowing line then says what is left."
+                .into(),
+        ]
+    }
+}

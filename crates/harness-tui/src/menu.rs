@@ -129,6 +129,9 @@ pub enum Action {
     /// Make it faster — ask in chat: the sentence typed into the chat's
     /// input (docs/SPEED-BUDGET-DESIGN.md §4).
     MakeFaster,
+    /// Ask for a revision of this Rust — ask in chat: the sentence typed
+    /// into the chat's input (`--steer-worth-knowing`).
+    Revise,
     /// Run the plan: every piece with no Rust yet through the chat, one
     /// after another — its dialog (docs/RUN-THE-PLAN-DESIGN.md).
     RunPlan,
@@ -289,6 +292,9 @@ pub fn about(action: &Action, label: &str) -> String {
         Action::MakeFaster => {
             "Puts the request in the chat: a model makes a faster try from the numbers."
         }
+        Action::Revise => {
+            "Puts the request in the chat: a model revises what is worth knowing of the Rust."
+        }
         Action::RunPlan => "Runs every piece with no Rust yet through the chat, one after another.",
         Action::RecheckHere => {
             "Runs the judge here on each piece checked elsewhere, one after another."
@@ -396,6 +402,7 @@ fn on_a_piece(act: Act) -> bool {
             | Act::AcceptSpeed
             | Act::UnacceptSpeed
             | Act::MakeFaster
+            | Act::Revise
     )
 }
 
@@ -608,7 +615,8 @@ impl App {
             | Action::ContinueKept
             | Action::Migrate
             | Action::GenDriver
-            | Action::MakeFaster => true,
+            | Action::MakeFaster
+            | Action::Revise => true,
             _ => false,
         };
         if !starts {
@@ -799,6 +807,10 @@ impl App {
         self.budget_unit_items(&unit.unit.id, items);
         // Make it faster (docs/SPEED-BUDGET-DESIGN.md §4): a model item.
         if let Some(it) = self.faster_item(u) {
+            items.push(it);
+        }
+        // A revision of what is worth knowing of its Rust: a model item too.
+        if let Some(it) = self.revise_item(u) {
             items.push(it);
         }
     }

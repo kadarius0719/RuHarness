@@ -108,37 +108,51 @@ pub struct SteerArgs<'a> {
     /// Make it faster: the harness writes the note from the Speed
     /// measurement (`--steer-speed`); the chat cannot word it.
     pub speed: bool,
+    /// Ask for a revision of what is worth knowing: the harness writes the
+    /// note from what the judge cannot see in the Rust in use
+    /// (`--steer-worth-knowing`); the chat cannot word it.
+    pub worth_knowing: bool,
     /// The provider profile (one of the server's list).
     pub provider: &'a str,
     /// The model that answers an `external` hand-off.
     pub model: Option<&'a str>,
 }
 
-/// Why a `harness_steer` call is not one of its two shapes: a note with
-/// `from`, or `speed: true` (with `from` or without) — exactly one of the
-/// note and `speed`.
-pub fn steer_shape(steer: Option<&str>, speed: bool, from: Option<&str>) -> Option<&'static str> {
-    match (steer, speed, from) {
-        (Some(_), true, _) => Some(
-            "give `steer` (your note) or `speed: true` (the harness writes the note from the \
-             Speed measurement), not both",
+/// Why a `harness_steer` call is not one of its three shapes: a note with
+/// `from`, `speed: true` or `worth_knowing: true` (with `from` or without)
+/// — exactly one of the note, `speed` and `worth_knowing`.
+pub fn steer_shape(
+    steer: Option<&str>,
+    speed: bool,
+    worth_knowing: bool,
+    from: Option<&str>,
+) -> Option<&'static str> {
+    let given = usize::from(steer.is_some()) + usize::from(speed) + usize::from(worth_knowing);
+    match given {
+        0 => Some(
+            "give `steer` (your note, with `from`), or `speed: true` (the harness writes the \
+             note from the Speed measurement), or `worth_knowing: true` (the harness writes it \
+             from what is worth knowing of the Rust)",
         ),
-        (None, false, _) => Some(
-            "give `steer` (your note, with `from`) or `speed: true` (the harness writes the \
-             note from the Speed measurement)",
+        1 if steer.is_some() && from.is_none() => {
+            Some("`from` is required with a note: the try to revise")
+        }
+        1 => None,
+        _ => Some(
+            "give one of `steer` (your note), `speed: true` and `worth_knowing: true` (the \
+             harness writes those notes), not both",
         ),
-        (Some(_), false, None) => Some("`from` is required with a note: the try to revise"),
-        _ => None,
     }
 }
 
 /// A steer attempt: `migrate <unit> --target=<t> --no-promote
 /// --provider=<p> --requester=chat [--model=<m>] --from=<from>
-/// --steer=<note>`; with `speed`, `--steer-speed` (and `--from=<from>` only
-/// when given) — the note is the harness's, never the chat's.
+/// --steer=<note>`; with `speed`, `--steer-speed`, with `worth_knowing`,
+/// `--steer-worth-knowing` (and `--from=<from>` only when given) — the note
+/// is the harness's, never the chat's.
 pub fn steer_argv(cfg: &Config, target: &Path, a: &SteerArgs) -> Result<Vec<OsString>, Refusal> {
     clean("unit", a.unit)?;
-    if let Some(why) = steer_shape(a.steer, a.speed, a.from) {
+    if let Some(why) = steer_shape(a.steer, a.speed, a.worth_knowing, a.from) {
         return Err(Refusal::refused(why));
     }
     if let Some(from) = a.from {
@@ -167,6 +181,7 @@ pub fn steer_argv(cfg: &Config, target: &Path, a: &SteerArgs) -> Result<Vec<OsSt
     }
     match a.steer {
         Some(note) => rest.push(attached("--steer", note)),
+        None if a.worth_knowing => rest.push(os("--steer-worth-knowing")),
         None => rest.push(os("--steer-speed")),
     }
     harness_argv(cfg, rest)
@@ -715,6 +730,7 @@ mod tests {
             from: Some("a-000000000001"),
             steer: Some("- keep it"),
             speed: false,
+            worth_knowing: false,
             provider: "external",
             model: None,
         };
@@ -741,6 +757,7 @@ mod tests {
             from: Some("a-000000000001"),
             steer: Some("- keep the wrapping add"),
             speed: false,
+            worth_knowing: false,
             provider: "external",
             model: Some("claude-opus-5-5"),
         };
@@ -826,6 +843,7 @@ mod tests {
             from: None,
             steer: None,
             speed: true,
+            worth_knowing: false,
             provider: "external",
             model: Some("claude-opus-5-5"),
         };
@@ -875,6 +893,32 @@ mod tests {
         };
         let err = steer_argv(&cfg(), Path::new("/t"), &no_from).unwrap_err();
         assert!(err.message.contains("`from` is required"), "{err:?}");
+        // What is worth knowing: the harness's note too, `from` optional;
+        // never with `speed` or a note.
+        let revise = SteerArgs {
+            speed: false,
+            worth_knowing: true,
+            ..a.clone()
+        };
+        let argv = strs(&steer_argv(&cfg(), Path::new("/t"), &revise).unwrap());
+        assert_eq!(argv.last().unwrap(), "--steer-worth-knowing", "{argv:?}");
+        assert!(!argv
+            .iter()
+            .any(|a| a.starts_with("--steer=") || a == "--steer-speed"));
+        for wrong in [
+            SteerArgs {
+                speed: true,
+                ..revise.clone()
+            },
+            SteerArgs {
+                steer: Some("a note"),
+                from: Some("a-274306a5d083"),
+                ..revise.clone()
+            },
+        ] {
+            let err = steer_argv(&cfg(), Path::new("/t"), &wrong).unwrap_err();
+            assert!(err.message.contains("not both"), "{err:?}");
+        }
         let bad_from = SteerArgs {
             from: Some("../x"),
             ..a.clone()

@@ -88,14 +88,33 @@ impl App {
                 Some(FASTER_MEASURE_FIRST)
             }
         };
+        let from = match self.seed_in_use(unit, in_use) {
+            Ok(from) => from,
+            Err(why) => return Faster::Greyed(why),
+        };
+        match rows {
+            Some(why) => Faster::Greyed(why.into()),
+            None => Faster::Ready { from },
+        }
+    }
+
+    /// The try a model's new try of `unit` is seeded from — the one its
+    /// Rust in use came from — or why there is none to continue, with the
+    /// way out (`--steer-speed`'s and `--steer-worth-knowing`'s refusals).
+    pub(super) fn seed_in_use(
+        &self,
+        unit: &UnitView,
+        in_use: &Result<crate::model::InUse, NoInUse>,
+    ) -> Result<String, String> {
+        let id = unit.unit.id.as_str();
         let cmd = harness_core::runtime_view::command_line_for(
             &format!("migrate {id} --no-promote"),
             &self.snapshot.ledger_rel(),
         );
         let from = match in_use {
-            Err(NoInUse::HandEdited(_)) => return Faster::Greyed(FASTER_HAND_EDITED.into()),
+            Err(NoInUse::HandEdited(_)) => return Err(FASTER_HAND_EDITED.into()),
             Err(NoInUse::NoMatch) => {
-                return Faster::Greyed(
+                return Err(
                     "its Rust matches no try the harness recorded — record it or restore it \
                      first (see Help)"
                         .into(),
@@ -105,7 +124,7 @@ impl App {
                 id: t,
                 source_changed,
             }) => {
-                return Faster::Greyed(format!(
+                return Err(format!(
                     "the try its Rust came from ({}) was judged against {} — it cannot be \
                      continued; a new try of the piece is needed first: run {cmd}",
                     short_id(t),
@@ -123,16 +142,13 @@ impl App {
             .and_then(|a| a.candidate.as_ref())
             .is_some_and(|c| c.join("src/logic.rs").is_file() && c.join("src/ffi.rs").is_file());
         if !files {
-            return Faster::Greyed(format!(
+            return Err(format!(
                 "the try its Rust came from ({}) cannot be continued: its files are gone — a new \
                  try of the piece is needed first: run {cmd}",
                 short_id(&from)
             ));
         }
-        match rows {
-            Some(why) => Faster::Greyed(why.into()),
-            None => Faster::Ready { from },
-        }
+        Ok(from)
     }
 
     /// The menu's Make it faster item for piece `u`, when it is offered:

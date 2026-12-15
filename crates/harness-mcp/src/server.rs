@@ -713,8 +713,12 @@ impl<W: Write> Server<W> {
                     ));
                 }
                 let speed = args.get("speed").and_then(Value::as_bool).unwrap_or(false);
+                let worth_knowing = args
+                    .get("worth_knowing")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let (from, note) = (arg(args, "from"), arg(args, "steer"));
-                if let Some(why) = acts::steer_shape(note, speed, from) {
+                if let Some(why) = acts::steer_shape(note, speed, worth_knowing, from) {
                     return Err(ActError::Params(why.into()));
                 }
                 let target = self.target(args)?;
@@ -724,6 +728,7 @@ impl<W: Write> Server<W> {
                     from,
                     steer: note,
                     speed,
+                    worth_knowing,
                     provider,
                     model,
                 };
@@ -1239,7 +1244,10 @@ mod tests {
         };
         assert_eq!(params("harness_migrate"), ["unit"]);
         assert_eq!(params("harness_gen_driver"), ["unit"]);
-        assert_eq!(params("harness_steer"), ["from", "speed", "steer", "unit"]);
+        assert_eq!(
+            params("harness_steer"),
+            ["from", "speed", "steer", "unit", "worth_knowing"]
+        );
         assert_eq!(params("harness_retry"), ["attempt", "unit"]);
         assert_eq!(
             params("harness_answer"),
@@ -1760,6 +1768,10 @@ mod tests {
         for (args, why) in [
             (
                 json!({"unit": "u", "from": "a-1", "steer": "x", "speed": true, "model": "m"}),
+                "not both",
+            ),
+            (
+                json!({"unit": "u", "speed": true, "worth_knowing": true, "model": "m"}),
                 "not both",
             ),
             (
