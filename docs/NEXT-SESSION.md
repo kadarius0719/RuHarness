@@ -1733,8 +1733,8 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   that renames with one prefix (lz4's xxhash) is not reported. Left: a macro that
   expands to whole functions is now reported on every scan (true, and maybe loud); a
   hand-made `t-` tool over a folder with no `main` at all now gets the plan warning.
-  **ACCEPT SETTLES HOW THE PROGRAM IS RUN, BY TRYING IT: MERGED ON THE BRANCH
-  (33297c82, 273fb91a), ITS GATES RUNNING WHEN THIS WAS WRITTEN (push when green).**
+  **ACCEPT SETTLES HOW THE PROGRAM IS RUN, BY TRYING IT: ON MAIN (33297c82,
+  273fb91a; every gate green).**
   `project accept` builds the all-C program in the safety box and runs it on the
   check's three samples: when every run ends well and one prints, it writes `args =
   []` and says so with the evidence; else the check stays off and the line quotes
@@ -1768,12 +1768,29 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   mistakes caught). Its first answer built and then ran past 120 s: it compared a
   1,000-deep object with `cJSON_Compare`, which checks every member from both sides
   and so doubles its work at each level; the repair found that by reading, in three
-  minutes. THE RUST IS ASKED FOR: `harness migrate u-cJSON --tool t-test --target .
-  --provider external --model claude-opus-5-5 --promote` wrote
-  `units/u-cJSON/traces/d6ba9164.request.json` (111 K characters) and an Opus agent
-  is answering it. Then the same command again, a repair turn the same way if red;
-  then rebuild the three programs, scan and plan again (the start in `test.c` gets
-  its piece), migrate it, the real-inputs check, export, build the folder.
+  minutes. THE RUN REACHED THE END ON 2026-12-14, FOUR ANSWERS IN ALL (test program
+  twice, the library's Rust once, the start once; each written by an Opus agent from
+  the request alone, nothing compiled). `u-cJSON`: GREEN ON THE FIRST ANSWER (103 KB:
+  `logic.rs` 84.7 KB, `ffi.rs` 18.4 KB, written by the agent in five parts; 79
+  exported names match, the test program's 111,633 bytes identical, the whole program
+  identical on three samples, memory checks clean). After the scanner fix `plan` added
+  `u-test` ("holds main — moves last"); its Rust (9.9 KB) was green on the first
+  answer too; status: "2 of 2 pieces in Rust … it builds with cargo alone"; the
+  real-inputs check: 229 runs agree; `harness export --to
+  ~/code/ruharness-test-downloads/cjson-rust --name cjson-demo` wrote the folder
+  (the name `test`, from test.c, is one cargo keeps: refused with "give the name with
+  --name"); `cargo build --release` there: exit 0, one warning; its output and the
+  output of the C built from the untouched clone are the same 873 bytes. KEEP IN
+  MIND WHAT THIS DOES NOT SHOW: (1) the program takes no input, so the three samples
+  and the 229 "real inputs" are one run repeated; the library's evidence is its test
+  program (17 of 18 planted mistakes caught); (2) the accepted Rust NEVER GIVES MEMORY
+  BACK (`Box::leak` for every node and buffer, a free list for reuse) and KEEPS ITS
+  STATE PER THREAD (`thread_local!`), where the C frees and its state is one per
+  process; the model said so itself: cJSON hands its structs to callers, safe Rust
+  cannot walk raw pointers, and the rule "no `unsafe` outside the thin shim" left it
+  no other way. The judge cannot see either (one thread, no leak check on a Mac). The
+  person's cmark has none of this (checked: no `Box::leak`, no `thread_local!` in any
+  of its 18 pieces). (3) Nothing went through the cockpit or the chat.
   *What a stranger would have hit, in order (each is work to do):*
   1. The map prints 290 lines; most are about a test framework the project carries
      in `tests/unity/` (files that do not compile, names defined twice). The one
@@ -1825,6 +1842,27 @@ The session rehearsed the loading on scratch copies, by command and in the headl
      owner wants at the end (a Rust crate with the same C interface, which the
      project's own tests link and pass) does not exist yet: a design to make after
      this run, not during it.
+  10. GREEN IS NOT THE WHOLE STORY (see "keep in mind" above). To design, mine:
+     "notes on a green verdict": the accepted Rust is read for known compromises
+     (`Box::leak`, `mem::forget`, `thread_local!` where the C's state is shared,
+     `static mut`) and each is said in plain words on the piece's card, in the status
+     and in the written folder's README; and whether the request should forbid some
+     of them outright (a leak ban may make a piece like cJSON impossible under the
+     safe-logic rule: then the honest answer is a third file where `unsafe` is
+     allowed and counted, a decision for the person: trade-offs go to the user).
+  11. `plan` said "next, write the first unit's differential driver: `harness
+     gen-driver u-test`" for the piece holding the start; that command refuses ("it is
+     judged as the whole program — migrate it"). AT A BUILDER (with 6 and the three
+     lines that still say to edit the settings file by hand).
+  12. A program that does not read its input: the real-inputs check ran 229 inputs
+     and said "agree on every one", which is one run 229 times. Wanted: when every
+     input gives the same output, say so ("this program printed the same on every
+     input: these runs show one behaviour").
+  13. Small: the crate of a piece whose file has capitals (`u_cJSON_rs`) builds with a
+     compiler warning about its name, in the judge and in the written folder (allow
+     the lint in such a crate's own root; do not rename, the folder name is in every
+     existing ledger). The written folder's README dates the checks in UTC
+     ("2026-12-15" on the evening of the 14th).
   **THE README, REWRITTEN 2026-12-14 (528d8e07)** on the person's words: the READMEs
   "are so text heavy and hard to read. We want to make it fun and interactive." The
   front is now: one sentence, a real cockpit screen (cmark, 19 of 19), the journey as
