@@ -2111,7 +2111,18 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   PROGRAM WITH THE REVISED SCANNERS: every command passes, the pathological ones
   27 of 27 (26 before), no case more than twice the C ("unclosed `<!--`" 0.087 s
   for the C's 0.079, was 6.2 s), 0 differences in every example thirteen ways
-  (`cmark-ownspike/results-revised-scanners/summary.txt`). TELL
+  (`cmark-ownspike/results-revised-scanners/summary.txt`). THE PERSON'S OWN
+  PROJECT, READ ONLY 2026-12-15: `~/cmark-map` has the same scanners shim, no
+  Speed set up (no `perf/` folder), no `.git`, `u-main` not started. THE STEPS TO
+  GIVE THEM (they run them): pull and reinstall; make the hard input (`python3 -c
+  "print('</' + '<!--'*300000)" > ~/cmark-map/bench/unclosed-comments.md`: 1.2 MB,
+  the C takes about 60 ms on it, the old Rust about 9 s, the revised one 61 ms);
+  `harness perf init --tool t-src-main --target ~/cmark-map`, then add to
+  `migration/tools/t-src-main/perf/workloads.toml` a workload `unclosed-comments`
+  with `args = ["--unsafe", "{input}"]`, `input = "bench/unclosed-comments.md"`,
+  `runs = 5`; open the cockpit, Speed row, Measure (about 4 minutes with the slow
+  piece), then follow the Next lines: open u-scanners, Make it faster — ask in
+  chat, Accept, Re-check, Measure. TELL
   THE PERSON the exact steps for their own project (a workloads file with a hard
   input, Speed, Make it faster, Accept): they run them, I do not touch
   `cmark-map`. Other things that run showed: the map says
