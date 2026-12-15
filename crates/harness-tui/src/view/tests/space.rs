@@ -956,3 +956,41 @@ fn a_try_waiting_for_its_accept_is_the_step_shown() {
     show("a try waiting, its step at 80 columns", &screen);
     assert!(!screen.contains("All 8 steps done"), "{screen}");
 }
+
+/// A changed try accepted: the cursor goes back to its piece's row, where
+/// the next step is, not the try's row (the checker's walk of 2026-12-15).
+#[test]
+fn an_accepted_try_puts_the_cursor_on_its_piece() {
+    use super::make_faster::{add_try, slower, FASTER, U};
+    use std::os::unix::process::ExitStatusExt;
+    let mut app = add_try(&slower("space-accept-cursor"), FASTER, "green", true, false);
+    only_u001(&mut app);
+    app.select(Selection::Attempt(U.into(), FASTER.into()));
+    let pending = app
+        .act_argv(crate::app::Act::Accept, Some(U), Some(FASTER), None)
+        .unwrap();
+    app.on_spawned(&pending);
+    app.on_child_msg(crate::spawn::ChildMsg::event(crate::events::parse_line(
+        r#"{"k":"result","exit":0}"#,
+    )));
+    app.on_child_exit(std::process::ExitStatus::from_raw(0));
+    assert_eq!(app.selection, Selection::Unit(U.into()));
+    let screen = text(&render(&mut app, 80, 24));
+    show("after the accept, at 80 columns", &screen);
+    // A refused accept leaves the cursor where it was.
+    let mut app = add_try(
+        &slower("space-accept-refused"),
+        FASTER,
+        "green",
+        true,
+        false,
+    );
+    only_u001(&mut app);
+    app.select(Selection::Attempt(U.into(), FASTER.into()));
+    let pending = app
+        .act_argv(crate::app::Act::Accept, Some(U), Some(FASTER), None)
+        .unwrap();
+    app.on_spawned(&pending);
+    app.on_child_exit(std::process::ExitStatus::from_raw(1 << 8));
+    assert_eq!(app.selection, Selection::Attempt(U.into(), FASTER.into()));
+}

@@ -102,6 +102,63 @@ fn the_tool_row_offers_one_recheck_of_every_piece_made_elsewhere() {
         .any(|i| i.action == Action::RecheckHere));
 }
 
+/// The tool's "Needs attention" list says once what several pieces checked
+/// elsewhere wait for, naming them briefly (the checker's walk of
+/// 2026-12-15: the same line under each of 18 pieces); one alone keeps
+/// its own line.
+#[test]
+fn the_needs_attention_list_says_it_once_for_several_pieces() {
+    let (mut app, ids) = made_elsewhere("recheck-here-list", 7);
+    app.select(Selection::Project);
+    let screen = text(&render(&mut app, 80, 40));
+    show("the needs-attention list of 7 pieces at 80×40", &screen);
+    let w = view_words(&screen);
+    assert!(
+        w.contains("Needs attention: ⚠ 7 pieces were checked on another computer"),
+        "{screen}"
+    );
+    // Five named (each one of the seven), then how many more.
+    let named = w
+        .split_once("another computer ")
+        .and_then(|(_, rest)| {
+            rest.split_once(" and 2 more — Re-check all 7 pieces on this computer")
+        })
+        .map(|(names, _)| names.to_string())
+        .unwrap_or_else(|| panic!("{screen}"));
+    let names: Vec<&str> = named.split(", ").collect();
+    assert_eq!(names.len(), 5, "{named}");
+    assert!(
+        names.iter().all(|n| ids.iter().any(|i| i == n)),
+        "{named} {ids:?}"
+    );
+    assert!(
+        !w.contains("its last check was not made on this computer"),
+        "{screen}"
+    );
+    // While they are re-checked, the list says so.
+    let pieces = ids.iter().map(|i| (i.clone(), String::new())).collect();
+    app.recheck_run = Some(RecheckRun::new(pieces, std::time::Instant::now()));
+    let screen = text(&render(&mut app, 80, 40));
+    show(
+        "the needs-attention list during the re-check at 80×40",
+        &screen,
+    );
+    assert!(
+        view_words(&screen).contains("and 2 more — being re-checked on this computer now"),
+        "{screen}"
+    );
+    // One alone: its own line.
+    let (mut app, ids) = made_elsewhere("recheck-here-list-one", 1);
+    app.select(Selection::Project);
+    let screen = text(&render(&mut app, 80, 40));
+    let w = view_words(&screen);
+    assert!(w.contains(&format!("⚠ {}", ids[0])), "{screen}");
+    assert!(
+        w.contains("its last check was not made on this computer — Re-check with the judge"),
+        "{screen}"
+    );
+}
+
 /// Space on the tool row: one dialog that says what it does and what it
 /// costs, in words; its command behind `c`.
 #[test]

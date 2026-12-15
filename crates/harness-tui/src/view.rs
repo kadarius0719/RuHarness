@@ -801,6 +801,12 @@ fn project_counts(app: &App) -> String {
     r.text()
 }
 
+/// The "Needs attention" list's one line for `n` pieces whose last check
+/// was made on another computer.
+pub(crate) fn made_elsewhere_words(n: usize) -> String {
+    format!("{n} pieces were checked on another computer")
+}
+
 /// A folder's rollup: its files' states, and, once there is a plan, its
 /// share in Rust counted as the title counts it — the pieces in the folder
 /// that can move, and of them those in Rust (the checker's walk of
@@ -967,6 +973,9 @@ fn tree_row(app: &App, row: &Row, width: usize) -> Line<'static> {
     // USE-6).
     let cut = |room: usize| match sel {
         Selection::Project => project_name_fit(app, room),
+        // The row back has a short form of its own before it is cut (the
+        // checker's walk of 2026-12-15: "◂ Back… project view").
+        Selection::ProjectHome => fit::name_cut(project_pane::BACK_SHORT, room),
         _ => fit::name_cut(&name, room),
     };
     let short = match sel {
@@ -3023,6 +3032,43 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(format!("{title}:"), bold())));
+        // Two or more pieces whose last check was made on another computer
+        // wait for the same thing: said once, the pieces named briefly (the
+        // checker's walk of 2026-12-15 read the same line under each of
+        // cmark's 18 pieces). One piece keeps its own line.
+        let elsewhere =
+            |s: &UnitState| matches!(s, UnitState::Attention(files::Cause::MadeElsewhere { .. }));
+        let ids: Vec<String> = picked
+            .iter()
+            .filter(|(_, s)| elsewhere(s))
+            .map(|(u, _)| u.unit.id.clone())
+            .collect();
+        let picked: Vec<(&UnitView, &UnitState)> = if ids.len() >= 2 {
+            let glyph = picked
+                .iter()
+                .find(|(_, s)| elsewhere(s))
+                .map_or("⚠", |(_, s)| s.glyph());
+            lines.push(Line::from(clipped(
+                vec![
+                    Span::raw("  "),
+                    Span::styled(format!("{glyph} "), glyph_style(glyph)),
+                    Span::raw(made_elsewhere_words(ids.len())),
+                ],
+                width,
+            )));
+            let what = if app.recheck_run.is_some() {
+                "being re-checked on this computer now".to_string()
+            } else {
+                crate::app::recheck_run::recheck_here_words(ids.len())
+            };
+            let named = format!("{} — {what}", crate::rust_program::changed_ids(&ids));
+            for row in word_wrap(&named, width.saturating_sub(4).max(8)) {
+                lines.push(Line::from(format!("    {row}")));
+            }
+            picked.into_iter().filter(|(_, s)| !elsewhere(s)).collect()
+        } else {
+            picked
+        };
         for (unit, state) in picked {
             // Each item says why and what to do, not its state again.
             let word = match state {
@@ -6262,7 +6308,7 @@ pub const MAP_SPACE_ENTER: &[(&str, &str)] = &[
 pub const PROJECT_MARKS: &[&str] = &[
     "✓ links",
     "⚠ needs a decision",
-    "✗ did not build",
+    "✗ did not compile",
     "· not a tool",
 ];
 

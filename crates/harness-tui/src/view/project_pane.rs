@@ -18,6 +18,9 @@ pub fn folder(app: &App) -> String {
         .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned())
 }
 
+/// The row back to the Project view, when its whole name does not fit.
+pub const BACK_SHORT: &str = "◂ Project view";
+
 /// A Project view row's name in the tree.
 pub fn node_name(app: &App, sel: &Selection) -> String {
     let map = app.project_map();

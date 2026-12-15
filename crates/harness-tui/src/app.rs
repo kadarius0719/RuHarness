@@ -2925,6 +2925,14 @@ impl App {
                     self.asks.table.remove(id);
                 }
             }
+            // A try accepted: the cursor goes back to its piece's row, where
+            // the next step is (the checker's walk of 2026-12-15 was left on
+            // the try's row after a changed try was accepted).
+            if run.act == Act::Accept && ending == Ending::Done {
+                if let Selection::Attempt(u, _) = &self.selection {
+                    self.selection = Selection::Unit(u.clone());
+                }
+            }
         }
         // The set-up after an Accept: a failed scan stops it there, the
         // plan ends it.

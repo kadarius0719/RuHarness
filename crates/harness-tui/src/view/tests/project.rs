@@ -1603,6 +1603,19 @@ fn a_tools_screen_comes_back_to_the_project_view() {
     app.select(Selection::ProjectHome);
     let buffer = render(&mut app, 120, 30);
     golden("tool-come-back.txt", &app, &buffer);
+    // At 80 columns the row back has its own short form, not a cut name
+    // (the checker's walk of 2026-12-15: "◂ Back… project view").
+    let screen = text(&render(&mut app, 80, 24));
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== the row back at 80 columns =====\n{screen}");
+    }
+    assert!(
+        screen
+            .lines()
+            .any(|l| l.starts_with("│  ◂ Project view      ││")),
+        "{screen}"
+    );
+    assert!(!screen.contains("Back…"), "{screen}");
     // Its menu would hold only the Next step's item: one Enter goes back.
     // A screen never opens with another screen's last command.
     app.last = Some("Scan the project — done (1 s); c for details".into());

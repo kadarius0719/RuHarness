@@ -104,7 +104,7 @@
   @1-6 fg - BOLD "│Marks"
   @78-78 fg - BOLD "│"
   @79-79 fg - DIM "│"
-└│  ✓ links  ⚠ needs a decision  ✗ did not build  · not a tool                │┘
+└│  ✓ links  ⚠ needs a decision  ✗ did not compile  · not a tool              │┘
   @0-0 fg - DIM "└"
   @1-1 fg - BOLD "│"
   @13-13 fg - BOLD "⚠"

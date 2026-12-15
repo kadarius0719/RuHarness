@@ -232,15 +232,48 @@ pub fn message_words(text: &str) -> String {
         // Cancel and Details buttons.
         "comparing with the C…".into()
     } else {
-        rest.to_string()
+        screen_words(rest)
     }
 }
 
-/// The command's refusal without its prefix: the sentence as it is.
+/// The command's refusal without its prefix, in the screen's words.
 pub fn refusal_words(text: &str) -> String {
-    text.strip_prefix(COMMAND_PREFIX)
-        .unwrap_or(text)
-        .to_string()
+    screen_words(text.strip_prefix(COMMAND_PREFIX).unwrap_or(text))
+}
+
+/// The command's word for writing the Rust program, "export", said as the
+/// screen says it: "the write", "write it" (the checker's walk of
+/// 2026-12-15 read "export to an empty folder" on a screen that never
+/// names an export). Text inside backticks — a command to type — keeps
+/// its words; the command line keeps its own.
+const SCREEN_WORDS: [(&str, &str); 11] = [
+    ("then export again", "then write it again"),
+    ("then export", "then write it"),
+    ("export to ", "write it to "),
+    ("the exported folder", "the written folder"),
+    ("the exported program", "the written program"),
+    ("earlier export", "earlier write"),
+    ("this export", "this write"),
+    ("cannot be exported", "cannot be written"),
+    ("in the export", "in the written program"),
+    ("(export hands over", "(writing hands over"),
+    ("the export copies", "the write copies"),
+];
+
+/// `text` with [`SCREEN_WORDS`] said outside backticks.
+fn screen_words(text: &str) -> String {
+    text.split('`')
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 1 {
+                return part.to_string();
+            }
+            SCREEN_WORDS
+                .iter()
+                .fold(part.to_string(), |t, (from, to)| t.replace(from, to))
+        })
+        .collect::<Vec<_>>()
+        .join("`")
 }
 
 /// How a write ended: exit 0, the folder written (shown as `shown`); exit
@@ -470,6 +503,42 @@ mod tests {
         assert_eq!(changed_ids(&ids(7)), "u-0, u-1, u-2, u-3, u-4 and 2 more");
         assert_eq!(pieces(1), "1 piece");
         assert_eq!(pieces(3), "3 pieces");
+    }
+
+    /// A refused or failed write never says "export" on screen; a command
+    /// to type in backticks keeps its words.
+    #[test]
+    fn the_screen_never_says_export() {
+        for (said, shown) in [
+            (
+                "export: ~/x is not empty and holds no earlier export: export to an empty folder, or to a folder written before",
+                "~/x is not empty and holds no earlier write: write it to an empty folder, or to a folder written before",
+            ),
+            (
+                "export: ~/x holds a.rs, which this export would write and the earlier export did not: move it away, or export to another folder",
+                "~/x holds a.rs, which this write would write and the earlier write did not: move it away, or write it to another folder",
+            ),
+            (
+                "export: u-main's crate cannot be exported: why",
+                "u-main's crate cannot be written: why",
+            ),
+            (
+                "export: the exported folder does not build with cargo, so nothing was written: e",
+                "the written folder does not build with cargo, so nothing was written: e",
+            ),
+            (
+                "export: no piece of the plan holds main, so there is no program to hand over (export hands over a program, not a library)",
+                "no piece of the plan holds main, so there is no program to hand over (writing hands over a program, not a library)",
+            ),
+            (
+                "export: run `harness export --to x` then export again",
+                "run `harness export --to x` then write it again",
+            ),
+        ] {
+            assert_eq!(refusal_words(said), shown);
+            assert_eq!(message_words(said), shown);
+            assert!(!shown.replace("`harness export --to x`", "").contains("export"));
+        }
     }
 
     #[test]

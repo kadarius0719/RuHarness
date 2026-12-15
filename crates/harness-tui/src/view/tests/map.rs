@@ -116,7 +116,7 @@ fn the_map_on_the_project_view() {
         "Programs",
         "Libraries",
         "⚠ needs a decision",
-        "✓ links  ⚠ needs a decision  ✗ did not build  · not a tool",
+        "✓ links  ⚠ needs a decision  ✗ did not compile  · not a tool",
         "q  quit",
         "What the list shows",
         "Marks",

@@ -850,6 +850,42 @@ fn the_status_line_while_it_runs_and_as_it_ends() {
     }
 }
 
+/// A refused write says it in the screen's words, never "export" (the
+/// checker's walk of 2026-12-15) on the status line; the details (`c`)
+/// stay the command's transcript.
+#[test]
+fn a_refused_write_never_says_export() {
+    let mut app = finished("prog-refused-words", |_| {});
+    let pending = app.act_argv(Act::WriteProgram, None, None, None).unwrap();
+    app.on_spawned(&pending);
+    for e in [
+        r#"{"k":"error","kind":"refused","message":"export: ~/zopfli-rust is not empty and holds no earlier export: export to an empty folder, or to a folder written before"}"#,
+        r#"{"k":"result","exit":1}"#,
+    ] {
+        app.on_child_msg(ChildMsg::event(crate::events::parse_line(e)));
+    }
+    app.on_child_exit(ExitStatus::from_raw(1 << 8));
+    let screen = text(&render(&mut app, 80, 30));
+    show("a refused write at 80 columns", &screen);
+    // At 80 columns the status line is cut; its whole words, as the
+    // details and the session log keep them.
+    let last = app.last.clone().unwrap_or_default();
+    assert!(
+        last.contains("Refused: ~/zopfli-rust is not empty and holds no earlier write: write it to an empty folder"),
+        "{last}"
+    );
+    assert!(!words(&screen).contains("export"), "{screen}");
+    app.on_key(
+        KeyEvent::from(KeyCode::Char('c')),
+        std::time::Instant::now(),
+    );
+    let screen = text(&render(&mut app, 80, 30));
+    show("its details at 80 columns", &screen);
+    // The details are the command's own transcript: its command line and
+    // what it printed keep the command's word.
+    assert!(words(&screen).contains("--json export --to"), "{screen}");
+}
+
 /// A red ending with no sample that differs: the build failed.
 #[test]
 fn a_build_that_fails_says_so() {

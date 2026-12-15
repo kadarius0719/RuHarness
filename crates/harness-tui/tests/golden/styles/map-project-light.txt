@@ -127,7 +127,7 @@
   @1-6 fg 25 bg 254 BOLD "│Marks"
   @78-78 fg 25 bg 254 BOLD "│"
   @79-79 fg 242 NONE "│"
-└│  ✓ links  ⚠ needs a decision  ✗ did not build  · not a tool                │┘
+└│  ✓ links  ⚠ needs a decision  ✗ did not compile  · not a tool              │┘
   @0-0 fg 242 NONE "└"
   @1-1 fg 25 bg 254 BOLD "│"
   @4-4 fg 22 bg 254 NONE "✓"
@@ -135,9 +135,9 @@
   @13-13 fg 94 bg 254 NONE "⚠"
   @14-32 fg - bg 254 NONE "needs a decision"
   @33-33 fg 124 bg 254 NONE "✗"
-  @34-49 fg - bg 254 NONE "did not build"
-  @50-50 fg 240 bg 254 NONE "·"
-  @51-77 fg - bg 254 NONE "not a tool"
+  @34-51 fg - bg 254 NONE "did not compile"
+  @52-52 fg 240 bg 254 NONE "·"
+  @53-77 fg - bg 254 NONE "not a tool"
   @78-78 fg 25 bg 254 BOLD "│"
   @79-79 fg 242 NONE "┘"
  └ ↓ more · any other key closes ─────────────────────────────────────────────┘
