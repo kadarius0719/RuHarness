@@ -5650,6 +5650,54 @@ int add(int a, int b) { return a + b; }\n";
         );
     }
 
+    /// How far a timed-out run's output had got depends on the machine's
+    /// speed: an attempt whose evidence held the bare `timed out after 10s`
+    /// (recorded before those words existed) re-verifies cleanly against
+    /// today's words, with no drift; a real difference elsewhere in the
+    /// same evidence is still a strict failure.
+    #[test]
+    fn a_time_outs_words_on_its_output_never_fail_a_re_verification() {
+        let broken = || reply(emit(&LOGIC.replace("add(b)", "sub(b)"), FFI));
+        let timed_out = || {
+            verdict(&[
+                ("symbol-set", true, "exports match"),
+                (
+                    "differential-driver",
+                    false,
+                    "candidate run failed: timed out after 10s; 412 bytes of its output had \
+                     arrived by then, ending: \"case 3 ret=10\" (a program holds some output \
+                     back, so it had got at least that far)",
+                ),
+            ])
+        };
+        let verdicts = || vec![timed_out(), green()];
+        let fx = fixture("time-out-words");
+        let (provider, _) = handoff(&fx, vec![broken(), good()]);
+        let recorded = run_with(&fx, &provider, &oracle(verdicts()), 3, &[]).unwrap();
+        // As the evidence read before the words existed.
+        rewrite_recorded_turn(&fx, &recorded, 1, |user| {
+            let at = user.find("timed out after 10s").unwrap() + "timed out after 10s".len();
+            let end = at + user[at..].find('\n').unwrap();
+            format!("{}{}", &user[..at], &user[end..])
+        });
+        let replayed = run_with(&fx, &replay_provider(&fx), &oracle(verdicts()), 3, &[]).unwrap();
+        assert_eq!(replayed.drifted, Some(vec![]));
+
+        let fx = fixture("time-out-words-and-more");
+        let (provider, _) = handoff(&fx, vec![broken(), good()]);
+        let recorded = run_with(&fx, &provider, &oracle(verdicts()), 3, &[]).unwrap();
+        rewrite_recorded_turn(&fx, &recorded, 1, |user| {
+            user.replace("412 bytes", "9 bytes")
+                .replace("candidate run failed", "C-side run failed")
+        });
+        let err = run_with(&fx, &replay_provider(&fx), &oracle(verdicts()), 3, &[]).unwrap_err();
+        assert!(
+            matches!(&err, Error::Diverged { differences, .. }
+                if differences.iter().any(|d| d.contains("drifted in its [EVIDENCE] only"))),
+            "{err}"
+        );
+    }
+
     /// Code review (F-10): tampered evidence is an integrity error on the
     /// replay path too — never a `Diverged` a supersession could excuse.
     #[test]
