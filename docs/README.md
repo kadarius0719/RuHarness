@@ -30,6 +30,7 @@ built and where the truth lives now. A new document gets a row here, or it is no
 | [CHAT-PANE-DESIGN.md](CHAT-PANE-DESIGN.md) | current | The cockpit's chat: its command line, its acts, the requester label |
 | [COCKPIT-WRAPPER-DESIGN.md](COCKPIT-WRAPPER-DESIGN.md) | current | The cockpit's screen, menu and armed dialogs |
 | [../devtools/README.md](../devtools/README.md) | current | Scripts for testing RuHarness itself: the cockpit driver, the map spike, the guide's gates |
+| [../devtools/screens/README.md](../devtools/screens/README.md) | current | The picture maker: the README's pictures in [img/](img/), drawn from the cockpit's real screen, and the one command that makes them again |
 | **Sessions** (in reading order) | | |
 | [../CLAUDE.md](../CLAUDE.md) | current | What a session reads first, and the rules never skipped |
 | [AGENT-BRIEFING.md](AGENT-BRIEFING.md) | current | The mission, the architecture, the engineering standards |

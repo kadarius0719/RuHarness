@@ -11,37 +11,9 @@ a judge runs the C and the Rust side by side and compares what they do.
 
 </div>
 
-```text
-  Files                    u-xml · done
-│  ◂ Back to …ject view│ │All 8 steps done ✓                                           │
-│▾ cmark-…c-main ✓19/19│ │✓ u-xml done                                                 │
-│  ▾ Pieces (19)       │ │Next: Nothing to do here — next: map the features — press    │
-│    ▸ ✓ u-cm…type done│ │Space                                                        │
-│    ▸ ✓ u-buffer  done│ │                                                             │
-│    ▸ ✓ u-ho…ef_e done│ │This piece                                                   │
-│    ▸ ✓ u-ho…ml_e done│ │  1 exported function in 1 file — src/xml.c                  │
-│    ▸ ✓ u-node    done│ │                                                             │
-│    ▸ ✓ u-it…ator done│ │Where it stands                                              │
-│    ▸ ✓ u-sc…ners done│ │  Its Rust: from try a-bf13, written by a model in the chat ·│
-│    ▸ ✓ u-html    done│ │  the judge says green, up to date                           │
-│    ▸ ✓ u-utf8    done│ │  Which features run it: not known — map the features.       │
-│    ▸ ✓ u-ho…ml_u done│ │  Tries: 1 — 1 green (listed under its row in the tree)      │
-│    ▸ ✓ u-in…nces done│ │                                                             │
-│    ▸ ✓ u-blocks  done│ │Checks  ✓ same exports  ✓ allowed calls only                 │
-│    ▸ ✓ u-cmark   done│ │        ✓ test program shape  ✓ same outputs as C +3         │
-│    ▸ ✓ u-render  done│ │                                                             │
-│    ▸ ✓ u-co…mark done│ │Functions (1)  lines of C                                    │
-│    ▸ ✓ u-latex   done│ │  cmark_render_xml 21                                        │
-│    ▸ ✓ u-man     done│ │                                                             │
-│    ▸ ✓ u-xml     done│ │▸ C source (Tab to the View, then Enter)                     │
-│    ▸ ✓ u-main    done│ │                                                             │
-│  ▾ Features (6)      │ │                                                             │
-│      ⋯ Markdow…o html│ │                                                             │
-│      ⋯ Markdow…to xml│ │                                                             │
-└──────────────────────┘ └─────────────────────────────────────────────────────────────┘
-```
+<img src="docs/img/cockpit.svg" alt="The RuHarness cockpit in a terminal, on cJSON: on the left the file tree with the project's two pieces, both marked done with a green tick; on the right the card of the piece holding cJSON.c, its 79 functions in Rust and the six checks the judge passed, each ticked green." width="100%">
 
-<p align="center"><i>A real screen: cmark, the CommonMark reference program, with all 19 of its pieces moved to Rust.</i></p>
+<p align="center"><i>A real screen: cJSON, a C library the tool had never seen, with both of its pieces moved to Rust and checked.</i></p>
 
 ## How it works
 
@@ -59,12 +31,16 @@ flowchart LR
     H --> I([A Rust program<br/>cargo build])
 ```
 
+<img src="docs/img/journey.svg" alt="An animation of the cockpit, seven screens in turn: cJSON opened for the first time; mapped, 47 programs found and whether each links; its own program picked and accepted; the plan cutting it into two pieces; both pieces in Rust and checked by the judge; the whole program compared with the C on 229 real inputs, all agreeing; and the Rust program written out to a folder of its own." width="100%">
+
 | | |
 |---|---|
 | 🧩 **One piece at a time** | The program keeps working the whole way: the pieces already in Rust run together with the pieces still in C. |
 | ⚖️ **A judge, not a promise** | Every piece is built both ways and run on the same inputs. A difference is a red, shown with the bytes that differ. |
 | 🛟 **Your C is never touched** | Everything goes into one folder, `migration/`, inside your project. Delete it and nothing happened. |
 | 📦 **It ends in something real** | A folder of plain Rust that builds with `cargo build`, with no C compiler, and a note saying what was checked. |
+
+<img src="docs/img/result.svg" alt="A terminal in the written-out folder: cargo build --release, then the Rust program runs and prints the end of its JSON output; piped into cmp against what the C program printed, it says: same output as the C program, byte for byte." width="100%">
 
 ## Try it in five minutes
 
@@ -345,6 +321,7 @@ crates/harness-cli/     the `harness` binary
 crates/harness-tui/     the cockpit: read model + events reader (a library) and front end
 crates/harness-mcp/     the stdio MCP server (reuses harness-tui's library)
 devtools/               scripts for testing RuHarness itself: cockpit driver, map spike, guide gates
+devtools/screens/       the picture maker: draws docs/img/ (the pictures above) from the cockpit's real screen
 docs/                   FIRST-HOUR.md (the one-hour start), topics/ (seven short pages),
                         SCHEMAS.md (normative ledger schemas), TESTING-GUIDE.md, TUTORIAL.md,
                         AGENT-BRIEFING.md; designs: TUI, CHAT-PANE, MCP, CLI-HARDENING, FEATURES,

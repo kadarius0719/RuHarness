@@ -1,0 +1,688 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 638" width="864" height="638" role="img" aria-label="The cockpit, step by step: a C project opened for the first time, mapped, its program chosen and cut into pieces; then every piece in Rust and checked, the whole program compared with the C on 229 real inputs, and written out as a Rust program." xml:space="preserve">
+<style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;font-size:14px;white-space:pre}.s{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif}.fr{opacity:0;animation-duration:21.8s;animation-iteration-count:infinite;animation-timing-function:steps(1,end)}#fr0{opacity:1}@media (prefers-reduced-motion:reduce){.fr{animation:none}}#fr0{animation-name:k0}@keyframes k0{0%{opacity:1}12.84%{opacity:0}100%{opacity:0}}#fr1{animation-name:k1}@keyframes k1{0%{opacity:0}12.84%{opacity:1}25.69%{opacity:0}100%{opacity:0}}#fr2{animation-name:k2}@keyframes k2{0%{opacity:0}25.69%{opacity:1}38.53%{opacity:0}100%{opacity:0}}#fr3{animation-name:k3}@keyframes k3{0%{opacity:0}38.53%{opacity:1}51.38%{opacity:0}100%{opacity:0}}#fr4{animation-name:k4}@keyframes k4{0%{opacity:0}51.38%{opacity:1}64.22%{opacity:0}100%{opacity:0}}#fr5{animation-name:k5}@keyframes k5{0%{opacity:0}64.22%{opacity:1}77.06%{opacity:0}100%{opacity:0}}#fr6{animation-name:k6}@keyframes k6{0%{opacity:0}77.06%{opacity:1}100%{opacity:1}}.c0{fill:#1e1e1e}.c1{fill:#5fafff}.c2{fill:#d0d0d0}.c3{fill:#5fd7ff}.c4{fill:#a8a8a8}.c5{fill:#d787d7}.c6{fill:#bcbcbc}.c7{fill:#ff8787}.c8{fill:#87d787}.c9{fill:#767676}.c10{fill:#3a3a3a}.c11{fill:#b2b2b2}.b{font-weight:700}.i{font-style:italic}.d{opacity:.6}</style>
+<rect x="0.5" y="0.5" width="863" height="637" rx="10" fill="#2d2d2d" stroke="#4a4a4a"/>
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<circle cx="18" cy="15.0" r="6" fill="#ff5f57"/>
+<circle cx="38" cy="15.0" r="6" fill="#febc2e"/>
+<circle cx="58" cy="15.0" r="6" fill="#28c840"/>
+<text x="432" y="19.5" text-anchor="middle" class="s" font-size="13" fill="#a8a8a8">harness-tui · cjson</text>
+<g id="fr0" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
+<rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
+<rect x="20.4" y="60" width="126" height="18" fill="#d0d0d0"/>
+<path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c0 b">Project</text>
+<text x="289.2" y="55.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c1 b">cjson · not mapped yet</text>
+<text x="20.4" y="73.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c0 b">Map the project</text>
+<text x="280.8" y="73.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">Step 1 of 8:</text>
+<text x="390" y="73.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c2 b">Map</text>
+<text x="280.8" y="91.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c3 b">Next:</text>
+<text x="331.2" y="91.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c2 b">Map the project</text>
+<text x="465.6" y="91.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">— press Space</text>
+<text x="280.8" y="127.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c2">Nothing is mapped yet.</text>
+<text x="280.8" y="145.32" textLength="562.8" lengthAdjust="spacingAndGlyphs" class="c5">Mapping finds its programs and libraries, the files each one needs,</text>
+<text x="280.8" y="163.32" textLength="562.8" lengthAdjust="spacingAndGlyphs" class="c5">what they share, and whether each program links. It compiles in the</text>
+<text x="280.8" y="181.32" textLength="470.4" lengthAdjust="spacingAndGlyphs" class="c5">sandbox, runs nothing, and writes only under migration/.</text>
+<text x="20.4" y="541.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c6">Ready —</text>
+<text x="87.6" y="541.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">↑</text>
+<text x="96" y="541.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">↓</text>
+<text x="112.8" y="541.32" textLength="352.8" lengthAdjust="spacingAndGlyphs" class="c6">to choose a row, Enter for what you can do</text>
+<text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
+<text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">next step</text>
+<text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="180" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="196.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="255.6" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="306" y="577.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c4">actions</text>
+<text x="390" y="577.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c2 b">Tab</text>
+<text x="423.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">pane</text>
+<text x="482.4" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">i</text>
+<text x="499.2" y="577.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">what is this?</text>
+<text x="633.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">?</text>
+<text x="650.4" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">help</text>
+<text x="709.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">q</text>
+<text x="726" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">1 · Open a C project it has never seen</text>
+<circle cx="773" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="785" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="797" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="809" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+</g>
+<g id="fr1" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
+<rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
+<rect x="20.4" y="78" width="16.8" height="18" fill="#87d787"/>
+<rect x="37.2" y="78" width="176.4" height="18" fill="#d0d0d0"/>
+<rect x="213.6" y="78" width="42" height="18" fill="#bcbcbc"/>
+<path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c0 b">Project</text>
+<text x="289.2" y="55.32" textLength="210" lengthAdjust="spacingAndGlyphs" class="c1 b">cjson · 47 programs found</text>
+<text x="20.4" y="73.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c1 b">Programs (47)</text>
+<text x="280.8" y="73.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">Step 2 of 8:</text>
+<text x="390" y="73.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2 b">Configure</text>
+<text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">✓</text>
+<text x="37.2" y="91.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c0 b">t-afl                links</text>
+<text x="280.8" y="91.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c3 b">Next:</text>
+<text x="331.2" y="91.32" textLength="243.6" lengthAdjust="spacingAndGlyphs" class="c2 b">Write the build configuration</text>
+<text x="583.2" y="91.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">— press Space</text>
+<text x="20.4" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✗</text>
+<text x="37.2" y="109.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2">t-all_tests</text>
+<text x="154.8" y="109.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c6">did not link</text>
+<text x="20.4" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="127.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">t-alltests</text>
+<text x="213.6" y="127.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="280.8" y="127.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">t-afl</text>
+<text x="784.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8 b">✓</text>
+<text x="801.6" y="127.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c8 b">links</text>
+<text x="20.4" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="145.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2">t-cjson_add</text>
+<text x="213.6" y="145.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="280.8" y="145.32" textLength="554.4" lengthAdjust="spacingAndGlyphs" class="c2">fuzzing/afl.c · looks like a tool (it is not in a test, example or</text>
+<text x="20.4" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="37.2" y="163.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">t-c…zer</text>
+<text x="104.4" y="163.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c6">fuzzer, not a tool</text>
+<text x="280.8" y="163.32" textLength="142.8" lengthAdjust="spacingAndGlyphs" class="c2">benchmark folder)</text>
+<text x="20.4" y="181.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="181.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c2">t-compare_tests</text>
+<text x="213.6" y="181.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="199.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">✗</text>
+<text x="37.2" y="199.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2">t-fuzz_main</text>
+<text x="154.8" y="199.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c6">did not link</text>
+<text x="20.4" y="217.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="217.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c2">t-json_patch_tests</text>
+<text x="213.6" y="217.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="235.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-minify_tests</text>
+<text x="213.6" y="235.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="253.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">t-misc_tests</text>
+<text x="213.6" y="253.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="271.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c2">t-misc_utils_tests</text>
+<text x="213.6" y="271.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="289.32" textLength="142.8" lengthAdjust="spacingAndGlyphs" class="c2">t-old_utils_tests</text>
+<text x="213.6" y="289.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="307.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_array</text>
+<text x="213.6" y="307.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="325.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_examples</text>
+<text x="213.6" y="325.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="343.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_hex4</text>
+<text x="213.6" y="343.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="361.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_number</text>
+<text x="213.6" y="361.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="379.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_object</text>
+<text x="213.6" y="379.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="397.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_string</text>
+<text x="213.6" y="397.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="415.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_value</text>
+<text x="213.6" y="415.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="433.32" textLength="142.8" lengthAdjust="spacingAndGlyphs" class="c2">t-parse_with_opts</text>
+<text x="213.6" y="433.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="451.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c2">t-print_array</text>
+<text x="213.6" y="451.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="469.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="469.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-print_number</text>
+<text x="213.6" y="469.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="487.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="487.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-print_object</text>
+<text x="213.6" y="487.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="505.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="37.2" y="505.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c2">t-print_string</text>
+<text x="213.6" y="505.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">links</text>
+<text x="20.4" y="541.32" textLength="478.8" lengthAdjust="spacingAndGlyphs" class="c6">Ready. Last: Map the project — done (53 s); c for details</text>
+<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
+<text x="20.4" y="559.32" textLength="764.4" lengthAdjust="spacingAndGlyphs" class="c6">t-afl: a program the map found (fuzzing/afl.c has a main); it links, so it can be accepted.</text>
+<text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
+<text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">next step</text>
+<text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="180" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="196.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="255.6" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="306" y="577.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c4">actions</text>
+<text x="390" y="577.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c2 b">Tab</text>
+<text x="423.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">pane</text>
+<text x="482.4" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">i</text>
+<text x="499.2" y="577.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">what is this?</text>
+<text x="633.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">?</text>
+<text x="650.4" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">help</text>
+<text x="709.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">q</text>
+<text x="726" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">2 · Map it: every program it finds, and whether it links</text>
+<circle cx="773" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="785" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="797" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="809" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+<rect x="703" y="605" width="51" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="728.5" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">Space</text>
+<text x="695" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+<g id="fr2" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="163.2" y="222" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="240" width="8.4" height="18" fill="#3a3a3a"/>
+<rect x="171.6" y="240" width="520.8" height="18" fill="#5fd7ff"/>
+<rect x="692.4" y="240" width="8.4" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="258" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="276" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="294" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="312" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="330" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="348" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="366" width="537.6" height="18" fill="#3a3a3a"/>
+<rect x="163.2" y="384" width="537.6" height="18" fill="#3a3a3a"/>
+<path d="M167.4 231H171.6M238.8 231H696.6M171.6 339H188.4M465.6 339H482.4M167.4 393H171.6M390 393H696.6M167.4 231V393M696.6 231V393" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M16.2 519H259.8M276.6 519H847.8M16.2 60V519M259.8 60V222M259.8 402V519M276.6 60V222M276.6 402V519M847.8 60V519" stroke="#767676" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="470.4" lengthAdjust="spacingAndGlyphs" class="c9">Project                        cjson · 47 programs found</text>
+<text x="20.4" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="73.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-alltests           links</text>
+<text x="280.8" y="73.32" textLength="226.8" lengthAdjust="spacingAndGlyphs" class="c9">Step 3 of 8: Accept program</text>
+<text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="91.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-cjson_add          links</text>
+<text x="280.8" y="91.32" textLength="268.8" lengthAdjust="spacingAndGlyphs" class="c9">Next: Accept t-afl — press Space</text>
+<text x="20.4" y="109.32" textLength="235.2" lengthAdjust="spacingAndGlyphs" class="c9">· t-c…zer fuzzer, not a tool</text>
+<text x="20.4" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="127.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-compare_tests      links</text>
+<text x="280.8" y="127.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c9">t-test</text>
+<text x="784.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="801.6" y="127.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c9">links</text>
+<text x="20.4" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✗</text>
+<text x="37.2" y="145.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-fuzz_main   did not link</text>
+<text x="280.8" y="145.32" textLength="478.8" lengthAdjust="spacingAndGlyphs" class="c9">test.c · looks like a tool (it sits at the project's top)</text>
+<text x="20.4" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="163.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-json_patch_tests   links</text>
+<text x="20.4" y="181.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="181.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-minify_tests       links</text>
+<text x="280.8" y="181.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c9">Enter: Accept t-test</text>
+<text x="20.4" y="199.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="199.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-misc_tests         links</text>
+<text x="20.4" y="217.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="217.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-misc_utils_tests   links</text>
+<text x="20.4" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="235.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c9">t-old_utils_tes</text>
+<text x="180" y="235.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">t-test</text>
+<text x="20.4" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="253.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_array</text>
+<text x="188.4" y="253.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c10 b">Accept this program</text>
+<text x="20.4" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="271.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_example</text>
+<text x="205.2" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3 b">↳</text>
+<text x="222" y="271.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c3 b">recommended:</text>
+<text x="331.2" y="271.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c4">it links</text>
+<text x="20.4" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="289.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_hex4</text>
+<text x="188.4" y="289.32" textLength="327.6" lengthAdjust="spacingAndGlyphs" class="c2">Accept it under a run name of your own…</text>
+<text x="20.4" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="307.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_number</text>
+<text x="188.4" y="307.32" textLength="302.4" lengthAdjust="spacingAndGlyphs" class="c2">Edit the build configuration (in vi)</text>
+<text x="20.4" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="325.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_object</text>
+<text x="188.4" y="325.32" textLength="176.4" lengthAdjust="spacingAndGlyphs" class="c2">Map the project again</text>
+<text x="20.4" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="343.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_string</text>
+<text x="196.8" y="343.32" textLength="260.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Uses a model — can take minutes</text>
+<text x="20.4" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="361.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_value</text>
+<text x="188.4" y="361.32" textLength="268.8" lengthAdjust="spacingAndGlyphs" class="c11">Ask for a proposal — ask in chat</text>
+<text x="20.4" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="379.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c9">t-parse_with_op</text>
+<text x="188.4" y="379.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">What is this?                                              i</text>
+<text x="20.4" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="397.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c9">t-print_array</text>
+<text x="180" y="397.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c1 b">Enter choose · Esc close</text>
+<text x="20.4" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="415.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-print_number       links</text>
+<text x="20.4" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="433.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-print_object       links</text>
+<text x="20.4" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="451.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-print_string       links</text>
+<text x="20.4" y="469.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="469.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-print_value        links</text>
+<text x="20.4" y="487.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="487.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-readme_examples    links</text>
+<text x="20.4" y="505.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c9">✓</text>
+<text x="37.2" y="505.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c9">t-test               links</text>
+<text x="20.4" y="541.32" textLength="520.8" lengthAdjust="spacingAndGlyphs" class="c6">Makes this program a tool you can scan, plan and move to Rust.</text>
+<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
+<text x="20.4" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="28.8" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="45.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="104.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="154.8" y="577.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c4">choose</text>
+<text x="230.4" y="577.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c2 b">Esc</text>
+<text x="264" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c4">close</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">3 · Pick the program to move, and accept it</text>
+<circle cx="773" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="785" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="797" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="809" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+<rect x="703" y="605" width="51" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="728.5" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">Enter</text>
+<text x="695" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+<g id="fr3" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
+<rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
+<rect x="20.4" y="78" width="16.8" height="18" fill="#a8a8a8"/>
+<rect x="37.2" y="78" width="184.8" height="18" fill="#d0d0d0"/>
+<rect x="222" y="78" width="33.6" height="18" fill="#bcbcbc"/>
+<path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0 b">Files</text>
+<text x="289.2" y="55.32" textLength="554.4" lengthAdjust="spacingAndGlyphs" class="c1 b">cjson · tool t-test · its one piece that can move is not in Rust y</text>
+<text x="37.2" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">◂</text>
+<text x="54" y="73.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c2">Back to the project view</text>
+<text x="280.8" y="73.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">Step 6 of 8:</text>
+<text x="390" y="73.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Test program 0/1</text>
+<text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">▾</text>
+<text x="37.2" y="91.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c0 b">cjson · tool t-test</text>
+<text x="222" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">✓</text>
+<text x="230.4" y="91.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c0 b">0/1</text>
+<text x="280.8" y="91.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c3 b">Next:</text>
+<text x="331.2" y="91.32" textLength="512.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Its one piece that can move is not in Rust yet — open u-cJSON</text>
+<text x="37.2" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="54" y="109.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">Pieces (2)</text>
+<text x="280.8" y="109.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">— press Space</text>
+<text x="70.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">◇</text>
+<text x="87.6" y="127.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cJSON</text>
+<text x="196.8" y="127.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c6">no test</text>
+<text x="70.8" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="87.6" y="145.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-test</text>
+<text x="222" y="145.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">last</text>
+<text x="280.8" y="145.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c2">3 files scanned</text>
+<text x="54" y="163.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
+<text x="129.6" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">(none yet)</text>
+<text x="280.8" y="163.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Pieces (2):</text>
+<text x="381.6" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">1</text>
+<text x="398.4" y="163.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">◇</text>
+<text x="415.2" y="163.32" textLength="394.8" lengthAdjust="spacingAndGlyphs" class="c2">no test program · 1 · moves last (the program's</text>
+<text x="54" y="181.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
+<text x="104.4" y="181.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">— not set up</text>
+<text x="280.8" y="181.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">start)</text>
+<text x="54" y="199.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
+<text x="112.8" y="199.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">— not yet</text>
+<text x="54" y="217.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c1 b">Program</text>
+<text x="121.2" y="217.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">— not yet</text>
+<text x="280.8" y="217.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2 b">Features:</text>
+<text x="364.8" y="217.32" textLength="193.2" lengthAdjust="spacingAndGlyphs" class="c2">none yet — see Features</text>
+<text x="37.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="235.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c6">fuzzing/</text>
+<text x="37.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">tests/</text>
+<text x="37.2" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">◇</text>
+<text x="70.8" y="271.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">cJS….c</text>
+<text x="129.6" y="271.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c6">no test program</text>
+<text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="70.8" y="289.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.h</text>
+<text x="205.2" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">header</text>
+<text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="307.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.c</text>
+<text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="325.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.h</text>
+<text x="37.2" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="70.8" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">test.c</text>
+<text x="222" y="343.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">last</text>
+<text x="54" y="361.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c5">skipped folder .git: 0 …</text>
+<text x="54" y="379.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c5">skipped folder .github:…</text>
+<text x="20.4" y="541.32" textLength="327.6" lengthAdjust="spacingAndGlyphs" class="c6">Ready. Last: Make the plan — done (0 s)</text>
+<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
+<text x="20.4" y="559.32" textLength="772.8" lengthAdjust="spacingAndGlyphs" class="c5">plan changed 2 pieces — review `git diff migration/tools/t-test/plan.toml` (c for the lines)</text>
+<text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
+<text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">next step</text>
+<text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="180" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="196.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="255.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">←</text>
+<text x="264" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">→</text>
+<text x="280.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">fold/open</text>
+<text x="381.6" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="432" y="577.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c4">actions</text>
+<text x="516" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">i</text>
+<text x="532.8" y="577.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">what is this?</text>
+<text x="667.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">?</text>
+<text x="684" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">help</text>
+<text x="742.8" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">q</text>
+<text x="759.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">4 · Plan it: the C cut into pieces, the program's start last</text>
+<circle cx="773" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="785" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="797" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="809" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+<rect x="703" y="605" width="51" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="728.5" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">Space</text>
+<text x="695" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+<g id="fr4" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
+<rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
+<rect x="20.4" y="132" width="50.4" height="18" fill="#a8a8a8"/>
+<rect x="70.8" y="132" width="16.8" height="18" fill="#87d787"/>
+<rect x="87.6" y="132" width="134.4" height="18" fill="#d0d0d0"/>
+<rect x="222" y="132" width="33.6" height="18" fill="#bcbcbc"/>
+<path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0 b">Files</text>
+<text x="289.2" y="55.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c1 b">u-test · done</text>
+<text x="37.2" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">◂</text>
+<text x="54" y="73.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c2">Back to the project view</text>
+<text x="280.8" y="73.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">All 8 steps done</text>
+<text x="423.6" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="37.2" y="91.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c2 b">cjson · tool t-test</text>
+<text x="222" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">✓</text>
+<text x="230.4" y="91.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c6">2/2</text>
+<text x="280.8" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="297.6" y="91.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2 b">u-test</text>
+<text x="356.4" y="91.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c2">done</text>
+<text x="37.2" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="54" y="109.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">Pieces (2)</text>
+<text x="280.8" y="109.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c3 b">Next:</text>
+<text x="331.2" y="109.32" textLength="462" lengthAdjust="spacingAndGlyphs" class="c2 b">Nothing to do here — next: accept u-cJSON's changed try</text>
+<text x="54" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="70.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="87.6" y="127.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cJSON</text>
+<text x="222" y="127.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="280.8" y="127.32" textLength="361.2" lengthAdjust="spacingAndGlyphs" class="c2 b">a-16c4 — the judge found the same behaviour</text>
+<text x="650.4" y="127.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">— press Space</text>
+<text x="54" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">▸</text>
+<text x="70.8" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">✓</text>
+<text x="87.6" y="145.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c0 b">u-test          done</text>
+<text x="54" y="163.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
+<text x="129.6" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">(none yet)</text>
+<text x="280.8" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">This piece</text>
+<text x="54" y="181.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
+<text x="104.4" y="181.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">— not set up</text>
+<text x="297.6" y="181.32" textLength="319.2" lengthAdjust="spacingAndGlyphs" class="c2">1 exported function in 1 file — test.c</text>
+<text x="54" y="199.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
+<text x="112.8" y="199.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c8">— all agree</text>
+<text x="54" y="217.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c1 b">Program</text>
+<text x="121.2" y="217.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c8">— written</text>
+<text x="280.8" y="217.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c1 b">Where it stands</text>
+<text x="37.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="235.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c6">fuzzing/</text>
+<text x="297.6" y="235.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c4">Its Rust: from try a-1a2c · the judge says green, up to date</text>
+<text x="37.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">tests/</text>
+<text x="297.6" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Tries:</text>
+<text x="356.4" y="253.32" textLength="386.4" lengthAdjust="spacingAndGlyphs" class="c2">1 — 1 green (listed under its row in the tree)</text>
+<text x="37.2" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="70.8" y="271.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.c</text>
+<text x="222" y="271.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="70.8" y="289.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.h</text>
+<text x="205.2" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">header</text>
+<text x="280.8" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Checks</text>
+<text x="348" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="364.8" y="289.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c8">whole program ×3</text>
+<text x="516" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="532.8" y="289.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c8">real-inputs</text>
+<text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="307.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.c</text>
+<text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="325.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.h</text>
+<text x="280.8" y="325.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c1 b">Functions (1)</text>
+<text x="406.8" y="325.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">lines of C</text>
+<text x="37.2" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="70.8" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">test.c</text>
+<text x="222" y="343.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="297.6" y="343.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c2">main</text>
+<text x="339.6" y="343.32" textLength="16.8" lengthAdjust="spacingAndGlyphs" class="c4">10</text>
+<text x="54" y="361.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c5">skipped folder .github:…</text>
+<text x="280.8" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">▸</text>
+<text x="297.6" y="379.32" textLength="319.2" lengthAdjust="spacingAndGlyphs" class="c2">C source (Tab to the View, then Enter)</text>
+<text x="20.4" y="541.32" textLength="537.6" lengthAdjust="spacingAndGlyphs" class="c6">Ready. Last: Re-check u-test — GREEN — all 4 checks passed (8 s)</text>
+<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
+<text x="20.4" y="559.32" textLength="672" lengthAdjust="spacingAndGlyphs" class="c6">u-test: one piece of the program; its Rust is done and passed the judge's check.</text>
+<text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
+<text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">next step</text>
+<text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="180" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="196.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="255.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">←</text>
+<text x="264" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">→</text>
+<text x="280.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">fold/open</text>
+<text x="381.6" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="432" y="577.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c4">actions</text>
+<text x="516" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">i</text>
+<text x="532.8" y="577.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">what is this?</text>
+<text x="667.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">?</text>
+<text x="684" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">help</text>
+<text x="742.8" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">q</text>
+<text x="759.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">5 · Every piece in Rust, and the judge checks each one</text>
+<circle cx="773" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="785" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="797" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="809" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="821" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+<rect x="703" y="605" width="51" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="728.5" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">Enter</text>
+<text x="695" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+<g id="fr5" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
+<rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
+<rect x="20.4" y="186" width="33.6" height="18" fill="#a8a8a8"/>
+<rect x="54" y="186" width="50.4" height="18" fill="#5fafff"/>
+<rect x="104.4" y="186" width="100.8" height="18" fill="#87d787"/>
+<path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0 b">Files</text>
+<text x="289.2" y="55.32" textLength="193.2" lengthAdjust="spacingAndGlyphs" class="c1 b">Real inputs · all agree</text>
+<text x="37.2" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">◂</text>
+<text x="54" y="73.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c2">Back to the project view</text>
+<text x="280.8" y="73.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">All 8 steps done</text>
+<text x="423.6" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="37.2" y="91.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c2 b">cjson · tool t-test</text>
+<text x="222" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">✓</text>
+<text x="230.4" y="91.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c6">2/2</text>
+<text x="280.8" y="91.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c3 b">Next:</text>
+<text x="331.2" y="91.32" textLength="462" lengthAdjust="spacingAndGlyphs" class="c2 b">Nothing to do — check again after a change, if you like</text>
+<text x="801.6" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">—</text>
+<text x="37.2" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="54" y="109.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">Pieces (2)</text>
+<text x="280.8" y="109.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c4">press Space</text>
+<text x="54" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="70.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="87.6" y="127.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cJSON</text>
+<text x="222" y="127.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="54" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="70.8" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="87.6" y="145.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-test</text>
+<text x="222" y="145.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="280.8" y="145.32" textLength="529.2" lengthAdjust="spacingAndGlyphs" class="c2">The whole program, as C and with your Rust pieces in it, run on</text>
+<text x="54" y="163.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
+<text x="129.6" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">(none yet)</text>
+<text x="280.8" y="163.32" textLength="243.6" lengthAdjust="spacingAndGlyphs" class="c2">many real files and compared.</text>
+<text x="54" y="181.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
+<text x="104.4" y="181.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">— not set up</text>
+<text x="54" y="199.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c0 b">Inputs — all agree</text>
+<text x="280.8" y="199.32" textLength="411.6" lengthAdjust="spacingAndGlyphs" class="c2">Last check: 06:38 — 229 runs (229 inputs, 1 way).</text>
+<text x="54" y="217.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c1 b">Program</text>
+<text x="121.2" y="217.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c8">— written</text>
+<text x="280.8" y="217.32" textLength="453.6" lengthAdjust="spacingAndGlyphs" class="c8">The Rust program and the C program agree on every one.</text>
+<text x="37.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="235.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c6">fuzzing/</text>
+<text x="280.8" y="235.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">Ways it was run:</text>
+<text x="37.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">tests/</text>
+<text x="297.6" y="253.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c4">no flags</text>
+<text x="37.2" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="70.8" y="271.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.c</text>
+<text x="222" y="271.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="280.8" y="271.32" textLength="546" lengthAdjust="spacingAndGlyphs" class="c2">Your own inputs go in migration/tools/t-test/inputs: they are run</text>
+<text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="70.8" y="289.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.h</text>
+<text x="205.2" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">header</text>
+<text x="280.8" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">first.</text>
+<text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="307.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.c</text>
+<text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="325.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.h</text>
+<text x="37.2" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="70.8" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">test.c</text>
+<text x="222" y="343.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="54" y="361.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c5">skipped folder .github:…</text>
+<text x="20.4" y="541.32" textLength="470.4" lengthAdjust="spacingAndGlyphs" class="c6">Ready. Last: Check on real inputs — 229 runs agree (7 s)</text>
+<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
+<text x="20.4" y="559.32" textLength="588" lengthAdjust="spacingAndGlyphs" class="c6">The C program against your Rust program on real files: 229 runs agree.</text>
+<text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
+<text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">next step</text>
+<text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="180" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="196.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="255.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">←</text>
+<text x="264" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">→</text>
+<text x="280.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">fold/open</text>
+<text x="381.6" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="432" y="577.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c4">actions</text>
+<text x="516" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">i</text>
+<text x="532.8" y="577.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">what is this?</text>
+<text x="667.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">?</text>
+<text x="684" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">help</text>
+<text x="742.8" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">q</text>
+<text x="759.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">6 · The whole program on 229 real inputs: C and Rust agree</text>
+<circle cx="773" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="785" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="797" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="809" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+<rect x="703" y="605" width="51" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="728.5" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">Enter</text>
+<text x="695" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+<g id="fr6" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<rect x="12" y="42" width="252" height="18" fill="#5fafff"/>
+<rect x="272.4" y="42" width="579.6" height="18" fill="#3a3a3a"/>
+<rect x="20.4" y="204" width="33.6" height="18" fill="#a8a8a8"/>
+<rect x="54" y="204" width="58.8" height="18" fill="#5fafff"/>
+<rect x="112.8" y="204" width="84" height="18" fill="#87d787"/>
+<path d="M16.2 519H259.8M16.2 60V519M259.8 60V519" stroke="#5fafff" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<path d="M276.6 519H847.8M276.6 60V519M847.8 60V519" stroke="#808080" stroke-width="1.2" stroke-linecap="square" fill="none"/>
+<text x="28.8" y="55.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0 b">Files</text>
+<text x="289.2" y="55.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c1 b">The Rust program · written</text>
+<text x="37.2" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2">◂</text>
+<text x="54" y="73.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c2">Back to the project view</text>
+<text x="280.8" y="73.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">All 8 steps done</text>
+<text x="423.6" y="73.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="20.4" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="37.2" y="91.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c2 b">cjson · tool t-test</text>
+<text x="222" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">✓</text>
+<text x="230.4" y="91.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c6">2/2</text>
+<text x="280.8" y="91.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c3 b">Next:</text>
+<text x="331.2" y="91.32" textLength="487.2" lengthAdjust="spacingAndGlyphs" class="c2 b">Nothing to do — write it again after a change, if you like</text>
+<text x="826.8" y="91.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">—</text>
+<text x="37.2" y="109.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▾</text>
+<text x="54" y="109.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1 b">Pieces (2)</text>
+<text x="280.8" y="109.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c4">press Space</text>
+<text x="54" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="70.8" y="127.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="87.6" y="127.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cJSON</text>
+<text x="222" y="127.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="54" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="70.8" y="145.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="87.6" y="145.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-test</text>
+<text x="222" y="145.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="280.8" y="145.32" textLength="445.2" lengthAdjust="spacingAndGlyphs" class="c8">Written to ~/cjson-rust on 2026-12-15, as cjson-demo.</text>
+<text x="54" y="163.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
+<text x="129.6" y="163.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">(none yet)</text>
+<text x="280.8" y="163.32" textLength="310.8" lengthAdjust="spacingAndGlyphs" class="c2">Build it there: cargo build --release</text>
+<text x="54" y="181.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
+<text x="104.4" y="181.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">— not set up</text>
+<text x="280.8" y="181.32" textLength="277.2" lengthAdjust="spacingAndGlyphs" class="c2">Its README says what was checked.</text>
+<text x="54" y="199.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
+<text x="112.8" y="199.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c8">— all agree</text>
+<text x="54" y="217.32" textLength="142.8" lengthAdjust="spacingAndGlyphs" class="c0 b">Program — written</text>
+<text x="37.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="235.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c6">fuzzing/</text>
+<text x="37.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">tests/</text>
+<text x="37.2" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="70.8" y="271.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.c</text>
+<text x="222" y="271.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">·</text>
+<text x="70.8" y="289.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">cJSON.h</text>
+<text x="205.2" y="289.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c6">header</text>
+<text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="307.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.c</text>
+<text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⊖</text>
+<text x="70.8" y="325.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c6">cJSON_Utils.h</text>
+<text x="37.2" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
+<text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c8">✓</text>
+<text x="70.8" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">test.c</text>
+<text x="222" y="343.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="54" y="361.32" textLength="201.6" lengthAdjust="spacingAndGlyphs" class="c5">skipped folder .github:…</text>
+<text x="20.4" y="541.32" textLength="562.8" lengthAdjust="spacingAndGlyphs" class="c8">Ready. Last: Write the Rust program — written to ~/cjson-rust (1 s)</text>
+<text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
+<text x="20.4" y="559.32" textLength="546" lengthAdjust="spacingAndGlyphs" class="c6">The Rust program in a folder of its own: written, and up to date.</text>
+<text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>
+<text x="70.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">next step</text>
+<text x="171.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↑</text>
+<text x="180" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">↓</text>
+<text x="196.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">move</text>
+<text x="255.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">←</text>
+<text x="264" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">→</text>
+<text x="280.8" y="577.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">fold/open</text>
+<text x="381.6" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Enter</text>
+<text x="432" y="577.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c4">actions</text>
+<text x="516" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">i</text>
+<text x="532.8" y="577.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">what is this?</text>
+<text x="667.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">?</text>
+<text x="684" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">help</text>
+<text x="742.8" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c2 b">q</text>
+<text x="759.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c4">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">7 · Written out: a Rust program that builds with cargo alone</text>
+<circle cx="773" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="785" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="797" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="809" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5fd7ff"/>
+<rect x="728" y="605" width="26" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="741" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">y</text>
+<text x="720" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+</svg>
