@@ -1348,7 +1348,15 @@ fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan) -> Option<String> {
             plan::UnitStatus::Verified | plan::UnitStatus::Merged
         )
     })?;
-    Some(if unit.oracle.is_none() {
+    // The piece holding the program's start has no test program to write:
+    // it is judged as the whole program (`gen-driver` refuses it).
+    Some(if unit.holds_main() {
+        format!(
+            "translate the last piece, which holds the program's start (it is judged as the \
+             whole program, so it needs no test program): `{}`",
+            hint(ctx, &format!("migrate {}", unit.id))
+        )
+    } else if unit.oracle.is_none() {
         format!(
             "write the first unit's differential driver: `{}`",
             hint(ctx, &format!("gen-driver {}", unit.id))
@@ -1637,6 +1645,12 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
             harness_oracle::ProgramDifferential.verify_with(&ctx, unit, &features)?
         }
         Some(kind) => bail!("unknown oracle kind `{kind}` for unit `{unit_id}`"),
+        // The piece holding the start gets its judge on its first migrate.
+        None if unit.holds_main() => bail!(
+            "unit `{unit_id}` holds the program's start, so it is judged as the whole program and \
+             needs no test program; nothing can check it before it is translated: run `{}`",
+            hint(&ctx, &format!("migrate {unit_id}"))
+        ),
         None => bail!(
             "unit `{unit_id}` has no [unit.oracle] configured, so nothing can check it yet; run \
              `{}` to write its driver and configure it",

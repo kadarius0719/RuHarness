@@ -399,6 +399,64 @@ fn a_tools_refusals_name_the_next_step() {
     );
 }
 
+/// The cJSON cold run (2026-12-14): the first piece not yet verified holds
+/// the program's start, so the plan's next line says to translate it — never
+/// to write a test program `gen-driver` refuses — and so does `verify`.
+#[test]
+fn the_next_step_for_the_piece_holding_the_start_is_to_translate_it() {
+    let root = tmp("next-main");
+    std::fs::create_dir_all(root.join("src/m")).unwrap();
+    std::fs::write(
+        root.join("src/m/main.c"),
+        "#include <stdio.h>\nint main(void) { puts(\"hi\"); return 0; }\n",
+    )
+    .unwrap();
+    let tool = harness_core::config::tool_dir(&root, "t-m");
+    std::fs::create_dir_all(&tool).unwrap();
+    std::fs::write(tool.join("harness.toml"), folder_toml("t-m", "src/m")).unwrap();
+    let target = root.to_str().unwrap();
+    let r = harness(&["scan", "--target", target, "--tool", "t-m"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let r = harness(&["plan", "--target", target, "--tool", "t-m"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let line = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("plan: next, "))
+        .unwrap_or_else(|| panic!("no next line: {}", r.stdout));
+    assert!(
+        line.starts_with(
+            "plan: next, translate the last piece, which holds the program's start (it is \
+             judged as the whole program, so it needs no test program): `harness migrate u-"
+        ) && line.contains(" --tool t-m"),
+        "{line}"
+    );
+    assert!(!r.stdout.contains("gen-driver"), "{}", r.stdout);
+    let unit = line
+        .split("harness migrate ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap();
+    let r = harness(&[
+        "verify",
+        unit,
+        "--target",
+        target,
+        "--tool",
+        "t-m",
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains("holds the program's start")
+            && r.stderr
+                .contains(&format!("`harness migrate {unit} --tool t-m"))
+            && !r.stderr.contains("gen-driver"),
+        "{}",
+        r.stderr
+    );
+}
+
 /// The small silences of the newcomer's walk: `project --help` gives the
 /// order; scan and plan end with the next step (spelled with the tool);
 /// `state status` says which tool it read when it picked the only one.
