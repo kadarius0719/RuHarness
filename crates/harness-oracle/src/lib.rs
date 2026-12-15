@@ -198,14 +198,16 @@ pub const WHOLE_PROGRAM_NOT_CONFIGURED: &str = "not configured for this target";
 /// One check as `verify` (and `promote`) print it on the screen, after the
 /// command's own `verify: ` prefix: `[PASS] name — detail` or `[FAIL] …`.
 /// A whole-program check that was not configured is `[SKIP] … not run`,
-/// with how to turn it on: a check that did not run is never a PASS on the
-/// screen. The recorded verdict is untouched.
-pub fn check_screen_line(check: &Check) -> String {
+/// with how to turn it on: for an accepted tool `tool`
+/// ([`harness_core::program::accepted_tool`]) the `project accept` command,
+/// else the section to add to `harness.toml`. A check that did not run is
+/// never a PASS on the screen. The recorded verdict is untouched.
+pub fn check_screen_line(check: &Check, tool: Option<&str>) -> String {
     if check.name == "whole-program" && check.passed && check.detail == WHOLE_PROGRAM_NOT_CONFIGURED
     {
         return format!(
-            "[SKIP] whole-program — not run: {WHOLE_PROGRAM_NOT_CONFIGURED} (add \
-             [oracle.whole_program] args = [...] to harness.toml)"
+            "[SKIP] whole-program — not run: {WHOLE_PROGRAM_NOT_CONFIGURED} ({})",
+            harness_core::program::whole_program_way_out(tool, "harness.toml")
         );
     }
     format!(
@@ -2396,16 +2398,29 @@ mod tests {
             detail: detail.into(),
         };
         assert_eq!(
-            check_screen_line(&check("whole-program", true, WHOLE_PROGRAM_NOT_CONFIGURED)),
+            check_screen_line(
+                &check("whole-program", true, WHOLE_PROGRAM_NOT_CONFIGURED),
+                None
+            ),
             "[SKIP] whole-program — not run: not configured for this target (add \
              [oracle.whole_program] args = [...] to harness.toml)"
         );
+        // An accepted tool: the command that turns it on, never a hand edit.
         assert_eq!(
-            check_screen_line(&check("whole-program", true, "3 sample(s) identical")),
+            check_screen_line(
+                &check("whole-program", true, WHOLE_PROGRAM_NOT_CONFIGURED),
+                Some("t-main")
+            ),
+            "[SKIP] whole-program — not run: not configured for this target (turn it on by \
+             saying how the program is run: `harness project accept t-main --run-with=<flags>`, \
+             or `--run-with=\"\"` when it takes only the file)"
+        );
+        assert_eq!(
+            check_screen_line(&check("whole-program", true, "3 sample(s) identical"), None),
             "[PASS] whole-program — 3 sample(s) identical"
         );
         assert_eq!(
-            check_screen_line(&check("symbol-set", false, "missing f")),
+            check_screen_line(&check("symbol-set", false, "missing f"), None),
             "[FAIL] symbol-set — missing f"
         );
     }

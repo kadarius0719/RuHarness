@@ -65,14 +65,18 @@ pub fn check_proves(name: &str) -> Option<&'static str> {
 /// unconfigured whole-program check, recorded `passed: true`): `verify`'s
 /// own screen line ([`harness_oracle::check_screen_line`]) decides, so the
 /// cockpit and the CLI never disagree, and the sentence is the CLI's
-/// ("not configured for this target (add [oracle.whole_program] …)").
-/// `None` for a check that ran.
-pub fn not_run_why(name: &str, passed: bool, detail: &str) -> Option<String> {
-    let line = harness_oracle::check_screen_line(&harness_core::verdict::Check {
-        name: name.into(),
-        passed,
-        detail: detail.into(),
-    });
+/// ("not configured for this target (…)", with the way to turn it on: for
+/// the mapped tool `tool`, the `project accept` command). `None` for a
+/// check that ran.
+pub fn not_run_why(name: &str, passed: bool, detail: &str, tool: Option<&str>) -> Option<String> {
+    let line = harness_oracle::check_screen_line(
+        &harness_core::verdict::Check {
+            name: name.into(),
+            passed,
+            detail: detail.into(),
+        },
+        tool,
+    );
     let rest = line.strip_prefix("[SKIP] ")?;
     Some(
         rest.split_once("not run: ")
@@ -195,6 +199,9 @@ pub struct Narrator {
     inputs: Option<InputsCounts>,
     /// A write of the Rust program: what its events said.
     export: ExportSeen,
+    /// The mapped tool it runs on (`--tool=<id>`), for the way a check that
+    /// did not run is turned on.
+    tool: Option<String>,
 }
 
 /// What a write of the Rust program (`export`) said in its events.
@@ -278,6 +285,7 @@ impl Narrator {
             sweep_on: None,
             inputs: None,
             export: ExportSeen::default(),
+            tool: arg_value(argv, "--tool"),
             subcommand,
         }
     }
@@ -390,7 +398,7 @@ impl Narrator {
                 ..
             } => {
                 self.checks.push((name.clone(), *passed));
-                let state = match not_run_why(name, *passed, detail) {
+                let state = match not_run_why(name, *passed, detail, self.tool.as_deref()) {
                     Some(why) => {
                         let state = format!("not run: {why}");
                         self.not_run.push((name.clone(), why));
@@ -989,6 +997,28 @@ mod tests {
             .starts_with("Find risky patterns — Refused: facts.jsonl is stale"));
     }
 
+    /// On a mapped tool (`--tool=<id>`), the check that did not run says the
+    /// command that turns it on, as `verify` prints it for that tool.
+    #[test]
+    fn a_mapped_tools_unconfigured_check_names_the_accept_command() {
+        let mut n = Narrator::new(
+            "Re-check u",
+            &argv(&["harness", "--json", "verify", "u", "--tool=t-main"]),
+        );
+        n.on_event(&Event::Check {
+            unit: "u".into(),
+            name: "whole-program".into(),
+            passed: true,
+            detail: harness_oracle::WHOLE_PROGRAM_NOT_CONFIGURED.into(),
+        });
+        assert_eq!(
+            n.step(),
+            "Checked: whole program — not run: not configured for this target (turn it on by \
+             saying how the program is run: `harness project accept t-main --run-with=<flags>`, \
+             or `--run-with=\"\"` when it takes only the file)"
+        );
+    }
+
     /// An unconfigured whole-program check did not run: the narration says
     /// so, as `verify` does, and never counts it among the passes.
     #[test]
@@ -1021,11 +1051,16 @@ mod tests {
         );
         // A whole-program check that ran is a pass like any other.
         assert_eq!(
-            not_run_why("whole-program", true, "3 sample(s) identical"),
+            not_run_why("whole-program", true, "3 sample(s) identical", None),
             None
         );
         assert_eq!(
-            not_run_why("whole-program", false, "not configured for this target"),
+            not_run_why(
+                "whole-program",
+                false,
+                "not configured for this target",
+                None
+            ),
             None
         );
     }
@@ -1046,11 +1081,14 @@ mod tests {
                         ..
                     } => Some(format!(
                         "verify: {}",
-                        harness_oracle::check_screen_line(&harness_core::verdict::Check {
-                            name: name.clone(),
-                            passed: *passed,
-                            detail: detail.clone(),
-                        })
+                        harness_oracle::check_screen_line(
+                            &harness_core::verdict::Check {
+                                name: name.clone(),
+                                passed: *passed,
+                                detail: detail.clone(),
+                            },
+                            None
+                        )
                     )),
                     _ => None,
                 })

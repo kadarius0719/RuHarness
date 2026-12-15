@@ -251,6 +251,52 @@ fn a_the_start_waits_for_its_judge() {
     assert_eq!(next.action, Some(Action::OpenUnit(MAIN.into())));
 }
 
+/// A with the whole-program check off on a mapped tool: the core's sentence
+/// now names the command that turns it on (`project accept … --run-with`),
+/// never a hand edit; the card says it in its own plain words, whole at 80
+/// columns, and never the command's internals.
+#[test]
+fn a_mapped_tools_start_waits_for_its_judge_and_names_the_command() {
+    let mut app = app_of("targets/zopfli", "start-a-off-mapped");
+    chat_on(&mut app);
+    others_done(&mut app);
+    let m = main_at(&app);
+    let off = format!(
+        "{MAIN} cannot move yet: it is judged as the whole program, and the whole-program check \
+         is not configured for this target ({})",
+        harness_core::program::whole_program_way_out(Some("t-zopfli"), "unused")
+    );
+    assert!(
+        off.ends_with(
+            "(turn it on by saying how the program is run: `harness project accept t-zopfli \
+             --run-with=<flags>`, or `--run-with=\"\"` when it takes only the file)"
+        ),
+        "{off}"
+    );
+    assert!(!off.contains("harness.toml"), "{off}");
+    app.snapshot.units[m].program = Some(crate::model::ProgramStart {
+        still_c: Vec::new(),
+        check_off: Some(off),
+    });
+    app.files.units[m].state = crate::files::unit_state(&app.snapshot.units[m]);
+    rows_again(&mut app);
+    app.select(Selection::Unit(MAIN.into()));
+    let card = card_at_80(&mut app);
+    show(
+        "A (check off, a mapped tool), the card at 80 columns",
+        &card,
+    );
+    let flat = popup_words(&card);
+    // The line whole, under its label, its way out to the last word.
+    let (label, rest) = crate::model::JUDGE_OFF_LINE
+        .split_once(": ")
+        .expect("a label");
+    assert!(flat.contains(label), "{card}");
+    assert!(flat.contains(rest), "{card}");
+    assert!(!flat.contains("harness.toml"), "{card}");
+    assert!(!flat.contains("[oracle"), "{card}");
+}
+
 /// B: every other piece accepted in Rust. Its row says it is ready, the
 /// last piece; its card that it has no test program; its Next and its menu
 /// are Migrate's, as for a piece whose test program is ready; the test

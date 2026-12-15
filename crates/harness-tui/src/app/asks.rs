@@ -107,7 +107,7 @@ impl Collected {
                 ..
             } => {
                 self.checks += 1;
-                if let Some(why) = crate::narrate::not_run_why(name, *passed, detail) {
+                if let Some(why) = crate::narrate::not_run_why(name, *passed, detail, None) {
                     self.not_run.push((name.clone(), why));
                 }
                 if !passed {

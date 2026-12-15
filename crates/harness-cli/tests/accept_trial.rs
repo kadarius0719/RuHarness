@@ -473,6 +473,76 @@ fn a_program_that_prints_nothing_stays_off_unless_the_person_says() {
     );
 }
 
+/// While the check is off on an accepted tool, every line that finds it off
+/// gives the command that turns it on — verify's skipped check, the
+/// real-inputs check's refusal, and migrate's refusal of the piece holding
+/// the start — never a hand edit of a settings file.
+#[test]
+fn the_lines_that_find_the_check_off_give_the_accept_command() {
+    let tmp = project(QUIET_C);
+    let run = accepted(&tmp, &[]);
+    assert!(run.stdout.contains("still off"), "{}", run.stdout);
+    assert_eq!(args_of(&tmp), None);
+    let way = "turn it on by saying how the program is run: `harness project accept t-main \
+               --run-with=<flags>`, or `--run-with=\"\"` when it takes only the file";
+    prepare_piece(&tmp);
+    let v = verify(&tmp);
+    assert!(
+        v.stdout.contains(&format!(
+            "verify: [SKIP] whole-program — not run: not configured for this target ({way})\n"
+        )),
+        "{}",
+        v.all()
+    );
+    let r = harness(&[
+        "inputs",
+        "check",
+        "--target",
+        tmp.arg(),
+        "--tool",
+        "t-main",
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(&format!(
+            "inputs check: not run: the whole-program check is not configured for this target \
+             ({way})"
+        )),
+        "{}",
+        r.all()
+    );
+    let plan = tmp.read("migration/tools/t-main/plan.toml");
+    let main = plan
+        .split("[[unit]]")
+        .find(|b| b.contains("symbols = [\"main\"]"))
+        .and_then(|b| b.split("id = \"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("no piece holds main: {plan}"))
+        .to_string();
+    let r = harness(&[
+        "migrate",
+        &main,
+        "--target",
+        tmp.arg(),
+        "--tool",
+        "t-main",
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(&format!(
+            "{main} cannot move yet: it is judged as the whole program, and the whole-program \
+             check is not configured for this target ({way})"
+        )),
+        "{}",
+        r.all()
+    );
+    for run in [&v, &r] {
+        assert!(!run.all().contains("harness.toml"), "{}", run.all());
+    }
+}
+
 /// A program that never ends is stopped at the runner's limit (here the
 /// file's own `timeout_secs = 2`, carried over): the check stays off, the
 /// accept succeeds; with `--run-with` it is written, and the warning says

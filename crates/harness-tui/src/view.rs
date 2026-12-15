@@ -2519,8 +2519,9 @@ fn checks_lines(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     // CLI's rule, `narrate::not_run_why`), then the passes; checks with the
     // same words (the whole-program samples) collapse into one chip with a
     // count.
-    let not_run =
-        |c: &harness_core::verdict::Check| not_run_why(&c.name, c.passed, &c.detail).is_some();
+    let not_run = |c: &harness_core::verdict::Check| {
+        not_run_why(&c.name, c.passed, &c.detail, None).is_some()
+    };
     let mut grouped: Vec<(Ran, String, usize)> = Vec::new();
     let feature_prefix = harness_core::features::CHECK_PREFIX;
     let feature_passes = v
@@ -2675,7 +2676,7 @@ impl CheckGroups {
 
 /// Failed first, then not run, then passed: a check's rank in its group.
 fn check_rank(c: &harness_core::verdict::Check) -> u8 {
-    match (not_run_why(&c.name, c.passed, &c.detail), c.passed) {
+    match (not_run_why(&c.name, c.passed, &c.detail, None), c.passed) {
         (Some(_), _) => 1,
         (None, false) => 0,
         (None, true) => 2,
@@ -7386,7 +7387,7 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                     let c = &v.checks[*i];
                     let top = if k == 0 { heading_row } else { rows.len() };
                     // A check that did not run is not run here as in `verify`.
-                    let why = not_run_why(&c.name, c.passed, &c.detail);
+                    let why = not_run_why(&c.name, c.passed, &c.detail, app.config.tool.as_deref());
                     let (mut style, mark) = match (&why, c.passed) {
                         (Some(_), _) => (attention(), "–"),
                         (None, true) => (good(), "✓"),

@@ -78,16 +78,12 @@ pub fn inputs_check(
 }
 
 /// The refusal when the whole-program check is off: the `[SKIP]
-/// whole-program` line's words, with the file to add it to.
+/// whole-program` line's words, with the way to turn it on.
 pub(crate) fn not_configured(target: &TargetContext) -> String {
-    let file = match &target.tool {
-        Some(_) => format!("{}/harness.toml", target.ledger_rel()),
-        None => "harness.toml".to_string(),
-    };
     format!(
-        "not run: the whole-program check is {} (add [oracle.whole_program] args = [...] to \
-         {file})",
-        crate::WHOLE_PROGRAM_NOT_CONFIGURED
+        "not run: the whole-program check is {} ({})",
+        crate::WHOLE_PROGRAM_NOT_CONFIGURED,
+        harness_core::program::whole_program_way_out_in(target)
     )
 }
 

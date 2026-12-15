@@ -1666,7 +1666,10 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
     )?;
     report::verdict(&unit_id, &verdict, &ledger.verdict_latest_path(&unit_id));
     for c in &verdict.checks {
-        out(format!("verify: {}", harness_oracle::check_screen_line(c)));
+        out(format!(
+            "verify: {}",
+            harness_oracle::check_screen_line(c, harness_core::program::accepted_tool(&ctx))
+        ));
     }
     if verdict.green {
         verdict.store(&ledger.verdict_last_green_path(&unit_id))?;

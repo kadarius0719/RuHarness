@@ -934,9 +934,15 @@ min_kill_ratio = 0.6                  # range 0.5..=1.0 (recorded as permille)
 Without `[oracle.whole_program]` the verdict carries one `whole-program` check,
 passed, detail `not configured for this target` (migration note: zopfli gained
 `args = ["-c"]`; its verdict is unchanged). The verdict keeps those bytes, but a check that
-did not run is never a PASS on the screen: `verify` and `promote` print it as `[SKIP]
-whole-program — not run: not configured for this target (add [oracle.whole_program] args =
-[...] to harness.toml)`. The `check` event keeps `passed: true`.
+did not run is never a PASS on the screen: `verify`, `promote` and `export` print it as
+`[SKIP] whole-program — not run: not configured for this target (<way out>)`. The way out
+(`harness_core::program::whole_program_way_out`) is, for a mapped tool of a project with a map,
+the command: ``turn it on by saying how the program is run: `harness project accept <id>
+--run-with=<flags>`, or `--run-with=""` when it takes only the file``; for a target set up by
+hand (no map), `add [oracle.whole_program] args = [...] to harness.toml` (a hand-made tool's
+file under `migration/tools/<id>/`, in the two refusals below). The same way out ends the
+real-inputs check's refusal and migrate's refusal of the piece holding `main`. The `check`
+event keeps `passed: true`.
 
 ## Oracle checks added to every `verify` (c-abi-differential)
 
@@ -3489,8 +3495,9 @@ them. It changes no piece's status and no verdict: its only result is a report.
 `--json`) takes the ledger's writer lock.
 
 - **Refusals** (exit 1, nothing built): the whole-program check is off — `inputs check: not
-  run: the whole-program check is not configured for this target (add [oracle.whole_program]
-  args = [...] to harness.toml)` (a tool's names `migration/tools/<id>/harness.toml`); no
+  run: the whole-program check is not configured for this target (<way out>)`, the way out of
+  "Without `[oracle.whole_program]`" above (a mapped tool's: `harness project accept <id>
+  --run-with=<flags>`; a hand-made target's: add the section to its `harness.toml`); no
   piece is in Rust (verified or merged, its crate present) — `inputs check: no piece is in
   Rust yet: the two programs would be the same — accept a piece's Rust first, then run this
   again`; every such piece's crate fails to build now — `inputs check: no piece's Rust builds
@@ -3629,7 +3636,8 @@ the crate's digest, `dependencies` every accepted piece in Rust with its digest.
 **`harness migrate <main unit>`** (2026-12-13). Refused before any request, in this order,
 each in one sentence with the way out: the whole-program check not configured (`<id> cannot
 move yet: it is judged as the whole program, and the whole-program check is not configured
-for this target (add [oracle.whole_program] args = [...] to harness.toml)`); a piece still C
+for this target (<way out>)`, the way out of "Without `[oracle.whole_program]`" above); a
+piece still C
 (the `moves last` sentence above); then the refusals every piece has (unfollowed names, what
 the rules cannot grant). It asks for no test program. With no `[unit.oracle]` yet, migrate
 writes `oracle_entries` into the plan (never under `replay`); a table naming a `driver`, or

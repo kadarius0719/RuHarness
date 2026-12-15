@@ -94,21 +94,51 @@ pub fn candidate_digest(crate_dir: &Path) -> Result<String, Error> {
 
 /// The refusal while the whole-program check is off, or `None`: it is the
 /// only judge of the piece holding `main`, so the piece cannot move without
-/// it. The way to turn it on is said as the whole-program check says it
-/// (`harness.toml`, or the tool's own under its ledger).
+/// it. The way to turn it on is [`whole_program_way_out_in`]'s.
 pub fn whole_program_off_refusal(target: &crate::TargetContext, unit_id: &str) -> Option<String> {
     if target.config.oracle.contains_key("whole_program") {
         return None;
     }
+    Some(format!(
+        "{unit_id} cannot move yet: it is judged as the whole program, and the whole-program \
+         check is not configured for this target ({})",
+        whole_program_way_out_in(target)
+    ))
+}
+
+/// The tool `harness project accept` can turn the whole-program check on
+/// for: `target`'s mapped tool, when the project has a map (a tool written
+/// by hand under `migration/tools/` with no map has nothing to accept).
+pub fn accepted_tool(target: &crate::TargetContext) -> Option<&str> {
+    target
+        .tool
+        .as_deref()
+        .filter(|_| target.root.join(crate::ledger::PROJECT_MAP_FILE).is_file())
+}
+
+/// How the person turns the whole-program check on, in the words every
+/// line that finds it off ends with: for an accepted tool `tool`, the
+/// command that says how the program is run
+/// (`harness project accept <id> --run-with=<flags>`); for a target set up
+/// by hand, the section to add to `file`.
+pub fn whole_program_way_out(tool: Option<&str>, file: &str) -> String {
+    match tool {
+        Some(id) => format!(
+            "turn it on by saying how the program is run: `harness project accept {id} \
+             --run-with=<flags>`, or `--run-with=\"\"` when it takes only the file"
+        ),
+        None => format!("add [oracle.whole_program] args = [...] to {file}"),
+    }
+}
+
+/// [`whole_program_way_out`] for `target`: its accepted tool, else its own
+/// `harness.toml` (a hand-made tool's under its ledger).
+pub fn whole_program_way_out_in(target: &crate::TargetContext) -> String {
     let file = match &target.tool {
         Some(_) => format!("{}/harness.toml", target.ledger_rel()),
         None => "harness.toml".to_string(),
     };
-    Some(format!(
-        "{unit_id} cannot move yet: it is judged as the whole program, and the whole-program \
-         check is not configured for this target (add [oracle.whole_program] args = [...] to \
-         {file})"
-    ))
+    whole_program_way_out(accepted_tool(target), &file)
 }
 
 /// The refusal of a test program for the piece holding `main`:

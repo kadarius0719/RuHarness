@@ -61,7 +61,10 @@ pub(crate) fn cmd_export(
             for check in &failed.checks {
                 out(format!(
                     "export: {}",
-                    harness_oracle::check_screen_line(check)
+                    harness_oracle::check_screen_line(
+                        check,
+                        harness_core::program::accepted_tool(&ctx)
+                    )
                 ));
                 check_event(check);
             }
@@ -76,7 +79,10 @@ pub(crate) fn cmd_export(
             for check in &done.checks {
                 out(format!(
                     "export: {}",
-                    harness_oracle::check_screen_line(check)
+                    harness_oracle::check_screen_line(
+                        check,
+                        harness_core::program::accepted_tool(&ctx)
+                    )
                 ));
                 check_event(check);
             }
