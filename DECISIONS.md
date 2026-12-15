@@ -6388,5 +6388,40 @@ memory in every way the header allows: worth doing when that request is next cha
 (it changes the request of every such piece, so not without runs), but it is a
 model's choice each time, and the project's own tests are not.
 
-**Revisit when.** The memory module is proved or disproved on cJSON; cmark's own tests
-have been run on its 18 Rust pieces.
+**cmark, asked the same question the same day.** The program as it stands (C `main`
+with the 18 Rust pieces; `~/code/ruharness-test-downloads/cmark-ownspike/`,
+`scripts/all.sh` repeats it) passes cmark's own tests exactly as the C does: the 652
+examples of the spec, 20 of smart punctuation, 36 regressions, the 579 checks of
+`api_test` (linked against the Rust pieces with no library C at all), and, on a shared
+library made of nothing but the 18 Rust pieces, the spec again, the 652 round trips
+and the status tests. Beyond the suite, every example run thirteen ways and all 2,125
+entity names print the same; no leak, no crash, the same peak memory. ONE test fails:
+of the 27 pathological inputs (made to catch work that grows with the square of the
+input), "unclosed `<!--`" takes 6 to 12 seconds where the C takes 0.07, past the
+script's limit, and five more are 4 to 99 times slower though they pass.
+
+One cause, in one piece: the scanners. The C program hands a scanner a pointer into
+its text, and the C scanner stops at the first byte that cannot match. The Rust's
+shim, to give safe Rust a slice, first walks to the end of the text on every call (22
+of its 23 functions), and the parser calls a scanner at every `<` or `[`. The output
+is identical, which is all the judge compares, and the real inputs it runs are small.
+
+What it shows:
+- The project's own tests are a second witness for a program too, and they include
+  something the judge has no notion of: a time limit.
+- The tool's own Speed measurement sees it once it is given such an input, and names
+  the piece by itself: on a scratch copy (`cmark-speed/`) with a 0.6 MB file of
+  unclosed comments, "the program as it stands … 50.1× as slow: CPU 2.61 s against
+  46 ms", "u-scanners … 50.5× as slow", the other 17 pieces at the C's speed, and
+  ordinary text (the spec fifty times over) 3.9 % slower. So the gap is not the
+  measurement, it is that nobody is told to measure a hard input: the project's
+  pathological tests are exactly the workloads a Speed file should start from.
+- "Make it faster" was then asked for the way a user would (`--steer-speed`, the note
+  written by the tool from that measurement); its answer and what the judge, the
+  measurement and cmark's own test say of it are recorded in the kickoff.
+- Like the memory case, the cause is the shape the rules give the shim, not a
+  careless translation: a third thing a tool-owned module could give safe Rust is a
+  C string read as it goes, with no walk to its end.
+
+**Revisit when.** The memory module is proved or disproved on cJSON; the speed
+revision of the scanners has been judged.

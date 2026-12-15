@@ -2071,10 +2071,37 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   "the model's Rust holds no `unsafe`" still promises once it can free): put it to
   them in plain words with my recommendation; do not build the module into the
   tool before they answer.
-  (3) RUNNING: the same outside question on cmark (`cmark-ownspike/`, an Opus
-  agent): the project's own tests (`spec_tests.py --program …`, the pathological
-  and round-trip tests, `api_test`) on the program as it stands, C `main` with 18
-  Rust pieces: counts, causes of any difference, times, memory.
+  (3) DONE: the same outside question on cmark (`cmark-ownspike/`, `scripts/all.sh`,
+  `results/summary.txt`): the program as it stands (C `main`, 18 Rust pieces)
+  passes cmark's own tests as the C does (spec 652/652, smart punctuation 20/20,
+  regressions 36/36, `api_test` 579/579 on the Rust pieces alone, round trips
+  652/652 on a shared library of the Rust pieces), no leak, same memory. ONE
+  FAILURE, A REAL ONE, IN THE PERSON'S PROJECT TOO (same Rust): of 27
+  pathological inputs, "unclosed `<!--`" takes 6 to 12 s for the C's 0.07 (past
+  the test's 5 s limit), five more are 4 to 99 times slower. Cause: the scanners
+  piece's shim walks to the end of the text on every call to build a slice
+  (`u_scanners_rs/src/ffi.rs`, 22 of 23 functions), where the C scanner stops at
+  the first byte that cannot match. THE TOOL'S OWN SPEED MEASUREMENT SEES IT when
+  given such an input, and names the piece: on the scratch copy `cmark-speed/`
+  (adopted with `cmark-speed-adopted.toml`; workloads `spec-x50` and
+  `unclosed-comments` in `migration/tools/t-src-main/perf/workloads.toml`, inputs
+  in `bench/`): as it stands 50.1× as slow (2.61 s against 46 ms), u-scanners
+  alone 50.5×, the other 17 at the C's speed, ordinary text 3.9 % slower.
+  RUNNING: "make it faster" asked for real there (`harness migrate u-scanners
+  --steer-speed --tool t-src-main --target . --provider external --model
+  claude-opus-5-5`, request `9efef101`, note 1,169 bytes from the measurement; an
+  Opus subagent answers from the request alone). WHEN ITS RESPONSE IS THERE:
+  re-run that command, read the verdict; if green, promote on the copy
+  (`harness promote`), `harness perf run --tool t-src-main --workload
+  unclosed-comments`, and run cmark's pathological tests on the new program (the
+  ownspike's scripts). THEN TELL THE PERSON, with the exact steps for their own
+  project (a workloads file with that input, Speed, Make it faster): they run
+  them, I do not touch `cmark-map`. Other things that run showed: the map says
+  `api_test` "did not link" because one of its files is C++ (the map compiles
+  only C; say so on screen: "needs a C++ compiler step the map does not do");
+  cmark's `entity_tests.py` tests nothing in this version (0 passed, 0 failed: a
+  tool must not read that as a pass); the default test run is only the spec
+  commands and `api_test`, the others need a shared-library build.
   (4) TO DESIGN AFTER (2) AND (3), mine: "run the project's own tests on the Rust"
   as a step of the journey, the finish line a library needs. What cJSON showed it
   takes: the map already lists the 21 test programs but not that they include the
