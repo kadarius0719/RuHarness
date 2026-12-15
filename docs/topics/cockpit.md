@@ -10,7 +10,8 @@ the Rust behaves like the C.
 ## Where things are
 
 Press `?` to see this map on screen. The left pane lists your project; the
-middle pane shows the row you are on.
+pane beside it shows the row you are on (the chat, when it is on, can have a
+column of its own on the right).
 
 | Row | What it is |
 |---|---|
@@ -40,7 +41,7 @@ and press Space: the Next line's step is Map the project again.
 ## The journey, step by step
 
 The line under each title shows the eight steps: `Map ✓ · Configure ✓ ·
-Accept program ✓ · Scan ○ · …`. At each step press **Space**, read the
+Accept program ✓ · Scan ○ · …` (on a narrow window `Step 4 of 8: Scan`). At each step press **Space**, read the
 dialog, then press `y` to run it or `Esc` to back out. Steps 4 and 5 run by
 themselves: once an Accept you confirmed ends well, the cockpit opens the
 tool, scans it and makes its plan (no model, nothing to decide), and stops
@@ -50,7 +51,7 @@ at a scan or a plan that fails, showing why.
 |---|---|---|
 | 1. Map | `Next: Map the project` | the map: it reads your C files and runs nothing |
 | 2. Configure | `Next: Say how the project is built` | a one-line dialog: the compiler settings, or nothing; Enter maps |
-| 3. Accept program | a program `✓ links` | Accept: the program becomes a tool, then its scan and plan run by themselves (when its whole-program check stays off, the Next step after the plan is `Say how <program> is run`: a one-line dialog of the flags it takes; Enter accepts it again with them) |
+| 3. Accept program | a program `✓ links` (or `⚠ needs a decision`: Space first asks which file to keep) | Accept: the program becomes a tool, then its scan and plan run by themselves (when its whole-program check stays off, the Next step after the plan is `Say how <program> is run`: a one-line dialog of the flags it takes; Enter accepts it again with them) |
 | 4. Scan | runs by itself after the Accept (`Scan the project` stays in the tool row's menu) | the scan of the tool's C files |
 | 5. Plan | runs by itself after the scan (`Make the plan` stays in the menu); `The plan has 2 pieces now — c shows what changed` | the plan: the C cut into pieces |
 | 6. Test program | a piece `◇ no test program` | the request in the chat; send it, confirm the chat's ask |

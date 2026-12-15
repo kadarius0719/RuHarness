@@ -2685,7 +2685,7 @@ The cockpit acts on whatever is selected, so you select the unit first.
 - the step line, now `u-checksum`'s own: `… Test program ✓ · Rust ○ · Accept Rust` (on a narrower window `Step 7 of 8: Rust`);
 - `◈ u-checksum test program ready`;
 - `Next: No Rust yet — ask the chat to migrate it (a model writes the Rust, the judge checks it, you accept it) — press Space`;
-- `1 exported function: _LZG_CalcChecksum (… lines)` and `Its C: 1 file — …checksum.c`;
+- under `This piece`, `1 exported function in 1 file — src/lzg/checksum.c`, and under `Functions (1)  lines of C`, `_LZG_CalcChecksum` with its count of lines;
 - `No Rust yet` and `Tries: none yet`;
 - last, `▸ C source (Tab to the View, then Enter)`: the code, folded.
 
@@ -2861,7 +2861,7 @@ Accepting is your decision, so look first.
 
 (Pressing `a` on the attempt row does the same as both presses.)
 
-**You should see** a dialog titled `Accept a-<12hex> as u-checksum's Rust?`. It says the unit's crate will be replaced with the attempt's candidate and checked in place, and that the old state is put back if it does not pass.
+**You should see** a dialog titled `Accept a-<4hex> as u-checksum's Rust?`. It says `Makes this try u-checksum's Rust and runs the judge on it once more.`, and that if the judge does not pass it, the Rust it had is put back.
 
 **What it means.** Nothing has changed yet.
 
@@ -3944,7 +3944,7 @@ Press one key at a time, and check the screen after each:
 2. Press `↑` or `↓` until `u-version` is highlighted, then press `→` to open it. **You should see** its `crate` row and a new attempt row `a-<4hex>` marked `✓` under it.
 3. Press `↓` until the attempt row is highlighted. **You should see** a line in the View start `Try a-<4hex> · green`, and the checks at the bottom all with `✓`. You do not need to judge the Rust: the checks did that.
 4. Press `Enter`. **You should see** a menu with `Accept a-<4hex>`.
-5. Press `↓` until that item is highlighted, then press `Enter`. **You should see** the dialog `Accept a-<12hex> as u-version's Rust?`, as in Step 4.11.
+5. Press `↓` until that item is highlighted, then press `Enter`. **You should see** the dialog `Accept a-<4hex> as u-version's Rust?`, as in Step 4.11.
 6. When the dialog says `ready`, press `→` and then `Enter`. **You should see** the activity line say `Running the judge…`.
 
 **You should see** the activity line end as:
@@ -5357,7 +5357,7 @@ harness-tui --target targets/lzg
 
 - `✓ u-checksum done`;
 - a `Next:` line: nothing to do on this piece, so it is the tool's next step, which names its own piece, such as `Next: Open u-decode, … — press Space`;
-- `1 exported function: _LZG_CalcChecksum (… lines)` and `Its C: 1 file — …checksum.c`;
+- under `This piece`, `1 exported function in 1 file — src/lzg/checksum.c`, and under `Functions (1)  lines of C`, `_LZG_CalcChecksum` with its count of lines;
 - a line about its Rust that ends `the judge says green, up to date`;
 - a cyan line saying how many of your features run this unit (the colour depends on your Terminal's theme);
 - `Tries: …`, how many and how they came out;
@@ -7211,7 +7211,7 @@ ls ~/lzg-cockpit/src
 harness-tui --target ~/lzg-cockpit
 ```
 
-**You should see** the full-screen cockpit of Parts 4 and 9, opened on its **Project view**. The left pane is titled `Project` and holds one row, `Map the project`. The right pane's title and first lines read (on a window under 100 columns the second line is `Step 1 of 8: Map`):
+**You should see** the full-screen cockpit of Parts 4 and 9, opened on its **Project view**. The left pane is titled `Project` and holds one row, `Map the project`. The right pane's title and first lines read (on a window of 100 columns or fewer the second line is `Step 1 of 8: Map`):
 
 ```text
 lzg-cockpit · not mapped yet
@@ -7240,18 +7240,18 @@ Mapping finds its programs and libraries, the files each one needs, what they sh
    ```
 
    then at the bottom `[ Cancel  Esc ] [ Run  y ]`, and `c show command` on the key line: `c` adds `Command:` and the exact command (the path is your own, your home folder written `~`: `… harness project map --target ~/lzg-cockpit`), and `c` again hides it.
-3. Wait until the dialog's last line reads `ready: → then Enter, or y`, then press `y`. **You should see** the activity line count the seconds, then `Ready. Last: Map the project — done (1 s); c for details`.
+3. Wait until the dialog shows `ready: → then Enter, or y` above its buttons, then press `y`. **You should see** the activity line count the seconds, then `Ready. Last: Map the project — done (1 s); c for details`.
 
 **You should see** the left pane list what the map found, each program with its state in words:
 
 ```text
 Programs (3)
-⚠ t-benchmark     needs a decision
-✓ t-lzg                      links
-⚠ t-unlzg         needs a decision
+⚠ t-benchmark  needs a decision
+✓ t-lzg                   links
+⚠ t-unlzg      needs a decision
 ```
 
-and the right pane, for the selected row (`t-benchmark`):
+(on a window of 100 columns the left pane is narrower, and the first row already reads `⚠ t-benchmark         decide`), and the right pane, for the selected row (`t-benchmark`):
 
 ```text
 Map ✓ · Configure ○ · Accept program · then: scan, plan, and each piece
@@ -7266,7 +7266,7 @@ Decision: two files define the same functions. Keep which?
 Advice comes once the build configuration is written and the project mapped again
 ```
 
-(Without Claude Code on this computer the `Next:` line reads `Next: Say how the project is built — press Space` instead.) The first line says where you are among the steps, the `Next:` line the one thing to do now; the rest is the selected program: its file, what the map guesses it is and why, and the decision linking could not make for you. The heading counts the programs by state (`Programs (3) · 1 accepted`) when that fits the pane on one line. `?` says what each state word means.
+(Without Claude Code on this computer, or started with `--no-chat`, the `Next:` line reads `Next: Say how the project is built — press Space` instead; on a window of 100 columns or fewer the first line is `Step 2 of 8: Configure`.) The first line says where you are among the steps, the `Next:` line the one thing to do now; the rest is the selected program: its file, what the map guesses it is and why, and the decision linking could not make for you. The heading counts the programs by state (`Programs (3) · 1 accepted`) when that fits the pane on one line. `?` says what each state word means.
 
 **Do.** Press `c`. **You should see** the activity details: the map's own screen of Step 12.2 (without the `.git` line: this copy has no git), ending `exit 0`. Press `c` again to close them.
 
@@ -7278,14 +7278,14 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **Do.** One key at a time:
 
-1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat.)
-2. Press `↓` once (to `Accept this program`): the line under the panes says `Accept this program: Accept waits until you say how the project is built: …`. Then press `Enter`. **You should see**, at the bottom of the menu:
+1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat. Started with `--no-chat`, `Ask a question` is not there, and `Ask for a proposal — ask in chat`, when chosen, says `Why not: the chat is off (--no-chat)`.)
+2. Press `↓` once (to `Accept this program`): the line under the panes says why it waits, `… Accept waits until you say how the project is built: …` (on a window of 100 columns it begins `Accept this program:`; on a wider one it first says what Accept does, `Makes this program a tool you can scan, plan and move to Rust. Not now:`). Then press `Enter`. **You should see**, at the bottom of the menu:
 
    ```text
    Why not: Accept waits until you say how the project is built: this map's build is a guess (or came with the project) — choose Say how the project is built (or Ask for a proposal — ask in chat) first
    ```
 
-   (Without Claude Code on this computer the reason names no chat item: `… — choose Say how the project is built first`.)
+   (Without Claude Code on this computer, or with `--no-chat`, the reason names no chat item: `… — choose Say how the project is built first`.)
 
 3. Press `Esc` to close the menu.
 
@@ -7336,7 +7336,7 @@ Next: Accept t-benchmark — it asks for the file — press Space
 
 **Do.** One key at a time:
 
-1. Press `↓` twice, to the row `t-unlzg`, the one that needs a decision. **You should see** the right pane show its card: `Decision: two files define the same functions. Keep which?`, then the two files, `1  src/extra/lzgmini.c` and `2  src/lib/decode.c`, and the Next line above it now says `Next: Accept t-unlzg — it asks for the file — press Space` (Space would open the same menu as items 2 and 3).
+1. Press `↓` twice, to the row `t-unlzg`, the one that needs a decision. **You should see** the right pane show its card: `Decision: two files define the same functions. Keep which?`, then the two files, `1  src/extra/lzgmini.c` and `2  src/lib/decode.c`, and the Next line above it now says `Next: Accept t-unlzg — it asks for the file — press Space` (Space would go straight to the menu of item 3).
 2. Press `Enter`. **You should see** a menu whose first item is `Accept this program`, with `↳ recommended: it needs a decision`.
 3. Press `Enter`. **You should see** a menu titled `Accept t-unlzg`:
 
@@ -7353,14 +7353,13 @@ Next: Accept t-benchmark — it asks for the file — press Space
 
    ```text
    Accept t-unlzg: check the map still matches the project, apply your picks, link it once more, and make it a tool you can open, scan, plan and migrate.
-   Keeps src/lib/decode.c for the functions both files define.
-   Then it reads the program's files and makes its plan, by itself (no model).
+   Keeps src/lib/decode.c for the functions both files define. Then it reads the program's files and makes its plan, by itself (no model).
    It writes: the tool's build configuration, migration/tools/t-unlzg/harness.toml (a tool accepted before keeps its results and what you added to that file).
    ```
 
    then at the bottom `[ Cancel  Esc ] [ Accept  y ]`; `c` shows `Command:` and the exact command, ending `harness project accept t-unlzg --target ~/lzg-cockpit --keep d1=d1.2` (the command names the decision `d1` and the file you chose by its number in the map, `d1.2`).
 
-5. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** the line under the panes say `Accept t-unlzg` running, then the tool's screen open by itself, and `Scan the project` and then `Make the plan` run one after the other (each named on the line under the panes while it runs). When they end, the screen shows the tool `t-unlzg` with its pieces under `Pieces`, the line under the panes `The plan has N pieces now — c shows what changed`, and the Next line `Next: Say how t-unlzg is run — its whole-program check is off until you do — press Space`. Press `c` to read the Accept's own words: `its whole-program check is off: it printed nothing on the samples` (the trial of Step 12.5, in words: `t-unlzg` decompresses, and the sample files are not compressed); `c` again closes it. Had the scan or the plan failed, the cockpit would have stopped there with the failure on screen, and `Scan the project` and `Make the plan` stay in the tool row's menu.
+5. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** the line under the panes say `Accept t-unlzg` running, then the tool's screen open by itself, and `Scan the project` and then `Make the plan` run one after the other (each named on the line under the panes while it runs). When they end, the screen shows the tool `t-unlzg` with its pieces under `Pieces`, the line under the panes `The plan has N pieces now — c shows what changed`, and the Next line `Next: Say how t-unlzg is run — its whole-program check is off until you do — press Space` (the trial of Step 12.5: `t-unlzg` decompresses, the sample files are not compressed, so it printed nothing on them; the next item's dialog says so in full). `c` now shows the plan's own lines, the last thing that ran, not the Accept's. Had the scan or the plan failed, the cockpit would have stopped there with the failure on screen, and `Scan the project` and `Make the plan` stay in the tool row's menu.
 6. Press `Space`. **You should see** a small dialog titled `How is t-unlzg run?`:
 
    ```text
@@ -7377,17 +7376,17 @@ Next: Accept t-benchmark — it asks for the file — press Space
    and the whole-program check runs the C and the Rust this way.
    ```
 
-   and at its bottom `Enter try it · Esc not now`. Press `Esc`: nothing changes (the line under the panes says `not now: nothing changed`), and the Next line moves on to the tool's pieces. A decompressor prints something only from a compressed file, so no flags help on these samples; 12D moves `t-lzg`, whose check is on. The dialog stays in the tool row's menu (`Say how t-unlzg is run…`), for any time you want it, and opens holding the flags the check runs with now. (Had you typed flags and pressed `Enter`, say `--bogus`, the line under the panes would end `nothing to compare yet: run this way the program printed nothing on the samples`, the step `Say how t-unlzg is run` would stay recommended, and the dialog, opened again, would say that the check is on as you said but compares nothing yet, because run with `--bogus` the program printed nothing on any sample.)
-7. Press `↑` until `◂ Back to the project view` is highlighted, then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected, its state word the tool's progress, and the left pane:
+   and at its bottom `Enter try it · Esc not now`. Press `Esc`: nothing changes (the line under the panes says `not now: nothing changed`), and the Next line moves on to the tool's pieces. A decompressor prints something only from a compressed file, so no flags help on these samples; 12D moves `t-lzg`, whose check is on. The dialog stays in the `Enter` menu of `t-unlzg`'s row in the Project view (`Say how t-unlzg is run…`), for any time you want it, and, while the check is off, in the tool row's menu too; it opens holding the flags the check runs with now. (Had you typed flags and pressed `Enter`, say `--bogus`, the line under the panes would say `nothing to compare yet: run this way the program printed nothing on the samples`, the Next line would come to read `Next: Say how t-unlzg is run — its whole-program check compares nothing yet — press Space`, and the dialog, opened again from the Project view's `t-unlzg` row (`Enter`, then `Say how t-unlzg is run…`), would say `Its whole-program check is on as you said, but it compares nothing yet: run with --bogus, the program ended well each time but printed nothing on any sample.`, its line holding `--bogus`.)
+7. Press `↑` until `◂ Back to the project view` is highlighted (on a narrow window it reads `◂ Back… project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected, its state word the tool's progress, and the left pane:
 
    ```text
    Programs (3)
-   ⚠ t-benchmark     needs a decision
-   ✓ t-lzg                      links
-   ✓ t-unlzg
+   ⚠ t-benchmark  needs a decision
+   ✓ t-lzg                   links
+   ✓ t-unlzg           0/2 in Rust
    ```
 
-   (the state word at `t-unlzg`'s right says how far the tool is). Its card says `Its build configuration: migration/tools/t-unlzg/harness.toml`, then the tool's progress, then `Its whole-program check is off: "Say how t-unlzg is run" in its Enter menu turns it on.`, which stays for as long as the check is off.
+   (the state word at `t-unlzg`'s right says how far the tool is: none of its 2 pieces that can move is in Rust yet). Its card says `Its build configuration: migration/tools/t-unlzg/harness.toml`, then the tool's progress, then `Its whole-program check is off: "Say how t-unlzg is run" in its Enter menu turns it on.`, which stays for as long as the check is off.
 
 **Do.** Press `q`.
 
@@ -7417,7 +7416,7 @@ harness-tui --target ~/lzg-cockpit --no-chat
 
 **Do.** One key at a time: press `↑` or `↓` until `t-lzg` (`links`) is highlighted. **You should see** `Next: Accept t-lzg — press Space`. Press `Space`, wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** the Accept run, then the tool's screen open by itself while its scan and its plan run, as in Step 12.28. Press `c` once it is done to read the Accept's own words: `its whole-program check is on, the program run with its input file alone`; `c` again closes it.
+**You should see** the Accept run, then the tool's screen open by itself while its scan and its plan run, as in Step 12.28. The Accept tried `lzg` on the sample files as in Step 12.5 and it printed something, so its whole-program check is on, with the program run with its input file alone, and no `Say how t-lzg is run` step follows (`c` shows the plan's own lines, the last thing that ran).
 
 **What it means.** The first three steps, the project's, are done for `t-lzg`, and the cockpit went on with the next two, scan and plan, by itself: they need no decision and no model.
 
@@ -7503,7 +7502,7 @@ jq -Rs '{text: ., input_tokens: 0, output_tokens: 0, stop_reason: "end_turn"}' ~
 harness migrate u-version --no-promote --tool t-lzg --model guide-written
 ```
 
-**You should see** last `migrate: green attempt recorded; not promoted (--no-promote)`; in the cockpit, after `g`, `✓? u-version Rust green — accept it`, its View saying `Its Rust: not accepted yet — try a-<4hex> is green`, and the tool's step line still on the earliest step not done for every piece (`Step 6 of 8: Test program 1/3` on a narrow window: `u-checksum` and `u-encode` have no test program yet).
+**You should see** last `migrate: green attempt recorded; not promoted (--no-promote)`; in the cockpit, after `g`, `✓? u-version Rust green — accept it`, its View saying `Its Rust: not accepted yet — try a-<4hex> is green` and `Next: Try a-<4hex> passed every check — look over its code, then Accept it — press Space`; on the tool's own row (`↑` to `lzg-cockpit · tool t-lzg`), the step line is still on the earliest step not done for every piece (`Step 6 of 8: Test program 1/3` on a narrow window: `u-checksum` and `u-encode` have no test program yet).
 
 **What it means.** A try that waits for an answer is its own state, so the cockpit never suggests starting a new try over it. The Rust passed every check, and waits for you.
 
@@ -7511,19 +7510,19 @@ harness migrate u-version --no-promote --tool t-lzg --model guide-written
 
 #### Step 12.34 — Accept the Rust in the cockpit
 
-**Do.** In the cockpit, press `g`, then `Enter`, then `Enter` on `Accept its try a-<4hex> (opens it first)`, then `a`. Wait for `ready: → then Enter, or y`, and press `y`.
+**Do.** In the cockpit, with `u-version` highlighted, press `g`, then `Enter`, then `Enter` on `Accept its try a-<4hex> (opens it first)`, then `a`. (`Space` twice does the same: the first opens the try, the second its Accept dialog.) Wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** before `y` the dialog `Accept a-<12hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more …`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> into u-version — GREEN — all 8 checks passed`, the step line `… Test program ✓ · Rust ✓ · Accept Rust ✓`, and `✓ u-version done`.
+**You should see** before `y` the dialog `Accept a-<4hex> as u-version's Rust?` saying `Makes this try u-version's Rust and runs the judge on it once more.`, with the buttons `[ Cancel  Esc ] [ Accept  y ]`; and after it `Ready. Last: Accept a-<4hex> as u-version's Rust — GREEN — all 8 checks passed (<time>)`, `✓ u-version done`, and the Next line `Next: Open u-checksum, the next piece to move (1 of 3 in Rust) — press Space`. The step line ends `… Plan ✓ · Test program ○ · Rust ✓ · Accept Rust ✓` (on a narrower window `Step 6 of 8: Test program`): the `○` sits on the step the Next line names, `u-checksum`'s test program.
 
-**What it means.** Every step of `u-version`'s journey is done. The eight checks include the three whole-program runs, on since Step 12.29's accept tried `lzg` with no flags.
+**What it means.** Every step of `u-version`'s journey is done, and the Next line is the tool's next step. The eight checks include the three whole-program runs, on since Step 12.29's accept tried `lzg` with no flags.
 
 **If you do not see that.** No `Accept a-…` item: press `g` once more; the cockpit reads the ledger again.
 
 #### Step 12.35 — See the project's view of it
 
-**Do.** Press `↑` until `◂ Back to the project view` is highlighted, then `Enter`. Press `↓` until `t-lzg` is highlighted.
+**Do.** Press `↑` until `◂ Back to the project view` is highlighted, then `Enter`.
 
-**You should see** the card end with `4 pieces · 1 done · 1 moves last (the program's start)`, and `Enter: Open tool t-lzg`. Press `q` to leave the cockpit.
+**You should see** the Project view with `t-lzg` highlighted (the tool you came from), its row `✓ t-lzg` with `1/3 in Rust` at its right, the Next line `Next: Open tool t-lzg — press Space`, and the card end with `4 pieces · 1 done · 1 moves last (the program's start)`. Press `q` to leave the cockpit.
 
 **What it means.** The project view keeps each tool's progress one row away; a tool with Rust waiting for your Accept, or a try waiting for an answer, would be the project's `Next:` before any program to accept.
 
@@ -7544,7 +7543,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 - [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=d1.2`.
 - [ ] After Step 12.29's Accept, the step line showed `Test program 0/3 ○`, with `u-lzg` as `moves last (the program's start)`.
 - [ ] Step 12.33 showed `⚑ u-version waiting for your answer` before the answer.
-- [ ] Step 12.34 ended `✓ u-version done` with every step ticked.
+- [ ] Step 12.34 ended `✓ u-version done`, its step line showing `Rust ✓ · Accept Rust ✓`.
 
 ### If you need to start this part again
 
