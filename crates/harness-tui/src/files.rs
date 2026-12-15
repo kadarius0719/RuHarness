@@ -900,6 +900,10 @@ pub struct Rollup {
     pub origin_unknown: usize,
     /// Files that can be migrated (owned, or with exports but not planned).
     pub migratable: usize,
+    /// `migrated` and `migratable` count pieces, not files: a folder's
+    /// pieces that can move, and of them those in Rust (the count every
+    /// sentence about moving uses), once there is a plan.
+    pub in_pieces: bool,
 }
 
 impl Rollup {
@@ -948,7 +952,14 @@ impl Rollup {
                 parts.push(format!("{n} {}", if n == 1 { one } else { many }));
             }
         }
-        if self.migratable > 0 {
+        if self.migratable > 0 && self.in_pieces {
+            parts.push(match (self.migrated, self.migratable) {
+                (0, 1) => "its one piece that can move is not in Rust yet".to_string(),
+                (_, 1) => "its one piece that can move is in Rust".to_string(),
+                (1, m) => format!("1 of its {m} pieces that can move is in Rust"),
+                (d, m) => format!("{d} of its {m} pieces that can move are in Rust"),
+            });
+        } else if self.migratable > 0 {
             parts.push(format!(
                 "{} of {} C {} in Rust",
                 self.migrated,
@@ -982,6 +993,23 @@ impl Files {
             .binary_search_by(|f| f.path.as_str().cmp(path))
             .ok()
             .map(|i| &self.files[i])
+    }
+
+    /// The pieces holding a file under `dir` (`""`: every file), by index.
+    pub fn pieces_in(&self, dir: &str) -> std::collections::BTreeSet<usize> {
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        self.files
+            .iter()
+            .filter(|f| f.path.starts_with(&prefix))
+            .filter_map(|f| match f.state {
+                FileState::Owned(u) => Some(u),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The rollup of the files under `dir` (`""`: every file).

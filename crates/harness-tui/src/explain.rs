@@ -188,8 +188,13 @@ fn state_of<'a>(app: &'a App, id: &str) -> Option<&'a UnitState> {
 /// piece holding main and a piece no test program can check left out — a
 /// piece that calls others can move), of them done; pieces that stay C.
 pub(crate) fn piece_counts(app: &App) -> (usize, usize, usize) {
+    piece_counts_of(app, |_| true)
+}
+
+/// [`piece_counts`] over the pieces `of` picks, by index (a folder's).
+pub(crate) fn piece_counts_of(app: &App, of: impl Fn(usize) -> bool) -> (usize, usize, usize) {
     let (mut pieces, mut done, mut stay) = (0, 0, 0);
-    for info in &app.files.units {
+    for (_, info) in app.files.units.iter().enumerate().filter(|(i, _)| of(*i)) {
         match &info.state {
             UnitState::Blocked => {}
             UnitState::MovesLast | UnitState::NoTestPossible => stay += 1,
@@ -424,7 +429,7 @@ fn dir(app: &App, d: &str) -> Explained {
             format!("A folder of {}.", plural(n, "file", "files")),
         ])
     };
-    let rollup = app.files.rollup(d).words();
+    let rollup = crate::view::dir_rollup(app, d).words();
     let mut card = vec![format!(
         "A folder of the project: {}.",
         plural(n, "file", "files")

@@ -39,3 +39,38 @@ fn a_finished_pieces_step_line_is_the_tool_rows() {
         assert!(tool.contains("Test program 1/"), "{tool}");
     }
 }
+
+/// A folder's count is the title's kind of number: the pieces in it that
+/// can move, and of them those in Rust — never its files, the piece
+/// holding main among them. Its card says it in the same words.
+#[test]
+fn a_folders_count_is_the_pieces_that_can_move() {
+    let mut app = app_of("targets/zopfli", "cw-folder");
+    let (pieces, done, _) = crate::explain::piece_counts(&app);
+    // Every piece of zopfli is under src/zopfli.
+    for dir in ["src", "src/zopfli"] {
+        let r = crate::view::dir_rollup(&app, dir);
+        assert_eq!((r.migrated, r.migratable), (done, pieces), "{dir}");
+        assert_eq!(r.text(), format!("✓{done}/{pieces}"), "{dir}");
+        assert_eq!(
+            r.words(),
+            format!("{done} of its {pieces} pieces that can move is in Rust"),
+            "{dir}"
+        );
+    }
+    assert_eq!(crate::view::dir_rollup(&app, "nowhere").text(), "");
+    app.select(Selection::Dir("src".into()));
+    let screen = text(&render(&mut app, 80, 24));
+    show("a folder's row and card at 80 columns", &screen);
+    let row = screen
+        .lines()
+        .find(|l| l.contains("▸ src/"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(row.contains(&format!(" ✓{done}/{pieces}│")), "{screen}");
+    // The tool row's count and the folder's card, the same number.
+    app.select(Selection::Project);
+    assert!(
+        text(&render(&mut app, 80, 24)).contains(&format!("✓{done}/{pieces}│")),
+        "{screen}"
+    );
+}

@@ -23,7 +23,7 @@
 │    Speed (1 of 1)    ││  many-small                too short to time         │
 │    Inputs — not run  ││  compress-a-big-text-file  slower 6.2 % · parallel   │
 │    Program — not yet ││                                                      │
-│  ▸ src/ ✓0/13 (+1 ✓?)││Move to a row (Tab, then ↓) to read its full words.   │
+│  ▸ src/         ✓1/10││Move to a row (Tab, then ↓) to read its full words.   │
 │                      ││                                                      │
 │                      ││                                                      │
 │                      ││                                                      │

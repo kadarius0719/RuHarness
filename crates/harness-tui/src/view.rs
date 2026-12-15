@@ -801,6 +801,24 @@ fn project_counts(app: &App) -> String {
     r.text()
 }
 
+/// A folder's rollup: its files' states, and, once there is a plan, its
+/// share in Rust counted as the title counts it — the pieces in the folder
+/// that can move, and of them those in Rust (the checker's walk of
+/// 2026-12-15: `src/ ✓0/4` stood beside the title's `0/3 in Rust`, the
+/// folder counting files, the piece holding main among them).
+pub(crate) fn dir_rollup(app: &App, dir: &str) -> files::Rollup {
+    let mut r = app.files.rollup(dir);
+    if !app.snapshot.units.is_empty() {
+        let here = app.files.pieces_in(dir);
+        let (pieces, done, _) = crate::explain::piece_counts_of(app, |i| here.contains(&i));
+        r.migrated = done;
+        r.migratable = pieces;
+        r.origin_unknown = 0;
+        r.in_pieces = true;
+    }
+    r
+}
+
 /// The tool row's counts in words, for the View's title: the same counts,
 /// the share in Rust said as [`crate::explain::moved_words`] once there is
 /// a plan.
@@ -846,7 +864,7 @@ fn project_count_words(app: &App) -> String {
 fn row_label(app: &App, sel: &Selection) -> (&'static str, String) {
     match sel {
         Selection::Project => ("", project_counts(app)),
-        Selection::Dir(d) => ("", app.files.rollup(d).text()),
+        Selection::Dir(d) => ("", dir_rollup(app, d).text()),
         Selection::Units | Selection::Features | Selection::Speed => app.node_label(sel),
         Selection::Attempt(u, a) => {
             let (_, word) = app.node_label(sel);
@@ -1437,7 +1455,7 @@ fn view_title(app: &App) -> String {
     // The tree's compact counts ("⚠1 ✓0/13"), said in words here.
     let word = match sel {
         Selection::Project => project_count_words(app),
-        Selection::Dir(d) => app.files.rollup(d).words(),
+        Selection::Dir(d) => dir_rollup(app, d).words(),
         _ => row_label(app, sel).1,
     };
     let mut title = if word.is_empty() {
@@ -3821,7 +3839,7 @@ fn dir_view(
 ) -> Vec<Line<'static>> {
     // Nothing to do on a folder: its Next line names the tool's step (§9.8).
     let mut lines = next_lines(app, &Selection::Dir(dir.to_string()), width);
-    let rollup = app.files.rollup(dir).words();
+    let rollup = dir_rollup(app, dir).words();
     if !rollup.is_empty() {
         lines.extend(wrapped(&rollup, width, label_role()));
     }
@@ -10830,7 +10848,8 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             // (At 80 columns a long count gives way to the name, as on
             // every row.)
             if width == 150 {
-                assert!(tree[src].contains("✓0/13"), "{screen}");
+                // The pieces in it that can move, as the title counts.
+                assert!(tree[src].contains("✓1/10"), "{screen}");
             }
             assert!(
                 !screen.contains("cache.c"),

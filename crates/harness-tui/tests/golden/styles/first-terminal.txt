@@ -92,7 +92,7 @@
   @0-0 fg LightBlue BOLD "│"
   @5-11 fg LightBlue BOLD "Program"
   @23-23 fg LightBlue BOLD "│"
-│  ▸ src/ ✓0/13 (+1 ✓?)││                                                      │
+│  ▸ src/         ✓1/10││                                                      │
   @0-0 fg LightBlue BOLD "│"
   @23-23 fg LightBlue BOLD "│"
 └──────────────────────┘└──────────────────────────────────────────────────────┘

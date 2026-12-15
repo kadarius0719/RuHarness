@@ -5280,7 +5280,7 @@ git status --short
 |---|---|
 | **Files** | The list on the left of the cockpit: the project, the groups `Pieces`, `Features`, `Speed`, `Inputs` and `Program`, then the project's folders and files (the folder folded until you open it). The highlighted row is the one you have **selected**. |
 | **View** | The large area on the right. It shows details of the selected row. |
-| `✓` | Migrated: this piece is Rust now. On a folder, `✓2/5` means 2 of its 5 C files are Rust; the View's title says it in words. |
+| `✓` | Migrated: this piece is Rust now. On a folder, `✓2/5` means 2 of the 5 pieces in it that can move are in Rust, the same kind of count as the tool row's; the View's title says it in words. |
 | `◇` | Planned: the unit is still C. |
 | `◉` / `◌` | For a feature: it runs Rust now (`◉`), or is still all C (`◌`). |
 
@@ -7278,7 +7278,7 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **Do.** One key at a time:
 
-1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat. Started with `--no-chat`, `Ask a question` is not there, and `Ask for a proposal — ask in chat`, when chosen, says `Why not: the chat is off (--no-chat)`.)
+1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat. Started with `--no-chat`, `Ask a question` is not there, and `Ask for a proposal — ask in chat`, when chosen, says `Why not: the chat is off — to use it, quit (q) and start the cockpit again without --no-chat`.)
 2. Press `↓` once (to `Accept this program`): the line under the panes says why it waits, `… Accept waits until you say how the project is built: …` (on a window of 100 columns it begins `Accept this program:`; on a wider one it first says what Accept does, `Makes this program a tool you can scan, plan and move to Rust. Not now:`). Then press `Enter`. **You should see**, at the bottom of the menu:
 
    ```text
@@ -7377,7 +7377,7 @@ Next: Accept t-benchmark — it asks for the file — press Space
    ```
 
    and at its bottom `Enter try it · Esc not now`. Press `Esc`: nothing changes (the line under the panes says `not now: nothing changed`), and the Next line moves on to the tool's pieces. A decompressor prints something only from a compressed file, so no flags help on these samples; 12D moves `t-lzg`, whose check is on. The dialog stays in the `Enter` menu of `t-unlzg`'s row in the Project view and in the tool row's menu (`Say how t-unlzg is run…`), for any time you want it; it opens holding the flags the check runs with now. (Had you typed flags and pressed `Enter`, say `--bogus`, the line under the panes would say `nothing to compare yet: run this way the program printed nothing on the samples`, the Next line would read `Next: Say how t-unlzg is run — its whole-program check compares nothing yet — press Space` as soon as the accept ended, and the dialog, opened again with `Space`, would say `Its whole-program check is on as you said, but it compares nothing yet: run with --bogus, the program ended well each time but printed nothing on any sample.`, its line holding `--bogus`.)
-7. Press `↑` until `◂ Back to the project view` is highlighted (on a narrow window it reads `◂ Back… project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected, its state word the tool's progress, and the left pane:
+7. Press `↑` until `◂ Back to the project view` is highlighted (on a narrow window it reads `◂ Project view`), then `Enter`. **You should see** the Project view again, the row `t-unlzg` selected, its state word the tool's progress, and the left pane:
 
    ```text
    Programs (3)
