@@ -1564,6 +1564,9 @@ impl App {
         next.chat.tool = Some(id.clone());
         next.chat_on = chat_wanted;
         next.run = self.run.take();
+        next.chain_runs = std::mem::take(&mut self.chain_runs);
+        // The session's log goes on: the Accept's lines stay in it.
+        std::mem::swap(&mut next.runlog, &mut self.runlog);
         // A screen never opens with another screen's last command (the
         // details, c, keep it).
         next.last = None;

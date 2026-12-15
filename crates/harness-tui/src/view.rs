@@ -6536,84 +6536,122 @@ fn help_rows(
 
 /// The run panel's lines (the activity details): the argv, every event
 /// line, then its exit.
+/// One command's words in the details: its command line, its lines (its
+/// own records last) and how it ended.
+fn run_rows(run: &crate::app::RunPanel, width: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    // A run that paused on a hand-off says so first, in plain words
+    // (docs/RUN-LOG-DESIGN.md §5): the harness's own "error:
+    // awaiting" and "result: exit 1" lines below are true, and this
+    // row says what they mean.
+    if run
+        .exit
+        .as_deref()
+        .is_some_and(|e| e.starts_with("paused: "))
+    {
+        let words = if run.pending.chat.is_some() {
+            "This pause is normal: the harness wrote its question to a file and waits \
+             for the chat's answer."
+                .to_string()
+        } else {
+            format!(
+                "This pause is normal: the harness wrote its question to a file and \
+                 waits for your answer — {}",
+                run.narrator.awaited_path().unwrap_or("see below")
+            )
+        };
+        lines.extend(wrapped(&words, width, notice()));
+    }
+    lines.extend(wrapped(
+        &format!("$ {}", shell_line(&run.argv)),
+        width,
+        label_role(),
+    ));
+    // A command's own records (`[scenario] {"k":…}`) come after the
+    // plain lines that say the same in words (the whole-journey
+    // check, item 15): kept for whoever reads them, never first.
+    let raw = |l: &&crate::app::RunLine| {
+        l.tone == Tone::Dim && l.text.starts_with('[') && l.text.contains("] {")
+    };
+    let records: Vec<&crate::app::RunLine> = run.lines.iter().filter(raw).collect();
+    for l in run.lines.iter().filter(|l| !raw(l)) {
+        // A line's indent is kept (a command's own screen nests its
+        // lines), each wrapped row under it.
+        let body = l.text.trim_start_matches(' ');
+        let indent = (l.text.len() - body.len()).min(width / 2);
+        let pad = " ".repeat(indent);
+        for row in word_wrap(body, width.saturating_sub(indent)) {
+            lines.push(Line::from(Span::styled(
+                format!("{pad}{row}"),
+                tone(l.tone),
+            )));
+        }
+    }
+    if let Some(exit) = &run.exit {
+        // A pause is a state, said in the notice colour (§9.5,
+        // step 8): never a failure.
+        let style = if exit.starts_with("paused: ") {
+            notice()
+        } else if exit == "exit 0" {
+            tone(Tone::Good)
+        } else {
+            tone(Tone::Warn)
+        };
+        lines.extend(wrapped(exit, width, style));
+    }
+    if !records.is_empty() {
+        lines.push(Line::from(""));
+        lines.extend(wrapped(
+            "The command's own records, as it wrote them:",
+            width,
+            label_role(),
+        ));
+        for l in records {
+            for row in hard_wrap(&display::line(&l.text), width) {
+                lines.push(Line::from(Span::styled(row, tone(l.tone))));
+            }
+        }
+    }
+    lines
+}
+
+/// The details' title: the last command's label, after the set-up chain
+/// every step's, in order.
+fn details_title(app: &App) -> String {
+    let Some(run) = &app.run else {
+        return " Details ".into();
+    };
+    let labels: Vec<&str> = app
+        .chain_runs
+        .iter()
+        .chain(std::iter::once(run))
+        .map(|r| r.narrator.label.as_str())
+        .collect();
+    format!(" Details: {} ", labels.join(" · "))
+}
+
 fn details_rows(app: &App, width: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     match &app.run {
         None => lines.extend(wrapped(NOTHING_RAN, width, notice())),
-        Some(run) => {
-            // A run that paused on a hand-off says so first, in plain words
-            // (docs/RUN-LOG-DESIGN.md §5): the harness's own "error:
-            // awaiting" and "result: exit 1" lines below are true, and this
-            // row says what they mean.
-            if run
-                .exit
-                .as_deref()
-                .is_some_and(|e| e.starts_with("paused: "))
+        // After the set-up chain, each step's words under its own heading,
+        // in order: the Accept's (what its trial found), the scan's, the
+        // plan's.
+        Some(run) if !app.chain_runs.is_empty() => {
+            for (i, r) in app
+                .chain_runs
+                .iter()
+                .chain(std::iter::once(run))
+                .enumerate()
             {
-                let words = if run.pending.chat.is_some() {
-                    "This pause is normal: the harness wrote its question to a file and waits \
-                     for the chat's answer."
-                        .to_string()
-                } else {
-                    format!(
-                        "This pause is normal: the harness wrote its question to a file and \
-                         waits for your answer — {}",
-                        run.narrator.awaited_path().unwrap_or("see below")
-                    )
-                };
-                lines.extend(wrapped(&words, width, notice()));
-            }
-            lines.extend(wrapped(
-                &format!("$ {}", shell_line(&run.argv)),
-                width,
-                label_role(),
-            ));
-            // A command's own records (`[scenario] {"k":…}`) come after the
-            // plain lines that say the same in words (the whole-journey
-            // check, item 15): kept for whoever reads them, never first.
-            let raw = |l: &&crate::app::RunLine| {
-                l.tone == Tone::Dim && l.text.starts_with('[') && l.text.contains("] {")
-            };
-            let records: Vec<&crate::app::RunLine> = run.lines.iter().filter(raw).collect();
-            for l in run.lines.iter().filter(|l| !raw(l)) {
-                // A line's indent is kept (a command's own screen nests its
-                // lines), each wrapped row under it.
-                let body = l.text.trim_start_matches(' ');
-                let indent = (l.text.len() - body.len()).min(width / 2);
-                let pad = " ".repeat(indent);
-                for row in word_wrap(body, width.saturating_sub(indent)) {
-                    lines.push(Line::from(Span::styled(
-                        format!("{pad}{row}"),
-                        tone(l.tone),
-                    )));
+                if i > 0 {
+                    lines.push(Line::from(""));
                 }
-            }
-            if let Some(exit) = &run.exit {
-                // A pause is a state, said in the notice colour (§9.5,
-                // step 8): never a failure.
-                let style = if exit.starts_with("paused: ") {
-                    notice()
-                } else if exit == "exit 0" {
-                    tone(Tone::Good)
-                } else {
-                    tone(Tone::Warn)
-                };
-                lines.extend(wrapped(exit, width, style));
-            }
-            if !records.is_empty() {
-                lines.push(Line::from(""));
-                lines.extend(wrapped(
-                    "The command's own records, as it wrote them:",
-                    width,
-                    label_role(),
-                ));
-                for l in records {
-                    for row in hard_wrap(&display::line(&l.text), width) {
-                        lines.push(Line::from(Span::styled(row, tone(l.tone))));
-                    }
-                }
+                lines.extend(wrapped(&r.narrator.label, width, bold()));
+                lines.extend(run_rows(r, width));
             }
         }
+        Some(run) => lines.extend(run_rows(run, width)),
     }
     for aw in &app.awaiting {
         let who = aw.attempt.as_deref().map(short_id).unwrap_or_default();
@@ -7177,9 +7215,23 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 )
             };
             let rows = details_rows(app, rect.width.saturating_sub(2) as usize);
-            let title = match &app.run {
-                Some(r) => format!(" Details: {} ", r.narrator.label),
-                None => " Details ".into(),
+            let title = details_title(app);
+            // The set-up chain stopped at a failure: open on its heading.
+            let scroll = if scroll == crate::app::DETAILS_AT_LAST_HEADING {
+                app.run
+                    .as_ref()
+                    .and_then(|run| {
+                        rows.iter().rposition(|l| {
+                            l.spans
+                                .iter()
+                                .map(|s| s.content.as_ref())
+                                .collect::<String>()
+                                == run.narrator.label
+                        })
+                    })
+                    .unwrap_or(0)
+            } else {
+                scroll
             };
             let shown = overlay(
                 frame,

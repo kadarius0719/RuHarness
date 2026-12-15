@@ -143,6 +143,113 @@ fn an_accept_opens_the_tool_and_scans_it_then_stops_on_a_failure() {
     );
 }
 
+/// What the Accept said stays on screen after the chain: `c` shows the
+/// Accept's, the scan's and the plan's words in that order, each under its
+/// own heading, opened at the Accept's; the session log keeps the
+/// Accept's lines past the tool's opening. A chain stopped at a failure
+/// opens the details on the failed step.
+#[test]
+fn the_accepts_words_stay_in_the_details_after_the_chain() {
+    for scan_ok in [true, false] {
+        let (_tmp, root) = project(&format!("chain-details-{scan_ok}"));
+        accepted(&root);
+        let mut app = cockpit(&root);
+        let accept = Pending {
+            act: Act::ProjectAccept,
+            argv: [HARNESS, "project", "accept", ID]
+                .iter()
+                .map(OsString::from)
+                .collect(),
+            label: format!("Accept {ID}"),
+            unit: Some(ID.into()),
+            attempt: None,
+            cleanup: None,
+            expect_attempt: None,
+            note: None,
+            shown_digest: None,
+            chat: None,
+            stdin: None,
+        };
+        app.on_spawned(&accept);
+        let trial_words = "project accept t-unlzg: run on the three sample files with no flags, \
+                           the program printed nothing";
+        app.on_child_msg(crate::spawn::ChildMsg::event(crate::events::parse_line(
+            &format!(r#"{{"k":"message","text":"{trial_words}"}}"#),
+        )));
+        app.on_child_exit(ExitStatus::from_raw(0));
+        app.load_now();
+        let Command::OpenTool(id) = app.setup_step() else {
+            panic!("no open")
+        };
+        let read = crate::load::read_tool(&root, Some(&id)).unwrap();
+        app.open_tool(id, read);
+        let Command::Spawn(scan) = app.setup_step() else {
+            panic!("no scan: {:?}", app.notice)
+        };
+        app.on_spawned(&scan);
+        app.on_child_msg(crate::spawn::ChildMsg::Stderr(
+            "scan: the scan's own line".into(),
+        ));
+        app.on_child_exit(ExitStatus::from_raw(if scan_ok { 0 } else { 1 << 8 }));
+        if scan_ok {
+            // Ended as a real scan: the plan follows.
+            app.setup = Some(Setup::Planning);
+            let plan = Pending {
+                act: Act::Plan,
+                label: "Make the plan".into(),
+                ..scan.clone()
+            };
+            app.on_spawned(&plan);
+            app.on_child_msg(crate::spawn::ChildMsg::Stderr(
+                "plan: the plan's own line".into(),
+            ));
+            app.on_child_exit(ExitStatus::from_raw(0));
+        }
+        assert_eq!(app.setup, None);
+        // The session log keeps the Accept, past the tool's opening.
+        let log: Vec<String> = app.runlog.events.iter().map(|e| e.words.clone()).collect();
+        assert!(
+            log.iter()
+                .any(|w| w.starts_with(&format!("Accept {ID} — started"))),
+            "{log:?}"
+        );
+        code(&mut app, KeyCode::Char('c'));
+        // Short, so the box scrolls: where it opens shows.
+        let screen = text(&render(&mut app, 80, if scan_ok { 40 } else { 24 }));
+        show(
+            &format!("the details after the chain (scan ok: {scan_ok}), at 80 columns"),
+            &screen,
+        );
+        // A row of the details' box that reads `w` whole.
+        let at = |w: &str| {
+            screen
+                .lines()
+                .position(|l| l.trim_matches(|c: char| c == '│' || c == ' ') == w)
+                .unwrap_or_else(|| panic!("{w}:\n{screen}"))
+        };
+        if scan_ok {
+            assert!(screen.contains("Details: Accept t-unlzg · Scan the project · Make the plan"));
+            let (a, t, s, p) = (
+                at("Accept t-unlzg"),
+                at("program printed nothing"),
+                at("Scan the project"),
+                at("Make the plan"),
+            );
+            assert!(a < t && t < s && s < p, "{screen}");
+        } else {
+            // Opened on the failed step: its heading and all its words in
+            // sight (the box scrolled past the Accept's first lines).
+            let top = screen
+                .lines()
+                .position(|l| l.contains("Details: Accept t-unlzg · Scan the project"))
+                .unwrap_or_else(|| panic!("{screen}"));
+            assert!(at("Scan the project") > top, "{screen}");
+            assert!(!screen.contains("│Accept t-unlzg "), "{screen}");
+            assert!(screen.contains("exit 1"), "{screen}");
+        }
+    }
+}
+
 /// A chat's accept is the chat's: nothing follows by itself. A failed
 /// accept starts nothing either.
 #[test]

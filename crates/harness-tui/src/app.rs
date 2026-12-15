@@ -76,6 +76,9 @@ pub const MAX_NOTE_BYTES: usize = 2000;
 pub const MAX_EDIT_NOTE_BYTES: usize = 400;
 /// Run-panel lines kept.
 const MAX_RUN_LINES: usize = 2000;
+/// The details' scroll that opens them on the last command's heading,
+/// once the drawing knows where it is (the set-up chain stopped there).
+pub const DETAILS_AT_LAST_HEADING: usize = usize::MAX / 4;
 /// A notice clears on the next key or after this long.
 pub const NOTICE_TTL: Duration = Duration::from_secs(8);
 /// Largest file the View shows as C source; the rest is cut with a note.
@@ -1145,6 +1148,11 @@ pub struct App {
     pub plan_notice: Option<String>,
     /// The last (or current) spawned command.
     pub run: Option<RunPanel>,
+    /// The commands of the set-up after an Accept before [`App::run`]
+    /// (the Accept, then its scan), oldest first: the details show them
+    /// with it, each under its own heading. Emptied when a command outside
+    /// the set-up starts.
+    pub chain_runs: Vec<RunPanel>,
     /// A command is running.
     pub running: bool,
     /// The idle line: "Last: …".
@@ -1661,6 +1669,7 @@ impl App {
             notice: None,
             plan_notice: None,
             run: None,
+            chain_runs: Vec::new(),
             running: false,
             last: None,
             try_again: None,
@@ -2551,6 +2560,14 @@ impl App {
         self.plan_notice = None;
         if let Some(rerun) = self.rerun_of(pending) {
             self.speed_rerun = Some(rerun);
+        }
+        // The set-up after an Accept keeps what came before it in the
+        // details: the Accept's words (what its trial found) and its scan's.
+        let chain = self.setup.is_some() && matches!(pending.act, Act::Scan | Act::Plan);
+        match self.run.take() {
+            Some(before) if chain => self.chain_runs.push(before),
+            _ if chain => {}
+            _ => self.chain_runs.clear(),
         }
         self.run = Some(RunPanel {
             argv: pending.argv.clone(),
@@ -5803,6 +5820,26 @@ impl App {
 
     // ----- the project summary --------------------------------------------
 
+    /// Where the details open: at the end of the last command's words;
+    /// after the set-up chain, at its top (the Accept's words first), or,
+    /// when the chain stopped at a failure, on the failed step's heading
+    /// ([`DETAILS_AT_LAST_HEADING`]).
+    pub fn details_start(&self) -> usize {
+        if self.chain_runs.is_empty() {
+            return usize::MAX / 2;
+        }
+        let failed = self.run.as_ref().is_some_and(|r| {
+            r.status
+                .as_ref()
+                .is_some_and(|(code, signal)| *code != Some(0) || signal.is_some())
+        });
+        if failed {
+            DETAILS_AT_LAST_HEADING
+        } else {
+            0
+        }
+    }
+
     /// The project's Next step, stated as a fact (§3), and the menu item it
     /// points to — model work only ever recommended, never started.
     pub fn next_step(&self) -> Option<crate::next::Advice> {
@@ -7521,7 +7558,7 @@ impl App {
             KeyCode::Char('i') => self.open_explain(None),
             KeyCode::Char('c') => {
                 self.mode = Mode::Details {
-                    scroll: usize::MAX / 2,
+                    scroll: self.details_start(),
                 }
             }
             KeyCode::Char('L') => self.open_log(),
