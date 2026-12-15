@@ -44,7 +44,7 @@ GREEN means: on every input the judge tried, the Rust did exactly what the C did
 
 The Rust tested is built from the very bytes the verdict's fingerprint records. Cargo, left alone, rebuilds only files newer than its last build, so a file put back from a backup with its old date (`cp -p`, `rsync -a`) could leave it testing an older build; the judge keeps a note of what it last built in each `target/` folder and makes cargo rebuild any crate whose bytes differ, whatever the files' dates.
 
-So the judge is strong exactly where it looks, and blind elsewhere. Your features add places for it to look, and accepting a translation stays your decision.
+So the judge is strong exactly where it looks, and blind elsewhere. Your features add places for it to look, and accepting a translation stays your decision. Your project's own tests are a second witness, with what the judge has no notion of (a time limit, memory freed the way real callers free it): [run them on the Rust](own-tests.md).
 
 ## What a passed check does not say
 

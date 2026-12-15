@@ -83,6 +83,7 @@ Everything the cockpit does is a `harness` command. [docs/FIRST-HOUR.md](docs/FI
 | 🖥️ find my way around the cockpit | [The cockpit on one page](docs/topics/cockpit.md), then [the rest of it](docs/topics/cockpit-reference.md) |
 | 🧪 name the runs that must keep working | [Features](docs/topics/features.md) |
 | ⏱️ time the Rust against the C | [Speed](docs/topics/speed.md) |
+| 🧾 run my project's own tests on the Rust | [Your own tests](docs/topics/own-tests.md) |
 | 🤖 choose who writes the Rust | [Models](docs/topics/models.md) |
 | 🔬 understand the small test programs | [Test programs](docs/topics/drivers.md) |
 | 🔧 fix something that went wrong | [Troubleshooting](docs/TESTING-GUIDE.md#troubleshooting) |
@@ -175,6 +176,7 @@ project, `--tool <id>`; `harness <command> --help` lists every option.
 | `features init\|save\|map` | Named runs of the whole program, checked on every `verify` (`feature:<name>/<scenario>`); `map` records which functions each runs. Guide Part 8; docs/FEATURES-DESIGN.md. |
 | `inputs check` | The all-C program and the program with its Rust pieces, run on the built-in samples, your files in `migration/inputs/` and the project's own files (up to 2,000), in every way the whole-program check and your features run it, and compared; on a difference, names the piece. Writes `migration/inputs-check.json`; changes no piece or verdict; exit 10 when a run differs. docs/topics/judge.md. |
 | `export [--to <dir>] [--name <name>]` | Once every piece and the program's start are in Rust and none is behind: the program as a cargo workspace of its own in `<dir>`, outside the project (the program's crate, `pieces/`, a README in plain words, the project's licence files, a `.ruharness-export` marker). Built there first and compared with the C program on the judge's three samples; nothing is written unless it agrees (exit 10 when not). A second export into the same folder replaces the first one's files. The ledger records where and under which name (`migration/export.json`): without `--to` or `--name` the next export uses them, and `state status` says where the program was written and whether a piece changed since. docs/SCHEMAS.md "`harness export`". |
+| `build --to <dir>` | The all-C program (`c/<name>`) and the program as it stands (`as-it-stands/<name>`), built as `inputs check` builds them, with each Rust piece's static library in `as-it-stands/lib/` in the order to link them, written into a folder of yours outside the project, so you can run your project's own tests on both. Compiles and links only; runs nothing. A second run into the same folder replaces only what the first wrote (a `.ruharness-build` marker). docs/topics/own-tests.md. |
 | `project map\|accept\|ask` | A whole C project's programs, files and held choices; `accept` writes a tool's `harness.toml`, trying the program to settle how it is run (`--run-with` to say it). docs/PROJECT-MAP-DESIGN.md. |
 | `perf init\|save\|run\|show` | The C against the Rust on your workloads (CPU time, instructions, memory), information only, in `migration/perf/`. Guide Part 11; docs/PERF-DESIGN.md. |
 | `detect` | Deterministic hazard detectors (macros, function pointers, unions/bitfields, setjmp/signals/threads, variadics, mutable globals, allocator ownership) into content-keyed findings; what the suite cannot see (pointer arithmetic, aliasing) stays a standing caveat. |
@@ -324,7 +326,7 @@ crates/harness-tui/     the cockpit: read model + events reader (a library) and 
 crates/harness-mcp/     the stdio MCP server (reuses harness-tui's library)
 devtools/               scripts for testing RuHarness itself: cockpit driver, map spike, guide gates
 devtools/screens/       the picture maker: draws docs/img/ (the pictures above) from the cockpit's real screen
-docs/                   FIRST-HOUR.md (the one-hour start), topics/ (seven short pages),
+docs/                   FIRST-HOUR.md (the one-hour start), topics/ (eight short pages),
                         SCHEMAS.md (normative ledger schemas), TESTING-GUIDE.md, TUTORIAL.md,
                         AGENT-BRIEFING.md; designs: TUI, CHAT-PANE, MCP, CLI-HARDENING, FEATURES,
                         FEATURES-PROBE-REDESIGN, PERF, PROJECT-MAP (+ -INVESTIGATION),

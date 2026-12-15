@@ -357,6 +357,10 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
 - `harness inputs check [--target DIR]` — the all-C program and the program as it stands on
   many inputs, in every way it is run; writes `<ledger>/inputs-check.json`, changes no status
   or verdict; exit 10 when a run differs. See "Many real inputs" below.
+- `harness build --to DIR [--target DIR]` — the all-C program and the program as it stands,
+  built as `inputs check` builds them, and each Rust piece's static library, written into a
+  folder outside the project; compiles and links only, changes no status or verdict. See
+  "`harness build --to`" below.
 - `harness doctor` — a check-up of this computer; no target, no lock, nothing written; exit 1
   when something a migration needs is missing. See "`harness doctor`" at the end.
 - `harness state status [--target DIR]` — the staleness detector: recomputes file
@@ -1468,6 +1472,7 @@ bump the version. Every value is the ledger's own, verbatim.
 | `awaiting` | `attempt` (null for triage), `path`, `resume` (the exact re-run command), `request_key` (the pending request's trace key, when the path names one) |
 | `inputs-progress` | `done`, `of` — runs of `inputs check` finished so far |
 | `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
+| `build` | `dir`, `name`, `c`, `as_it_stands`, `pieces`, `in_rust`, `fell_back`, `start_in_rust`, `libraries [{unit, file}]`, `made_elsewhere`, `behind`, `files`, `replaced` — once `harness build --to` wrote its folder (added 2026-12-15; "`harness build --to`") |
 | `doctor-check` | `name`, `state` (`ok` / `MISSING` / `note`), `required`, `words` — one per check of `harness doctor`, in order (added 2026-12-14) |
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
@@ -3995,6 +4000,107 @@ uses the folder only as its refusal's example, and never applies the name by its
 | `<ledger>/build/.export/**` | `export` (scratch) |
 | `<ledger>/export.json` | `export` |
 | `<dir>/**` listed in the marker, `<dir>/.ruharness-export` | `export` |
+
+## `harness build --to` (the two programs, for the project's own tests; 2026-12-15; additive)
+
+```
+harness build --to <dir> [--target …] [--tool …] [--json] [--adopt] [--allow-unsandboxed]
+```
+
+Builds the two programs `harness inputs check` builds, with the same code
+(`harness_oracle`'s shared build of the two programs): the all-C program, and the program as it
+stands (every accepted piece whose crate builds, in release mode, linked as its static library
+in place of its C; the rest C; once the piece holding `main` is accepted, the program cargo
+builds from its crate). It writes them, and every Rust piece's static library, into `<dir>`, so
+the person can run the project's own tests on both (docs/topics/own-tests.md). It compiles and
+links only: it runs nothing. It changes nothing in the project or its ledger but its scratch
+folder `<ledger>/build/.build-to/`; it takes the writer lock while it builds.
+
+**The layout.** `<name>` is the program's name as the tool runs it everywhere else
+(`harness_core::features::program_name`: the target's `[target] name` when it is a plain file
+name, else `program`; for a mapped tool that is its run name, by default the stem of its program
+file, `main` for cmark's `src/main.c`). `export`'s naming rule (which refuses `main`) is not used:
+these programs are run, not packaged.
+
+| File | What |
+|---|---|
+| `c/<name>` | the all-C program |
+| `as-it-stands/<name>` | the program as it stands |
+| `as-it-stands/lib/<file>` | each Rust piece's static library (`lib<crate>.a`, as cargo names it; a name an earlier library has is written `<unit>-<file>`) |
+| `.ruharness-build` | the marker |
+
+The libraries are listed, and linked by the tool, callers before the pieces they call (the
+plan's execution order, reversed): the order to give a linker. When the program's start is in
+Rust, its program is cargo's, which links the same crates as Rust libraries; the static
+libraries are still written, built as every check builds them.
+
+**Still built.** With no piece in Rust (`build: no piece is in Rust yet: the two programs are the
+same C`), with accepted pieces whose crate does not build now (each said, `<unit>'s Rust does
+not build now: its C is used (verify it to see why)`; none at all: `build: no piece's Rust
+builds now: the two programs are the same C (verify the pieces to see why)`), and with pieces
+whose checks were made elsewhere or are behind (said below; never refused, unlike `export`).
+
+**Refused, nothing written** (exit 1, an `error` event, one sentence with the way out): the
+whole-program check not configured (`inputs check`'s words); the program as it stands does
+not build or link (`the program as it stands does not build, so nothing was written: <the
+linker's or cargo's words>`); `<dir>` under `export`'s folder rules, the same code, in this
+command's words: inside the project (`<dir> is inside the project, where the harness reads
+every file: write them to a folder outside it`; `migration/` included), holding it, a link, a
+file, a path that cannot be made, not empty (`.DS_Store` aside) without a readable marker (`<dir>
+is not empty and holds no earlier harness build: write them to an empty folder, or to a new
+one`), or holding a file the earlier run did not list where this one writes (`<dir> holds
+c/<name>, which this build would write and the earlier harness build did not: move it away, or
+write them to another folder`). The folder is checked before anything is built; the last
+refusal comes after the build, before anything is written.
+
+**Written.** An earlier run's listed files are removed (a folder they leave empty too; a
+stranger's file stays), the new files copied in, the marker last. The lines:
+
+```
+build: removed the 3 files of the earlier build first          (a second run only)
+build: the C program: <dir>/c/<name>
+build: the program as it stands (18 of 19 pieces in Rust): <dir>/as-it-stands/<name>
+build: the Rust pieces as libraries, in the order to link them: <dir>/as-it-stands/lib/ (18 files)
+     1. libu_blocks_rs.a  (u-blocks)
+     …
+build: 18 pieces in Rust were last checked on another computer, before you adopted this folder: `harness verify --made-elsewhere --tool t-src-main` checks them here
+build: 1 piece in Rust is not yet checked on the program as it stands: `harness verify --behind --tool t-src-main` checks it
+build: to see whether your project's own tests pass on the Rust, run them with each of the two programs and compare: what passes with the first should pass with the second, and about as fast
+```
+
+Paths are absolute. `N of M pieces` counts the pieces in Rust in the program as it stands (the
+start once it is) of the plan's pieces; all of them reads `(all M pieces in Rust)`. The two
+re-check lines appear only when their count is not zero, counting only pieces in Rust in this
+build, picked as `verify --made-elsewhere` and `verify --behind` pick them. Progress lines
+before them are `inputs check`'s (`build: building the C program…`, …). With `--json` every
+line is a `message` event and one `build` event comes before the last line (the events table).
+
+### `<dir>/.ruharness-build` (`ruharness-build` v1, written by `build --to`)
+
+```json
+{
+  "schema": "ruharness-build",
+  "schema_version": 1,
+  "written_at": "2026-12-15T10:00:00Z",
+  "tool": "t-src-main",
+  "program": "main",
+  "link_order": [ "libu_blocks_rs.a", "…" ],
+  "files": [ "as-it-stands/lib/libu_blocks_rs.a", "…", "as-it-stands/main", "c/main" ]
+}
+```
+
+`tool` is `null` for a project's own `harness.toml`. `link_order` lists the library files in
+the order to link them. `files` lists every file written, relative to `<dir>`, sorted, the
+marker not listed; a marker that lists anything but plain relative paths, or is not this
+schema and version, is not read, and the folder is then refused. The next run removes exactly
+the listed files. Nothing in the ledger records the folder.
+
+### Writer table additions
+
+| File | Writer |
+|---|---|
+| `<ledger>/build/.build-to/**` | `build --to` (scratch) |
+| `<dir>/**` listed in the marker, `<dir>/.ruharness-build` | `build --to` |
 
 # A check-up of this computer: `harness doctor` (2026-12-14; additive)
 
