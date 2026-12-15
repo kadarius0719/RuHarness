@@ -1972,62 +1972,85 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   scans and plans by itself. The path becomes: open, Space y (map), Enter (build
   dialog; maps again), pick the program, Enter y (accept, then scan and plan),
   Space y (the plan run, to the written folder).
-  **THE START OF THE JOURNEY, THREE BUILDERS' WORK, MERGED ON THE BRANCH (2026-12-15
-  afternoon; b8f0273c set-up in one go, f75e8762 text that fits, 0b398f15 the
-  dialogs, 519daf81 my fixes where they meet; gate `w1` over core, oracle, cli, tui,
-  mcp RUNNING when this was written: read `$S/gates-w1.log`, push when green).**
-  What it is: a fresh cJSON reaches its plan in 6 presses (Space y Space Enter Space
-  y) where it took 12: after an Accept made in the cockpit, the tool opens and its
-  scan and plan run by themselves (`crates/harness-tui/src/app/setup.rs`; a failure
-  stops the chain and is shown); Space accepts the program under the cursor, else
-  the one program outside the folded groups, else "Pick the program to move: ↑↓ to
-  choose, then Space", and never unfolds a group; the title's counts agree with the
-  group rows; "The plan has 2 pieces now — c shows what changed"; the tool's Next
-  says the action ("Open u-cJSON, the one piece that can move"); no notices for
-  dot-folders; the project view opens on the accepted tool; "Wait — Map the project
-  is running". Fitting lives in `crates/harness-tui/src/view/fit.rs`: a line too
-  long gets its own shorter form or ends after a whole word with "…"; a list row
-  keeps its name whole and gives up its state first ("decide", "not scanned", then
-  only its mark). The dialogs: the accept runs with `--json` added at its spawn and
-  the cockpit reads the `whole-program-trial` event (not the printed sentence);
-  flags that leave the program printing nothing say so first ("nothing to compare
-  yet: …") and "Say how X is run" stays recommended; both dialogs reopen holding
-  what is in force (`project map --flags` replaces a statement of the simple shape
-  it writes, refuses any other); a `-I` folder that is not in the project is
-  refused, named. DECIDED BY ME ON REVIEW: that last rule lives in the shared flag
-  rules, so an existing statement naming a folder that is gone is refused at the
-  next map too (the person's two projects name only folders that are there: checked
-  by reading); the dialog's sentence leads with what follows ("on as you said, but
-  it compares nothing yet: run with --bogus, the program …"). LEFT OPEN: the trial
-  is not kept on disk, so after a restart the cockpit no longer knows that typed
-  flags compared nothing (the dialog still opens holding them); a statement that
-  came with a project and happens to have the simple shape would be replaced by the
-  dialog. NOT YET DONE ON THE MERGED BUILD: a real drive (run the picture maker's
-  journey scene, which the set-up builder rewrote without running; have a checker
-  drive the guide's steps 12.27 to 12.30 on liblzg, as was done for the dialogs),
-  then refresh `ruharness-bin`.
-  **AT OPUS BUILDERS NOW, both from 519daf81, in parallel, told to keep out of each
-  other's parts:** *"The journey's end says so"*: a done piece's Next is the tool's
-  next step, never "Nothing to do here — Migrate — run harness migrate …"; with the
-  chat off a step that needs a model says so in words, the command behind a key;
-  once every piece is in Rust the Next line leads only to the finish (real inputs,
-  then writing out; features and speed are extras) and the end reads "Done ✓ — your
-  program is in Rust, in <folder>" with no "press Space"; "All 8 steps done ✓" never
-  beside something owed; no "recommended: nothing to do"; "written by a model in
-  the chat" only where the record says it; a menu starts with what the piece needs;
-  the Program card never points at a folder that is not there (and what writing
-  does to a folder that exists). *"Re-check all, quieter dialogs"*: ONE ACTION
-  RE-CHECKS EVERY PIECE made elsewhere (36 presses for cmark's 18 today), reusing
-  the plan run's queue, a failure not stopping the others, one summing-up line, the
-  right step label; confirm dialogs without the "Command:" line (one key shows it,
-  home as `~`); the `i` card scrolls and never cuts its last line; the adopt
-  question in plain words; and the cockpit half of the offered revision (a menu
-  item on a piece with a "Worth knowing" line, mirroring how the Speed revision is
-  offered; to be left alone if the Speed revision is not an action there). WHEN
-  THEY REPORT: review each diff, cherry-pick, redraw the goldens
-  (`RUHARNESS_UPDATE_TUI_GOLDENS=1 cargo test -p harness-tui --lib`, then read the
-  diff), one gate, push, refresh `ruharness-bin`, RETAKE THE PICTURES (the cmark
-  scene should use the one re-check action), then ask the person to walk it.
+  **THE WHOLE JOURNEY IN THE COCKPIT, FIVE BUILDERS' WORK: ON MAIN (2026-12-15,
+  594566a9; gates `w1` and `w2` green: core 390, oracle 616, cli 194, tui 865, mcp 98
+  passed; then driven for real).**
+  THE START (b8f0273c, f75e8762, 0b398f15, 519daf81): a fresh cJSON reaches its plan
+  in 6 presses (Space y Space Enter Space y) where it took 12: after an Accept made
+  in the cockpit, the tool opens and its scan and plan run by themselves
+  (`crates/harness-tui/src/app/setup.rs`; a failure stops the chain and is shown);
+  Space accepts the program under the cursor, else the one program outside the
+  folded groups, else "Pick the program to move: ↑↓ to choose, then Space", and
+  never unfolds a group; the title's counts agree with the group rows; "The plan has
+  2 pieces now — c shows what changed"; the tool's Next says the action; no notices
+  for dot-folders; the project view opens on the accepted tool. Fitting lives in
+  `crates/harness-tui/src/view/fit.rs`: a line too long gets its own shorter form or
+  ends after a whole word with "…"; a list row keeps its name whole and gives up its
+  state first. The dialogs: the accept runs with `--json` added at its spawn and the
+  cockpit reads the `whole-program-trial` event; flags that leave the program
+  printing nothing say so first; both dialogs reopen holding what is in force
+  (`project map --flags` replaces a statement of the simple shape it writes, refuses
+  any other); a `-I` folder that is not in the project is refused, named (in the
+  shared flag rules, so an existing statement naming a folder that is gone is
+  refused at the next map too: my decision on review; the person's two projects
+  name only folders that are there).
+  THE END (68d4bb3e..76b7ff24 re-check and dialogs, 8a77a97d finished states,
+  594566a9): ONE ACTION RE-CHECKS EVERY PIECE checked on another computer ("Re-check
+  all 18 pieces on this computer", one confirmation, a failure does not stop the
+  others, one end line; `app/recheck_run.rs`, built like the plan run): cmark's 18
+  in 2 presses and about 2 minutes where it took 36 presses; confirm dialogs show
+  no command until `c`; the adopt question in plain words; a piece with a "Worth
+  knowing" line offers "Ask for a revision of this Rust — ask in chat" (the chat's
+  tool `harness_steer` takes `worth_knowing: true`; mirrors Make it faster); a done
+  piece's Next is the tool's next step; with the chat off a step that needs a model
+  says so in words ("it needs the chat, and the chat is off — to use it, quit (q)
+  and start the cockpit again without --no-chat") and the terminal command is only
+  on the `i` card; once every piece is in Rust the Next leads to the real-inputs
+  check, the write, then "Done ✓ — your program is in Rust, in <folder>" with no
+  "press Space" (features and speed are extras); the step line follows the Next
+  line ("The 8 steps ✓ · then: finish the program"); no "recommended: nothing to
+  do"; "from try a-98f8, written by claude-opus-5-5" only when the record says it;
+  a copied project's Program card no longer points at the original's folder (in the
+  cockpit only: `harness state status` and the command line's default still read
+  the copied record).
+  THE GUIDE WAS WALKED FOR REAL AFTER ALL THAT (an Opus checker; fd27e909 on the
+  branch): Part 12's command-line steps matched word for word; 35 lines of its
+  cockpit steps (12.23 to 12.35, 4.3, 4.11, 6.x, 9.4) and `docs/topics/cockpit.md`
+  were corrected to the real screen. Not reachable without a model: steps 4.4 to
+  4.13, Parts 9 and 11.6, the chat-on wordings.
+  **AT AN OPUS BUILDER NOW, from fd27e909 ("Fix what the guide walk found"):** (1) a
+  Next line that says "Say how t-unlzg is run … press Space" where Space does
+  nothing and the tool row's menu has lost the item (after `--bogus` typed from the
+  tool's screen; the Next line also lagged until a key was pressed); (2) after the
+  set-up chain `c` shows only the plan's words, the Accept's (with its trial) are
+  nowhere; (3) a finished piece's step line shows the next piece's "Test program ○";
+  (4) two counts on one screen ("0/3 in Rust" beside "src/ ✓0/4"; cmark "18 of 19"
+  beside "src/ ✓19/20"); (5) "Why not: the chat is off (--no-chat)" with no way
+  out; (6) small: the Help legend's "did not build" against the rows' "did not
+  compile", "◂ Back… project view" at 80 columns, the Needs-attention list
+  repeating one sentence under 18 pieces, "export" in a refused write's words, the
+  cursor left on the try's row after an Accept. WHEN IT REPORTS: review the diff,
+  cherry-pick, redraw the goldens (`RUHARNESS_UPDATE_TUI_GOLDENS=1 cargo test -p
+  harness-tui --lib`, read the diff), gate (`$S/gates5.sh`), drive (the picture
+  maker is the real drive), push, copy the built programs to `ruharness-bin`,
+  retake the pictures.
+  LEFT OPEN, NOT AT A BUILDER: the trial is not kept on disk (after a restart the
+  cockpit no longer knows that typed flags compared nothing); a build statement
+  that came with a project and happens to have the dialog's simple shape would be
+  replaced by the dialog; greyed menu items are not grey in the theme used when the
+  terminal does not say its background; `harness verify` has no one-command form
+  for pieces checked elsewhere (the cockpit queues one command per piece; `verify
+  --made-elsewhere` beside `--behind` would be a natural small addition); with the
+  chat off a piece's own step is greyed, so its menu leads with something else; on
+  the finished cJSON copy the project view says "4 programs · 50 in tests" where a
+  fresh map says "1 program · 53 in tests" (an older map's grouping: check).
+  **THE PICTURES, RETAKEN ON THIS BUILD (see the commit after this one):** the cmark
+  picture is now three frames of the judge at work (piece 4 of 18, piece 11, all 18
+  ticked); the journey's ending is every step by Space on the cockpit's own Next
+  line (re-check all, accept the revised try, re-check the piece built on it, real
+  inputs, write, "Done ✓"). The picture maker refuses a frame that shows a home
+  folder, which is how it caught the old "Command:" line. Retake after the builder
+  above lands (frame 6 shows a finished piece's step line).
   **THE TWO DIALOGS (builder B): ON MAIN (ae97da95, af569179, 16aae2dc).** `harness
   project map --flags "<text>"` writes the build statement from the map's own
   example and maps (refuses when one exists; removes what it wrote if the map then
