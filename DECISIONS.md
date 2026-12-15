@@ -6289,3 +6289,20 @@ have hit; this entry holds what was decided because of it.
   that links the library. A library's owner wants a Rust crate with the same C
   interface that their own tests link and pass; that end does not exist and is the
   design to make after this run.
+
+**As run (2026-12-14).** The run reached the end the same day, in four model answers
+(the test program twice, the library's Rust once, the program's start once), each
+written from the request alone with nothing compiled. The library's 3,206 lines came
+back as 103 KB of Rust that was green on the first answer: 79 exported names, 111,633
+bytes of test output identical to the C. The written-out folder builds with cargo
+alone and prints the same 873 bytes as the C built from the untouched clone.
+
+What the green does not say, recorded so it is not forgotten: the accepted Rust never
+gives memory back and keeps its state per thread, where the C frees and has one state
+per process. The model said why itself: cJSON hands its structs to callers, safe Rust
+cannot follow raw pointers, and the rule that keeps `unsafe` in a thin shim left it no
+other way. The judge runs one thread and has no leak check on a Mac, so it cannot see
+either. Decided: a green verdict will carry notes, in plain words, for the compromises
+the tool can recognise in the Rust it accepted; whether to forbid them, or to give such
+a piece a place where `unsafe` is allowed and counted, is a trade-off to put to the
+person with a real case in hand, and this is the case.
