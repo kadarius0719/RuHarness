@@ -1798,6 +1798,11 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     if other_try {
         return lines;
     }
+    // What its passed checks do not say: one line of short forms (the card,
+    // `i`, has the long ones). Not a state, so no colour.
+    if let Some(line) = worth_knowing_line(unit) {
+        lines.extend(wrapped(&line, width, Style::default()));
+    }
     if let Some((first, second)) = app.speed.unit_header(&unit.unit.id) {
         lines.extend(speed_header_rows(first, second, width));
     }
@@ -1884,6 +1889,18 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         lines.extend(wrapped(change, width, Style::default()));
     }
     lines
+}
+
+/// A piece's line of what its passed checks do not say, when its Rust in
+/// use has something ([`harness_core::worth_knowing`]): `Worth knowing:
+/// keeps some memory until the program ends; keeps some state per thread`.
+pub(crate) fn worth_knowing_line(unit: &UnitView) -> Option<String> {
+    (!unit.worth_knowing.is_empty()).then(|| {
+        format!(
+            "Worth knowing: {}",
+            harness_core::worth_knowing::short_words(&unit.worth_knowing)
+        )
+    })
 }
 
 /// The heading a unit's code sits under in its View.
@@ -7854,6 +7871,8 @@ pub(crate) mod tests {
     /// One word per thing: the harness's own names never on screen (§9.8,
     /// 2026-12-02).
     mod words;
+    /// What a finished piece's passed checks do not say (2026-12-14).
+    mod worth_knowing;
     use crate::app::{Act, Command, Purpose, RunLine, RunPanel};
     use crate::files::{Cause, FileInfo, FunctionInfo, Origin};
     use crate::narrate::Narrator;

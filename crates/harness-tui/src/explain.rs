@@ -1082,6 +1082,9 @@ fn unit(app: &App, id: &str) -> Explained {
             card.push(
                 "The C: stays as it is; the judge builds both and compares their outputs.".into(),
             );
+            if let Some(line) = worth_knowing_card_line(u) {
+                card.push(line);
+            }
         }
         None if !u.attempts.is_empty() => card.push(format!(
             "Its tries: {}; none is its Rust yet.",
@@ -1181,6 +1184,19 @@ pub fn within_budget_words(app: &App, id: &str) -> Option<String> {
     ))
 }
 
+/// The card's line of what a piece's passed checks do not say: `Worth
+/// knowing:` and the long forms with their places, then the closing
+/// sentence ([`harness_core::worth_knowing::long_lines`]); `None` when its
+/// Rust in use has nothing.
+pub(crate) fn worth_knowing_card_line(u: &UnitView) -> Option<String> {
+    (!u.worth_knowing.is_empty()).then(|| {
+        format!(
+            "Worth knowing: {}",
+            harness_core::worth_knowing::long_lines(&u.worth_knowing).join(" ")
+        )
+    })
+}
+
 /// Where the unit's Rust came from, in words: "written by try a-fbbe
 /// (asked in chat)".
 /// `None` when no record says.
@@ -1277,6 +1293,9 @@ fn crate_row(app: &App, id: &str) -> Explained {
          the features' and Speed's own builds."
             .into(),
     ];
+    if let Some(line) = worth_knowing_card_line(u) {
+        card.push(line);
+    }
     if let Some(s) = state_of(app, id) {
         if needs_override(s) {
             card.push(OVERRIDE_WORDS.into());

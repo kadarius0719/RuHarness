@@ -264,6 +264,9 @@ pub struct CardContext {
     pub gone: Option<(String, String)>,
     /// The pieces changed since the write.
     pub changed: Vec<String>,
+    /// The pieces whose Rust in use has something worth knowing
+    /// ([`harness_core::worth_knowing`]), in the plan's order.
+    pub worth_knowing: Vec<String>,
 }
 
 /// A card line.
@@ -274,8 +277,50 @@ fn line(text: impl Into<String>, tone: Tone) -> CardLine {
     }
 }
 
-/// The card's lines, by state.
+/// Most pieces the card names as having something worth knowing.
+pub const SHOWN_WORTH_KNOWING: usize = 3;
+
+/// The finished program's line of the pieces whose Rust has something
+/// worth knowing: `2 pieces have something worth knowing: u-a and u-b —
+/// select one to see what.` (three named at most, then `and N more`);
+/// `None` when none has.
+pub fn worth_knowing_words(units: &[String]) -> Option<String> {
+    let n = units.len();
+    let shown: Vec<&str> = units
+        .iter()
+        .take(SHOWN_WORTH_KNOWING)
+        .map(String::as_str)
+        .collect();
+    let more = n.saturating_sub(SHOWN_WORTH_KNOWING);
+    let named = match shown.split_last() {
+        None => return None,
+        Some((last, rest)) if more > 0 => {
+            format!("{}, {last} and {more} more", rest.join(", "))
+        }
+        Some((last, [])) => (*last).to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(if n == 1 {
+        format!("1 piece has something worth knowing: {named} — select it to see what.")
+    } else {
+        format!("{n} pieces have something worth knowing: {named} — select one to see what.")
+    })
+}
+
+/// The card's lines, by state; once the program is finished, the pieces
+/// with something worth knowing last.
 pub fn card(row: Row, cx: &CardContext) -> Vec<CardLine> {
+    let mut out = card_by_state(row, cx);
+    if row != Row::NotYet {
+        if let Some(words) = worth_knowing_words(&cx.worth_knowing) {
+            out.push(line(words, Tone::Plain));
+        }
+    }
+    out
+}
+
+/// The card's lines of its state.
+fn card_by_state(row: Row, cx: &CardContext) -> Vec<CardLine> {
     match row {
         Row::NotYet => vec![
             line(

@@ -311,6 +311,13 @@ impl App {
             date,
             gone: read.gone().map(|r| (path(&r.to), r.date().to_string())),
             changed: read.changed().map(<[String]>::to_vec).unwrap_or_default(),
+            worth_knowing: self
+                .snapshot
+                .units
+                .iter()
+                .filter(|u| !u.worth_knowing.is_empty())
+                .map(|u| u.unit.id.clone())
+                .collect(),
         }
     }
 

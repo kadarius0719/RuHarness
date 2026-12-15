@@ -59,7 +59,7 @@ verify: worth knowing: The judge compares the C and the Rust from outside, so it
 
 Two things are looked for today: memory kept until the program ends (`Box::leak`, a `.leak()` call, `mem::forget`, `ManuallyDrop`), and state kept once per thread (`thread_local!`). Only code counts: a comment or a string that names them is not a finding. The places say where to look; how many there are says nothing about how much memory is kept (one `Box::leak` in a loop keeps everything).
 
-The piece stays green: the exit code, its status and its verdict are what they would be without the note, and nothing is stored (the notes are read from the Rust each time). `verify`, a green `migrate` (accepted or not) and `promote` say them. Whether it matters is yours to judge: cJSON's first Rust kept every node and buffer for good, and asked again with a note saying so, the model gave most of it back in one answer.
+The piece stays green: the exit code, its status and its verdict are what they would be without the note, and nothing is stored (the notes are read from the Rust each time). `verify`, a green `migrate` (accepted or not) and `promote` say them. In the cockpit, a finished piece says it in one line under Where it stands (`Worth knowing: keeps some memory until the program ends`), its card (`i`) gives the long form with the places, and once every piece is in Rust the Program row's View says how many pieces have something worth knowing and names up to three. Whether it matters is yours to judge: cJSON's first Rust kept every node and buffer for good, and asked again with a note saying so, the model gave most of it back in one answer.
 
 ## Many real inputs
 

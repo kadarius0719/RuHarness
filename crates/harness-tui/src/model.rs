@@ -254,6 +254,11 @@ pub struct UnitView {
     /// use (the crate's `src/tables.rs`, [`tables_in`]). `None` when the
     /// crate has no such file (or no crate).
     pub tables: Option<TablesInUse>,
+    /// What its Rust in use holds that its passed checks do not say
+    /// ([`harness_core::worth_knowing`]): read from its crate when the
+    /// project is read, for a piece accepted in Rust (verified or merged,
+    /// its crate present); empty for every other piece. Never stored.
+    pub worth_knowing: Vec<harness_core::worth_knowing::Note>,
     /// For the piece holding the program's `main` only: what stands in the
     /// way of its moving, read when the project is loaded (DECISIONS
     /// 2026-12-13, "The program's start in Rust"). `None` for every other
@@ -1075,6 +1080,16 @@ fn unit_view(
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),
+        worth_knowing: crate_dir
+            .as_deref()
+            .filter(|_| {
+                matches!(
+                    unit.status,
+                    harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
+                )
+            })
+            .map(harness_core::worth_knowing::notes_in_crate)
+            .unwrap_or_default(),
         program: if unit.holds_main() {
             Some(ProgramStart {
                 still_c: harness_core::program::still_c(ledger, plan, unit)?,
