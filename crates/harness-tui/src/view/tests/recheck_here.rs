@@ -90,8 +90,16 @@ fn the_tool_row_offers_one_recheck_of_every_piece_made_elsewhere() {
     let (app, ids) = made_elsewhere("recheck-here-one", 1);
     assert_eq!(app.recheck_here_offered(), 0);
     let next = app.next_step().expect("a Next step");
-    assert!(next.text.starts_with(&format!("{} needs attention", ids[0])), "{}", next.text);
-    assert!(!app.menu_items().iter().any(|i| i.action == Action::RecheckHere));
+    assert!(
+        next.text
+            .starts_with(&format!("{} needs attention", ids[0])),
+        "{}",
+        next.text
+    );
+    assert!(!app
+        .menu_items()
+        .iter()
+        .any(|i| i.action == Action::RecheckHere));
 }
 
 /// Space on the tool row: one dialog that says what it does and what it

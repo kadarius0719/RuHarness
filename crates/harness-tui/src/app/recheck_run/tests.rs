@@ -27,7 +27,9 @@ fn zopfli(tag: &str) -> (App, String, Vec<String>) {
 
 fn run_of(ids: &[&str]) -> RecheckRun {
     RecheckRun::new(
-        ids.iter().map(|i| (i.to_string(), "d".to_string())).collect(),
+        ids.iter()
+            .map(|i| (i.to_string(), "d".to_string()))
+            .collect(),
         Instant::now(),
     )
 }
@@ -38,7 +40,12 @@ fn run_of(ids: &[&str]) -> RecheckRun {
 fn the_queue_follows_the_plans_order() {
     let (mut app, _, order) = zopfli("recheck-run-order");
     for id in order.iter().rev().take(3) {
-        let i = app.snapshot.units.iter().position(|u| &u.unit.id == id).unwrap();
+        let i = app
+            .snapshot
+            .units
+            .iter()
+            .position(|u| &u.unit.id == id)
+            .unwrap();
         app.files.units[i].state = UnitState::Attention(Cause::MadeElsewhere { unit: id.clone() });
     }
     let want: Vec<String> = order.iter().rev().take(3).rev().cloned().collect();
@@ -79,7 +86,10 @@ fn the_end_line_sums_up_in_one_line() {
     }
     run.at = 3;
     let line = run.end_line(now);
-    assert!(line.starts_with("3 pieces checked ✓ on this computer ("), "{line}");
+    assert!(
+        line.starts_with("3 pieces checked ✓ on this computer ("),
+        "{line}"
+    );
     run.done[1].1 = Outcome::Failed("its check was red".into());
     assert_eq!(
         run.end_line(now),

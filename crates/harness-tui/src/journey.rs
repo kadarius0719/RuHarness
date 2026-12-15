@@ -413,7 +413,9 @@ impl App {
                 // re-check here.
                 if matches!(
                     self.files.units.get(u).map(|i| &i.state),
-                    Some(UnitState::Attention(crate::files::Cause::MadeElsewhere { .. }))
+                    Some(UnitState::Attention(
+                        crate::files::Cause::MadeElsewhere { .. }
+                    ))
                 ) {
                     line = line.recheck_here();
                 }

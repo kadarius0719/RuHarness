@@ -285,7 +285,12 @@ fn card_rows(screen: &str) -> Vec<String> {
         .position(|l| l.iter().collect::<String>().contains(&title))
         .expect("the card's title row");
     let left = lines[top].iter().position(|c| *c == '┌').unwrap();
-    let right = left + 1 + lines[top][left + 1..].iter().position(|c| *c == '┐').unwrap();
+    let right = left
+        + 1
+        + lines[top][left + 1..]
+            .iter()
+            .position(|c| *c == '┐')
+            .unwrap();
     let mut rows = Vec::new();
     for l in &lines[top + 1..] {
         if l.get(left) != Some(&'│') {
