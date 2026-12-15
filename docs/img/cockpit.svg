@@ -79,67 +79,48 @@
 <text x="70.8" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="289.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">u-houdini_html_u</text>
 <text x="297.6" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="289.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">u-houdini_html_e</text>
-<text x="457.2" y="289.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c4">· src/houdini_html_e.c</text>
+<text x="314.4" y="289.32" textLength="352.8" lengthAdjust="spacingAndGlyphs" class="c2">15 pieces were checked on another computer</text>
 <text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="307.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c2">u-inlines-references</text>
-<text x="314.4" y="307.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
+<text x="314.4" y="307.32" textLength="529.2" lengthAdjust="spacingAndGlyphs" class="c2">u-houdini_html_e, u-node, u-iterator, u-scanners, u-html and 10</text>
 <text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="325.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-blocks</text>
 <text x="180" y="325.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="325.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
+<text x="314.4" y="325.32" textLength="369.6" lengthAdjust="spacingAndGlyphs" class="c2">more — being re-checked on this computer now</text>
 <text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="343.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cmark</text>
 <text x="180" y="343.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="297.6" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-node</text>
-<text x="373.2" y="343.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">· src/node.c</text>
 <text x="54" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="361.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-render</text>
 <text x="180" y="361.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="361.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
 <text x="54" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="379.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">u-commonmark</text>
-<text x="314.4" y="379.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="54" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="397.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-latex</text>
 <text x="180" y="397.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="297.6" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="397.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-iterator</text>
-<text x="406.8" y="397.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c4">· src/iterator.c</text>
 <text x="54" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="415.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">u-man</text>
 <text x="180" y="415.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="415.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
 <text x="54" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="433.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">u-xml</text>
 <text x="180" y="433.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="433.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="70.8" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">◈</text>
 <text x="87.6" y="451.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-main</text>
 <text x="213.6" y="451.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">ready</text>
-<text x="297.6" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="451.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-scanners</text>
-<text x="406.8" y="451.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c4">· src/scanners.c</text>
 <text x="54" y="469.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
 <text x="129.6" y="469.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">(none yet)</text>
-<text x="314.4" y="469.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
 <text x="54" y="487.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
 <text x="104.4" y="487.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">— not set up</text>
-<text x="314.4" y="487.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="54" y="505.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
 <text x="112.8" y="505.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">— not run</text>
-<text x="297.6" y="505.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="505.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-html</text>
-<text x="373.2" y="505.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">· src/html.c</text>
 <text x="20.4" y="541.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⠙</text>
 <text x="37.2" y="541.32" textLength="386.4" lengthAdjust="spacingAndGlyphs" class="c6">Re-check u-houdini_html_e: Running the judge……</text>
 <text x="667.2" y="541.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c2 b">[Cancel x] [Details c]</text>
@@ -225,82 +206,62 @@
 <text x="70.8" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
 <text x="87.6" y="235.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">u-scanners</text>
 <text x="222" y="235.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
-<text x="280.8" y="235.32" textLength="319.2" lengthAdjust="spacingAndGlyphs" class="c7">Busy: re-checking u-inlines-references</text>
 <text x="54" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
 <text x="87.6" y="253.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-html</text>
 <text x="222" y="253.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
+<text x="280.8" y="253.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Needs attention:</text>
 <text x="54" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
 <text x="87.6" y="271.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-utf8</text>
 <text x="222" y="271.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c6">done</text>
-<text x="280.8" y="271.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2 b">Needs attention:</text>
+<text x="297.6" y="271.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
+<text x="314.4" y="271.32" textLength="344.4" lengthAdjust="spacingAndGlyphs" class="c2">8 pieces were checked on another computer</text>
 <text x="54" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
 <text x="87.6" y="289.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c2">u-houdini_html_u</text>
-<text x="297.6" y="289.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="289.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c2">u-inlines-references</text>
-<text x="490.8" y="289.32" textLength="277.2" lengthAdjust="spacingAndGlyphs" class="c4">· src/inlines.c, src/references.c</text>
+<text x="314.4" y="289.32" textLength="529.2" lengthAdjust="spacingAndGlyphs" class="c2">u-inlines-references, u-blocks, u-cmark, u-render, u-commonmark</text>
 <text x="54" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="307.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c2">u-inlines-references</text>
-<text x="314.4" y="307.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
+<text x="314.4" y="307.32" textLength="420" lengthAdjust="spacingAndGlyphs" class="c2">and 3 more — being re-checked on this computer now</text>
 <text x="54" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="325.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-blocks</text>
 <text x="180" y="325.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="325.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="54" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="343.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cmark</text>
 <text x="180" y="343.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="297.6" y="343.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="343.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-blocks</text>
-<text x="390" y="343.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c4">· src/blocks.c</text>
 <text x="54" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="361.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="361.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-render</text>
 <text x="180" y="361.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="361.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
 <text x="54" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="379.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="379.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">u-commonmark</text>
-<text x="314.4" y="379.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="54" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="397.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-latex</text>
 <text x="180" y="397.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="297.6" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="397.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">u-cmark</text>
-<text x="381.6" y="397.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c4">· src/cmark.c</text>
 <text x="54" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="415.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="415.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">u-man</text>
 <text x="180" y="415.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="415.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
 <text x="54" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">▸</text>
 <text x="70.8" y="433.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
 <text x="87.6" y="433.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">u-xml</text>
 <text x="180" y="433.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c6">attention</text>
-<text x="314.4" y="433.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="70.8" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">◈</text>
 <text x="87.6" y="451.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">u-main</text>
 <text x="213.6" y="451.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c6">ready</text>
-<text x="297.6" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="451.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">u-render</text>
-<text x="390" y="451.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c4">· src/render.c</text>
 <text x="54" y="469.32" textLength="67.2" lengthAdjust="spacingAndGlyphs" class="c2">Features</text>
 <text x="129.6" y="469.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c4">(none yet)</text>
-<text x="314.4" y="469.32" textLength="504" lengthAdjust="spacingAndGlyphs" class="c2">its last check was not made on this computer — Re-check with</text>
 <text x="54" y="487.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Speed</text>
 <text x="104.4" y="487.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c4">— not set up</text>
-<text x="314.4" y="487.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c2">the judge</text>
 <text x="54" y="505.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c1 b">Inputs</text>
 <text x="112.8" y="505.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">— not run</text>
-<text x="297.6" y="505.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c7">⚠</text>
-<text x="314.4" y="505.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c2">u-commonmark</text>
-<text x="423.6" y="505.32" textLength="151.2" lengthAdjust="spacingAndGlyphs" class="c4">· src/commonmark.c</text>
-<text x="20.4" y="541.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⠹</text>
+<text x="20.4" y="541.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c6">⠙</text>
 <text x="37.2" y="541.32" textLength="420" lengthAdjust="spacingAndGlyphs" class="c6">Re-check u-inlines-references: Running the judge……</text>
 <text x="667.2" y="541.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c2 b">[Cancel x] [Details c]</text>
 <text x="20.4" y="559.32" textLength="462" lengthAdjust="spacingAndGlyphs" class="c2 b">Re-checking: piece 11 of 18 — u-inlines-references · 10</text>
@@ -436,7 +397,7 @@
 <text x="112.8" y="505.32" textLength="75.6" lengthAdjust="spacingAndGlyphs" class="c4">— not run</text>
 <text x="20.4" y="541.32" textLength="252" lengthAdjust="spacingAndGlyphs" class="c5">Ready. Last: 18 pieces checked</text>
 <text x="280.8" y="541.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">✓</text>
-<text x="297.6" y="541.32" textLength="235.2" lengthAdjust="spacingAndGlyphs" class="c5">on this computer (2 min 2 s)</text>
+<text x="297.6" y="541.32" textLength="235.2" lengthAdjust="spacingAndGlyphs" class="c5">on this computer (2 min 7 s)</text>
 <text x="759.6" y="541.32" textLength="92.4" lengthAdjust="spacingAndGlyphs" class="c2 b">[Details c]</text>
 <text x="20.4" y="559.32" textLength="680.4" lengthAdjust="spacingAndGlyphs" class="c6">t-src-main is one program of the project; 18 of the 19 that can move are in Rust.</text>
 <text x="20.4" y="577.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2 b">Space</text>

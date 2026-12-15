@@ -38,8 +38,9 @@ wait       "Pieces (2)" --timeout 300
 snap       "5 · Planned by itself: the C cut into pieces, the program's start last" --hint y
 stop
 
-# --- The same project after the whole journey. From here every step is the
-# cockpit's own Next line: Space, then y.
+# --- The same project after the whole journey (--project done=DIR: both
+# pieces in Rust, nothing checked on this computer yet, not written out).
+# From here every step is the cockpit's own Next line: Space, then y.
 home                            # paths the cockpit shows as ~/… stay neutral
 copy       done cjson
 start
@@ -55,20 +56,9 @@ key        Space
 wait       "on this computer?"
 type       y
 wait       "2 pieces checked ✓" --timeout 900
-# A revision the judge already passed waits for its Accept (it gives back
-# the memory the first Rust kept): accepted, and the piece built on it is
-# checked again.
-key        Space
-wait       "Accept  y"
-type       y
-wait       "the 1 piece not yet checked" --timeout 600   # one line of a wrapped Next
-key        Space
-wait       "Cancel  Esc"
-type       y
-wait       "Check the whole program on real inputs" --timeout 600
+wait       "Check the whole program on real inputs" --timeout 120
 key        Up 20                # to the top row, wherever the cursor was left
 key        Down 3               # back row, tool, Pieces, then the library's piece
-key        Left                 # fold its tries away
 wait       "79 exported functions"
 snap       "6 · Every piece in Rust and checked; a passed piece still says what is worth knowing" --hint Space
 

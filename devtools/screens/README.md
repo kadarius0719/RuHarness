@@ -12,14 +12,20 @@ standard library only; nothing to install.
 python3 -I devtools/screens/make.py \
   --bin ~/path/to/built/programs \
   --project new=~/path/to/cJSON \
-  --project done=~/path/to/cjson-map \
+  --project done=~/path/to/cjson-done \
+  --project cmark=~/path/to/cmark-copy \
   --work target/screens-work
 ```
 
 - `--bin`: the folder holding the built `harness` and `harness-tui`.
 - `--project new=`: cJSON as cloned, never opened by the tool.
-  `--project done=`: the same project after the whole journey (tool `t-test`, both pieces in Rust,
-  the program written out). Neither is opened in place: each run works on fresh copies.
+  `--project done=`: the same project with tool `t-test` and both pieces in Rust, each with its
+  one green try, copied without its `target` and `build` folders and without the two records
+  the ending makes (`migration/tools/t-test/inputs-check.json` and `export.json`): the scene
+  re-checks the pieces, checks the real inputs and writes the program out itself.
+  Neither is opened in place: each run works on fresh copies.
+  `--project cmark=`: a copy of a cmark project with 18 of its 19 pieces in Rust (the first
+  picture: the judge re-checking them one after another).
 - `--work`: a scratch folder: the copies, their own trust file, every frame as its own still
   (`frames/`), and each snapshot as text.
 - `--out` (default `docs/img`), `--only journey cockpit` to make some.
