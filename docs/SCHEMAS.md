@@ -2276,10 +2276,22 @@ next map.
 
 ## `harness project map` (docs/PROJECT-MAP-DESIGN.md §3.3, §3.6, §3.8, §5 step b)
 
-`harness project map --target DIR [--configuration NAME] [--json] [--adopt]
+`harness project map --target DIR [--configuration NAME | --flags FLAGS] [--json] [--adopt]
 [--allow-unsandboxed]` maps the whole project at `DIR` (every folder; `migration/` and
 dot-folders pruned), under the configuration of `migration/map/config.toml` (or a guess),
-runs the link checks, writes `migration/map/project-map.json` and shows it. It takes the
+runs the link checks, writes `migration/map/project-map.json` and shows it. `--flags FLAGS`
+first writes `migration/map/config.toml`, under the project lock: the example a guessed map
+prints (one `[[configuration]]`, its `name` and `from` from the build files found), with
+`flags` set to the words of `FLAGS` split on blanks, as `project accept --run-with` splits
+its flags (`--flags ""` is `flags = []`). The words pass the configuration's own checks
+first; a refused flag (exit 1) names every refused word and writes nothing, and so does an
+existing `config.toml`, whatever it holds (it is changed there, or removed first). The file
+written is the person's statement, never one that came with the project (the adoption file
+records it so, and records the root as made on this computer when it was not yet). A map that
+does not finish removes the file it wrote. One `--flags` line comes before the map's screen:
+`project map: wrote migration/map/config.toml (configuration NAME, flags …|no flags); mapping
+under it`. `--flags` and `--configuration` together are a usage error (exit 2): the file
+written holds one configuration. It takes the
 **project lock** `migration/map/.lock` (the ledger's lock type, so another holder is the
 usual "ledger is locked by another harness command" sentence), and on a folder-form project
 (a root `harness.toml`) that target's ledger lock too, in that order. The first map writes

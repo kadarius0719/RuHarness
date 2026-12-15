@@ -782,6 +782,14 @@ pub(crate) fn map_in(
     })
 }
 
+/// The build files of the project at `root` (canonical), by name, relative
+/// to it and sorted: what the map's build evidence lists, found by the same
+/// count-only pass, for a build statement made before any map
+/// ([`config::example_from`]).
+pub fn build_files(root: &Path) -> Vec<String> {
+    other_files(root, root).build_files
+}
+
 /// What the count-only pass over every other file found.
 struct Others {
     set_aside: Vec<SetAside>,

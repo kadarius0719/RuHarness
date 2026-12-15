@@ -35,10 +35,16 @@ use std::path::{Path, PathBuf};
 /// found; a cap hit — the file facts are still written; no sandbox unless
 /// allowed; a root that is or holds the home folder or the cargo or rustup
 /// home; a ledger made elsewhere not adopted; the lock held).
+///
+/// With `flags` (`--flags`), the build statement `migration/map/config.toml`
+/// is written first, from the example the map proposes with these flags,
+/// then the project is mapped under it: refused, nothing written, when the
+/// file exists or a flag is outside the configuration's rules.
 pub(crate) fn cmd_map(
     target: PathBuf,
     allow_unsandboxed: bool,
     configuration: Option<String>,
+    flags: Option<String>,
     all: bool,
 ) -> Result<u8> {
     if !target.is_dir() {
@@ -62,7 +68,7 @@ pub(crate) fn cmd_map(
         );
     }
     let had_migration = std::fs::symlink_metadata(root.join(MIGRATION_DIR)).is_ok();
-    let result = map_locked(&root, configuration, all);
+    let result = map_locked(&root, configuration, flags.as_deref(), all);
     if result.is_err() && !had_migration {
         // A refusal leaves nothing this run created but what it wrote on
         // purpose (a map cut short at a limit keeps its file facts).
@@ -89,7 +95,12 @@ fn undo_created(root: &Path) {
 /// The map under the project lock (and a folder-form target's ledger
 /// lock), written and shown: with `all`, every program and file; without,
 /// the project's own tests, examples and benchmarks one line each.
-fn map_locked(root: &Path, configuration: Option<String>, all: bool) -> Result<u8> {
+fn map_locked(
+    root: &Path,
+    configuration: Option<String>,
+    flags: Option<&str>,
+    all: bool,
+) -> Result<u8> {
     // The project lock, then a folder-form target's ledger lock (§3.7).
     let _project = WriterLock::acquire_project(root, "project map")?;
     let _ledger = if root.join("harness.toml").is_file() {
@@ -97,6 +108,63 @@ fn map_locked(root: &Path, configuration: Option<String>, all: bool) -> Result<u
     } else {
         None
     };
+    let Some(raw) = flags else {
+        return map_under_lock(root, configuration, all);
+    };
+    let wrote = state_build(root, raw)?;
+    let result = map_under_lock(root, configuration, all);
+    if result.is_err() {
+        // The statement goes with a map that did not finish: the next run
+        // with --flags starts from where this one did.
+        let _ = std::fs::remove_file(&wrote);
+    }
+    result
+}
+
+/// `--flags`: write the build statement the map proposes, with the words of
+/// `raw` as its flags, after checking them by the configuration's own
+/// rules; refused, nothing written, when a statement exists. Returns the
+/// file written.
+fn state_build(root: &Path, raw: &str) -> Result<PathBuf> {
+    use projectmap::config::{self, CONFIG_FILE};
+    use std::io::Write;
+    let path = root.join(CONFIG_FILE);
+    if std::fs::symlink_metadata(&path).is_ok() {
+        bail!(
+            "{CONFIG_FILE} already states how the project is built, so --flags writes nothing: \
+             change the flags there, or remove the file and run this again"
+        );
+    }
+    let words = projectmap::accept::flag_words(raw);
+    config::check_flags(root, &words).map_err(|why| {
+        anyhow::anyhow!("--flags: {why}; nothing was written and the project was not mapped")
+    })?;
+    let from = config::example_from(&projectmap::build_files(root));
+    let text = config::statement(from, &words);
+    // The statement passes the file's own check before it is written.
+    config::check_text(root, &text).map_err(|why| anyhow::anyhow!("--flags: {why}"))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    // The person's statement, never one that came with the project.
+    harness_core::adopt::record_stated_config(root)?;
+    let flags = if words.is_empty() {
+        "no flags".to_string()
+    } else {
+        format!("flags {}", safe_line(&words.join(" ")))
+    };
+    out(format!(
+        "project map: wrote {CONFIG_FILE} (configuration {}, {flags}); mapping under it",
+        if from == "stated" { "plain" } else { from }
+    ));
+    Ok(path)
+}
+
+/// The map itself, the locks held.
+fn map_under_lock(root: &Path, configuration: Option<String>, all: bool) -> Result<u8> {
     let options = MapOptions {
         configuration,
         ..MapOptions::default()

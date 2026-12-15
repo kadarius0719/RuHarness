@@ -287,9 +287,9 @@ pub struct Request {
 /// whole-program check's own rule ([`crate::whole_program_flags`]): `Err`
 /// is the refusal, one sentence with the way out.
 pub fn run_with_flags(raw: &str) -> Result<Vec<String>, String> {
-    let entries: Vec<toml::Value> = raw
-        .split_whitespace()
-        .map(|f| toml::Value::String(f.to_string()))
+    let entries: Vec<toml::Value> = flag_words(raw)
+        .into_iter()
+        .map(toml::Value::String)
         .collect();
     crate::whole_program_flags(&entries).map_err(|problem| {
         format!(
@@ -299,6 +299,12 @@ pub fn run_with_flags(raw: &str) -> Result<Vec<String>, String> {
             safe_line(&problem)
         )
     })
+}
+
+/// Flags typed as one value, split into words on blanks: the rule of
+/// `--run-with` and of `project map --flags` (`""` is no flags; no quoting).
+pub fn flag_words(raw: &str) -> Vec<String> {
+    raw.split_whitespace().map(str::to_string).collect()
 }
 
 /// How `accept` settles the whole-program check of a program.

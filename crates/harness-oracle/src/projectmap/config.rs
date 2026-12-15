@@ -245,10 +245,21 @@ pub fn example_from(build_files: &[String]) -> &'static str {
 /// goes in it — four lines, each ending in a newline. `project map` prints
 /// it; the cockpit's "Write the build configuration" starts from it.
 pub fn example(from: &str) -> String {
+    statement(from, &[])
+}
+
+/// The build statement `project map --flags` writes: [`example`] with
+/// `flags` in its list (each a TOML string; none is the example itself).
+pub fn statement(from: &str, flags: &[String]) -> String {
     let name = if from == "stated" { "plain" } else { from };
+    let list = flags
+        .iter()
+        .map(|f| toml::Value::String(f.clone()).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
-        "[[configuration]]\nname = \"{name}\"\nfrom = \"{from}\"\nflags = []  # the -I and -D \
-         flags the build passes, each joined, like \"-Isrc/include\"\n"
+        "[[configuration]]\nname = \"{name}\"\nfrom = \"{from}\"\nflags = [{list}]  # the -I and \
+         -D flags the build passes, each joined, like \"-Isrc/include\"\n"
     )
 }
 

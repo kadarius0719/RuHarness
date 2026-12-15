@@ -589,6 +589,17 @@ enum ProjectCmd {
         /// (needed when it holds several)
         #[arg(long, value_name = "NAME")]
         configuration: Option<String>,
+        /// State how the project is built, then map, in one run: writes
+        /// migration/map/config.toml with these compiler flags as one
+        /// value, split on blanks (--flags "-DNAME -Iinclude"; --flags ""
+        /// when the build passes none). Refused when that file exists
+        #[arg(
+            long,
+            value_name = "FLAGS",
+            allow_hyphen_values = true,
+            conflicts_with = "configuration"
+        )]
+        flags: Option<String>,
         /// Print every program and file: the programs in the project's
         /// test, example and benchmark folders too (by default each of
         /// those groups is one line; --json and the map file hold all)
@@ -955,9 +966,10 @@ fn run(cmd: Cmd) -> Result<u8> {
                     target,
                     allow_unsandboxed,
                     configuration,
+                    flags,
                     all,
                 },
-        } => project::cmd_map(target, allow_unsandboxed, configuration, all),
+        } => project::cmd_map(target, allow_unsandboxed, configuration, flags, all),
         Cmd::Project {
             cmd:
                 ProjectCmd::Accept {

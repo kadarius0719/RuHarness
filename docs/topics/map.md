@@ -37,6 +37,15 @@ flags = ["-O3", "-Isrc/include"]
 
 Until you write it, the map compiles under a guess with no flags, and nothing can be accepted: a guess may hide the very errors that matter. A flag the harness does not pass, such as `-Wall`, is refused with its reason. `harness project ask --build` asks a model to propose the file.
 
+When the build only passes flags, or none at all, there is no file to edit: give them to the map and it writes the file and maps in one run.
+
+```bash
+harness project map --flags ""                    # the build passes no flags
+harness project map --flags "-DNDEBUG -Isrc/include"
+```
+
+The file it writes is the example the map prints, with these flags (split on blanks). A flag outside the rules above is refused and nothing is written; so is `--flags` when the file already exists (change it there, or remove it first). In the cockpit the same step is a small dialog, **How is this project built?**: type the flags, or leave the line empty, and press `Enter`; `e` on the empty line opens the file in your editor instead.
+
 ## Accept, tool and target
 
 `harness project accept t-lzg` checks that the map still matches the files, links the program once more with your picks (`--keep d1=d1.2` names the file to keep), and writes `migration/tools/t-lzg/harness.toml`. That file **is** the acceptance: you never write it by hand. A **tool** is an accepted program, which then plays the target's part (the target being the C project being migrated): it gets its own **ledger** (record folder) in `migration/tools/<id>/`, and every command names it with `--tool t-lzg` where a target is named with `--target`. A command without `--target` works on the folder you are in.

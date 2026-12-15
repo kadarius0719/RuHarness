@@ -747,6 +747,29 @@ fn state_config(file: &mut AdoptedFile, root: &Path) {
     }
 }
 
+/// The person wrote `root`'s `config.toml` with a command of theirs (`project
+/// map --flags`): the root is recorded as made here if it is not listed yet
+/// (its `migration/` must exist), and the file is the person's, never one
+/// that came with the project. Nothing for a root under an adopted suite,
+/// which is the person's already.
+pub fn record_stated_config(root: &Path) -> Result<(), Error> {
+    let root = root.canonicalize().map_err(|e| Error::io(root, e))?;
+    if !has_ledger(&root) {
+        return Ok(());
+    }
+    update(|file| {
+        if !listed(file, &root, Scope::Project) {
+            if trusted(file, &root) {
+                return Ok(());
+            }
+            let token = token_for(&root, Scope::Project)?;
+            upsert(file, &root, token, Scope::Project, How::Created);
+        }
+        state_config(file, &root);
+        Ok(())
+    })
+}
+
 /// The hash of the `migration/map/config.toml` that came with the project
 /// at `root` (docs/PROJECT-MAP-DESIGN.md §3.2): for a root this computer
 /// has recorded with its token, the file's hash when it was first recorded
