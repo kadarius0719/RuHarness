@@ -2020,9 +2020,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   README is lighter (a three-row table of what was checked, the date with "UTC") and
   builds without the crate-name warning. The real-inputs check says "every input
   gave the same output: this program does not seem to read its input, so these runs
-  show one behaviour, not 229" (`shapes[].one_output`, optional). NEXT: D2, the
-  offered revision (an action on the note that asks for a revision with a note the
-  tool writes, as `--steer-speed` does). In `cjson-map` the revision's try
+  show one behaviour, not 229" (`shapes[].one_output`, optional). D2, THE OFFERED
+  REVISION: its command-line half is AT AN OPUS BUILDER (from 008a4777, harness-cli
+  and docs only): `harness migrate <unit> --steer-notes`, a steer attempt over the
+  try in use with a note the tool writes from the piece's notes, built as
+  `--steer-speed` is; a green ending says what the revision changed ("no longer
+  keeps state per thread; still keeps some memory (…)"); the worth-knowing lines
+  end with the command. Its cockpit action comes after W1 and W2 (same files). In `cjson-map` the revision's try
   `a-16c4d38ff7b3` is green and waits for its Accept (not promoted, on purpose: the
   pictures show it).
   **Also open:** the cockpit showing the check-up's MISSING lines at its start; one
