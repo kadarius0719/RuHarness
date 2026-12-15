@@ -2156,6 +2156,7 @@ impl App {
             }
             // The plan run's Esc: it stops after the step in hand.
             KeyCode::Esc if self.plan_run.is_some() => self.plan_run_esc(),
+            KeyCode::Esc if self.recheck_run.is_some() => self.recheck_run_esc(),
             KeyCode::Esc => {
                 if self.asks.shown().is_some() {
                     self.chat_decline(now, false);

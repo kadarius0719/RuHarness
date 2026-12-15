@@ -962,6 +962,19 @@ fn run(
                 pacer.changed();
             }
         }
+        // The re-check of the pieces made elsewhere, one after another:
+        // never while a command runs or once the cockpit is dying.
+        if matches!(command, Command::None)
+            && running.is_none()
+            && !GUARD.dying()
+            && app.recheck_run.is_some()
+        {
+            let before = app.recheck_run_face();
+            command = app.recheck_run_step(Instant::now());
+            if app.recheck_run_face() != before {
+                pacer.changed();
+            }
+        }
         if !matches!(command, Command::None) {
             pacer.changed();
         }

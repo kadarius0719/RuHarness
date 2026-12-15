@@ -23,6 +23,7 @@ pub mod fix;
 pub mod inputs_acts;
 pub mod plan_report;
 pub mod plan_run;
+pub mod recheck_run;
 mod project_view;
 pub mod propose;
 pub mod rust_program_acts;
@@ -644,6 +645,9 @@ pub enum Purpose {
     /// Run the plan (docs/RUN-THE-PLAN-DESIGN.md): the pieces it takes, as
     /// the dialog names them.
     RunPlan(Vec<String>),
+    /// Re-check on this computer every piece whose last check was made
+    /// elsewhere: the pieces, as the dialog names them.
+    RecheckHere(Vec<String>),
 }
 
 /// An open dialog: its words and its latch.
@@ -1180,6 +1184,9 @@ pub struct App {
     pub driver_repairs: u32,
     /// The plan run in hand, if any (docs/RUN-THE-PLAN-DESIGN.md).
     pub plan_run: Option<plan_run::PlanRun>,
+    /// The re-check of every piece made elsewhere, while it runs
+    /// ([`recheck_run`]).
+    pub recheck_run: Option<recheck_run::RecheckRun>,
     /// The set-up after an Accept, while it goes on: the tool opened, its
     /// scan, its plan ([`setup`]).
     pub setup: Option<setup::Setup>,
@@ -1608,6 +1615,7 @@ impl App {
             migrate_turns,
             driver_repairs,
             plan_run: None,
+            recheck_run: None,
             setup: None,
             ask_run: None,
             last_not_moved: Vec::new(),
@@ -4250,10 +4258,21 @@ impl App {
                 plan_run::TITLE.to_string(),
                 self.plan_run_body(pieces),
             ),
+            Purpose::RecheckHere(pieces) => (
+                Kind::Act,
+                recheck_run::recheck_here_title(pieces.len()),
+                self.recheck_here_body(pieces),
+            ),
             Purpose::OpenEditor | Purpose::EditAgain | Purpose::FeaturesChanged => (
                 Kind::OpenEditor,
                 format!("Open the {} file?", self.editing.noun()),
-                Vec::new(),
+                // Never the command alone (the owner's rule, 2026-12-15):
+                // what happens, in words; the command is behind its key.
+                vec![format!(
+                    "Opens a private copy of your {} file in your editor; when you come back, \
+                     the cockpit checks it and asks before saving it.",
+                    self.editing.noun()
+                )],
             ),
             Purpose::Cancel => (
                 Kind::Cancel,
@@ -4381,6 +4400,9 @@ impl App {
         // `act_gate` itself, docs/RUN-THE-PLAN-DESIGN.md).
         if self.plan_run.is_some() {
             return Err(plan_run::PLAN_RUNNING.into());
+        }
+        if self.recheck_run.is_some() {
+            return Err(recheck_run::RECHECK_RUNNING.into());
         }
         self.act_gate(p)
     }
@@ -4700,14 +4722,17 @@ impl App {
             }
             (Purpose::Quit, Choice::QuitLeave) => {
                 self.plan_run_stop(plan_run::Stop::Quit);
+                self.recheck_run_cancel(true);
                 Command::Quit
             }
             (Purpose::Quit, Choice::QuitStop) => {
                 self.plan_run_stop(plan_run::Stop::Quit);
+                self.recheck_run_cancel(true);
                 Command::CancelAndQuit
             }
             (Purpose::Cancel, Choice::Stop) => {
                 self.plan_run_stop(plan_run::Stop::Cancelled);
+                self.recheck_run_cancel(false);
                 self.chat_cancelled();
                 Command::Cancel
             }
@@ -4728,6 +4753,17 @@ impl App {
             }
             (Purpose::RunPlan(_), _) => {
                 self.notice = notice("Run the plan: not run");
+                Command::None
+            }
+            (Purpose::RecheckHere(pieces), Choice::Run) => {
+                self.recheck_here_start(pieces);
+                Command::None
+            }
+            (Purpose::RecheckHere(pieces), _) => {
+                self.notice = notice(format!(
+                    "{}: not run",
+                    recheck_run::recheck_here_words(pieces.len())
+                ));
                 Command::None
             }
             (Purpose::Switch(action), Choice::NewChat) => {
@@ -5209,6 +5245,10 @@ impl App {
                 }
                 Command::None
             }
+            Action::RecheckHere => {
+                self.ask_recheck_here();
+                Command::None
+            }
             Action::BackToProject => {
                 match self.switch_refusal() {
                     Some(why) => self.notice = notice(format!("Back to the project view: {why}")),
@@ -5489,6 +5529,10 @@ impl App {
             self.notice = notice(plan_run::PLAN_RUNNING);
             return Command::None;
         }
+        if self.recheck_run.is_some() {
+            self.notice = notice(recheck_run::RECHECK_RUNNING);
+            return Command::None;
+        }
         if self.running {
             self.notice = notice("a command is running (one at a time)");
             return Command::None;
@@ -5670,6 +5714,13 @@ impl App {
                 None,
             );
         }
+        // While the pieces are re-checked, likewise.
+        if self.recheck_run.is_some() {
+            return say(
+                "The pieces are being re-checked — Esc stops after the piece in hand".into(),
+                None,
+            );
+        }
         let Some(state) = &self.snapshot.facts_state else {
             return say(
                 "Nothing is scanned yet — Scan the project".into(),
@@ -5746,6 +5797,16 @@ impl App {
             .zip(&self.files.units)
             .map(|(u, i)| (u.unit.id.as_str(), &i.state))
             .collect();
+        // Two or more pieces whose last check was made on another computer:
+        // all of them re-checked here in one go (one piece keeps its own
+        // line below, naming it).
+        let here = self.recheck_here_offered();
+        if here > 0 {
+            return say(
+                recheck_run::recheck_here_words(here),
+                Some(Action::RecheckHere),
+            );
+        }
         // A unit that needs attention: its cause and what to do, on it.
         for (id, s) in &states {
             if let UnitState::Attention(cause) = s {
@@ -7309,6 +7370,7 @@ impl App {
         } else {
             // A plan run between two pieces ends with its record.
             self.plan_run_stop(plan_run::Stop::Quit);
+            self.recheck_run_cancel(true);
             Command::Quit
         }
     }
@@ -7329,6 +7391,11 @@ impl App {
         // The plan run's Esc: it stops after the step in hand.
         if key.code == KeyCode::Esc && self.plan_run.is_some() {
             self.plan_run_esc();
+            return Command::None;
+        }
+        // The re-check's: after the piece in hand.
+        if key.code == KeyCode::Esc && self.recheck_run.is_some() {
+            self.recheck_run_esc();
             return Command::None;
         }
         match key.code {

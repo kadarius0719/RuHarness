@@ -233,7 +233,11 @@ impl App {
     /// a command is running), no plan run is on (Space says it runs), and
     /// the tool is not done.
     pub fn space_does(&self, a: &Advice) -> bool {
-        a.has_step() && !self.running && self.plan_run.is_none() && !a.is_done()
+        a.has_step()
+            && !self.running
+            && self.plan_run.is_none()
+            && self.recheck_run.is_none()
+            && !a.is_done()
     }
 
     /// The ending of a Next line Space does: ` — press Space` in the Files

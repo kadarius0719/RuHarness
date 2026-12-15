@@ -132,6 +132,9 @@ pub enum Action {
     /// Run the plan: every piece with no Rust yet through the chat, one
     /// after another — its dialog (docs/RUN-THE-PLAN-DESIGN.md).
     RunPlan,
+    /// Re-check on this computer every piece whose last check was made
+    /// elsewhere, one after another — its dialog.
+    RecheckHere,
     /// The last run's report: the card of the last plan run.
     PlanReport,
 }
@@ -287,6 +290,9 @@ pub fn about(action: &Action, label: &str) -> String {
             "Puts the request in the chat: a model makes a faster try from the numbers."
         }
         Action::RunPlan => "Runs every piece with no Rust yet through the chat, one after another.",
+        Action::RecheckHere => {
+            "Runs the judge here on each piece checked elsewhere, one after another."
+        }
         Action::PlanReport => "Opens a card: what the last plan run did, and what needs you.",
     }
     .to_string()
@@ -1338,6 +1344,18 @@ impl App {
                 None,
             ));
         }
+        // Every piece checked on another computer, re-checked here in one
+        // go, on the tool row (two or more: one keeps its own Re-check).
+        let here = self.recheck_here_offered();
+        if project && here > 0 {
+            let mut it = item(
+                crate::app::recheck_run::recheck_here_words(here),
+                Action::RecheckHere,
+                None,
+            );
+            it.greyed = self.busy().or_else(|| self.question_open_refusal());
+            items.push(it);
+        }
         // Run the plan, on the tool row (docs/RUN-THE-PLAN-DESIGN.md).
         let run_pieces = self.plan_run_offered();
         if project && run_pieces > 0 {
@@ -1380,6 +1398,14 @@ impl App {
             for it in &mut items {
                 if starts_something(&it.action) {
                     it.greyed = Some(crate::app::plan_run::PLAN_RUNNING.into());
+                }
+            }
+        }
+        // Likewise while the pieces are re-checked.
+        if self.recheck_run.is_some() {
+            for it in &mut items {
+                if starts_something(&it.action) {
+                    it.greyed = Some(crate::app::recheck_run::RECHECK_RUNNING.into());
                 }
             }
         }

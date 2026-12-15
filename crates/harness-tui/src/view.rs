@@ -5487,6 +5487,10 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
     if let Some(line) = app.plan_run_line_fit(width.saturating_sub(1)) {
         return Line::from(Span::styled(ellipsis(&format!(" {line}"), width), bold()));
     }
+    // The re-check of the pieces made elsewhere: which piece, how far.
+    if let Some(line) = app.recheck_run_line_fit(width.saturating_sub(1)) {
+        return Line::from(Span::styled(ellipsis(&format!(" {line}"), width), bold()));
+    }
     if let Some(p) = &app.plan_notice {
         return Line::from(Span::styled(ellipsis(&format!(" {p}"), width), notice()));
     }
@@ -7863,6 +7867,9 @@ pub(crate) mod tests {
     /// A piece in Rust whose check is due again because a piece it is
     /// checked with changed: calm, not needing attention (2026-12-09).
     mod recheck_due;
+    /// Every piece checked on another computer, re-checked here in one go
+    /// (2026-12-15).
+    mod recheck_here;
     /// How is <program> run?: the run dialog after an accept left the
     /// whole-program check off (2026-12-14).
     mod run_dialog;

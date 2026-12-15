@@ -123,6 +123,16 @@ impl Journey {
         }
     }
 
+    /// The same line with stage 8, when it is the current one, named for
+    /// a re-check on this computer: what a piece checked elsewhere waits
+    /// for is not its Accept.
+    fn recheck_here(mut self) -> Journey {
+        if let Some(s) = self.steps.get_mut(7).filter(|s| s.mark == Mark::Current) {
+            s.name = crate::app::recheck_run::RECHECK_HERE_STEP;
+        }
+        self
+    }
+
     /// The same line with stage 1 named "Map again".
     fn map_again(mut self) -> Journey {
         if let Some(s) = self.steps.first_mut() {
@@ -303,7 +313,8 @@ impl App {
             Action::ChooseAttempt(_)
             | Action::Act(Act::Accept)
             | Action::Act(Act::Verify)
-            | Action::Act(Act::RecheckBehind) => 8,
+            | Action::Act(Act::RecheckBehind)
+            | Action::RecheckHere => 8,
             Action::OpenUnit(id) => {
                 let i = self.snapshot.units.iter().position(|u| &u.unit.id == id)?;
                 return self.unit_journey_stage(i);
@@ -398,6 +409,14 @@ impl App {
                 }
                 let current = current.filter(|c| *c >= 4 || !done[c - 1]);
                 let mut line = Journey::of(&done, counts, current, None);
+                // Its last check made on another computer: its step is the
+                // re-check here.
+                if matches!(
+                    self.files.units.get(u).map(|i| &i.state),
+                    Some(UnitState::Attention(crate::files::Cause::MadeElsewhere { .. }))
+                ) {
+                    line = line.recheck_here();
+                }
                 // The piece holding main has no test program: its stage is
                 // named so, never marked done.
                 if self.snapshot.units[u].program_start().is_some() {
@@ -429,7 +448,20 @@ impl App {
                     Some(c) => Some(c),
                     None => (5..done.len()).find(|&i| !done[i]).map(|i| i + 1),
                 };
-                Journey::of(&done, counts, current, None)
+                let line = Journey::of(&done, counts, current, None);
+                // The tool's step is the re-check here of the pieces checked
+                // elsewhere (or of the one).
+                let elsewhere = self.made_elsewhere_pieces();
+                let here = match self.advice(&self.selection).and_then(|a| a.action) {
+                    Some(Action::RecheckHere) => true,
+                    Some(Action::OpenUnit(id)) => elsewhere.contains(&id),
+                    _ => false,
+                };
+                if here {
+                    line.recheck_here()
+                } else {
+                    line
+                }
             }
         }
     }
