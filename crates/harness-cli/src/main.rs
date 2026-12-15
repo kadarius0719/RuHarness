@@ -1675,6 +1675,10 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         verdict.store(&ledger.verdict_last_green_path(&unit_id))?;
         plan::set_status(&plan_path, &unit_id, UnitStatus::Verified)?;
         out(format!("verify: {unit_id} GREEN — status set to verified"));
+        say_worth_knowing(
+            "verify",
+            &harness_core::worth_knowing::notes_of_unit(&ledger, unit),
+        );
         Ok(0)
     } else {
         match unit.status {
@@ -1694,6 +1698,16 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
             _ => out(format!("verify: {unit_id} RED")),
         }
         Ok(EXIT_ORACLE_RED)
+    }
+}
+
+/// Say what a green piece's Rust holds that its passed checks do not say
+/// (`harness_core::worth_knowing`), after its green line: one line per
+/// note, its long form, then the closing sentence; nothing without notes.
+/// The piece stays green: nothing is stored and no status changes.
+pub(crate) fn say_worth_knowing(command: &str, notes: &[harness_core::worth_knowing::Note]) {
+    for line in harness_core::worth_knowing::long_lines(notes) {
+        out(format!("{command}: worth knowing: {line}"));
     }
 }
 
@@ -2860,6 +2874,12 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             out(format!(
                 "migrate: green attempt recorded; not promoted ({reason})"
             ));
+            if let Some(candidate) = &outcome.candidate_dir {
+                say_worth_knowing(
+                    "migrate",
+                    &harness_core::worth_knowing::notes_in_crate(candidate),
+                );
+            }
             attempt_event(record.promoted, &format!("not promoted: {reason}"));
             return Ok(0);
         };
@@ -2876,6 +2896,10 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 out(format!(
                     "migrate: {unit_id} promoted and verified — status set to verified"
                 ));
+                say_worth_knowing(
+                    "migrate",
+                    &harness_core::worth_knowing::notes_in_crate(candidate),
+                );
                 attempt_event(true, &format!("promoted: {reason}"));
                 Ok(0)
             }

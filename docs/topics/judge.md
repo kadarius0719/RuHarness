@@ -46,6 +46,21 @@ The Rust tested is built from the very bytes the verdict's fingerprint records. 
 
 So the judge is strong exactly where it looks, and blind elsewhere. Your features add places for it to look, and accepting a translation stays your decision.
 
+## What a passed check does not say
+
+The judge looks at a piece from outside: the names it exports, what its test program prints, what the whole program prints. A Rust can pass all of that and still have made a choice the C did not. When the tool can see such a choice in the Rust it accepted, it says so after the green line, under `worth knowing:`, with the file and line to look at:
+
+```
+verify: u-cJSON GREEN — status set to verified
+verify: worth knowing: Some memory this Rust takes is never given back while the program runs (`Box::leak` at logic.rs:266 and `Box::leak` at logic.rs:356). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow.
+verify: worth knowing: Some state in this Rust is kept once per thread (`thread_local!` at logic.rs:113). C keeps one copy for the whole program. With one thread there is no difference; with several, each thread sees its own.
+verify: worth knowing: The judge compares the C and the Rust from outside, so it cannot see this.
+```
+
+Two things are looked for today: memory kept until the program ends (`Box::leak`, a `.leak()` call, `mem::forget`, `ManuallyDrop`), and state kept once per thread (`thread_local!`). Only code counts: a comment or a string that names them is not a finding. The places say where to look; how many there are says nothing about how much memory is kept (one `Box::leak` in a loop keeps everything).
+
+The piece stays green: the exit code, its status and its verdict are what they would be without the note, and nothing is stored (the notes are read from the Rust each time). `verify`, a green `migrate` (accepted or not) and `promote` say them. Whether it matters is yours to judge: cJSON's first Rust kept every node and buffer for good, and asked again with a note saying so, the model gave most of it back in one answer.
+
 ## Many real inputs
 
 `harness verify` runs the whole program on three samples. `harness inputs check` runs it on many more, once some pieces are in Rust and the whole-program check is on:

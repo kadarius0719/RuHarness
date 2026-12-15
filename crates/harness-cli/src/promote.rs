@@ -483,6 +483,10 @@ pub(crate) fn cmd_promote(
                 "promote: {unit_id} attempt {attempt_id} promoted and verified — status set to \
                  verified"
             ));
+            crate::say_worth_knowing(
+                "promote",
+                &harness_core::worth_knowing::notes_in_crate(&candidate),
+            );
             Ok(0)
         }
         Promotion::RolledBack => {

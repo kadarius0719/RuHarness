@@ -38,6 +38,7 @@ pub mod traits;
 pub mod verdict;
 pub mod waiting;
 pub mod walk;
+pub mod worth_knowing;
 
 pub use config::{TargetConfig, TargetContext};
 pub use error::Error;

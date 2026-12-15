@@ -160,8 +160,22 @@ int main(void) {\n    int i;\n\
 const ADD_RS: &str = "#[no_mangle]\npub extern \"C\" fn add(a: i32, b: i32) -> i32 {\n    \
 a.wrapping_add(b)\n}\n";
 
+/// `u-add`'s Rust kept memory and state per thread would be found in: a
+/// leak of nothing (a box of `()` takes no memory) and a per-thread
+/// counter, beside a comment that names them and is not a finding.
+const ADD_WORTH_KNOWING_RS: &str = "// Box::leak and thread_local! in a comment are not found.\n\
+thread_local! {\n    static CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };\n}\n\
+#[no_mangle]\npub extern \"C\" fn add(a: i32, b: i32) -> i32 {\n    \
+let _kept: &'static mut () = Box::leak(Box::new(()));\n    \
+CALLS.with(|c| c.set(c.get() + 1));\n    a.wrapping_add(b)\n}\n";
+
 /// Scan and plan the tool, give `u-add` its test program, Rust and oracle.
 fn prepare_piece(tmp: &Tmp) {
+    prepare_piece_with(tmp, ADD_RS);
+}
+
+/// [`prepare_piece`] with `rs` as `u-add`'s Rust.
+fn prepare_piece_with(tmp: &Tmp, rs: &str) {
     for cmd in ["scan", "plan"] {
         let r = harness(&[cmd, "--target", tmp.arg(), "--tool", "t-main"]);
         assert_eq!(r.code, 0, "{cmd}: {}", r.all());
@@ -173,7 +187,7 @@ fn prepare_piece(tmp: &Tmp) {
         "[package]\nname = \"add_rs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
          [lib]\ncrate-type = [\"staticlib\"]\n\n[workspace]\n\n[profile.release]\npanic = \"abort\"\n",
     );
-    tmp.write(&format!("{unit}/add_rs/src/lib.rs"), ADD_RS);
+    tmp.write(&format!("{unit}/add_rs/src/lib.rs"), rs);
     let plan_rel = "migration/tools/t-main/plan.toml";
     let plan = tmp.read(plan_rel);
     let mut blocks: Vec<String> = plan.split("[[unit]]").map(str::to_string).collect();
@@ -471,6 +485,50 @@ fn a_program_that_prints_nothing_stays_off_unless_the_person_says() {
         "{}",
         v.stdout
     );
+}
+
+/// A green verify of a piece whose Rust keeps memory and state per thread
+/// says so after its green line, in plain words with the places, and is
+/// still green: exit 0, the status verified, the verdict green; a piece
+/// without them says nothing of the kind.
+#[test]
+fn a_green_verify_says_what_its_checks_do_not() {
+    let tmp = project(QUIET_C);
+    accepted(&tmp, &[]);
+    prepare_piece_with(&tmp, ADD_WORTH_KNOWING_RS);
+    let v = verify(&tmp);
+    assert_eq!(v.code, 0, "{}", v.all());
+    let green = "verify: u-add GREEN — status set to verified\n";
+    let words = "verify: worth knowing: Some memory this Rust takes is never given back while \
+                 the program runs (`Box::leak` at lib.rs:7). C code usually gives memory back \
+                 with `free`. A program that runs and ends will not notice; one that runs for \
+                 hours can grow.\n\
+                 verify: worth knowing: Some state in this Rust is kept once per thread \
+                 (`thread_local!` at lib.rs:2). C keeps one copy for the whole program. With one \
+                 thread there is no difference; with several, each thread sees its own.\n\
+                 verify: worth knowing: The judge compares the C and the Rust from outside, so it \
+                 cannot see this.\n";
+    assert!(
+        v.stdout.contains(&format!("{green}{words}")),
+        "{}",
+        v.stdout
+    );
+    assert!(tmp
+        .read("migration/tools/t-main/plan.toml")
+        .contains("status = \"verified\""));
+    assert!(tmp
+        .read("migration/tools/t-main/units/u-add/oracle-latest.json")
+        .contains("\"green\": true"));
+
+    // The plain Rust: nothing worth knowing is said.
+    tmp.write(
+        "migration/tools/t-main/units/u-add/add_rs/src/lib.rs",
+        ADD_RS,
+    );
+    let v = verify(&tmp);
+    assert_eq!(v.code, 0, "{}", v.all());
+    assert!(v.stdout.contains(green), "{}", v.stdout);
+    assert!(!v.stdout.contains("worth knowing"), "{}", v.stdout);
 }
 
 /// While the check is off on an accepted tool, every line that finds it off
