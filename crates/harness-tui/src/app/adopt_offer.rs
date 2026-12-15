@@ -72,7 +72,7 @@ impl App {
                 self.not_adopted = None;
                 // Read again (the Project view at once), then said.
                 self.request_load(super::LoadWhy::Reaped);
-                self.notice = notice(done.describe(self.config.tool.as_deref()).join("; "));
+                self.notice = notice(crate::adoption::adopted_words(&done, self.home()).join(" "));
             }
             Err(e) => self.notice = notice(format!("not adopted: {e}")),
         }

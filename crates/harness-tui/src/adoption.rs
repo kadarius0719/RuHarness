@@ -9,17 +9,63 @@ use std::path::Path;
 
 /// The question in three plain lines — the start's and the in-cockpit
 /// dialog's alike (the whole-journey check, item 11): what the folder
-/// holds, what adopting trusts, what it removes. The rest is the card.
+/// holds, what adopting means, what it removes and what comes next. No
+/// command is named (the owner's rule, 2026-12-15): the person may never
+/// have typed one. The rest is the card.
 pub fn short_words() -> Vec<String> {
     vec![
-        "This folder holds migration results made on another computer, or in another copy of \
-         the project."
+        "This folder holds results someone made on another computer, or in another copy of \
+         the project: pieces moved to Rust, their checks, and the settings that go with them."
             .into(),
-        "Adopting trusts them here: the harness may build and run the code they hold, in its \
-         sandbox, and checks each result again before it counts."
+        "Adopting means trusting them here: the cockpit may then build and run the code they \
+         hold, in its sandbox. Each finished piece is checked again on this computer before it \
+         counts — one action re-checks them all."
             .into(),
-        "It deletes the build folders that came with them; nothing else changes.".into(),
+        "The build folders that came with them are deleted; nothing else changes.".into(),
     ]
+}
+
+/// What the start says once the folder is adopted, in the cockpit's words
+/// (no command named): trusted, what was deleted, the finished pieces
+/// waiting for their check here. `home`: the person's home folder, said
+/// as `~`.
+pub fn adopted_words(done: &harness_core::adopt::Adoption, home: Option<&Path>) -> Vec<String> {
+    let root = crate::rust_program::tilde(&done.root.display().to_string(), home);
+    if !done.had_ledger || !done.newly {
+        // Nothing came with it, or it was trusted already: the command
+        // line's own sentence says which.
+        return done
+            .describe(None)
+            .into_iter()
+            .map(|l| l.trim_start_matches("adopt: ").to_string())
+            .collect();
+    }
+    let pieces = |n: usize| format!("{n} piece{}", if n == 1 { "" } else { "s" });
+    let mut lines = vec![format!(
+        "Adopted: {root} is trusted on this computer ({}, {} finished).",
+        pieces(done.units),
+        done.verified
+    )];
+    if !done.deleted.is_empty() {
+        lines.push(
+            "The build folders that came with it were deleted; what is needed is built again \
+             here."
+                .into(),
+        );
+    }
+    match done.verified {
+        0 => {}
+        1 => lines.push(
+            "Its 1 finished piece waits for a check on this computer: the cockpit's Next line \
+             offers it."
+                .into(),
+        ),
+        n => lines.push(format!(
+            "Its {n} finished pieces wait for a check on this computer: the cockpit's Next line \
+             offers to re-check them all in one go."
+        )),
+    }
+    lines
 }
 
 /// What adopting does, in full: the card behind the question (`i` in the
@@ -42,8 +88,8 @@ pub fn card_words(adoption_file: &str, refusal: Option<&str>) -> Vec<String> {
          under migration/tools/: build/, each piece's Rust target/, each try's candidate/target/ \
          and every .promote-*/ — nothing else."
             .into(),
-        "Each check result that came with them is marked \"made elsewhere\" (in the tree and in \
-         `harness state status`) until `harness verify` runs it here."
+        "Each check that came with them is marked \"not made on this computer\" until the judge \
+         runs it here: the Next line offers to re-check every finished piece in one go."
             .into(),
     ];
     if let Some(r) = refusal {
@@ -60,9 +106,10 @@ fn card_text(adoption_file: &str, refusal: &str) -> String {
         .collect()
 }
 
-/// The start's question after the three lines.
-const QUESTION: &str = "Adopt this folder? Type y and Enter to adopt, i and Enter for what it \
-                        does in full; anything else leaves it untouched: ";
+/// The start's question after the three lines: what each answer does.
+const QUESTION: &str = "Adopt this folder? Type y and Enter to adopt it. Anything else leaves it \
+                        as it is, and the cockpit does not open. (i and Enter: what adopting \
+                        does, in full.) ";
 
 /// Ask whether to adopt the target at `target`, whose ledger `refusal`
 /// describes (the folder and what it claims, [`harness_core::adopt::
@@ -70,7 +117,8 @@ const QUESTION: &str = "Adopt this folder? Type y and Enter to adopt, i and Ente
 /// the card and asks again. `Ok(true)` when the folder is now trusted;
 /// `Ok(false)` when the person declined; `Err` is a reason in words (the
 /// project's own `migration/`, an unwritable adoption file). `tool` is the
-/// mapped tool the cockpit opens, for the commands the adoption lines name.
+/// mapped tool the cockpit opens (the lines after adopting name no command,
+/// so it is not needed there).
 pub fn ask(
     target: &Path,
     tool: Option<&str>,
@@ -109,13 +157,15 @@ pub fn ask(
     if !matches!(line.trim(), "y" | "Y") {
         say(
             output,
-            "not adopted; nothing was changed — start the cockpit again and type y when you \
-             want to adopt it\n",
+            "Not adopted; nothing was changed. Start the cockpit again and type y when you want \
+             to adopt it.\n",
         )?;
         return Ok(false);
     }
     let done = harness_core::adopt::adopt(target).map_err(|e| e.to_string())?;
-    for l in done.describe(tool) {
+    let _ = tool;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    for l in adopted_words(&done, home.as_deref()) {
         say(output, &format!("{l}\n"))?;
     }
     Ok(true)
@@ -189,27 +239,63 @@ mod tests {
                     "{text}"
                 );
                 assert!(
-                    text.contains("is marked \"made elsewhere\" (in the tree and in"),
+                    text.contains("is marked \"not made on this computer\" until the judge"),
                     "{text}"
                 );
                 assert!(
-                    text.contains("until `harness verify` runs it here"),
+                    text.contains("re-check every finished piece in one go"),
                     "{text}"
                 );
                 assert!(text.contains("another checkout of the project is asked again"));
             }
-            // Declining names the way back.
+            // Declining names the way back; no command is named anywhere
+            // (the owner's rule, 2026-12-15).
             assert!(
-                text.contains("start the cockpit again and type y when you want to adopt it"),
+                text.contains("Start the cockpit again and type y when you want to adopt it."),
                 "{text}"
             );
+            assert!(
+                text.contains("Anything else leaves it as it is, and the cockpit does not open."),
+                "{text}"
+            );
+            assert!(!text.contains('`'), "{text}");
+            assert!(!text.contains("harness verify"), "{text}");
             assert!(harness_core::adopt::check(&dir).is_err());
             assert!(m.join("build").exists());
         }
         let mut out = Vec::new();
         assert!(ask(&dir, None, &refusal, &mut "y\n".as_bytes(), &mut out).unwrap());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Adopted: "), "{text}");
+        assert!(!text.contains('`'), "{text}");
         harness_core::adopt::check(&dir).unwrap();
         assert!(!m.join("build").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// After a yes, in the cockpit's words: what is trusted, what was
+    /// deleted, and the finished pieces waiting for their check here —
+    /// never a command.
+    #[test]
+    fn the_lines_after_adopting_name_no_command() {
+        let done = harness_core::adopt::Adoption {
+            root: "/home/p/cmark".into(),
+            newly: true,
+            had_ledger: true,
+            deleted: vec!["/home/p/cmark/migration/build".into()],
+            units: 19,
+            verified: 18,
+            stated_config: false,
+        };
+        assert_eq!(
+            adopted_words(&done, Some(Path::new("/home/p"))),
+            [
+                "Adopted: ~/cmark is trusted on this computer (19 pieces, 18 finished).",
+                "The build folders that came with it were deleted; what is needed is built again \
+                 here.",
+                "Its 18 finished pieces wait for a check on this computer: the cockpit's Next \
+                 line offers to re-check them all in one go.",
+            ]
+        );
     }
 }

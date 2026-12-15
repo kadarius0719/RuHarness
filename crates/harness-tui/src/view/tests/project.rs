@@ -301,7 +301,7 @@ fn a_failed_run_says_so_and_offers_the_adoption_question() {
     harness_core::adopt::check(&root).unwrap();
     assert!(app.not_adopted.is_none());
     assert!(
-        app.notice.as_ref().unwrap().text.starts_with("adopt: "),
+        app.notice.as_ref().unwrap().text.starts_with("Adopted: "),
         "{:?}",
         app.notice
     );
