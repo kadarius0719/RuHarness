@@ -2034,6 +2034,24 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   harness-tui --lib`, read the diff), gate (`$S/gates5.sh`), drive (the picture
   maker is the real drive), push, copy the built programs to `ruharness-bin`,
   retake the pictures.
+  **TWO EXPERIMENTS RUNNING BESIDE IT (2026-12-15 midday; the person: "just keep
+  going. I am not worried about the limit"), both outside the repo, under
+  `~/code/ruharness-test-downloads/`:** (a) THE OFFERED REVISION, FOR REAL:
+  `cjson-steer` is a copy of `cjson-map`, adopted (`RUHARNESS_ADOPTED=
+  …/cjson-steer-adopted.toml`), both pieces verified here; `harness migrate u-cJSON
+  --steer-worth-knowing --tool t-test --target . --provider external --model
+  claude-opus-5-5` posed request `d88be959` (its [GUIDANCE] is the tool's own note,
+  731 bytes, naming `Box::leak` at logic.rs:266 and 356 and `thread_local!` at
+  logic.rs:113); an Opus subagent is answering it from the request alone; WHEN THE
+  RESPONSE FILE IS THERE, re-run that same command and read the verdict and the
+  "what changed" line; compare with the hand-written note's result (try a-16c4).
+  (b) A LIBRARY'S OWN FINISH LINE, FIRST EVIDENCE: an Opus agent builds the Rust
+  cJSON (first Rust and the revision) as a static library and runs cJSON's OWN test
+  suite against it in the sandbox (`cjson-libspike/`): which tests use only the
+  public interface, which reach into the C file's private functions, which fail on
+  the Rust and why (the tests that install their own malloc through the hooks are
+  the ones to watch), and cJSON_Utils (still C) on top of the Rust. Its report
+  decides the design of the library finish line (mine, then a builder).
   LEFT OPEN, NOT AT A BUILDER: the trial is not kept on disk (after a restart the
   cockpit no longer knows that typed flags compared nothing); a build statement
   that came with a project and happens to have the dialog's simple shape would be
