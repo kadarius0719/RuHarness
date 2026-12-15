@@ -6306,3 +6306,17 @@ either. Decided: a green verdict will carry notes, in plain words, for the compr
 the tool can recognise in the Rust it accepted; whether to forbid them, or to give such
 a piece a place where `unsafe` is allowed and counted, is a trade-off to put to the
 person with a real case in hand, and this is the case.
+
+**The revision, tried the same day (the person: "go with your recommendation").** Asked
+the way a person would, with a reviewer's note, the model answered once and the judge
+passed it on the first turn. Within today's rules it frees every string and buffer
+where the C does and keeps its state once per process; it cannot free the nodes
+themselves (one `unsafe` step, which neither file may hold), so it reuses them, and
+memory stays bounded by the most nodes alive at once. So the rules are not the wall
+they looked like: the first answer took the easy way, and nothing told the person.
+Decided: (1) the tool shows such compromises on a green verdict and offers the
+revision, with the note written by the tool, as it does for speed; the person decides
+(trade-offs go to the user). (2) No new rule in the request for now: it would change
+every piece's request, and one case is not evidence that it does no harm elsewhere.
+(3) A counted place for `unsafe` helpers in the shim stays an open option for the
+person; this result did not need it.
