@@ -52,7 +52,7 @@ The judge looks at a piece from outside: the names it exports, what its test pro
 
 ```
 verify: u-cJSON GREEN — status set to verified
-verify: worth knowing: Some memory this Rust takes is never given back while the program runs (`Box::leak` at logic.rs:266 and `Box::leak` at logic.rs:356). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow.
+verify: worth knowing: Some memory this Rust takes may never be given back while the program runs (`Box::leak` at logic.rs:266 and `Box::leak` at logic.rs:356). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow.
 verify: worth knowing: Some state in this Rust is kept once per thread (`thread_local!` at logic.rs:113). C keeps one copy for the whole program. With one thread there is no difference; with several, each thread sees its own.
 verify: worth knowing: The judge compares the C and the Rust from outside, so it cannot see this.
 ```

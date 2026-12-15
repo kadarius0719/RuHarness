@@ -499,7 +499,7 @@ fn a_green_verify_says_what_its_checks_do_not() {
     let v = verify(&tmp);
     assert_eq!(v.code, 0, "{}", v.all());
     let green = "verify: u-add GREEN — status set to verified\n";
-    let words = "verify: worth knowing: Some memory this Rust takes is never given back while \
+    let words = "verify: worth knowing: Some memory this Rust takes may never be given back while \
                  the program runs (`Box::leak` at lib.rs:7). C code usually gives memory back \
                  with `free`. A program that runs and ends will not notice; one that runs for \
                  hours can grow.\n\

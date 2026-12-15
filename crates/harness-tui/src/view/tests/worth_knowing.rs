@@ -132,7 +132,7 @@ fn a_finished_piece_says_one_line_and_its_card_the_long_forms() {
     let all = popup_words(&card);
     assert!(
         all.contains(
-            "Worth knowing Some memory this Rust takes is never given back while the program \
+            "Worth knowing Some memory this Rust takes may never be given back while the program \
              runs (`Box::leak` at logic.rs:3 and `mem::forget` at logic.rs:5). C code usually \
              gives memory back with `free`. A program that runs and ends will not notice; one \
              that runs for hours can grow. The judge compares the C and the Rust from outside, \

@@ -37,7 +37,7 @@ struct KindWords {
     /// The short form, for one line beside others.
     short: &'static str,
     /// The long form's first sentence, before its places: "Some memory
-    /// this Rust takes is never given back while the program runs".
+    /// this Rust takes may never be given back while the program runs".
     lead: &'static str,
     /// The rest of the long form, after the places.
     rest: &'static str,
@@ -48,7 +48,7 @@ const KINDS: &[KindWords] = &[
     KindWords {
         kind: Kind::KeptMemory,
         short: "keeps some memory until the program ends",
-        lead: "Some memory this Rust takes is never given back while the program runs",
+        lead: "Some memory this Rust takes may never be given back while the program runs",
         rest: "C code usually gives memory back with `free`. A program that runs and ends will \
                not notice; one that runs for hours can grow.",
     },
@@ -681,7 +681,7 @@ mod tests {
         assert_eq!(
             long_lines(&found),
             [
-                "Some memory this Rust takes is never given back while the program runs \
+                "Some memory this Rust takes may never be given back while the program runs \
                  (`Box::leak` at logic.rs:266 and `Box::leak` at logic.rs:356). C code usually \
                  gives memory back with `free`. A program that runs and ends will not notice; one \
                  that runs for hours can grow.",
