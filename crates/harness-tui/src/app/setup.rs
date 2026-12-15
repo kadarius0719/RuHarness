@@ -59,17 +59,16 @@ impl App {
         let Some(step) = self.setup.clone() else {
             return Command::None;
         };
-        // One thing at a time: a command running, a read in hand (the
-        // tool's Next is read from what it shows), a dialog or a menu open.
-        if self.running
-            || self.load_request.is_some()
-            || self.loading
-            || self.plan_run.is_some()
-            || !matches!(self.mode, Mode::Normal)
-        {
+        // One thing at a time: a command running, or a read in hand (the
+        // tool's Next is read from what it shows).
+        if self.running || self.load_request.is_some() || self.loading || self.plan_run.is_some() {
             return Command::None;
         }
+        // A dialog or a menu the person opened holds what would change
+        // the screen under it.
+        let normal = matches!(self.mode, Mode::Normal);
         let act = match step {
+            Setup::Open(_) if !normal => return Command::None,
             Setup::Open(id) => {
                 self.setup = Some(Setup::Scan);
                 return Command::OpenTool(id);
@@ -79,13 +78,20 @@ impl App {
             // The plan's exit ends the chain (`setup_ended`).
             Setup::Planning => return Command::None,
         };
-        // Only while it is the tool's own Next step.
+        // Only while it is the tool's own Next step. A step not needed is
+        // passed at once, the plan's after the scan's, whatever is open:
+        // the Next line is right as soon as the read is in (the checker's
+        // walk of 2026-12-15: an accept again from the tool's screen left
+        // the line on the step before it until the details were closed).
         let next = self.next_step().and_then(|a| a.action);
         if next != Some(Action::Act(act)) {
             self.setup = match step {
                 Setup::Scan => Some(Setup::Plan),
                 _ => None,
             };
+            return self.setup_step();
+        }
+        if !normal {
             return Command::None;
         }
         match self
@@ -119,7 +125,8 @@ impl App {
 
     /// The tool's Next step right after the chain, when its program's
     /// whole-program check stayed off: "Say how t-x is run", until its
-    /// dialog is opened once.
+    /// dialog is closed with nothing changed (while it is open, the line
+    /// behind it still names it).
     pub(crate) fn run_ask_advice(&self) -> Option<Advice> {
         let id = self.ask_run.as_ref()?;
         if self.setup.is_some() || self.config.tool.as_ref() != Some(id) || !self.run_with_off(id) {

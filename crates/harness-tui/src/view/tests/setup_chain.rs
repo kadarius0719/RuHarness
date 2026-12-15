@@ -169,9 +169,8 @@ fn the_plan_follows_the_scan_and_ends_the_chain() {
         Some(Action::Act(Act::Plan))
     );
     app.setup = Some(Setup::Scan);
-    // Scanned already: the scan is skipped, never run.
-    assert_eq!(app.setup_step(), Command::None);
-    assert_eq!(app.setup, Some(Setup::Plan));
+    // Scanned already: the scan is skipped, never run, and the plan
+    // follows at once.
     let Command::Spawn(plan) = app.setup_step() else {
         panic!("no plan: {:?}", app.notice)
     };
@@ -258,6 +257,9 @@ fn the_run_is_offered_after_the_chain_and_the_card_says_the_check_is_off() {
     assert_eq!(it.action, Action::RunWith(ID.into()));
     app.choose(&it);
     assert!(matches!(app.mode, Mode::Typed(_)), "{:?}", app.mode);
+    // While it is open the line behind it still names it; left, it moves on.
+    assert!(app.run_ask_advice().is_some());
+    code(&mut app, KeyCode::Esc);
     assert_eq!(app.ask_run, None);
     assert!(app.run_ask_advice().is_none());
 }
@@ -377,4 +379,176 @@ fn while_the_map_runs_the_next_line_says_so() {
         "{screen}"
     );
     assert!(!screen.contains("press Space"), "{screen}");
+}
+
+/// The compressor of [`crate::testutil::file_list_tool`], scanned and
+/// planned, on a mapped project, its whole-program check on with flags
+/// that compare nothing (`--bogus`): its tool's screen open.
+fn bogus_tool(tag: &str) -> (crate::testutil::TmpDir, std::path::PathBuf, App) {
+    let p = crate::testutil::file_list_tool(tag);
+    let root = p.0.clone();
+    write_map(&root, &map_text("stated", false));
+    let config = harness_core::config::tool_dir(&root, "t-lzg").join("harness.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[oracle.whole_program]\nargs = [\"--bogus\"]\n");
+    std::fs::write(&config, text).unwrap();
+    let mut app = cockpit(&root);
+    let read = crate::load::read_tool(&root, Some("t-lzg")).unwrap();
+    app.open_tool("t-lzg".into(), read);
+    (p, root, app)
+}
+
+/// The accept again of t-lzg with `--run-with=--bogus` the run dialog
+/// spawned: its trial printed nothing on the samples; it ended well.
+fn bogus_accept_ended(app: &mut App, root: &Path) {
+    let p = Pending {
+        act: Act::ProjectAccept,
+        argv: [HARNESS, "project", "accept", "t-lzg", "--target"]
+            .iter()
+            .map(OsString::from)
+            .chain([root.as_os_str().to_owned(), "--run-with=--bogus".into()])
+            .collect(),
+        label: "Accept t-lzg".into(),
+        unit: Some("t-lzg".into()),
+        attempt: None,
+        cleanup: None,
+        expect_attempt: None,
+        note: None,
+        shown_digest: None,
+        chat: None,
+        stdin: None,
+    };
+    app.on_spawned(&p);
+    let run = |s: &str| format!(r#"{{"sample":"{s}","ended":"well","stdout_bytes":0}}"#);
+    let trial = format!(
+        r#"{{"k":"whole-program-trial","id":"t-lzg","flags":["--bogus"],"by":"person","tried":true,"runs":[{},{},{}],"on":true,"changed":true}}"#,
+        run("empty"),
+        run("text"),
+        run("binary")
+    );
+    for line in [
+        r#"{"k":"header","schema":"ruharness-events","schema_version":1}"#.to_string(),
+        trial,
+        r#"{"k":"message","text":"project accept t-lzg: run with --bogus, it printed nothing"}"#
+            .into(),
+        r#"{"k":"result","exit":0}"#.into(),
+    ] {
+        app.on_child_msg(crate::spawn::ChildMsg::event(crate::events::parse_line(
+            &line,
+        )));
+    }
+    app.on_child_exit(ExitStatus::from_raw(0));
+}
+
+/// The checker's walk of 2026-12-15 on liblzg: on the tool's screen, flags
+/// typed in the run dialog that give the check nothing to compare. The
+/// Next line names the run's dialog as soon as the accept's end is read —
+/// no key needed, the details open or not — and Space opens it; the tool
+/// row's menu keeps both the dialog and the piece to open; the line behind
+/// the open dialog still names it, and Esc moves it on.
+#[test]
+fn flags_that_compare_nothing_keep_the_run_step_and_space_opens_it() {
+    let (_p, root, mut app) = bogus_tool("chain-bogus");
+    let before = app.next_step().unwrap();
+    app.select(Selection::Project);
+    let menu_before: Vec<String> = app.menu_items().into_iter().map(|i| i.label).collect();
+    bogus_accept_ended(&mut app, &root);
+    assert_eq!(app.setup, Some(Setup::Scan));
+    assert_eq!(app.ask_run.as_deref(), Some("t-lzg"));
+    app.load_now();
+    // The person pressed c to read what the accept said: the chain's
+    // steps not needed pass all the same, nothing spawned.
+    code(&mut app, KeyCode::Char('c'));
+    assert!(matches!(app.mode, Mode::Details { .. }), "{:?}", app.mode);
+    assert_eq!(app.setup_step(), Command::None);
+    assert_eq!(app.setup, None);
+    let want = "Say how t-lzg is run — its whole-program check compares nothing yet";
+    let next = app.next_step().unwrap();
+    assert_eq!(next.text, want);
+    assert_eq!(next.action, Some(Action::RunWith("t-lzg".into())));
+    code(&mut app, KeyCode::Esc);
+    app.select(Selection::Project);
+    let screen = text(&render(&mut app, 80, 24));
+    show("the tool's screen after --bogus, at 80 columns", &screen);
+    assert!(screen.contains("Next: Say how t-lzg is run"), "{screen}");
+    // The tool row's menu: the dialog first, recommended, and the piece
+    // the line names next still there.
+    code(&mut app, KeyCode::Enter);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("no menu: {:?}", app.mode)
+    };
+    let labels: Vec<String> = m.items.iter().map(|i| i.label.clone()).collect();
+    assert_eq!(labels[0], "Say how t-lzg is run…", "{labels:?}");
+    // Nothing the menu held before the accept went.
+    for l in &menu_before {
+        assert!(labels.contains(l), "{l} went: {labels:?}");
+    }
+    assert_eq!(
+        m.reason.as_deref(),
+        Some("Say how t-lzg is run"),
+        "{labels:?}"
+    );
+    let screen = text(&render(&mut app, 80, 30));
+    show("the tool row's menu after --bogus, at 80 columns", &screen);
+    code(&mut app, KeyCode::Esc);
+    // Space runs the line's own item: the dialog opens, the line behind it
+    // unchanged.
+    let a = app.pane_next(&Selection::Project).unwrap();
+    let SpaceStep::Item(it) = app.space_step(&a) else {
+        panic!("Space would not open it")
+    };
+    assert_eq!(it.action, Action::RunWith("t-lzg".into()));
+    app.space();
+    let Mode::Typed(t) = &app.mode else {
+        panic!("no dialog: {:?} {:?}", app.mode, app.notice)
+    };
+    assert_eq!(t.input, "--bogus");
+    assert_eq!(app.next_step().unwrap().text, want);
+    // Left with nothing changed: the line moves on, as it was before the
+    // accept; the menu keeps the dialog.
+    code(&mut app, KeyCode::Esc);
+    assert_eq!(app.next_step().unwrap().text, before.text);
+    assert!(
+        app.menu_items()
+            .iter()
+            .any(|i| i.label == "Say how t-lzg is run…"),
+        "{:?}",
+        app.menu_items()
+    );
+}
+
+/// The same accept, then back on the Project view: its Next line names the
+/// run's dialog, and Space opens it there.
+#[test]
+fn on_the_project_view_space_opens_the_run_dialog_too() {
+    let (_p, root, mut app) = bogus_tool("chain-bogus-pv");
+    bogus_accept_ended(&mut app, &root);
+    app.load_now();
+    assert_eq!(app.setup_step(), Command::None);
+    app.show_project();
+    let next = app.pane_next(&app.selection.clone()).unwrap();
+    assert_eq!(next.text, "Say how t-lzg is run");
+    assert_eq!(next.action, Some(Action::RunWith("t-lzg".into())));
+    let screen = text(&render(&mut app, 80, 24));
+    show("the project view after --bogus, at 80 columns", &screen);
+    app.space();
+    let Mode::Typed(t) = &app.mode else {
+        panic!("no dialog: {:?} {:?}", app.mode, app.notice)
+    };
+    assert_eq!(t.input, "--bogus");
+}
+
+/// The tool row's menu offers the run's dialog for a program the map made
+/// whatever its check, beside the piece the Next line opens.
+#[test]
+fn the_tool_rows_menu_always_offers_the_run_dialog() {
+    let (_p, _root, mut app) = bogus_tool("chain-menu");
+    app.select(Selection::Project);
+    let items = app.menu_items();
+    let run = items
+        .iter()
+        .find(|i| i.action == Action::RunWith("t-lzg".into()))
+        .unwrap_or_else(|| panic!("no run item: {items:?}"));
+    assert_eq!(run.label, "Say how t-lzg is run…");
+    assert_eq!(run.greyed, None);
 }

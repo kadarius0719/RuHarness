@@ -5806,6 +5806,19 @@ impl App {
     /// The project's Next step, stated as a fact (§3), and the menu item it
     /// points to — model work only ever recommended, never started.
     pub fn next_step(&self) -> Option<crate::next::Advice> {
+        self.next_step_from(true)
+    }
+
+    /// The tool's Next step past how its program is run: the step the
+    /// tool row's menu opens a piece for even while the Next line names
+    /// the run's dialog.
+    pub fn next_step_past_run(&self) -> Option<crate::next::Advice> {
+        self.next_step_from(false)
+    }
+
+    /// [`App::next_step`], with the run's dialog after the set-up
+    /// ([`App::run_ask_advice`]) only when `run_ask`.
+    fn next_step_from(&self, run_ask: bool) -> Option<crate::next::Advice> {
         use crate::next::Advice;
         let say = |text: String, action: Option<Action>| {
             Some(Advice {
@@ -5863,7 +5876,7 @@ impl App {
         }
         // Right after the set-up made the plan: how the program is run, when
         // its whole-program check stayed off (it never held the set-up up).
-        if let Some(a) = self.run_ask_advice() {
+        if let Some(a) = self.run_ask_advice().filter(|_| run_ask) {
             return Some(a);
         }
         // A harness command is writing a piece's records right now: said,

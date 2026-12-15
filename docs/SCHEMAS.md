@@ -2889,7 +2889,10 @@ the program printed nothing on the samples", for flags the person typed, or "…
 check will fail: run this way the program ended with an error on the samples (it
 said: "…")"); in those last cases the
 Next step stays "Say how <id> is run", its reason "its whole-program check compares nothing
-yet". On a mapped tool's screen, while the piece holding `main` waits
+yet", on the tool's screen and the Project view alike, as soon as the accept's end is read (no
+key needed), until the dialog is left with `Esc`; `Space` on any Next line that names it opens
+it. A mapped tool's row offers "Say how <id> is run…" in its menu at any time, beside the piece
+the tool moves next. On a mapped tool's screen, while the piece holding `main` waits
 only for that check, the tool's and the piece's Next step name the dialog, its card says "Say how
 <id> is run: press Space", its menu offers it, and a check not run reads "not configured for this
 target (turn it on: Say how <id> is run)" where `verify` prints the command; "Map the project" (then "Map the project again"), and

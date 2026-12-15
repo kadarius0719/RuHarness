@@ -979,13 +979,18 @@ impl App {
         }
         // The project's Next step names a unit: the jump to it.
         if *sel == Selection::Project {
-            if let Some(Action::OpenUnit(id)) = self.next_step().and_then(|n| n.action) {
+            // The piece to move next, whatever the Next line names first
+            // (the run's dialog after the set-up never hides it).
+            if let Some(Action::OpenUnit(id)) = self.next_step_past_run().and_then(|n| n.action) {
                 items.push(item(format!("Open piece {id}"), Action::OpenUnit(id), None));
             }
-            // A tool the project map made whose program's whole-program
-            // check is off: how it is run, here too (the Next step after
-            // the set-up names it, and Space opens it from this row).
-            if let Some(tool) = self.open_tool_run_off() {
+            // A program the project map made: how it is run, at any time
+            // (the checker's walk of 2026-12-15: flags that gave its check
+            // nothing to compare took it out of this menu, and Space on the
+            // Next line naming it did nothing). The Next step after the
+            // set-up names it while its check is off or compares nothing,
+            // and the menu recommends it then.
+            if let Some(tool) = self.run_dialog_tool() {
                 let mut it = item(
                     format!("{}…", crate::app::typed_ask::run_step(&tool)),
                     Action::RunWith(tool),

@@ -461,8 +461,8 @@ impl App {
             ));
             return Command::None;
         }
-        // Seen once: the Next step after the set-up moves on.
-        self.ask_run = None;
+        // The Next step behind it still names it while it is open; closed
+        // with nothing changed, the Next step after the set-up moves on.
         self.open_typed(Asked::RunWith(id.to_string()));
         Command::None
     }
@@ -506,6 +506,14 @@ impl App {
     pub fn open_tool_run_off(&self) -> Option<String> {
         self.mapped_tool()
             .filter(|id| self.tool_run(id).is_some_and(|r| r.flags.is_none()))
+    }
+
+    /// The open tool, when the project map made it and it is a program (a
+    /// library is not run): how it is run is its run dialog's, at any time.
+    pub fn run_dialog_tool(&self) -> Option<String> {
+        self.mapped_tool().filter(|id| {
+            self.project_offered(id).is_none_or(|o| o.kind == "main") && self.tool_run(id).is_some()
+        })
     }
 
     /// The open tool, when the project map made it (accepting it again is
@@ -614,8 +622,13 @@ impl App {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
-            KeyCode::Esc => self.notice = notice("not now: nothing changed"),
-            _ if ctrl_c => self.notice = notice("not now: nothing changed"),
+            _ if key.code == KeyCode::Esc || ctrl_c => {
+                self.notice = notice("not now: nothing changed");
+                // Seen and left: the Next step after the set-up moves on.
+                if matches!(t.asked, Asked::RunWith(_)) {
+                    self.ask_run = None;
+                }
+            }
             KeyCode::Enter
                 if now.saturating_duration_since(t.opened) < crate::dialog::ARM_QUIET =>
             {
