@@ -1013,7 +1013,7 @@ On 2026-12-13 UTC.\n\
 ## Worth knowing\n\
 \n\
 - `pieces/callee_rs/`\n\
-\x20 - Some memory this Rust takes may never be given back while the program runs (`Box::leak` at logic.rs:2). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow.\n\
+\x20 - Some memory this Rust takes may never be given back while the program runs (`Box::leak` at logic.rs:2). C code usually gives memory back with `free`. A program that runs and ends will not notice; one that runs for hours can grow. The tool offers no revision for this yet: under its rules the Rust cannot give memory back the way C does.\n\
 \x20 - Some state in this Rust is kept once per thread (`thread_local!` at logic.rs:1). C keeps one copy for the whole program. With one thread there is no difference; with several, each thread sees its own.\n\
 \n\
 The judge compares the C and the Rust from outside, so it cannot see this.\n\

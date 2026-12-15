@@ -44,12 +44,38 @@ struct KindWords {
     /// What the Rust does, for the line that says what a revision changed:
     /// "keeps some memory" ("it still keeps some memory (…)").
     kept: &'static str,
-    /// The revision note's paragraph, before its places: "This Rust keeps
-    /// memory it never gives back".
-    ask_lead: &'static str,
-    /// The revision note's paragraph, after its places: what the C does
-    /// and what to revise.
-    ask_rest: &'static str,
+    /// Whether a revision of it is asked for, and its words either way.
+    revise: Revise,
+}
+
+/// What the tool does about a kind when a revision is asked for.
+enum Revise {
+    /// Asked for: the revision note says it.
+    Ask {
+        /// The note's paragraph, before its places: "This Rust keeps state
+        /// once per thread".
+        lead: &'static str,
+        /// The note's paragraph, after its places: what the C does and
+        /// what to revise.
+        rest: &'static str,
+        /// The thing, for the hint line when not every note is asked for:
+        /// "state kept per thread" ("To ask a model to revise the state
+        /// kept per thread: …").
+        thing: &'static str,
+    },
+    /// Never asked for: a memory revision tried on cJSON passed the judge
+    /// and broke when the C side freed a string itself.
+    Leave {
+        /// The note's paragraph when a kind that is asked for stands
+        /// beside it: leave this alone.
+        paragraph: &'static str,
+        /// Why nothing is asked for, for the refusal: "under its rules the
+        /// Rust cannot give memory back the way C does".
+        why: &'static str,
+        /// Said after what a revision changed when it no longer does what
+        /// the Rust it revised did.
+        caution: &'static str,
+    },
 }
 
 /// Every kind's words, in the order notes are given.
@@ -59,11 +85,17 @@ const KINDS: &[KindWords] = &[
         short: "keeps some memory until the program ends",
         lead: "Some memory this Rust takes may never be given back while the program runs",
         rest: "C code usually gives memory back with `free`. A program that runs and ends will \
-               not notice; one that runs for hours can grow.",
+               not notice; one that runs for hours can grow. The tool offers no revision for \
+               this yet: under its rules the Rust cannot give memory back the way C does.",
         kept: "keeps some memory",
-        ask_lead: "This Rust keeps memory it never gives back",
-        ask_rest: "The C releases memory where it deletes, replaces or frees things. Revise the \
-                   Rust so that memory is released where the C releases it.",
+        revise: Revise::Leave {
+            paragraph: "Leave the way this Rust takes, keeps and releases memory exactly as it \
+                        is: do not start releasing memory it keeps now.",
+            why: "under its rules the Rust cannot give memory back the way C does",
+            caution: "Careful: the judge does not check what happens when the program's C side \
+                      frees memory this Rust handed it, and a revision that gives memory back \
+                      has broken exactly there.",
+        },
     },
     KindWords {
         kind: Kind::PerThread,
@@ -72,9 +104,12 @@ const KINDS: &[KindWords] = &[
         rest: "C keeps one copy for the whole program. With one thread there is no difference; \
                with several, each thread sees its own.",
         kept: "keeps state per thread",
-        ask_lead: "This Rust keeps state once per thread",
-        ask_rest: "The C keeps one copy for the whole program. Revise it so that this state is \
+        revise: Revise::Ask {
+            lead: "This Rust keeps state once per thread",
+            rest: "The C keeps one copy for the whole program. Revise it so that this state is \
                    one copy shared by every thread.",
+            thing: "state kept per thread",
+        },
     },
 ];
 
@@ -172,6 +207,20 @@ impl Kind {
     pub fn short(self) -> &'static str {
         self.words().short
     }
+
+    /// Whether a revision of it can be asked for: state kept per thread
+    /// yes; memory kept no (under the tool's rules the Rust cannot give
+    /// memory back the way C does, and a revision that tried passed the
+    /// judge and broke).
+    pub fn can_ask(self) -> bool {
+        matches!(self.words().revise, Revise::Ask { .. })
+    }
+}
+
+/// Whether any of `notes` is of a kind a revision can be asked for
+/// ([`Kind::can_ask`]): [`revision_note`] is `Some` exactly then.
+pub fn can_ask(notes: &[Note]) -> bool {
+    notes.iter().any(|n| n.kind.can_ask())
 }
 
 impl Note {
@@ -206,11 +255,7 @@ pub fn places_words(places: &[Place]) -> String {
     if more > 0 {
         return format!("{} and {more} more", shown.join(", "));
     }
-    match shown.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
+    and_words(&shown.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// The short forms joined, for one line: "keeps some memory until the
@@ -242,23 +287,32 @@ pub const REVISION_CLOSING: &str = "Keep every output identical. Keep to every r
 
 /// The note `harness migrate <piece> --steer-worth-knowing` gives a model
 /// over the try the piece's Rust in use came from: [`REVISION_OPENING`],
-/// one paragraph per note (what the Rust does, its places, what the C does
-/// and what to revise), then [`REVISION_CLOSING`]; paragraphs apart by a
-/// blank line. `None` without notes. Always a steer note
+/// one paragraph per note a revision can be asked for ([`Kind::can_ask`]:
+/// what the Rust does, its places, what the C does and what to revise),
+/// one paragraph per other note telling the model to leave that alone,
+/// then [`REVISION_CLOSING`]; paragraphs apart by a blank line. `None`
+/// without a note a revision can be asked for. Always a steer note
 /// ([`crate::attempts::MAX_STEER_NOTE_BYTES`], accepted by
 /// [`crate::attempts::note_problem`]): each file name is shown safe and cut
 /// to 48 characters, and should the note still not pass, the places are
 /// left out.
 pub fn revision_note(notes: &[Note]) -> Option<String> {
     use crate::attempts::{note_problem, MAX_STEER_NOTE_BYTES};
-    if notes.is_empty() {
+    if !can_ask(notes) {
         return None;
     }
     let cut = |s: &str| crate::text::safe_line(&s.chars().take(48).collect::<String>());
     let write = |with_places: bool| {
         let mut parts = vec![REVISION_OPENING.to_string()];
+        let mut leave = Vec::new();
         for note in notes {
-            let words = note.kind.words();
+            let (lead, rest) = match note.kind.words().revise {
+                Revise::Ask { lead, rest, .. } => (lead, rest),
+                Revise::Leave { paragraph, .. } => {
+                    leave.push(paragraph.to_string());
+                    continue;
+                }
+            };
             parts.push(if with_places {
                 let places: Vec<Place> = note
                     .places
@@ -269,16 +323,12 @@ pub fn revision_note(notes: &[Note]) -> Option<String> {
                         what: cut(&p.what),
                     })
                     .collect();
-                format!(
-                    "{} ({}). {}",
-                    words.ask_lead,
-                    places_words(&places),
-                    words.ask_rest
-                )
+                format!("{lead} ({}). {rest}", places_words(&places))
             } else {
-                format!("{}. {}", words.ask_lead, words.ask_rest)
+                format!("{lead}. {rest}")
             });
         }
+        parts.extend(leave);
         parts.push(REVISION_CLOSING.to_string());
         parts.join("\n\n")
     };
@@ -289,20 +339,67 @@ pub fn revision_note(notes: &[Note]) -> Option<String> {
     Some(write(false))
 }
 
+/// Why piece `unit`'s Rust, with these `notes`, has no revision to ask for
+/// ([`revision_note`] is `None`): nothing worth knowing in it, or only what
+/// the tool asks for no revision of, said with why. The refusal of
+/// `harness migrate <piece> --steer-worth-knowing` and of the cockpit's
+/// chat alike.
+pub fn no_revision(unit: &str, notes: &[Note]) -> String {
+    let left: Vec<(&str, &str)> = notes
+        .iter()
+        .filter_map(|n| {
+            let words = n.kind.words();
+            match words.revise {
+                Revise::Leave { why, .. } => Some((words.kept, why)),
+                Revise::Ask { .. } => None,
+            }
+        })
+        .collect();
+    if left.is_empty() {
+        return format!("nothing worth knowing in {unit}'s Rust: there is no revision to ask for");
+    }
+    let kept: Vec<&str> = left.iter().map(|(k, _)| *k).collect();
+    let why: Vec<&str> = left.iter().map(|(_, w)| *w).collect();
+    format!(
+        "{unit}'s Rust {}, and the tool asks for no revision of that yet ({}): there is no \
+         revision to ask for",
+        and_words(&kept),
+        why.join("; ")
+    )
+}
+
+/// `a`, `a and b`, `a, b and c`; empty for none.
+fn and_words(items: &[&str]) -> String {
+    match items.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// What a revision changed, from the notes of the Rust it revised
 /// (`before`) and its own (`after`), kind by kind: gone ("no longer keeps
 /// state per thread"), then still there ("still keeps some memory
 /// (`Box::leak` at logic.rs:348)"), then new ("now keeps …"); the first
-/// begins "the revision", the others "it", joined by "; ". `None` when
-/// neither holds a note.
+/// begins "the revision", the others "it", joined by "; ". When the
+/// revision no longer does what the tool asks for no revision of (it no
+/// longer keeps memory the Rust it revised kept), a caution follows as a
+/// sentence of its own ([`needs_caution`]). `None` when neither holds a
+/// note.
 pub fn revision_words(before: &[Note], after: &[Note]) -> Option<String> {
     let find = |notes: &[Note], kind: Kind| notes.iter().find(|n| n.kind == kind).cloned();
     let mut gone = Vec::new();
     let mut still = Vec::new();
     let mut new = Vec::new();
+    let mut cautions = Vec::new();
     for k in KINDS {
         match (find(before, k.kind), find(after, k.kind)) {
-            (Some(_), None) => gone.push(format!("no longer {}", k.kept)),
+            (Some(_), None) => {
+                gone.push(format!("no longer {}", k.kept));
+                if let Revise::Leave { caution, .. } = k.revise {
+                    cautions.push(caution);
+                }
+            }
             (Some(_), Some(a)) => {
                 still.push(format!("still {} ({})", k.kept, places_words(&a.places)))
             }
@@ -314,21 +411,55 @@ pub fn revision_words(before: &[Note], after: &[Note]) -> Option<String> {
     if items.is_empty() {
         return None;
     }
-    Some(
-        items
-            .iter()
-            .enumerate()
-            .map(|(i, item)| format!("{} {item}", if i == 0 { "the revision" } else { "it" }))
-            .collect::<Vec<_>>()
-            .join("; "),
-    )
+    let said = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| format!("{} {item}", if i == 0 { "the revision" } else { "it" }))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(if cautions.is_empty() {
+        said
+    } else {
+        format!("{said}. {}", cautions.join(" "))
+    })
+}
+
+/// Whether [`revision_words`] of `before` and `after` carries a caution:
+/// the revision no longer does what the tool asks for no revision of (it
+/// no longer keeps memory the Rust it revised kept). Any try seeded from
+/// another can do that — a person's own `--steer` note can ask for it.
+pub fn needs_caution(before: &[Note], after: &[Note]) -> bool {
+    KINDS.iter().any(|k| {
+        matches!(k.revise, Revise::Leave { .. })
+            && before.iter().any(|n| n.kind == k.kind)
+            && !after.iter().any(|n| n.kind == k.kind)
+    })
 }
 
 /// The line that closes the long forms after a green `verify`, `migrate`
 /// or `promote` of the Rust in use: the command that asks a model to
-/// revise it (`command`, spelled for the target as hints are).
-pub fn ask_line(command: &str) -> String {
-    format!("To ask a model to revise this Rust: {command}")
+/// revise it (`command`, spelled for the target as hints are). "To ask a
+/// model to revise this Rust: …" when every note can be asked for; "To ask
+/// a model to revise the state kept per thread: …" when only some can;
+/// `None` when none can (exactly when [`revision_note`] is `None`).
+pub fn ask_line(notes: &[Note], command: &str) -> Option<String> {
+    let things: Vec<&str> = notes
+        .iter()
+        .filter_map(|n| match n.kind.words().revise {
+            Revise::Ask { thing, .. } => Some(thing),
+            Revise::Leave { .. } => None,
+        })
+        .collect();
+    if things.is_empty() {
+        return None;
+    }
+    if things.len() == notes.len() {
+        return Some(format!("To ask a model to revise this Rust: {command}"));
+    }
+    Some(format!(
+        "To ask a model to revise the {}: {command}",
+        and_words(&things)
+    ))
 }
 
 /// The notes on a piece's Rust: `files` are its source files, each a
@@ -803,7 +934,8 @@ mod tests {
                 "Some memory this Rust takes may never be given back while the program runs \
                  (`Box::leak` at logic.rs:266 and `Box::leak` at logic.rs:356). C code usually \
                  gives memory back with `free`. A program that runs and ends will not notice; one \
-                 that runs for hours can grow.",
+                 that runs for hours can grow. The tool offers no revision for this yet: under \
+                 its rules the Rust cannot give memory back the way C does.",
                 "Some state in this Rust is kept once per thread (`thread_local!` at \
                  logic.rs:113). C keeps one copy for the whole program. With one thread there is \
                  no difference; with several, each thread sees its own.",
@@ -835,10 +967,25 @@ mod tests {
         );
     }
 
-    /// The words of the revision note, pinned: both kinds, one paragraph
-    /// each with its places.
+    /// Which kinds a revision can be asked for: state per thread, never
+    /// memory.
     #[test]
-    fn the_revision_note_says_each_kind_with_its_places() {
+    fn only_state_per_thread_can_be_asked_for() {
+        assert!(Kind::PerThread.can_ask());
+        assert!(!Kind::KeptMemory.can_ask());
+        let memory = notes(&[(
+            "logic.rs".to_string(),
+            "fn f() { Box::leak(b); }\n".to_string(),
+        )]);
+        let threads = notes(&[("logic.rs".to_string(), "thread_local! {}\n".to_string())]);
+        assert!(!can_ask(&memory) && can_ask(&threads) && !can_ask(&[]));
+    }
+
+    /// The words of the revision note, pinned: with both kinds it asks for
+    /// state per thread only, with its places, and tells the model to leave
+    /// memory alone, before the closing paragraph.
+    #[test]
+    fn the_revision_note_asks_for_threads_and_leaves_memory_alone() {
         let found = notes(&[(
             "logic.rs".to_string(),
             "thread_local! {}\nfn f() { Box::leak(b); }\nfn g() { std::mem::forget(s); }\n"
@@ -849,44 +996,99 @@ mod tests {
             note,
             "The judge passed this Rust, but it differs from the C in ways the judge cannot \
              see, since it compares the two from outside.\n\n\
-             This Rust keeps memory it never gives back (`Box::leak` at logic.rs:2 and \
-             `mem::forget` at logic.rs:3). The C releases memory where it deletes, replaces or \
-             frees things. Revise the Rust so that memory is released where the C releases \
-             it.\n\n\
              This Rust keeps state once per thread (`thread_local!` at logic.rs:1). The C keeps \
              one copy for the whole program. Revise it so that this state is one copy shared by \
              every thread.\n\n\
+             Leave the way this Rust takes, keeps and releases memory exactly as it is: do not \
+             start releasing memory it keeps now.\n\n\
              Keep every output identical. Keep to every rule of the original request. If a rule \
              makes part of this impossible, do as much as the rules allow and say which rule \
              stopped which part."
         );
+        assert!(!note.contains("Box::leak") && !note.contains("released where"));
         assert_eq!(
             crate::attempts::note_problem(&note, crate::attempts::MAX_STEER_NOTE_BYTES, true),
             None
         );
-        // One kind: its paragraph alone between the two fixed ones.
+        // State per thread alone: its paragraph alone between the two fixed
+        // ones, nothing said of memory.
         let one_kind = revision_note(&found[1..]).unwrap();
         assert!(one_kind.contains("once per thread") && !one_kind.contains("memory"));
         assert_eq!(one_kind.matches("\n\n").count(), 2);
+        // Memory alone, or nothing: no note.
+        assert_eq!(revision_note(&found[..1]), None);
         assert_eq!(revision_note(&[]), None);
+    }
+
+    /// Why there is no revision to ask for: nothing worth knowing, or
+    /// memory alone, said with why.
+    #[test]
+    fn no_revision_says_why() {
+        assert_eq!(
+            no_revision("u-x", &[]),
+            "nothing worth knowing in u-x's Rust: there is no revision to ask for"
+        );
+        let memory = notes(&[(
+            "logic.rs".to_string(),
+            "fn f() { Box::leak(b); }\n".to_string(),
+        )]);
+        assert_eq!(
+            no_revision("u-x", &memory),
+            "u-x's Rust keeps some memory, and the tool asks for no revision of that yet (under \
+             its rules the Rust cannot give memory back the way C does): there is no revision \
+             to ask for"
+        );
+    }
+
+    /// The hint line: the whole Rust when every note can be asked for, the
+    /// state per thread alone beside memory, nothing for memory alone.
+    #[test]
+    fn the_hint_line_promises_no_more_than_it_asks() {
+        let cmd = "harness migrate u-a --steer-worth-knowing";
+        let threads = notes(&[("logic.rs".to_string(), "thread_local! {}\n".to_string())]);
+        let memory = notes(&[(
+            "logic.rs".to_string(),
+            "fn f() { Box::leak(b); }\n".to_string(),
+        )]);
+        let both = notes(&[(
+            "logic.rs".to_string(),
+            "thread_local! {}\nfn f() { Box::leak(b); }\n".to_string(),
+        )]);
+        assert_eq!(
+            ask_line(&threads, cmd).as_deref(),
+            Some("To ask a model to revise this Rust: harness migrate u-a --steer-worth-knowing")
+        );
+        assert_eq!(
+            ask_line(&both, cmd).as_deref(),
+            Some(
+                "To ask a model to revise the state kept per thread: harness migrate u-a \
+                 --steer-worth-knowing"
+            )
+        );
+        assert_eq!(ask_line(&memory, cmd), None);
+        assert_eq!(ask_line(&[], cmd), None);
+        for n in [&threads, &memory, &both] {
+            assert_eq!(ask_line(n, cmd).is_some(), revision_note(n).is_some());
+        }
     }
 
     /// A file name that would make the note unsafe is shown safe; one that
     /// would make it too long is cut, and past the limit the places are
-    /// left out.
+    /// left out. (With one kind asked for today, the cut names always fit:
+    /// the places are left out only should a second kind be asked for.)
     #[test]
     fn the_revision_note_always_fits_a_steer_note() {
         let place = |file: String, line| Place {
             file,
             line,
-            what: "Box::leak".into(),
+            what: "thread_local!".into(),
         };
         let odd = Note {
-            kind: Kind::KeptMemory,
+            kind: Kind::PerThread,
             places: vec![place("a\u{7}b.rs".into(), 1)],
         };
         let note = revision_note(&[odd]).unwrap();
-        assert!(note.contains("`Box::leak` at a?b.rs:1"), "{note}");
+        assert!(note.contains("`thread_local!` at a?b.rs:1"), "{note}");
         let long = |kind| Note {
             kind,
             places: (1..=3).map(|n| place("é".repeat(400), n)).collect(),
@@ -896,7 +1098,7 @@ mod tests {
             crate::attempts::note_problem(&note, crate::attempts::MAX_STEER_NOTE_BYTES, true),
             None
         );
-        assert!(note.contains("`Box::leak` at éé"), "{note}");
+        assert!(note.contains("`thread_local!` at éé"), "{note}");
         let wide = |kind| Note {
             kind,
             places: (1..=3)
@@ -913,7 +1115,7 @@ mod tests {
             None
         );
         assert!(
-            note.contains("This Rust keeps memory it never gives back. The C"),
+            note.contains("This Rust keeps state once per thread (`😀"),
             "{note}"
         );
     }
@@ -936,10 +1138,18 @@ mod tests {
                  (`Box::leak` at logic.rs:4)"
             )
         );
+        assert!(!needs_caution(&both, &memory));
+        // Memory no longer kept: the caution, a sentence of its own.
         assert_eq!(
             revision_words(&both, &[]).as_deref(),
-            Some("the revision no longer keeps some memory; it no longer keeps state per thread")
+            Some(
+                "the revision no longer keeps some memory; it no longer keeps state per thread. \
+                 Careful: the judge does not check what happens when the program's C side frees \
+                 memory this Rust handed it, and a revision that gives memory back has broken \
+                 exactly there."
+            )
         );
+        assert!(needs_caution(&both, &[]) && needs_caution(&memory, &[]));
         assert_eq!(
             revision_words(&memory, &both).as_deref(),
             Some(
@@ -947,11 +1157,8 @@ mod tests {
                  state per thread (`thread_local!` at logic.rs:1)"
             )
         );
+        assert!(!needs_caution(&memory, &both) && !needs_caution(&[], &memory));
         assert_eq!(revision_words(&[], &[]), None);
-        assert_eq!(
-            ask_line("harness migrate u-a --steer-worth-knowing"),
-            "To ask a model to revise this Rust: harness migrate u-a --steer-worth-knowing"
-        );
     }
 
     #[test]

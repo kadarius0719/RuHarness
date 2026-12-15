@@ -192,7 +192,7 @@ project, `--tool <id>`; `harness <command> --help` lists every option.
 | `--retry` | Records a new sample; finished attempts are never overwritten. |
 | `--promote`, `--no-promote` | Replace a verified unit's Rust with a new green candidate; or record green without promoting (`[llm.migrate] promote_on_green = false` makes that the only path). |
 | `--steer <NOTE> --from <ATTEMPT>` | A new attempt seeded from a finished one (its code, verdict and your note on every turn); a note starting with `-` is attached: `--steer='- keep the loop'`. Never counted as unassisted. |
-| `--steer-worth-knowing` | Asks for a revision of what a passed check does not see (memory never given back, state kept per thread): a steer attempt over the try the Rust in use came from, with a note the harness writes, naming the places. |
+| `--steer-worth-knowing` | Asks for a revision of what a passed check does not see and a revision can change (state kept per thread): a steer attempt over the try the Rust in use came from, with a note the harness writes, naming the places. Memory never given back is never asked about (the note tells the model to leave it as it is); a Rust that only keeps memory is refused. |
 | `--requester=chat` | Labels the attempt as asked in a chat (hand-offs in `traces/chat/`, never scored); with `--answer=FILE --answer-key=KEY` (`-` reads stdin, framed by `--answer-bytes=N`) files the answer to pending request KEY and resumes, else `answer-refused`. |
 | `--attempt ID` | With `--provider replay`: which recorded attempt to re-check. |
 | `--allow-unsandboxed` | Where no sandbox exists (Linux): accept running untrusted code unconfined. |

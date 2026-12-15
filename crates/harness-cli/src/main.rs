@@ -1846,8 +1846,8 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
 /// (`harness_core::worth_knowing`), after its green line: one line per
 /// note, its long form, then the closing sentence, then — with `ask`, the
 /// command that asks for a revision of the Rust in use — the line that
-/// names it; nothing without notes. The piece stays green: nothing is
-/// stored and no status changes.
+/// names it, when a note can be asked for at all; nothing without notes.
+/// The piece stays green: nothing is stored and no status changes.
 pub(crate) fn say_worth_knowing(
     command: &str,
     notes: &[harness_core::worth_knowing::Note],
@@ -1856,11 +1856,8 @@ pub(crate) fn say_worth_knowing(
     for line in harness_core::worth_knowing::long_lines(notes) {
         out(format!("{command}: worth knowing: {line}"));
     }
-    if let Some(ask) = ask.filter(|_| !notes.is_empty()) {
-        out(format!(
-            "{command}: worth knowing: {}",
-            harness_core::worth_knowing::ask_line(ask)
-        ));
+    if let Some(line) = ask.and_then(|ask| harness_core::worth_knowing::ask_line(notes, ask)) {
+        out(format!("{command}: worth knowing: {line}"));
     }
 }
 
@@ -3039,7 +3036,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             attempt_event(record.promoted, "not promoted: not green");
             return Ok(EXIT_ORACLE_RED);
         }
-        // A revision of what is worth knowing: what it changed.
+        // A revision of what is worth knowing: what it changed (after any
+        // other steer try, only when it no longer keeps memory).
         if let Some(candidate) = &outcome.candidate_dir {
             revise::say_what_changed(&ledger, &unit_id, record, candidate);
         }

@@ -92,7 +92,8 @@ stored Speed measurement (`--steer-speed`), so give no `steer`. Exactly one of `
 /// `harness_steer`'s `worth_knowing` parameter.
 const WORTH_KNOWING_PARAM: &str = "true: ask for a revision of the piece's Rust in use — the \
 harness writes the note from what is worth knowing of it, the differences from the C the judge \
-cannot see (`--steer-worth-knowing`), so give no `steer`. Exactly one of `steer`, `speed: true` \
+cannot see and a revision can change: state kept per thread, never memory it keeps \
+(`--steer-worth-knowing`), so give no `steer`. Exactly one of `steer`, `speed: true` \
 and `worth_knowing: true`.";
 
 const TARGET: &str = "A target directory; absent = the server's --target. Only a directory \
@@ -306,8 +307,9 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  when the piece is not measured now, not slower, or its Rust was edited by \
                  hand. With `worth_knowing: true` and no `steer`, ask for a revision of what \
                  is worth knowing of its Rust in use instead (`--steer-worth-knowing`): the \
-                 harness writes that note too, and refuses when there is nothing worth \
-                 knowing. Exactly one of `steer`, `speed: true` and `worth_knowing: true`. \
+                 harness writes that note too (it asks about state kept per thread, never \
+                 about memory the Rust keeps), and refuses when there is nothing it can ask \
+                 about. Exactly one of `steer`, `speed: true` and `worth_knowing: true`. \
                  Recorded with authorship \
                  `steered`: the \
                  benchmark reports it as a problem, never a score. Never promotes. `provider` \

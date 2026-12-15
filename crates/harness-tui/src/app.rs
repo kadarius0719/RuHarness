@@ -416,7 +416,9 @@ impl Act {
                 "Removes that acceptance: a slower piece asks for a decision again."
             }
             Act::MakeFaster => "Asks a model for a faster try, from the numbers Speed measured.",
-            Act::Revise => "Asks a model for a try that changes what is worth knowing of the Rust.",
+            Act::Revise => {
+                "Asks a model for a try that changes what the judge cannot see, memory aside."
+            }
             Act::CheckInputs => {
                 "Compares the C and your Rust program on many real files; changes no piece."
             }

@@ -135,8 +135,9 @@ fn a_finished_piece_says_one_line_and_its_card_the_long_forms() {
             "Worth knowing Some memory this Rust takes may never be given back while the program \
              runs (`Box::leak` at logic.rs:3 and `mem::forget` at logic.rs:5). C code usually \
              gives memory back with `free`. A program that runs and ends will not notice; one \
-             that runs for hours can grow. The judge compares the C and the Rust from outside, \
-             so it cannot see this."
+             that runs for hours can grow. The tool offers no revision for this yet: under its \
+             rules the Rust cannot give memory back the way C does. The judge compares the C \
+             and the Rust from outside, so it cannot see this."
         ),
         "{all}"
     );
@@ -160,7 +161,7 @@ fn a_finished_piece_says_one_line_and_its_card_the_long_forms() {
     let all = popup_words(&card);
     assert!(
         all.contains(
-            "can grow. Some state in this Rust is kept once per thread (`thread_local!` at \
+            "the way C does. Some state in this Rust is kept once per thread (`thread_local!` at \
              logic.rs:1). C keeps one copy for the whole program. With one thread there is no \
              difference; with several, each thread sees its own. The judge compares the C and \
              the Rust from outside, so it cannot see this."

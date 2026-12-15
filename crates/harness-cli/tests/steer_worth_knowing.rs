@@ -1,11 +1,14 @@
 //! `harness migrate <piece> --steer-worth-knowing` end to end on a temp copy
 //! of the vendored zopfli target, through the `external` hand-off (no model
-//! is called): the refusals (no Rust in use, nothing worth knowing, with
-//! `--steer` or `--steer-speed`, with replay), the note written from what
-//! is worth knowing of the Rust in use with its places and kept on the
-//! try's record, the resume of a waiting one with its stored note, and the
-//! green ending that says what the revision changed. The line that names
-//! the command after a green `promote` is checked here too.
+//! is called): the refusals (no Rust in use, nothing worth knowing, memory
+//! alone, with `--steer` or `--steer-speed`, with replay), the note written
+//! from what is worth knowing of the Rust in use — the state per thread
+//! asked for with its places, memory left alone — and kept on the try's
+//! record, the resume of a waiting one with its stored note, the green
+//! ending that says what the revision changed, and the caution after a
+//! person's own note that gives memory back. The line that names the
+//! command after a green `promote` (and its absence for memory alone) is
+//! checked here too.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -231,7 +234,8 @@ fn ask_for_a_revision_end_to_end() {
     assert!(pending_request(&traces).is_none());
 
     // ---- a seed with both kinds, steered by hand from the plain one and
-    // accepted: promote names the way to ask for a revision.
+    // accepted: promote names the way to ask for a revision of the state
+    // kept per thread, and no more.
     let make = ["--from", plain.as_str(), "--steer", "count the calls"];
     let mut args = vec!["migrate", "--allow-unsandboxed", UNIT, "--no-promote"];
     args.extend_from_slice(&make);
@@ -253,8 +257,8 @@ fn ask_for_a_revision_end_to_end() {
     assert!(
         said.contains(&format!(
             "promote: worth knowing: The judge compares the C and the Rust from outside, so it \
-             cannot see this.\npromote: worth knowing: To ask a model to revise this Rust: \
-             harness migrate {UNIT} --steer-worth-knowing --target "
+             cannot see this.\npromote: worth knowing: To ask a model to revise the state kept \
+             per thread: harness migrate {UNIT} --steer-worth-knowing --target "
         )),
         "{said}"
     );
@@ -269,7 +273,8 @@ fn ask_for_a_revision_end_to_end() {
         r.stderr
     );
 
-    // ---- the note, written from what is worth knowing, posed.
+    // ---- the note, written from what is worth knowing, posed: it asks
+    // for the state per thread and tells the model to leave memory alone.
     let r = revise(&external);
     assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
     assert!(
@@ -295,18 +300,18 @@ fn ask_for_a_revision_end_to_end() {
     assert_eq!(rec["note_by"], "worth-knowing");
     let note = rec["steer_note"].as_str().unwrap().to_string();
     let leak_at = line_of(&both, "Box::leak");
+    assert!(!note.contains("Box::leak"), "{note}");
     let thread_at = line_of(&both, "thread_local!");
     assert_eq!(
         note,
         format!(
             "The judge passed this Rust, but it differs from the C in ways the judge cannot \
              see, since it compares the two from outside.\n\n\
-             This Rust keeps memory it never gives back (`Box::leak` at logic.rs:{leak_at}). \
-             The C releases memory where it deletes, replaces or frees things. Revise the Rust \
-             so that memory is released where the C releases it.\n\n\
              This Rust keeps state once per thread (`thread_local!` at logic.rs:{thread_at}). \
              The C keeps one copy for the whole program. Revise it so that this state is one \
              copy shared by every thread.\n\n\
+             Leave the way this Rust takes, keeps and releases memory exactly as it is: do not \
+             start releasing memory it keeps now.\n\n\
              Keep every output identical. Keep to every rule of the original request. If a rule \
              makes part of this impossible, do as much as the rules allow and say which rule \
              stopped which part."
@@ -316,8 +321,8 @@ fn ask_for_a_revision_end_to_end() {
     let request = std::fs::read_to_string(pending_request(&traces).unwrap()).unwrap();
     assert!(request.contains("[GUIDANCE]"), "{request}");
     assert!(
-        request.contains(&format!("(`Box::leak` at logic.rs:{leak_at})")),
-        "{request}"
+        !request.contains(&format!("`Box::leak` at logic.rs:{leak_at}")),
+        "memory is not asked for: {request}"
     );
     assert!(
         request.contains(&format!("(`thread_local!` at logic.rs:{thread_at})")),
@@ -412,6 +417,60 @@ fn ask_for_a_revision_end_to_end() {
     );
     assert!(!said.contains("To ask a model"), "{said}");
     assert!(!said.contains("once per thread"), "{said}");
+    assert!(!said.contains("Careful"), "memory kept: no caution: {said}");
+
+    // ---- the revision accepted: its Rust keeps memory alone. Nothing to
+    // ask for: no line names a way, and asking is refused with why.
+    let r = run(&["promote", "--allow-unsandboxed", UNIT, &id, "--replace"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let said = messages(&r);
+    assert!(
+        said.contains("promote: worth knowing: Some memory"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "The tool offers no revision for this yet: under its rules the Rust cannot give \
+             memory back the way C does."
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("To ask a model"), "{said}");
+    let before = tries(&unit_dir);
+    let r = revise(&external);
+    assert_eq!(r.code, 1, "{}", r.stdout);
+    assert!(
+        r.stderr.contains(&format!(
+            "error: {UNIT}'s Rust keeps some memory, and the tool asks for no revision of that \
+             yet (under its rules the Rust cannot give memory back the way C does): there is no \
+             revision to ask for"
+        )),
+        "{}",
+        r.stderr
+    );
+    assert_eq!(tries(&unit_dir), before, "nothing is changed");
+    assert!(pending_request(&traces).is_none());
+
+    // ---- a person's own note that gives the memory back: green, and the
+    // caution after what it changed.
+    let mut args = vec!["migrate", "--allow-unsandboxed", UNIT, "--no-promote"];
+    args.extend_from_slice(&["--from", id.as_str(), "--steer", "give the byte back"]);
+    args.extend_from_slice(&external);
+    let r = run(&args);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    write_response(&pending_request(&traces).unwrap(), logic, ffi);
+    let r = run(&args);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        messages(&r).contains(
+            "migrate: the revision no longer keeps some memory. Careful: the judge does not \
+             check what happens when the program's C side frees memory this Rust handed it, \
+             and a revision that gives memory back has broken exactly there.\nmigrate: green \
+             attempt recorded; not promoted"
+        ),
+        "{}",
+        r.stdout
+    );
 
     // ---- the Rust in use edited by hand: the way out by hand.
     let logic_rs = unit_dir.join("katajainen_rs/src/logic.rs");

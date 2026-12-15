@@ -1617,18 +1617,25 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   that try, is resumed with its STORED note (`migrate: resuming <id>, waiting to revise
   <UNIT>'s Rust from <seed> (its note, written from what is worth knowing, is kept)`).
   Otherwise, with no note on the Rust in use: refused, nothing written (exit 1): `nothing
-  worth knowing in <UNIT>'s Rust: there is no revision to ask for`. Else the note
+  worth knowing in <UNIT>'s Rust: there is no revision to ask for`. *Since 2026-12-15 (the
+  same day):* a revision is asked for state kept per thread only, never for memory kept
+  (under the tool's rules the Rust may not call C's `malloc`/`free`, so it has no correct way
+  to give back memory that crosses to the C side; a memory revision of cJSON passed the judge
+  and freed a block in use once the C side had freed a returned string itself). With memory
+  kept the only note: refused, nothing written (exit 1): `<UNIT>'s Rust keeps some memory, and
+  the tool asks for no revision of that yet (under its rules the Rust cannot give memory back
+  the way C does): there is no revision to ask for`. Else the note
   (`worth_knowing::revision_note`), paragraphs apart by a blank line: a fixed opening (the
-  judge compares from outside), one paragraph per kind with its places (as the long forms
-  name them, at most three, then "and N more"; each file name shown safe and cut to 48
-  characters) — memory: "This Rust keeps memory it never gives back (…). The C releases
-  memory where it deletes, replaces or frees things. Revise the Rust so that memory is
-  released where the C releases it."; per thread: "This Rust keeps state once per thread
-  (…). The C keeps one copy for the whole program. Revise it so that this state is one copy
-  shared by every thread." — then a fixed closing (keep every output identical; keep to every
-  rule of the original request; if a rule makes part impossible, do as much as the rules
-  allow and say which rule stopped which part). Always ≤ 2000 bytes and accepted by
-  `note_problem` (past that, the places are left out). Said first: `migrate: revising
+  judge compares from outside), one paragraph per kind asked for with its places (as the long
+  forms name them, at most three, then "and N more"; each file name shown safe and cut to 48
+  characters) — per thread: "This Rust keeps state once per thread (…). The C keeps one copy
+  for the whole program. Revise it so that this state is one copy shared by every thread." —
+  then, when the Rust also keeps memory, "Leave the way this Rust takes, keeps and releases
+  memory exactly as it is: do not start releasing memory it keeps now." (no places), then a
+  fixed closing (keep every output identical; keep to every rule of the original request; if
+  a rule makes part impossible, do as much as the rules allow and say which rule stopped
+  which part). Always ≤ 2000 bytes and accepted by `note_problem` (past that, the places are
+  left out). Said first: `migrate: revising
   <UNIT>'s Rust from <seed> with a note written from what is worth knowing (<N> bytes)` (a
   `message` event under `--json`, as `--steer-speed`'s line; no event of its own). The resume
   hint carries `--steer-worth-knowing`, never the note. The record gains `note_by:
@@ -1637,12 +1644,24 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   the promotion line says what it changed, comparing the notes of the seed's candidate and
   its own, kind by kind — gone, then still there, then new: ``migrate: the revision no longer
   keeps state per thread; it still keeps some memory (`Box::leak` at logic.rs:348)`` (`now
-  keeps …` for a kind the seed did not have). Red: nothing more.
+  keeps …` for a kind the seed did not have). Red: nothing more. *Since 2026-12-15 (the same
+  day):* when the try no longer keeps memory its seed kept, the line ends with one more
+  sentence: `… no longer keeps some memory. Careful: the judge does not check what happens
+  when the program's C side frees memory this Rust handed it, and a revision that gives
+  memory back has broken exactly there.` Any other green try seeded from another (a
+  hand-given `--steer` note, `--steer-speed`) says the same line, caution included, only when
+  that caution is due; otherwise nothing.
 - *Since 2026-12-15:* the `worth knowing:` lines after a green `verify`, a `migrate` whose
   try was promoted and verified, and `promote` end with one more: `<cmd>: worth knowing: To
   ask a model to revise this Rust: harness migrate <UNIT> --steer-worth-knowing` (spelled
   with `--tool`/`--target` as every hint). Not after a `migrate` that did not promote (its
-  Rust is not in use) nor after a `worth-knowing` try's own run.
+  Rust is not in use) nor after a `worth-knowing` try's own run. *Since 2026-12-15 (the same
+  day):* only when a revision can be asked for (`worth_knowing::ask_line`, `Some` exactly
+  when `revision_note` is): not for memory kept alone; with memory kept and state per thread
+  together it reads `To ask a model to revise the state kept per thread: harness migrate
+  <UNIT> --steer-worth-knowing`. The memory note's long form (here, in the cockpit's card and
+  in the exported README) ends with one more sentence: `The tool offers no revision for this
+  yet: under its rules the Rust cannot give memory back the way C does.`
 - *Since 2026-12-01:* harness-mcp's **`harness_steer`** gains an optional boolean `speed`;
   `from` and `steer` are optional in the schema. Exactly one of `steer` (the note, with
   `from`) and `speed: true` (the harness writes the note; `from` optional) — both, neither,

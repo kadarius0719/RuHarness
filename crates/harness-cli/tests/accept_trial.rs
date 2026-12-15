@@ -502,16 +502,18 @@ fn a_green_verify_says_what_its_checks_do_not() {
     let words = "verify: worth knowing: Some memory this Rust takes may never be given back while \
                  the program runs (`Box::leak` at lib.rs:7). C code usually gives memory back \
                  with `free`. A program that runs and ends will not notice; one that runs for \
-                 hours can grow.\n\
+                 hours can grow. The tool offers no revision for this yet: under its rules the \
+                 Rust cannot give memory back the way C does.\n\
                  verify: worth knowing: Some state in this Rust is kept once per thread \
                  (`thread_local!` at lib.rs:2). C keeps one copy for the whole program. With one \
                  thread there is no difference; with several, each thread sees its own.\n\
                  verify: worth knowing: The judge compares the C and the Rust from outside, so it \
                  cannot see this.\n";
-    // Then the way to ask a model for a revision, spelled for this tool.
+    // Then the way to ask a model for a revision of the state kept per
+    // thread (never of memory), spelled for this tool.
     let ask = format!(
-        "verify: worth knowing: To ask a model to revise this Rust: harness migrate u-add \
-         --steer-worth-knowing --tool t-main --target {}\n",
+        "verify: worth knowing: To ask a model to revise the state kept per thread: harness \
+         migrate u-add --steer-worth-knowing --tool t-main --target {}\n",
         tmp.arg()
     );
     assert!(

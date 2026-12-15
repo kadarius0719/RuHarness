@@ -1,7 +1,8 @@
 //! Ask for a revision of a piece's Rust from what is worth knowing of it
 //! (`harness migrate <piece> --steer-worth-knowing`), mirroring Make it
 //! faster ([`super::faster`]): on a piece whose Rust in use holds something
-//! the judge cannot see (memory never given back, state kept per thread —
+//! the judge cannot see that a revision can be asked for (state kept per
+//! thread; never memory kept, which the tool leaves as it is —
 //! [`harness_core::worth_knowing`]), the chat is asked in a plain sentence;
 //! it calls `harness_steer` with `worth_knowing: true`, the cockpit shows
 //! what runs and runs it on yes. The harness writes the note to the model
@@ -24,7 +25,8 @@ pub fn revise_request(unit: &str) -> String {
 /// and a draft are looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Revision {
-    /// Not offered: no Rust in use, or nothing worth knowing in it.
+    /// Not offered: no Rust in use, or nothing worth knowing in it that a
+    /// revision can be asked for.
     NotOffered,
     /// Offered, from this try (the one the Rust in use came from).
     Ready {
@@ -37,11 +39,13 @@ pub enum Revision {
 
 impl App {
     /// Whether a revision is offered on `unit`, from which try, or why it
-    /// is greyed: only when its Rust in use holds something worth knowing,
-    /// and the try that Rust came from can be continued (the refusals of
+    /// is greyed: only when its Rust in use holds something worth knowing
+    /// that a revision can be asked for (memory alone is not), and the try
+    /// that Rust came from can be continued (the refusals of
     /// `--steer-worth-knowing`, as Make it faster's).
     pub fn revision(&self, unit: &UnitView) -> Revision {
-        if unit.cannot_move.is_some() || unit.worth_knowing.is_empty() {
+        if unit.cannot_move.is_some() || !harness_core::worth_knowing::can_ask(&unit.worth_knowing)
+        {
             return Revision::NotOffered;
         }
         let Some(in_use) = &unit.in_use else {
@@ -104,8 +108,9 @@ impl App {
                 return Err(format!("{id} has no Rust in use — accept a try first"))
             }
             Revision::NotOffered => {
-                return Err(format!(
-                    "nothing worth knowing in {id}'s Rust: there is no revision to ask for"
+                return Err(harness_core::worth_knowing::no_revision(
+                    id,
+                    &unit.worth_knowing,
                 ))
             }
         };
@@ -169,25 +174,37 @@ impl App {
         self.move_focus(Focus::Chat);
     }
 
-    /// The revision's dialog: what is asked, of which model, and that the
-    /// Rust in use stays as it is until the new try is accepted.
+    /// The revision's dialog: what is asked (only what a revision can be
+    /// asked for; memory is said to be left as it is), of which model, and
+    /// that the Rust in use stays as it is until the new try is accepted.
     pub(super) fn revise_dialog(&self, p: &Pending, model: String) -> (String, Vec<String>) {
+        use harness_core::worth_knowing::{short_words, Kind};
         let unit = p.unit.as_deref().unwrap_or_default();
         let from = p.attempt.as_deref().map(short_id).unwrap_or_default();
-        let what = self
+        let notes = self
             .snapshot
             .unit(unit)
-            .filter(|u| !u.worth_knowing.is_empty())
-            .map(|u| harness_core::worth_knowing::short_words(&u.worth_knowing))
-            .unwrap_or_else(|| "what is worth knowing".into());
+            .map(|u| u.worth_knowing.clone())
+            .unwrap_or_default();
+        let (asked, left): (Vec<_>, Vec<_>) = notes.into_iter().partition(|n| n.kind.can_ask());
+        let what = if asked.is_empty() {
+            "what is worth knowing".to_string()
+        } else {
+            short_words(&asked)
+        };
+        let memory = if left.iter().any(|n| n.kind == Kind::KeptMemory) {
+            " The memory it keeps is left as it is."
+        } else {
+            ""
+        };
         (
             format!("Ask for a revision of {unit}'s Rust?"),
             vec![
                 model,
                 format!(
                     "A new try of {unit} from {from}, asked to change what the judge cannot see: \
-                     it {what}. The harness writes the note to the model; the outputs must stay \
-                     the same."
+                     it {what}.{memory} The harness writes the note to the model; the outputs \
+                     must stay the same."
                 ),
                 "The Rust in use stays as it is until you accept the new try; the judge runs \
                  every check again on it first."
@@ -200,11 +217,12 @@ impl App {
     /// what guards it, what it costs, what comes after.
     pub(super) fn revise_card(&self) -> Vec<String> {
         vec![
-            "What the model is told: what is worth knowing of this piece's Rust — each way it \
-             differs from the C that the judge cannot see, with its places in the code — and to \
-             keep every output identical. The harness writes that note; the chat does not word \
-             it."
-            .into(),
+            "What the model is told: each way this piece's Rust differs from the C that the \
+             judge cannot see and a revision can change, with its places in the code, and to \
+             keep every output identical. Memory the Rust keeps is not asked about: the model is \
+             told to leave it as it is, since under the tool's rules the Rust cannot give memory \
+             back the way C does. The harness writes that note; the chat does not word it."
+                .into(),
             "What guards it: the judge runs every check again on the new Rust. A try that does \
              not behave the same is never offered to accept, and the Rust in use stays as it is."
                 .into(),

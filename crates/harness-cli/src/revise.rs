@@ -51,7 +51,7 @@ pub(crate) fn seed_and_note(
     }
     let notes = worth_knowing::notes_of_unit(ledger, unit);
     let Some(note) = worth_knowing::revision_note(&notes) else {
-        bail!("nothing worth knowing in {id}'s Rust: there is no revision to ask for");
+        bail!("{}", worth_knowing::no_revision(id, &notes));
     };
     Ok(Posed {
         said: format!(
@@ -68,22 +68,26 @@ pub(crate) fn seed_and_note(
 /// After a green revision (a try whose note the harness wrote from what is
 /// worth knowing): what it changed, from the notes of the try it revised
 /// and its own candidate's — each kind gone or still there, with its
-/// places. Nothing for any other try.
+/// places, and the caution when it no longer keeps memory the Rust it
+/// revised kept. After any other green try seeded from another (a person's
+/// own `--steer` note, Make it faster), the same words only when that
+/// caution is due: such a note can ask for memory to be given back too.
+/// Nothing for a try not seeded from another.
 pub(crate) fn say_what_changed(
     ledger: &Ledger,
     unit: &str,
     record: &AttemptRecord,
     candidate: &std::path::Path,
 ) {
-    if !attempts::worth_knowing_note_by(record) {
-        return;
-    }
     let Some(seed) = record.seeded_from.as_deref() else {
         return;
     };
     let before =
         worth_knowing::notes_in_crate(&attempts::attempt_dir(ledger, unit, seed).join("candidate"));
     let after = worth_knowing::notes_in_crate(candidate);
+    if !attempts::worth_knowing_note_by(record) && !worth_knowing::needs_caution(&before, &after) {
+        return;
+    }
     if let Some(words) = worth_knowing::revision_words(&before, &after) {
         out(format!("migrate: {words}"));
     }
