@@ -1,0 +1,38 @@
+# The cockpit on a finished project: cJSON after the whole journey (the
+# project given as --project done=DIR), both pieces in Rust. The cursor rests
+# on the library's piece: its card lists every check the judge passed.
+picture  cockpit.svg
+title    "harness-tui · cjson"
+label    "The RuHarness cockpit on cJSON, a C library: on the left the file tree with its two pieces, both marked done; on the right the card of the piece holding cJSON.c, its 79 functions in Rust, with every check the judge ran passed."
+size     100 30
+
+home                       # paths the cockpit shows as ~/… stay neutral
+copy     done cjson
+start
+wait     "Adopt this folder?"
+type     y
+key      Enter
+wait     "Open tool t-test" --timeout 120
+key      Space
+wait     "Pieces (2)"
+# Adopted results were made elsewhere: the judge checks each piece again
+# here, from each piece's menu (Enter, then its first line).
+key      Down 2
+wait     "79 exported functions"
+key      Enter
+wait     "Re-check with the judge"
+key      Enter
+wait     "Run  y"
+key      y
+wait     "u-cJSON — GREEN" --timeout 600
+key      Down
+wait     "1 exported function in 1 file — test.c"
+key      Enter
+wait     "Re-check with the judge"
+key      Enter
+wait     "Run  y"
+key      y
+wait     "u-test — GREEN" --timeout 600
+key      Up
+wait     "79 exported functions"
+snap

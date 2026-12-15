@@ -1,0 +1,116 @@
+# The journey on cJSON, in the cockpit, from a project it has never seen to
+# a Rust program written out. Frames 1-4 are a fresh copy of the untouched
+# clone (--project new=DIR); frames 5-7 the copy that went the whole way
+# (--project done=DIR): moving a piece needs a model, and this picture maker
+# never starts a chat.
+picture    journey.svg
+title      "harness-tui · cjson"
+label      "The cockpit, step by step: a C project opened for the first time, mapped, its program chosen and cut into pieces; then every piece in Rust and checked, the whole program compared with the C on 229 real inputs, and written out as a Rust program."
+size       100 30
+hold       2.8
+hold-last  5
+
+# --- A project never seen.
+editor     saves-unchanged     # see the Configure step below
+copy       new cjson
+start
+wait       "Step 1 of 8: Map"
+snap       "1 · Open a C project it has never seen"
+
+key        Space
+wait       "Run  y"
+key        y
+wait       "programs found" "Step 2 of 8" --timeout 300
+snap       "2 · Map it: every program it finds, and whether it links" --hint Space
+
+# Configure: accept waits for a build configuration of the person's own, and
+# the cockpit opens it in an editor. Not shown; the stand-in editor saves the
+# suggested file unchanged, as a person accepting the suggestion would.
+key        Space
+wait       "Open vi  y"
+key        y
+wait       "config.toml is written"
+key        Space
+wait       "Run  y"
+key        y
+wait       "Step 3 of 8" --timeout 300
+
+# cJSON's own program is test.c (t-test), at the foot of the list.
+key        Down 26
+wait       "test.c · looks like a tool"
+key        Enter
+wait       "recommended: it links"
+snap       "3 · Pick the program to move, and accept it" --hint Enter
+key        Enter
+wait       "Accept  y"
+key        y
+wait       "✓ accepted" --timeout 300
+
+key        Space
+wait       "Scan the project — press Space"
+key        Space
+wait       "Run  y"
+key        y
+wait       "Make the plan — press Space" --timeout 120
+key        Space
+wait       "Run  y"
+key        y
+wait       "Pieces (2)" --timeout 120
+snap       "4 · Plan it: the C cut into pieces, the program's start last" --hint Space
+stop
+
+# --- The same project after the whole journey.
+home                           # paths the cockpit shows as ~/… stay neutral
+copy       done cjson
+start
+wait       "Adopt this folder?"
+type       y
+key        Enter
+wait       "Open tool t-test" --timeout 120
+key        Space
+wait       "Pieces (2)"
+# Adopted results were made elsewhere: the judge checks each piece again
+# here, from each piece's menu (Enter, then its first line).
+key        Down 2
+wait       "79 exported functions"
+key        Enter
+wait       "Re-check with the judge"
+key        Enter
+wait       "Run  y"
+key        y
+wait       "u-cJSON — GREEN" --timeout 600
+key        Down
+wait       "1 exported function in 1 file — test.c"
+key        Enter
+wait       "Re-check with the judge"
+key        Enter
+wait       "Run  y"
+key        y
+wait       "u-test — GREEN" --timeout 600
+snap       "5 · Every piece in Rust, and the judge checks each one" --hint Enter
+
+key        Down 3
+wait       "Real inputs"
+key        Enter
+wait       "Check on real inputs"
+key        Enter
+wait       "Run  y"
+key        y
+wait       "runs agree (" --timeout 600
+snap       "6 · The whole program on 229 real inputs: C and Rust agree" --hint Enter
+
+key        Down
+wait       "The Rust program"
+key        Enter
+wait       "Write the Rust program to a folder"
+key        Enter
+wait       "Write it  y"
+key        f                   # the folder: ~/cjson-rust, in the cockpit's own home
+wait       "Enter keeps"
+key        Backspace 120
+type       "~/cjson-rust"
+key        Enter
+wait       "To ~/cjson-rust"
+key        y
+wait       "written to ~/cjson-rust" --timeout 900
+snap       "7 · Written out: a Rust program that builds with cargo alone" --hint y

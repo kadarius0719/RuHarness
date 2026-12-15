@@ -1,0 +1,8 @@
+# The finish: the written-out folder built and run, its output compared
+# with the C program's. result.txt holds the real output: the build's log,
+# the tail of what the Rust program printed, and cmp's verdict.
+picture    result.svg
+title      "cjson-rust — the program in Rust"
+label      "A terminal in the written-out folder: cargo build --release, then the Rust program runs and prints JSON; compared with what the C program printed, the output is the same, byte for byte."
+size       102 21
+transcript result.txt

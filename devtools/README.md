@@ -33,6 +33,11 @@ moment after it opens (by design) — wait for its own `ready: → then Enter` l
 `Enter`, or the Enter lands on Cancel; `--until "ready"` can match other text on screen; the
 highlighted menu row is the `I:` mark (a greyed row can be highlighted: `ID:`).
 
+## screens/ — the README's pictures
+
+Draws `docs/img/*.svg` from the cockpit's real screen: scenes of key presses, a screen with every
+cell's style, SVG stills and a CSS animation. Its own README says how to make them again.
+
 ## project-map/closure.py — link closures of a C project
 
 The spike of docs/PROJECT-MAP-INVESTIGATION.md: compiles every `.c` alone (`cc -c`, include folders

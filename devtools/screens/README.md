@@ -1,0 +1,61 @@
+# The picture maker
+
+Draws the README's pictures (`docs/img/*.svg`) from the cockpit's real screen. It runs the
+cockpit in a terminal of its own, presses keys from a scene file, keeps every cell of the screen
+with its colours, and writes SVG: a terminal window, crisp at any size, columns aligned whatever
+font the viewer has. An animation is plain CSS, so it plays inside a README `<img>`. Python's
+standard library only; nothing to install.
+
+## Make every picture
+
+```bash
+python3 -I devtools/screens/make.py \
+  --bin ~/path/to/built/programs \
+  --project new=~/path/to/cJSON \
+  --project done=~/path/to/cjson-map \
+  --work target/screens-work
+```
+
+- `--bin`: the folder holding the built `harness` and `harness-tui`.
+- `--project new=`: cJSON as cloned, never opened by the tool.
+  `--project done=`: the same project after the whole journey (tool `t-test`, both pieces in Rust,
+  the program written out). Neither is opened in place: each run works on fresh copies.
+- `--work`: a scratch folder: the copies, their own trust file, every frame as its own still
+  (`frames/`), and each snapshot as text.
+- `--out` (default `docs/img`), `--only journey cockpit` to make some.
+
+About three minutes: mapping cJSON compiles it twice, and the judge re-checks the finished copy.
+A picture that would show this computer's home folder or user name is refused.
+
+## Check it without a cockpit
+
+```bash
+python3 -I devtools/screens/selftest.py
+```
+
+It feeds a hand-written stream through the screen, checks cells and styles, renders, and checks
+the SVG (valid XML, no script, no outside link, box characters drawn as lines).
+
+## Add a picture
+
+Copy a file in `scenes/` and change it. One step per line; `#` starts a comment.
+
+| Line | What it does |
+|---|---|
+| `picture NAME.svg` | the file it writes |
+| `title "…"`, `label "…"` | the window's title; what the picture shows, for screen readers |
+| `size COLS ROWS` | the terminal (default 100 × 30) |
+| `hold S`, `hold-last S` | seconds per frame, and for the last one |
+| `home` | gives the cockpit a home folder of its own, so a path it shows as `~/…` is neutral |
+| `editor saves-unchanged` | a stand-in `vi` that saves the suggested file as it is |
+| `copy NAME FOLDER` | a fresh copy of `--project NAME=…`, named FOLDER (the name the cockpit shows) |
+| `start [ARGS]` | opens the cockpit on it: `--no-chat --theme dark`, never a chat |
+| `wait "TEXT"… [--gone "TEXT"] [--timeout S]` | until the text is on screen, then until it settles |
+| `key NAME [N]`, `type "TEXT"` | `Space`, `Enter`, `Down`, `Esc`, `Backspace`, … or one letter |
+| `snap ["CAPTION"] [--hint KEY]` | keeps the screen: one snap makes a still, several an animation |
+| `stop` | closes the cockpit (another `copy` and `start` may follow) |
+| `show` | prints the screen, while writing a scene |
+| `transcript FILE` | instead of a cockpit: a command and its output as text; lines starting `$ ` are commands, `+ ` a good result, `~ ` a note |
+
+`screens.py` is the library (the screen, the driver, the SVG), `make.py` the front door.
+`devtools/cockpit-drive/cockpit.py` is left as it is: other scripts read its `screen.txt`.
