@@ -3548,7 +3548,14 @@ them. It changes no piece's status and no verdict: its only result is a report.
   skipped: the C program did not finish in 10 s)`, or `inputs check: 3 of 17,825 runs
   differ. First: -t xml on test/spec.txt (stdout differs at byte 1,204). It goes away when
   u-xml is C again.` (`It stays whichever one piece is C again.` when no single piece's C
-  makes it go away). **Exit** 0 when no run differed; 10 (a red verify's code) when one did
+  makes it go away). When every run agreed and, for a way, every input gave the C program the
+  same output (`one_output`), one more line follows the summary
+  (`harness_core::inputs_check::one_output_remark`): `inputs check: every input gave the same
+  output: this program does not seem to read its input, so these runs show one behaviour, not
+  229` (for several ways: `in each way it was run, …, so these runs show 2 behaviours, not
+  2,000`; for some of them: `run with -9, every input gave the same output: the program does not
+  seem to read its input that way`). The cockpit's Inputs View says the same, and the export's
+  README adds it to the real-inputs row. **Exit** 0 when no run differed; 10 (a red verify's code) when one did
   or the program as it stands does not link; 1 for a refusal or a harness error.
 - **Events** (`--json`): `inputs-progress` `{done, of}` (at the start, every two seconds,
   at the end); `inputs-check` `{runs, identical, identical_both_error, skipped, different,
@@ -3566,7 +3573,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::inputs_check::pieces_now` gives it, taken after the builds) and what the program linked for it (`rust`, or `c` when its crate did not build); the piece holding `main` is listed once accepted |
 | `mixed_link` | the linker's words when the program as it stands does not link, else null |
 | `run_timeout_secs` | `10` |
-| `shapes` | `[{args, stdout, from}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `from` `whole-program` and/or `feature/scenario` |
+| `shapes` | `[{args, stdout, from, one_output}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `from` `whole-program` and/or `feature/scenario`; `one_output` (optional, added 2026-12-14, no version bump): `true` when more than one input's C run was compared this way and every one gave the C program the same stdout and exit code, `false` otherwise; absent when not known (a report written before it, or nothing run), which is never read as `true` |
 | `shapes_left_out` | ways from the features past 33 |
 | `counts` | `inputs_found` (not too large, samples included), `inputs_run`, `inputs_left_out`, `inputs_too_large`, `inputs_count_stopped` (a walk stopped counting at 100,000 files: the counts are lower bounds), `runs` (ways × inputs run), `identical`, `identical_both_error`, `skipped` (`{reason: n}`, the tokens above), `different` |
 | `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |

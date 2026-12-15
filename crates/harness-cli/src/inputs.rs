@@ -53,6 +53,9 @@ pub(crate) fn cmd_check(
         path: shown.display().to_string(),
     });
     out(ic::summary_line(&report));
+    if let Some(remark) = ic::one_output_remark(&report) {
+        out(format!("inputs check: {remark}"));
+    }
     Ok(if report.agrees() { 0 } else { EXIT_ORACLE_RED })
 }
 

@@ -441,6 +441,51 @@ fn the_tool_rows_next_step_in_three_states() {
     );
 }
 
+/// A program that gave the C program one output whatever its input: the
+/// card says so in one plain line after the agree line, at 80 columns, in
+/// no state colour; a report that does not know (written before it was
+/// recorded) or found the outputs different says nothing of it.
+#[test]
+fn a_program_that_reads_no_input_is_said_on_the_card() {
+    let mut app = with_report(&zopfli("in-card-one-output"), |r| {
+        r.shapes[0].one_output = Some(true);
+        r.counts.identical_both_error = 0;
+    });
+    app.select(Selection::Inputs);
+    app.focus = Focus::View;
+    let buffer = render(&mut app, 80, 40);
+    let screen = text(&buffer);
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== Inputs, one output on every input =====\n{screen}");
+    }
+    let all = joined(&card(&mut app));
+    assert!(
+        all.contains(
+            "The Rust program and the C program agree on every one. Every input gave the same \
+             output: this program does not seem to read its input, so these runs show one \
+             behaviour, not 831."
+        ),
+        "{all}"
+    );
+    let y = screen
+        .lines()
+        .position(|l| l.contains("Every input gave the same"))
+        .unwrap();
+    for r in runs(&buffer, y as u16) {
+        if r.text.contains("Every input") {
+            assert_eq!(r.fg, Color::Reset, "{}", r.text);
+        }
+    }
+    for one_output in [None, Some(false)] {
+        let mut app = with_report(&zopfli("in-card-not-one"), |r| {
+            r.shapes[0].one_output = one_output;
+        });
+        let all = joined(&card(&mut app));
+        assert!(all.contains("agree on every one."), "{all}");
+        assert!(!all.contains("same output"), "{all}");
+    }
+}
+
 /// The Project view's lines at 80 columns.
 fn card_of_project(app: &mut App) -> Vec<String> {
     app.select(Selection::Project);

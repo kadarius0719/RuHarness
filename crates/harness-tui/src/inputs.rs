@@ -377,6 +377,11 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                         "The Rust program and the C program agree on every one.",
                         Tone::Good,
                     ));
+                    // A program that gave one output whatever its input:
+                    // said plainly, in no state colour.
+                    if let Some(remark) = ic::one_output_remark(r) {
+                        out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
+                    }
                 } else {
                     out.push(line(
                         "No run could be compared: the C program gave no steady answer on any \

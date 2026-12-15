@@ -245,6 +245,13 @@ pub struct Shape {
     /// Where it comes from: [`WHOLE_PROGRAM_FROM`], or `feature/scenario`
     /// for each scenario that runs it so.
     pub from: Vec<String>,
+    /// Every input run this way gave the C program the same output (stdout
+    /// and exit code): `Some(true)` only when more than one input's C run
+    /// was compared and all were the same, `Some(false)` otherwise; `None`
+    /// when not known (a report written before this was recorded, or
+    /// nothing run). Never read as "all the same" unless it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_output: Option<bool>,
 }
 
 impl Shape {
@@ -304,6 +311,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             .collect(),
         stdout: "pipe".to_string(),
         from: vec![WHOLE_PROGRAM_FROM.to_string()],
+        one_output: None,
     };
     out.push(first);
     for s in scenarios
@@ -330,6 +338,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             args: s.args.clone(),
             stdout: stdout.to_string(),
             from: vec![from],
+            one_output: None,
         });
     }
     (out, left_out)
@@ -734,6 +743,46 @@ pub fn named_words(named: &Named) -> String {
     words
 }
 
+/// The remark said right after the agree line when the C program gave
+/// the same output on every input of a way ([`Shape::one_output`]): the
+/// program does not seem to read its input, so the runs show fewer
+/// behaviours than their number says. `None` when no way is known to be
+/// so, or when the runs did not all agree.
+pub fn one_output_remark(report: &Report) -> Option<String> {
+    if !report.agrees() || report.counts.identical == 0 {
+        return None;
+    }
+    let same: Vec<&Shape> = report
+        .shapes
+        .iter()
+        .filter(|s| s.one_output == Some(true))
+        .collect();
+    if same.is_empty() {
+        return None;
+    }
+    let runs = thousands(report.counts.runs);
+    if same.len() == report.shapes.len() {
+        return Some(if same.len() == 1 {
+            format!(
+                "every input gave the same output: this program does not seem to read its \
+                 input, so these runs show one behaviour, not {runs}"
+            )
+        } else {
+            format!(
+                "in each way it was run, every input gave the same output: this program does \
+                 not seem to read its input, so these runs show {} behaviours, not {runs}",
+                thousands(same.len() as u64)
+            )
+        });
+    }
+    let ways: Vec<String> = same.iter().map(|s| s.words()).collect();
+    Some(format!(
+        "run with {}, every input gave the same output: the program does not seem to read its \
+         input that way",
+        ways.join(" or with ")
+    ))
+}
+
 /// The one summary line, last of the command's output.
 pub fn summary_line(report: &Report) -> String {
     if let Some(words) = &report.mixed_link {
@@ -821,6 +870,103 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A report of `inputs` inputs run in `ways` ways, every run agreeing,
+    /// each way's `one_output` as given.
+    fn agreeing(inputs: usize, one_output: &[Option<bool>]) -> Report {
+        let runs = (inputs * one_output.len()) as u64;
+        Report {
+            schema: SCHEMA_NAME.into(),
+            schema_version: SCHEMA_VERSION,
+            ran_at: "2026-12-14T00:00:00Z".into(),
+            programs: Programs {
+                c: "blake3:c".into(),
+                mixed: Some("blake3:m".into()),
+            },
+            pieces: Vec::new(),
+            mixed_link: None,
+            run_timeout_secs: RUN_TIMEOUT_SECS,
+            shapes: one_output
+                .iter()
+                .enumerate()
+                .map(|(i, o)| Shape {
+                    args: if i == 0 {
+                        vec![INPUT_ARG.into()]
+                    } else {
+                        vec![format!("-{i}"), INPUT_ARG.into()]
+                    },
+                    stdout: "pipe".into(),
+                    from: vec![],
+                    one_output: *o,
+                })
+                .collect(),
+            shapes_left_out: 0,
+            counts: Counts {
+                inputs_found: inputs,
+                inputs_run: inputs,
+                runs,
+                identical: runs,
+                ..Counts::default()
+            },
+            differences: Vec::new(),
+            named: None,
+        }
+    }
+
+    #[test]
+    fn a_program_that_gives_one_output_whatever_its_input_is_said_so() {
+        // All the same, one way.
+        assert_eq!(
+            one_output_remark(&agreeing(229, &[Some(true)])).as_deref(),
+            Some(
+                "every input gave the same output: this program does not seem to read its \
+                 input, so these runs show one behaviour, not 229"
+            )
+        );
+        // All the same, in each of two ways.
+        assert_eq!(
+            one_output_remark(&agreeing(1000, &[Some(true), Some(true)])).as_deref(),
+            Some(
+                "in each way it was run, every input gave the same output: this program does \
+                 not seem to read its input, so these runs show 2 behaviours, not 2,000"
+            )
+        );
+        // One way of two.
+        assert_eq!(
+            one_output_remark(&agreeing(10, &[Some(false), Some(true)])).as_deref(),
+            Some(
+                "run with -1, every input gave the same output: the program does not seem to \
+                 read its input that way"
+            )
+        );
+        // All different: nothing.
+        assert_eq!(one_output_remark(&agreeing(229, &[Some(false)])), None);
+        // One input only: the check says false, so nothing.
+        assert_eq!(one_output_remark(&agreeing(1, &[Some(false)])), None);
+        // Runs that differ: the differences are the news, not this.
+        let mut differ = agreeing(229, &[Some(true)]);
+        differ.counts.different = 1;
+        differ.counts.identical = 228;
+        assert_eq!(one_output_remark(&differ), None);
+    }
+
+    #[test]
+    fn an_old_report_without_the_field_reads_as_not_known() {
+        let report = agreeing(229, &[Some(true)]);
+        let bytes = report.to_bytes().unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"one_output\": true"), "{text}");
+        // Written before the field: it reads, as not known, and says nothing.
+        let old = text.replace(",\n      \"one_output\": true", "");
+        assert!(!old.contains("one_output"), "{old}");
+        let read: Report = serde_json::from_str(&old).unwrap();
+        assert_eq!(read.shapes[0].one_output, None);
+        assert_eq!(one_output_remark(&read), None);
+        // Not known is never written.
+        let unknown = agreeing(3, &[None]);
+        let text = String::from_utf8(unknown.to_bytes().unwrap()).unwrap();
+        assert!(!text.contains("one_output"), "{text}");
     }
 
     fn shown(g: &Gathered) -> Vec<&str> {
@@ -1134,6 +1280,7 @@ mod tests {
                 args: vec![format!("-{i}"), "{input}".into()],
                 stdout: "pipe".into(),
                 from: vec![],
+                one_output: None,
             })
             .collect();
         assert_eq!(
