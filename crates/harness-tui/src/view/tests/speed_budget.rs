@@ -617,6 +617,10 @@ fn the_accept_dialog_and_its_greyed_reason() {
         let head: String = line.chars().take(60).collect();
         assert!(screen.contains(&head), "{line}\n{screen}");
     }
+    // The command only behind `c`.
+    assert!(!screen.contains("perf accept"), "{screen}");
+    key(&mut app, 'c');
+    let screen = text(&render(&mut app, 120, 40));
     assert!(screen.contains("perf accept u001-katajainen"), "{screen}");
     // Its card (`i`): what accepting is, at length.
     let (_, card) = app.act_explained(&p);

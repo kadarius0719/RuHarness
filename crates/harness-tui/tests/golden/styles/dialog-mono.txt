@@ -12,40 +12,27 @@
   @0-99 fg - DIM "│    Speed — not set up      ││                                                                    │"
 │    Inputs — not yet        ││This piece                                                          │
   @0-99 fg - DIM "│    Inputs — not yet        ││This piece                                                          │"
-│    Program┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
-  @0-11 fg - DIM "│    Program"
+│    Program — not yet       ││  1 exported function in 1 file — test_case/src/lib.c               │
+  @0-99 fg - DIM "│    Program — not yet       ││  1 exported function in 1 file — test_case/src/lib.c               │"
+│  ▸ test_ca┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐           │
+  @0-11 fg - DIM "│  ▸ test_ca"
   @12-87 fg - BOLD "┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐"
   @88-99 fg - DIM "│"
-│  ▸ test_ca│Builds u-lib's Rust and runs it against the C in the sandbox.             │           │
-  @0-11 fg - DIM "│  ▸ test_ca"
-  @12-12 fg - BOLD "│"
-  @87-87 fg - BOLD "│"
-  @88-99 fg - DIM "│"
-│           │Writes: the judge's check of u-lib and its status in the plan; changes no │           │
+│           │Builds u-lib's Rust and runs it against the C in the sandbox.             │           │
   @0-11 fg - DIM "│"
   @12-12 fg - BOLD "│"
   @87-87 fg - BOLD "│"
   @88-99 fg - DIM "│"
-│           │code.                                                                     │ date      │
+│           │Writes: the judge's check of u-lib and its status in the plan; changes no │ date      │
   @0-11 fg - DIM "│"
   @12-12 fg - BOLD "│"
   @87-87 fg - BOLD "│"
   @88-99 fg - DIM "date      │"
-│           │                                                                          │tree)      │
+│           │code.                                                                     │tree)      │
   @0-11 fg - DIM "│"
   @12-12 fg - BOLD "│"
   @87-87 fg - BOLD "│"
   @88-99 fg - DIM "tree)      │"
-│           │Command: /opt/ruharness/bin/harness --json verify u-lib --target=/work/rea│           │
-  @0-11 fg - DIM "│"
-  @12-12 fg - BOLD "│"
-  @87-87 fg - BOLD "│"
-  @88-99 fg - DIM "│"
-│           │d_scalefactors_lib                                                        │           │
-  @0-11 fg - DIM "│"
-  @12-12 fg - BOLD "│"
-  @87-87 fg - BOLD "│"
-  @88-99 fg - DIM "│"
 │           │ ready: → then Enter, or y                                                │           │
   @0-11 fg - DIM "│"
   @12-12 fg - BOLD "│"
@@ -61,6 +48,10 @@
   @0-11 fg - DIM "│"
   @12-87 fg - BOLD "└──────────────────────────────────────────────────────────────────────────┘"
   @88-99 fg - DIM "│"
+│                            ││                                                                    │
+  @0-99 fg - DIM "│                            ││                                                                    │"
+│                            ││Functions (1)  lines of C                                           │
+  @0-99 fg - DIM "│                            ││Functions (1)  lines of C                                           │"
 │                            ││  read_scalefactors 44                                              │
   @0-99 fg - DIM "│                            ││  read_scalefactors 44                                              │"
 │                            ││                                                                    │
@@ -72,9 +63,10 @@
  Ready.
   @0-99 fg - DIM "Ready."
 
- ↑↓ scroll   Esc cancel   i what it does   ←→ button   Enter press
+ ↑↓ scroll   Esc cancel   i what it does   c show command   ←→ button   Enter press
   @0-2 fg - BOLD "↑↓"
   @12-15 fg - BOLD "Esc"
   @25-26 fg - BOLD "i"
-  @42-44 fg - BOLD "←→"
-  @54-59 fg - BOLD "Enter"
+  @42-43 fg - BOLD "c"
+  @59-61 fg - BOLD "←→"
+  @71-76 fg - BOLD "Enter"

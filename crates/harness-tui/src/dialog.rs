@@ -1,7 +1,7 @@
 //! Confirmation dialogs and their arming latch (docs/COCKPIT-WRAPPER-DESIGN.md
 //! §5): no act, quit or cancel happens without an ARMED dialog.
 //!
-//! A dialog arms once three things hold — it was drawn whole (its argv seen
+//! A dialog arms once three things hold — it was drawn whole (its words seen
 //! to the end), at least [`ARM_QUIET`] passed since the last input event was
 //! READ, and no input is pending at that moment — and then stays armed (a
 //! latch). Before it arms, `Esc`, `n` and `Ctrl-C` take the safe choice,
@@ -217,7 +217,7 @@ pub struct Dialog {
     pub focus: usize,
     /// First row shown (a long argv scrolls).
     pub scroll: usize,
-    /// Drawn whole, its argv seen to the end (set by the view).
+    /// Drawn whole, its words seen to the end (set by the view).
     pub seen: bool,
     /// The latch: once armed, it stays armed.
     pub armed: bool,
@@ -248,6 +248,23 @@ pub struct Dialog {
     pub chat_rules: bool,
     /// A letter was dropped under the chat-dialog rules: "use the buttons".
     pub use_buttons: bool,
+    /// The command it runs is shown under its words ([`COMMAND_KEY`]
+    /// toggles it): hidden at first, the words say what happens.
+    pub show_command: bool,
+}
+
+/// The key that shows a dialog's command, and hides it again: free in
+/// every dialog (no button's letter, never `y`, Enter or Esc).
+pub const COMMAND_KEY: char = 'c';
+
+/// The dialog's key line entry for [`COMMAND_KEY`], by whether the command
+/// is shown.
+pub fn command_hint(shown: bool) -> &'static str {
+    if shown {
+        "hide command"
+    } else {
+        "show command"
+    }
 }
 
 impl Dialog {
@@ -269,7 +286,16 @@ impl Dialog {
             click_refused: false,
             chat_rules: false,
             use_buttons: false,
+            show_command: false,
         }
+    }
+
+    /// Show the command, or hide it again: a key read at `now` (the quiet
+    /// time restarts as for any key; nothing is pressed).
+    pub fn toggle_command(&mut self, now: Instant) {
+        self.input(now);
+        self.click_refused = false;
+        self.show_command = !self.show_command;
     }
 
     /// An input event was read at `now` (a key, a paste, a resize, the
@@ -895,5 +921,44 @@ mod tests {
         assert!(!d.arm(t0 + ms(400), false));
         assert!(d.arm(t0 + ms(500), false));
         assert_eq!(d.state_text(), "ready: → then Enter, or y");
+    }
+
+    /// The command's key is free in every dialog: no button's letter, and
+    /// it presses nothing; it shows the command, then hides it again.
+    #[test]
+    fn the_command_key_presses_nothing_and_toggles() {
+        let kinds = [
+            Kind::Act,
+            Kind::Override,
+            Kind::Quit,
+            Kind::QuitIdle,
+            Kind::Cancel,
+            Kind::NewChat,
+            Kind::OpenEditor,
+            Kind::EditAgain,
+            Kind::FeaturesChanged,
+            Kind::Connection,
+            Kind::Switch,
+            Kind::RunPlan,
+            Kind::Export,
+        ];
+        for kind in kinds {
+            for b in kind.buttons() {
+                assert!(!b.letters.contains(&COMMAND_KEY), "{kind:?}: {b:?}");
+                assert_ne!(b.key, "c", "{kind:?}");
+            }
+        }
+        assert!(!['y', 'n', 'N'].contains(&COMMAND_KEY));
+        let t0 = Instant::now();
+        let mut d = drawn(Kind::Act, t0);
+        assert!(d.arm(t0 + ms(400), false));
+        assert!(!d.show_command);
+        d.toggle_command(t0 + ms(500));
+        assert!(d.show_command);
+        assert!(d.armed, "the latch stays");
+        assert_eq!(command_hint(d.show_command), "hide command");
+        d.toggle_command(t0 + ms(600));
+        assert!(!d.show_command);
+        assert_eq!(command_hint(d.show_command), "show command");
     }
 }

@@ -8,16 +8,16 @@
 │    Program — not yet                 ││                                                                              │
 │  ▸ test_case/                    ✓1/1││Where it stands                                                               │
 │                                      ││  Its Rust: from try a-13c9 · the judge says green, up to date                │
-│                     ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐tree)                │
-│                     │Builds u-lib's Rust and runs it against the C in the sandbox.             │                     │
-│                     │Writes: the judge's check of u-lib and its status in the plan; changes no │d calls only         │
-│                     │code.                                                                     │tizers +1            │
-│                     │                                                                          │                     │
-│                     │Command: /opt/ruharness/bin/harness --json verify u-lib --target=/work/rea│                     │
-│                     │d_scalefactors_lib                                                        │                     │
+│                                      ││  Tries: 3 — 2 green, 1 red (listed under its row in the tree)                │
+│                     ┌ Re-check u-lib with the judge? ──────────────────────────────────────────┐                     │
+│                     │Builds u-lib's Rust and runs it against the C in the sandbox.             │d calls only         │
+│                     │Writes: the judge's check of u-lib and its status in the plan; changes no │tizers +1            │
+│                     │code.                                                                     │                     │
 │                     │ ready: → then Enter, or y                                                │                     │
 │                     │ [ Cancel  Esc ] [ Run  y ]                                               │                     │
 │                     └──────────────────────────────────────────────────────────────────────────┘                     │
+│                                      ││▸ C source (Tab to the View, then Enter)                                      │
+│                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
@@ -27,4 +27,4 @@
 └──────────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────┘
  Ready.
 
- ↑↓ scroll   Esc cancel   i what it does   ←→ button   Enter press
+ ↑↓ scroll   Esc cancel   i what it does   c show command   ←→ button   Enter press

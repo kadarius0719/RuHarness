@@ -5544,6 +5544,9 @@ fn overlay_hints(app: &App) -> Option<Vec<(&'static str, &'static str)>> {
         // while a command runs, which opens this very kind of dialog (N2-6).
         Mode::Dialog(c) => {
             let mut h = vec![("↑↓", "scroll"), ("Esc", "cancel"), ("i", "what it does")];
+            if app.dialog_command(c).is_some() {
+                h.push(("c", crate::dialog::command_hint(c.dialog.show_command)));
+            }
             if c.dialog.armed {
                 h.push(("←→", "button"));
                 h.push(("Enter", "press"));
@@ -6762,15 +6765,9 @@ fn draw_menu(frame: &mut Frame, app: &mut App, area: Rect, m: &Menu) {
 
 fn draw_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
     let mouse = app.mouse;
-    let editor = match &app.mode {
-        Mode::Dialog(c)
-            if matches!(
-                c.purpose,
-                crate::app::Purpose::OpenEditor | crate::app::Purpose::EditAgain
-            ) =>
-        {
-            app.editor_command()
-        }
+    // The command it runs, shown under its words only on its key.
+    let command = match &app.mode {
+        Mode::Dialog(c) => app.dialog_command(c),
         _ => None,
     };
     let Mode::Dialog(c) = &mut app.mode else {
@@ -6804,18 +6801,11 @@ fn draw_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             rows.extend(answer_rows(text, inner_w).into_iter().map(Line::from));
             rows.push(Line::from("(end of the answer)"));
         }
-        rows.push(Line::from(""));
-        // Filtered but NEVER cut: the whole command must be seen (it scrolls).
-        // The command in the label role, not bold: the words above say what
-        // it does; this is for whoever reads commands (§9.4).
-        let argv = Sanitizer::default().push(&format!("Command: {}", shell_line(&p.argv)));
-        for row in hard_wrap(&argv, inner_w) {
-            rows.push(Line::from(Span::styled(row, label_role())));
-        }
     }
-    // An editor's dialog names the editor's command, as an act's names its
-    // own (the whole-journey check, item 11).
-    if let Some(command) = editor {
+    // The command, behind its key (the owner's rule, 2026-12-15: the words
+    // say what happens; the command is for whoever reads commands). Shown,
+    // it is filtered but NEVER cut (it scrolls), in the label role.
+    if let Some(command) = command.filter(|_| c.dialog.show_command) {
         rows.push(Line::from(""));
         let line = Sanitizer::default().push(&format!("Command: {command}"));
         for row in hard_wrap(&line, inner_w) {
@@ -6829,7 +6819,7 @@ fn draw_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
     let total = rows.len();
     c.dialog.scroll = c.dialog.scroll.min(total.saturating_sub(page));
     let scroll = c.dialog.scroll;
-    // The argv must be seen to its end before the dialog can arm — and only
+    // Its words must be seen to their end before the dialog can arm — and only
     // on a terminal large enough to show it (review SAFE-5).
     let usable = inner_w >= 20 && page >= 2;
     c.dialog.usable = usable;
@@ -9339,8 +9329,10 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(text(&buffer).contains("ready: → then Enter, or y"));
     }
 
-    /// §5.1: a long argv is shown whole — wrapped, never cut — and the
-    /// dialog arms only once it was scrolled to its end.
+    /// §5.1: a dialog's words are shown whole — wrapped, never cut — and
+    /// it arms only once they were scrolled to their end; its command is
+    /// behind `c` (the owner's rule, 2026-12-15), and shown it is whole
+    /// too, wrapped and scrolled to its end.
     #[test]
     fn a_long_argv_must_be_seen_to_its_end() {
         let mut app = app("glong");
@@ -9349,17 +9341,27 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         key(&mut app, 'm');
         app.on_paste(note.trim_end());
         app.on_key(KeyEvent::from(KeyCode::Enter), Instant::now());
-        let screen = text(&render(&mut app, 80, 16));
+        let screen = text(&render(&mut app, 80, 12));
         assert!(screen.contains("↓ more below"), "{screen}");
+        assert!(!screen.contains("Command:"), "{screen}");
         let Mode::Dialog(c) = &app.mode else { panic!() };
         assert!(!c.dialog.seen);
         for _ in 0..40 {
             key(&mut app, 'j');
         }
-        let screen = text(&render(&mut app, 80, 16));
-        assert!(screen.contains("word59"), "{screen}");
+        let screen = text(&render(&mut app, 80, 12));
+        assert!(screen.contains("Can take minutes."), "{screen}");
         let Mode::Dialog(c) = &app.mode else { panic!() };
         assert!(c.dialog.seen);
+        // The command shown: the note's last word is in it, at its end.
+        key(&mut app, 'c');
+        for _ in 0..60 {
+            key(&mut app, 'j');
+        }
+        let screen = text(&render(&mut app, 80, 12));
+        assert!(screen.contains("--steer="), "{screen}");
+        assert!(screen.contains("word59"), "{screen}");
+        assert!(screen.contains("c hide command"), "{screen}");
     }
 
     /// Every untrusted string passes the display filter: a control
@@ -9419,12 +9421,18 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         // the panes' `x cancel` (N2-6).
         assert_eq!(
             bar(&mut app).trim(),
-            "↑↓ scroll   Esc cancel   i what it does"
+            "↑↓ scroll   Esc cancel   i what it does   c show command"
         );
         arm(&mut app);
         assert_eq!(
             bar(&mut app).trim(),
-            "↑↓ scroll   Esc cancel   i what it does   ←→ button   Enter press"
+            "↑↓ scroll   Esc cancel   i what it does   c show command   ←→ button   Enter press"
+        );
+        // Shown, the key says it hides it.
+        key(&mut app, 'c');
+        assert_eq!(
+            bar(&mut app).trim(),
+            "↑↓ scroll   Esc cancel   i what it does   c hide command   ←→ button   Enter press"
         );
     }
 

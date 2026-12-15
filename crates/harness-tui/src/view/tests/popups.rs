@@ -754,8 +754,8 @@ fn a_choice_menu_reads_like_the_panes() {
     theme::set(Palette::default());
 }
 
-/// A dialog: `Writes:` in the label role, its words plain; the command in
-/// the label role; its state line in its colour.
+/// A dialog: `Writes:` in the label role, its words plain; the command
+/// (shown on `c`) in the label role; its state line in its colour.
 #[test]
 fn a_dialogs_labels_read_like_the_panes() {
     let mut app = app("popup-dialog");
@@ -765,6 +765,7 @@ fn a_dialogs_labels_read_like_the_panes() {
         .unwrap();
     app.ask(p);
     arm(&mut app);
+    key(&mut app, 'c');
     for theme in THEMES {
         app.palette = Palette::of(theme);
         let buffer = render(&mut app, 120, 30);

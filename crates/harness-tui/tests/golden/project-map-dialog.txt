@@ -6,6 +6,7 @@
 │                            ││Mapping finds its programs and libraries, the files each one needs, what they share, and│
 │                            ││whether each program links. It compiles in the sandbox, runs nothing, and writes only   │
 │                            ││under migration/.                                                                       │
+│                            ││                                                                                        │
 │                     ┌ Map the project? ────────────────────────────────────────────────────────┐                     │
 │                     │Map the project: find its programs and libraries, the files each one      │                     │
 │                     │needs, what they share, and whether each program links (its code is       │                     │
@@ -14,8 +15,6 @@
 │                     │most 30 minutes).                                                         │                     │
 │                     │It writes: migration/map/project-map.json (and migration/.gitignore the   │                     │
 │                     │first time); the project's own files are not changed.                     │                     │
-│                     │                                                                          │                     │
-│                     │Command: /opt/ruharness/bin/harness project map --target <target>     │                     │
 │                     │ reading…                                                                 │                     │
 │                     │ [ Cancel  Esc ] [ Run  y ]                                               │                     │
 │                     └──────────────────────────────────────────────────────────────────────────┘                     │
@@ -24,7 +23,8 @@
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
+│                            ││                                                                                        │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────┘
  Ready.
 
- ↑↓ scroll   Esc cancel   i what it does
+ ↑↓ scroll   Esc cancel   i what it does   c show command

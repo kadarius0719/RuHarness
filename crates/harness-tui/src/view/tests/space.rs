@@ -412,6 +412,10 @@ fn space_on_a_row_with_an_act_opens_its_dialog() {
         assert!(argv.iter().any(|a| a == "verify"), "{argv:?}");
         assert!(argv.iter().any(|a| a == "u-lib"), "{argv:?}");
         assert_eq!(app.selection, Selection::Unit("u-lib".into()));
+        // Its command behind `c`, never in its words.
+        let shown = screen(&mut app, width);
+        assert!(!shown.contains("verify"), "{width}: {shown}");
+        key(&mut app, 'c');
         let shown = screen(&mut app, width);
         assert!(shown.contains("verify"), "{width}: {shown}");
         // Esc: nothing ran.

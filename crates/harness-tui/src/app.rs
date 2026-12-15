@@ -1377,6 +1377,48 @@ pub fn shell_line(argv: &[OsString]) -> String {
         .join(" ")
 }
 
+/// An argv as a dialog shows it behind its command key
+/// ([`crate::dialog::COMMAND_KEY`]): each path under `home` written with
+/// `~` (`--target=~/code/cmark`), and the project's path written as its
+/// folder's name when `title` already names the project (`project`: its
+/// path and that name), then quoted as [`shell_line`] does.
+pub fn shown_command(
+    argv: &[OsString],
+    home: Option<&Path>,
+    project: Option<(&Path, &str)>,
+) -> String {
+    let path = |value: &str| -> String {
+        if let Some((root, name)) = project {
+            if Path::new(value) == root {
+                return name.to_string();
+            }
+        }
+        crate::rust_program::tilde(value, home)
+    };
+    argv.iter()
+        .map(|a| {
+            let s = a.to_string_lossy();
+            let s = match s.split_once('=') {
+                Some((flag, value)) if flag.starts_with("--") && value.starts_with('/') => {
+                    format!("{flag}={}", path(value))
+                }
+                _ if s.starts_with('/') => path(&s),
+                _ => s.into_owned(),
+            };
+            // `~` is shown bare: the line is read, not pasted.
+            let safe = !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-~".contains(c));
+            if safe {
+                s
+            } else {
+                format!("'{}'", s.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Whether the awaited response file is there to resume from: a regular
 /// file within the ledger cap, read as the CLI reads it
 /// ([`harness_core::ledger::read_regular`]: never through a symlink, never
@@ -5460,6 +5502,30 @@ impl App {
         Some(format!("{} {}", self.features_editor(), shell_line(&file)))
     }
 
+    /// The command an open dialog runs, as it shows it behind its command
+    /// key ([`crate::dialog::COMMAND_KEY`]): an act's argv
+    /// ([`shown_command`]), an editor's command line; `None` for a dialog
+    /// that runs no command of its own.
+    pub fn dialog_command(&self, c: &Confirm) -> Option<String> {
+        match &c.purpose {
+            Purpose::Act(p) => {
+                let root = self.config.target.as_path();
+                let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let named = !name.is_empty() && c.title.contains(name);
+                Some(shown_command(
+                    &p.argv,
+                    self.home(),
+                    named.then_some((root, name)),
+                ))
+            }
+            Purpose::OpenEditor | Purpose::EditAgain => self
+                .editor_command()
+                .map(|line| crate::rust_program::tilde(&line, self.home())),
+            Purpose::RecheckHere(pieces) => self.recheck_here_command(pieces),
+            _ => None,
+        }
+    }
+
     /// An act's card: its words in full, what the dialog leaves out
     /// included.
     pub fn act_explained(&self, p: &Pending) -> (String, Vec<String>) {
@@ -6858,6 +6924,16 @@ impl App {
                     scroll: 0,
                     back: Some(Box::new(Mode::Dialog(confirm))),
                 };
+                return Command::None;
+            }
+            // The command key: the dialog's command shown, or hidden again.
+            Mode::Dialog(mut confirm)
+                if key.code == KeyCode::Char(crate::dialog::COMMAND_KEY)
+                    && plain
+                    && self.dialog_command(&confirm).is_some() =>
+            {
+                confirm.dialog.toggle_command(now);
+                self.mode = Mode::Dialog(confirm);
                 return Command::None;
             }
             Mode::Explain {
