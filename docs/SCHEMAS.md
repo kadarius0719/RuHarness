@@ -1286,8 +1286,10 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   `external` the reply is written as the `text` of the hand-off envelope (Global rules).
 - **The screen**: before each candidate's validation, "gen-driver: checking the driver
   against the original C (it is built and run several times; this can take a minute) …";
-  before the in-place re-validation of a promoted driver, "gen-driver: checking it once
-  more where it now lives …".
+  after the check where a promoted driver now lives kept the record of the check just
+  made, "gen-driver: checked where it now lives: same file, same inputs, same output as
+  the check just made"; before the full in-place re-validation of a promoted driver,
+  "gen-driver: checking it once more where it now lives …".
 - **Turn results** from the first failed validation check: `driver-build` → `build`;
   `driver-shape`/`symbols-called` → `check`; `determinism`/`opt-levels`/
   `sanitizers`/`mutation` → `oracle`; a timed-out run → `crash-timeout`.
@@ -1326,7 +1328,16 @@ every unit symbol with ≥ 2 counted mutants in its own body has ≥ 1 kill. 0 s
 all equivalent → passes, flagged `n/a`. Sites but nothing compiles → harness error.
 
 **Promotion.** Green → `units/<id>/driver.c` is written, RE-VALIDATED IN PLACE, and
-only then `driver-validation.json` is stored (red → rolled back). gen-driver never
+only then `driver-validation.json` is stored (red → rolled back). When the written bytes
+are the ones the run's last green validation judged (by `inputs.driver`), the file in
+place is first held to that validation: every input recomputed as a validation records
+it (`inputs` and `policy` equal), `driver-build`, `driver-shape` and `symbols-called` run
+there and equal its first three checks, the -O2 program run once prints and leaves exactly
+its pinned run, and the driver's object is byte for byte the one its later checks linked.
+Then its record is stored (the record a full in-place validation stores, when that
+validation's trial changes behave the same twice); anything different → the full
+validation in place, as before. A promotion with no green validation of those bytes in
+the same run gets the full one. gen-driver never
 replaces a driver that has no validation record (human-written) or a configured
 driver elsewhere; replacing a generated one needs `--promote`. **Provenance (R6):**
 once `driver-attempts/` exists (or a validation record does), `migrate` requires a

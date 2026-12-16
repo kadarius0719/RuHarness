@@ -56,7 +56,10 @@
 //! - the whole-program check is opt-in via `[oracle.whole_program] args`
 //!   (R8);
 //! - [`validate_driver`]: C-vs-C self-validation of a generated driver with
-//!   mutation adequacy (module `validate`, R5).
+//!   mutation adequacy (module `validate`, R5); [`check_in_place_timed`]
+//!   holds the same test program, copied to where it lives, to a green
+//!   validation made in the same run (one build, one run) and says whether
+//!   that validation's record holds there.
 //!
 //! What the oracle does NOT prove (docs/SCHEMAS.md "Trust boundaries"): the
 //! `sanitizers` check instruments the C baseline and driver only. Stable Rust
@@ -137,7 +140,10 @@ pub use probebuild::{
 };
 pub use program::{ProgramDifferential, REAL_INPUTS_CHECK};
 pub use sandbox::sandbox_mode;
-pub use validate::{test_link, validate_driver, validate_driver_timed, TestLink};
+pub use validate::{
+    check_in_place_timed, test_link, validate_driver, validate_driver_pinned,
+    validate_driver_timed, Difference, InPlace, Pinned, TestLink,
+};
 
 /// The name of a judge's time outside its checks (reading the plan, asking
 /// the tools their versions, digesting what is tested, building the pieces

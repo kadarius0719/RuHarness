@@ -8,7 +8,9 @@ use common::{write, TempDir};
 use harness_core::driver::DriverValidation;
 use harness_core::facts::FileRecord;
 use harness_core::{Facts, TargetContext, Unit};
-use harness_oracle::validate_driver;
+use harness_oracle::{
+    check_in_place_timed, validate_driver, validate_driver_pinned, Difference, InPlace,
+};
 use std::path::{Path, PathBuf};
 
 /// Two symbols; a file-scope table; every operator class the gate needs.
@@ -407,4 +409,142 @@ fn a_test_program_that_never_ends_says_how_far_it_got() {
          \"score 12\" / \"twice 7\" (its output arrives line by line, so it had printed no \
          complete line after that)",
     );
+}
+
+/// Where `gen-driver` puts a candidate (`CANDIDATE`) and where a promoted
+/// test program lives (`IN_PLACE`), under the target root.
+const CANDIDATE: &str = "migration/units/u-score/driver-attempts/d-000000000000/candidate/driver.c";
+const IN_PLACE: &str = "migration/units/u-score/driver.c";
+
+/// What [`candidate_then_in_place`] gives: the root, the target, the unit,
+/// the candidate's record, what the check in place found and its times.
+type InPlaceRun = (
+    TempDir,
+    TargetContext,
+    Unit,
+    DriverValidation,
+    InPlace,
+    harness_core::timings::RunTimes,
+);
+
+/// `driver` validated as a candidate (green, with what it pinned), then
+/// `in_place` written where a promoted test program lives (after `between`
+/// ran on the root) and held to that validation.
+fn candidate_then_in_place(
+    tag: &str,
+    driver: &str,
+    in_place: &str,
+    between: &dyn Fn(&Path),
+) -> InPlaceRun {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = score_target(tmp.path());
+    let candidate = tmp.path().join(CANDIDATE);
+    write(&candidate, driver);
+    let (earlier, _, pinned) =
+        validate_driver_pinned(&target, &unit, &candidate).expect("validation runs");
+    assert!(earlier.green, "{}", describe(&earlier));
+    let pinned = pinned.expect("a green validation pins its run");
+    between(tmp.path());
+    let dest = tmp.path().join(IN_PLACE);
+    write(&dest, in_place);
+    let (found, times) = check_in_place_timed(&target, &unit, &dest, &earlier, &pinned)
+        .expect("the check in place runs");
+    (tmp, target, unit, earlier, found, times)
+}
+
+/// A header named as the unit's, planted beside the promoted test program:
+/// its `#include "unit.h"` finds it first there (the compiler searches the
+/// including file's own folder first), never beside the candidate.
+fn plant_header(root: &Path) {
+    write(
+        &root.join("migration/units/u-score/unit.h"),
+        "#define UNIT_IN_PLACE 1\nint unit_score(int x, int y);\nint unit_twice(int x);\n",
+    );
+}
+
+/// The same bytes where they now live: the check in place builds and runs
+/// them once (no trial change, no -O0 or sanitizer build), finds them the
+/// same, and the record it keeps — the candidate's — is byte for byte the
+/// record a full validation in place stores.
+#[test]
+fn the_same_test_program_in_place_keeps_the_record_a_full_check_would_store() {
+    let (tmp, target, unit, earlier, found, times) =
+        candidate_then_in_place("dv-in-place-same", GOOD_DRIVER, GOOD_DRIVER, &|_| {});
+    assert_eq!(found, InPlace::Same);
+    let ran: Vec<&str> = times.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        ran,
+        [
+            "set-up",
+            "driver-build",
+            "driver-shape",
+            "symbols-called",
+            "one run"
+        ]
+    );
+    // Both ways, stored as gen-driver stores them, compared as files.
+    let cheap = tmp.path().join("cheap.json");
+    earlier.store(&cheap).unwrap();
+    let full = validate_driver(&target, &unit, &tmp.path().join(IN_PLACE)).expect("it runs");
+    assert!(full.green, "{}", describe(&full));
+    let full_path = tmp.path().join("full.json");
+    full.store(&full_path).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&cheap).unwrap(),
+        std::fs::read_to_string(&full_path).unwrap()
+    );
+}
+
+/// Other bytes where the test program now lives: a full check is needed.
+#[test]
+fn other_bytes_in_place_need_the_full_check() {
+    let other = format!("{GOOD_DRIVER}\n");
+    let (.., found, _) = candidate_then_in_place("dv-in-place-bytes", GOOD_DRIVER, &other, &|_| {});
+    assert_eq!(found, InPlace::Differs(Difference::File));
+}
+
+/// The piece's C changed after the candidate's check (another digest of an
+/// input the record carries): a full check is needed.
+#[test]
+fn another_input_needs_the_full_check() {
+    let (.., found, _) =
+        candidate_then_in_place("dv-in-place-input", GOOD_DRIVER, GOOD_DRIVER, &|root| {
+            let c = root.join("src/score/unit.c");
+            let text = std::fs::read_to_string(&c).unwrap();
+            write(&c, &format!("{text}/* edited */\n"));
+        });
+    assert_eq!(found, InPlace::Differs(Difference::Inputs));
+}
+
+/// A test program within every rule whose output depends on where its file
+/// is: the planted header says `UNIT_IN_PLACE` only beside the promoted
+/// file. Its output there is not the pinned one, so a full check is needed
+/// — and the full check indeed stores another record.
+#[test]
+fn another_output_in_place_needs_the_full_check() {
+    let driver = GOOD_DRIVER.replace(
+        "int main(void) {\n",
+        "int main(void) {\n#ifdef UNIT_IN_PLACE\n  printf(\"in place\\n\");\n#endif\n",
+    );
+    let (tmp, target, unit, earlier, found, _) =
+        candidate_then_in_place("dv-in-place-output", &driver, &driver, &plant_header);
+    assert_eq!(found, InPlace::Differs(Difference::Output));
+    let full = validate_driver(&target, &unit, &tmp.path().join(IN_PLACE)).expect("it runs");
+    assert_ne!(full, earlier, "{}", describe(&full));
+}
+
+/// The same output from another object (beside the planted header the
+/// promoted file calls the unit once more, printing nothing of it): every
+/// trial change would be linked with another object, so a full check is
+/// needed.
+#[test]
+fn another_object_in_place_needs_the_full_check() {
+    let driver = GOOD_DRIVER.replace(
+        "int main(void) {\n",
+        "int main(void) {\n  int extra = 0;\n#ifdef UNIT_IN_PLACE\n  extra = unit_twice(1);\n\
+         #endif\n  if (extra < 0) return 1;\n",
+    );
+    let (.., found, _) =
+        candidate_then_in_place("dv-in-place-object", &driver, &driver, &plant_header);
+    assert_eq!(found, InPlace::Differs(Difference::Object));
 }

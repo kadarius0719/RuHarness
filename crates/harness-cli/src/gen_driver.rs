@@ -5,7 +5,11 @@
 //! `validate_driver` judges every candidate (build, shape, symbols called,
 //! determinism, -O0/-O2 equality, sanitizers, mutation adequacy). A green
 //! candidate is promoted to `migration/units/<id>/driver.c`, re-validated IN
-//! PLACE, and only then recorded as `driver-validation.json`.
+//! PLACE, and only then recorded as `driver-validation.json`. When the
+//! promoted bytes are the ones this run's last green validation judged, the
+//! check in place is one build and one run held to that validation (same
+//! inputs, same first checks, same output, same object), whose record is
+//! then kept; anything different is the full validation in place.
 
 use anyhow::{bail, Context, Result};
 use harness_core::driver::DriverValidation;
@@ -251,12 +255,21 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         attempt: attempt.as_deref(),
         steer: None,
     };
+    // The last green validation the judge made in this run, with what it
+    // pinned: the check where a promoted test program lives is held to it
+    // (`promote_driver`). Any later judgment replaces it; a red one clears it.
+    let last_green: std::cell::RefCell<Option<(DriverValidation, harness_oracle::Pinned)>> =
+        std::cell::RefCell::new(None);
     let judge = |candidate: &Path| {
         // Validation builds and runs the driver several times: a line
         // first, so a long wait is never silent.
         out(checking_line().to_string());
-        harness_oracle::validate_driver_timed(&ctx, unit, candidate)
-            .map(|(validation, times)| say_times(&ledger, &unit.id, &times, validation))
+        harness_oracle::validate_driver_pinned(&ctx, unit, candidate).map(
+            |(validation, times, pinned)| {
+                *last_green.borrow_mut() = pinned.map(|p| (validation.clone(), p));
+                say_times(&ledger, &unit.id, &times, validation)
+            },
+        )
     };
     // Before the first question (never on a resume or a replay): the piece
     // linked as its test program will be, with an empty one. A piece whose
@@ -441,7 +454,12 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             return Ok(0);
         }
     }
-    promote_driver(&ctx, &ledger, unit, &dest, &bytes)?;
+    // Held to the check just made only when that check was of these very
+    // bytes; otherwise (none in this run) the full check, as before.
+    let earlier = last_green
+        .take()
+        .filter(|(v, _)| v.inputs.driver == record.candidate_digest);
+    promote_driver(&ctx, &ledger, unit, &dest, &bytes, earlier.as_ref())?;
     if unit.oracle.is_none() {
         plan_mod::set_oracle_table_if_absent(
             &ledger.plan_path(),
@@ -467,9 +485,14 @@ fn say_times(
     times: &harness_core::timings::RunTimes,
     validation: DriverValidation,
 ) -> DriverValidation {
+    tell_times(ledger, unit_id, times);
+    validation
+}
+
+/// [`say_times`] without a record.
+fn tell_times(ledger: &Ledger, unit_id: &str, times: &harness_core::timings::RunTimes) {
     harness_core::timings::write(&ledger.build_dir(), unit_id, "gen-driver", times);
     crate::report::human_line(harness_core::timings::line("gen-driver", times));
-    validation
 }
 
 /// The progress line printed before each candidate's check: the check
@@ -480,14 +503,29 @@ fn checking_line() -> &'static str {
      times; this can take a minute) …"
 }
 
+/// The line said when the test program where it now lives is the one the
+/// check just made judged, and its record is kept.
+fn same_in_place_line() -> &'static str {
+    "gen-driver: checked where it now lives: same file, same inputs, same output as the check \
+     just made"
+}
+
 /// Write the driver, validate it IN PLACE, and persist the validation only
 /// when green; otherwise restore the previous driver (or none).
+///
+/// With `earlier` — a green validation this run made of these same bytes,
+/// and what it pinned — the file in place is first held to it
+/// ([`harness_oracle::check_in_place_timed`]: every input, the first three
+/// checks, one run and the object compared); when all of that is the same,
+/// `earlier` is the record, stored as the full validation would have stored
+/// it. Anything different, or no `earlier`, is the full validation in place.
 fn promote_driver(
     ctx: &TargetContext,
     ledger: &Ledger,
     unit: &harness_core::Unit,
     dest: &Path,
     bytes: &[u8],
+    earlier: Option<&(DriverValidation, harness_oracle::Pinned)>,
 ) -> Result<()> {
     let previous = if dest.exists() {
         Some(std::fs::read(dest).context("reading the current driver")?)
@@ -502,6 +540,22 @@ fn promote_driver(
         }
         Ok(())
     };
+    if let Some((validation, pinned)) = earlier {
+        match harness_oracle::check_in_place_timed(ctx, unit, dest, validation, pinned) {
+            Ok((harness_oracle::InPlace::Same, times)) => {
+                out(same_in_place_line().to_string());
+                tell_times(ledger, &unit.id, &times);
+                validation.store(&ledger.driver_validation_path(&unit.id))?;
+                return Ok(());
+            }
+            // Something differs where it now lives: the full check says.
+            Ok((harness_oracle::InPlace::Differs(_), _)) => {}
+            Err(e) => {
+                rollback()?;
+                return Err(e).context("in-place driver validation errored — rolled back");
+            }
+        }
+    }
     out("gen-driver: checking it once more where it now lives …".to_string());
     let validation: Result<DriverValidation, _> =
         harness_oracle::validate_driver_timed(ctx, unit, dest)

@@ -91,11 +91,136 @@ pub fn validate_driver_timed(
     unit: &Unit,
     driver: &Path,
 ) -> Result<(DriverValidation, RunTimes), Error> {
+    validate_driver_pinned(target, unit, driver).map(|(v, times, _)| (v, times))
+}
+
+/// What a GREEN validation saw beside its record, and never stored: the
+/// digest of the test program's object as the first check compiled it, and
+/// what its -O2 program printed and left on the run every later check
+/// compared against. [`check_in_place_timed`] holds a copy of the same file
+/// in another folder to it.
+#[derive(Debug, Clone)]
+pub struct Pinned {
+    /// Digest of `driver.o` (the strict compile of the first check).
+    driver_object: String,
+    /// The pinned run of the -O2 program.
+    run: DriverRun,
+}
+
+/// [`validate_driver_timed`], and, when the record is green, what it
+/// pinned ([`Pinned`]); `None` for every other record.
+pub fn validate_driver_pinned(
+    target: &TargetContext,
+    unit: &Unit,
+    driver: &Path,
+) -> Result<(DriverValidation, RunTimes, Option<Pinned>), Error> {
     let scrubber = Scrubber::from_env(&target.root);
     let mut watch = Stopwatch::start();
-    let validation =
+    let (validation, pinned) =
         run(target, unit, driver, &scrubber, &mut watch).map_err(|e| scrubber.scrub_error(e))?;
-    Ok((validation, watch.finish()))
+    Ok((validation, watch.finish(), pinned))
+}
+
+/// What [`check_in_place_timed`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InPlace {
+    /// The same file, the same inputs, the same first three checks, the
+    /// same output and the same object as the green validation it was held
+    /// to: that validation's record holds where the file now lives.
+    Same,
+    /// Something differs: only a full validation can say.
+    Differs(Difference),
+}
+
+/// What differed, in the order [`check_in_place_timed`] looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Difference {
+    /// The earlier record is not a green record of this unit.
+    NotGreen,
+    /// The file's bytes are not the ones the earlier validation checked.
+    File,
+    /// Another input: the unit's C, the C of the pieces it calls, the
+    /// compiler, the sandbox, the flags, the grants, or the policy.
+    Inputs,
+    /// The build, the shape or the symbols check said something else.
+    Checks,
+    /// The program printed or left something else, or its run failed.
+    Output,
+    /// The test program's object is not byte for byte the one checked.
+    Object,
+}
+
+/// Hold the test program at `driver` (just copied there from the candidate
+/// `earlier` judged) to `earlier`, a GREEN validation made in this same run,
+/// and `pinned`, what that validation saw: compute every input as
+/// [`validate_driver`] records it, run its first three checks
+/// (`driver-build`, `driver-shape`, `symbols-called`) exactly as it does,
+/// run the -O2 program once, and compare. [`InPlace::Same`] only when the
+/// inputs and the policy equal `earlier`'s, the three checks equal
+/// `earlier`'s first three, the run printed and left exactly the pinned run,
+/// and the object is byte for byte the one `earlier` linked into every
+/// later build. Then the trial changes, the -O0 build, the sanitizer build
+/// and the repeated runs would be held to the same object and the same
+/// pinned output, and `earlier` is the record. Builds in
+/// `migration/build/<unit>/dv/`, as a validation does. `Err` as
+/// [`validate_driver`]'s.
+pub fn check_in_place_timed(
+    target: &TargetContext,
+    unit: &Unit,
+    driver: &Path,
+    earlier: &DriverValidation,
+    pinned: &Pinned,
+) -> Result<(InPlace, RunTimes), Error> {
+    let scrubber = Scrubber::from_env(&target.root);
+    let mut watch = Stopwatch::start();
+    let found = in_place(target, unit, driver, earlier, pinned, &scrubber, &mut watch)
+        .map_err(|e| scrubber.scrub_error(e))?;
+    Ok((found, watch.finish()))
+}
+
+/// The check's name in the times of [`check_in_place_timed`] for its run.
+const ONE_RUN: &str = "one run";
+
+fn in_place(
+    target: &TargetContext,
+    unit: &Unit,
+    driver: &Path,
+    earlier: &DriverValidation,
+    pinned: &Pinned,
+    scrubber: &Scrubber,
+    watch: &mut Stopwatch,
+) -> Result<InPlace, Error> {
+    watch.check(crate::SET_UP);
+    if !earlier.green || earlier.unit != unit.id {
+        return Ok(InPlace::Differs(Difference::NotGreen));
+    }
+    let policy = target.config.driver_policy().map_err(Error::InvalidPlan)?;
+    let setup = Setup::new(target, unit, driver)?;
+    if setup.inputs.driver != earlier.inputs.driver {
+        return Ok(InPlace::Differs(Difference::File));
+    }
+    if setup.inputs != earlier.inputs || policy != earlier.policy {
+        return Ok(InPlace::Differs(Difference::Inputs));
+    }
+    let ctx = setup.ctx(target, unit);
+    let mut checks = Vec::new();
+    let built = ctx.first_checks(&mut checks, watch)?;
+    for check in &mut checks {
+        scrubber.scrub_check(check);
+    }
+    let Some(built) = built.filter(|_| earlier.checks.get(..checks.len()) == Some(&checks[..]))
+    else {
+        return Ok(InPlace::Differs(Difference::Checks));
+    };
+    watch.check(ONE_RUN);
+    match ctx.confined.run_driver(&built.o2)? {
+        Ok(run) if run.out == pinned.run.out && run.left.same_but_time(&pinned.run.left) => {}
+        _ => return Ok(InPlace::Differs(Difference::Output)),
+    }
+    if hash::file_hash(&built.obj)? != pinned.driver_object {
+        return Ok(InPlace::Differs(Difference::Object));
+    }
+    Ok(InPlace::Same)
 }
 
 fn run(
@@ -104,90 +229,120 @@ fn run(
     driver: &Path,
     scrubber: &Scrubber,
     watch: &mut Stopwatch,
-) -> Result<DriverValidation, Error> {
+) -> Result<(DriverValidation, Option<Pinned>), Error> {
     watch.check(crate::SET_UP);
     let policy = target.config.driver_policy().map_err(Error::InvalidPlan)?;
-    let Prep {
-        base,
-        root,
-        unit_c,
-        facts,
-        dir: dv,
-        host,
-        runner,
-        driver,
-    } = Prep::new(target, unit, "dv", Some(driver))?;
-    let Some(driver) = driver else {
-        return Err(Error::Invariant(
-            "internal: a driver validation without its driver".to_string(),
-        ));
-    };
-    let unit_source = hash::file_set_hash_on_disk(&root, &facts.include_closure(&unit.files))?;
-    let driver_digest = hash::file_hash(&driver)?;
-    let cc_version = crate::tool_first_line(&runner, &["cc", "--version"])?;
-    // The pieces the unit calls, as their ORIGINAL C (validation holds the
-    // driver to the C program; docs/BEYOND-LEAVES-DESIGN.md §2): linked into
-    // every build, never mutated.
-    let (dep_inputs, dep_needed) = original_c_deps(target, &root, &facts, unit, &runner)?;
-    let dep_c = crate::deps::link_paths(&dep_inputs);
-    // A unit whose C opens files: its test program may make, read and
-    // remove files in its run's own folder, and what a run leaves there is
-    // compared — recorded as such. A unit handed a stream without that
-    // grant: its test program makes the unit's streams in memory — recorded
-    // too, after the observable entry. Every other unit's record is
-    // unchanged.
-    let grant = harness_core::grants::driver_grant(&facts, unit);
-    let mut toolchain = vec![
-        cc_version,
-        format!("sandbox: {}", sandbox::sandbox_mode()),
-        crate::CFLAGS_TOOLCHAIN_ENTRY.to_string(),
-        if grant == DriverGrant::Files {
-            crate::OBSERVABLE_FILES_TOOLCHAIN_ENTRY
-        } else {
-            crate::OBSERVABLE_TOOLCHAIN_ENTRY
-        }
-        .to_string(),
-    ];
-    if grant == DriverGrant::Streams {
-        toolchain.push(harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY.to_string());
-    }
-    let inputs = DriverValidationInputs {
-        unit_source,
-        driver: driver_digest,
-        toolchain,
-        dependencies: crate::deps::records(&dep_inputs),
-    };
-    let driver_args = base.unit_args(target, &facts, unit)?;
-    let ctx = Ctx {
-        target,
-        unit,
-        base: &base,
-        driver_args: &driver_args,
-        driver: &driver,
-        unit_c: &unit_c,
-        dep_c: &dep_c,
-        dep_needed,
-        dv: &dv,
-        runner: &runner,
-        confined: Confinement {
-            runner: &runner,
-            host: host.as_ref(),
-            target_root: &root,
-        },
-        facts: &facts,
-        grant,
-    };
-    let (mut checks, mutation) = ctx.checks(&policy, watch)?;
+    let setup = Setup::new(target, unit, driver)?;
+    let ctx = setup.ctx(target, unit);
+    let (mut checks, mutation, pinned) = ctx.checks(&policy, watch)?;
     for check in &mut checks {
         scrubber.scrub_check(check);
     }
-    Ok(DriverValidation::new(
+    let validation = DriverValidation::new(
         unit.id.clone(),
-        inputs,
+        setup.inputs.clone(),
         policy,
         checks,
         mutation,
-    ))
+    );
+    let pinned = pinned.filter(|_| validation.green);
+    Ok((validation, pinned))
+}
+
+/// Everything a validation of `driver` is built from, and what its record
+/// says it was bound to ([`DriverValidationInputs`]).
+struct Setup {
+    prep: Prep,
+    /// The driver, canonical and inside the root.
+    driver: PathBuf,
+    inputs: DriverValidationInputs,
+    /// The C files of the pieces the unit calls or needs (canonical).
+    dep_c: Vec<PathBuf>,
+    dep_needed: bool,
+    driver_args: FileArgs,
+    grant: DriverGrant,
+}
+
+impl Setup {
+    /// Empty `migration/build/<unit>/dv/` and compute the inputs.
+    fn new(target: &TargetContext, unit: &Unit, driver: &Path) -> Result<Setup, Error> {
+        let prep = Prep::new(target, unit, "dv", Some(driver))?;
+        let Some(driver) = prep.driver.clone() else {
+            return Err(Error::Invariant(
+                "internal: a driver validation without its driver".to_string(),
+            ));
+        };
+        let unit_source =
+            hash::file_set_hash_on_disk(&prep.root, &prep.facts.include_closure(&unit.files))?;
+        let driver_digest = hash::file_hash(&driver)?;
+        let cc_version = crate::tool_first_line(&prep.runner, &["cc", "--version"])?;
+        // The pieces the unit calls, as their ORIGINAL C (validation holds
+        // the driver to the C program; docs/BEYOND-LEAVES-DESIGN.md §2):
+        // linked into every build, never mutated.
+        let (dep_inputs, dep_needed) =
+            original_c_deps(target, &prep.root, &prep.facts, unit, &prep.runner)?;
+        let dep_c = crate::deps::link_paths(&dep_inputs);
+        // A unit whose C opens files: its test program may make, read and
+        // remove files in its run's own folder, and what a run leaves there
+        // is compared — recorded as such. A unit handed a stream without
+        // that grant: its test program makes the unit's streams in memory —
+        // recorded too, after the observable entry. Every other unit's
+        // record is unchanged.
+        let grant = harness_core::grants::driver_grant(&prep.facts, unit);
+        let mut toolchain = vec![
+            cc_version,
+            format!("sandbox: {}", sandbox::sandbox_mode()),
+            crate::CFLAGS_TOOLCHAIN_ENTRY.to_string(),
+            if grant == DriverGrant::Files {
+                crate::OBSERVABLE_FILES_TOOLCHAIN_ENTRY
+            } else {
+                crate::OBSERVABLE_TOOLCHAIN_ENTRY
+            }
+            .to_string(),
+        ];
+        if grant == DriverGrant::Streams {
+            toolchain.push(harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY.to_string());
+        }
+        let inputs = DriverValidationInputs {
+            unit_source,
+            driver: driver_digest,
+            toolchain,
+            dependencies: crate::deps::records(&dep_inputs),
+        };
+        let driver_args = prep.base.unit_args(target, &prep.facts, unit)?;
+        Ok(Setup {
+            prep,
+            driver,
+            inputs,
+            dep_c,
+            dep_needed,
+            driver_args,
+            grant,
+        })
+    }
+
+    fn ctx<'a>(&'a self, target: &'a TargetContext, unit: &'a Unit) -> Ctx<'a> {
+        let prep = &self.prep;
+        Ctx {
+            target,
+            unit,
+            base: &prep.base,
+            driver_args: &self.driver_args,
+            driver: &self.driver,
+            unit_c: &prep.unit_c,
+            dep_c: &self.dep_c,
+            dep_needed: self.dep_needed,
+            dv: &prep.dir,
+            runner: &prep.runner,
+            confined: Confinement {
+                runner: &prep.runner,
+                host: prep.host.as_ref(),
+                target_root: &prep.root,
+            },
+            facts: &prep.facts,
+            grant: self.grant,
+        }
+    }
 }
 
 /// What every build of a unit's test program starts from: the oracle's
@@ -521,6 +676,17 @@ fn mutation_sites(
     Ok(harness_scan::tables::outside_tables(all, &tables))
 }
 
+/// The checks run in order, the mutation statistics when that check ran,
+/// and what a run that reached the end pinned.
+type Checked = (Vec<Check>, Option<MutationStats>, Option<Pinned>);
+
+/// What the first three checks built: the test program's object (the
+/// strict compile) and its -O2 program.
+struct Built {
+    obj: PathBuf,
+    o2: PathBuf,
+}
+
 /// Everything the checks share.
 struct Ctx<'a> {
     target: &'a TargetContext,
@@ -630,103 +796,28 @@ impl Ctx<'_> {
         )
     }
 
-    /// Run the checks in order, stopping at the first failure.
+    /// Run the checks in order, stopping at the first failure; what the
+    /// run pinned when it reached the end.
     fn checks(
         &self,
         policy: &harness_core::config::DriverPolicy,
         watch: &mut Stopwatch,
-    ) -> Result<(Vec<Check>, Option<MutationStats>), Error> {
+    ) -> Result<Checked, Error> {
         let mut checks: Vec<Check> = Vec::new();
+        let Some(Built { obj, o2 }) = self.first_checks(&mut checks, watch)? else {
+            return Ok((checks, None, None));
+        };
         macro_rules! gate {
             ($check:expr) => {{
                 let check: Check = $check;
                 let ok = check.passed;
                 checks.push(check);
                 if !ok {
-                    return Ok((checks, None));
+                    return Ok((checks, None, None));
                 }
             }};
         }
-
-        // 1. driver-build: the driver alone under the strict warning set,
-        // then linked with the unit's C at -O2.
-        let obj = self.dv.join("driver.o");
-        let strict = strict_cflags();
         let driver_in = [self.driver.to_path_buf()];
-        let o2 = self.dv.join("drv_o2");
-        let mut o2_inputs = vec![obj.clone()];
-        o2_inputs.extend(self.unit_paths());
-        watch.check("driver-build");
-        watch.part("compile the test program");
-        gate!(match self.cc_driver(&obj, &strict, false)? {
-            Err(stderr) => fail(
-                "driver-build",
-                format!("the driver does not compile: {stderr}")
-            ),
-            Ok(()) => {
-                watch.part("build it with the piece's C at -O2");
-                match self.build(&o2, &o2_inputs, &[])? {
-                    Err(stderr) => fail(
-                        "driver-build",
-                        format!("the driver does not link against the unit: {stderr}"),
-                    ),
-                    Ok(()) => pass(
-                        "driver-build",
-                        format!(
-                            "compiles with -Wall {}; links against {} unit file(s){}",
-                            STRICT_FLAGS[1..].join(" "),
-                            self.unit_c.len(),
-                            if self.dep_c.is_empty() {
-                                String::new()
-                            } else {
-                                format!(
-                                    " and {} C file(s) of the pieces it calls{}",
-                                    self.dep_c.len(),
-                                    if self.dep_needed { " or needs" } else { "" }
-                                )
-                            }
-                        ),
-                    ),
-                }
-            }
-        });
-
-        // 2. driver-shape (R1), on the object just built.
-        watch.check("driver-shape");
-        let syms = shape::object_symbols(&obj)?;
-        let source = std::fs::read(self.driver).map_err(|e| Error::io(self.driver, e))?;
-        let lint = harness_scan::lint_driver(
-            &source,
-            &crate::driver_lint_names(self.unit),
-            &crate::unit_header_names(self.target, self.facts, self.unit),
-        );
-        // The object names the unit's functions as the link does: under
-        // the built names when the build renames them.
-        let link_symbols = self.unit.link_symbols();
-        // The test program may use the unit's exported variables too.
-        gate!(shape::shape_check(
-            shape::object_violations(&syms, &self.unit.link_exports(), self.grant),
-            lint
-        ));
-
-        // 3. symbols-called: the object references every unit symbol.
-        watch.check("symbols-called");
-        let missing: Vec<&str> = link_symbols
-            .iter()
-            .filter(|s| !syms.undefined.contains(*s))
-            .map(String::as_str)
-            .collect();
-        gate!(if missing.is_empty() {
-            pass(
-                "symbols-called",
-                format!("calls all {} unit symbol(s)", self.unit.symbols.len()),
-            )
-        } else {
-            fail(
-                "symbols-called",
-                format!("the driver never calls: {}", missing.join(", ")),
-            )
-        });
 
         // 4. determinism: three separate runs, each in its own empty
         // folder, identical in what they print and what they leave, bounded.
@@ -849,7 +940,111 @@ impl Ctx<'_> {
         watch.check("mutation");
         let (stats, check) = self.mutation(&obj, &pinned, policy, watch)?;
         checks.push(check);
-        Ok((checks, Some(stats)))
+        let pinned = Pinned {
+            driver_object: hash::file_hash(&obj)?,
+            run: pinned,
+        };
+        Ok((checks, Some(stats), Some(pinned)))
+    }
+
+    /// The first three checks — `driver-build`, `driver-shape`,
+    /// `symbols-called` — pushed onto `checks`, stopping at the first
+    /// failure; the object and the -O2 program when all three passed.
+    fn first_checks(
+        &self,
+        checks: &mut Vec<Check>,
+        watch: &mut Stopwatch,
+    ) -> Result<Option<Built>, Error> {
+        macro_rules! gate {
+            ($check:expr) => {{
+                let check: Check = $check;
+                let ok = check.passed;
+                checks.push(check);
+                if !ok {
+                    return Ok(None);
+                }
+            }};
+        }
+
+        // 1. driver-build: the driver alone under the strict warning set,
+        // then linked with the unit's C at -O2.
+        let obj = self.dv.join("driver.o");
+        let strict = strict_cflags();
+        let o2 = self.dv.join("drv_o2");
+        let mut o2_inputs = vec![obj.clone()];
+        o2_inputs.extend(self.unit_paths());
+        watch.check("driver-build");
+        watch.part("compile the test program");
+        gate!(match self.cc_driver(&obj, &strict, false)? {
+            Err(stderr) => fail(
+                "driver-build",
+                format!("the driver does not compile: {stderr}")
+            ),
+            Ok(()) => {
+                watch.part("build it with the piece's C at -O2");
+                match self.build(&o2, &o2_inputs, &[])? {
+                    Err(stderr) => fail(
+                        "driver-build",
+                        format!("the driver does not link against the unit: {stderr}"),
+                    ),
+                    Ok(()) => pass(
+                        "driver-build",
+                        format!(
+                            "compiles with -Wall {}; links against {} unit file(s){}",
+                            STRICT_FLAGS[1..].join(" "),
+                            self.unit_c.len(),
+                            if self.dep_c.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    " and {} C file(s) of the pieces it calls{}",
+                                    self.dep_c.len(),
+                                    if self.dep_needed { " or needs" } else { "" }
+                                )
+                            }
+                        ),
+                    ),
+                }
+            }
+        });
+
+        // 2. driver-shape (R1), on the object just built.
+        watch.check("driver-shape");
+        let syms = shape::object_symbols(&obj)?;
+        let source = std::fs::read(self.driver).map_err(|e| Error::io(self.driver, e))?;
+        let lint = harness_scan::lint_driver(
+            &source,
+            &crate::driver_lint_names(self.unit),
+            &crate::unit_header_names(self.target, self.facts, self.unit),
+        );
+        // The object names the unit's functions as the link does: under
+        // the built names when the build renames them.
+        let link_symbols = self.unit.link_symbols();
+        // The test program may use the unit's exported variables too.
+        gate!(shape::shape_check(
+            shape::object_violations(&syms, &self.unit.link_exports(), self.grant),
+            lint
+        ));
+
+        // 3. symbols-called: the object references every unit symbol.
+        watch.check("symbols-called");
+        let missing: Vec<&str> = link_symbols
+            .iter()
+            .filter(|s| !syms.undefined.contains(*s))
+            .map(String::as_str)
+            .collect();
+        gate!(if missing.is_empty() {
+            pass(
+                "symbols-called",
+                format!("calls all {} unit symbol(s)", self.unit.symbols.len()),
+            )
+        } else {
+            fail(
+                "symbols-called",
+                format!("the driver never calls: {}", missing.join(", ")),
+            )
+        });
+        Ok(Some(Built { obj, o2 }))
     }
 
     /// Sample, build and run the unit's mutants against the driver object,
