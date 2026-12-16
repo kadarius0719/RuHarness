@@ -6526,5 +6526,32 @@ runs their project's own tests twice, by hand, and compares; the page
 `docs/topics/own-tests.md` says how, with the two findings above as the reason. The
 tool running those tests itself stays to design.
 
+**The older boundary check, tried on the accepted pieces the same day, and a
+correction to my recommendation.** The judge has an opt-in check from the benchmark
+days (`[unit.oracle] boundary = true`, docs/ORACLE-HARDENING.md B): the test program
+linked with the Rust, under AddressSanitizer, with each object the C is handed
+replaced by a guarded copy sized exactly as the C uses it. Turned on for each
+accepted piece of cmark and cJSON on scratch copies (`boundary-spike/`, `all.sh`,
+`results.txt`): it found NO fault in any accepted Rust, and it mostly cannot run
+there. It passes on 4 of cmark's 18 (buffer, two escapers, cmark; weakly: most
+objects are checked only as wholes), and on 13 of cmark's and on cJSON's library
+piece it fails on the C side, before the Rust is looked at: the C keeps a pointer
+it was given (a node keeps its allocator), a copied root breaks a linked tree, the
+C frees the object it was handed, the test program calls the piece from inside a
+call, the measuring run is too slow or too large, a piece takes no pointer at all.
+A C-side failure still turns the piece red and takes its accepted state away, so
+turned on by default it would un-accept 14 good pieces. Small faults of the check
+itself, noted and not fixed (it is opt-in and no mapped project uses it): a return
+type written `CJSON_PUBLIC(void)` is not read as returning nothing
+(`crates/harness-scan/src/interface.rs`, `returns_void`), so the wrapper does not
+compile; "no pointer to guard" is a red result where "does not apply" would be
+right; only the second measuring attempt's reason is said; the key is ignored
+without a word on the piece holding `main`.
+So the sentence above, "the test program built with the Rust is run under the
+sanitizers too", must not be read as "turn the boundary check on". What was proved
+by hand on cJSON is plainer and enough: the same test program, linked with the
+Rust, built with the sanitizers and run on the same inputs, with no guarded copies.
+That is what a memory module would need, and it is still not built.
+
 **Revisit when.** The person has answered on the memory module; the own-tests step
 is designed.
