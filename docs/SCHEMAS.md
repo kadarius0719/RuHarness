@@ -1736,7 +1736,20 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   its own before the promotion line, what the revision it asked for can cost, once per kind
   asked for (`harness_core::worth_knowing::costs` of the seed's notes): `migrate: worth
   weighing: one copy shared by every thread sits behind a lock, so a program that works on
-  several threads at once can run slower with it`.
+  several threads at once can run slower with it`. *Since 2026-12-15 (the memory grant):* on
+  a piece with the memory grant (`worth_knowing::memory_granted`: `grants::memory_grant`, and
+  not the piece holding `main`) memory kept is asked for too, so memory kept alone is no
+  longer refused there (the refusal above stands for every other piece). Its paragraph, in
+  the kinds' order (memory first): "This Rust keeps memory it takes (…). The C gives its
+  memory back with `free`, and the C side of the program may release what this piece hands
+  out, or hand it blocks to release. Revise it so that memory which crosses the C interface is
+  taken from C's allocator and given back to it through crate::cmem, as the [MEMORY] section
+  says, and nothing the C frees is kept."; the "Leave the way …" paragraph is then not said.
+  Its cost line: `migrate: worth weighing: the compiler cannot check that each release is
+  right; the judge runs the test program under a memory checker with the new Rust linked,
+  which sees what that program does and no more`. The `Careful: …` caution is said only when
+  the green try's candidate holds no `src/cmem.rs` (nothing checked its releases); a try of a
+  granted piece always holds it, so there the cost line is what is said.
 - *Since 2026-12-15:* the `worth knowing:` lines after a green `verify`, a `migrate` whose
   try was promoted and verified, and `promote` end with one more: `<cmd>: worth knowing: To
   ask a model to revise this Rust: harness migrate <UNIT> --steer-worth-knowing` (spelled
@@ -1747,7 +1760,14 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   together it reads `To ask a model to revise the state kept per thread: harness migrate
   <UNIT> --steer-worth-knowing`. The memory note's long form (here, in the cockpit's card and
   in the exported README) ends with one more sentence: `The tool offers no revision for this
-  yet: under its rules the Rust cannot give memory back the way C does.`
+  yet: under its rules the Rust cannot give memory back the way C does.` *Since 2026-12-15
+  (the memory grant):* on a piece with the memory grant that sentence is not said (the
+  README reads each piece's grant from the facts), and the ask line counts memory kept as
+  asked for: `To ask a model to revise this Rust: …` whatever the piece keeps (beside a kind
+  not asked for it would name `the memory this Rust keeps`).
+- *Since 2026-12-15 (the memory grant):* harness-mcp's `harness_steer` with `worth_knowing:
+  true` runs the same `--steer-worth-knowing`, so it follows the same rule; its words say
+  that memory kept is asked about only when the piece's C itself calls C's allocator.
 - *Since 2026-12-01:* harness-mcp's **`harness_steer`** gains an optional boolean `speed`;
   `from` and `steer` are optional in the schema. Exactly one of `steer` (the note, with
   `from`) and `speed: true` (the harness writes the note; `from` optional) — both, neither,
