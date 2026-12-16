@@ -41,8 +41,12 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    pages (an API key, a local model) and `--model` in the hints; the reply limit checked before
    sending, the setting named in the refusal, a larger default (it is 8,192; cJSON needs about
    25,000 tokens; only hand-offs, which have no limit, have ever answered a large piece).
-5. **What the request leaves out** (open items 1 to 3 below), and the test program's rules sent
-   once instead of on every turn.
+5. **What the request leaves out** (open items 2 and 3 below; decided: `std::process::abort`
+   is let through and said; a private `extern "C" fn` in `ffi.rs` for a callback; a plain
+   declaration in the test program for a symbol no header declares; the contract sent once):
+   AT AN OPUS BUILDER (from e2f8b06e). THEN PROVE IT by hand-off on cmark's `u-cmark` and a
+   cJSON test program. Open item 1, decided, not yet at a builder (after 3 is in): a
+   tool-owned C file linked into every test program that sets its output to line by line.
 6. **The waits** (review, section 2): a test program is checked twice in full (26 s, then 28 s
    on one cmark piece); a fast set of tests for each change and the full set before a push.
 7. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD: ASK
