@@ -6667,9 +6667,10 @@ where the caller can install its own functions count blocks and bytes with them)
 **Still open.** A test program that makes an installed function FAIL at its Nth call
 would walk the out-of-memory paths (finding (1) lives there); not asked for yet,
 because no generated test program has been read under the new section. The on-screen
-line for a piece whose Rust uses the module ((c) above). Whether the tool should
-measure a program's memory beside its time, so that finding (2) reaches the user as a
-trade-off the way a slow workload does.
+line for a piece whose Rust uses the module ((c) above). Finding (2) already
+reaches a user who measures: the Speed measurement records each workload's memory
+beside its time (information only); whether a much larger process should be said as
+a trade-off the way a slow workload is, is not decided.
 
 **Revisit when** a second library has been through it (cmark's `u-cmark` is the next
 piece with the grant), or a generated test program under `[DRIVER MEMORY]` has been
