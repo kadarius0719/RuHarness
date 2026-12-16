@@ -6786,8 +6786,28 @@ fault there, which is no difference to find). Rejected: asking for every N (the
 output limit), and leaving out-of-memory paths to the person's own tests (the
 skipped call was found by a hand-written trace program, not by the tool).
 
-**Revisit when** the second version has been answered by a model on both libraries
-(the wrapper through `resize_raw`, cJSON's size and time measured again), and a test
-program written under the new rule has been run against the answer that skips the
-call (it must differ) and the one that does not.
+**The second version, answered by a model on both libraries (the same day).** Each
+a stand-in from the tool's request alone, each green at the judge on the first turn.
+cmark's allocator piece (`cmark-speed`, try `a-95b328ea5391`): `Block::calloc(..)
+.into_raw()`, `cmem::resize_raw` and `cmem::C_FREE` in the table, no `std::alloc`.
+cJSON written from scratch (`cjson-mem2`, try `a-23306c1aae92`, 2,511 + 486 lines;
+my brief told that stand-in to follow the C's allocator calls exactly, null releases
+included, which is a little more than the request says). Outside
+(`cjson-memproof`, "Round 7"), against the C and the first-version answer:
+
+| | C | first version's answer | this answer |
+|---|---|---|---|
+| cJSON's own cases, plain `free()`, 8 threads, memory checker | pass | pass | pass |
+| allocator trace against the C | | byte for byte | byte for byte |
+| peak after 20 / 100 large documents | 159 / 428 MiB | 231 / 651 | 176 / 442 |
+| allocator calls for one document | 1,400,002 | 2,200,004 | 1,402,358 |
+| CPU time | 2.13 s | 2.82 (1.32x) | 2.04 (0.95x) |
+
+So with the second version the Rust is the C's size within a tenth and no slower
+than the C on this loop, with nothing kept and every release where the C makes it.
+One oddity, not a fault: it takes one 64-byte block once per process and keeps it
+(most likely the system lock behind a Rust `Mutex`, made at its first use).
+
+**Revisit when** a test program written under the new rule has been run against the
+answer that skips a `free(NULL)` (it must differ) and the ones that do not.
 

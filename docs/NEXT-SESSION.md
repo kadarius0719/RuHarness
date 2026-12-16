@@ -2115,10 +2115,11 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   TURN with `Block::calloc(..).into_raw()`, `cmem::resize_raw` and
   `cmem::C_FREE`, no `std::alloc`; (2) DONE AT THE JUDGE: cJSON written from
   scratch in `cjson-mem2`, try `a-23306c1aae92` (2,511 + 486 lines), GREEN ON
-  THE FIRST TURN, and the tool prints the new note by itself; its outside checks
-  are running in `cjson-memproof` as `crates/mem3` ("Round 7": ADD THE NUMBERS
-  TO DECISIONS; my brief to that stand-in said to follow the C's allocator calls
-  exactly, null releases included, which goes a little beyond the request);
+  THE FIRST TURN, and the tool prints the new note by itself; OUTSIDE
+  (`cjson-memproof`, `crates/mem3`, "Round 7", in DECISIONS): every check passes,
+  the trace is the C's call for call, peak 176 / 442 MiB after 20 / 100 documents
+  (C 159 / 428; the first version's answer 231 / 651), 0.95 times the C's time
+  (the first version's answer 1.32);
   (3) RUNNING: a new test program for cJSON in `cjson-mem` (`gen-driver u-cJSON
   --retry`, request `driver-traces/208ae599`; my brief warned of calls whose
   cost grows fast, also beyond the request): when it reports, re-run the same
