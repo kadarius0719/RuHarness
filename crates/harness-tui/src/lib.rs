@@ -36,6 +36,8 @@ pub mod app;
 #[cfg(feature = "tui")]
 pub mod background;
 #[cfg(feature = "tui")]
+pub mod both_programs;
+#[cfg(feature = "tui")]
 pub mod chat;
 #[cfg(feature = "tui")]
 pub mod chooser;

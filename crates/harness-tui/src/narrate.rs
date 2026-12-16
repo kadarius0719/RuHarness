@@ -247,6 +247,32 @@ fn inputs_counts(line: &str) -> Option<InputsCounts> {
     })
 }
 
+/// The person's home folder (`HOME`), for paths said with `~`.
+fn home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// `text` with every path under the home folder said with `~`
+/// (`/Users/p/x-rust is not empty` → `~/x-rust is not empty`).
+fn tilde_in(text: &str) -> String {
+    let Some(home) = home().and_then(|h| h.to_str().map(str::to_string)) else {
+        return text.to_string();
+    };
+    let home = format!("{}/", home.trim_end_matches('/'));
+    if home == "/" {
+        return text.to_string();
+    }
+    text.split(' ')
+        .map(|word| match word.strip_prefix(home.as_str()) {
+            Some(rest) => format!("~/{rest}"),
+            None => word.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn arg_value(argv: &[OsString], flag: &str) -> Option<String> {
     argv.iter().find_map(|a| {
         a.to_string_lossy()
@@ -354,6 +380,15 @@ impl Narrator {
                     _ => {}
                 }
             }
+            // Both programs built: their folder.
+            Event::Other { k, line } if self.subcommand == "build" && k == "build" => {
+                let v: Option<serde_json::Value> = serde_json::from_str(line).ok();
+                self.export.dir = v
+                    .as_ref()
+                    .and_then(|v| v.get("dir"))
+                    .and_then(|d| d.as_str())
+                    .map(str::to_string);
+            }
             Event::Header { .. } | Event::Result { .. } | Event::Other { .. } => {}
             Event::NotJson { line } => self.step = line.clone(),
             Event::Message { text } => {
@@ -372,6 +407,7 @@ impl Narrator {
                 let text = match self.subcommand.as_str() {
                     "inputs" => crate::inputs::message_words(text),
                     "export" => crate::rust_program::message_words(text),
+                    "build" => crate::both_programs::message_words(text),
                     _ => text.clone(),
                 };
                 self.step = text.clone();
@@ -532,6 +568,9 @@ impl Narrator {
                     _ if self.subcommand == "export" => {
                         self.step = crate::rust_program::refusal_words(message)
                     }
+                    _ if self.subcommand == "build" => {
+                        self.step = crate::both_programs::refusal_words(message)
+                    }
                     _ => self.step = format!("The harness reported: {message}"),
                 }
             }
@@ -618,6 +657,12 @@ impl Narrator {
         self.subcommand == "export" && self.ending(code, signal) == Ending::Done
     }
 
+    /// Both programs built into their folder (exit 0): said in the good
+    /// colour.
+    pub fn build_done(&self, code: Option<i32>, signal: Option<&str>) -> bool {
+        self.subcommand == "build" && self.ending(code, signal) == Ending::Done
+    }
+
     /// A run whose red ending is a result, said in the failing colour as a
     /// state: a real-inputs check that differed, or a write of the Rust
     /// program that did not match.
@@ -625,20 +670,21 @@ impl Narrator {
         self.inputs_differ(code, signal) || self.export_red(code, signal)
     }
 
-    /// How a write of the Rust program ended, in words (`None` for any
-    /// other run, or an ending that is not exit 0 or 10).
+    /// How a write of the Rust program ended, or a build of both programs
+    /// that built them, in words (`None` for any other run, or an ending
+    /// that is not exit 0 or, for a write, 10).
     pub fn export_words(&self, code: Option<i32>, signal: Option<&str>) -> Option<String> {
-        if self.subcommand != "export" {
-            return None;
-        }
-        let home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(std::path::PathBuf::from);
         let dir = self
             .export
             .dir
             .as_deref()
-            .map(|d| crate::rust_program::tilde(&crate::display::line(d), home.as_deref()));
+            .map(|d| crate::rust_program::tilde(&crate::display::line(d), home().as_deref()));
+        if self.build_done(code, signal) {
+            return Some(crate::both_programs::ending_words(dir.as_deref()));
+        }
+        if self.subcommand != "export" {
+            return None;
+        }
         match self.ending(code, signal) {
             Ending::Done => Some(crate::rust_program::ending_words(
                 dir.as_deref(),
@@ -672,7 +718,9 @@ impl Narrator {
             .unwrap_or_else(|| "exit 1".into());
         match self.subcommand.as_str() {
             "inputs" => crate::inputs::message_words(&why),
-            "export" => crate::rust_program::refusal_words(&why),
+            // The folder said with `~`, as the dialog says it.
+            "export" => tilde_in(&crate::rust_program::refusal_words(&why)),
+            "build" => tilde_in(&crate::both_programs::refusal_words(&why)),
             _ => why,
         }
     }

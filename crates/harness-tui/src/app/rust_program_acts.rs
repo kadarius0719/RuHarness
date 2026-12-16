@@ -22,6 +22,16 @@ pub enum Field {
     Folder,
     /// The program's name (its cargo package and binary).
     Name,
+    /// The folder both programs are built into, for the person's own
+    /// tests (Build both programs, [`crate::both_programs`]).
+    BuildFolder,
+}
+
+impl Field {
+    /// It holds a folder (the typed path's rules and limit).
+    pub fn is_folder(self) -> bool {
+        matches!(self, Field::Folder | Field::BuildFolder)
+    }
 }
 
 /// The folder and the name the next write uses.
@@ -435,15 +445,20 @@ impl App {
     /// The typed field over the dialog, holding the value shown now.
     pub fn open_program_field(&mut self, field: Field, problem: Option<String>) {
         let draft = self.write_draft_now();
-        let input = match field {
-            Field::Folder => draft
-                .folder
-                .as_deref()
-                .map(|f| self.shown_path(f, usize::MAX))
-                .unwrap_or_default(),
-            Field::Name => draft.name.unwrap_or_default(),
+        let shown = |f: Option<&Path>| {
+            f.map(|f| self.shown_path(f, usize::MAX))
+                .unwrap_or_default()
         };
-        self.write_draft = Some(self.write_draft_now());
+        let input = match field {
+            Field::Folder => shown(draft.folder.as_deref()),
+            Field::Name => draft.name.unwrap_or_default(),
+            Field::BuildFolder => shown(self.build_folder_now().as_deref()),
+        };
+        if field == Field::BuildFolder {
+            self.build_folder = self.build_folder_now();
+        } else {
+            self.write_draft = Some(self.write_draft_now());
+        }
         self.mode = Mode::ProgramField {
             field,
             input,
@@ -460,6 +475,14 @@ impl App {
                 self.write_draft = None;
                 self.notice = notice(format!("{}: {why}", rp::RUN_LABEL));
             }
+        }
+    }
+
+    /// The dialog the typed `field` belongs to, again.
+    fn reopen_after_field(&mut self, field: Field) {
+        match field {
+            Field::BuildFolder => self.reopen_build(),
+            Field::Folder | Field::Name => self.reopen_write(),
         }
     }
 
@@ -487,10 +510,10 @@ impl App {
             };
         };
         match key.code {
-            KeyCode::Esc => self.reopen_write(),
-            _ if ctrl_c => self.reopen_write(),
+            KeyCode::Esc => self.reopen_after_field(field),
+            _ if ctrl_c => self.reopen_after_field(field),
             KeyCode::Enter => match self.program_field_value(field, &input) {
-                Ok(()) => self.reopen_write(),
+                Ok(()) => self.reopen_after_field(field),
                 Err(why) => keep(self, input, Some(why)),
             },
             KeyCode::Backspace => {
@@ -499,7 +522,7 @@ impl App {
             }
             KeyCode::Char(c) if plain && !c.is_control() => {
                 let max = match field {
-                    Field::Folder => rp::MAX_FOLDER_BYTES,
+                    Field::Folder | Field::BuildFolder => rp::MAX_FOLDER_BYTES,
                     Field::Name => ex::MAX_NAME_BYTES + 1,
                 };
                 if input.len() + c.len_utf8() <= max {
@@ -518,17 +541,23 @@ impl App {
     /// command judges it.
     pub(super) fn program_field_value(&mut self, field: Field, input: &str) -> Result<(), String> {
         let mut draft = self.write_draft_now();
+        let beside = self
+            .snapshot
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.snapshot.root.clone());
+        let beside = beside.parent().unwrap_or(&beside).to_path_buf();
         match field {
             Field::Folder => {
-                let beside = self
-                    .snapshot
-                    .root
-                    .canonicalize()
-                    .unwrap_or_else(|_| self.snapshot.root.clone());
-                let beside = beside.parent().unwrap_or(&beside).to_path_buf();
                 let folder = rp::typed_folder(input, &beside, self.home())
                     .ok_or("type the folder to write the program to")?;
                 draft.folder = Some(folder);
+            }
+            Field::BuildFolder => {
+                let folder = rp::typed_folder(input, &beside, self.home())
+                    .ok_or("type the folder to build both programs into")?;
+                self.build_folder = Some(folder);
+                return Ok(());
             }
             Field::Name => {
                 let name = input.trim();

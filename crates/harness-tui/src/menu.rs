@@ -1155,6 +1155,14 @@ impl App {
                 None,
                 None,
             ));
+            // Both programs built for the person's own tests: beside the
+            // check, greyed exactly when it is, in its words.
+            items.push(self.act_item(
+                Act::BuildPrograms.label().into(),
+                Act::BuildPrograms,
+                None,
+                None,
+            ));
         }
         // The finished program written to a folder: on its own row (greyed
         // with what is missing until the program is finished), and on the
@@ -1606,6 +1614,7 @@ mod tests {
                 "Find risky patterns in the C",
                 // Greyed: this project's whole-program check is off.
                 "(Check on real inputs)",
+                "(Build both programs for your own tests)",
                 "Re-read the project"
             ]
         );

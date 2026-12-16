@@ -125,6 +125,9 @@ pub enum Kind {
     /// that run nothing — Change folder (`f`), Change name (`r`) — each
     /// opening a typed field (`n` stays Cancel, as in every dialog).
     Export,
+    /// Build both programs for your own tests: Cancel, Build (`y`), and
+    /// Change folder (`f`), which runs nothing and opens the typed field.
+    BuildTo,
 }
 
 impl Kind {
@@ -192,6 +195,11 @@ impl Kind {
                 button("Write it", "y", &['y', 'Y'], Choice::Run),
                 button("Change folder", "f", &['f', 'F'], Choice::Folder),
                 button("Change name", "r", &['r', 'R'], Choice::Name),
+            ],
+            Kind::BuildTo => vec![
+                button("Cancel", "Esc", &[], Choice::Safe),
+                button("Build", "y", &['y', 'Y'], Choice::Run),
+                button("Change folder", "f", &['f', 'F'], Choice::Folder),
             ],
         }
     }
@@ -638,6 +646,7 @@ mod tests {
             Kind::Cancel,
             Kind::RunPlan,
             Kind::Export,
+            Kind::BuildTo,
         ] {
             let t0 = Instant::now();
             // The press that opened the dialog was read at t0.
@@ -758,6 +767,8 @@ mod tests {
             (Kind::Export, 'y'),
             (Kind::Export, 'f'),
             (Kind::Export, 'r'),
+            (Kind::BuildTo, 'y'),
+            (Kind::BuildTo, 'f'),
         ] {
             let mut d = drawn(kind, t0);
             assert_eq!(
@@ -769,7 +780,7 @@ mod tests {
         }
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         for key in [press(KeyCode::Esc), press(KeyCode::Char('n')), ctrl_c] {
-            for kind in [Kind::Act, Kind::Export] {
+            for kind in [Kind::Act, Kind::Export, Kind::BuildTo] {
                 let mut d = Dialog::new(kind, t0);
                 assert_eq!(d.on_key(key, t0), Outcome::Close(Choice::Safe));
             }
@@ -941,6 +952,7 @@ mod tests {
             Kind::Switch,
             Kind::RunPlan,
             Kind::Export,
+            Kind::BuildTo,
         ];
         for kind in kinds {
             for b in kind.buttons() {

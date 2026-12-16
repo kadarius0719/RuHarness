@@ -5090,10 +5090,15 @@ fn activity_row(app: &mut App, area: Rect) -> Line<'static> {
                     style = notice();
                     why.to_string()
                 }
-                // A hand-off's pause is a state that wants the person.
+                // A hand-off's pause is a state that wants the person. A
+                // write's or a build's words go on over row 2 when they do
+                // not fit (a refusal's way out is at its end).
                 (None, Some(last)) => {
                     style = last_style(app);
-                    format!("Ready. Last: {last}")
+                    match last_rows(app, width) {
+                        Some((first, _)) => first,
+                        None => format!("Ready. Last: {last}"),
+                    }
                 }
                 // The how-to only where it is true (the tree has the keys:
                 // not a dialog, a menu or the chat), until the first move.
@@ -5503,6 +5508,66 @@ fn fit_status(text: &str, width: usize) -> String {
     }
 }
 
+/// The `Last:` words of a write of the Rust program or a build of both
+/// programs, over the two status rows when they do not fit row 1 and row 2
+/// has nothing of its own to say: row 1's part, and row 2's (with its
+/// leading space; `None` when the shorter words fit row 1). A refusal's
+/// way out is at its end, so the sentence must read whole (the status line
+/// cut it at 80 columns before): when the words do not fit the two rows,
+/// `Ready.` and the time go, then the longest path is cut in the middle,
+/// as the dialogs cut a folder.
+fn last_rows(app: &App, width: usize) -> Option<(String, Option<String>)> {
+    if !app.last_wraps || app.running || matches!(app.mode, Mode::Menu(_)) {
+        return None;
+    }
+    let last = app.last.as_ref()?;
+    if app.chat_waits_why(app.now).is_some() || chat_heartbeat(app).is_some() {
+        return None;
+    }
+    let taken: usize = idle_buttons(app).iter().map(|(b, _)| width_of(b) + 1).sum();
+    // Row 1 starts with a space, row 2 too.
+    let first = width.saturating_sub(taken + 1);
+    let second = width.saturating_sub(1);
+    let full = display::line(&format!("Ready. Last: {last}"));
+    if width_of(&full) <= first || row_two_own(app, width).is_some() {
+        return None;
+    }
+    let fits = |t: &str| {
+        split_row(t, first)
+            .1
+            .is_none_or(|rest| width_of(&rest) <= second)
+    };
+    let untimed = match last.rsplit_once(" (") {
+        Some((head, time)) if time.ends_with(')') => head,
+        _ => last.as_str(),
+    };
+    let short = display::line(&format!("Last: {untimed}"));
+    let cut = || {
+        let path = short
+            .split(' ')
+            .filter(|w| w.contains('/'))
+            .max_by_key(|w| width_of(w))?;
+        (12..path.chars().count())
+            .rev()
+            .map(|w| short.replacen(path, &crate::rust_program::cut_middle(path, w), 1))
+            .find(|t| fits(t))
+    };
+    let text = [full.clone(), short.clone()]
+        .into_iter()
+        .find(|t| fits(t))
+        .or_else(cut)
+        .unwrap_or_else(|| short.clone());
+    let (mut one, mut rest) = split_row(&text, first);
+    // The time, "(12 s)", stays in one piece on row 2.
+    if let (Some((head, open)), Some(r)) = (one.rsplit_once(' '), &rest) {
+        if open.starts_with('(') && !open.contains(')') {
+            rest = Some(format!("{open} {r}"));
+            one = head.to_string();
+        }
+    }
+    Some((one, rest.map(|r| fit_status(&format!(" {r}"), width))))
+}
+
 /// Row 2: the notice, else the plan summary, else the hand-offs' state.
 fn notice_row(app: &App, width: usize) -> Line<'static> {
     // The rest of a greyed item's reason, before anything else (item 13).
@@ -5515,20 +5580,42 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
             first.contains("Not now:"),
         ));
     }
+    if let Some(line) = row_two_own(app, width) {
+        return line;
+    }
+    // The rest of a write's or a build's `Last:` words (row 1 holds their
+    // start).
+    if let Some((_, Some(rest))) = last_rows(app, width) {
+        return Line::from(Span::styled(rest, last_style(app)));
+    }
+    // Last: the hint line, when row 1 holds a run or its `Last:` (§9.5) —
+    // never a greyed item's reason row 1 holds whole already.
+    if !hint_on_row_one(app) && reason.is_none() {
+        if let Some(h) = hint_words(app, width.saturating_sub(1)) {
+            return Line::from(Span::styled(fit_status(&format!(" {h}"), width), status()));
+        }
+    }
+    Line::from("")
+}
+
+/// Row 2's own words, when it has some: the notice, the chat's request,
+/// the plan run's or the re-check's line, the plan's notice, the
+/// hand-offs' state, a mapped tool's "project changed".
+fn row_two_own(app: &App, width: usize) -> Option<Line<'static>> {
     if let Some(n) = &app.notice {
-        return Line::from(Span::styled(
+        return Some(Line::from(Span::styled(
             ellipsis(&format!(" {}", n.text), width),
             notice(),
-        ));
+        )));
     }
     // Under the log the chat's request is behind the overlay: Esc sees it
     // (docs/RUN-LOG-DESIGN.md §3).
     if matches!(app.mode, Mode::Log { .. }) {
         if let Some(r) = app.asks.shown() {
-            return Line::from(Span::styled(
+            return Some(Line::from(Span::styled(
                 ellipsis(&format!(" The chat asks: {} — Esc to see", r.words), width),
                 bold(),
-            ));
+            )));
         }
     }
     // A request of the chat's stays announced outside the chat until it is
@@ -5540,45 +5627,54 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
             } else {
                 "Tab"
             };
-            return Line::from(Span::styled(
+            return Some(Line::from(Span::styled(
                 ellipsis(
                     &format!(" The chat asks: {} — {key} to the chat", r.words),
                     width,
                 ),
                 bold(),
-            ));
+            )));
         }
     }
     // The plan run's status line (docs/RUN-THE-PLAN-DESIGN.md).
     if let Some(line) = app.plan_run_line_fit(width.saturating_sub(1)) {
-        return Line::from(Span::styled(ellipsis(&format!(" {line}"), width), bold()));
+        return Some(Line::from(Span::styled(
+            ellipsis(&format!(" {line}"), width),
+            bold(),
+        )));
     }
     // The re-check of the pieces made elsewhere: which piece, how far.
     if let Some(line) = app.recheck_run_line_fit(width.saturating_sub(1)) {
-        return Line::from(Span::styled(ellipsis(&format!(" {line}"), width), bold()));
+        return Some(Line::from(Span::styled(
+            ellipsis(&format!(" {line}"), width),
+            bold(),
+        )));
     }
     if let Some(p) = &app.plan_notice {
-        return Line::from(Span::styled(ellipsis(&format!(" {p}"), width), notice()));
+        return Some(Line::from(Span::styled(
+            ellipsis(&format!(" {p}"), width),
+            notice(),
+        )));
     }
     if let Some(aw) = app.awaiting.iter().find(|aw| aw.response_present) {
         let who = aw.attempt.as_deref().map(short_id).unwrap_or_default();
-        return Line::from(Span::styled(
+        return Some(Line::from(Span::styled(
             ellipsis(
                 &format!(" The answer for {who} is present — select it and choose Resume (R)"),
                 width,
             ),
             bold(),
-        ));
+        )));
     }
     if let Some(aw) = app.awaiting.last() {
         let who = aw.attempt.as_deref().map(short_id).unwrap_or_default();
-        return Line::from(Span::styled(
+        return Some(Line::from(Span::styled(
             ellipsis(
                 &format!(" {who} is waiting for your answer at {}", aw.path.display()),
                 width,
             ),
             notice(),
-        ));
+        )));
     }
     // A mapped tool's "project changed" notice stays in sight.
     if let Some(n) = app
@@ -5587,16 +5683,12 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
         .as_ref()
         .filter(|_| !app.in_project_view())
     {
-        return Line::from(Span::styled(ellipsis(&format!(" {n}"), width), notice()));
+        return Some(Line::from(Span::styled(
+            ellipsis(&format!(" {n}"), width),
+            notice(),
+        )));
     }
-    // Last: the hint line, when row 1 holds a run or its `Last:` (§9.5) —
-    // never a greyed item's reason row 1 holds whole already.
-    if !hint_on_row_one(app) && reason.is_none() {
-        if let Some(h) = hint_words(app, width.saturating_sub(1)) {
-            return Line::from(Span::styled(fit_status(&format!(" {h}"), width), status()));
-        }
-    }
-    Line::from("")
+    None
 }
 
 /// The keys that work in the open overlay, when one is open (review USE-3);
@@ -7075,7 +7167,7 @@ fn draw_program_field(
     );
     let inner = rect.width.saturating_sub(2) as usize;
     let label = match field {
-        Field::Folder => "Folder: ",
+        Field::Folder | Field::BuildFolder => "Folder: ",
         Field::Name => "Name: ",
     };
     let mut rows: Vec<Line<'static>> =
@@ -7089,7 +7181,7 @@ fn draw_program_field(
         Some(why) => rows.extend(wrapped(&format!("Not kept: {why}."), inner, bad())),
         None => rows.extend(wrapped(
             match field {
-                Field::Folder => {
+                Field::Folder | Field::BuildFolder => {
                     "A folder outside this project; ~/ is your home folder, and a folder \
                      without / at its start goes beside the project."
                 }
@@ -7103,10 +7195,14 @@ fn draw_program_field(
         )),
     }
     let at = follow_cursor(input_rows, rows.len(), rect);
+    let title = match field {
+        Field::BuildFolder => crate::both_programs::DIALOG_TITLE,
+        Field::Folder | Field::Name => crate::rust_program::DIALOG_TITLE,
+    };
     overlay(
         frame,
         rect,
-        &format!(" {} ", crate::rust_program::DIALOG_TITLE),
+        &format!(" {title} "),
         &rows,
         at,
         Some("Enter keeps · Esc cancels the edit"),
@@ -7942,6 +8038,8 @@ pub(crate) mod tests {
     use crate::app::tests::{app, app_of, arm, attempt, code, key, LIB_C, PROVENANCE};
     use crate::testutil::READ_SCALEFACTORS;
 
+    /// Build both programs for your own tests (2026-12-15).
+    mod both_programs;
     /// How is this project built?: the build step's dialog of one typed
     /// line (2026-12-14).
     mod build_dialog;

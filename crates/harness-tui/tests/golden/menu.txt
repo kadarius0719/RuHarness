@@ -14,12 +14,12 @@
 │                          │  Refresh the plan                                             │                           │
 │                          │  Find risky patterns in the C                                 │                           │
 │                          │  Check on real inputs                                         │                           │
+│                          │  Build both programs for your own tests                       │                           │
 │                          │  Re-read the project                                         g│                           │
 │                          │  What is this?                                               i│                           │
 │                          │                                                               │                           │
 │                          │Why not: 1 file changed or new since the scan — scan first     │                           │
 │                          └ Enter choose · Esc close ─────────────────────────────────────┘                           │
-│                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │

@@ -15,6 +15,7 @@
 
 mod adopt_offer;
 pub mod asks;
+pub mod both_programs_acts;
 pub mod budget_acts;
 mod connect;
 pub mod faster;
@@ -292,11 +293,16 @@ pub enum Act {
     /// and compared with the C program, written to a folder of its own
     /// outside the project (docs/SCHEMAS.md "`harness export`").
     WriteProgram,
+    /// `build --to <folder>`: the all-C program and the program as it
+    /// stands, each built into a folder of the person's with every Rust
+    /// piece as a static library, for their project's own tests
+    /// (docs/topics/own-tests.md); compiles and links only.
+    BuildPrograms,
 }
 
 impl Act {
     /// Every act, for the checks that each has its words.
-    pub const ALL: [Act; 31] = [
+    pub const ALL: [Act; 32] = [
         Act::Scan,
         Act::Plan,
         Act::Detect,
@@ -328,6 +334,7 @@ impl Act {
         Act::Revise,
         Act::CheckInputs,
         Act::WriteProgram,
+        Act::BuildPrograms,
     ];
 
     /// Its name in the activity panel.
@@ -364,6 +371,7 @@ impl Act {
             Act::Revise => "Ask for a revision",
             Act::CheckInputs => "Check on real inputs",
             Act::WriteProgram => "Write the Rust program to a folder",
+            Act::BuildPrograms => crate::both_programs::ITEM,
         }
     }
 
@@ -425,6 +433,7 @@ impl Act {
             Act::WriteProgram => {
                 "Writes the finished program to a folder of its own, once it matches the C."
             }
+            Act::BuildPrograms => crate::both_programs::ABOUT,
         }
     }
 
@@ -461,7 +470,8 @@ impl Act {
             | Act::MakeFaster
             | Act::Revise
             | Act::CheckInputs
-            | Act::WriteProgram => None,
+            | Act::WriteProgram
+            | Act::BuildPrograms => None,
         }
     }
 
@@ -1172,12 +1182,19 @@ pub struct App {
     /// The folder and name typed into Write the Rust program's dialog,
     /// while it is open (or its field is): `None` means the defaults.
     pub write_draft: Option<rust_program_acts::Draft>,
+    /// The folder typed into Build both programs' dialog, while it is open
+    /// (or its field is): `None` means the proposal.
+    pub build_folder: Option<PathBuf>,
     /// The accepts this session ran, by program: their argv and what
     /// their trial showed (read from their own lines; not kept on disk).
     pub trials: BTreeMap<String, typed_ask::AcceptSeen>,
-    /// The last command wrote the Rust program to its folder: its "Last:
-    /// …" is said in the good colour.
+    /// The last command wrote the Rust program to its folder, or built
+    /// both programs into theirs: its "Last: …" is said in the good colour.
     pub last_good: bool,
+    /// The last command wrote the Rust program or built both programs: its
+    /// "Last: …" goes on over the second status row when it does not fit
+    /// the first, so a refusal (its way out at its end) reads whole.
+    pub last_wraps: bool,
     /// The person's home folder (`HOME`), for paths said with `~`.
     pub home: Option<PathBuf>,
     /// A Project view act that paused on a hand-off: the act to run again
@@ -1703,8 +1720,10 @@ impl App {
             last_stopped: false,
             last_bad: false,
             write_draft: None,
+            build_folder: None,
             trials: BTreeMap::new(),
             last_good: false,
+            last_wraps: false,
             home: std::env::var_os("HOME")
                 .filter(|h| !h.is_empty())
                 .map(PathBuf::from),
@@ -2875,7 +2894,9 @@ impl App {
             ));
             self.last_stopped = run.narrator.sweep_stopped(status.code(), signal.as_deref());
             self.last_bad = run.narrator.red_result(status.code(), signal.as_deref());
-            self.last_good = run.narrator.export_done(status.code(), signal.as_deref());
+            self.last_good = run.narrator.export_done(status.code(), signal.as_deref())
+                || run.narrator.build_done(status.code(), signal.as_deref());
+            self.last_wraps = matches!(run.pending.act, Act::WriteProgram | Act::BuildPrograms);
             if let Some(w) = &waiting {
                 self.last = Some(format!("{} — {w}", run.narrator.label));
             }
@@ -3202,6 +3223,12 @@ impl App {
             Act::WriteProgram => Ok(pending(
                 self.write_argv()?,
                 crate::rust_program::RUN_LABEL.to_string(),
+                None,
+                None,
+            )),
+            Act::BuildPrograms => Ok(pending(
+                self.build_argv()?,
+                crate::both_programs::RUN_LABEL.to_string(),
                 None,
                 None,
             )),
@@ -3693,6 +3720,7 @@ impl App {
             // Three lines at most: what is run and on what in one, the
             // comparison with what it writes in the last.
             Act::WriteProgram => self.write_dialog_lines(p),
+            Act::BuildPrograms => self.build_dialog_lines(p),
             Act::CheckInputs => vec![
                 full.first().cloned().unwrap_or_default(),
                 format!(
@@ -4014,6 +4042,10 @@ impl App {
                 crate::rust_program::DIALOG_TITLE.to_string(),
                 self.write_card_lines(p),
             ),
+            Act::BuildPrograms => (
+                crate::both_programs::DIALOG_TITLE.to_string(),
+                self.build_card_lines(),
+            ),
             Act::RecheckBehind => {
                 let behind = self.behind_pieces();
                 (
@@ -4262,6 +4294,7 @@ impl App {
                 let kind = match p.act {
                     Act::HandEdit => Kind::Override,
                     Act::WriteProgram => Kind::Export,
+                    Act::BuildPrograms => Kind::BuildTo,
                     _ => Kind::Act,
                 };
                 (kind, title, body)
@@ -4751,6 +4784,11 @@ impl App {
             }
             if p.act == Act::WriteProgram {
                 if let Some(command) = self.close_write_dialog(p, choice) {
+                    return command;
+                }
+            }
+            if p.act == Act::BuildPrograms {
+                if let Some(command) = self.close_build_dialog(choice) {
                     return command;
                 }
             }
@@ -8750,6 +8788,7 @@ pub(crate) mod tests {
             Act::Revise,
             Act::CheckInputs,
             Act::WriteProgram,
+            Act::BuildPrograms,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -8784,7 +8823,8 @@ pub(crate) mod tests {
                 | Act::MakeFaster
                 | Act::Revise
                 | Act::CheckInputs
-                | Act::WriteProgram => {}
+                | Act::WriteProgram
+                | Act::BuildPrograms => {}
             }
         }
         for act in all {
