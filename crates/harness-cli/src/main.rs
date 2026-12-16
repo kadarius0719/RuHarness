@@ -19,6 +19,7 @@ mod project;
 mod project_accept;
 mod project_ask;
 mod promote;
+mod reply_size;
 mod report;
 mod revise;
 mod speed;
@@ -2886,6 +2887,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             max_tokens,
             stage,
         )?;
+    } else if answer.is_none() {
+        // A first translation's reply carries the piece's Rust whole: through
+        // a direct model connection, one that cannot fit `max_tokens` is
+        // refused before anything is sent; one that may not is said.
+        reply_size::check_first_reply(&ctx, unit, &provider_name, max_tokens, stage)?;
     }
 
     // A chat-requested attempt's hand-offs live apart from the blind
@@ -3073,6 +3079,16 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             record.model,
             record.outcome.to_uppercase()
         ));
+        // A reply cut at the limit: where to raise it (never on a replay,
+        // which only re-judges what was recorded).
+        if record.outcome == "truncated" && resolved.kind != "replay" {
+            out(reply_size::cut_short_line(
+                "migrate",
+                max_tokens,
+                &reply_size::setting(&ctx, "migrate", stage),
+                resolved.live,
+            ));
+        }
         if let Some(drifted) = &outcome.drifted {
             out(format!(
                 "migrate: verified from its recorded evidence; prompt: {}",

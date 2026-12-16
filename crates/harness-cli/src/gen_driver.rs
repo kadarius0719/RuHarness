@@ -367,6 +367,16 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         record.model,
         record.outcome.to_uppercase()
     ));
+    // A reply cut at the limit: where to raise it (never on a replay,
+    // which only re-judges what was recorded).
+    if record.outcome == "truncated" && resolved.kind != "replay" {
+        out(crate::reply_size::cut_short_line(
+            "gen-driver",
+            max_tokens,
+            &crate::reply_size::setting(&ctx, "driver", stage),
+            resolved.live,
+        ));
+    }
     if let Some(drifted) = &outcome.drifted {
         out(format!(
             "gen-driver: verified from its recorded evidence; prompt: {}",

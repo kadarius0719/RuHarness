@@ -1742,6 +1742,22 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   max_tokens = N under [llm] … in migration/tools/<id>/harness.toml, or answer through the
   hand-off (--provider external)"; past the harness's limit of 65 536, only the hand-off).
   Through `external` nothing is refused.
+- *Since 2026-12-16:* **the first translation's reply-size check.** For a translate attempt
+  (no `--from`, no `--answer`) of `harness migrate` through a provider other than `external`
+  and `replay`, before anything is sent or recorded: the piece's Rust is estimated from its
+  own C files (`files` of the plan without headers, bytes on disk): at the fewest C × 1.0 ÷ 4
+  tokens, at the most C × 1.7 ÷ 3 (rounded up). The fewest over the effective `max_tokens`:
+  refused, exit 1 ("<unit>'s Rust will be about N to M tokens, and this model's reply stops
+  at L tokens (max_tokens): the reply would be cut short, so nothing was sent. To translate
+  it, set max_tokens = V under [llm] … in <harness.toml>, or answer through the hand-off
+  (--provider external), which has no such limit"; V = the most rounded up to a multiple of
+  4 096, at most 65 536; the fewest past 65 536: "too large for one reply from a model
+  reached with a reply limit … The chat and the hand-off (--provider external) have no such
+  limit"). Only the most over it: one `message` line, "migrate: <unit>'s Rust may be …", and
+  the run goes on. Request bytes are unchanged. After a `truncated` outcome (not on
+  `replay`) `harness migrate` and `harness gen-driver` print one more `message` line,
+  "<command>: the model's answer was cut short at the reply limit of L tokens (max_tokens):
+  set max_tokens = 2L (at most 65 536) under [llm] … in <harness.toml> and run again".
 - *Since 2026-12-01:* attempt record: additive, optional **`note_by`** — closed set
   `speed`: the steer note was written by the harness from the Speed measurement
   (`--steer-speed`). Omitted otherwise (older and other records byte-identical); not an input

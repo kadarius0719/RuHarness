@@ -4,7 +4,7 @@
 //! every steer try, that a direct model connection's reply can hold the
 //! piece's two Rust files.
 
-use crate::{hint, model_hint, perf};
+use crate::{hint, model_hint, perf, reply_size};
 use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord, NoTryInUse};
 use harness_core::ledger::Ledger;
@@ -317,7 +317,7 @@ pub(crate) fn answer_fits(
     max_tokens: u32,
     stage: Option<&harness_core::config::MigrateSection>,
 ) -> Result<()> {
-    if provider == attempts::EXTERNAL_KIND || provider == "replay" {
+    if !reply_size::is_direct(provider) {
         return Ok(());
     }
     if !harness_core::plan::is_clean_segment(seed) {
@@ -334,23 +334,14 @@ pub(crate) fn answer_fits(
         return Ok(()); // no candidate: the steer's own checks say so
     };
     let bytes = logic + ffi;
-    let need = bytes.div_ceil(3);
+    let need = reply_size::tokens_at_most(bytes);
     if need <= u64::from(max_tokens) {
         return Ok(());
     }
-    let config = if ctx.tool.is_some() {
-        shown(
-            &ctx.root,
-            &ctx.ledger.join(harness_core::config::CONFIG_FILE),
-        )
-    } else {
-        harness_core::config::CONFIG_FILE.to_string()
-    };
-    let key = if stage.and_then(|m| m.max_tokens).is_some() {
-        "[llm.migrate]".to_string()
-    } else {
-        "[llm] (or [llm.migrate], for this stage alone)".to_string()
-    };
+    let reply_size::Setting {
+        table: key,
+        file: config,
+    } = reply_size::setting(ctx, "migrate", stage);
     let limit = harness_core::config::MAX_TOKENS_LIMIT;
     let way = if need <= limit {
         let set = need.div_ceil(1024) * 1024;
