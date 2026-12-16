@@ -2152,6 +2152,25 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   spec 652/652, smart punctuation 20/20, regressions 36/36, pathological 27/27,
   on the C and on the program as it stands alike (that copy holds the revised
   scanners).
+  ALL OF THE ABOVE IS ON MAIN (e08f66e7; gate `b1`: core 398, oracle 617, cli 202,
+  tui 878, mcp 98, guide pass; `ruharness-bin` refreshed 17:13). AT A BUILDER AS
+  THIS IS WRITTEN (Opus, its own worktree, from e08f66e7): the cockpit item "Build
+  both programs for your own tests" on the Inputs row's menu and the tool row's,
+  built as "Write the Rust program to a folder" is (dialog with the folder, `i`
+  card, ending "Both programs are in <folder> ✓"); it also looks at the refused
+  write whose sentence was cut at 80 columns. WHEN IT REPORTS: read the diff and
+  the drawings, cherry-pick, gate (`$S/gates5.sh c1 harness-tui harness-mcp`, plus
+  cli if it touched it), push, refresh `ruharness-bin`.
+  THE OLD BOUNDARY CHECK, TRIED ON THE ACCEPTED PIECES (DECISIONS, same entry;
+  `boundary-spike/results.txt`): no fault found in any accepted Rust; it cannot
+  run on 14 of 19 pieces (the C keeps or frees what it is handed, linked trees,
+  calls inside calls) and a C-side failure un-accepts the piece: NOT a default for
+  mapped projects. Its small faults are listed there, unfixed. My recommendation
+  on the memory module therefore means a PLAIN sanitizer run of the Rust-linked
+  test program, not this check.
+  A RULE ADDED TO THE BRIEFING (section 7) AFTER THE PERSON SAW A PASSWORD PROMPT:
+  nothing that attaches to another process (`lldb`, `leaks`, `sample`, `atos`, …)
+  on their computer; say so in every experiment's brief.
   STILL TO DESIGN, mine: "run the project's own tests on the Rust"
   as a step of the journey, the finish line a library needs. What cJSON showed it
   takes: the map already lists the 21 test programs but not that they include the
