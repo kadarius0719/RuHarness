@@ -259,6 +259,11 @@ pub struct UnitView {
     /// project is read, for a piece accepted in Rust (verified or merged,
     /// its crate present); empty for every other piece. Never stored.
     pub worth_knowing: Vec<harness_core::worth_knowing::Note>,
+    /// It has the memory grant as the revision rules read it
+    /// ([`harness_core::worth_knowing::memory_granted`]: its C calls C's
+    /// allocator, and it does not hold `main`): a revision of the memory
+    /// its Rust keeps can be asked for.
+    pub memory_grant: bool,
     /// For the piece holding the program's `main` only: what stands in the
     /// way of its moving, read when the project is loaded (DECISIONS
     /// 2026-12-13, "The program's start in Rust"). `None` for every other
@@ -1106,6 +1111,7 @@ fn unit_view(
             })
             .map(harness_core::worth_knowing::notes_in_crate)
             .unwrap_or_default(),
+        memory_grant: harness_core::worth_knowing::memory_granted(facts, unit),
         program: if unit.holds_main() {
             Some(ProgramStart {
                 still_c: harness_core::program::still_c(ledger, plan, unit)?,

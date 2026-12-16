@@ -61,8 +61,15 @@ fn both() -> Vec<Note> {
     )])
 }
 
-/// zopfli with its finished piece's Rust holding `notes`.
+/// zopfli with its finished piece's Rust holding `notes`, the piece
+/// without the memory grant (its C calls `malloc`, so the read model gives
+/// it the grant: taken away here, as for a piece whose C does not).
 fn with_notes(tag: &str, notes: Vec<Note>) -> App {
+    with_notes_granted(tag, notes, false)
+}
+
+/// The same, the piece with the memory grant or without.
+fn with_notes_granted(tag: &str, notes: Vec<Note>, grant: bool) -> App {
     let mut app = app_of("targets/zopfli", tag);
     let at = app
         .snapshot
@@ -71,6 +78,7 @@ fn with_notes(tag: &str, notes: Vec<Note>) -> App {
         .position(|u| u.unit.id == PIECE)
         .unwrap();
     app.snapshot.units[at].worth_knowing = notes;
+    app.snapshot.units[at].memory_grant = grant;
     app
 }
 
@@ -169,6 +177,24 @@ fn a_finished_piece_says_one_line_and_its_card_the_long_forms() {
         "{all}"
     );
 
+    // A piece with the memory grant: the card's long form does not say
+    // that no revision of the memory is offered; the rest is the same.
+    let mut app = with_notes_granted("wk-granted", both(), true);
+    let card = card_at_80(&mut app);
+    show("card (i), two notes, the memory grant", &card);
+    let all = popup_words(&card);
+    assert!(
+        all.contains(
+            "Worth knowing Some memory this Rust takes may never be given back while the program \
+             runs (`Box::leak` at logic.rs:3 and `mem::forget` at logic.rs:5). C code usually \
+             gives memory back with `free`. A program that runs and ends will not notice; one \
+             that runs for hours can grow. Some state in this Rust is kept once per thread \
+             (`thread_local!` at logic.rs:1)."
+        ),
+        "{all}"
+    );
+    assert!(!all.contains("offers no revision"), "{all}");
+
     // Nothing worth knowing: no line.
     let mut app = with_notes("wk-none", Vec::new());
     let screen = view_at_80(&mut app);
@@ -192,6 +218,14 @@ fn the_notes_are_read_with_the_project() {
     std::fs::write(&logic, format!("{text}\nthread_local! {{}}\n")).unwrap();
     let app = crate::app::tests::app_of_path(&root);
     let unit = app.snapshot.unit(PIECE).unwrap();
+    // Its C calls `malloc` and `free`, and it does not hold `main`: the
+    // memory grant, read from the same facts.
+    assert!(unit.memory_grant);
+    assert!(app
+        .snapshot
+        .units
+        .iter()
+        .any(|u| u.unit.id == "u-zopfli_lib" && !u.memory_grant));
     assert_eq!(unit.worth_knowing.len(), 1, "{:?}", unit.worth_knowing);
     assert_eq!(
         unit.worth_knowing[0].kind,

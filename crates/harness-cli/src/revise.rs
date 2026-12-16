@@ -50,8 +50,9 @@ pub(crate) fn seed_and_note(
         });
     }
     let notes = worth_knowing::notes_of_unit(ledger, unit);
-    let Some(note) = worth_knowing::revision_note(&notes) else {
-        bail!("{}", worth_knowing::no_revision(id, &notes));
+    let memory_grant = worth_knowing::memory_granted(facts, unit);
+    let Some(note) = worth_knowing::revision_note(&notes, memory_grant) else {
+        bail!("{}", worth_knowing::no_revision(id, &notes, memory_grant));
     };
     Ok(Posed {
         said: format!(
@@ -69,13 +70,18 @@ pub(crate) fn seed_and_note(
 /// worth knowing): what it changed, from the notes of the try it revised
 /// and its own candidate's — each kind gone or still there, with its
 /// places, and the caution when it no longer keeps memory the Rust it
-/// revised kept. After any other green try seeded from another (a person's
-/// own `--steer` note, Make it faster), the same words only when that
-/// caution is due: such a note can ask for memory to be given back too.
-/// Nothing for a try not seeded from another.
+/// revised kept and its candidate holds no memory module (nothing checked
+/// how it gives that memory back). After any other green try seeded from
+/// another (a person's own `--steer` note, Make it faster), the same words
+/// only when that caution is due: such a note can ask for memory to be
+/// given back too. Nothing for a try not seeded from another.
+/// `memory_grant`: the piece has the memory grant
+/// ([`worth_knowing::memory_granted`]), for what the note asked and so
+/// what it can cost.
 pub(crate) fn say_what_changed(
     ledger: &Ledger,
     unit: &str,
+    memory_grant: bool,
     record: &AttemptRecord,
     candidate: &std::path::Path,
 ) {
@@ -85,16 +91,19 @@ pub(crate) fn say_what_changed(
     let before =
         worth_knowing::notes_in_crate(&attempts::attempt_dir(ledger, unit, seed).join("candidate"));
     let after = worth_knowing::notes_in_crate(candidate);
-    if !attempts::worth_knowing_note_by(record) && !worth_knowing::needs_caution(&before, &after) {
+    let checked = worth_knowing::crate_holds_cmem(candidate);
+    if !attempts::worth_knowing_note_by(record)
+        && !worth_knowing::needs_caution(&before, &after, checked)
+    {
         return;
     }
-    if let Some(words) = worth_knowing::revision_words(&before, &after) {
+    if let Some(words) = worth_knowing::revision_words(&before, &after, checked) {
         out(format!("migrate: {words}"));
     }
     // What the tool's own note asked for can cost something the judge does
     // not measure: said once, before the person accepts the try.
     if attempts::worth_knowing_note_by(record) {
-        for cost in worth_knowing::costs(&before) {
+        for cost in worth_knowing::costs(&before, memory_grant) {
             out(format!("migrate: {cost}"));
         }
     }

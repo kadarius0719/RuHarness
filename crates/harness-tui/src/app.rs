@@ -5524,7 +5524,7 @@ impl App {
             ],
             Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),
             Act::MakeFaster => self.faster_card(),
-            Act::Revise => self.revise_card(),
+            Act::Revise => self.revise_card(p.unit.as_deref()),
             _ => vec!["The dialog says all this act does.".into()],
         }
     }
@@ -7131,7 +7131,11 @@ impl App {
                                     Some((it.label.clone(), self.faster_card()))
                                 }
                                 None if it.action == Action::Revise => {
-                                    Some((it.label.clone(), self.revise_card()))
+                                    let unit = self
+                                        .owning_unit(&self.selection)
+                                        .and_then(|u| self.snapshot.units.get(u))
+                                        .map(|u| u.unit.id.as_str());
+                                    Some((it.label.clone(), self.revise_card(unit)))
                                 }
                                 None => None,
                             },

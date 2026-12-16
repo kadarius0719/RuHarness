@@ -486,6 +486,7 @@ pub(crate) fn cmd_promote(
             crate::say_worth_knowing(
                 "promote",
                 &harness_core::worth_knowing::notes_in_crate(&candidate),
+                harness_core::worth_knowing::memory_granted(&facts, unit),
                 Some(&crate::revise::command(&ctx, &unit_id)),
             );
             Ok(0)

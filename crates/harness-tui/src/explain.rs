@@ -1206,7 +1206,7 @@ pub(crate) fn worth_knowing_card_line(u: &UnitView) -> Option<String> {
     (!u.worth_knowing.is_empty()).then(|| {
         format!(
             "Worth knowing: {}",
-            harness_core::worth_knowing::long_lines(&u.worth_knowing).join(" ")
+            harness_core::worth_knowing::long_lines(&u.worth_knowing, u.memory_grant).join(" ")
         )
     })
 }

@@ -1,6 +1,7 @@
 //! Ask for a revision of this Rust (2026-12-15): on a finished piece whose
 //! Rust in use holds something worth knowing that a revision can be asked
-//! for (state kept per thread; never memory kept alone), its menu offers a
+//! for (state kept per thread; memory kept only on a piece with the memory
+//! grant, never alone elsewhere), its menu offers a
 //! model item that asks in chat, as Make it faster does; the chat's `harness_steer`
 //! with `worth_knowing: true` becomes `migrate <piece>
 //! --steer-worth-knowing`, confirmed in words that say what is asked, of
@@ -51,8 +52,15 @@ fn noted(tag: &str, noted: bool) -> App {
 }
 
 /// zopfli, its finished piece's Rust a model's and holding what `logic`
-/// holds; the chat on and ready.
+/// holds, the piece without the memory grant (its C calls `malloc`, so the
+/// read model gives it the grant: taken away here, as for a piece whose C
+/// does not); the chat on and ready.
 fn noted_with(tag: &str, logic: &str) -> App {
+    noted_granted(tag, logic, false)
+}
+
+/// The same, the piece with the memory grant or without.
+fn noted_granted(tag: &str, logic: &str, grant: bool) -> App {
     let mut app = app_of("targets/zopfli", tag);
     let i = at(&app);
     let u = &mut app.snapshot.units[i];
@@ -62,6 +70,7 @@ fn noted_with(tag: &str, logic: &str) -> App {
     }));
     u.provenance = ProvenanceView::Pipeline(IN_USE.into());
     u.worth_knowing = notes(&[("logic.rs".to_string(), logic.to_string())]);
+    u.memory_grant = grant;
     app.chat_on = true;
     app.chat.bins = Ok(crate::chat::runtime::Binaries {
         claude: "/bin/sh".into(),
@@ -194,7 +203,8 @@ fn the_caution_reads_whole_in_the_details() {
         "migrate: {}",
         harness_core::worth_knowing::revision_words(
             &app.snapshot.unit(U).unwrap().worth_knowing,
-            &[]
+            &[],
+            false
         )
         .unwrap()
     );
@@ -393,5 +403,224 @@ fn the_chats_call_and_its_confirmation() {
             "nothing worth knowing in u001-katajainen's Rust: there is no revision to ask for"
                 .to_string()
         )
+    );
+}
+
+/// The words of a popup on `screen` (on each row, the widest stretch
+/// between borders), one space apart.
+fn popup_words(screen: &str) -> String {
+    screen
+        .lines()
+        .map(|l| l.split('│').max_by_key(|s| s.chars().count()).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Every row of `screen` within 80 columns.
+fn fits_80(screen: &str) {
+    for l in screen.lines() {
+        assert!(l.chars().count() <= 80, "{l}");
+    }
+}
+
+/// A piece with the memory grant whose Rust only keeps memory: the
+/// revision is offered, not greyed; its dialog asks about the memory and
+/// says what that costs, nothing said of leaving it; its card says how
+/// the memory is then taken and given back, and that a memory checker
+/// runs. Drawn at 80 columns.
+#[test]
+fn with_the_memory_grant_memory_alone_can_be_asked_for() {
+    let mut app = noted_granted(
+        "revise-granted-memory",
+        "fn a() { Box::leak(Box::new(1)); }\n",
+        true,
+    );
+    let it = revise_item(&mut app).expect("offered");
+    assert_eq!(it.greyed, None);
+    assert_eq!(
+        app.revision(app.snapshot.unit(U).unwrap()),
+        Revision::Ready {
+            from: IN_USE.into()
+        }
+    );
+    let r = app
+        .chat_request(
+            1,
+            "r1",
+            "harness_steer",
+            &json!({"unit": U, "worth_knowing": true}),
+            Some(MODEL),
+        )
+        .expect("accepted");
+    let (_, body) = app.dialog_words(&r.pending);
+    assert_eq!(
+        body[0],
+        "A new try of u001-katajainen from a-ef81, asked to change what the judge cannot see: \
+         it keeps some memory until the program ends. The compiler cannot check each release; \
+         a memory checker run does, as far as the test program reaches. The harness writes the \
+         note to the model; the outputs must stay the same."
+    );
+    assert!(!body[0].contains("left as it is"), "{body:?}");
+    app.ask(r.pending.clone());
+    let screen = text(&render(&mut app, 80, 30));
+    show(
+        "the revision's confirmation, memory alone, the grant",
+        &screen,
+    );
+    fits_80(&screen);
+    let words = popup_words(&screen);
+    assert!(
+        words.contains("it keeps some memory until the program ends. The compiler cannot check"),
+        "{screen}"
+    );
+    assert!(!words.contains("left as it is"), "{screen}");
+    assert!(screen.contains("c show command"), "{screen}");
+    // Its card (`i`).
+    key(&mut app, 'i');
+    let screen = text(&render(&mut app, 80, 40));
+    show("the revision's card, the grant", &screen);
+    fits_80(&screen);
+    let words = popup_words(&screen);
+    for said in [
+        "Memory the Rust keeps is asked about too: memory that crosses to the C side is then \
+         taken from C's own allocator and given back to it, through a module the tool writes, \
+         and the judge then also runs the test program under a memory checker with the new \
+         Rust linked.",
+        "Worth weighing the compiler cannot check that each release is right; the judge runs \
+         the test program under a memory checker with the new Rust linked, which sees what \
+         that program does and no more.",
+    ] {
+        assert!(words.contains(said), "{said}\n{screen}");
+    }
+    assert!(!words.contains("not asked about"), "{screen}");
+    for internal in [
+        "cmem",
+        "[MEMORY]",
+        "AddressSanitizer",
+        "sanitizers",
+        "--steer",
+    ] {
+        assert!(!screen.contains(internal), "{internal}: {screen}");
+    }
+}
+
+/// A piece with the memory grant whose Rust keeps memory and state per
+/// thread: both asked, each with its cost in a few words, nothing left as
+/// it is; the card names both costs, the greyed item's card too. Drawn at
+/// 80 columns.
+#[test]
+fn with_the_memory_grant_both_kinds_are_asked_for() {
+    let mut app = noted_granted(
+        "revise-granted-both",
+        "thread_local! {}\n\nfn a() { Box::leak(Box::new(1)); }\n",
+        true,
+    );
+    assert_eq!(revise_item(&mut app).expect("offered").greyed, None);
+    let r = app
+        .chat_request(
+            1,
+            "r1",
+            "harness_steer",
+            &json!({"unit": U, "worth_knowing": true}),
+            Some(MODEL),
+        )
+        .expect("accepted");
+    let (_, body) = app.dialog_words(&r.pending);
+    assert_eq!(
+        body[0],
+        "A new try of u001-katajainen from a-ef81, asked to change what the judge cannot see: \
+         it keeps some memory until the program ends; keeps some state per thread. The \
+         compiler cannot check each release; a memory checker run does, as far as the test \
+         program reaches. With several threads at work at once, the revision can run slower. \
+         The harness writes the note to the model; the outputs must stay the same."
+    );
+    app.ask(r.pending.clone());
+    let screen = text(&render(&mut app, 80, 30));
+    show(
+        "the revision's confirmation, both kinds, the grant",
+        &screen,
+    );
+    fits_80(&screen);
+    assert!(!popup_words(&screen).contains("left as it is"), "{screen}");
+    key(&mut app, 'i');
+    let screen = text(&render(&mut app, 80, 40));
+    show("the revision's card, both kinds, the grant", &screen);
+    fits_80(&screen);
+    let words = popup_words(&screen);
+    assert!(
+        words.contains("Memory the Rust keeps is asked about too"),
+        "{screen}"
+    );
+    assert!(
+        words.contains(
+            "Worth weighing the compiler cannot check that each release is right; the judge \
+             runs the test program under a memory checker with the new Rust linked, which sees \
+             what that program does and no more. Worth weighing one copy shared by every \
+             thread sits behind a lock, so a program that works on several threads at once can \
+             run slower with it."
+        ),
+        "{screen}"
+    );
+    // The greyed item's card follows the piece's grant too.
+    app.mode = Mode::Normal;
+    app.chat_on = false;
+    app.focus = crate::app::Focus::Files;
+    app.select(Selection::Unit(U.into()));
+    app.open_menu();
+    if let Mode::Menu(m) = &mut app.mode {
+        m.focus = m
+            .items
+            .iter()
+            .position(|i| i.action == Action::Revise)
+            .unwrap();
+    }
+    key(&mut app, 'i');
+    let screen = text(&render(&mut app, 80, 40));
+    show("the greyed revision's card, the grant", &screen);
+    fits_80(&screen);
+    assert!(
+        popup_words(&screen).contains("Memory the Rust keeps is asked about too"),
+        "{screen}"
+    );
+}
+
+/// The same piece without the memory grant: the card says what it said
+/// before the grant, one cost only. Drawn at 80 columns.
+#[test]
+fn without_the_memory_grant_the_card_is_unchanged() {
+    let mut app = noted("revise-not-granted-card", true);
+    let r = app
+        .chat_request(
+            1,
+            "r1",
+            "harness_steer",
+            &json!({"unit": U, "worth_knowing": true}),
+            Some(MODEL),
+        )
+        .expect("accepted");
+    app.ask(r.pending.clone());
+    key(&mut app, 'i');
+    let screen = text(&render(&mut app, 80, 40));
+    show("the revision's card, no grant", &screen);
+    fits_80(&screen);
+    let words = popup_words(&screen);
+    assert!(
+        words.contains(
+            "Memory the Rust keeps is not asked about: the model is told to leave it as it is, \
+             since under the tool's rules the Rust cannot give memory back the way C does."
+        ),
+        "{screen}"
+    );
+    assert!(!words.contains("memory checker"), "{screen}");
+    let (_, card) = app.act_explained(&r.pending);
+    assert_eq!(
+        card.iter()
+            .filter(|l| l.starts_with("Worth weighing:"))
+            .count(),
+        1,
+        "{card:#?}"
     );
 }

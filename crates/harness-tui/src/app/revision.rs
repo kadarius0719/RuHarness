@@ -2,8 +2,9 @@
 //! (`harness migrate <piece> --steer-worth-knowing`), mirroring Make it
 //! faster ([`super::faster`]): on a piece whose Rust in use holds something
 //! the judge cannot see that a revision can be asked for (state kept per
-//! thread; never memory kept, which the tool leaves as it is —
-//! [`harness_core::worth_knowing`]), the chat is asked in a plain sentence;
+//! thread; memory kept only on a piece with the memory grant, and left as
+//! it is elsewhere — [`harness_core::worth_knowing`]), the chat is asked in
+//! a plain sentence;
 //! it calls `harness_steer` with `worth_knowing: true`, the cockpit shows
 //! what runs and runs it on yes. The harness writes the note to the model
 //! itself; the Rust in use is unchanged until the new try is accepted.
@@ -40,11 +41,13 @@ pub enum Revision {
 impl App {
     /// Whether a revision is offered on `unit`, from which try, or why it
     /// is greyed: only when its Rust in use holds something worth knowing
-    /// that a revision can be asked for (memory alone is not), and the try
-    /// that Rust came from can be continued (the refusals of
-    /// `--steer-worth-knowing`, as Make it faster's).
+    /// that a revision can be asked for (memory alone is not, unless the
+    /// piece has the memory grant), and the try that Rust came from can be
+    /// continued (the refusals of `--steer-worth-knowing`, as Make it
+    /// faster's).
     pub fn revision(&self, unit: &UnitView) -> Revision {
-        if unit.cannot_move.is_some() || !harness_core::worth_knowing::can_ask(&unit.worth_knowing)
+        if unit.cannot_move.is_some()
+            || !harness_core::worth_knowing::can_ask(&unit.worth_knowing, unit.memory_grant)
         {
             return Revision::NotOffered;
         }
@@ -111,6 +114,7 @@ impl App {
                 return Err(harness_core::worth_knowing::no_revision(
                     id,
                     &unit.worth_knowing,
+                    unit.memory_grant,
                 ))
             }
         };
@@ -175,23 +179,25 @@ impl App {
     }
 
     /// The revision's dialog: what is asked (only what a revision can be
-    /// asked for; memory is said to be left as it is), of which model, and
-    /// that the Rust in use stays as it is until the new try is accepted.
+    /// asked for; memory left as it is, when it is, is said so), what each
+    /// asked kind can cost in a few words, of which model, and that the
+    /// Rust in use stays as it is until the new try is accepted.
     pub(super) fn revise_dialog(&self, p: &Pending, model: String) -> (String, Vec<String>) {
         use harness_core::worth_knowing::{short_words, Kind};
         let unit = p.unit.as_deref().unwrap_or_default();
         let from = p.attempt.as_deref().map(short_id).unwrap_or_default();
-        let notes = self
+        let (notes, grant) = self
             .snapshot
             .unit(unit)
-            .map(|u| u.worth_knowing.clone())
+            .map(|u| (u.worth_knowing.clone(), u.memory_grant))
             .unwrap_or_default();
         // What it can cost, in a few words (the card says why).
-        let cost: String = harness_core::worth_knowing::costs_short(&notes)
+        let cost: String = harness_core::worth_knowing::costs_short(&notes, grant)
             .into_iter()
             .map(|c| format!(" {}", sentence(c)))
             .collect();
-        let (asked, left): (Vec<_>, Vec<_>) = notes.into_iter().partition(|n| n.kind.can_ask());
+        let (asked, left): (Vec<_>, Vec<_>) =
+            notes.into_iter().partition(|n| n.kind.can_ask(grant));
         let what = if asked.is_empty() {
             "what is worth knowing".to_string()
         } else {
@@ -218,16 +224,30 @@ impl App {
         )
     }
 
-    /// The revision's card (`i` in its dialog): what the model is told,
-    /// what guards it, what it costs, what comes after.
-    pub(super) fn revise_card(&self) -> Vec<String> {
+    /// The revision's card (`i` in its dialog) for piece `unit`: what the
+    /// model is told (the memory the Rust keeps asked about, or left as it
+    /// is, as the piece's memory grant says), what guards it, what it
+    /// costs, what comes after.
+    pub(super) fn revise_card(&self, unit: Option<&str>) -> Vec<String> {
+        let grant = unit
+            .and_then(|id| self.snapshot.unit(id))
+            .is_some_and(|u| u.memory_grant);
+        let memory = if grant {
+            "Memory the Rust keeps is asked about too: memory that crosses to the C side is then \
+             taken from C's own allocator and given back to it, through a module the tool \
+             writes, and the judge then also runs the test program under a memory checker with \
+             the new Rust linked."
+        } else {
+            "Memory the Rust keeps is not asked about: the model is told to leave it as it is, \
+             since under the tool's rules the Rust cannot give memory back the way C does."
+        };
         let mut card: Vec<String> = vec![
-            "What the model is told: each way this piece's Rust differs from the C that the \
-             judge cannot see and a revision can change, with its places in the code, and to \
-             keep every output identical. Memory the Rust keeps is not asked about: the model is \
-             told to leave it as it is, since under the tool's rules the Rust cannot give memory \
-             back the way C does. The harness writes that note; the chat does not word it."
-                .into(),
+            format!(
+                "What the model is told: each way this piece's Rust differs from the C that the \
+                 judge cannot see and a revision can change, with its places in the code, and \
+                 to keep every output identical. {memory} The harness writes that note; the chat \
+                 does not word it."
+            ),
             "What guards it: the judge runs every check again on the new Rust. A try that does \
              not behave the same is never offered to accept, and the Rust in use stays as it is."
                 .into(),
@@ -235,7 +255,7 @@ impl App {
         // What the judge does not measure: said in full here, in a few
         // words in the dialog.
         card.extend(
-            harness_core::worth_knowing::every_cost()
+            harness_core::worth_knowing::every_cost(grant)
                 .into_iter()
                 .map(sentence),
         );

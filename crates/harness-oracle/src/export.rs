@@ -265,6 +265,7 @@ fn export_inner(
         root: &root,
         ledger: &ledger,
         plan: &plan,
+        facts: &facts,
         main,
         main_raw: &main_raw,
         pieces: &pieces,
@@ -565,6 +566,9 @@ struct Assembly<'a> {
     ledger: &'a Ledger,
     /// The plan.
     plan: &'a Plan,
+    /// The facts: which pieces have the memory grant, for what is worth
+    /// knowing of their Rust.
+    facts: &'a Facts,
     /// The piece holding `main`.
     main: &'a Unit,
     /// Its accepted crate, as the plan places it.
@@ -653,6 +657,8 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         worth_knowing.push(ReadmeNotes {
             folder: a.name.to_string(),
             notes,
+            // The piece holding `main` never has the memory grant.
+            memory_grant: false,
         });
     }
     let program_crate = MarkerCrate {
@@ -726,6 +732,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             worth_knowing.push(ReadmeNotes {
                 folder: folder.clone(),
                 notes,
+                memory_grant: harness_core::worth_knowing::memory_granted(
+                    a.facts,
+                    a.plan.unit(&piece.unit)?,
+                ),
             });
         }
         marker_pieces.push(MarkerCrate {

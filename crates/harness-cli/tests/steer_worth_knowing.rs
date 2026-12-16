@@ -8,7 +8,9 @@
 //! ending that says what the revision changed, and the caution after a
 //! person's own note that gives memory back. The line that names the
 //! command after a green `promote` (and its absence for memory alone) is
-//! checked here too.
+//! checked here too. That run is on a piece without the memory grant (its
+//! C's calls to C's allocator taken out of the facts); a second run, on the
+//! same piece with the grant, asks for its kept memory too.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -132,6 +134,29 @@ fn line_of(text: &str, what: &str) -> usize {
         + 1
 }
 
+/// Take piece katajainen's memory grant away: its C's calls to C's
+/// allocator are taken out of the facts (the file's hash is kept, so the
+/// facts stay current), as for a piece whose C calls none.
+fn drop_memory_grant(root: &Path) {
+    let path = root.join("migration/facts.jsonl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            !(v["k"] == "ref"
+                && v["file"] == "src/zopfli/katajainen.c"
+                && v["resolved"] == false
+                && harness_core::grants::MEMORY_FNS.contains(&v["to"].as_str().unwrap_or("")))
+        })
+        .collect();
+    assert!(
+        kept.len() < text.lines().count(),
+        "its C calls malloc and free"
+    );
+    std::fs::write(&path, format!("{}\n", kept.join("\n"))).unwrap();
+}
+
 const UNIT: &str = "u001-katajainen";
 const START: &str = "    /* Initialize all bitlengths at 0. */\n";
 const COUNT: &str = "    CALLS.with(|c| c.set(c.get() + 1));\n";
@@ -181,6 +206,7 @@ fn ask_for_a_revision_end_to_end() {
     };
     let r = run(&["scan"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    drop_memory_grant(&tmp);
     let r = run(&["plan"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
 
@@ -493,4 +519,177 @@ fn ask_for_a_revision_end_to_end() {
     );
     std::fs::write(&logic_rs, &kept).unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The same piece with the memory grant (its C calls `malloc` and `free`):
+/// a Rust that only keeps memory is asked about, not refused — the hint
+/// names the way, the note asks for the memory through the harness's
+/// module with its places and never says to leave it, the request holds
+/// the `[MEMORY]` section; the green answer that gives the memory back
+/// says what changed and what it costs, with no caution (its crate holds
+/// the memory module, so the judge ran the memory checker).
+#[test]
+fn with_the_memory_grant_kept_memory_is_asked_for_end_to_end() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "steer-worth-knowing-granted-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    copy_dir(&repo_root.join("targets/zopfli"), &tmp);
+    let target = tmp.to_str().unwrap();
+    let unit_dir = tmp.join("migration/units").join(UNIT);
+    let traces = unit_dir.join("traces");
+    let _ = std::fs::remove_dir_all(&traces);
+    let _ = std::fs::remove_dir_all(unit_dir.join("attempts"));
+    let logic = include_str!("fixtures/katajainen_logic.rs");
+    let ffi = include_str!("fixtures/katajainen_ffi.rs");
+    // The Rust that only keeps memory: a byte never given back.
+    let memory = logic.replacen(START, &format!("{LEAK}{START}"), 1);
+    assert_ne!(memory, logic);
+    let run = |args: &[&str]| {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        all.extend(["--target", target]);
+        harness(&all)
+    };
+    let external = ["--provider", "external", "--model", "claude-opus-5-5"];
+    let revise = || {
+        let mut args = vec![
+            "migrate",
+            "--allow-unsandboxed",
+            UNIT,
+            "--no-promote",
+            "--steer-worth-knowing",
+        ];
+        args.extend_from_slice(&external);
+        run(&args)
+    };
+    let r = run(&["scan"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let r = run(&["plan"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+
+    // ---- a plain seed, then the one that keeps a byte, steered by hand
+    // from it and accepted.
+    let r = run(&["migrate", "--allow-unsandboxed", UNIT, "--no-promote"]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    write_response(&pending_request(&traces).unwrap(), logic, ffi);
+    let r = run(&["migrate", "--allow-unsandboxed", UNIT, "--no-promote"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let plain = find(&events(&r), "attempt").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut args = vec!["migrate", "--allow-unsandboxed", UNIT, "--no-promote"];
+    args.extend_from_slice(&["--from", plain.as_str(), "--steer", "keep a byte"]);
+    args.extend_from_slice(&external);
+    let r = run(&args);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    write_response(&pending_request(&traces).unwrap(), &memory, ffi);
+    let r = run(&args);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let seed = find(&events(&r), "attempt").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        attempt_candidate(&unit_dir, &seed)
+            .join("src/cmem.rs")
+            .is_file(),
+        "a new try of a granted piece holds the memory module"
+    );
+    let r = run(&["promote", "--allow-unsandboxed", UNIT, &seed, "--replace"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let said = messages(&r);
+    let leak_at = line_of(&memory, "Box::leak");
+    // The long form without "no revision for this yet", then the way to
+    // ask for a revision of the whole Rust.
+    assert!(
+        said.contains(&format!(
+            "promote: worth knowing: Some memory this Rust takes may never be given back while \
+             the program runs (`Box::leak` at logic.rs:{leak_at}). C code usually gives memory \
+             back with `free`. A program that runs and ends will not notice; one that runs for \
+             hours can grow.\npromote: worth knowing: The judge compares the C and the Rust \
+             from outside, so it cannot see this.\npromote: worth knowing: To ask a model to \
+             revise this Rust: harness migrate {UNIT} --steer-worth-knowing --target "
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("offers no revision"), "{said}");
+
+    // ---- asked: not refused; the note asks for the memory.
+    let r = revise();
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        messages(&r).contains(&format!(
+            "migrate: revising {UNIT}'s Rust from {seed} with a note written from what is worth \
+             knowing ("
+        )),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+    let awaiting = find(&events(&r), "awaiting").expect("awaiting").clone();
+    let id = awaiting["attempt"].as_str().unwrap().to_string();
+    let rec = record(&unit_dir, &id);
+    assert_eq!(rec["seeded_from"], seed.as_str());
+    assert_eq!(rec["note_by"], "worth-knowing");
+    let note = rec["steer_note"].as_str().unwrap().to_string();
+    let paragraph = format!(
+        "This Rust keeps memory it takes (`Box::leak` at logic.rs:{leak_at}). The C gives its \
+         memory back with `free`, and the C side of the program may release what this piece \
+         hands out, or hand it blocks to release. Revise it so that memory which crosses the C \
+         interface is taken from C's allocator and given back to it through crate::cmem, as the \
+         [MEMORY] section says, and nothing the C frees is kept."
+    );
+    assert_eq!(
+        note,
+        format!(
+            "The judge passed this Rust, but it differs from the C in ways the judge cannot \
+             see, since it compares the two from outside.\n\n\
+             {paragraph}\n\n\
+             Keep every output identical. Keep to every rule of the original request. If a rule \
+             makes part of this impossible, do as much as the rules allow and say which rule \
+             stopped which part."
+        )
+    );
+    assert!(!note.contains("Leave the way"), "{note}");
+    // The request: the [MEMORY] section, and the note with its places.
+    let request = std::fs::read_to_string(pending_request(&traces).unwrap()).unwrap();
+    assert!(request.contains("[MEMORY]"), "{request}");
+    assert!(request.contains("[GUIDANCE]"), "{request}");
+    assert!(
+        request.contains(&format!(
+            "This Rust keeps memory it takes (`Box::leak` at logic.rs:{leak_at})"
+        )),
+        "{request}"
+    );
+    assert!(!request.contains("Leave the way"), "{request}");
+
+    // ---- the answer gives the byte back. Green: what changed, then what
+    // it costs, no caution.
+    write_response(&pending_request(&traces).unwrap(), logic, ffi);
+    let r = revise();
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let said = messages(&r);
+    assert!(
+        said.contains(
+            "migrate: the revision no longer keeps some memory\nmigrate: worth weighing: the \
+             compiler cannot check that each release is right; the judge runs the test program \
+             under a memory checker with the new Rust linked, which sees what that program does \
+             and no more\nmigrate: green attempt recorded; not promoted"
+        ),
+        "{said}"
+    );
+    assert!(
+        !said.contains("Careful"),
+        "the releases were checked: {said}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The candidate folder of try `id`.
+fn attempt_candidate(unit_dir: &Path, id: &str) -> PathBuf {
+    unit_dir.join("attempts").join(id).join("candidate")
 }

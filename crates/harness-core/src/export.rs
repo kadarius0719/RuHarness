@@ -389,6 +389,11 @@ pub struct ReadmeNotes {
     /// What its Rust holds that the checks do not say
     /// ([`crate::worth_knowing::notes`]).
     pub notes: Vec<crate::worth_knowing::Note>,
+    /// Its piece has the memory grant
+    /// ([`crate::worth_knowing::memory_granted`]): a revision of the memory
+    /// its Rust keeps can be asked for, so the long form does not say that
+    /// none is offered.
+    pub memory_grant: bool,
 }
 
 /// What the README says.
@@ -491,7 +496,10 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         for crate_notes in &facts.worth_knowing {
             text.push_str(&format!("- `{}/`\n", code_span(&crate_notes.folder)));
             for note in &crate_notes.notes {
-                text.push_str(&format!("  - {}\n", crate::text::safe_line(&note.long())));
+                text.push_str(&format!(
+                    "  - {}\n",
+                    crate::text::safe_line(&note.long(crate_notes.memory_grant))
+                ));
             }
         }
         text.push_str(&format!("\n{}\n\n", crate::worth_knowing::CLOSING));
@@ -982,6 +990,7 @@ mod tests {
                     "logic.rs".to_string(),
                     "thread_local! {}\nfn f() { Box::leak(Box::new(1)); }\n".to_string(),
                 )]),
+                memory_grant: false,
             }],
             licence_files: vec!["LICENSE".into()],
         }
@@ -1033,6 +1042,18 @@ This is a translation of the original program, and its licence terms apply. The 
     #[test]
     fn the_readme_is_the_golden() {
         assert_eq!(readme_text(&facts()), README_GOLDEN);
+    }
+
+    /// A piece with the memory grant: its long form does not say that no
+    /// revision of the memory is offered; the rest is the golden's.
+    #[test]
+    fn the_readme_of_a_piece_with_the_memory_grant() {
+        let mut f = facts();
+        f.worth_knowing[0].memory_grant = true;
+        let none = " The tool offers no revision for this yet: under its rules the Rust cannot \
+                    give memory back the way C does.";
+        assert!(README_GOLDEN.contains(none));
+        assert_eq!(readme_text(&f), README_GOLDEN.replacen(none, "", 1));
     }
 
     #[test]

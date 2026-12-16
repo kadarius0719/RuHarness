@@ -1847,6 +1847,7 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         say_worth_knowing(
             "verify",
             &harness_core::worth_knowing::notes_of_unit(&ledger, unit),
+            harness_core::worth_knowing::memory_granted(&facts, unit),
             Some(&revise::command(&ctx, &unit_id)),
         );
         Ok(0)
@@ -1876,16 +1877,22 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
 /// note, its long form, then the closing sentence, then — with `ask`, the
 /// command that asks for a revision of the Rust in use — the line that
 /// names it, when a note can be asked for at all; nothing without notes.
-/// The piece stays green: nothing is stored and no status changes.
+/// `memory_grant`: the piece has the memory grant
+/// (`harness_core::worth_knowing::memory_granted`), so the memory its Rust
+/// keeps can be asked about too. The piece stays green: nothing is stored
+/// and no status changes.
 pub(crate) fn say_worth_knowing(
     command: &str,
     notes: &[harness_core::worth_knowing::Note],
+    memory_grant: bool,
     ask: Option<&str>,
 ) {
-    for line in harness_core::worth_knowing::long_lines(notes) {
+    for line in harness_core::worth_knowing::long_lines(notes, memory_grant) {
         out(format!("{command}: worth knowing: {line}"));
     }
-    if let Some(line) = ask.and_then(|ask| harness_core::worth_knowing::ask_line(notes, ask)) {
+    if let Some(line) =
+        ask.and_then(|ask| harness_core::worth_knowing::ask_line(notes, memory_grant, ask))
+    {
         out(format!("{command}: worth knowing: {line}"));
     }
 }
@@ -2924,6 +2931,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             _ => None,
         },
     };
+    // What is worth knowing of a green try is said by this grant.
+    let memory_grant = harness_core::worth_knowing::memory_granted(&facts, unit);
     let run = harness_llm::migrate::run_migration(
         &params, oracle, &ctx, &facts, &plan_doc, unit, &hazards,
     )
@@ -3068,7 +3077,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         // A revision of what is worth knowing: what it changed (after any
         // other steer try, only when it no longer keeps memory).
         if let Some(candidate) = &outcome.candidate_dir {
-            revise::say_what_changed(&ledger, &unit_id, record, candidate);
+            revise::say_what_changed(&ledger, &unit_id, memory_grant, record, candidate);
         }
         // The way to ask for a revision closes the notes of the Rust in use,
         // never after a revision itself.
@@ -3107,6 +3116,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 say_worth_knowing(
                     "migrate",
                     &harness_core::worth_knowing::notes_in_crate(candidate),
+                    memory_grant,
                     None,
                 );
             }
@@ -3129,6 +3139,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 say_worth_knowing(
                     "migrate",
                     &harness_core::worth_knowing::notes_in_crate(candidate),
+                    memory_grant,
                     ask.as_deref(),
                 );
                 attempt_event(true, &format!("promoted: {reason}"));

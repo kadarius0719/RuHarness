@@ -1637,6 +1637,57 @@ mod tests {
         let _ = s.in_flight.as_mut().unwrap().running.interrupt();
     }
 
+    /// `worth_knowing: true` poses `--steer-worth-knowing`, with no note and
+    /// no `from`: the command line finds the try in use, writes the note
+    /// and refuses by the same rule (memory kept is asked about only on a
+    /// piece with the memory grant), and the tool's words say that rule.
+    #[test]
+    fn a_worth_knowing_steer_is_the_command_lines() {
+        let mut s = server(&["external"]);
+        let case =
+            repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib");
+        let line = call_line(
+            1,
+            "harness_steer",
+            json!({"unit": "u-lib", "worth_knowing": true, "model": "claude-opus-5-5",
+                   "target": case.to_string_lossy()}),
+            None,
+        );
+        let out = say(&mut s, &line);
+        assert!(out.is_empty(), "spawned, no answer yet: {out:?}");
+        let f = s.in_flight.as_ref().expect("spawned");
+        let argv: Vec<String> = f
+            .running
+            .argv()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            argv.contains(&"--steer-worth-knowing".to_string()),
+            "{argv:?}"
+        );
+        assert!(
+            !argv
+                .iter()
+                .any(|a| a.starts_with("--steer=") || a.starts_with("--from")),
+            "{argv:?}"
+        );
+        let _ = s.in_flight.as_mut().unwrap().running.interrupt();
+        let all: String = tools::tools(&["external".to_string()])
+            .iter()
+            .chain(tools::cockpit_tools().iter())
+            .map(|t| t.listing().to_string())
+            .collect();
+        assert!(
+            all.contains(
+                "state kept per thread, and memory it keeps only when the piece's C itself calls \
+                 C's allocator"
+            ),
+            "{all}"
+        );
+        assert!(!all.contains("never memory it keeps"), "{all}");
+    }
+
     /// §R2 TESTS-1: every act resolves its target through the server's
     /// policy — a target outside the roots is refused before anything is
     /// spawned, and a target inside one is spawned by its canonical path.
