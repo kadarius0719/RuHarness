@@ -34,7 +34,8 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **The cockpit's half of the stranger's path** (review, section 1; drawn screens to read):
+2. **The cockpit's half of the stranger's path** (review, section 1; drawn screens to read;
+   AT TWO OPUS BUILDERS since 13:10, own worktrees from 70cefda1: read each diff and drawing):
    four "Next" lines with nothing to press (`next.rs`); three pieces failing in a row names
    no check-up; the build question asked even when the first map links; "the model's answer
    was cut short" offers no way out (the command line now names the setting and a value:
