@@ -2073,10 +2073,32 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   and one sentence more in the speed note when a workload is at least five times
   as slow (see (3)).
   (2) THE PERSON SAID "go ahead and build it" (2026-12-15 evening). THE MEMORY
-  MODULE IS BUILT, PROVED AND MERGED ON THE SESSION'S BRANCH; gate `m2` (all six
-  crates) is running on it as this is written: PUSH WHEN IT READS CLEAN, then
-  refresh `ruharness-bin` (DECISIONS, last entry and its section "The proof with
-  the tool's own request", has the design, the numbers and what is open).
+  MODULE IS BUILT, PROVED AND ON MAIN (67b7ae48; gate `m2`: core 404, llm 330,
+  oracle 631, cli 205, tui 892, mcp 99, guide pass; DECISIONS, last entry and its
+  section "The proof with the tool's own request", has the design, the numbers
+  and what is open). `ruharness-bin` IS NOT REFRESHED YET (do it after the next
+  push: `cargo build -q -p harness-cli -p harness-tui -p harness-mcp`, copy the
+  three binaries from `target/debug/`).
+  LOCAL, NOT PUSHED AS THIS IS WRITTEN: 31cc6b13, a judge fix found by the second
+  proof: the symbol-set check took a private Rust static that LLVM split and
+  renamed (`…E.0.llvm.<n>`) for an exported name and sent a correct answer back;
+  gate `$S/gates5.sh j1 harness-oracle harness-cli` is running: push when clean.
+  AT A BUILDER (Opus, from 31cc6b13): a third kind of "worth knowing" note, for a
+  piece whose Rust gives memory back itself through the module (short form "gives
+  memory back itself, which the compiler cannot check"; information only, nothing
+  offered). WHEN IT REPORTS: read the diff and the drawings, cherry-pick, gate
+  core/cli/tui/mcp, push.
+  THE SECOND PROOF (scratch `cjson-mem2`, try `a-825e46041fdf`, build `mem-bin3/`):
+  `harness migrate u-cJSON --steer-worth-knowing` (the tool's own note, both kinds
+  asked), another Opus stand-in from the request alone: GREEN ON THE FIRST TURN
+  once the judge fix was in; the tool then says what changed and the two "worth
+  weighing" lines, no caution. Its outside checks are running in
+  `cjson-memproof/` as `crates/mem2` (same agent as the first; results go into
+  `results/summary.txt`): ADD THE NUMBERS TO DECISIONS when they are in.
+  LATER, AT THE NEXT CHANGE OF THE MODULE'S TEXT (then add the outgoing digest to
+  `PAST_CMEM_RS_DIGESTS`): say in the items' first lines that `place` takes any
+  `T`, that a misaligned block is given back, that `Allocator::new(None, None)`
+  is C's own, and that `overwrite`'s result may be ignored.
   WHAT IS IN IT: (i) the grant from facts (`grants::memory_grant` / `memory_calls`:
   the unit's C itself calls malloc, calloc, realloc, free, strdup or strndup; never
   the piece holding `main`), the module `src/cmem.rs` (`harness_llm::CMEM_RS`, kept
@@ -2101,13 +2123,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   person: one out-of-memory path skips a `free(NULL)` the C makes; the process
   peaks 1.46 times the C's on 20 large documents with nothing kept (two guesses
   about the module measured and ruled out; cause unknown).
-  NEXT, IN ORDER: (a) the on-screen line for a piece whose Rust uses the module;
-  (b) README and the judge page (mine); (c) the proof once more through the
-  cockpit's own offer on a copy (`--steer-worth-knowing`), then cmark's `u-cmark`
-  as the second library; (d) read one generated test program under `[DRIVER
-  MEMORY]` before asking it for a failing allocator; (e) small: one letter of the
-  view behind shows right of the revision dialog's border at 80 columns (a "p" in
-  the drawings). NO `leaks`, NO debugger in any of it (briefing, section 7).
+  NEXT, IN ORDER: (a) cmark's `u-cmark` as the second library with the grant (on
+  a copy; the person's `~/cmark-map` is theirs); (b) generate one test program
+  under `[DRIVER MEMORY]` (a stand-in) and read it before asking for a failing
+  allocator; (c) small: the revision dialog floats one column inside the frame,
+  so a letter of the view behind shows beside its border at 80 columns (a "p" in
+  the drawings). The README rows are written. NO `leaks`, NO debugger in any of
+  it (briefing, section 7).
   BEFORE THAT, PROVED BY HAND (`cjson-memspike/`,
   `scripts/all.sh`; DECISIONS.md, last entry, "The memory module"): a Rust cJSON
   under today's rules plus ONE tool-owned module for C's allocator (`cmem.rs`, 303
