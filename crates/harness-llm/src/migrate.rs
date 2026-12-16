@@ -319,7 +319,7 @@ pub fn sys_items() -> Vec<String> {
 
 /// The path of the harness-owned module over C's allocator, in a candidate
 /// of a unit with the memory grant ([`harness_core::grants::memory_grant`]).
-pub const CMEM_PATH: &str = "src/cmem.rs";
+pub const CMEM_PATH: &str = harness_core::verdict::CMEM_PATH;
 
 /// The harness-owned `src/cmem.rs` of a candidate with the memory grant
 /// (DECISIONS 2026-12-15, "The memory module, proved by hand"): C's
