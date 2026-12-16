@@ -605,6 +605,47 @@ shadowing forging green — all fixed below).
   `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
   (`grants::cannot_move_refusal`: "<unit> stays in C for now: its C … — nothing else is
   affected").
+- **A piece with the memory grant** (version 2 of the grants, DECISIONS 2026-12-15, "The
+  memory module, proved by hand": its C takes memory from C's allocator or gives memory
+  back to it — `grants::memory_calls`, the unit's files' unresolved refs, a `$…` suffix
+  stripped, of `malloc calloc realloc free strdup strndup` in that order;
+  `grants::memory_grant` = any; no capability class of the judge, so `capabilities` never
+  refuses them; never the piece holding `main`) has one file more and one `lib.rs` line
+  more, both harness-owned and the same text in every such piece: `src/cmem.rs`
+  (`harness_llm::CMEM_PATH`, text `harness_llm::CMEM_RS`, kept in
+  `crates/harness-llm/src/harness_files/cmem.rs` and compiled and exercised by
+  `crates/harness-llm/tests/cmem_module.rs`): C's `malloc`, `calloc`, `realloc` and `free`
+  declared once, and safe items over them (`AllocFn`, `FreeFn`, `Allocator`, `Block`,
+  `place`, `CText`, `Released`, `finish`, `release_text`) for memory that crosses the
+  piece's C interface; and `#[allow(unsafe_code)] mod cmem;` (`CMEM_LIB_LINE`), after
+  `mod sys;` when both grants hold, before `mod tables;`. `unsafe` is then allowed in
+  three places of such a crate: `ffi.rs`, `sys.rs` when it has one, and `cmem.rs`;
+  `logic.rs` still forbids it, but it decides which blocks a call gives back (it lists
+  them in a `cmem::Released` that `ffi.rs` hands to `cmem::finish`), and the one
+  `cmem::release_text` is a safe function that releases — the compiler cannot check
+  those choices. The module exports nothing and imports only C's allocator, so the
+  symbol-set check is unchanged. The file is written, hashed and promoted with the
+  candidate like `src/sys.rs`. The request gets a pinned `[MEMORY]` section after
+  `[STDOUT]`/`[FILES]`, before `[STREAMS]`: the calls found, the module's public items
+  (`harness_llm::cmem_items`, read from its text), who releases what, and the rules of the
+  frozen system prompt it lifts for this unit (a wrapper may call `cmem::finish` around
+  its one call into `crate::logic` and convert a C string with `CText::from_raw`; a `pub
+  fn` of `logic.rs` may return `(value, cmem::Released)`). A reply holding a
+  `src/cmem.rs` or `src/lib.rs` block, or a `mod cmem` of its own, is refused by the
+  screen. **Attempts recorded before the grant stay as they are**: an attempt's shape is
+  decided once, by its first request — a new attempt (a first translation, and a steer
+  or revision whatever its seed holds) of a granted unit gets the module; a repair turn
+  keeps its attempt's shape; a replay builds the module only when the recorded first
+  request holds `[MEMORY]`, on the copy in that attempt's candidate when its digest is
+  one the harness wrote before (`PAST_CMEM_RS_DIGESTS`, empty while the first text is
+  the current one), else the current text — so an attempt recorded before the grant
+  replays, verifies and promotes with its four files and three-line `lib.rs`, byte for
+  byte (its first request is reported as drifted: HEAD would ask with `[MEMORY]`). A
+  hand edit keeps the shape of the crate it was made on: a `lib.rs` without the `mod
+  cmem;` line is judged without the module. What is worth knowing of a piece's Rust is
+  never read from the harness's own modules (`worth_knowing::HARNESS_MODULES`: `src/sys.rs`
+  and `src/cmem.rs`, whose `into_raw` hands a block over with `mem::forget` by design). A
+  piece without the grant gets byte for byte the requests and crate files it got before.
 - **A piece whose C has constant tables the harness carries** (2026-12-11) has one
   more harness-owned file, `src/tables.rs` (`harness_llm::TABLES_PATH`), and one more
   last `lib.rs` line, `#[forbid(unsafe_code)] mod tables;` (after `mod sys;` when both).
@@ -1554,7 +1595,10 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   text the harness writes today and a `lib.rs` with or without its `mod tables;` line —
   a changed `tables.rs` is refused: "src/tables.rs is the harness's own copy of the C's
   tables and is not edited: put it back as it was (or remove it; the harness writes it
-  itself)"); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
+  itself)"; and, for a piece with the memory grant, a `cmem.rs` of any content, never
+  taken, and a `lib.rs` with or without its `mod cmem;` line — without it, the edit is
+  judged as the crate it was made on was, without `src/cmem.rs`, and says so in one
+  line); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan
