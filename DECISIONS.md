@@ -6645,8 +6645,19 @@ larger: after 20 large documents its peak is 1.46 times the C's (230 against 158
 although nothing is kept. Two guesses were measured and ruled out (taking new blocks
 with `calloc` in place of writing zeros: no change; growing by a new block and a copy:
 10 MiB less after 20 documents, 7 MiB more after one), so the module's code stayed as
-it was. The cause is not known; the likeliest remaining one is the many short-lived
-copies the model's `logic.rs` makes when it reads a C string (`CText::to_vec`).
+it was. The cause was found later the same night, by counting every allocator call from
+inside the test program (`cjson-memproof/scripts/bigsizes.c`, `results/sizes.txt`):
+for one document of 200,000 items the C makes 1,400,002 allocations; the Rust makes
+those and, from Rust's own allocator, 800,002 more small ones (the copy it makes each
+time it reads a C string, `CText::to_vec`) and one buffer that doubles up to 16 MiB:
+the list of blocks to give back after the call (`cmem::Released`, 8 bytes a block,
+1.4 million blocks when a whole document is deleted). All of it is given back; what
+stays larger is freed memory the system's allocator keeps. It levels off: at 100 and
+200 documents the C's peak is about 340 to 360 MiB and the Rust's about 440 to 480.
+Two things follow, neither changed yet. A caller who installs its own allocator
+functions sees every block the C would take, but not these extra ones, which go to
+`malloc` directly. And the module could cost less: a list kept in small pieces
+instead of one growing buffer, and a way to read a C string without copying it.
 
 **What the stand-in had to guess, and what was changed for it.** That `Allocator` and
 `CText` are `Copy`; whether a block of 0 bytes may be asked for; what `into_text` does
@@ -6678,7 +6689,7 @@ rounds pass, 8 threads at the C's time (0.050 s against 0.059 s for the C built
 caller's allocator **call for call**, byte for byte the C's trace (19,760
 allocations, 17,798 releases, the `free(NULL)` included). Its process is as large
 as the first answer's (1.46 times the C's peak after 20 large documents), so that
-cost comes with the approach, not with one answer's code.
+cost comes with the approach, not with one answer's code (the cause is above).
 
 **Still open.** A test program that makes an installed function FAIL at its Nth call
 would walk the out-of-memory paths (finding (1) lives there); not asked for yet,

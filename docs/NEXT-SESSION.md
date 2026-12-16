@@ -2120,9 +2120,15 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   `scripts/all.sh`): cJSON's 97 + 10 cases x20, plain `free()` 2,000,000 rounds,
   8 threads at the C's time, 0 blocks outstanding where the first Rust keeps 96 MB,
   1.27 times the C's time (first Rust 2.04). TWO BLEMISHES, both told to the
-  person: one out-of-memory path skips a `free(NULL)` the C makes; the process
-  peaks 1.46 times the C's on 20 large documents with nothing kept (two guesses
-  about the module measured and ruled out; cause unknown).
+  person: one out-of-memory path skips a `free(NULL)` the C makes (the second
+  answer does not skip it: its trace is the C's byte for byte); the process peaks
+  1.46 times the C's on 20 large documents with nothing kept, and levels off
+  (cause found by counting calls: the copies `CText::to_vec` makes and the list of
+  blocks to give back, `cmem::Released`, one buffer doubling to 16 MiB; both come
+  from Rust's own allocator, so a caller's installed functions do not see them).
+  TWO POSSIBLE IMPROVEMENTS OF THE MODULE, NOT BUILT (measure first, on
+  `cjson-memproof`): the list kept in small pieces; a read of a C string without
+  a copy.
   NEXT, IN ORDER: (a) cmark's `u-cmark` as the second library with the grant (on
   a copy; the person's `~/cmark-map` is theirs); (b) generate one test program
   under `[DRIVER MEMORY]` (a stand-in) and read it before asking for a failing
