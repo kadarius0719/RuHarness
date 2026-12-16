@@ -2073,44 +2073,41 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   and one sentence more in the speed note when a workload is at least five times
   as slow (see (3)).
   (2) THE PERSON SAID "go ahead and build it" (2026-12-15 evening). THE MEMORY
-  MODULE (DECISIONS, last entry, has the design and the order). BUILT AND MERGED
-  ON THE SESSION'S BRANCH, gate `m1` on it as this is written (push when it reads
-  clean): (i) the grant from facts (`grants::memory_grant` / `memory_calls`: the
-  unit's C itself calls malloc, calloc, realloc, free, strdup or strndup; never the
-  piece holding `main`), the module `src/cmem.rs` (`harness_llm::CMEM_RS`, kept in
-  `crates/harness-llm/src/harness_files/cmem.rs`; the builder fixed one fault in
-  the morning's text: `resize` to 0 bytes could give a block back twice on Linux),
-  the `lib.rs` line, the `[MEMORY]` section, the reply screen; an attempt's shape
-  is decided by its first request, so attempts recorded before stay byte for byte
-  (replay, verify, promote, hand edits); (ii) the judge's `sanitizers-rust` check
-  for a candidate that holds `src/cmem.rs` (the Rust-linked test program under
-  the sanitizers, `ASAN_OPTIONS=symbolize=0:detect_leaks=0`; about 0.1 s more;
-  plain words first, "a block was given back twice (…)"), fed to the repair turn.
-  IN cmark ONLY `u-cmark` (`src/cmark.c`) HAS THE GRANT: the other pieces take
-  memory through the caller's function pointers, which already worked.
-  BUILT, WAITING TO BE CHERRY-PICKED (Opus builder's commit 7802cc2f, from
-  81a834e3): `[DRIVER MEMORY]` in the test-program request for a granted unit
-  (release every way the header allows, hand in malloc'd blocks, counting
-  functions where the caller can install its own); ADD ONE SENTENCE WHEN PICKING
-  IT: the counting functions also count the bytes asked for (the builder's
-  fixture let size bugs through without it).
-  AT A BUILDER (Opus, from 81a834e3): the offer in "worth knowing": kept memory
-  can be asked for when the piece has the grant (core, cli, cockpit, mcp, export,
-  docs); until it lands a worth-knowing revision of a granted piece still tells
-  the model to leave memory alone, against `[MEMORY]`.
-  THE PROOF, RUNNING: `~/code/ruharness-test-downloads/cjson-mem` (trust file
-  `cjson-mem-adopted.toml`, build in `mem-bin/harness`), `harness migrate u-cJSON
-  --from a-5043b36fb8c5 --steer "<a hand note in the words the offer will use>"
-  --tool t-test --target . --provider external --model claude-opus-5-5`; request
-  `traces/004af4c5.request.json` (223 KB, holds `[MEMORY]`); an Opus stand-in is
-  answering from the request alone. WHEN IT REPORTS: re-run the same command (it
-  is printed by the first run), read the verdict incl. `sanitizers-rust`, answer
-  repair turns the same way, then hand the libspike's checks on the green crate
-  to an Opus agent (107 cases x20, Utils, plain `free()`, threads, memory after a
-  large document by counting, time beside the C; NO `leaks`, NO debugger:
-  briefing, section 7). THEN: the on-screen line for a piece whose Rust uses the
-  module; README and the judge page (mine; the briefing's rule on `unsafe` is
-  written); the proof once more with the tool's own words when the offer is in.
+  MODULE IS BUILT, PROVED AND MERGED ON THE SESSION'S BRANCH; gate `m2` (all six
+  crates) is running on it as this is written: PUSH WHEN IT READS CLEAN, then
+  refresh `ruharness-bin` (DECISIONS, last entry and its section "The proof with
+  the tool's own request", has the design, the numbers and what is open).
+  WHAT IS IN IT: (i) the grant from facts (`grants::memory_grant` / `memory_calls`:
+  the unit's C itself calls malloc, calloc, realloc, free, strdup or strndup; never
+  the piece holding `main`), the module `src/cmem.rs` (`harness_llm::CMEM_RS`, kept
+  in `crates/harness-llm/src/harness_files/cmem.rs`), the `lib.rs` line, the
+  `[MEMORY]` section, the reply screen; an attempt's shape is decided by its first
+  request, so attempts recorded before stay byte for byte (replay, verify, promote,
+  hand edits); (ii) the judge's `sanitizers-rust` check for a candidate that holds
+  `src/cmem.rs` (plain words first, "a block was given back twice (…)"), fed to the
+  repair turn; (iii) `[DRIVER MEMORY]` in the test-program request for a granted
+  piece; (iv) the offer: kept memory can be asked for in "worth knowing" on a
+  granted piece (`worth_knowing::memory_granted`), cost said before and after, the
+  old caution only when the new try holds no module; the revision's card shows the
+  costs of the kinds this piece is asked about. IN cmark ONLY `u-cmark`
+  (`src/cmark.c`) HAS THE GRANT: the other pieces take memory through the caller's
+  function pointers, which already worked.
+  THE PROOF (scratch `cjson-mem`, try `a-c697bba8eef9`, build in `mem-bin/`): the
+  tool's own request, answered by an Opus stand-in from the request alone, GREEN ON
+  THE FIRST TURN incl. `sanitizers-rust`; outside (`cjson-memproof/`,
+  `scripts/all.sh`): cJSON's 97 + 10 cases x20, plain `free()` 2,000,000 rounds,
+  8 threads at the C's time, 0 blocks outstanding where the first Rust keeps 96 MB,
+  1.27 times the C's time (first Rust 2.04). TWO BLEMISHES, both told to the
+  person: one out-of-memory path skips a `free(NULL)` the C makes; the process
+  peaks 1.46 times the C's on 20 large documents with nothing kept (two guesses
+  about the module measured and ruled out; cause unknown).
+  NEXT, IN ORDER: (a) the on-screen line for a piece whose Rust uses the module;
+  (b) README and the judge page (mine); (c) the proof once more through the
+  cockpit's own offer on a copy (`--steer-worth-knowing`), then cmark's `u-cmark`
+  as the second library; (d) read one generated test program under `[DRIVER
+  MEMORY]` before asking it for a failing allocator; (e) small: one letter of the
+  view behind shows right of the revision dialog's border at 80 columns (a "p" in
+  the drawings). NO `leaks`, NO debugger in any of it (briefing, section 7).
   BEFORE THAT, PROVED BY HAND (`cjson-memspike/`,
   `scripts/all.sh`; DECISIONS.md, last entry, "The memory module"): a Rust cJSON
   under today's rules plus ONE tool-owned module for C's allocator (`cmem.rs`, 303
