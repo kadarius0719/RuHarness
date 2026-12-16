@@ -6758,7 +6758,36 @@ which ends the same way), nor where a `static` C function used as a callback goe
 (models write a private `extern "C"` function in `src/ffi.rs`). Both worked twice;
 neither is written down for the model.
 
+**The generated test program, read the same morning.** A stand-in wrote a new test
+program for cJSON under `[DRIVER MEMORY]` (scratch `cjson-mem`, try `d-0c7a37973f73`,
+778 lines; green on the second turn: the first hung in the C's own `cJSON_Compare`
+on a 1000-deep tree of objects, which compares every member twice per level). It
+runs its cases under five set-ups of the allocator, prints the counts after each,
+and hands the library nodes and strings it took from `malloc` itself. Run outside
+against every library (`cjson-memproof`, "Round 6"):
+
+| test program | first Rust (keeps memory in its own tables) | first module answer | second module answer |
+|---|---|---|---|
+| the older one (before the section) | same output as the C | same | same |
+| the new one | 14 lines differ, and it crashes in 9 of 18 runs | same | same |
+
+So the section does what it was written for: the older program cannot tell that
+Rust from the C, the new one can (that Rust prints an empty string for a value the
+caller allocated itself), and the judge agrees (`verify` of it with the new program
+is red at the comparison). What the new program still cannot see is the first
+module answer's skipped `free(NULL)` on an out-of-memory path: its allocator never
+fails and its release function does not count null pointers.
+
+**Decided: the test program is asked for both.** `[DRIVER MEMORY]` now says: the
+counting release function counts its calls with a null pointer too, and further
+cases make the installed allocation function return NULL at its Nth call, for
+several N, never a call whose result the unit's source does not check (the C would
+fault there, which is no difference to find). Rejected: asking for every N (the
+output limit), and leaving out-of-memory paths to the person's own tests (the
+skipped call was found by a hand-written trace program, not by the tool).
+
 **Revisit when** the second version has been answered by a model on both libraries
-(the wrapper through `resize_raw`, cJSON's size and time measured again), and when a
-generated test program under `[DRIVER MEMORY]` has been read.
+(the wrapper through `resize_raw`, cJSON's size and time measured again), and a test
+program written under the new rule has been run against the answer that skips the
+call (it must differ) and the one that does not.
 
