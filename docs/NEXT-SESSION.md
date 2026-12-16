@@ -25,36 +25,38 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 
 ## Next, in order
 
+BUILT 2026-12-16 FROM THE REVIEW, LOCAL (02ff3eff to 6be2a88e's pick; `DECISIONS.md`, last
+entry): build folders freed at accept; seconds beside each check; `doctor` says who writes
+the Rust, the hints, "Without Claude Code"; the request's missing sentences; test programs
+print line by line. Gate `q1` (`devtools/gates.sh`, all six crates, log `target/gates/q1.log`)
+was running at 10:40: PUSH WHEN CLEAN, then step 1.
+
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **Stop the disk filling:** delete a finished try's build folder when its piece is accepted
-   (the review, section 4, names the code that already does this at the end of a migration);
-   the piece's library is stored twice (the builder reads why, changes nothing for it).
-3. **Seconds beside each step of a check**: one printed line and `timings.json` in the piece's
-   build folder, never in the verdict. Every later claim about speed is then measured.
-   2, 3 AND THE COMMAND-LINE HALF OF 4 (`doctor`, the hints, the page) ARE AT OPUS BUILDERS
-   (2026-12-16, own worktrees, from eba44888 and dd354b5a). When one reports: read the diff,
-   not the report; cherry-pick; gate; push. NOT YET AT A BUILDER: the reply limit (after 3 is
-   in: both touch the migrate command) and the cockpit's half of 4 (drawn screens to read).
-4. **The stranger's path** (review, sections 1 and 3a): `harness doctor` says who will write the
-   Rust, and says so when the answer is nobody; a "Without Claude Code" section in the user
-   pages (an API key, a local model) and `--model` in the hints; the reply limit checked before
-   sending, the setting named in the refusal, a larger default (it is 8,192; cJSON needs about
-   25,000 tokens; only hand-offs, which have no limit, have ever answered a large piece).
-5. **What the request leaves out** (open items 2 and 3 below; decided: `std::process::abort`
-   is let through and said; a private `extern "C" fn` in `ffi.rs` for a callback; a plain
-   declaration in the test program for a symbol no header declares; the contract sent once):
-   AT AN OPUS BUILDER (from e2f8b06e). THEN PROVE IT by hand-off on cmark's `u-cmark` and a
-   cJSON test program. Open item 1, decided, not yet at a builder (after 3 is in): a
-   tool-owned C file linked into every test program that sets its output to line by line.
-6. **The waits** (review, section 2): a test program is checked twice in full (26 s, then 28 s
-   on one cmark piece); a fast set of tests for each change and the full set before a push.
-7. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD: ASK
-   FIRST). Before it, two changes the code already shows: pass the loaded plan when reading the
-   state; keep the all-C program between checks. Then fix what the run shows.
-8. **Structure, small steps** (review, section 6): exit numbers and the seven sentences the
-   cockpit matches as shared constants; one rule for "has the C changed since the scan" (two
-   copies disagree today); typed messages for the three lines that matter; the tests out of
+2. **Prove the request's new sentences**, each by an Opus stand-in from the request alone
+   (`migrate`/`gen-driver … --retry --no-promote` on the scratch copies below): cmark's
+   `u-cmark` (expect `std::process::abort()` and private callbacks in `ffi.rs`, green), and a
+   cJSON test program (expect a plain declaration of `cJSON_Duplicate_rec`, green).
+3. **The reply limit** (review, section 3a): before a first translation goes to a LIVE
+   provider, estimate the reply from the C's size (the fit check exists for "make it faster":
+   `answer_fits`, `harness-cli/src/speed.rs`); refuse before sending when it cannot fit, naming
+   the setting and a value that would; say in the plan when a piece is too large for any
+   reply. Do not change the default (8,192) or any request's bytes before reading how
+   `max_tokens` enters a request's key. Never on the hand-off, which has no limit.
+4. **The test program validated once**: `gen-driver` validates the candidate in full, then
+   again where it now lives (measured 6.6 s + 5.7 s on zopfli, 26 s + 28 s on cmark; 80 % is
+   the trial changes). Decide what the second pass must still do (build, run, compare with
+   the pinned output) and drop the rest. Then the trial changes on several cores.
+5. **The cockpit's half of the stranger's path** (review, section 1; drawn screens to read):
+   four "Next" lines with nothing to press (`next.rs`); three pieces failing in a row names
+   no check-up; the build question asked even when the first map links; "the model's answer
+   was cut short" offers no way out; the card's command carrying the cockpit's provider.
+6. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
+   ASK FIRST). Before it, two changes the code already shows: pass the loaded plan when
+   reading the state; keep the all-C program between checks (it is built twice per check).
+7. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
+   matches as shared constants; one rule for "has the C changed since the scan" (two copies
+   disagree today); typed messages for the three lines that matter; the tests out of
    `view.rs`. And the briefing: a page "what the program is today", the never-built parts out.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
@@ -75,44 +77,38 @@ Left alone on purpose (the review says why): checking pieces side by side, split
 
 ## Open items (dated; at most 20)
 
-1. 2026-12-16. A test program that runs out of time shows only whole 4,096-byte blocks of its
-   output (`harness-oracle/src/exec.rs`; parsed in `harness-llm/src/trajectory.rs`).
-2. 2026-12-16. The request does not say how C's `abort()` is written (`std::process` is
-   refused), nor where a `static` C function used as a callback goes.
-3. 2026-12-16. A symbol the test program must call that no header declares
-   (`cJSON_Duplicate_rec`) collides with "everything except main is static".
-4. 2026-12-16. What three stand-ins said the memory rules leave open (pointer fields between
+1. 2026-12-16. What three stand-ins said the memory rules leave open (pointer fields between
    structs, where the C structs live, which ways a block may be released while a caller's
    functions are installed, who owns a string reference's text): `DECISIONS.md`, last entry.
-5. 2026-12-16. At the module's next change of text: add the outgoing digest to
+2. 2026-12-16. At the module's next change of text: add the outgoing digest to
    `PAST_CMEM_RS_DIGESTS`, and say in the items' first lines that `place` takes any `T`, that a
    misaligned block is given back, that `Allocator::new(None, None)` is C's own, and that
    `overwrite`'s result may be ignored.
-6. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
+3. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
    before it (values the caller allocated): not looked into.
-7. 2026-12-16. In the cmark scratch copy 18 of 23 tries record `claude-fable-5-2`: the
+4. 2026-12-16. In the cmark scratch copy 18 of 23 tries record `claude-fable-5-2`: the
    cockpit's chat (allowed), or hand-offs answered against the Opus rule? Look.
-8. 2026-12-16. The ideas never taken (from rust-anything, the editors, the Messages API port,
+5. 2026-12-16. The ideas never taken (from rust-anything, the editors, the Messages API port,
    the review page and run record of "Do it All") sit in the history file: sort them into one
    `docs/IDEAS.md`, each checked against the code, and re-check its "Small open items" list
    (eleven, last checked 2026-10-18).
-9. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
+6. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
     session's to design (what cJSON showed it takes: history file, "STILL TO DESIGN").
-10. 2026-12-15. The revision dialog floats one column inside the frame: a letter of the view
+7. 2026-12-15. The revision dialog floats one column inside the frame: a letter of the view
     behind shows beside its border at 80 columns.
-11. 2026-12-15. The map says a test "did not link" when one of its files is C++ (say so); a
+8. 2026-12-15. The map says a test "did not link" when one of its files is C++ (say so); a
     test run of "0 passed, 0 failed" must never read as a pass.
-12. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; a project's own build
+9. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; a project's own build
     statement of the dialog's simple shape would be replaced by it; greyed items are not grey
     when the terminal does not say its background; the check-up's MISSING lines at the start;
     one install step for the three programs.
-13. 2026-11-28. After Scan and "Refresh the plan" the status line does not carry the command's
+10. 2026-11-28. After Scan and "Refresh the plan" the status line does not carry the command's
     own change line; `plan`'s closing "next" line can name a blocked piece.
-14. 2026-11-27. A possible fault in lz4's own C (`LZ4F_compressBegin` after a failed
+11. 2026-11-27. A possible fault in lz4's own C (`LZ4F_compressBegin` after a failed
     allocation), unverified: check against lz4's source and report upstream if real.
-15. 2026-11-27. While the chat's answer sits in the review dialog the piece says "waiting for
+12. 2026-11-27. While the chat's answer sits in the review dialog the piece says "waiting for
     your answer"; "review the chat's answer" would be exact.
-16. Linux: the test job has been red since September. A decision for the person, not a task.
+13. Linux: the test job has been red since September. A decision for the person, not a task.
 
 ## Working here
 
