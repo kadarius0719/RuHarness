@@ -2125,13 +2125,25 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   command, then have the experimenter run it against `mem` (which skips a
   `free(NULL)` on an out-of-memory path: it must now differ), `mem2` and `mem3`
   (must not).
-  A REVIEW THE PERSON ASKED FOR (2026-12-16 08:25, "use an agent with Fable 5.2
-  for the review, the agent can kick off more agents using Opus"): a Fable lead
-  with up to eight Opus readers, review only, no builds, writing
-  `docs/reviews/2026-12-16-where-we-stand.md` in its own worktree from 4f38f445
-  (improvements, workflow pain, slow steps and what can run in parallel, context,
-  scaling, dead code, structure). WHEN IT REPORTS: read the document, cherry-pick
-  its commit (docs only), give the person its top half page in plain words.
+  THE REVIEW THE PERSON ASKED FOR IS IN (2026-12-16; a Fable lead, seven Opus
+  readers, no builds): `docs/reviews/2026-12-16-where-we-stand.md` (local commit
+  8155b878; its top half page was given to the person). ITS EIGHT MAIN POINTS:
+  (1) without Claude Code a stranger cannot move a piece in the cockpit and
+  `doctor` says the computer is ready; (2) with an API key the larger pieces are
+  cut off at the reply limit (default 8,192, cmark set 16,384, real pieces need
+  over 20,000 tokens; the hand-off has no limit, so we never met it); (3) this
+  kickoff is 2,600 lines of which about 200 are live: cut it to 150 with a rule;
+  (4) nothing deletes a finished try's build folder (about 45 MB a piece); (5) a
+  check compiles every C file of the program twice, so its cost grows with the
+  program; (6) every test program is checked twice in full, and its 24 trial
+  changes run one at a time; (7) the cockpit matches seven printed sentences of
+  the command line, and one rule is written twice and disagrees; (8) macOS only
+  in practice, and no licence text though `Cargo.toml` says MIT OR Apache-2.0.
+  ITS ORDER OF WORK (its section "What I would do first") IS THE PLAN ONCE THE
+  MEMORY WORK IS PUSHED, unless the person says otherwise. ALREADY DONE FROM IT:
+  the pre-push checks are now `devtools/gates.sh` (f03b9198; logs in
+  `target/gates/`; the scratch `$S/gates5.sh` is the same script). ASKED OF THE
+  PERSON, NOT ANSWERED: the licence files; "macOS only, for now" in the README.
   THE DISK (the person asked the same morning): 349 GB under
   `.claude/worktrees/` (about 35 finished agents' build folders of 5 to 8 GB each,
   this session's `target` 91 GB of which `target/tmp` 22 GB); the person was given
