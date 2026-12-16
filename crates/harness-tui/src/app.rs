@@ -266,8 +266,8 @@ pub enum Act {
     /// `project accept <id>`.
     ProjectAccept,
     /// `drop-try <unit> --attempt=<id>`: a try waiting on a hand-off nobody
-    /// answers, set aside (docs/NEXT-SESSION.md, "Guards while a question is
-    /// open", task 2).
+    /// answers, set aside (the old kickoff in docs/history/, "Guards while
+    /// a question is open", task 2).
     DropTry,
     /// `perf budget <N|none>`: the speed budget set (or removed), from its
     /// picker (docs/SPEED-BUDGET-DESIGN.md §3).

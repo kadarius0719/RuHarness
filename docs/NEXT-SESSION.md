@@ -86,29 +86,27 @@ Left alone on purpose (the review says why): checking pieces side by side, split
    before it (values the caller allocated): not looked into.
 7. 2026-12-16. In the cmark scratch copy 18 of 23 tries record `claude-fable-5-2`: the
    cockpit's chat (allowed), or hand-offs answered against the Opus rule? Look.
-8. 2026-12-16. Three source comments cite the old kickoff's section "Guards while a question is
-   open" (`harness-tui/src/app.rs`, `menu.rs`, `view/tests/question_guards.rs`): repoint them.
-9. 2026-12-16. The ideas never taken (from rust-anything, the editors, the Messages API port,
+8. 2026-12-16. The ideas never taken (from rust-anything, the editors, the Messages API port,
    the review page and run record of "Do it All") sit in the history file: sort them into one
    `docs/IDEAS.md`, each checked against the code, and re-check its "Small open items" list
    (eleven, last checked 2026-10-18).
-10. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
+9. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
     session's to design (what cJSON showed it takes: history file, "STILL TO DESIGN").
-11. 2026-12-15. The revision dialog floats one column inside the frame: a letter of the view
+10. 2026-12-15. The revision dialog floats one column inside the frame: a letter of the view
     behind shows beside its border at 80 columns.
-12. 2026-12-15. The map says a test "did not link" when one of its files is C++ (say so); a
+11. 2026-12-15. The map says a test "did not link" when one of its files is C++ (say so); a
     test run of "0 passed, 0 failed" must never read as a pass.
-13. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; a project's own build
+12. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; a project's own build
     statement of the dialog's simple shape would be replaced by it; greyed items are not grey
     when the terminal does not say its background; the check-up's MISSING lines at the start;
     one install step for the three programs.
-14. 2026-11-28. After Scan and "Refresh the plan" the status line does not carry the command's
+13. 2026-11-28. After Scan and "Refresh the plan" the status line does not carry the command's
     own change line; `plan`'s closing "next" line can name a blocked piece.
-15. 2026-11-27. A possible fault in lz4's own C (`LZ4F_compressBegin` after a failed
+14. 2026-11-27. A possible fault in lz4's own C (`LZ4F_compressBegin` after a failed
     allocation), unverified: check against lz4's source and report upstream if real.
-16. 2026-11-27. While the chat's answer sits in the review dialog the piece says "waiting for
+15. 2026-11-27. While the chat's answer sits in the review dialog the piece says "waiting for
     your answer"; "review the chat's answer" would be exact.
-17. Linux: the test job has been red since September. A decision for the person, not a task.
+16. Linux: the test job has been red since September. A decision for the person, not a task.
 
 ## Working here
 

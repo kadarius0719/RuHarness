@@ -1,5 +1,5 @@
-//! The guards while a question is open (docs/NEXT-SESSION.md, "Guards while
-//! a question is open", task 1; the person, 2026-11-27: "we need to put
+//! The guards while a question is open (the old kickoff in docs/history/,
+//! "Guards while a question is open", task 1; the person, 2026-11-27: "we need to put
 //! guards in place … to stop a user from breaking things"): the acts that
 //! change what a question is posed against wait while any question is open;
 //! the acts on the piece the chat is answering wait while it answers; quit,

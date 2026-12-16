@@ -568,8 +568,8 @@ impl App {
         })
     }
 
-    /// The one guard of a question open (docs/NEXT-SESSION.md, "Guards
-    /// while a question is open"): why `act` on `unit` cannot start now, if
+    /// The one guard of a question open (the old kickoff in docs/history/,
+    /// "Guards while a question is open"): why `act` on `unit` cannot start now, if
     /// so. The menu greys with it ([`App::act_argv`]) and confirm refuses
     /// with it again (`confirm_gate`), so a key, a Next step or a dialog
     /// opened before the question was posed refuse alike.
