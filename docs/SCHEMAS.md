@@ -1234,7 +1234,12 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   copies, go on using the unit after releasing, and, where the caller can install the
   allocator, run cases with two static counting functions of its own and print both counts.
   Every other unit's request is byte for byte what it was (fixture
-  `driver-generate-memory.txt`).
+  `driver-generate-memory.txt`). *Since 2026-12-16:* the counting release function also
+  counts its calls with a null pointer, and further cases make the installed allocation
+  function return NULL at its Nth call (for several N, never a call whose result the unit's
+  source does not check), printing what the unit returns and the counts, so the unit's
+  out-of-memory paths run (cJSON, 2026-12-15: a Rust that skipped a `free(NULL)` the C makes
+  on such a path passed a test program whose allocator never failed).
 - *Since 2026-12-09:* **the check before the first question** (`harness_oracle::test_link`,
   never on a resume, a replay or a re-check) links the unit as its driver will be linked,
   with an empty `main`, in `migration/build/<unit>/test-link/` (made fresh). When that fails,
