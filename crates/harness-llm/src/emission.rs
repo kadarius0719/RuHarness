@@ -1157,6 +1157,44 @@ const SYS_SPEC: FileSpec = FileSpec {
 /// info string, or the block's first line). [`parse_spec`] drops such a
 /// block in silence; the migrate stage refuses it in words instead.
 pub fn emits_sys_file(reply: &str) -> bool {
+    emits_spec_file(reply, &SYS_SPEC)
+}
+
+/// The emission layout of the files the harness writes for a unit with the
+/// memory grant, for [`emits_cmem_or_lib_file`].
+const CMEM_SPEC: FileSpec = FileSpec {
+    paths: &["src/cmem.rs", "src/lib.rs"],
+    fence_lang: "rust",
+    language: "Rust",
+};
+
+/// True when a reply holds a code block for `src/cmem.rs` or `src/lib.rs`
+/// — the harness-owned files of a unit with the memory grant — found by the
+/// same path rules as [`emits_sys_file`]. [`parse_spec`] drops such a block
+/// in silence; the migrate stage refuses it in words instead.
+pub fn emits_cmem_or_lib_file(reply: &str) -> bool {
+    emits_spec_file(reply, &CMEM_SPEC)
+}
+
+/// A module named `cmem` of a reply's own, in either file: the harness owns
+/// `src/cmem.rs` and declares it in `src/lib.rs` for a unit with the memory
+/// grant. One hit per file, worded as the deny scan words its hits.
+pub fn cmem_module_hits(logic: &str, ffi: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    for (path, text) in [(LOGIC_PATH, logic), (FFI_PATH, ffi)] {
+        let squeezed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if squeezed.contains("modcmem;") || squeezed.contains("modcmem{") {
+            hits.push(format!(
+                "{path}: `mod cmem` — the harness owns src/cmem.rs and declares it in \
+                 src/lib.rs: call crate::cmem, never define a module of that name"
+            ));
+        }
+    }
+    hits
+}
+
+/// True when a reply holds a code block for one of `spec`'s paths.
+fn emits_spec_file(reply: &str, spec: &FileSpec) -> bool {
     let normalized = reply.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
     let mut floor = 0;
@@ -1173,10 +1211,10 @@ pub fn emits_sys_file(reply: &str) -> bool {
                     continue;
                 }
                 let info = lines[start][ticks..].trim();
-                let named = label_path(&SYS_SPEC, &lines[floor..start]).is_some()
-                    || info_path(&SYS_SPEC, info).is_some()
+                let named = label_path(spec, &lines[floor..start]).is_some()
+                    || info_path(spec, info).is_some()
                     || lines.get(start + 1).is_some_and(|first| {
-                        start + 1 < index && first_line_path(&SYS_SPEC, first).is_some()
+                        start + 1 < index && first_line_path(spec, first).is_some()
                     });
                 if named {
                     return true;

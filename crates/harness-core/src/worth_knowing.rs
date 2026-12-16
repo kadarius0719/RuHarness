@@ -513,12 +513,22 @@ pub fn ask_line(notes: &[Note], command: &str) -> Option<String> {
     ))
 }
 
+/// The modules the harness itself writes into a piece's crate, named from
+/// its `src/`: they are never the piece's Rust, so they are never read for
+/// notes. `cmem.rs`, over C's allocator, hands a block to the C side with
+/// `mem::forget` by design; `sys.rs` is the file grant's module.
+pub const HARNESS_MODULES: [&str; 2] = ["sys.rs", "cmem.rs"];
+
 /// The notes on a piece's Rust: `files` are its source files, each a
-/// (relative name, text) pair. Kinds in [`KINDS`]' order, each with its
-/// places by file and line; nothing for clean code.
+/// (relative name, text) pair; the harness's own modules
+/// ([`HARNESS_MODULES`]) are passed over. Kinds in [`KINDS`]' order, each
+/// with its places by file and line; nothing for clean code.
 pub fn notes(files: &[(String, String)]) -> Vec<Note> {
     let mut found: Vec<(Kind, Place)> = Vec::new();
     for (name, text) in files {
+        if HARNESS_MODULES.contains(&name.as_str()) {
+            continue;
+        }
         let code = code_only(text);
         let words = words_of(&code);
         for (at, (word, line)) in words.iter().enumerate() {
@@ -1269,6 +1279,44 @@ mod tests {
             [(Kind::PerThread, "inner/mod.rs:2 thread_local!".to_string())]
         );
         assert_eq!(notes_in_crate(&dir.join("nowhere")), Vec::new());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_harness_modules_are_never_read() {
+        // What the harness writes: `cmem.rs` hands a block over with
+        // `mem::forget`, and a `sys.rs` holding one too stays unread.
+        let forgets = "pub fn into_raw(b: Block) { std::mem::forget(b); }\n";
+        let files = [
+            ("cmem.rs".to_string(), forgets.to_string()),
+            ("sys.rs".to_string(), "thread_local! {}\n".to_string()),
+            ("logic.rs".to_string(), "pub fn f() {}\n".to_string()),
+        ];
+        assert_eq!(notes(&files), Vec::new());
+        // The same text in the piece's own Rust is a note, and a module of
+        // that name deeper in `src/` is the piece's own.
+        let own = [
+            ("logic.rs".to_string(), forgets.to_string()),
+            ("inner/cmem.rs".to_string(), forgets.to_string()),
+        ];
+        assert_eq!(
+            places(&notes(&own)),
+            [
+                (Kind::KeptMemory, "inner/cmem.rs:1 mem::forget".to_string()),
+                (Kind::KeptMemory, "logic.rs:1 mem::forget".to_string()),
+            ]
+        );
+        // And from a crate folder.
+        let dir = std::env::temp_dir().join(format!(
+            "harness-core-worth-knowing-own-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/cmem.rs"), forgets).unwrap();
+        std::fs::write(dir.join("src/sys.rs"), forgets).unwrap();
+        std::fs::write(dir.join("src/logic.rs"), "pub fn f() {}\n").unwrap();
+        assert_eq!(notes_in_crate(&dir), Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

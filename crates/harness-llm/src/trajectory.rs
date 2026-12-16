@@ -173,6 +173,11 @@ pub(crate) struct RunCtx<'a> {
     /// (which may be gone). A stage may rebuild a harness-owned file the
     /// way the attempt was recorded with (migrate: an older `src/sys.rs`).
     pub(crate) recorded_candidate: Option<&'a Path>,
+    /// Verifying a recorded attempt: the user text of its RECORDED first
+    /// request (integrity-checked). A stage may build the shape that
+    /// attempt was asked for (migrate: whether its candidate holds the
+    /// harness's `src/cmem.rs`).
+    pub(crate) recorded_first_user: Option<&'a str>,
 }
 
 /// "No features": what a replay of an attempt recorded without them (or
@@ -1658,6 +1663,10 @@ impl Run<'_> {
                         features: self.features,
                         reply: &response.text,
                         recorded_candidate: recorded_candidate.as_deref(),
+                        recorded_first_user: self
+                            .verifying
+                            .and(self.recorded_pairs.first())
+                            .map(|(request, _)| request.user.as_str()),
                     };
                     let judged = stage.judge(&ctx, &files, record)?;
                     wrote_candidate |= judged.wrote_candidate;

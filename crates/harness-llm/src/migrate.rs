@@ -88,22 +88,34 @@ pub const CANDIDATE_LIB_RS_WITH_SYS: &str = "#![deny(unsafe_code)]\n\
 /// with unsafe code forbidden in it.
 pub const TABLES_LIB_LINE: &str = "#[forbid(unsafe_code)] mod tables;\n";
 
+/// The line a candidate's `src/lib.rs` has when the candidate holds the
+/// harness-owned [`CMEM_RS`] (the memory grant,
+/// [`harness_core::grants::memory_grant`]): the module over C's allocator,
+/// with unsafe allowed in it alone. After the `mod sys;` line when both
+/// grants hold, before [`TABLES_LIB_LINE`].
+pub const CMEM_LIB_LINE: &str = "#[allow(unsafe_code)] mod cmem;\n";
+
 /// The harness-owned `src/lib.rs` of a candidate: [`CANDIDATE_LIB_RS_WITH_SYS`]
-/// for a unit with the file grant, else [`CANDIDATE_LIB_RS`]; with
+/// for a unit with the file grant, else [`CANDIDATE_LIB_RS`]; then
+/// [`CMEM_LIB_LINE`] for a candidate that holds [`CMEM_RS`] (`cmem`); with
 /// [`TABLES_LIB_LINE`] last for a unit whose C has tables the harness
 /// carries (`tables`). Every other unit's crate is byte for byte what it
-/// was.
-pub fn candidate_lib_rs(file_grant: bool, tables: bool) -> String {
-    let base = if file_grant {
+/// was, and so is a candidate recorded before the memory grant (`cmem`
+/// false: it holds no `src/cmem.rs`).
+pub fn candidate_lib_rs(file_grant: bool, cmem: bool, tables: bool) -> String {
+    let mut out = if file_grant {
         CANDIDATE_LIB_RS_WITH_SYS
     } else {
         CANDIDATE_LIB_RS
-    };
-    if tables {
-        format!("{base}{TABLES_LIB_LINE}")
-    } else {
-        base.to_string()
     }
+    .to_string();
+    if cmem {
+        out.push_str(CMEM_LIB_LINE);
+    }
+    if tables {
+        out.push_str(TABLES_LIB_LINE);
+    }
+    out
 }
 
 /// The path of the harness-owned module in a candidate with the file grant.
@@ -305,6 +317,90 @@ pub fn sys_items() -> Vec<String> {
     out
 }
 
+/// The path of the harness-owned module over C's allocator, in a candidate
+/// of a unit with the memory grant ([`harness_core::grants::memory_grant`]).
+pub const CMEM_PATH: &str = "src/cmem.rs";
+
+/// The harness-owned `src/cmem.rs` of a candidate with the memory grant
+/// (DECISIONS 2026-12-15, "The memory module, proved by hand"): C's
+/// `malloc`, `calloc`, `realloc` and `free` declared once, and safe items
+/// over them for memory that crosses the piece's C interface — a block of
+/// bytes, a value placed in C memory, a C string, the caller's allocator
+/// functions and the list of blocks a call gives back. The same text in
+/// every piece that has it, reviewed and tested once
+/// (`tests/cmem_module.rs` compiles this very file). Like [`SYS_RS`] it is
+/// a text constant: no harness crate compiles it. The public items the
+/// prompt lists are read from it ([`cmem_items`]).
+pub const CMEM_RS: &str = include_str!("harness_files/cmem.rs");
+
+/// The public items of [`CMEM_RS`], as the prompt lists them: each `pub`
+/// item's signature on one line (a function without its body, a type
+/// alias, a struct by its name, a constant by its name and type; an item
+/// of an `impl` named with its type, as `Block::new`), then ` — ` and the
+/// first line of its doc comment. Read from the constant itself, so the
+/// prompt cannot drift from the module.
+pub fn cmem_items() -> Vec<String> {
+    let lines: Vec<&str> = CMEM_RS.lines().collect();
+    let mut out = Vec::new();
+    let mut within: Option<&str> = None;
+    for (at, line) in lines.iter().enumerate() {
+        if let Some(rest) = line.strip_prefix("impl ") {
+            within = rest.strip_suffix(" {");
+            continue;
+        }
+        if *line == "}" {
+            within = None;
+            continue;
+        }
+        let (item, owner) = match line.strip_prefix("    ") {
+            Some(inner) if within.is_some() && !inner.starts_with(' ') => (inner, within),
+            Some(_) => continue,
+            None => (*line, None),
+        };
+        let qualified = |name: &str| match owner {
+            Some(ty) => format!("{ty}::{name}"),
+            None => name.to_string(),
+        };
+        let function = ["pub fn ", "pub unsafe fn "]
+            .iter()
+            .find_map(|keyword| item.strip_prefix(keyword).map(|rest| (*keyword, rest)));
+        let signature = if let Some((keyword, rest)) = function {
+            let name_end = rest.find(['(', '<']).unwrap_or(rest.len());
+            format!(
+                "{keyword}{}{}",
+                qualified(&rest[..name_end]),
+                rest[name_end..].trim_end_matches(" {")
+            )
+        } else if let Some(rest) = item.strip_prefix("pub const ") {
+            let declared = rest.split(" = ").next().unwrap_or(rest);
+            let (name, ty) = declared.split_once(": ").unwrap_or((declared, ""));
+            format!("pub const {}: {ty}", qualified(name))
+        } else if item.starts_with("pub type ") {
+            item.trim_end_matches(';').to_string()
+        } else if let Some(rest) = item.strip_prefix("pub struct ") {
+            let name_end = rest.find(['(', ' ', ';', '<']).unwrap_or(rest.len());
+            format!("pub struct {}", &rest[..name_end])
+        } else {
+            continue;
+        };
+        // The first line of the doc comment above it, over any attributes.
+        let mut above = at;
+        while above > 0 && lines[above - 1].trim_start().starts_with("#[") {
+            above -= 1;
+        }
+        let mut first_doc = "";
+        while above > 0 {
+            let Some(doc) = lines[above - 1].trim_start().strip_prefix("///") else {
+                break;
+            };
+            first_doc = doc.trim();
+            above -= 1;
+        }
+        out.push(format!("{signature} — {first_doc}"));
+    }
+    out
+}
+
 /// The fixed system prompt of every executor turn. No per-request text: the
 /// delimiter nonce is stated in the user content's `[C SOURCE]` header.
 /// FROZEN (docs/M4-DESIGN.md R11): recorded attempts replay against it.
@@ -491,6 +587,85 @@ fn files_section(file_calls: &[&str]) -> String {
     out.push_str(FILES_RULES);
     out.push('\n');
     out
+}
+
+/// The first words of the `[MEMORY]` section, before the calls found. A
+/// recorded request holds the section exactly when it has these words after
+/// its header ([`MEMORY_MARKER`]).
+const MEMORY_LEAD: &str =
+    "This unit's C takes memory from C's allocator or gives memory back to it: ";
+
+/// The `[MEMORY]` section's header and first words, as a request shows them:
+/// what tells a recorded attempt asked under the memory grant from one
+/// recorded before it ([`asked_with_cmem`]). The C source a request quotes
+/// is a JSON string literal, so its line breaks never make these lines.
+const MEMORY_MARKER: &str = concat!(
+    "\n[MEMORY]\n",
+    "This unit's C takes memory from C's allocator or gives memory back to it: "
+);
+
+/// The fixed body of the `[MEMORY]` section after the calls found, before
+/// the list of the harness-owned module's items — present ONLY for a unit
+/// with the memory grant ([`harness_core::grants::memory_grant`]), so every
+/// other unit's request is byte for byte what it was. It names the rules of
+/// the frozen system prompt it lifts, as `[FILES]` does.
+const MEMORY_PARAGRAPH: &str = "\
+Your Rust runs inside a C program that shares that one allocator: the C side may release what \
+this unit hands out with C's free() (or a release function of its own) without telling the \
+Rust, and may hand in blocks for this unit to release. So memory that crosses the C interface \
+never comes from Rust's allocator (Box, Vec, String, leak, forget), and its address is never \
+kept in a table: it goes through crate::cmem (src/cmem.rs), a module the harness owns, of items \
+over C's own allocator. Memory that never crosses the interface stays ordinary Rust (Vec, \
+String, Box). The module's public items:";
+
+/// The fixed close of the `[MEMORY]` section, after the module's items.
+const MEMORY_RULES: &str = "\
+Who releases what:
+- A buffer the C allocates and frees within one call is an ordinary Vec, or a cmem::Block of \
+the C's size, which is given back where it drops. If the caller can see the allocator's calls \
+(it installed the functions), every allocation the C makes through them is a cmem::Block from \
+the same cmem::Allocator, in the C's order. Hand a Block out with into_raw where the C returns \
+it, or into_text where the C stores it in a struct as a string. C's realloc is Block::resize.
+- A struct the C allocates and hands out is cmem::place(value, allocator); its char * fields \
+are Cell<cmem::CText>. A caller's string that the C keeps arrives in src/ffi.rs as \
+CText::from_raw(p).
+- src/logic.rs never itself releases memory it reached through the C side (a placed struct, a \
+string in it, a pointer the caller passes in to be freed). Each pub fn that would returns \
+(value, cmem::Released), listing those blocks in the order the C frees them, and its wrapper \
+in src/ffi.rs returns cmem::finish(logic::f(...)). For this unit that lifts two rules: a \
+wrapper may call cmem::finish around its one call into crate::logic and convert a C string \
+with CText::from_raw, and a pub fn of src/logic.rs may return such a pair. The one exception: \
+where the C frees a string field and then allocates again within the same call, use \
+cmem::release_text(&field, allocator) at that place.
+- Never list a block twice. Never list one the C side still holds afterwards (null the field \
+or unlink the item first, as the C does). Never list memory the C does not free (a string the \
+caller still owns).
+- Where the caller can replace the allocator, keep it as one cmem::Allocator for the whole \
+process, in a static behind std::sync::RwLock, never thread_local!.
+The harness writes src/cmem.rs and src/lib.rs (which declares `mod cmem;`) for this unit: \
+never emit them, and never define a module named cmem.";
+
+/// The `[MEMORY]` section of a unit with the memory grant: the calls found
+/// (in the harness's order, [`harness_core::grants::memory_calls`]), the
+/// grant, the module's items read from [`CMEM_RS`] itself, and the rules.
+fn memory_section(memory_calls: &[&str]) -> String {
+    let mut out = format!(
+        "\n[MEMORY]\n{MEMORY_LEAD}{}. {MEMORY_PARAGRAPH}\n",
+        memory_calls.join(", ")
+    );
+    for item in cmem_items() {
+        out.push_str(&format!("- {item}\n"));
+    }
+    out.push_str(MEMORY_RULES);
+    out.push('\n');
+    out
+}
+
+/// Whether a request (its user text) was asked under the memory grant: it
+/// holds the `[MEMORY]` section. An attempt's first request decides the
+/// shape of its candidate for good ([`MigrateStage::judge`]).
+fn asked_with_cmem(user: &str) -> bool {
+    user.contains(MEMORY_MARKER)
 }
 
 /// The fixed body of the `[STREAMS]` section — present ONLY for a unit whose
@@ -907,6 +1082,14 @@ pub fn run_migration(
     } else {
         Vec::new()
     };
+    // The memory grant, gated as the file grant is: never the piece
+    // holding `main`.
+    let memory_calls = if program.is_none() {
+        harness_core::grants::memory_calls(facts, unit)
+    } else {
+        Vec::new()
+    };
+    let memory_grant = !memory_calls.is_empty();
     let pinned = pinned_sections(
         unit,
         &unit_source,
@@ -920,6 +1103,7 @@ pub fn run_migration(
             used_variables: &used.variables,
             helpers: &helpers,
             files: &file_calls,
+            memory: &memory_calls,
             reads: &reads,
             tables: &tables,
             program: program.as_ref().map(|p| p.root.as_str()),
@@ -938,6 +1122,8 @@ pub fn run_migration(
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
+        memory_grant,
+        human_edit_cmem: None,
         tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
         program,
     };
@@ -1114,6 +1300,12 @@ pub struct HumanEdit<'a> {
     pub ffi: &'a str,
     /// The human's note (printable, ≤ [`MAX_HUMAN_NOTE_BYTES`] bytes).
     pub note: Option<&'a str>,
+    /// The edit was made on a crate recorded before the memory grant (its
+    /// `src/lib.rs` is the harness's text without the `mod cmem;` line):
+    /// its candidate is built as that crate was, without `src/cmem.rs`.
+    /// False for every other edit, whose candidate gets the module when the
+    /// unit has the grant.
+    pub recorded_without_cmem: bool,
 }
 
 /// `response_hash` (and the id's last input) of a human attempt:
@@ -1184,6 +1376,7 @@ pub fn record_human_attempt(
         )
     };
     let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
+    let memory_grant = program.is_none() && harness_core::grants::memory_grant(facts, unit);
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let stage = MigrateStage {
         oracle,
@@ -1195,6 +1388,8 @@ pub fn record_human_attempt(
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
+        memory_grant,
+        human_edit_cmem: Some(memory_grant && !edit.recorded_without_cmem),
         tables_rs,
         program,
     };
@@ -1283,6 +1478,7 @@ pub fn record_human_attempt(
         // A hand edit is its two files: no reply around them.
         reply: "",
         recorded_candidate: None,
+        recorded_first_user: None,
     };
     let files = [edit.logic.to_string(), edit.ffi.to_string()];
     let judged = match stage.judge(&ctx, &files, &mut record) {
@@ -1365,6 +1561,18 @@ struct MigrateStage<'a> {
     /// `crate::sys`; the candidate gets [`SYS_RS`] and
     /// [`CANDIDATE_LIB_RS_WITH_SYS`].
     file_grant: bool,
+    /// The unit has the memory grant ([`harness_core::grants::memory_grant`]):
+    /// the screen refuses a reply that writes the harness's `src/cmem.rs`
+    /// or `src/lib.rs` or defines a module named `cmem`, and a NEW attempt's
+    /// candidate gets [`CMEM_RS`] and the `lib.rs` line that declares it.
+    /// An attempt keeps the shape it was asked in: one recorded before the
+    /// grant is judged again without the module ([`MigrateStage::judge`]).
+    memory_grant: bool,
+    /// A hand edit's own shape (`harness override`): `Some(true)` = its
+    /// candidate gets the module, `Some(false)` = it does not (the edit was
+    /// made on a crate recorded before the memory grant, or the unit has no
+    /// grant). `None` for a model's attempt.
+    human_edit_cmem: Option<bool>,
     /// The unit's C has tables the harness carries: the candidate gets this
     /// text as [`TABLES_PATH`] and the `lib.rs` that declares it.
     tables_rs: Option<String>,
@@ -1481,15 +1689,34 @@ impl Stage for MigrateStage<'_> {
                 self.file_grant,
             )
         };
+        // The shape of the attempt: whether its candidate holds the module
+        // over C's allocator. A new attempt of a unit with the grant does;
+        // an attempt keeps the shape its first request was asked in, so one
+        // recorded before the grant is judged again exactly as it was, and
+        // a hand edit keeps the shape of the crate it was made on.
+        let cmem = self.memory_grant
+            && match self.human_edit_cmem {
+                Some(own) => own,
+                None if ctx.verifying => ctx.recorded_first_user.is_some_and(asked_with_cmem),
+                None => true,
+            };
+        let mut harness_files = Vec::new();
         if self.file_grant && emission::emits_sys_file(ctx.reply) {
-            violations.insert(
-                0,
-                format!(
-                    "{SYS_PATH}: the harness owns this file (and src/lib.rs) and writes it \
-                     itself — emit only src/logic.rs and src/ffi.rs, and call crate::sys as it is"
-                ),
-            );
+            harness_files.push(format!(
+                "{SYS_PATH}: the harness owns this file (and src/lib.rs) and writes it \
+                 itself — emit only src/logic.rs and src/ffi.rs, and call crate::sys as it is"
+            ));
         }
+        if cmem && emission::emits_cmem_or_lib_file(ctx.reply) {
+            harness_files.push(format!(
+                "{CMEM_PATH}: the harness owns this file and src/lib.rs and writes them \
+                 itself — emit only src/logic.rs and src/ffi.rs, and call crate::cmem as it is"
+            ));
+        }
+        if cmem {
+            violations.extend(emission::cmem_module_hits(logic, ffi));
+        }
+        violations.splice(0..0, harness_files);
         if !violations.is_empty() {
             let listed: Vec<String> = violations.iter().map(|v| format!("- {v}\n")).collect();
             return Ok(Judged {
@@ -1509,6 +1736,13 @@ impl Stage for MigrateStage<'_> {
         } else {
             Some(SYS_RS.to_string())
         };
+        let cmem_rs = if !cmem {
+            None
+        } else if ctx.verifying {
+            Some(recorded_cmem_rs(ctx.recorded_candidate))
+        } else {
+            Some(CMEM_RS.to_string())
+        };
         let candidate = match &self.program {
             Some(program) => write_program_candidate(
                 ctx.work_dir,
@@ -1525,6 +1759,7 @@ impl Stage for MigrateStage<'_> {
                 logic,
                 ffi,
                 sys_rs.as_deref(),
+                cmem_rs.as_deref(),
                 self.tables_rs.as_deref(),
             )?,
         };
@@ -2170,6 +2405,10 @@ struct OtherCode<'a> {
     /// ([`harness_core::grants::class_calls`]): non-empty for a unit with
     /// the file grant, which gets `[FILES]` instead of `[STDOUT]`.
     files: &'a [&'static str],
+    /// The unit's C calls of C's allocator
+    /// ([`harness_core::grants::memory_calls`]): non-empty for a unit with
+    /// the memory grant, which gets `[MEMORY]`.
+    memory: &'a [&'static str],
     /// The C stream-reading functions the unit's C calls
     /// ([`stream_read_calls`]): non-empty for a unit that gets `[STREAMS]`.
     reads: &'a [&'static str],
@@ -2186,7 +2425,8 @@ struct OtherCode<'a> {
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
 /// `[ABI CONTRACT]`, `[HAZARDS]`, `[ORACLE]`, `[STDOUT]` (only when the C
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
-/// grant), `[STREAMS]` (only when it reads a C stdio stream it is handed),
+/// grant), `[MEMORY]` (only when it calls C's allocator: the memory grant),
+/// `[STREAMS]` (only when it reads a C stdio stream it is handed),
 /// `[TABLES]` (only when its C has tables the harness carries),
 /// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
@@ -2209,6 +2449,7 @@ fn pinned_sections(
         used_variables,
         helpers,
         files,
+        memory,
         reads,
         tables,
         program,
@@ -2270,6 +2511,9 @@ fn pinned_sections(
             "\n[STDOUT]\nThis unit's C calls C stdio output functions: {}.\n{STDOUT_PARAGRAPH}\n",
             stdio.join(", ")
         ));
+    }
+    if !memory.is_empty() {
+        out.push_str(&memory_section(memory));
     }
     if !reads.is_empty() {
         out.push_str(&streams_section(reads, !files.is_empty()));
@@ -2623,15 +2867,18 @@ pub fn candidate_manifest(crate_name: &str) -> String {
 /// ever written through a pre-existing path. A unit with the file grant
 /// (`sys_rs` given: the harness's module, [`SYS_RS`] unless a replay
 /// rebuilds an older one) also gets that module and the `lib.rs` that
-/// declares it; a unit whose C has tables the harness carries (`tables_rs`
-/// given) gets [`TABLES_PATH`] and the `lib.rs` that declares it too; any
-/// other unit's crate is exactly the four files it always was.
+/// declares it; so does a candidate of the memory grant (`cmem_rs` given:
+/// [`CMEM_RS`], or an older text a replay rebuilds); a unit whose C has
+/// tables the harness carries (`tables_rs` given) gets [`TABLES_PATH`] and
+/// the `lib.rs` that declares it too; any other unit's crate is exactly the
+/// four files it always was.
 fn write_candidate(
     work_dir: &Path,
     crate_name: &str,
     logic: &str,
     ffi: &str,
     sys_rs: Option<&str>,
+    cmem_rs: Option<&str>,
     tables_rs: Option<&str>,
 ) -> Result<PathBuf, Error> {
     let file_grant = sys_rs.is_some();
@@ -2639,7 +2886,7 @@ fn write_candidate(
     let src = dir.join("src");
     std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
     let manifest = candidate_manifest(crate_name);
-    let lib_rs = candidate_lib_rs(file_grant, tables_rs.is_some());
+    let lib_rs = candidate_lib_rs(file_grant, cmem_rs.is_some(), tables_rs.is_some());
     for (path, content) in [
         (dir.join("Cargo.toml"), manifest.as_str()),
         (src.join("lib.rs"), lib_rs.as_str()),
@@ -2650,6 +2897,9 @@ fn write_candidate(
     }
     if let Some(sys_rs) = sys_rs {
         write_new(&dir.join(SYS_PATH), sys_rs)?;
+    }
+    if let Some(cmem_rs) = cmem_rs {
+        write_new(&dir.join(CMEM_PATH), cmem_rs)?;
     }
     if let Some(tables_rs) = tables_rs {
         write_new(&dir.join(TABLES_PATH), tables_rs)?;
@@ -2703,18 +2953,44 @@ const PAST_SYS_RS_DIGESTS: &[&str] = &[
 /// edited after the fact is not taken (and the replay then diverges, as an
 /// edited attempt should).
 fn recorded_sys_rs(recorded_candidate: Option<&Path>) -> String {
-    let past = recorded_candidate.and_then(|dir| {
-        let path = dir.join(SYS_PATH);
+    recorded_module(recorded_candidate, SYS_PATH, PAST_SYS_RS_DIGESTS, SYS_RS)
+}
+
+/// The digests (`hash::bytes_hash`) of every text the harness wrote as
+/// `src/cmem.rs` before the current [`CMEM_RS`], oldest first: an attempt
+/// recorded under one of them is replayed on it. Empty while the first
+/// module is the current one; add the outgoing text's digest here whenever
+/// [`CMEM_RS`] changes.
+const PAST_CMEM_RS_DIGESTS: &[&str] = &[];
+
+/// [`recorded_sys_rs`] for the module over C's allocator: the attempt's own
+/// `src/cmem.rs` when it is a text the harness wrote before (its digest is
+/// in [`PAST_CMEM_RS_DIGESTS`]), else the current [`CMEM_RS`]. Asked only
+/// for an attempt whose candidate holds the module (its first request had
+/// `[MEMORY]`); an attempt recorded before the memory grant gets none.
+fn recorded_cmem_rs(recorded_candidate: Option<&Path>) -> String {
+    recorded_module(recorded_candidate, CMEM_PATH, PAST_CMEM_RS_DIGESTS, CMEM_RS)
+}
+
+/// The harness-owned module at `rel` that a replay builds: the recorded
+/// candidate's copy when its digest is one of `past`, else `current`.
+fn recorded_module(
+    recorded_candidate: Option<&Path>,
+    rel: &str,
+    past: &[&str],
+    current: &str,
+) -> String {
+    let recorded = recorded_candidate.and_then(|dir| {
+        let path = dir.join(rel);
         let meta = std::fs::symlink_metadata(&path).ok()?;
         if !meta.file_type().is_file() {
             return None;
         }
         let text = std::fs::read_to_string(&path).ok()?;
-        PAST_SYS_RS_DIGESTS
-            .contains(&hash::bytes_hash(text.as_bytes()).as_str())
+        past.contains(&hash::bytes_hash(text.as_bytes()).as_str())
             .then_some(text)
     });
-    past.unwrap_or_else(|| SYS_RS.to_string())
+    recorded.unwrap_or_else(|| current.to_string())
 }
 
 #[cfg(test)]
@@ -7754,7 +8030,7 @@ int add(int a, int b) { return a + b; }\n";
         std::os::unix::fs::symlink(&outside, &candidate).unwrap();
 
         let written =
-            write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, None, None).unwrap();
+            write_candidate(&first.attempt_dir, "unit_rs", LOGIC, FFI, None, None, None).unwrap();
         assert!(!std::fs::symlink_metadata(&written)
             .unwrap()
             .file_type()
@@ -8226,6 +8502,7 @@ int add(int a, int b) { return a + b; }\n";
             logic,
             ffi: FFI,
             note: Some("hand-fixed the carry"),
+            recorded_without_cmem: false,
         };
         let green_run = record_human_attempt(
             &oracle(vec![green()]),
@@ -8366,6 +8643,7 @@ int add(int a, int b) { return a + b; }\n";
                 logic: OTHER,
                 ffi: FFI,
                 note: Some("two\nlines"),
+                recorded_without_cmem: false,
             },
         )
         .unwrap_err();
@@ -8384,6 +8662,7 @@ int add(int a, int b) { return a + b; }\n";
             logic,
             ffi: FFI,
             note: None,
+            recorded_without_cmem: false,
         };
         let record = |logic: &'static str, verdicts: Vec<Verdict>| {
             record_human_attempt(
@@ -8804,7 +9083,7 @@ int add(int a, int b) { return a + b; }\n";
         let fx = fixture("no-grant-crate");
         let dir = fx.target.root.join("work");
         std::fs::create_dir_all(&dir).unwrap();
-        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, None, None).unwrap();
+        let written = write_candidate(&dir, "unit_rs", LOGIC, FFI, None, None, None).unwrap();
         let mut files = Vec::new();
         list_files(&written, "", &mut files);
         assert_eq!(
@@ -9066,6 +9345,593 @@ int add(int a, int b) { return a + b; }\n";
         let granted = emission::deny_scan_granting(LOGIC, &ffi, &[], &[], true);
         assert_eq!(granted.len(), 1, "{granted:?}");
         assert!(granted[0].contains("foreign `extern"), "{granted:?}");
+    }
+
+    // ---------- the memory grant (DECISIONS 2026-12-15) ----------
+
+    /// A unit whose C takes memory from C's allocator and gives it back:
+    /// the facts give it the memory grant.
+    fn memory_facts(fx: &Fx) -> Facts {
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![
+            call_ref("src/unit.c", "free", false),
+            call_ref("src/unit.c", "malloc", false),
+        ];
+        facts
+    }
+
+    /// The `lib.rs` of a new candidate of a unit with the memory grant alone.
+    fn lib_with_cmem() -> String {
+        format!("{CANDIDATE_LIB_RS}#[allow(unsafe_code)] mod cmem;\n")
+    }
+
+    /// The files of a new candidate of a unit with the memory grant alone.
+    const CMEM_CRATE_FILES: [&str; 5] = [
+        "Cargo.toml",
+        "src/cmem.rs",
+        "src/ffi.rs",
+        "src/lib.rs",
+        "src/logic.rs",
+    ];
+
+    /// The four files every candidate without a grant has.
+    const PLAIN_CRATE_FILES: [&str; 4] = ["Cargo.toml", "src/ffi.rs", "src/lib.rs", "src/logic.rs"];
+
+    /// [`run_under`] with a steer.
+    fn run_steer_under(
+        fx: &Fx,
+        facts: &Facts,
+        provider: &ResolvedProvider,
+        oracle: &FakeOracle,
+        steer: SteerArgs,
+    ) -> Result<MigrationOutcome, Error> {
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 0,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: Some(steer),
+        };
+        run_migration(&params, oracle, &fx.target, facts, &fx.plan, fx.unit(), &[])
+    }
+
+    /// The memory grant in the request: one `[MEMORY]` section after
+    /// `[ORACLE]`, naming the calls in the harness's order and the module's
+    /// items; the candidate gets the module and the `lib.rs` line. A unit
+    /// whose C does not call the allocator has no such section.
+    #[test]
+    fn a_unit_whose_c_calls_the_allocator_is_granted_memory_and_the_module() {
+        let fx = fixture("memory-grant");
+        let facts = memory_facts(&fx);
+        let (outcome, requests, fake) = run_under(&fx, &facts, vec![good()], vec![green()], 0);
+        let outcome = outcome.unwrap();
+        assert_eq!(results(&outcome.record), [("translate", "green")]);
+        check_prompt_fixture_named("migrate-translate-memory.txt", &requests[0]);
+        let user = &requests[0].user;
+        assert_eq!(user.matches("\n[MEMORY]\n").count(), 1, "{user}");
+        assert!(asked_with_cmem(user));
+        assert_eq!(MEMORY_MARKER, format!("\n[MEMORY]\n{MEMORY_LEAD}"));
+        let memory = section(user, "MEMORY");
+        assert!(
+            memory.starts_with(
+                "This unit's C takes memory from C's allocator or gives memory back to it: \
+                 malloc, free. Your Rust runs inside a C program"
+            ),
+            "{memory}"
+        );
+        for item in cmem_items() {
+            assert!(memory.contains(&format!("- {item}\n")), "{item}");
+        }
+        assert!(
+            memory.contains("\nWho releases what:\n- A buffer"),
+            "{memory}"
+        );
+        assert!(
+            memory.ends_with(
+                "The harness writes src/cmem.rs and src/lib.rs (which declares `mod cmem;`) for \
+                 this unit: never emit them, and never define a module named cmem.\n"
+            ),
+            "{memory}"
+        );
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("ORACLE") < at("MEMORY") && at("MEMORY") < at("C SOURCE"));
+        assert_eq!(requests[0].system, SYSTEM_PROMPT);
+        let calls = fake.calls.borrow();
+        assert_eq!(calls[0].files, CMEM_CRATE_FILES);
+        assert_eq!(calls[0].lib_rs, lib_with_cmem());
+        drop(calls);
+        let candidate = outcome.candidate_dir.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(CMEM_PATH)).unwrap(),
+            CMEM_RS
+        );
+
+        // The same unit without allocator calls: no section, no module.
+        let plain = fixture("memory-none");
+        let (outcome, requests, fake) =
+            run_under(&plain, &plain.facts, vec![good()], vec![green()], 0);
+        outcome.unwrap();
+        assert!(!requests[0].user.contains("[MEMORY]"));
+        assert!(!asked_with_cmem(&requests[0].user));
+        assert_eq!(fake.calls.borrow()[0].files, PLAIN_CRATE_FILES);
+        assert_eq!(fake.calls.borrow()[0].lib_rs, CANDIDATE_LIB_RS);
+    }
+
+    /// A unit with both grants: `[FILES]` then `[MEMORY]`, and a crate with
+    /// both modules, `mod sys;` before `mod cmem;`.
+    #[test]
+    fn a_unit_with_both_grants_gets_both_sections_and_both_modules() {
+        let fx = fixture("memory-and-files");
+        let mut facts = file_facts(&fx);
+        facts
+            .refs
+            .push(call_ref("src/unit.c", "strdup$DARWIN", false));
+        facts.refs.push(call_ref("src/unit.c", "calloc", false));
+        let logic = "use crate::sys;\npub fn add(a: i32, b: i32) -> i32 {\n    \
+                     sys::stdout_write(b\"x\");\n    a.wrapping_add(b)\n}\n";
+        let (outcome, requests, fake) =
+            run_under(&fx, &facts, vec![reply(emit(logic, FFI))], vec![green()], 0);
+        let outcome = outcome.unwrap();
+        let user = &requests[0].user;
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("ORACLE") < at("FILES") && at("FILES") < at("MEMORY"));
+        assert!(at("MEMORY") < at("C SOURCE"));
+        assert!(
+            section(user, "MEMORY").starts_with(&format!("{MEMORY_LEAD}calloc, strdup. ")),
+            "{user}"
+        );
+        assert!(!user.contains("[STDOUT]"));
+        let calls = fake.calls.borrow();
+        assert_eq!(
+            calls[0].files,
+            [
+                "Cargo.toml",
+                "src/cmem.rs",
+                "src/ffi.rs",
+                "src/lib.rs",
+                "src/logic.rs",
+                "src/sys.rs"
+            ]
+        );
+        assert_eq!(
+            calls[0].lib_rs,
+            format!("{CANDIDATE_LIB_RS_WITH_SYS}#[allow(unsafe_code)] mod cmem;\n")
+        );
+        let candidate = outcome.candidate_dir.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(SYS_PATH)).unwrap(),
+            SYS_RS
+        );
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(CMEM_PATH)).unwrap(),
+            CMEM_RS
+        );
+    }
+
+    /// `lib.rs` in every combination: the line for the module over C's
+    /// allocator after `mod sys;`, before `mod tables;`; without it, every
+    /// text is what it was.
+    #[test]
+    fn the_lib_rs_of_every_combination() {
+        let head = "#![deny(unsafe_code)]\n#[forbid(unsafe_code)] mod logic;\n\
+                    #[allow(unsafe_code)] mod ffi;\n";
+        let sys = "#[allow(unsafe_code)] mod sys;\n";
+        let cmem = "#[allow(unsafe_code)] mod cmem;\n";
+        let tables = "#[forbid(unsafe_code)] mod tables;\n";
+        assert_eq!(CMEM_LIB_LINE, cmem);
+        for file_grant in [false, true] {
+            for with_cmem in [false, true] {
+                for with_tables in [false, true] {
+                    let mut want = head.to_string();
+                    for (on, line) in [(file_grant, sys), (with_cmem, cmem), (with_tables, tables)]
+                    {
+                        if on {
+                            want.push_str(line);
+                        }
+                    }
+                    assert_eq!(
+                        candidate_lib_rs(file_grant, with_cmem, with_tables),
+                        want,
+                        "{file_grant} {with_cmem} {with_tables}"
+                    );
+                }
+            }
+        }
+        assert_eq!(candidate_lib_rs(false, false, false), CANDIDATE_LIB_RS);
+        assert_eq!(
+            candidate_lib_rs(true, false, false),
+            CANDIDATE_LIB_RS_WITH_SYS
+        );
+    }
+
+    /// The screen for a unit with the memory grant: a reply that brings its
+    /// own `src/cmem.rs` or `src/lib.rs`, or defines a module named `cmem`,
+    /// is refused in words. What `[MEMORY]` allows passes the screen. A unit
+    /// without the grant is screened as it always was.
+    #[test]
+    fn a_memory_unit_is_screened_for_the_harness_files_and_the_module() {
+        let fx = fixture("memory-screen");
+        let facts = memory_facts(&fx);
+        let block = |path: &str, body: &str| {
+            format!(
+                "{}{path}\n```rust\n{body}\n```\n{}\n",
+                emission::render_files(LOGIC, FFI),
+                emission::END_SENTINEL
+            )
+        };
+        let own_module = format!("{LOGIC}mod cmem {{}}\n");
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &facts,
+            vec![
+                reply(emit(&own_module, FFI)),
+                reply(block("src/cmem.rs", "pub fn finish() {}")),
+                reply(block("src/lib.rs", "mod logic;\nmod ffi;")),
+                good(),
+            ],
+            vec![green()],
+            3,
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!(
+            results(&outcome.record),
+            [
+                ("translate", "check"),
+                ("repair", "check"),
+                ("repair", "check"),
+                ("repair", "green")
+            ]
+        );
+        let evidence = section(&requests[1].user, "EVIDENCE");
+        assert!(
+            evidence.contains(
+                "src/logic.rs: `mod cmem` — the harness owns src/cmem.rs and declares it in \
+                 src/lib.rs: call crate::cmem, never define a module of that name"
+            ),
+            "{evidence}"
+        );
+        for turn in [2, 3] {
+            let evidence = section(&requests[turn].user, "EVIDENCE");
+            assert!(
+                evidence.contains(
+                    "src/cmem.rs: the harness owns this file and src/lib.rs and writes them \
+                     itself — emit only src/logic.rs and src/ffi.rs, and call crate::cmem as it is"
+                ),
+                "{evidence}"
+            );
+        }
+        assert_eq!(fake.calls.borrow().len(), 1);
+
+        // What [MEMORY] allows is nothing the screen refuses: a wrapper
+        // around one call into crate::logic, a C string converted, and a
+        // pub fn returning a value with the blocks to give back.
+        let logic = "use crate::cmem::{self, Allocator, CText, Released};\n\
+                     use std::cell::Cell;\n\
+                     pub fn take(s: CText) -> (i32, Released) {\n    \
+                     let mut r = Released::new(Allocator::C);\n    \
+                     r.push(s.as_ptr().cast());\n    (0, r)\n}\n\
+                     pub fn rename(f: &Cell<CText>) {\n    \
+                     cmem::release_text(f, Allocator::C);\n}\n";
+        let ffi = "use crate::cmem::{self, CText};\nuse crate::logic;\n\
+                   #[no_mangle]\npub unsafe extern \"C\" fn take(p: *const core::ffi::c_char) \
+                   -> i32 {\n    cmem::finish(logic::take(CText::from_raw(p)))\n}\n";
+        assert_eq!(
+            emission::deny_scan_naming(logic, ffi, &[], &[], &[], false),
+            Vec::<String>::new()
+        );
+        assert!(emission::cmem_module_hits(logic, ffi).is_empty());
+
+        // Without the grant: a module named cmem and an extra block are
+        // what they always were (the block ignored, the module not refused).
+        let plain = fixture("memory-screen-plain");
+        let (outcome, _, _) = run_under(
+            &plain,
+            &plain.facts,
+            vec![reply(emit(&own_module, FFI))],
+            vec![green()],
+            0,
+        );
+        assert_eq!(results(&outcome.unwrap().record), [("translate", "green")]);
+        assert!(emission::emits_cmem_or_lib_file(&block("src/lib.rs", "")));
+        assert!(emission::emits_cmem_or_lib_file(&block("src/cmem.rs", "")));
+        assert!(!emission::emits_cmem_or_lib_file(&emit(LOGIC, FFI)));
+        assert!(!emission::emits_sys_file(&block("src/cmem.rs", "")));
+    }
+
+    /// The piece holding `main` never has the memory grant, as it never has
+    /// the file grant: its request has no `[MEMORY]` and its crate no module.
+    #[test]
+    fn the_piece_holding_main_never_has_the_memory_grant() {
+        let mut fx = program_fixture("program-memory");
+        fx.facts.refs.push(harness_core::facts::RefRecord {
+            from: "main".into(),
+            file: "src/main.c".into(),
+            to: "malloc".into(),
+            refkind: "call".into(),
+            resolved: false,
+        });
+        assert!(harness_core::grants::memory_grant(&fx.facts, fx.unit()));
+        let (provider, seen) = scripted(
+            "anthropic",
+            false,
+            vec![reply(emit(PROGRAM_LOGIC, PROGRAM_FFI))],
+        );
+        let fake = program_oracle(vec![program_verdict(None)]);
+        let outcome = run_program(&fx, &provider, &fake, 0).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        assert!(!seen.borrow()[0].user.contains("[MEMORY]"));
+        assert!(!fake.calls.borrow()[0]
+            .files
+            .iter()
+            .any(|f| f.contains("cmem")));
+    }
+
+    /// An attempt recorded before the memory grant (its request had no
+    /// `[MEMORY]`, its candidate holds no `src/cmem.rs`) is verified exactly
+    /// as it was: the same record, a candidate without the module, its
+    /// bytes unchanged — only its first request is reported as one HEAD
+    /// would ask differently. An attempt asked under the grant replays
+    /// with the module, conformant.
+    #[test]
+    fn an_attempt_recorded_before_the_memory_grant_replays_as_it_was() {
+        let fx = fixture("memory-old-shape");
+        let memory = memory_facts(&fx);
+        let run = |facts: &Facts, provider: &ResolvedProvider, attempt: Option<&str>| {
+            let params = MigrateParams {
+                requester: None,
+                answer_key: None,
+                provider,
+                model: "m",
+                max_tokens: 4096,
+                max_repairs: 0,
+                traces_dir: &fx.traces,
+                retry: false,
+                attempt,
+                steer: None,
+            };
+            let fake = oracle(vec![green()]);
+            let outcome =
+                run_migration(&params, &fake, &fx.target, facts, &fx.plan, fx.unit(), &[]);
+            (outcome, fake)
+        };
+        // Recorded before: the same unit, by a harness that did not yet
+        // read its allocator calls.
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let (old, _) = run(&fx.facts, &provider, None);
+        let old = old.unwrap();
+        let candidate = old.candidate_dir.clone().unwrap();
+        let mut files = Vec::new();
+        list_files(&candidate.join("src"), "", &mut files);
+        assert_eq!(files, ["ffi.rs", "lib.rs", "logic.rs"]);
+
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&memory, &replay_provider(&fx), Some(&old.record.id));
+        let replayed = replayed.unwrap();
+        assert_eq!(replayed.record, old.record);
+        assert_eq!(
+            replayed.drifted,
+            Some(vec![0]),
+            "HEAD would ask with [MEMORY]"
+        );
+        let calls = fake.calls.borrow();
+        assert_eq!(calls.len(), 1, "the replay was judged");
+        assert_eq!(calls[0].files, PLAIN_CRATE_FILES);
+        assert_eq!(calls[0].lib_rs, CANDIDATE_LIB_RS);
+        drop(calls);
+        assert_eq!(
+            snapshot(&fx.unit_dir()),
+            before,
+            "verification writes nothing"
+        );
+
+        // Asked under the grant: the module, and a conformant replay.
+        let other = LOGIC.replace("a.wrapping_add(b)", "b.wrapping_add(a)");
+        let (provider, _) = handoff(&fx, vec![reply(emit(&other, FFI))]);
+        let (new, fake) = run(&memory, &provider, None);
+        let new = new.unwrap();
+        assert_ne!(new.record.id, old.record.id);
+        assert_eq!(fake.calls.borrow()[0].files, CMEM_CRATE_FILES);
+        let (replayed, fake) = run(&memory, &replay_provider(&fx), Some(&new.record.id));
+        let replayed = replayed.unwrap();
+        assert_eq!(replayed.record, new.record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert_eq!(fake.calls.borrow()[0].files, CMEM_CRATE_FILES);
+        assert_eq!(fake.calls.borrow()[0].lib_rs, lib_with_cmem());
+
+        // The old attempt's crate is still the four files it was.
+        let mut files = Vec::new();
+        list_files(&candidate, "", &mut files);
+        assert!(!files.iter().any(|f| f.contains("cmem")), "{files:?}");
+    }
+
+    /// A steer attempt is a new attempt: from a seed recorded before the
+    /// memory grant (no `src/cmem.rs`), it is asked with `[MEMORY]` and its
+    /// candidate gets the module; the seed's crate is untouched.
+    #[test]
+    fn a_steer_from_a_seed_without_the_module_gets_it() {
+        let fx = fixture("memory-steer");
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let seed = run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let seed_candidate = seed.candidate_dir.clone().unwrap();
+        let seed_bytes = snapshot(&seed_candidate);
+        assert!(!seed_candidate.join(CMEM_PATH).exists());
+
+        let memory = memory_facts(&fx);
+        let (provider, seen) = handoff(&fx, vec![good()]);
+        let fake = oracle(vec![green()]);
+        let steer = SteerArgs {
+            from: &seed.record.id,
+            note: NOTE,
+            note_by: None,
+        };
+        let done = run_steer_under(&fx, &memory, &provider, &fake, steer).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert_eq!(
+            done.record.seeded_from.as_deref(),
+            Some(seed.record.id.as_str())
+        );
+        let user = &seen.borrow()[0].user;
+        assert!(user.contains("[GUIDANCE]\n") && user.contains("\n[MEMORY]\n"));
+        assert_eq!(fake.calls.borrow()[0].files, CMEM_CRATE_FILES);
+        assert_eq!(fake.calls.borrow()[0].lib_rs, lib_with_cmem());
+        assert_eq!(
+            std::fs::read_to_string(done.candidate_dir.unwrap().join(CMEM_PATH)).unwrap(),
+            CMEM_RS
+        );
+        assert_eq!(snapshot(&seed_candidate), seed_bytes);
+    }
+
+    /// A hand edit keeps the shape of the crate it was made on: one made on
+    /// a crate recorded before the memory grant is judged without the
+    /// module, any other gets it.
+    #[test]
+    fn a_hand_edit_keeps_the_shape_of_the_crate_it_was_made_on() {
+        let fx = fixture("memory-human");
+        let memory = memory_facts(&fx);
+        let record = |logic: &str, recorded_without_cmem: bool| {
+            record_human_attempt(
+                &oracle(vec![green()]),
+                &fx.target,
+                &memory,
+                &fx.plan,
+                fx.unit(),
+                &HumanEdit {
+                    logic,
+                    ffi: FFI,
+                    note: None,
+                    recorded_without_cmem,
+                },
+            )
+            .unwrap()
+        };
+        let old = record(LOGIC, true);
+        assert_eq!(old.record.outcome, "green");
+        let candidate = old.candidate_dir.unwrap();
+        let mut files = Vec::new();
+        list_files(&candidate.join("src"), "", &mut files);
+        assert_eq!(files, ["ffi.rs", "lib.rs", "logic.rs"]);
+        assert_eq!(
+            std::fs::read_to_string(candidate.join("src/lib.rs")).unwrap(),
+            CANDIDATE_LIB_RS
+        );
+        let other = LOGIC.replace("a.wrapping_add(b)", "b.wrapping_add(a)");
+        let new = record(&other, false);
+        let candidate = new.candidate_dir.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(CMEM_PATH)).unwrap(),
+            CMEM_RS
+        );
+        assert_eq!(
+            std::fs::read_to_string(candidate.join("src/lib.rs")).unwrap(),
+            lib_with_cmem()
+        );
+    }
+
+    /// Which module a replay builds: no past text yet, so the current one;
+    /// a copy edited after the fact is never taken.
+    #[test]
+    fn a_replay_builds_only_a_cmem_text_the_harness_wrote() {
+        assert!(PAST_CMEM_RS_DIGESTS.is_empty());
+        let dir =
+            std::env::temp_dir().join(format!("harness-llm-cmem-replay-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        assert_eq!(recorded_cmem_rs(None), CMEM_RS);
+        assert_eq!(recorded_cmem_rs(Some(&dir)), CMEM_RS);
+        std::fs::write(dir.join(CMEM_PATH), "pub fn mine() {}\n").unwrap();
+        assert_eq!(recorded_cmem_rs(Some(&dir)), CMEM_RS);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The module's items as the prompt lists them, read from the constant,
+    /// and every item `[MEMORY]` names is one of them.
+    #[test]
+    fn the_cmem_module_lists_its_items_from_its_own_text() {
+        let items = cmem_items();
+        let signatures: Vec<&str> = items
+            .iter()
+            .map(|i| i.split(" — ").next().unwrap())
+            .collect();
+        assert_eq!(
+            signatures,
+            [
+                "pub type AllocFn = unsafe extern \"C\" fn(usize) -> *mut c_void",
+                "pub type FreeFn = unsafe extern \"C\" fn(*mut c_void)",
+                "pub struct Allocator",
+                "pub const Allocator::C: Allocator",
+                "pub fn Allocator::new(alloc: Option<AllocFn>, free_fn: Option<FreeFn>) -> Allocator",
+                "pub fn Allocator::is_c(self) -> bool",
+                "pub struct Block",
+                "pub fn Block::new(len: usize, from: Allocator) -> Option<Block>",
+                "pub fn Block::calloc(count: usize, size: usize) -> Option<Block>",
+                "pub fn Block::len(&self) -> usize",
+                "pub fn Block::bytes(&self) -> &[u8]",
+                "pub fn Block::bytes_mut(&mut self) -> &mut [u8]",
+                "pub fn Block::resize(&mut self, len: usize) -> bool",
+                "pub fn Block::into_raw(self) -> *mut c_void",
+                "pub fn Block::into_text(mut self) -> CText",
+                "pub fn place<T>(value: T, from: Allocator) -> Option<&'static T>",
+                "pub struct CText",
+                "pub const CText::NULL: CText",
+                "pub unsafe fn CText::from_raw(p: *const c_char) -> CText",
+                "pub fn CText::is_null(self) -> bool",
+                "pub fn CText::as_ptr(self) -> *mut c_char",
+                "pub fn CText::to_vec(self) -> Option<Vec<u8>>",
+                "pub fn CText::overwrite(self, bytes: &[u8]) -> bool",
+                "pub struct Released",
+                "pub fn Released::new(from: Allocator) -> Released",
+                "pub fn Released::push(&mut self, block: *mut c_void)",
+                "pub unsafe fn finish<T>(result: (T, Released)) -> T",
+                "pub fn release_text(field: &Cell<CText>, from: Allocator)",
+            ]
+        );
+        // Every item documented, by the first line of its doc comment.
+        assert!(items.iter().all(|i| !i.ends_with(" — ")), "{items:?}");
+        assert_eq!(
+            items[18],
+            "pub unsafe fn CText::from_raw(p: *const c_char) -> CText — A C string the C side \
+             handed in."
+        );
+        // What the section's rules name, the module has.
+        for named in [
+            "cmem::Block",
+            "cmem::Allocator",
+            "into_raw",
+            "into_text",
+            "Block::resize",
+            "cmem::place(value, allocator)",
+            "Cell<cmem::CText>",
+            "CText::from_raw(p)",
+            "(value, cmem::Released)",
+            "cmem::finish(logic::f(...))",
+            "cmem::release_text(&field, allocator)",
+        ] {
+            assert!(MEMORY_RULES.contains(named), "{named}");
+        }
+        for item in [
+            "pub struct Block",
+            "pub struct Allocator",
+            "pub fn Block::into_raw",
+            "pub fn Block::into_text",
+            "pub fn Block::resize",
+            "pub fn place<T>(value: T, from: Allocator)",
+            "pub struct CText",
+            "pub unsafe fn CText::from_raw",
+            "pub struct Released",
+            "pub unsafe fn finish<T>(result: (T, Released)) -> T",
+            "pub fn release_text(field: &Cell<CText>, from: Allocator)",
+        ] {
+            assert!(signatures.iter().any(|s| s.starts_with(item)), "{item}");
+        }
+        // C's allocator declared once, inside the module, and nothing
+        // exported from it.
+        assert_eq!(CMEM_RS.matches("unsafe extern \"C\" {").count(), 1);
+        assert!(!CMEM_RS.contains("#[no_mangle]"));
+        assert!(CMEM_RS.contains("#![allow(dead_code)]"));
     }
 
     /// A unit whose C uses what the rules cannot grant is refused before any
@@ -9423,6 +10289,7 @@ int add(int a, int b) { return a + b; }\n";
             logic: LOGIC,
             ffi: &ffi,
             note: None,
+            recorded_without_cmem: false,
         };
         let fx = fixture("streams-human");
         let green_run = record_human_attempt(

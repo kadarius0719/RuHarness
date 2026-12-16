@@ -18,6 +18,11 @@
 //!   ([`cannot_move_refusal`]). The other classes (`time`, `thread`, `os`,
 //!   `mem`, `signal`) are left exactly as the judge treats them.
 //!
+//! Version 2 of the grants adds the **memory grant** ([`memory_grant`]): a
+//! unit whose C takes memory from C's allocator or gives memory back to it
+//! ([`MEMORY_FNS`]) gets the harness-owned `src/cmem.rs`, items over C's
+//! own allocator, for memory that crosses its C interface.
+//!
 //! And the **stream allowance** of a test program ([`driver_grant`]): a
 //! unit whose C reads a stream it is handed ([`STDIO_STREAM_READ_FNS`]) and
 //! has no file grant gets a test program that makes its streams in memory.
@@ -323,6 +328,38 @@ pub fn file_grant(facts: &Facts, unit: &Unit) -> bool {
     unit_classes(facts, unit).contains("fs")
 }
 
+/// Version 2 of the grants (DECISIONS 2026-12-15, "The memory module,
+/// proved by hand"): C's allocator, in the order the `[MEMORY]` section of
+/// a request names what a unit's C calls. Not a capability class of the
+/// judge ([`CLASSES`]): the judge never refuses them.
+pub const MEMORY_FNS: [&str; 6] = ["malloc", "calloc", "realloc", "free", "strdup", "strndup"];
+
+/// The names of [`MEMORY_FNS`] the unit's C uses, read from the facts as
+/// [`class_calls`] reads its class (the unit's files' unresolved refs, a
+/// `$…` suffix stripped), in that constant's order, each once.
+pub fn memory_calls(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
+    MEMORY_FNS
+        .iter()
+        .copied()
+        .filter(|name| {
+            facts.refs.iter().any(|r| {
+                !r.resolved
+                    && unit.files.contains(&r.file)
+                    && r.to.split('$').next().unwrap_or(&r.to) == *name
+            })
+        })
+        .collect()
+}
+
+/// The memory grant: the unit's C takes memory from C's allocator or gives
+/// memory back to it ([`memory_calls`] is not empty), so its candidate gets
+/// the harness-owned `src/cmem.rs`, items over C's own allocator. As with
+/// the file grant, the piece holding the program's `main` never has it
+/// (its caller decides that, as for [`file_grant`]).
+pub fn memory_grant(facts: &Facts, unit: &Unit) -> bool {
+    !memory_calls(facts, unit).is_empty()
+}
+
 /// The C stream-reading functions, each of which takes a `FILE *`: a unit
 /// whose C calls any of them reads from a stream it is handed. Its Rust may
 /// then declare them in `src/ffi.rs` (harness-llm's `[STREAMS]`), and its
@@ -502,6 +539,62 @@ mod tests {
             &facts(vec![call("src/u.c", "fwrite", false)]),
             &u
         ));
+    }
+
+    #[test]
+    fn the_memory_grant_comes_from_the_units_own_unresolved_allocator_calls() {
+        let u = unit("");
+        assert!(!memory_grant(&facts(Vec::new()), &u));
+        assert!(memory_calls(&facts(Vec::new()), &u).is_empty());
+        // Each name alone gives it.
+        for name in MEMORY_FNS {
+            let f = facts(vec![call("src/u.c", name, false)]);
+            assert!(memory_grant(&f, &u), "{name}");
+            assert_eq!(memory_calls(&f, &u), [name]);
+        }
+        // A `$…` variant counts as its name; a ref that is not a call (C's
+        // `free` stored as a function value) counts too, as for the classes.
+        let suffixed = facts(vec![call("src/u.c", "realloc$DARWIN_EXTSN", false)]);
+        assert_eq!(memory_calls(&suffixed, &u), ["realloc"]);
+        let stored = facts(vec![RefRecord {
+            refkind: "ref".into(),
+            ..call("src/u.c", "free", false)
+        }]);
+        assert_eq!(memory_calls(&stored, &u), ["free"]);
+        // Another file's call, or a project function of that name: nothing.
+        assert!(!memory_grant(
+            &facts(vec![call("src/other.c", "malloc", false)]),
+            &u
+        ));
+        assert!(!memory_grant(
+            &facts(vec![call("src/u.c", "malloc", true)]),
+            &u
+        ));
+        // Neighbours of the allocator are not it.
+        for name in ["mmap", "alloca", "posix_memalign", "memcpy", "strcpy"] {
+            assert!(!memory_grant(
+                &facts(vec![call("src/u.c", name, false)]),
+                &u
+            ));
+        }
+        // In the harness's order, each once, whatever the facts' order.
+        let many = facts(vec![
+            call("src/u.c", "strndup", false),
+            call("src/u.c", "free", false),
+            call("src/u.c", "free", false),
+            call("src/u.c", "strdup", false),
+            call("src/u.c", "calloc", false),
+            call("src/u.c", "malloc", false),
+            call("src/u.c", "realloc", false),
+        ]);
+        assert_eq!(
+            memory_calls(&many, &u),
+            ["malloc", "calloc", "realloc", "free", "strdup", "strndup"]
+        );
+        // Not a capability class of the judge: no class, nothing refused.
+        assert_eq!(libc_class("malloc"), None);
+        assert!(unit_classes(&many, &u).is_empty());
+        assert_eq!(cannot_move_refusal(&many, &u), None);
     }
 
     #[test]
