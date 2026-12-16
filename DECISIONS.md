@@ -6489,5 +6489,42 @@ built with the Rust is run under the sanitizers too (today only the C side is), 
 the request for a test program asks it to release memory in every way the header
 allows. Pieces already accepted stay as they are.
 
+**The narrowed offer, tested the same day.** With the build that asks about state per
+thread only, `--steer-worth-knowing` on the same cJSON piece wrote a note of 610 bytes
+(share the state; leave the way memory is taken, kept and released exactly as it is),
+one Opus answer came from the request alone, and the judge passed it on the first turn
+(try `a-bce791056b8a` in `cjson-steer`). The tool's own line after it was right: the
+revision still keeps memory, and (the model could not finish what was asked under the
+rules: one pool of released nodes stays per thread, since a node's links are `Cell`s
+and sharing them needs an `unsafe impl Sync`) still keeps some state per thread. Then
+the outside check (`cjson-libspike`, now four attempts, `scripts/all.sh`): cJSON's own
+107 public cases pass in every one of 20 repeated runs and one at a time, cJSON_Utils
+10 of 10 on top of it, the print-twice-then-`free()` program finishes. So the fault
+of the two earlier revisions is gone with the request that caused it.
+
+One thing more was measured, because this revision is about threads: a C program of 8
+threads, each parsing, editing, printing and deleting its own documents 3,000 times
+and freeing printed text with plain `free()`, 10 runs each. The C: 10 of 10, 0.058 s.
+The first Rust: 10 of 10, 0.043 s. The revision: 10 of 10, correct every time, and
+1.19 s, twenty times the C: every allocation and lookup queues at the same few
+program-wide locks. With one thread it costs nothing that the tests notice. The judge
+does not measure this (it runs one thread), so the tool now says it: in the cockpit's
+dialog before the revision is asked for ("With several threads at work at once, the
+revision can run slower."), in full on the dialog's card, and on a line after a green
+revision made from the tool's note ("worth weighing: one copy shared by every thread
+sits behind a lock, so a program that works on several threads at once can run slower
+with it"). Not done, and not planned: telling the model how to share (a lock per part,
+or state that needs no lock); the first Rust's per-thread state is a fair answer for a
+library whose callers set its hooks once, and the person chooses.
+
+**The first slice of "own tests", built the same day.** `harness build --to <folder>`
+writes the all-C program (`c/<name>`), the program as it stands (`as-it-stands/<name>`)
+and each Rust piece's static library in link order (`as-it-stands/lib/`), built by the
+same code the real-inputs check builds them with, into a folder outside the project
+under the rules `export --to` follows; it compiles and links only. With it a person
+runs their project's own tests twice, by hand, and compares; the page
+`docs/topics/own-tests.md` says how, with the two findings above as the reason. The
+tool running those tests itself stays to design.
+
 **Revisit when.** The person has answered on the memory module; the own-tests step
 is designed.

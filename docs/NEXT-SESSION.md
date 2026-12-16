@@ -2048,19 +2048,25 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   with plain `free()` (the header allows it) the next block at that address is
   freed in use. The judge's test program releases only through `cJSON_free`, so it
   saw nothing. WHAT FOLLOWS, IN ORDER:
-  (1) BUILT, IN THE GATE AS THIS IS WRITTEN (fb764110 on the branch): the tool no
+  (1) BUILT AND ON MAIN (fb764110): the tool no
   longer asks a model to release memory. The note covers state per thread only
   and tells the model to leave memory as it is; the memory finding ends "The tool
   offers no revision for this yet: under its rules the Rust cannot give memory
   back the way C does."; the hint line ("To ask a model to revise the state kept
   per thread: …") and the cockpit's menu item appear only when something can be
   asked for; `--steer-worth-knowing` on a memory-only piece refuses in plain
-  words; any steered try that stops keeping memory is shown with a caution. STILL
-  TO DO: the real test of the narrowed offer on `cjson-steer` (run
-  `--steer-worth-knowing` again with the new build, an Opus subagent answers from
-  the request alone, judge it, then run cJSON's own 107 cases on the result: the
-  libspike takes one more crate).
-  ALSO IN THAT GATE: `harness verify --made-elsewhere` (58b8a66d: one command
+  words; any steered try that stops keeping memory is shown with a caution. THE
+  NARROWED OFFER WAS THEN TESTED FOR REAL on `cjson-steer` (DECISIONS, same entry,
+  "The narrowed offer"): one Opus answer from the request alone, GREEN on the first
+  turn (try a-bce791056b8a, not promoted), and cJSON's own 107 cases pass on it in
+  all 20 repeated runs, Utils 10/10, the plain-`free()` program finishes (the
+  libspike now holds four attempts). A NEW 8-THREAD TEST (`cjson-libspike/scripts/
+  threads.c`) showed its one cost: correct in 10 of 10 runs, and 20 times slower
+  than the C there (1.19 s against 0.058; the first Rust 0.043), its shared state
+  behind locks. The tool now says so before and after such a revision (the
+  dialog, its card, one `migrate: worth weighing: …` line; `costs`, `costs_short`
+  and `every_cost` in `worth_knowing.rs`).
+  ALSO ON MAIN: `harness verify --made-elsewhere` (58b8a66d: one command
   re-checks every piece a copied project brought, goes on past a failure, one
   summary line; status and adoption name it; a write record that came with a copy
   is no longer shown as written here, and `export` without `--to` refuses it),
@@ -2131,7 +2137,16 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   cmark's `entity_tests.py` tests nothing in this version (0 passed, 0 failed: a
   tool must not read that as a pass); the default test run is only the spec
   commands and `api_test`, the others need a shared-library build.
-  (4) TO DESIGN AFTER (2) AND (3), mine: "run the project's own tests on the Rust"
+  (4) FIRST SLICE BUILT: `harness build --to <folder>` hands over the all-C
+  program (`c/<name>`), the program as it stands (`as-it-stands/<name>`) and each
+  Rust piece's static library in link order (`as-it-stands/lib/`), built by the
+  same code as the real-inputs check (`build_two` in `crates/harness-oracle/src/
+  inputs_check.rs`; the folder rules shared with export in `out_folder.rs`); it
+  runs nothing. The page `docs/topics/own-tests.md` says how to run a project's
+  tests twice with it; the workloads starter file now says to use hard inputs.
+  NOT YET TRIED ON A REAL PROJECT BY HAND: do it on `cmark-speed` (cmark's
+  `spec_tests.py --program`) before telling anyone it is proven.
+  STILL TO DESIGN, mine: "run the project's own tests on the Rust"
   as a step of the journey, the finish line a library needs. What cJSON showed it
   takes: the map already lists the 21 test programs but not that they include the
   C file, nor their data files; the project's build statement (make) does not
