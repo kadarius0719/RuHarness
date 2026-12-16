@@ -2072,7 +2072,26 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   is no longer shown as written here, and `export` without `--to` refuses it),
   and one sentence more in the speed note when a workload is at least five times
   as slow (see (3)).
-  (2) PROVED BY HAND, AND NOW A DECISION FOR THE PERSON (`cjson-memspike/`,
+  (2) THE PERSON SAID "go ahead and build it" (2026-12-15 evening). THE MEMORY
+  MODULE IS BEING BUILT (DECISIONS, last entry, has the design and the order).
+  AT TWO OPUS BUILDERS AS THIS IS WRITTEN, each in its own worktree from 008b4152:
+  (i) the grant from facts (`memory_grant`: the unit's C calls malloc, calloc,
+  realloc, free, strdup or strndup), the module `src/cmem.rs` (`CMEM_RS`, the text
+  of `cjson-memspike/crate/src/cmem.rs`), the `lib.rs` line, the `[MEMORY]` section,
+  the reply screen, old candidates untouched; (ii) the judge's `sanitizers-rust`
+  check for a candidate that holds `src/cmem.rs` (the Rust-linked test program
+  under the sanitizers) and its repair evidence. WHEN THEY REPORT: read both diffs,
+  cherry-pick (both touch `docs/SCHEMAS.md`), gate everything (`$S/gates5.sh m1
+  harness-core harness-llm harness-oracle harness-cli harness-tui harness-mcp`),
+  push. THEN, IN ORDER: the proof on a copy of `cjson-steer` with a hand note
+  (`harness migrate u-cJSON --from a-5043b36fb8c5 --steer "<give memory back
+  through crate::cmem as [MEMORY] says>" …`, an Opus stand-in answers from the
+  request alone, judge, then the libspike's checks on the result: 107 cases x20,
+  Utils, plain `free()`, threads, memory after a large document by counting, time);
+  the offer in "worth knowing" (a builder); the test-program section (a builder);
+  the on-screen line; README, the judge page and the briefing's rule on `unsafe`
+  (mine). NO `leaks`, NO debugger in any of it (briefing, section 7).
+  BEFORE THAT, PROVED BY HAND (`cjson-memspike/`,
   `scripts/all.sh`; DECISIONS.md, last entry, "The memory module"): a Rust cJSON
   under today's rules plus ONE tool-owned module for C's allocator (`cmem.rs`, 303
   lines) passes the judge's test program (plain and under the sanitizers), cJSON's

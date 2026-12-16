@@ -130,6 +130,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-13 — **The program's start in Rust: the design** — the piece holding `main` becomes a piece like any other whose crate is the program and whose judge is the whole program; what the harness owns, what the model writes, when it may move, and what is left
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
+- 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6555,3 +6556,60 @@ That is what a memory module would need, and it is still not built.
 
 **Revisit when.** The person has answered on the memory module; the own-tests step
 is designed.
+
+## 2026-12-15 — The memory module is built: a piece whose C uses C's allocator may give memory back through it
+
+**Decided by the person** (evening, after reading the trade-off in the entry above: the
+word `unsafe` stays out of the model's code, but whether a release is right is decided
+there and only running shows it): "go ahead and build it".
+
+**What is built** (in three parts; the first two at builders as this is written):
+
+1. *Who gets it.* A unit whose C calls C's allocator, read from the scan's facts as
+   the file grant reads its calls: `malloc`, `calloc`, `realloc`, `free`, `strdup`,
+   `strndup` (`harness_core::grants::memory_grant`). The scan cannot tell whether the
+   memory crosses the piece's interface, so the rule is the wider one and the request
+   says what the module is for: memory that crosses goes through it, everything else
+   stays ordinary Rust. The piece holding `main` never has it, as with files.
+2. *What a granted piece's new attempt gets.* The harness-owned `src/cmem.rs` (the
+   text proved by hand, 303 lines over C's `malloc`, `calloc`, `realloc`, `free`:
+   `Allocator`, `Block`, `place`, `CText`, `Released`, `finish`, `release_text`), one
+   more line in the harness-owned `src/lib.rs`, and a `[MEMORY]` section in the
+   request, which lifts two rules for that unit (a wrapper may return
+   `cmem::finish(logic::f(...))`; a `pub fn` may return `(value, cmem::Released)`).
+3. *What the judge adds.* For a candidate that holds `src/cmem.rs`, one more check,
+   `sanitizers-rust`: the same test program on the same inputs, linked with the Rust,
+   built with the sanitizers. AddressSanitizer replaces the allocator for the whole
+   process, so a block given back twice, used after its release, or never from C's
+   allocator is caught although the Rust itself is not instrumented. A failure goes
+   back to the model in its repair turn. Leaks are not reported (macOS cannot; kept
+   the same elsewhere for now).
+
+**Accepted pieces stay as they are.** The module goes to NEW attempts only (a first
+translation, a revision). An attempt recorded before has no `src/cmem.rs`: it is
+verified, replayed, promoted and hand-edited exactly as before, its bytes unchanged,
+and it gets no new check.
+
+**Rejected.** *Asking the person per piece* whether it may have the module: a question
+a person who is not a programmer cannot answer, and one more press on every piece.
+*A narrower rule* ("only when memory crosses the interface"): the scan cannot see it;
+guessing wrong leaves a piece with no way to give memory back. *The older boundary
+check as the witness*: tried the same day, it cannot run on most real pieces (entry
+above). *Letting `logic.rs` call `free` itself*: the proof's shape, where `logic.rs`
+lists what to give back and only the shim carries it out, made two of ten planted
+mistakes impossible to compile.
+
+**Not built yet, in order.** (a) The offer: on an accepted piece whose Rust keeps
+memory and whose C has the grant, "worth knowing" should offer the revision again
+(today it says the tool offers none), with a note that asks for memory to be given
+back through the module. (b) The test program: for a granted unit, ask it to release
+what the unit hands out in every way the header allows (plain `free()` included). (c)
+Saying it on screen: a piece whose Rust uses the module says so where "worth knowing"
+is said, so the trade-off stays visible piece by piece. (d) A switch to refuse the
+module for a whole project: not planned until someone asks. (e) The proof with the
+tool's own words: cJSON revised from the request alone, judged, then its own 107
+cases, the plain-`free()` program, the thread test, memory after a large document,
+and its time beside the C.
+
+**Revisit when** (e) has run: if a model cannot produce a correct cJSON from the
+`[MEMORY]` section alone, the section is what to change first, not the module.
