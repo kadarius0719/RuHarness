@@ -1073,7 +1073,10 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   by legacy mangling; libc names incl. process control: `kill raise ptrace sigaction
   signal getppid _exit …`) unless the C unit's own unresolved calls use that class;
   no `asm!`/`global_asm!`/`naked_asm!` anywhere in `src/`. `std::thread::local` is
-  exempt (`thread_local!`). No candidate member found → fails closed.
+  exempt (`thread_local!`), and *since 2026-12-16* so is exactly `std::process::abort`, for
+  every piece: it ends the process, which any Rust already does by panicking under
+  `panic = "abort"`; whether it aborts where the C does is the differential check's
+  business. No candidate member found → fails closed.
 - **`driver-shape`** (the driver is target-owned or model-written): compiled alone,
   its object defines exactly `main`; its undefined symbols ⊆ unit symbols ∪ the unit's
   exported variables (2026-12-08: the test program may use them as the program's own code

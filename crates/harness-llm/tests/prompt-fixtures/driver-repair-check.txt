@@ -72,7 +72,7 @@ int main(void) {
 ```
 
 [FAILURE CLASS]
-check — the driver breaks a shape rule of the [DRIVER CONTRACT] (its includes, macros, identifiers, external symbols, library calls, or how it uses unit symbols), so it was not run
+check — the driver breaks a shape rule of the DRIVER CONTRACT (its includes, macros, identifiers, external symbols, library calls, or how it uses unit symbols), so it was not run
 
 [EVIDENCE]
 check `driver-shape` failed:

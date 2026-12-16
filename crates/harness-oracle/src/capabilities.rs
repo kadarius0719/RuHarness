@@ -115,8 +115,44 @@ fn is_runtime_name(name: &str) -> bool {
     name.starts_with("ruharness_") || name.starts_with("__sanitizer_cov_")
 }
 
+/// Whether `normalized` is exactly `std::process::abort`, in the legacy
+/// mangling (`_ZN3std7process5abort17h<16 hex>E`, an LLVM `.suffix`
+/// allowed) or in v0 (`_RNvNtC[s<disambiguator>_]3std7process5abort`, a
+/// `.`/`$` vendor suffix allowed). Nothing else of `std::process` is: not
+/// `exit`, `id` or `Command`, and not a look-alike such as `abort_all`
+/// (`9abort_all` in either mangling).
+fn is_process_abort(normalized: &str) -> bool {
+    let suffix_ok = |rest: &str| rest.is_empty() || rest.starts_with(['.', '$']);
+    if let Some(hash) = normalized.strip_prefix("_ZN3std7process5abort17h") {
+        return hash.len() >= 17
+            && hash.as_bytes()[..16].iter().all(u8::is_ascii_hexdigit)
+            && hash.as_bytes()[16] == b'E'
+            && suffix_ok(&hash[17..]);
+    }
+    let Some(rest) = normalized.strip_prefix("_RNvNtC") else {
+        return false;
+    };
+    let rest = match rest.strip_prefix('s') {
+        Some(dis) => match dis.split_once('_') {
+            Some((d, after)) if d.chars().all(|c| c.is_ascii_alphanumeric()) => after,
+            _ => return false,
+        },
+        None => rest,
+    };
+    rest.strip_prefix("3std7process5abort")
+        .is_some_and(suffix_ok)
+}
+
 /// The class of a Rust-mangled std path, if it is a capability module.
+///
+/// `std::process::abort` is in no class, for every piece: it ends the
+/// process, which any Rust already does by panicking under
+/// `panic = "abort"`, so a piece gains nothing by it; whether it aborts
+/// where the C does is the differential check's business, not this one's.
 fn std_class(normalized: &str) -> Option<&'static str> {
+    if is_process_abort(normalized) {
+        return None;
+    }
     let legacy = normalized.strip_prefix("_ZN3std");
     for class in CLASSES {
         let Some(module) = class.std_module else {
@@ -751,6 +787,58 @@ mod tests {
                 .expect("runs");
         assert!(!check.passed, "{}", check.detail);
         assert!(check.detail.contains("(time)"), "{}", check.detail);
+
+        // `std::process::abort` is in no class: green with nothing granted.
+        let aborts = candidate(
+            &bench,
+            "aborts_rs",
+            "pub fn add(a: i32, b: i32) -> i32 {\n    a.wrapping_add(b)\n}\n",
+            "#[no_mangle]\npub extern \"C\" fn unit_add(a: i32, b: i32) -> i32 {\n    \
+             if a == i32::MIN {\n        std::process::abort();\n    }\n    \
+             crate::logic::add(a, b)\n}\n",
+        );
+        let lib = bench.build(&aborts);
+        let check =
+            capabilities_check(bench.runner(), &lib, &aborts, &none, &ProgramFns::default())
+                .expect("runs");
+        assert!(check.passed, "{}", check.detail);
+    }
+
+    /// `std::process::abort` is in no class, in either mangling (names as
+    /// the toolchain gave them, 2026-12-16: the legacy one is what a
+    /// candidate's staticlib needs from std; std ships legacy-mangled, so
+    /// the v0 shape is from a module `process` with a fn `abort` built with
+    /// `-C symbol-mangling-version=v0`, its crate segment read as `3std`).
+    /// Everything else of `std::process` stays `process`.
+    #[test]
+    fn std_process_abort_is_in_no_class_and_nothing_else_of_process_is() {
+        for abort in [
+            "_ZN3std7process5abort17hd520a7101c5fdc83E",
+            "_ZN3std7process5abort17hd520a7101c5fdc83E.llvm.123",
+            "_RNvNtCs1I0J2dNgGkT_3std7process5abort",
+            "_RNvNtC3std7process5abort",
+        ] {
+            assert!(is_process_abort(abort), "{abort}");
+            assert_eq!(std_class(abort), None, "{abort}");
+        }
+        for other in [
+            "_ZN3std7process4exit17h0dabe4f5f6de9a0cE",
+            "_ZN3std3sys7process4unix6common7Command3new17hd0b854c5bb2c218dE",
+            "_ZN3std7process7Command3new17h0123456789abcdefE",
+            "_ZN3std7process2id17h0123456789abcdefE",
+            "_ZN3std7process9abort_all17h0123456789abcdefE",
+            "_ZN3std7process5abort5inner17h0123456789abcdefE",
+            "_RNvNtCs1I0J2dNgGkT_3std7process4exit",
+            "_RNvNtCs1I0J2dNgGkT_3std7process9abort_all",
+            "_RNvNtNtCs1I0J2dNgGkT_3std7process5abort5inner",
+        ] {
+            assert!(!is_process_abort(other), "{other}");
+            assert_eq!(std_class(other), Some("process"), "{other}");
+        }
+        // The same path in another crate is not std's.
+        assert!(!is_process_abort(
+            "_RNvNtCs1I0J2dNgGkT_11abort_probe7process5abort"
+        ));
     }
 
     /// Design B §B.8: a candidate that re-protects memory (here `mprotect`

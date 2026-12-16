@@ -686,7 +686,7 @@ fn explanation(class: &str, validation: &DriverValidation) -> &'static str {
         }
         ("crash-timeout", _) => "the driver built, but a run did not finish within the time limit",
         (_, Some("driver-shape")) => {
-            "the driver breaks a shape rule of the [DRIVER CONTRACT] (its includes, macros, \
+            "the driver breaks a shape rule of the DRIVER CONTRACT (its includes, macros, \
              identifiers, external symbols, library calls, or how it uses unit symbols), so it \
              was not run"
         }

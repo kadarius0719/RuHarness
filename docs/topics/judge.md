@@ -11,7 +11,7 @@ The judge (the files call it the oracle) is the part of RuHarness that decides w
 | On screen | What it asks |
 |---|---|
 | `symbol-set` | Does the Rust offer exactly the functions the C unit did, and nothing extra? |
-| `capabilities` | Does the Rust use no more of the computer than its C did? Files, other programs, the network, the environment or the clock only where its C uses them. |
+| `capabilities` | Does the Rust use no more of the computer than its C did? Files, other programs, the network, the environment or the clock only where its C uses them. Ending the process with `std::process::abort` (where the C calls `abort()`) is always allowed: a panic ends it too, and whether it ends where the C does is the comparison's business. |
 | `driver-shape` | Is the driver (the unit's test program) still calling only the unit and harmless standard functions? |
 | `rust-build` | Does the Rust compile? It appears only when it does not, and is then the only check. |
 | `differential-driver` | Does every output of the driver match, C against Rust, byte for byte? |
