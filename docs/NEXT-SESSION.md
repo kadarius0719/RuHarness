@@ -2082,41 +2082,66 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   THE JUDGE FIX IS ON MAIN (31cc6b13, gate `j1` clean: oracle 631, cli 205): the
   symbol-set check took a private Rust static that LLVM split and renamed
   (`…E.0.llvm.<n>`) for an exported name and sent a correct answer back.
-  LOCAL, NOT PUSHED AS THIS IS WRITTEN (2026-12-16 morning): e00e4c8a and 20af898a,
-  a third kind of "worth knowing" note, `Kind::ReleasesMemory`: a piece whose crate
-  holds the module and whose Rust calls `cmem::finish(` or `release_text(` says
-  "gives memory back itself, which the compiler cannot check" on its line, its
-  card, the command line and the export README; information only (no revision,
-  the item is not listed for it alone; the closing sentence stands right after
-  the notes it is about). Gate `$S/gates5.sh k1 harness-core harness-cli
-  harness-tui harness-mcp` is running: PUSH WHEN CLEAN, then refresh
-  `ruharness-bin`.
+  ON MAIN SINCE 2026-12-16 MORNING (adf8a70a; gate `k1`: core 409, cli 206, tui
+  894, mcp 99): a third kind of "worth knowing" note, `Kind::ReleasesMemory`: a
+  piece whose crate holds the module and whose Rust calls `cmem::finish(` or
+  `release_text(` says "gives memory back itself, which the compiler cannot check"
+  on its line, its card, the command line and the export README; information only
+  (no revision, the item is not listed for it alone; the closing sentence stands
+  right after the notes it is about).
   THE SECOND LIBRARY (scratch `cmark-speed`, a new try of `u-cmark` with
   `migrate --retry --no-promote`, an Opus stand-in from the request alone, try
   `a-9b8924d1ccfb`): GREEN ON THE FIRST TURN incl. `sanitizers-rust`. AND A GAP:
-  that piece IS an allocator table (`{xcalloc, xrealloc, free}`), and the module
-  has nothing to resize a block the C side hands in, nor C's `free` by address;
-  the answer went around it (`std::alloc::System.realloc` with a made-up layout,
-  as the piece's accepted Rust already does) and its `free` allocates a list per
-  call. A TRIAL SECOND VERSION OF THE MODULE is in scratch
-  (`cjson-memproof/variants/cmem-v2.rs`: `Released` with 4 blocks in place and
-  the rest in pieces of 510; `CText::len`, `eq_bytes`, `read_into`; `C_MALLOC`,
-  `C_FREE`, `resize_raw`), BEING MEASURED on cJSON by the experimenter (variants
-  `mem2-c`: the module alone; `mem2-d`: plus the hot `to_vec` calls replaced;
-  "Round 5" in `results/summary.txt`). DECIDE THE MODULE'S SECOND VERSION FROM
-  THOSE NUMBERS, then brief a builder: the module's text (the outgoing digest
-  into `PAST_CMEM_RS_DIGESTS`), the `[MEMORY]` rules (a wrapper's `resize_raw`,
-  the table's `C_FREE`, "never reach the allocator through std::alloc" and the
-  reply screen refusing it on a granted piece), fixtures; then both proofs again.
-  ALSO RUNNING: an Opus stand-in writes a new test program for cJSON under
-  `[DRIVER MEMORY]` (scratch `cjson-mem`, `gen-driver u-cJSON --retry`, request
-  `driver-traces/b573e8ad`): when it reports, re-run the same command, READ the
-  program, and check it tells the first Rust (takes its memory elsewhere) from
-  the second.
-  WHAT THE REQUEST DOES NOT SAY (found by the cmark stand-in, not fixed): how C's
-  `abort()` is written (`std::process` is refused; models silence the panic hook
-  and panic), and where a `static` C function used as a callback goes (models put
-  a private `unsafe extern "C" fn` in `src/ffi.rs`).
+  that piece IS an allocator table (`{xcalloc, xrealloc, free}`), and the first
+  module had nothing to resize a block the C side hands in, nor C's `free` by
+  address; the answer went around it (`std::alloc::System.realloc` with a made-up
+  layout, as the piece's accepted Rust already does).
+  THE MODULE'S SECOND VERSION (DECISIONS, the section "The second library, and the
+  module's second version"; measured first on cJSON in `cjson-memproof`, "Round 5":
+  peak 1.46 -> 1.11 times the C's after 20 documents, 1.03 after 100, same time):
+  `Released` with 4 blocks in place and the rest in pieces of 510; `CText::len`,
+  `eq_bytes`, `read_into`; `C_MALLOC`, `C_FREE`, `resize_raw`; three rule lines in
+  `[MEMORY]`; the reply screen refuses `std::alloc`, `core::alloc`, `alloc::alloc`
+  (grouped imports too) on a try whose FIRST request carried the new rule line
+  (`RUST_ALLOCATOR_RULE`, `asked_with_rust_allocator_rule`; older tries replay as
+  recorded); the first text kept by digest (`PAST_CMEM_RS_DIGESTS`,
+  `is_harness_cmem_rs`, fixture `tests/fixtures/cmem-first.rs`). AND `[DRIVER
+  MEMORY]` now asks for null releases counted and an allocator that fails at its
+  Nth call (below). LOCAL AS THIS IS WRITTEN: fcae3644, 2294a934, 6c27c04f,
+  30ed9985; gate `$S/gates5.sh m3` (all six crates) is running: PUSH WHEN CLEAN,
+  refresh `ruharness-bin`, then THE PROOFS AGAIN with that build, each an Opus
+  stand-in from the request alone: (1) cmark's `u-cmark` in `cmark-speed`
+  (expect `cmem::resize_raw` and `cmem::C_FREE`, no `std::alloc`); (2) cJSON in
+  `cjson-mem2` (a new try), then its outside checks in `cjson-memproof` (peak,
+  time, trace); (3) a new test program for cJSON in `cjson-mem` (`gen-driver
+  u-cJSON --retry`), then the experimenter runs it against `mem` (which skips a
+  `free(NULL)` on an out-of-memory path: it must now differ) and `mem2` (must
+  not).
+  THE GENERATED TEST PROGRAM, READ (scratch `cjson-mem`, `gen-driver u-cJSON
+  --retry`, try `d-0c7a37973f73`, promoted there; 778 lines): green on the second
+  turn (the first hung: `cJSON_Compare` on a 1000-deep tree of objects compares
+  every member twice per level and never ends; the stand-in found it from the
+  time-out's evidence, "just enough"). It installs counting functions in five
+  set-ups and hands the library blocks of its own. Outside
+  (`cjson-memproof`, "Round 6"): the OLDER program gives the same output for the
+  C and every Rust; the NEW one tells the first Rust (it keeps memory in its own
+  tables) from the C in 14 lines (and that Rust crashes in half its runs), passes
+  both module answers, and cannot see the skipped `free(NULL)`: its allocator
+  never fails. Hence the new rule. In the scratch copy the judge says the same:
+  `verify` of the first Rust with the new program is RED at `differential-driver`.
+  FOUND ON THE WAY, NOT FIXED: (i) a test program that runs out of time shows
+  only whole 4096-byte blocks of its output, so the last line seen is up to a
+  block before the place it hung (the words are in `harness-oracle/src/exec.rs`
+  and parsed in `harness-llm/src/trajectory.rs`; saying "its output arrives in
+  blocks of 4096 bytes" would do, or asking the test program for line-buffered
+  output in the contract); (ii) the request does not say how C's `abort()` is
+  written (`std::process` is refused; models silence the panic hook and panic),
+  nor where a `static` C function used as a callback goes (models put a private
+  `unsafe extern "C" fn` in `src/ffi.rs`); (iii) a symbol the test program "must
+  call" that no header declares (`cJSON_Duplicate_rec`) collides with "include
+  only the unit's headers" and "implicit declarations are errors"; (iv) the disk
+  is 97 % full (27 GB free): the agents' `target` folders are the person's to
+  clear.
   THE SECOND PROOF (scratch `cjson-mem2`, try `a-825e46041fdf`, build `mem-bin3/`):
   `harness migrate u-cJSON --steer-worth-knowing` (the tool's own note, both kinds
   asked), another Opus stand-in from the request alone: GREEN ON THE FIRST TURN
@@ -2158,9 +2183,9 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   TWO POSSIBLE IMPROVEMENTS OF THE MODULE, NOT BUILT (measure first, on
   `cjson-memproof`): the list kept in small pieces; a read of a C string without
   a copy.
-  NEXT, IN ORDER: (a) the module's second version (above); (b) the generated
-  test program read (above), before asking for a failing allocator; (c) small:
-  the revision dialog floats one column inside the frame,
+  NEXT, IN ORDER: (a) push the second version and run the three proofs (above);
+  (b) the four things found on the way (above), smallest first; (c) small: the
+  revision dialog floats one column inside the frame,
   so a letter of the view behind shows beside its border at 80 columns (a "p" in
   the drawings). The README rows are written. NO `leaks`, NO debugger in any of
   it (briefing, section 7).
