@@ -8,7 +8,10 @@
 
 #![allow(unsafe_code)]
 
+// The candidate's text, as the harness writes it: a candidate is built by
+// cargo alone, never under this workspace's rustfmt or clippy.
 #[rustfmt::skip]
+#[allow(clippy::manual_is_multiple_of)]
 #[path = "../src/harness_files/cmem.rs"]
 mod cmem;
 

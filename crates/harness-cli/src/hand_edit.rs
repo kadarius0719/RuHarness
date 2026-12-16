@@ -448,7 +448,8 @@ mod tests {
         let old_lib = harness_llm::candidate_lib_rs(false, false, false);
         let new_lib = harness_llm::candidate_lib_rs(false, true, false);
         let two = [("logic.rs", "x"), ("ffi.rs", "y")];
-        let cases: [(&str, Vec<(&str, &str)>, EditEntries); 5] = [
+        type Files<'a> = Vec<(&'a str, &'a str)>;
+        let cases: [(&str, Files, EditEntries); 5] = [
             ("two-files", two.to_vec(), EditEntries::default()),
             (
                 "old-crate",
