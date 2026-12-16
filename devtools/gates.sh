@@ -9,7 +9,8 @@
 #   CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 nice -n 10 devtools/gates.sh m1 <crates...>
 # A clean run reads: `fmt exit 0`, `clippy exit 0`, `build exit 0`, then per
 # crate `exit 0; not-ok results 0; FAILED lines 0; passed N`, and last
-# `guide pass lines: 1`. Never run two of these in one checkout at once.
+# `guide pass lines: 1` and `kickoff lines: N (limit 150)` with N at most 150.
+# Never run two of these in one checkout at once.
 tag=$1; shift
 out=target/gates
 mkdir -p $out
@@ -24,3 +25,4 @@ for c in "$@"; do
   echo "$c: exit $rc; not-ok results $notok; FAILED lines $failed; passed $passed"
 done
 echo "guide pass lines: $(python3 -I devtools/guide/gates.py docs/TESTING-GUIDE.md 2>&1 | grep -c 'ALL GATES PASS 0')"
+echo "kickoff lines: $(wc -l < docs/NEXT-SESSION.md | tr -d ' ') (limit 150)"

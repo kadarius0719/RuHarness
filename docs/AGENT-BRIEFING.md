@@ -255,6 +255,8 @@ The state-backend spike (§14.1) is one instance of a general rule: **every majo
 
 Frontier-model tokens are the scarcest resource in this project. The harness is designed so the top tier is spent only where it changes outcomes.
 
+This section and principle 9 describe how the harness routes ITS model calls on a migration. Which model a session working on this repository gives its own helpers is not decided here: `CLAUDE.md` says it (Opus for everything handed off), and it wins.
+
 ### 16.1 Task tiers
 - **Tier 0 — no LLM:** scanning, graph queries, detectors, ABI checks, diffing, GC, formatting. If a script can do it, a script does it (§2.3). This is the biggest budget lever in the design.
 - **Tier 1 — small/cheap (Haiku-class or local model):** oracle-log summarization, transcript condensation, commit messages, formatting detector findings.

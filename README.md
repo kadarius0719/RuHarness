@@ -330,7 +330,7 @@ docs/                   FIRST-HOUR.md (the one-hour start), topics/ (eight short
                         SCHEMAS.md (normative ledger schemas), TESTING-GUIDE.md, TUTORIAL.md,
                         AGENT-BRIEFING.md; designs: TUI, CHAT-PANE, MCP, CLI-HARDENING, FEATURES,
                         FEATURES-PROBE-REDESIGN, PERF, PROJECT-MAP (+ -INVESTIGATION),
-                        ORACLE-HARDENING, REPLAY, M4, COCKPIT-WRAPPER; NEXT-SESSION.md; reviews/;
+                        ORACLE-HARDENING, REPLAY, M4, COCKPIT-WRAPPER; NEXT-SESSION.md; reviews/; history/;
                         README.md (what every document is for, current or history)
 providers.example.toml  example provider profiles (user-level; never read from a target)
 targets/tractor/        TRACTOR B01 suite: suite.toml, corpus.lock, cases/, heldout/, scores.json,

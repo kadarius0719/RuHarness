@@ -3,7 +3,8 @@
 1. Read `docs/AGENT-BRIEFING.md` whole: the mission, the architecture, the engineering standards
    and the rules. It is the brief every session works under.
 2. Then `docs/NEXT-SESSION.md`, the kickoff: where the last session stopped and the work, in
-   order. It is the current plan; no other file holds one.
+   order. It is the current plan; no other file holds one. It is one page, at most 150 lines:
+   a session that adds a line cuts one, and finished work goes to `DECISIONS.md`.
 3. `DECISIONS.md`'s last entries hold what was decided and why (its index at the top finds older
    ones).
 
@@ -13,9 +14,14 @@ Rules that are never skipped, whatever the task:
 - No cloud API keys here: model calls go through the `external` hand-off. Answer hand-offs with
   plain Agent subagents, never Workflow agents. Set `--model` to the model that actually answers.
 - Never download anything (a model, a C project, a crate) without asking first.
+- Nothing that attaches to another process on the person's computer: no debugger and no process
+  inspector (`lldb`, `leaks`, `sample`, `heap`, `vmmap`, `atos`, `dtrace`). macOS would ask the
+  person for their password (it did, 2026-12-15). Say so in every brief that hands off an
+  experiment; a crash is understood from the source, the exit status and prints.
 - Vet every crate before adding it (maintenance, advisories, weight). No bloat, no dead crates.
 - Report in plain words: no review codes (M1, N4, …). The person wants to learn from what is said.
 - Solo developer: commit to `main` and push at each milestone, no pull requests, never force-push.
+- Before a push that changes code: `devtools/gates.sh` (its header says how), every line read.
 - Before a large multi-agent workflow late in a session, check the plan's usage and say what it
   will roughly cost.
 - Models (the person, 2026-10-07; sharpened 2026-11-11): the main session may run on Fable;
