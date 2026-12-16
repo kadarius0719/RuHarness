@@ -17,6 +17,7 @@ pub fn check_words(name: &str) -> String {
         "rust-build" => "the Rust builds".into(),
         "differential-driver" => "same outputs as C".into(),
         "sanitizers" => "sanitizers".into(),
+        "sanitizers-rust" => "sanitizers with the Rust".into(),
         "boundary" => "boundary calls".into(),
         n if n.starts_with("whole-program") => "whole program".into(),
         // A feature's scenario: "scenario compress/text" (fix 22 of the
@@ -49,6 +50,10 @@ pub fn check_proves(name: &str) -> Option<&'static str> {
         }
         "sanitizers" => {
             "The C side, run under memory checkers, shows no hidden fault the comparison relies on."
+        }
+        "sanitizers-rust" => {
+            "The test program linked with the Rust, run under memory checkers, gives back no \
+             block twice, too early or that C never handed out."
         }
         "boundary" => "Where the C calls the Rust, the Rust touches no memory the C did not.",
         n if n.starts_with("whole-program") => {
@@ -1167,6 +1172,9 @@ mod tests {
     fn words_for_checks_and_results() {
         assert_eq!(check_words("whole-program:zopfli"), "whole program");
         assert_eq!(check_words("mystery"), "mystery");
+        assert_eq!(check_words("sanitizers-rust"), "sanitizers with the Rust");
+        assert!(check_proves("sanitizers-rust").is_some());
+        assert_eq!(check_proves("mystery"), None);
         assert_eq!(result_words("crash-timeout"), "it crashed or timed out");
         assert_eq!(result_words("odd"), "odd");
     }

@@ -17,6 +17,7 @@ The judge (the files call it the oracle) is the part of RuHarness that decides w
 | `differential-driver` | Does every output of the driver match, C against Rust, byte for byte? |
 | `whole-program:<sample>` | The whole real program, all-C and with the Rust inside, on one sample file: same exit code (closing status number) and output? |
 | `sanitizers` | Does the C side of the driver run clean under the memory checkers? It checks the C and the driver, not the Rust. |
+| `sanitizers-rust` | Only for a piece whose crate holds the memory module (`src/cmem.rs`): run with the Rust linked, under the memory checkers, does the driver end and print as it does without them, with no block given back twice, too early, or that C never handed out? |
 | `boundary` | For some units only: given memory sized exactly as the C needs, does the Rust touch nothing more? |
 | `feature:<feature>/<scenario>` | Each of your own uses of the program, run both ways: same exit code, stdout, stderr and files left in its folder? |
 
@@ -41,6 +42,7 @@ GREEN means: on every input the judge tried, the Rust did exactly what the C did
 - It does not prove the Rust is right on inputs nobody tried. A weak driver passes whatever the Rust does. That is why a driver is itself tested before it is trusted.
 - A whole-program run that never calls the unit proves nothing about it. liblzg's `u-version` shows this: `lzg -9 <file>` compresses and never asks for the version, so its three whole-program checks pass whatever its Rust does. Only its driver, and a run of `lzg -V` written as a feature, really test it.
 - `sanitizers` passing says the test itself is clean, not that the Rust is.
+- A Rust that gives memory back through C's own allocator (its crate holds `src/cmem.rs`) is also run under the memory checkers, in `sanitizers-rust`: they watch every block C's allocator hands out, so a block the Rust gives back twice, too early, or that C never handed out stops the run, and the failure says which in plain words first. The Rust's own code is not instrumented: a fault inside memory Rust owns, which never passes through C's allocator, stays unseen.
 
 The Rust tested is built from the very bytes the verdict's fingerprint records. Cargo, left alone, rebuilds only files newer than its last build, so a file put back from a backup with its old date (`cp -p`, `rsync -a`) could leave it testing an older build; the judge keeps a note of what it last built in each `target/` folder and makes cargo rebuild any crate whose bytes differ, whatever the files' dates.
 

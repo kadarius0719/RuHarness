@@ -31,6 +31,19 @@ pub const SANITIZERS_RUST_CHECK: &str = "sanitizers-rust";
 /// holding it (a regular file) is also judged by [`SANITIZERS_RUST_CHECK`].
 pub const CMEM_PATH: &str = "src/cmem.rs";
 
+/// The plain words a failed [`SANITIZERS_RUST_CHECK`]'s detail leads with
+/// when a sanitizer reported a fault, followed by ` (` and the report's
+/// first lines: a block given back twice, used after its release, given
+/// back although C's allocator never handed it out, read or written outside
+/// its block, and anything else.
+pub const SANITIZERS_RUST_FAULTS: [&str; 5] = [
+    "a block was given back twice",
+    "memory was used after it was given back",
+    "a block was given back that C's allocator never handed out",
+    "memory was read or written outside its block",
+    "the memory checker stopped the run",
+];
+
 /// One oracle check's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {

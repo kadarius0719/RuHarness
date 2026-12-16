@@ -15,7 +15,7 @@
 
 use crate::confine::DriverRun;
 use crate::exec::{stderr_excerpt, RunFailure, RunOutput};
-use harness_core::verdict::{Check, CMEM_PATH, SANITIZERS_RUST_CHECK};
+use harness_core::verdict::{Check, CMEM_PATH, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS};
 use std::path::Path;
 
 /// The detail of a passing check.
@@ -200,16 +200,17 @@ fn strip_pid(line: &str) -> &str {
 
 /// What kind of fault the report's first line says, in plain words.
 fn fault_words(line: &str) -> &'static str {
+    let [twice, after, never, outside, other] = SANITIZERS_RUST_FAULTS;
     if line.contains("attempting double-free") {
-        "a block was given back twice"
+        twice
     } else if line.contains("heap-use-after-free") {
-        "memory was used after it was given back"
+        after
     } else if line.contains("not malloc()-ed") || line.contains("bad-free") {
-        "a block was given back that C's allocator never handed out"
+        never
     } else if line.contains("buffer-overflow") || line.contains("buffer-underflow") {
-        "memory was read or written outside its block"
+        outside
     } else {
-        "the memory checker stopped the run"
+        other
     }
 }
 

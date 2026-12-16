@@ -43,7 +43,9 @@ use harness_core::observer::Finding;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
 use harness_core::program as core_program;
 use harness_core::traits::OracleStrategy;
-use harness_core::verdict::{Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN};
+use harness_core::verdict::{
+    Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -2327,6 +2329,30 @@ reads; in `src/ffi.rs` convert a pointer to a reference or slice only on the pat
 C dereferences it, or pass `logic` an accessor closure that reads exactly the indices the C \
 reads";
 
+/// `[FAILURE CLASS]` explanation when the test program linked with the
+/// candidate's Rust, run under the sanitizers (the `sanitizers-rust` check,
+/// for a crate with the harness's memory module), stopped on a memory
+/// fault: evidence against the Rust, not the C.
+const SANITIZERS_RUST_EXPLANATION: &str = "\
+the test program linked with your Rust was run under a memory checker (AddressSanitizer, which \
+watches every block C's allocator hands out and takes back), and it stopped on a fault in how \
+your Rust takes or gives back memory through the memory module: a block given back twice, a \
+block given back while the C side still holds it (the caller goes on using or freeing what it \
+passed in or received), or a block used after its release (the `sanitizers-rust` check's \
+detail, quoted under [EVIDENCE], says which). Give back a block only where the C frees it, \
+exactly once, and never touch it afterwards";
+
+/// A failed `sanitizers-rust` check whose detail is a sanitizer's report
+/// (it leads with one of [`SANITIZERS_RUST_FAULTS`]), not a build failure or
+/// a run that ended otherwise without a report.
+fn is_rust_memory_fault(check: &Check) -> bool {
+    check.name == SANITIZERS_RUST_CHECK
+        && !check.passed
+        && SANITIZERS_RUST_FAULTS
+            .iter()
+            .any(|w| check.detail.starts_with(&format!("{w} (")))
+}
+
 /// A failed `boundary` check that indicts the candidate's FOOTPRINT (the
 /// harness's fault or retained-pointer wording) — not a tampered guard, a
 /// changed control flow or an output difference under the guard, which the
@@ -2391,6 +2417,8 @@ fn verdict_explanation(class: &'static str, verdict: &Verdict) -> &'static str {
         SYMBOL_SET_EXPLANATION
     } else if failed.iter().any(|c| c.name == "capabilities") {
         CAPABILITIES_EXPLANATION
+    } else if failed.iter().any(|c| is_rust_memory_fault(c)) {
+        SANITIZERS_RUST_EXPLANATION
     } else if class == "oracle" && failed.iter().any(|c| is_boundary_footprint(c)) {
         BOUNDARY_EXPLANATION
     } else if !failed.is_empty() && failed.iter().all(|c| is_c_side(c) || is_mixed_link(c)) {
@@ -3633,6 +3661,81 @@ int add(int a, int b) { return a + b; }\n";
             attempts::load_unit_attempts(&Ledger::new(fx.target.root.clone()), UNIT).unwrap();
         assert_eq!(attempts[0].outcome, "in-progress");
         assert!(attempts[0].turns.is_empty());
+    }
+
+    /// A failed `sanitizers-rust` check is evidence against the Rust, never
+    /// the C side's: a sanitizer's report gets its own explanation whatever
+    /// the plain run did; a build failure or a different end without a
+    /// report keeps the class's own.
+    #[test]
+    fn a_memory_fault_under_the_sanitizers_is_the_rusts() {
+        let fault = "a block was given back twice (ERROR: AddressSanitizer: attempting \
+                     double-free on 0x1 in thread T0:)";
+        let quiet = verdict(&[
+            ("differential-driver", true, "36 bytes identical"),
+            ("sanitizers", true, "asan+ubsan clean"),
+            ("sanitizers-rust", false, fault),
+        ]);
+        assert!(!is_c_side(&quiet.checks[2]));
+        assert_eq!(classify(&quiet), "oracle");
+        assert_eq!(
+            verdict_explanation("oracle", &quiet),
+            SANITIZERS_RUST_EXPLANATION
+        );
+        // The plain run crashed on the same fault: the class says so, the
+        // explanation names the fault.
+        let crashed = verdict(&[
+            (
+                "differential-driver",
+                false,
+                "candidate run failed: `drv_rs` failed (signal: 5 (SIGTRAP)):\n",
+            ),
+            ("sanitizers-rust", false, fault),
+        ]);
+        assert_eq!(classify(&crashed), "crash-timeout");
+        assert_eq!(
+            verdict_explanation("crash-timeout", &crashed),
+            SANITIZERS_RUST_EXPLANATION
+        );
+        for words in SANITIZERS_RUST_FAULTS {
+            let v = verdict(&[("sanitizers-rust", false, &format!("{words} (SUMMARY: x)"))]);
+            assert_eq!(
+                verdict_explanation("oracle", &v),
+                SANITIZERS_RUST_EXPLANATION
+            );
+        }
+        let build = verdict(&[(
+            "sanitizers-rust",
+            false,
+            "sanitizer build failed: cc failed",
+        )]);
+        assert_eq!(classify(&build), "oracle");
+        assert_eq!(
+            verdict_explanation("oracle", &build),
+            class_explanation("oracle")
+        );
+        // End to end: the repair turn quotes the detail and explains it.
+        let fx = fixture("sanitizers-rust");
+        let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
+        run_with(&fx, &provider, &oracle(vec![quiet, green()]), 1, &[]).unwrap();
+        let repair = seen.borrow()[1].user.clone();
+        let class = section(&repair, "FAILURE CLASS");
+        assert!(
+            class.starts_with(
+                "oracle — the test program linked with your Rust was run under a \
+                               memory checker"
+            ),
+            "{class}"
+        );
+        let evidence = section(&repair, "EVIDENCE");
+        assert!(
+            evidence.contains("check `sanitizers-rust` failed:"),
+            "{evidence}"
+        );
+        assert!(
+            evidence.contains("| a block was given back twice (ERROR: AddressSanitizer"),
+            "{evidence}"
+        );
     }
 
     /// The `boundary` check's detail shapes and their classes (§B.R-6): a
@@ -6421,6 +6524,27 @@ int add(int a, int b) { return a + b; }\n";
                     ),
                 ]),
             ),
+            (
+                "sanitizers-rust",
+                verdict(&[
+                    ("symbol-set", true, "ok"),
+                    (
+                        "differential-driver",
+                        false,
+                        "candidate run failed: `<target>/migration/build/u-mem/drv_rs` failed \
+                         (signal: 5 (SIGTRAP)):\n",
+                    ),
+                    ("sanitizers", true, "asan+ubsan clean"),
+                    (
+                        "sanitizers-rust",
+                        false,
+                        "a block was given back twice (ERROR: AddressSanitizer: attempting \
+                         double-free on 0x602000000930 in thread T0:; 0x602000000930 is located 0 \
+                         bytes inside of 8-byte region [0x602000000930,0x602000000938); freed by \
+                         thread T0 here:)",
+                    ),
+                ]),
+            ),
         ] {
             let fx = fixture(&format!("pf-{name}"));
             let r = requests_of(
@@ -6522,6 +6646,7 @@ int add(int a, int b) { return a + b; }\n";
             ("CAPABILITIES_EXPLANATION", CAPABILITIES_EXPLANATION),
             ("C_SIDE_EXPLANATION", C_SIDE_EXPLANATION),
             ("BOUNDARY_EXPLANATION", BOUNDARY_EXPLANATION),
+            ("SANITIZERS_RUST_EXPLANATION", SANITIZERS_RUST_EXPLANATION),
             ("STEER_TASK", STEER_TASK),
             ("GREEN_SEED_EXPLANATION", GREEN_SEED_EXPLANATION),
             ("HELPERS_PARAGRAPH", HELPERS_PARAGRAPH),

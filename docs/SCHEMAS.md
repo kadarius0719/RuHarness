@@ -703,7 +703,10 @@ shadowing forging green — all fixed below).
 - **What the oracle does NOT prove:** the `sanitizers` check instruments the C
   baseline and driver only. Stable Rust has no ASan, so the candidate's `ffi.rs` shim
   is not sanitizer-verified; its safety rests on the compiler-enforced shim structure
-  plus the differential checks. (Nightly `-Zsanitizer` is recorded future work.)
+  plus the differential checks. (Nightly `-Zsanitizer` is recorded future work.) For a
+  candidate with `src/cmem.rs`, `sanitizers-rust` runs the Rust-linked test program
+  under ASan, whose allocator sees every `malloc`/`free` the Rust makes; the Rust's own
+  memory stays unwatched.
 - **Target-configured LLM spend is bounded:** `max_repairs ≤ 10` and
   `max_tokens ≤ 65536` are enforced at config load — a hostile `harness.toml` cannot
   turn one command into an unbounded stream of billable calls.
@@ -967,7 +970,8 @@ event keeps `passed: true`.
 ## Oracle checks added to every `verify` (c-abi-differential)
 
 Order: `symbol-set` → `capabilities` → `driver-shape` → `differential-driver` →
-`whole-program:*` → `sanitizers` → `boundary` (opted-in units only, and only when
+`whole-program:*` → `sanitizers` → `sanitizers-rust` (only for a candidate crate holding
+`src/cmem.rs` as a regular file) → `boundary` (opted-in units only, and only when
 everything before it passed — see "The boundary check"). A red `symbol-set`,
 `capabilities` or `driver-shape` ends the run (nothing is linked or run).
 
@@ -1001,6 +1005,20 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   `[DRIVER STREAMS]` section directly after `[DRIVER CONTRACT]` (where a file unit's
   `[DRIVER FILES]` stands; fixture `driver-generate-streams.txt`); every other unit's request
   is byte for byte what it was.
+- **`sanitizers-rust`** (a candidate crate holding the harness's memory module
+  `src/cmem.rs`, which gives memory back through C's own allocator; every other
+  verdict is byte for byte what it was): the test program built with the `sanitizers`
+  flags and linked with the Rust exactly as `differential-driver`'s Rust side, run as
+  that side is, with `ASAN_OPTIONS=symbolize=0:detect_leaks=0` and
+  `UBSAN_OPTIONS=symbolize=0`. Passes (`asan+ubsan clean with the Rust linked`) when the
+  run ends as the plain Rust-linked run ended, prints the same bytes, and no sanitizer
+  reported. A report fails it with the fault in plain words first — `a block was given
+  back twice`, `memory was used after it was given back`, `a block was given back that
+  C's allocator never handed out`, `memory was read or written outside its block`, else
+  `the memory checker stopped the run` — then ` (` and the report's first lines (no
+  process id, no stack frames) `)`. A failed sanitized build is `sanitizer build failed:
+  …`, as for `sanitizers`. Migrate's repair turn reads a report as evidence against the
+  Rust (its own `[FAILURE CLASS]` explanation, fixture `migrate-repair-sanitizers-rust.txt`).
 - **Run confinement** for every run of a built binary: a fresh per-run `TMPDIR` (the
   only writable place), no reads under the home dir or the target root except the
   binary and listed inputs, `exec` of nothing but itself.
@@ -3460,8 +3478,8 @@ Every build of verify, driver validation and the boundary check links the callee
 one function (`harness_oracle::deps`): driver validation's `-O2`, `-O0`, sanitizer and mutant
 builds (only the unit's own C is ever mutated; the callees' C is compiled once per
 validation into `dv/dep-<n>/`), both sides of `differential-driver`, the `sanitizers` build
-(as the C side), and every link of the boundary check. Callee C files come before
-staticlibs, staticlibs callers' first.
+(as the C side), the `sanitizers-rust` build (as the Rust side), and every link of the
+boundary check. Callee C files come before staticlibs, staticlibs callers' first.
 
 - **A failed link is a red check, never a harness error.** The C side's test program not
   linking is `differential-driver` red with the detail `the C side does not link: <the
