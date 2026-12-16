@@ -17,11 +17,6 @@ use crate::model::{short_id, UnitView};
 /// The act's label, on a piece's menu.
 pub const REVISE: &str = "Ask for a revision of this Rust — ask in chat";
 
-/// Why the item is greyed on a piece whose Rust in use gives memory back
-/// itself and holds nothing else worth knowing: nothing to ask a model.
-pub const NOTHING_TO_REVISE: &str =
-    "this Rust already gives memory back itself: there is nothing to revise";
-
 /// The sentence typed into the chat's input for piece `unit`.
 pub fn revise_request(unit: &str) -> String {
     format!("Ask for a revision of {unit}'s Rust, from what is worth knowing of it.")
@@ -47,24 +42,19 @@ impl App {
     /// Whether a revision is offered on `unit`, from which try, or why it
     /// is greyed: only when its Rust in use holds something worth knowing
     /// that a revision can be asked for (memory alone is not, unless the
-    /// piece has the memory grant), and the try that Rust came from can be
+    /// piece has the memory grant; memory given back by the Rust itself
+    /// never is), and the try that Rust came from can be
     /// continued (the refusals of `--steer-worth-knowing`, as Make it
-    /// faster's). A piece whose Rust in use only gives memory back itself
-    /// lists it greyed: that is worth knowing, and there is nothing to ask.
+    /// faster's).
     pub fn revision(&self, unit: &UnitView) -> Revision {
-        use harness_core::worth_knowing::{can_ask, nothing_to_revise};
-        if unit.cannot_move.is_some() {
+        if unit.cannot_move.is_some()
+            || !harness_core::worth_knowing::can_ask(&unit.worth_knowing, unit.memory_grant)
+        {
             return Revision::NotOffered;
         }
         let Some(in_use) = &unit.in_use else {
             return Revision::NotOffered;
         };
-        if nothing_to_revise(&unit.worth_knowing, unit.memory_grant) {
-            return Revision::Greyed(NOTHING_TO_REVISE.to_string());
-        }
-        if !can_ask(&unit.worth_knowing, unit.memory_grant) {
-            return Revision::NotOffered;
-        }
         match self.seed_in_use(unit, in_use) {
             Ok(from) => Revision::Ready { from },
             Err(why) => Revision::Greyed(why),
@@ -117,19 +107,6 @@ impl App {
         let id = unit.unit.id.as_str();
         let found = match self.revision(unit) {
             Revision::Ready { from } => from,
-            // The chat's ask is refused as the command line refuses it.
-            Revision::Greyed(_)
-                if harness_core::worth_knowing::nothing_to_revise(
-                    &unit.worth_knowing,
-                    unit.memory_grant,
-                ) =>
-            {
-                return Err(harness_core::worth_knowing::no_revision(
-                    id,
-                    &unit.worth_knowing,
-                    unit.memory_grant,
-                ))
-            }
             Revision::Greyed(why) => return Err(why),
             Revision::NotOffered if unit.in_use.is_none() => {
                 return Err(format!("{id} has no Rust in use — accept a try first"))

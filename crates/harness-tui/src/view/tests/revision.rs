@@ -626,54 +626,37 @@ fn without_the_memory_grant_the_card_is_unchanged() {
 }
 
 /// A piece whose Rust gives memory back itself, through the harness's
-/// module, and holds nothing else worth knowing: the item is listed greyed,
-/// its reason on the menu's line in plain words, and the chat's ask is
-/// refused as the command line refuses it. Beside state per thread, the
-/// revision is offered and asks about that alone. Drawn at 80 columns.
+/// module, and holds nothing else worth knowing: nothing a revision can be
+/// asked for, so the item is not listed (as for memory kept alone without
+/// the grant), with the grant or without, while the Worth knowing line
+/// stays; the chat's ask is refused as the command line refuses it. Beside
+/// state per thread, the revision is offered and asks about that alone.
+/// Drawn at 80 columns.
 #[test]
-fn memory_given_back_alone_greys_the_revision() {
-    use crate::app::revision::NOTHING_TO_REVISE;
+fn memory_given_back_alone_offers_no_revision() {
     let mut app = noted_granted("revise-releases", "", true);
     let i = at(&app);
     app.snapshot.units[i].worth_knowing = super::worth_knowing::releases(false);
-    let it = revise_item(&mut app).expect("listed");
-    assert_eq!(it.greyed.as_deref(), Some(NOTHING_TO_REVISE));
-    assert_eq!(
-        NOTHING_TO_REVISE,
-        "this Rust already gives memory back itself: there is nothing to revise"
-    );
+    assert!(revise_item(&mut app).is_none());
     assert_eq!(
         app.revision(app.snapshot.unit(U).unwrap()),
-        Revision::Greyed(NOTHING_TO_REVISE.into())
+        Revision::NotOffered
     );
     app.focus = crate::app::Focus::Files;
     app.open_menu();
-    if let Mode::Menu(m) = &mut app.mode {
-        m.focus = m
-            .items
-            .iter()
-            .position(|i| i.action == Action::Revise)
-            .unwrap();
-    }
     let screen = text(&render(&mut app, 80, 30));
-    show(
-        "the piece's menu, memory given back alone, the revision focused",
-        &screen,
-    );
+    show("the piece's menu, memory given back alone", &screen);
     fits_80(&screen);
-    let all = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        all.contains("this Rust already gives memory back itself: there is nothing to revise"),
-        "{screen}"
-    );
-    assert!(!screen.contains("cmem"), "{screen}");
+    assert!(screen.contains("Re-check with the judge"), "{screen}");
+    assert!(!screen.contains("Ask for a revision"), "{screen}");
+    assert!(!screen.contains("nothing to revise"), "{screen}");
     code(&mut app, KeyCode::Esc);
+    app.focus = crate::app::Focus::View;
+    let screen = text(&render(&mut app, 80, 40));
+    assert!(screen.contains("Worth knowing:"), "{screen}");
     // Without the memory grant, the same.
     app.snapshot.units[i].memory_grant = false;
-    assert_eq!(
-        revise_item(&mut app).unwrap().greyed.as_deref(),
-        Some(NOTHING_TO_REVISE)
-    );
+    assert!(revise_item(&mut app).is_none());
     app.snapshot.units[i].memory_grant = true;
     assert_eq!(
         app.chat_request(
@@ -690,9 +673,6 @@ fn memory_given_back_alone_greys_the_revision() {
                 .to_string()
         )
     );
-    // No Rust in use: not listed, as before.
-    app.snapshot.units[i].in_use = None;
-    assert!(revise_item(&mut app).is_none());
 
     // Beside state per thread: offered, and the dialog asks about that
     // alone, nothing said of memory.

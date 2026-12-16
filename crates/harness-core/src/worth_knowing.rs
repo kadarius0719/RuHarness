@@ -345,6 +345,13 @@ impl Kind {
         }
     }
 
+    /// Whether [`CLOSING`] applies to it: the judge cannot see it from
+    /// outside. Not memory given back by the Rust itself, whose long form
+    /// says what the judge did.
+    pub fn closes(self) -> bool {
+        self.words().closing
+    }
+
     /// Whether a revision of it can be asked for, on a piece with the
     /// memory grant (`memory_grant`, [`memory_granted`]) or without: state
     /// kept per thread always; memory kept only with the grant (without
@@ -408,11 +415,10 @@ pub fn nothing_to_revise(notes: &[Note], memory_grant: bool) -> bool {
             .all(|n| matches!(n.kind.revise(memory_grant), Revise::Already { .. }))
 }
 
-/// Whether [`CLOSING`] is said after the long forms of `notes`: when one of
-/// them is of a kind the judge cannot see from outside. Memory given back
-/// by the Rust itself is not: its long form says what the judge did.
+/// Whether [`CLOSING`] is said among the long forms of `notes`: when one
+/// of them is of a kind the judge cannot see from outside ([`Kind::closes`]).
 pub fn says_closing(notes: &[Note]) -> bool {
-    notes.iter().any(|n| n.kind.words().closing)
+    notes.iter().any(|n| n.kind.closes())
 }
 
 /// Whether any of `notes` is of a kind a revision can be asked for on a
@@ -471,13 +477,17 @@ pub fn short_words(notes: &[Note]) -> String {
 }
 
 /// The long forms ([`Note::long`], on a piece with the memory grant,
-/// `memory_grant`, or without), one per note, then [`CLOSING`] when one of
-/// them is of a kind it closes ([`says_closing`]); empty without notes.
+/// `memory_grant`, or without), one per note: those [`CLOSING`] applies to
+/// ([`Kind::closes`]), then [`CLOSING`] when there is one, then the others
+/// (memory given back by the Rust itself), so that the closing sentence
+/// stands right after what it says of; empty without notes.
 pub fn long_lines(notes: &[Note], memory_grant: bool) -> Vec<String> {
-    let mut lines: Vec<String> = notes.iter().map(|n| n.long(memory_grant)).collect();
-    if says_closing(notes) {
+    let (closed, rest): (Vec<&Note>, Vec<&Note>) = notes.iter().partition(|n| n.kind.closes());
+    let mut lines: Vec<String> = closed.iter().map(|n| n.long(memory_grant)).collect();
+    if !closed.is_empty() {
         lines.push(CLOSING.to_string());
     }
+    lines.extend(rest.iter().map(|n| n.long(memory_grant)));
     lines
 }
 
@@ -1130,11 +1140,22 @@ mod tests {
         files.push(("state.rs".to_string(), "thread_local! {}\n".to_string()));
         let both = notes(&files);
         assert!(says_closing(&both));
+        // The closing sentence right after what it says of, then memory
+        // given back.
         let lines = long_lines(&both, true);
         assert_eq!(lines.len(), 3);
         assert!(lines[0].starts_with("Some state in this Rust is kept once per thread"));
-        assert_eq!(lines[1], long);
-        assert_eq!(lines[2], CLOSING);
+        assert_eq!(lines[1], CLOSING);
+        assert_eq!(lines[2], long);
+        files.push((
+            "keep.rs".to_string(),
+            "fn f() { Box::leak(b); }\n".to_string(),
+        ));
+        let three = long_lines(&notes(&files), false);
+        assert_eq!(three.len(), 4);
+        assert!(three[0].starts_with("Some memory this Rust takes may never be given back"));
+        assert!(three[1].starts_with("Some state in this Rust is kept once per thread"));
+        assert_eq!(three[2..], [CLOSING.to_string(), long.to_string()]);
         assert_eq!(
             short_words(&both),
             "keeps some state per thread; gives memory back itself, which the compiler cannot \

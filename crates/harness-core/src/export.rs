@@ -492,28 +492,39 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         None => text.push_str(&row(false, inputs, "not run since the last change")),
     }
     text.push_str("\n## Worth knowing\n\n");
-    if !facts.worth_knowing.is_empty() {
+    // Two lists, each crate under its folder: first the notes the closing
+    // sentence applies to, then that sentence, so that it stands right
+    // after what it says of; then memory given back by the Rust itself,
+    // whose own last sentence says what the judge did.
+    let list = |text: &mut String, closes: bool| {
+        let mut any = false;
         for crate_notes in &facts.worth_knowing {
+            let notes: Vec<_> = crate_notes
+                .notes
+                .iter()
+                .filter(|n| n.kind.closes() == closes)
+                .collect();
+            if notes.is_empty() {
+                continue;
+            }
+            any = true;
             text.push_str(&format!("- `{}/`\n", code_span(&crate_notes.folder)));
-            for note in &crate_notes.notes {
+            for note in notes {
                 text.push_str(&format!(
                     "  - {}\n",
                     crate::text::safe_line(&note.long(crate_notes.memory_grant))
                 ));
             }
         }
-        // The closing sentence, when a note it closes is among them: memory
-        // given back by the Rust itself says what the judge did instead.
-        if facts
-            .worth_knowing
-            .iter()
-            .any(|c| crate::worth_knowing::says_closing(&c.notes))
-        {
-            text.push_str(&format!("\n{}\n\n", crate::worth_knowing::CLOSING));
-        } else {
+        if any {
             text.push('\n');
         }
+        any
+    };
+    if list(&mut text, true) {
+        text.push_str(&format!("{}\n\n", crate::worth_knowing::CLOSING));
     }
+    list(&mut text, false);
     text.push_str(
         "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
          the pieces still call each other through C-shaped functions, and the code reads like \
@@ -1095,19 +1106,34 @@ This is a translation of the original program, and its licence terms apply. The 
             "{text}"
         );
         assert!(!text.contains("cannot see this"), "{text}");
-        // Beside another crate's note the closing sentence closes.
+        // Beside notes the closing sentence applies to (in another crate,
+        // and in the same one): those first, then the closing sentence
+        // right after them, then memory given back, each crate under its
+        // folder again.
         let mut both = facts();
         both.worth_knowing.push(ReadmeNotes {
             folder: "pieces/caller_rs".into(),
-            notes: releases,
+            notes: releases.clone(),
             memory_grant: true,
         });
+        both.worth_knowing[0].notes.extend(releases);
         let text = readme_text(&both);
         assert_eq!(text.matches("cannot see this").count(), 1, "{text}");
+        let released = "This Rust takes memory from C's allocator and gives it back itself \
+                        (`cmem::finish` at ffi.rs:1). The compiler cannot check that each \
+                        release is right. The judge ran the test program under a memory checker \
+                        with this Rust linked, which sees what that program does and no more.";
         assert!(
-            text.contains("and no more.\n\nThe judge compares the C and the Rust from outside"),
+            text.contains(&format!(
+                "with several, each thread sees its own.\n\n\
+                 The judge compares the C and the Rust from outside, so it cannot see this.\n\n\
+                 - `pieces/callee_rs/`\n  - {released}\n\
+                 - `pieces/caller_rs/`\n  - {released}\n\n\
+                 It is a faithful translation:"
+            )),
             "{text}"
         );
+        assert_eq!(text.matches("- `pieces/callee_rs/`\n").count(), 2, "{text}");
     }
 
     #[test]

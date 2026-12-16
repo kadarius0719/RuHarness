@@ -1774,17 +1774,20 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   from C's allocator and gives it back itself (…). The compiler cannot check that each
   release is right. The judge ran the test program under a memory checker with this Rust
   linked, which sees what that program does and no more.` The closing sentence (`The judge
-  compares the C and the Rust from outside, so it cannot see this.`) follows the long forms
-  (and the README's list) only when a note of another kind is among them
-  (`worth_knowing::says_closing`). Never asked for, with or without the memory grant: no
+  compares the C and the Rust from outside, so it cannot see this.`) is said only when a note
+  of another kind is among them (`worth_knowing::says_closing`, `Kind::closes`), right after
+  those notes and before this kind's long form (`long_lines`: on the command line, in the
+  cockpit's card). The exported README writes two lists, each crate under its folder: the
+  notes the closing sentence applies to, then that sentence, then this kind's notes (a crate
+  holding both is named in each list). Never asked for, with or without the memory grant: no
   paragraph in the note to a model, no cost, no caution; `ask_line` names only the kinds
   asked for beside it, and is `None` for it alone. With it the only note,
   `--steer-worth-knowing` is refused, nothing written (exit 1): `<UNIT>'s Rust gives memory
   back itself already: there is no revision to ask for`. What a revision changed names it
   as the others (`… no longer keeps some memory; it no longer keeps state per thread; it now
-  gives memory back itself (…)`). In the cockpit, the revision item of a piece whose notes
-  are all of this kind is listed greyed: `this Rust already gives memory back itself: there
-  is nothing to revise`.
+  gives memory back itself (…)`). In the cockpit, a piece whose notes are all of this kind
+  does not list the revision item (as for memory kept alone without the grant); the chat's
+  ask is refused with the words above.
 - *Since 2026-12-15 (the memory grant):* harness-mcp's `harness_steer` with `worth_knowing:
   true` runs the same `--steer-worth-knowing`, so it follows the same rule; its words say
   that memory kept is asked about only when the piece's C itself calls C's allocator.

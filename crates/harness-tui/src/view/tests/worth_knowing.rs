@@ -231,8 +231,8 @@ pub(super) fn releases(threads: bool) -> Vec<Note> {
 
 /// Memory given back by the Rust itself, alone and beside state per
 /// thread: one line in the View, the long forms on the card; the closing
-/// sentence only beside the other kind, its own last sentence saying what
-/// the judge did.
+/// sentence only beside the other kind, right after that kind's long form
+/// and before this one, whose own last sentence says what the judge did.
 #[test]
 fn memory_given_back_is_said_on_the_line_and_the_card() {
     let long = "This Rust takes memory from C's allocator and gives it back itself \
@@ -286,8 +286,8 @@ fn memory_given_back_is_said_on_the_line_and_the_card() {
         all.contains(&format!(
             "Worth knowing Some state in this Rust is kept once per thread (`thread_local!` at \
              state.rs:1). C keeps one copy for the whole program. With one thread there is no \
-             difference; with several, each thread sees its own. {long} The judge compares the \
-             C and the Rust from outside, so it cannot see this."
+             difference; with several, each thread sees its own. The judge compares the C and \
+             the Rust from outside, so it cannot see this. {long}"
         )),
         "{all}"
     );
