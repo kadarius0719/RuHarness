@@ -2109,14 +2109,35 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   MEMORY]` now asks for null releases counted and an allocator that fails at its
   Nth call (below). LOCAL AS THIS IS WRITTEN: fcae3644, 2294a934, 6c27c04f,
   30ed9985; gate `$S/gates5.sh m3` (all six crates) is running: PUSH WHEN CLEAN,
-  refresh `ruharness-bin`, then THE PROOFS AGAIN with that build, each an Opus
-  stand-in from the request alone: (1) cmark's `u-cmark` in `cmark-speed`
-  (expect `cmem::resize_raw` and `cmem::C_FREE`, no `std::alloc`); (2) cJSON in
-  `cjson-mem2` (a new try), then its outside checks in `cjson-memproof` (peak,
-  time, trace); (3) a new test program for cJSON in `cjson-mem` (`gen-driver
-  u-cJSON --retry`), then the experimenter runs it against `mem` (which skips a
-  `free(NULL)` on an out-of-memory path: it must now differ) and `mem2` (must
-  not).
+  refresh `ruharness-bin` (a copy of this build is in `mem-bin4/`). THE PROOFS
+  AGAIN with that build, each an Opus stand-in from the request alone: (1) DONE:
+  cmark's `u-cmark` in `cmark-speed`, try `a-95b328ea5391`, GREEN ON THE FIRST
+  TURN with `Block::calloc(..).into_raw()`, `cmem::resize_raw` and
+  `cmem::C_FREE`, no `std::alloc`; (2) DONE AT THE JUDGE: cJSON written from
+  scratch in `cjson-mem2`, try `a-23306c1aae92` (2,511 + 486 lines), GREEN ON
+  THE FIRST TURN, and the tool prints the new note by itself; its outside checks
+  are running in `cjson-memproof` as `crates/mem3` ("Round 7": ADD THE NUMBERS
+  TO DECISIONS; my brief to that stand-in said to follow the C's allocator calls
+  exactly, null releases included, which goes a little beyond the request);
+  (3) RUNNING: a new test program for cJSON in `cjson-mem` (`gen-driver u-cJSON
+  --retry`, request `driver-traces/208ae599`; my brief warned of calls whose
+  cost grows fast, also beyond the request): when it reports, re-run the same
+  command, then have the experimenter run it against `mem` (which skips a
+  `free(NULL)` on an out-of-memory path: it must now differ), `mem2` and `mem3`
+  (must not).
+  A REVIEW THE PERSON ASKED FOR (2026-12-16 08:25, "use an agent with Fable 5.2
+  for the review, the agent can kick off more agents using Opus"): a Fable lead
+  with up to eight Opus readers, review only, no builds, writing
+  `docs/reviews/2026-12-16-where-we-stand.md` in its own worktree from 4f38f445
+  (improvements, workflow pain, slow steps and what can run in parallel, context,
+  scaling, dead code, structure). WHEN IT REPORTS: read the document, cherry-pick
+  its commit (docs only), give the person its top half page in plain words.
+  THE DISK (the person asked the same morning): 349 GB under
+  `.claude/worktrees/` (about 35 finished agents' build folders of 5 to 8 GB each,
+  this session's `target` 91 GB of which `target/tmp` 22 GB); the person was given
+  the one command that clears the finished agents' build folders and ASKED WHETHER
+  I may clear a builder's build folder once its work is merged and my own
+  leftovers after each full check: DO NEITHER UNTIL THEY ANSWER.
   THE GENERATED TEST PROGRAM, READ (scratch `cjson-mem`, `gen-driver u-cJSON
   --retry`, try `d-0c7a37973f73`, promoted there; 778 lines): green on the second
   turn (the first hung: `cJSON_Compare` on a 1000-deep tree of objects compares
