@@ -1,0 +1,369 @@
+//! The `sanitizers-rust` check, judged end to end through the public API: a
+//! tiny C unit that hands out a `malloc`ed string, gives back a block handed
+//! in, and reads one it does not own; Rust candidates that hold a memory
+//! module of their own (`src/cmem.rs`, a few lines handing C's `malloc` and
+//! `free` to the candidate's code: the check keys on the file being there).
+//!
+//! - A correct Rust is green, with `sanitizers-rust` listed and passing.
+//! - One that gives a block back twice fails it, the plain words first.
+//! - One that gives back a block the test program still uses is caught.
+//! - A candidate without `src/cmem.rs` has no such line, and every other
+//!   check reads as it did.
+
+mod common;
+
+use common::{write, TempDir};
+use harness_core::facts::{FileRecord, RefRecord};
+use harness_core::traits::OracleStrategy;
+use harness_core::{Facts, TargetContext, Unit, Verdict};
+use harness_oracle::CAbiDifferential;
+use std::path::Path;
+
+const UNIT_H: &str = "char* unit_dup(const char* s);\n\
+void unit_release(char* p);\n\
+int unit_peek(const char* p);\n";
+
+const UNIT_C: &str = "#include <stdlib.h>\n#include <string.h>\n#include \"unit.h\"\n\
+char* unit_dup(const char* s) {\n\
+  size_t n = strlen(s);\n\
+  char* p = malloc(n + 1);\n\
+  if (!p) return 0;\n\
+  memcpy(p, s, n + 1);\n\
+  return p;\n\
+}\n\
+void unit_release(char* p) { free(p); }\n\
+int unit_peek(const char* p) { return p[0]; }\n";
+
+/// The test program: a string from the unit released with plain `free()`,
+/// a block of its own released by the unit, and a peek at a block it keeps.
+const DRIVER_C: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
+#include \"unit.h\"\n\
+int main(void) {\n\
+  char* a = unit_dup(\"hello\");\n\
+  printf(\"%s\\n\", a);\n\
+  printf(\"peek %d\\n\", unit_peek(a));\n\
+  printf(\"still %s\\n\", a);\n\
+  free(a);\n\
+  char* b = malloc(8);\n\
+  strcpy(b, \"bye\");\n\
+  printf(\"%s\\n\", b);\n\
+  unit_release(b);\n\
+  printf(\"done\\n\");\n\
+  return 0;\n\
+}\n";
+
+/// The fixture's memory module: C's own allocator, handed to the candidate.
+const CMEM_RS: &str = "use std::ffi::c_void;\n\n\
+extern \"C\" {\n    \
+fn malloc(size: usize) -> *mut c_void;\n    \
+fn free(ptr: *mut c_void);\n}\n\n\
+pub fn alloc(size: usize) -> *mut u8 {\n    \
+unsafe { malloc(size).cast() }\n}\n\n\
+/// # Safety\n/// `ptr` came from C's allocator and is not used again.\n\
+pub unsafe fn release(ptr: *mut u8) {\n    \
+free(ptr.cast())\n}\n";
+
+const LIB_RS_WITH_CMEM: &str = "#![deny(unsafe_code)]\n\
+#[forbid(unsafe_code)] mod logic;\n\
+#[allow(unsafe_code)] mod ffi;\n\
+#[allow(unsafe_code)] mod cmem;\n";
+
+const LOGIC_RS: &str = "pub fn first(byte: u8) -> i32 {\n    i32::from(byte)\n}\n";
+
+/// The correct Rust, through the memory module.
+const FFI_RS: &str = "use std::ffi::{c_char, c_int, CStr};\n\n\
+#[no_mangle]\n\
+pub unsafe extern \"C\" fn unit_dup(s: *const c_char) -> *mut c_char {\n    \
+let bytes = CStr::from_ptr(s).to_bytes();\n    \
+let p = crate::cmem::alloc(bytes.len() + 1);\n    \
+if p.is_null() {\n        return std::ptr::null_mut();\n    }\n    \
+std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());\n    \
+*p.add(bytes.len()) = 0;\n    \
+p.cast()\n}\n\n\
+#[no_mangle]\n\
+pub unsafe extern \"C\" fn unit_release(p: *mut c_char) {\n    \
+crate::cmem::release(p.cast());\n}\n\n\
+#[no_mangle]\n\
+pub unsafe extern \"C\" fn unit_peek(p: *const c_char) -> c_int {\n    \
+crate::logic::first(*p as u8)\n}\n";
+
+/// The correct Rust's release line.
+const RELEASE_ONCE: &str = "crate::cmem::release(p.cast());\n";
+
+/// The correct Rust's peek line.
+const PEEK: &str = "crate::logic::first(*p as u8)\n";
+
+/// The Rust of a candidate without the module: C's allocator declared in
+/// `ffi.rs` itself.
+fn ffi_without_cmem() -> String {
+    let ffi = FFI_RS
+        .replace(
+            "crate::cmem::alloc(bytes.len() + 1)",
+            "malloc(bytes.len() + 1).cast::<u8>()",
+        )
+        .replace(RELEASE_ONCE, "free(p.cast());\n");
+    format!(
+        "extern \"C\" {{\n    fn malloc(size: usize) -> *mut std::ffi::c_void;\n    \
+         fn free(ptr: *mut std::ffi::c_void);\n}}\n\n{ffi}"
+    )
+}
+
+/// A tiny target whose one unit is [`UNIT_C`], its crate holding `lib_rs`,
+/// `ffi_rs`, [`LOGIC_RS`] and, when `cmem`, [`CMEM_RS`].
+fn memory_target(root: &Path, lib_rs: &str, ffi_rs: &str, cmem: bool) -> (TargetContext, Unit) {
+    write(
+        &root.join("harness.toml"),
+        "schema_version = 1\n\n[target]\nname = \"mem\"\nsource_dir = \"src/mem\"\n\n\
+         [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+    );
+    write(&root.join("src/mem/unit.h"), UNIT_H);
+    write(&root.join("src/mem/unit.c"), UNIT_C);
+    write(&root.join("migration/units/u-mem/driver.c"), DRIVER_C);
+    let crate_dir = root.join("migration/units/u-mem/mem_rs");
+    write(
+        &crate_dir.join("Cargo.toml"),
+        &harness_llm::candidate_manifest("mem_rs"),
+    );
+    write(&crate_dir.join("src/lib.rs"), lib_rs);
+    write(&crate_dir.join("src/logic.rs"), LOGIC_RS);
+    write(&crate_dir.join("src/ffi.rs"), ffi_rs);
+    if cmem {
+        write(&crate_dir.join("src/cmem.rs"), CMEM_RS);
+    }
+
+    let call = |from: &str, to: &str| RefRecord {
+        from: from.into(),
+        file: "src/mem/unit.c".into(),
+        to: to.into(),
+        refkind: "call".into(),
+        resolved: false,
+    };
+    let facts = Facts {
+        frontend: "test-inline".to_string(),
+        files: vec![
+            FileRecord {
+                path: "src/mem/unit.c".to_string(),
+                hash: String::new(),
+                includes: vec!["src/mem/unit.h".to_string()],
+            },
+            FileRecord {
+                path: "src/mem/unit.h".to_string(),
+                hash: String::new(),
+                includes: Vec::new(),
+            },
+        ],
+        refs: vec![
+            call("unit_dup", "strlen"),
+            call("unit_dup", "malloc"),
+            call("unit_dup", "memcpy"),
+            call("unit_release", "free"),
+        ],
+        ..Facts::default()
+    };
+    facts
+        .store(&root.join("migration/facts.jsonl"))
+        .expect("facts stored");
+    let unit: Unit = toml::from_str(
+        "id = \"u-mem\"\nstatus = \"pending\"\nfiles = [\"src/mem/unit.c\"]\n\
+         symbols = [\"unit_dup\", \"unit_release\", \"unit_peek\"]\n\n[oracle]\n\
+         kind = \"c-abi-differential\"\ndriver = \"migration/units/u-mem/driver.c\"\n\
+         rust_crate = \"mem_rs\"\nreplaces = [\"src/mem/unit.c\"]\n",
+    )
+    .expect("unit parses");
+    harness_core::adopt::testing::adopt(root);
+    (TargetContext::load(root).expect("target loads"), unit)
+}
+
+fn describe(verdict: &Verdict) -> String {
+    verdict
+        .checks
+        .iter()
+        .map(|c| harness_oracle::check_screen_line(c, None))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn check<'v>(verdict: &'v Verdict, name: &str) -> &'v harness_core::verdict::Check {
+    verdict
+        .checks
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no {name} check:\n{}", describe(verdict)))
+}
+
+fn verify(tag: &str, ffi_rs: &str) -> Verdict {
+    verify_with_driver(tag, ffi_rs, DRIVER_C)
+}
+
+/// [`verify`] with the test program `driver` in place of [`DRIVER_C`].
+fn verify_with_driver(tag: &str, ffi_rs: &str, driver: &str) -> Verdict {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = memory_target(tmp.path(), LIB_RS_WITH_CMEM, ffi_rs, true);
+    write(&tmp.path().join("migration/units/u-mem/driver.c"), driver);
+    let started = std::time::Instant::now();
+    let verdict = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    // Shown with --nocapture: the lines `harness verify` prints.
+    println!(
+        "{tag} ({:.1}s):\n{}",
+        started.elapsed().as_secs_f64(),
+        describe(&verdict)
+    );
+    verdict
+}
+
+#[test]
+fn a_correct_rust_with_the_memory_module_is_green_and_checked_under_the_sanitizers() {
+    let verdict = verify("cmem-green", FFI_RS);
+    assert!(verdict.green, "{}", describe(&verdict));
+    let names: Vec<&str> = verdict.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "symbol-set",
+            "capabilities",
+            "driver-shape",
+            "differential-driver",
+            "whole-program",
+            "sanitizers",
+            "sanitizers-rust",
+        ]
+    );
+    let line = harness_oracle::check_screen_line(check(&verdict, "sanitizers-rust"), None);
+    assert_eq!(
+        line,
+        "[PASS] sanitizers-rust — asan+ubsan clean with the Rust linked"
+    );
+}
+
+#[test]
+fn a_rust_that_gives_a_block_back_twice_fails_sanitizers_rust() {
+    let ffi = FFI_RS.replace(RELEASE_ONCE, &format!("{RELEASE_ONCE}    {RELEASE_ONCE}"));
+    assert_ne!(ffi, FFI_RS);
+    let verdict = verify("cmem-double-free", &ffi);
+    assert!(!verdict.green, "{}", describe(&verdict));
+    let san = check(&verdict, "sanitizers-rust");
+    assert!(!san.passed, "{}", describe(&verdict));
+    assert!(
+        san.detail.starts_with(
+            "a block was given back twice (ERROR: AddressSanitizer: attempting double-free"
+        ),
+        "{}",
+        san.detail
+    );
+    // The C side alone stays clean: its own sanitizer run knows nothing of it.
+    assert!(
+        check(&verdict, "sanitizers").passed,
+        "{}",
+        describe(&verdict)
+    );
+    // No machine path reaches the verdict.
+    let home = std::env::var("HOME").unwrap_or_default();
+    assert!(
+        home.is_empty() || !san.detail.contains(&home),
+        "{}",
+        san.detail
+    );
+}
+
+#[test]
+fn a_rust_that_gives_back_a_block_the_caller_still_uses_is_caught() {
+    let ffi = FFI_RS.replace(
+        PEEK,
+        "let byte = *p as u8;\n    crate::cmem::release(p as *mut u8);\n    \
+         crate::logic::first(byte)\n",
+    );
+    assert_ne!(ffi, FFI_RS);
+    let verdict = verify("cmem-still-used", &ffi);
+    assert!(!verdict.green, "{}", describe(&verdict));
+    let san = check(&verdict, "sanitizers-rust");
+    assert!(!san.passed, "{}", describe(&verdict));
+    assert!(
+        san.detail.starts_with(
+            "memory was used after it was given back (ERROR: AddressSanitizer: heap-use-after-free"
+        ),
+        "{}",
+        san.detail
+    );
+    assert!(
+        check(&verdict, "sanitizers").passed,
+        "{}",
+        describe(&verdict)
+    );
+}
+
+#[test]
+fn a_candidate_without_the_memory_module_has_no_such_check_and_the_same_verdict() {
+    let with = verify("cmem-with", FFI_RS);
+    let tmp = TempDir::new("cmem-without");
+    let lib = LIB_RS_WITH_CMEM.replace("#[allow(unsafe_code)] mod cmem;\n", "");
+    let (target, unit) = memory_target(tmp.path(), &lib, &ffi_without_cmem(), false);
+    let started = std::time::Instant::now();
+    let without = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    println!(
+        "cmem-without ({:.1}s):\n{}",
+        started.elapsed().as_secs_f64(),
+        describe(&without)
+    );
+    assert!(without.green, "{}", describe(&without));
+    assert!(
+        without.checks.iter().all(|c| c.name != "sanitizers-rust"),
+        "{}",
+        describe(&without)
+    );
+    // Every other check reads exactly as it does with the module.
+    let others: Vec<_> = with
+        .checks
+        .iter()
+        .filter(|c| c.name != "sanitizers-rust")
+        .cloned()
+        .collect();
+    assert_eq!(without.checks, others);
+}
+
+#[test]
+fn a_symlink_named_cmem_does_not_turn_the_check_on() {
+    let tmp = TempDir::new("cmem-symlink");
+    let lib = LIB_RS_WITH_CMEM.replace("#[allow(unsafe_code)] mod cmem;\n", "");
+    let (target, unit) = memory_target(tmp.path(), &lib, &ffi_without_cmem(), false);
+    let crate_src = tmp.path().join("migration/units/u-mem/mem_rs/src");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(crate_src.join("logic.rs"), crate_src.join("cmem.rs"))
+        .expect("symlink made");
+    let verdict = CAbiDifferential.verify(&target, &unit);
+    // The unit-crate check may refuse the link outright; if it does not, the
+    // run has no sanitizers-rust line.
+    if let Ok(verdict) = verdict {
+        assert!(
+            verdict.checks.iter().all(|c| c.name != "sanitizers-rust"),
+            "{}",
+            describe(&verdict)
+        );
+    }
+}
+
+#[test]
+fn a_release_the_plain_run_does_not_notice_is_caught() {
+    // The test program reads the string after the peek and never gives it
+    // back itself: the Rust's early release is a read of freed memory only.
+    let driver = DRIVER_C.replace("free(a);\n", "");
+    assert_ne!(driver, DRIVER_C);
+    let ffi = FFI_RS.replace(
+        PEEK,
+        "let byte = *p as u8;\n    crate::cmem::release(p as *mut u8);\n    \
+         crate::logic::first(byte)\n",
+    );
+    let verdict = verify_with_driver("cmem-quiet-use", &ffi, &driver);
+    assert!(!verdict.green, "{}", describe(&verdict));
+    let san = check(&verdict, "sanitizers-rust");
+    assert!(
+        san.detail.starts_with(
+            "memory was used after it was given back (ERROR: AddressSanitizer: heap-use-after-free"
+        ),
+        "{}",
+        san.detail
+    );
+}

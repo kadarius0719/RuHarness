@@ -21,6 +21,16 @@ pub const BOUNDARY_C_SIDE_LEAD_IN: &str = "boundary driver invalid (C side): ";
 /// build problem on the harness's side, never the Rust's.
 pub const DIFFERENTIAL_C_SIDE_LEAD_IN: &str = "the C side does not link: ";
 
+/// The name of the check that runs the test program linked with the Rust
+/// under the sanitizers, for a candidate holding the harness's memory
+/// module ([`CMEM_PATH`]): a fault it finds is the Rust's, in how it takes
+/// or gives back memory through C's allocator.
+pub const SANITIZERS_RUST_CHECK: &str = "sanitizers-rust";
+
+/// The candidate crate's path of the harness-owned memory module: a crate
+/// holding it (a regular file) is also judged by [`SANITIZERS_RUST_CHECK`].
+pub const CMEM_PATH: &str = "src/cmem.rs";
+
 /// One oracle check's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {

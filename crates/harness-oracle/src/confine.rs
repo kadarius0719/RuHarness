@@ -137,9 +137,12 @@ impl Confinement<'_> {
         in_folder: bool,
     ) -> Result<RawRun, Error> {
         for (name, _) in extras.env {
-            if matches!(*name, "TMPDIR" | "PATH") || !name.starts_with("RUHARNESS_") {
+            let sanitizer = crate::sanitizers_rust::ENV.iter().any(|(n, _)| n == name);
+            if matches!(*name, "TMPDIR" | "PATH") || !(name.starts_with("RUHARNESS_") || sanitizer)
+            {
                 return Err(Error::Invariant(format!(
-                    "internal: a confined run may only be given RUHARNESS_* variables, not {name}"
+                    "internal: a confined run may only be given RUHARNESS_* variables and the \
+                     sanitizers' options, not {name}"
                 )));
             }
         }
@@ -545,7 +548,9 @@ type RawRun = (
 /// What a run receives and leaves beyond [`Confinement::run`].
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Extras<'a> {
-    /// `RUHARNESS_*` environment variables (never `TMPDIR` or `PATH`).
+    /// `RUHARNESS_*` environment variables (never `TMPDIR` or `PATH`), or
+    /// the sanitizers' options the `sanitizers-rust` run sets
+    /// ([`crate::sanitizers_rust::ENV`]).
     pub env: &'a [(&'a str, &'a std::ffi::OsStr)],
     /// `(file name, byte cap)` of one file to read back from the run's temp
     /// dir.

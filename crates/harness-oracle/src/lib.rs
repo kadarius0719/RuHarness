@@ -99,6 +99,7 @@ mod probecopy;
 mod program;
 pub mod projectmap;
 mod sandbox;
+mod sanitizers_rust;
 mod scrub;
 mod shape;
 mod symbols;
@@ -1282,10 +1283,13 @@ impl CAbiDifferential {
             return Ok(finish(inputs, checks));
         }
         // Each run in its own empty folder; what both left is compared too.
-        match (
-            confined.run_driver(&build.join("drv_c"))?,
-            confined.run_driver(&build.join("drv_rs"))?,
-        ) {
+        let c_run = confined.run_driver(&build.join("drv_c"))?;
+        let rs_run = confined.run_driver(&build.join("drv_rs"))?;
+        // A candidate with the memory module is run once more under the
+        // sanitizers (step 7b): how this plain run ended is what it is held to.
+        let rs_end =
+            sanitizers_rust::holds_cmem(&crate_dir).then(|| sanitizers_rust::End::of(&rs_run));
+        match (c_run, rs_run) {
             (Ok(c), Ok(rs)) => {
                 write_file(&build.join("drv_c.out"), &c.out.stdout)?;
                 write_file(&build.join("drv_rs.out"), &rs.out.stdout)?;
@@ -1330,6 +1334,35 @@ impl CAbiDifferential {
                 passed: false,
                 detail: format!("sanitizer build failed: {e}"),
             }),
+        }
+
+        // 7b. Sanitizers on the Rust-linked driver, for a candidate that
+        // holds the memory module (`src/cmem.rs`): its Rust takes and gives
+        // back memory through C's allocator, and AddressSanitizer replaces
+        // `malloc` and `free` for the whole process, so a wrong release in
+        // the (uninstrumented) Rust is caught. Built as step 5 builds its
+        // Rust side with step 7's flags, run as step 5 runs it.
+        if let Some(rs_end) = &rs_end {
+            let san_rs_bin = build.join("drv_rs_san");
+            match cc(&san_rs_bin, &drv_rs_inputs, &san_flags) {
+                Ok(()) => {
+                    let env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
+                        .iter()
+                        .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
+                        .collect();
+                    let extras = confine::Extras {
+                        env: &env,
+                        collect: None,
+                    };
+                    let (run, _) = confined.run_driver_with(&san_rs_bin, &[], &extras)?;
+                    checks.push(sanitizers_rust::check(rs_end, run));
+                }
+                Err(e) => checks.push(Check {
+                    name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),
+                    passed: false,
+                    detail: format!("sanitizer build failed: {e}"),
+                }),
+            }
         }
 
         // 8. Boundary (design B, opt-in): last, and only when everything
