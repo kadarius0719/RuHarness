@@ -618,8 +618,24 @@ kept in a table: it goes through crate::cmem (src/cmem.rs), a module the harness
 over C's own allocator. Memory that never crosses the interface stays ordinary Rust (Vec, \
 String, Box). The module's public items:";
 
+/// The rule line of the `[MEMORY]` section that keeps Rust's allocator out
+/// (since 2026-12-16), as a literal for [`MEMORY_RULES`] and
+/// [`RUST_ALLOCATOR_RULE`] alike, so the two cannot drift apart.
+macro_rules! rust_allocator_rule {
+    () => {
+        "- Reach C's allocator through cmem only: never std::alloc, core::alloc or alloc::alloc \
+(System, GlobalAlloc, Layout), which is Rust's allocator."
+    };
+}
+
+/// The `[MEMORY]` rule line that keeps Rust's allocator out. A try whose
+/// first request carried it is screened for Rust's allocator
+/// ([`asked_with_rust_allocator_rule`]); one asked before it never is.
+const RUST_ALLOCATOR_RULE: &str = rust_allocator_rule!();
+
 /// The fixed close of the `[MEMORY]` section, after the module's items.
-const MEMORY_RULES: &str = "\
+const MEMORY_RULES: &str = concat!(
+    "\
 Who releases what:
 - A buffer the C allocates and frees within one call is an ordinary Vec, or a cmem::Block of \
 the C's size, which is given back where it drops. If the caller can see the allocator's calls \
@@ -653,10 +669,12 @@ or unlink the item first, as the C does). Never list memory the C does not free 
 caller still owns).
 - Where the caller can replace the allocator, keep it as one cmem::Allocator for the whole \
 process, in a static behind std::sync::RwLock, never thread_local!.
-- Reach C's allocator through cmem only: never std::alloc, core::alloc or alloc::alloc (System, \
-GlobalAlloc, Layout), which is Rust's allocator.
+",
+    rust_allocator_rule!(),
+    "
 The harness writes src/cmem.rs and src/lib.rs (which declares `mod cmem;`) for this unit: \
-never emit them, and never define a module named cmem.";
+never emit them, and never define a module named cmem."
+);
 
 /// The `[MEMORY]` section of a unit with the memory grant: the calls found
 /// (in the harness's order, [`harness_core::grants::memory_calls`]), the
@@ -669,6 +687,12 @@ fn memory_section(memory_calls: &[&str]) -> String {
     for item in cmem_items() {
         out.push_str(&format!("- {item}\n"));
     }
+    #[cfg(test)]
+    if tests::ASK_WITHOUT_RUST_ALLOCATOR_RULE.with(std::cell::Cell::get) {
+        out.push_str(&MEMORY_RULES.replace(&format!("{RUST_ALLOCATOR_RULE}\n"), ""));
+        out.push('\n');
+        return out;
+    }
     out.push_str(MEMORY_RULES);
     out.push('\n');
     out
@@ -679,6 +703,16 @@ fn memory_section(memory_calls: &[&str]) -> String {
 /// shape of its candidate for good ([`MigrateStage::judge`]).
 fn asked_with_cmem(user: &str) -> bool {
     user.contains(MEMORY_MARKER)
+}
+
+/// Whether a request (its user text) was asked with the `[MEMORY]` rule
+/// line that keeps Rust's allocator out ([`RUST_ALLOCATOR_RULE`], on a line
+/// of its own: the C source a request quotes is a JSON string literal, so
+/// its text never makes such a line). A try is screened for Rust's
+/// allocator only when its first request was: one recorded under the first
+/// `[MEMORY]` section is never judged again under the later rule.
+fn asked_with_rust_allocator_rule(user: &str) -> bool {
+    asked_with_cmem(user) && user.contains(&format!("\n{RUST_ALLOCATOR_RULE}\n"))
 }
 
 /// The fixed body of the `[STREAMS]` section — present ONLY for a unit whose
@@ -1492,6 +1526,7 @@ pub fn record_human_attempt(
         reply: "",
         recorded_candidate: None,
         recorded_first_user: None,
+        first_user: None,
     };
     let files = [edit.logic.to_string(), edit.ffi.to_string()];
     let judged = match stage.judge(&ctx, &files, &mut record) {
@@ -1726,8 +1761,20 @@ impl Stage for MigrateStage<'_> {
                  itself — emit only src/logic.rs and src/ffi.rs, and call crate::cmem as it is"
             ));
         }
+        // The screen for Rust's allocator is decided by the try's first
+        // request: only one asked with the rule line is screened, so a try
+        // recorded under the first `[MEMORY]` section is judged again
+        // exactly as it was. A hand edit, which has no request, is judged
+        // by today's rules.
+        let rust_allocator_screen = cmem
+            && match self.human_edit_cmem {
+                Some(_) => true,
+                None => ctx.first_user.is_some_and(asked_with_rust_allocator_rule),
+            };
         if cmem {
             violations.extend(emission::cmem_module_hits(logic, ffi));
+        }
+        if rust_allocator_screen {
             violations.extend(emission::rust_allocator_hits(logic, ffi));
         }
         violations.splice(0..0, harness_files);
@@ -3026,6 +3073,13 @@ mod tests {
     use harness_core::traits::{CompletionResponse, ProviderAdapter};
     use harness_core::verdict::{Check, VerdictInputs};
     use std::cell::RefCell;
+
+    thread_local! {
+        /// Set: this thread's requests carry `[MEMORY]` without the rule
+        /// line on Rust's allocator, as the harness asked before 2026-12-16.
+        pub(super) static ASK_WITHOUT_RUST_ALLOCATOR_RULE: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
     use std::collections::VecDeque;
     use std::rc::Rc;
 
@@ -9457,6 +9511,14 @@ int add(int a, int b) { return a + b; }\n";
             memory.contains("\nWho releases what:\n- A buffer"),
             "{memory}"
         );
+        // The rule line on Rust's allocator, the very text the screen's
+        // decision looks for.
+        assert!(
+            memory.contains(&format!("\n{RUST_ALLOCATOR_RULE}\nThe harness writes")),
+            "{memory}"
+        );
+        assert!(asked_with_rust_allocator_rule(user));
+        assert!(RUST_ALLOCATOR_RULE.starts_with("- Reach C's allocator through cmem only: "));
         assert!(
             memory.ends_with(
                 "The harness writes src/cmem.rs and src/lib.rs (which declares `mod cmem;`) for \
@@ -9710,6 +9772,80 @@ int add(int a, int b) { return a + b; }\n";
             0,
         );
         assert_eq!(results(&outcome.unwrap().record), [("translate", "green")]);
+    }
+
+    /// The screen for Rust's allocator is decided by the try's first
+    /// request. A try asked with the first `[MEMORY]` section (no rule line)
+    /// whose reply uses `std::alloc` was green, and replays as it was
+    /// recorded: the same record, the same digest, nothing written. A try
+    /// asked with the rule line is refused for it, live and on replay.
+    #[test]
+    fn the_allocator_screen_is_decided_by_the_tries_first_request() {
+        let fx = fixture("memory-alloc-first-request");
+        let facts = memory_facts(&fx);
+        let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
+            let params = MigrateParams {
+                requester: None,
+                answer_key: None,
+                provider,
+                model: "m",
+                max_tokens: 4096,
+                max_repairs: 0,
+                traces_dir: &fx.traces,
+                retry: false,
+                attempt,
+                steer: None,
+            };
+            let fake = oracle(vec![green()]);
+            let outcome =
+                run_migration(&params, &fake, &fx.target, &facts, &fx.plan, fx.unit(), &[]);
+            (outcome, fake)
+        };
+
+        // Recorded under the first version of [MEMORY].
+        let ffi = format!("use std::alloc::{{GlobalAlloc, Layout, System}};\n{FFI}");
+        ASK_WITHOUT_RUST_ALLOCATOR_RULE.with(|ask| ask.set(true));
+        let (provider, seen) = handoff(&fx, vec![reply(emit(LOGIC, &ffi))]);
+        let (old, fake) = run(&provider, None);
+        ASK_WITHOUT_RUST_ALLOCATOR_RULE.with(|ask| ask.set(false));
+        let old = old.unwrap();
+        assert_eq!(results(&old.record), [("translate", "green")]);
+        assert_eq!(fake.calls.borrow().len(), 1);
+        let first = seen.borrow()[0].user.clone();
+        assert!(asked_with_cmem(&first));
+        assert!(!asked_with_rust_allocator_rule(&first));
+        assert!(!first.contains(RUST_ALLOCATOR_RULE));
+
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&replay_provider(&fx), Some(&old.record.id));
+        let replayed = replayed.unwrap();
+        assert_eq!(replayed.record, old.record, "conformant, the same digest");
+        assert_eq!(
+            replayed.drifted,
+            Some(vec![0]),
+            "HEAD would ask with the rule line"
+        );
+        assert_eq!(fake.calls.borrow().len(), 1, "the replay was judged");
+        assert_eq!(fake.calls.borrow()[0].files, CMEM_CRATE_FILES);
+        assert_eq!(
+            snapshot(&fx.unit_dir()),
+            before,
+            "verification writes nothing"
+        );
+
+        // Asked with the rule line: the same kind of reply is refused.
+        let ffi = format!("use core::alloc::Layout;\n{FFI}");
+        let (provider, seen) = handoff(&fx, vec![reply(emit(LOGIC, &ffi))]);
+        let (new, fake) = run(&provider, None);
+        let new = new.unwrap();
+        assert!(asked_with_rust_allocator_rule(&seen.borrow()[0].user));
+        assert_eq!(results(&new.record), [("translate", "check")]);
+        assert!(fake.calls.borrow().is_empty(), "never built");
+        let (replayed, fake) = run(&replay_provider(&fx), Some(&new.record.id));
+        let replayed = replayed.unwrap();
+        assert_eq!(replayed.record, new.record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert!(fake.calls.borrow().is_empty());
     }
 
     /// The piece holding `main` never has the memory grant, as it never has
@@ -10091,7 +10227,8 @@ int add(int a, int b) { return a + b; }\n";
             "pub unsafe fn resize_raw(block: *mut c_void, len: usize) -> *mut c_void — C's \
              `realloc(block, len)` on a block the C side hands in (null: a new block), for a \
              wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null \
-             when it fails (the block is then as it was)."
+             when it fails (the block is then as it was). `len` is passed on as it is, 0 \
+             included, as the C passes it."
         );
         assert_eq!(
             item("pub fn CText::len"),

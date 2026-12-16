@@ -667,9 +667,17 @@ shadowing forging green — all fixed below).
   names the path `std::alloc`, `core::alloc` or `alloc::alloc` (whitespace around `::`
   allowed), one hit per file: "<file>: `std::alloc` — this unit reaches C's allocator
   through crate::cmem only (cmem::resize_raw for a pointer the caller hands in to be
-  resized, cmem::Released for one to be freed)" (`emission::rust_allocator_hits`); a unit
-  without the grant is not screened for it. A replay of such a try recorded before this
-  screen is screened as well, so one that used Rust's allocator no longer verifies. The
+  resized, cmem::Released for one to be freed)" (`emission::rust_allocator_hits`). A
+  grouped import counts as the path it stands for: in a `use` from `std`, `core` or `alloc`,
+  a group item named exactly `alloc` (`use std::{ffi::c_void, alloc::{Layout, System}};`
+  is `std::alloc`); a path reached through a renamed import (`use std as s;`) is out of
+  its reach. A unit without the grant is not screened for it. **The screen is decided by
+  the try's first request**, as the module is: only a try whose first request carried the
+  rule line "- Reach C's allocator through cmem only: …" (`RUST_ALLOCATOR_RULE`, on a line
+  of its own) is screened, live and on replay; a try recorded under the first `[MEMORY]`
+  section replays, verifies and promotes exactly as it was recorded, whatever its reply
+  uses (its first request is reported as drifted). A hand edit has no request and is
+  screened. The
   first text's digest is kept in `PAST_CMEM_RS_DIGESTS` (an attempt recorded with it is
   replayed on it), and `harness_llm::is_harness_cmem_rs` counts either text as the
   harness's own: a hand edit holding the first text is not noted as an edited copy.

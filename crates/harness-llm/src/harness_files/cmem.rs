@@ -51,7 +51,7 @@ pub const C_MALLOC: AllocFn = malloc;
 /// C's own `free`, by address: what a table of allocation functions holds where the C sets it to `free`. This piece never calls it.
 pub const C_FREE: FreeFn = free;
 
-/// C's `realloc(block, len)` on a block the C side hands in (null: a new block), for a wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null when it fails (the block is then as it was).
+/// C's `realloc(block, len)` on a block the C side hands in (null: a new block), for a wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null when it fails (the block is then as it was). `len` is passed on as it is, 0 included, as the C passes it.
 ///
 /// # Safety
 /// `block` is null or a live block from C's own allocator, and after a

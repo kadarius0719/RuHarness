@@ -1201,15 +1201,21 @@ const RUST_ALLOCATOR_PATHS: [&str; 3] = ["std::alloc", "core::alloc", "alloc::al
 /// (never in a comment or a string; whitespace around `::` allowed). What
 /// it gives back or resizes is Rust's memory, never a block C's allocator
 /// made (cmark, 2026-12-15: `std::alloc::System.realloc` with a made-up
-/// layout on a pointer from C's `malloc`). One hit per file, worded as the
-/// deny scan words its hits.
+/// layout on a pointer from C's `malloc`). A grouped import counts as the
+/// path it stands for (`use std::{alloc::System, ffi::c_void};` is
+/// `std::alloc`, [`grouped_allocator_path`]). A path reached through a
+/// renamed import (`use std as s;` then `s::alloc::System`) stays out of
+/// reach: the screen reads names, not what they resolve to. One hit per
+/// file, naming the first path in it, worded as the deny scan words its
+/// hits.
 pub fn rust_allocator_hits(logic: &str, ffi: &str) -> Vec<String> {
     let mut hits = Vec::new();
     for (path, text) in [(LOGIC_PATH, logic), (FFI_PATH, ffi)] {
         let code = joined_paths(&harness_core::worth_knowing::code_only(text));
         let first = RUST_ALLOCATOR_PATHS
             .iter()
-            .filter_map(|p| path_at(&code, p).map(|at| (at, *p)))
+            .filter_map(|p| path_at(&code, p).map(|at| (at, p.to_string())))
+            .chain(grouped_allocator_path(&code))
             .min();
         if let Some((_, found)) = first {
             hits.push(format!(
@@ -1220,6 +1226,67 @@ pub fn rust_allocator_hits(logic: &str, ffi: &str) -> Vec<String> {
         }
     }
     hits
+}
+
+/// The first `use` statement of `code` (from `use` to its `;`, code only,
+/// as [`joined_paths`] gives it) whose path starts at `std`, `core` or
+/// `alloc` (a leading `::` allowed) and whose group, at its first level,
+/// holds an item named exactly `alloc` (alone, or followed by `::` or
+/// ` as `): where that statement starts, and the path the item stands for
+/// (`use std::{ffi::c_void, alloc::{Layout, System}};` is `std::alloc`).
+/// An item whose name merely starts with `alloc`, and an `alloc` deeper in
+/// another item's group (`std::io::{alloc}`), are not.
+fn grouped_allocator_path(code: &str) -> Option<(usize, String)> {
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    for (at, _) in code.match_indices("use") {
+        if code[..at].ends_with(is_name) {
+            continue;
+        }
+        let rest = &code[at + "use".len()..];
+        if rest.starts_with(is_name) {
+            continue;
+        }
+        let Some(end) = rest.find(';') else {
+            continue;
+        };
+        let statement = rest[..end].trim_start();
+        let statement = statement.strip_prefix("::").unwrap_or(statement);
+        let root_end = statement
+            .find(|c: char| !is_name(c))
+            .unwrap_or(statement.len());
+        let root = &statement[..root_end];
+        if !["std", "core", "alloc"].contains(&root) {
+            continue;
+        }
+        let Some(group) = statement[root_end..].strip_prefix("::{") else {
+            continue;
+        };
+        let mut items = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0;
+        for (i, c) in group.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 0 => {
+                    items.push(&group[start..i]);
+                    break;
+                }
+                '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    items.push(&group[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        let names_alloc = items.iter().map(|item| item.trim()).any(|item| {
+            item == "alloc" || item.starts_with("alloc::") || item.starts_with("alloc as ")
+        });
+        if names_alloc {
+            return Some((at, format!("{root}::alloc")));
+        }
+    }
+    None
 }
 
 /// `code` with every run of whitespace made one space, and none left
@@ -2453,6 +2520,62 @@ mod tests {
             rust_allocator_hits(LOGIC, "fn f() { return alloc::alloc::alloc(l); }"),
             [refused(FFI_PATH, "alloc::alloc")]
         );
+    }
+
+    /// A grouped import is the path it stands for: an item named exactly
+    /// `alloc` in the group of a `use` from `std`, `core` or `alloc`, at
+    /// any place in it and nested or not, with or without a leading `::`.
+    #[test]
+    fn a_grouped_import_of_rusts_allocator_is_refused() {
+        for (text, path) in [
+            (
+                "use std::{alloc::{GlobalAlloc, Layout, System}, ffi::c_void};",
+                "std::alloc",
+            ),
+            (
+                "use std::{ffi::c_void, alloc::{Layout, System}};",
+                "std::alloc",
+            ),
+            ("use std::{alloc};", "std::alloc"),
+            ("use std::{ffi::c_void, alloc};", "std::alloc"),
+            ("use std::{alloc as a, ffi::c_void};", "std::alloc"),
+            ("use core::{alloc::Layout};", "core::alloc"),
+            ("use ::core::{ptr, alloc::Layout};", "core::alloc"),
+            ("use alloc::{alloc::Layout, vec::Vec};", "alloc::alloc"),
+            (
+                "pub use std :: {\n    ffi::c_void,\n    alloc :: {\n        System,\n    },\n};",
+                "std::alloc",
+            ),
+            (
+                "// use std::alloc::System;\nuse std::{ffi::c_void, alloc::System};",
+                "std::alloc",
+            ),
+        ] {
+            assert_eq!(
+                rust_allocator_hits(LOGIC, &format!("{text}\n{FFI}")),
+                [refused(FFI_PATH, path)],
+                "{text}"
+            );
+        }
+        // What the cmark answer of 2026-12-15 has at its top.
+        let cmark = "use crate::cmem;\nuse std::alloc::{GlobalAlloc, Layout, System};\n";
+        assert_eq!(
+            rust_allocator_hits(LOGIC, cmark),
+            [refused(FFI_PATH, "std::alloc")]
+        );
+        for text in [
+            "use std::{collections::HashMap, ffi::c_void};",
+            "use std::{vec::Vec};",
+            "use std::{allocator::A, alloc_like, allocx::{B}};",
+            "use std::{io::{alloc}, ffi::c_void};",
+            "use crate::{alloc::X};",
+            "use mystd::{alloc::X};",
+            "use std::{ffi::c_void}; fn f() { let alloc = 1; }",
+            "// use std::{alloc::System};\nuse std::{ffi::c_void};",
+            "const S: &str = \"use std::{alloc::System};\";",
+        ] {
+            assert!(rust_allocator_hits(text, text).is_empty(), "{text}");
+        }
     }
 
     /// Only code counts: a comment or a string names them freely. And

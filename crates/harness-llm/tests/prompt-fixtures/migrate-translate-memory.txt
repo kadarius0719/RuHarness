@@ -74,7 +74,7 @@ This unit's C takes memory from C's allocator or gives memory back to it: malloc
 - pub type FreeFn = unsafe extern "C" fn(*mut c_void) — A C release function a caller may install in place of `free`: C's `void (*)(void *)`.
 - pub const C_MALLOC: AllocFn — C's own `malloc`, by address: what a table of allocation functions holds where the C sets it to `malloc`. This piece never calls it.
 - pub const C_FREE: FreeFn — C's own `free`, by address: what a table of allocation functions holds where the C sets it to `free`. This piece never calls it.
-- pub unsafe fn resize_raw(block: *mut c_void, len: usize) -> *mut c_void — C's `realloc(block, len)` on a block the C side hands in (null: a new block), for a wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null when it fails (the block is then as it was).
+- pub unsafe fn resize_raw(block: *mut c_void, len: usize) -> *mut c_void — C's `realloc(block, len)` on a block the C side hands in (null: a new block), for a wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null when it fails (the block is then as it was). `len` is passed on as it is, 0 included, as the C passes it.
 - pub struct Allocator — Where blocks come from and go back to: C's own `malloc` and `free`, or functions a caller installed in their place (`None` keeps C's own). `Copy`, `Send` and `Sync`: one may sit in a `static` behind a lock.
 - pub const Allocator::C: Allocator — C's own `malloc`, `realloc` and `free`.
 - pub fn Allocator::new(alloc: Option<AllocFn>, free_fn: Option<FreeFn>) -> Allocator — `alloc` in place of `malloc` and `free_fn` in place of `free` (`None` keeps C's own, so `new(None, None)` is `Allocator::C`; C's own functions passed by address count as C's own).

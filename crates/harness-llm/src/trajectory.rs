@@ -178,6 +178,11 @@ pub(crate) struct RunCtx<'a> {
     /// attempt was asked for (migrate: whether its candidate holds the
     /// harness's `src/cmem.rs`).
     pub(crate) recorded_first_user: Option<&'a str>,
+    /// The user text of the attempt's first request: the one recorded when
+    /// verifying, the one this run asked otherwise; `None` for a hand edit,
+    /// which has no request. A stage may judge by the rules that request
+    /// carried (migrate: the screen for Rust's allocator).
+    pub(crate) first_user: Option<&'a str>,
 }
 
 /// "No features": what a replay of an attempt recorded without them (or
@@ -1526,6 +1531,7 @@ impl Run<'_> {
         };
         let mut wrote_candidate = false;
         let mut last_verdict: Option<harness_core::Verdict>;
+        let first_user = first.user.clone();
         let mut request = first;
         let mut index = 0usize;
         loop {
@@ -1667,6 +1673,13 @@ impl Run<'_> {
                             .verifying
                             .and(self.recorded_pairs.first())
                             .map(|(request, _)| request.user.as_str()),
+                        first_user: match self.verifying {
+                            Some(_) => self
+                                .recorded_pairs
+                                .first()
+                                .map(|(request, _)| request.user.as_str()),
+                            None => Some(first_user.as_str()),
+                        },
                     };
                     let judged = stage.judge(&ctx, &files, record)?;
                     wrote_candidate |= judged.wrote_candidate;
