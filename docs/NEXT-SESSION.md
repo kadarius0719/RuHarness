@@ -2121,8 +2121,9 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   PROJECT, READ ONLY 2026-12-15: `~/cmark-map` has the same scanners shim, no
   Speed set up (no `perf/` folder), no `.git`, `u-main` not started. THE STEPS TO
   GIVE THEM (they run them): pull and reinstall; make the hard input (`python3 -c
-  "print('</' + '<!--'*300000)" > ~/cmark-map/bench/unclosed-comments.md`: 1.2 MB,
-  the C takes about 60 ms on it, the old Rust about 9 s, the revised one 61 ms);
+  "print('</' + '<!--'*150000)" > ~/cmark-map/bench/unclosed-comments.md`: 600 KB,
+  the size measured on the copy: the C 46 ms, the old Rust 2.61 s, the revised one
+  36 ms for the C's 32; at twice the size the revised one reads 61 ms for 59);
   `harness perf init --tool t-src-main --target ~/cmark-map`, then add to
   `migration/tools/t-src-main/perf/workloads.toml` a workload `unclosed-comments`
   with `args = ["--unsafe", "{input}"]`, `input = "bench/unclosed-comments.md"`,
@@ -2144,8 +2145,13 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   inputs_check.rs`; the folder rules shared with export in `out_folder.rs`); it
   runs nothing. The page `docs/topics/own-tests.md` says how to run a project's
   tests twice with it; the workloads starter file now says to use hard inputs.
-  NOT YET TRIED ON A REAL PROJECT BY HAND: do it on `cmark-speed` (cmark's
-  `spec_tests.py --program`) before telling anyone it is proven.
+  TRIED FOR REAL THE SAME DAY on `cmark-speed` (3.5 s, the pieces' builds
+  reused; folder `cmark-programs/`, 18 libraries listed in link order, and the two
+  honest lines about pieces checked elsewhere and behind), then cmark's own
+  commands on each program in a sandbox (`cmark-buildtrial/scripts/trial.py`):
+  spec 652/652, smart punctuation 20/20, regressions 36/36, pathological 27/27,
+  on the C and on the program as it stands alike (that copy holds the revised
+  scanners).
   STILL TO DESIGN, mine: "run the project's own tests on the Rust"
   as a step of the journey, the finish line a library needs. What cJSON showed it
   takes: the map already lists the 21 test programs but not that they include the
