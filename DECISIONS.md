@@ -130,7 +130,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-13 — **The program's start in Rust: the design** — the piece holding `main` becomes a piece like any other whose crate is the program and whose judge is the whole program; what the harness owns, what the model writes, when it may move, and what is left
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
-- 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it.
+- 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it. On 2026-12-16 its section "The second library, and the module's second version": cmark's allocator piece green and what it lacked, the cJSON measurement (the larger process was one growing list), and the second version decided from both.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6702,3 +6702,63 @@ a trade-off the way a slow workload is, is not decided.
 **Revisit when** a second library has been through it (cmark's `u-cmark` is the next
 piece with the grant), or a generated test program under `[DRIVER MEMORY]` has been
 read.
+
+### The second library, and the module's second version (2026-12-16)
+
+**The second library.** cmark has one piece with the grant, `u-cmark` (`src/cmark.c`).
+A new try of it on a scratch copy (`cmark-speed`, `harness migrate u-cmark --retry
+--no-promote`, a stand-in from the request alone, try `a-9b8924d1ccfb`) is green on
+the first turn, the memory-checker run with the Rust linked included. So the grant
+does not break a piece of another shape. But the answer went around the module, and
+it was right to: that piece does not build things out of memory, it IS the wrapper
+around the allocator (`xcalloc`, `xrealloc`, and a table `{xcalloc, xrealloc,
+free}` that every other piece calls through). The first version had nothing to
+resize a block the C side hands in, and no way to name C's own `free` by address.
+The stand-in used `std::alloc::System.realloc` with a made-up layout, which is what
+the piece's accepted Rust already does, works by how Rust's standard library happens
+to be written on Unix, and passes the judge. Its `free` listed one block per call
+in a `Released`, which took a list from Rust's allocator at every release.
+
+**What the cJSON measurement said** (`cjson-memproof`, "Round 5" in
+`results/summary.txt`; variants of the second answer, nothing else changed):
+
+| | C | first version | list in pieces | and strings read through one buffer |
+|---|---|---|---|---|
+| peak after 20 large documents | 158 MiB | 230 | 176 | 176 |
+| peak after 100 | 428 MiB | 651 | 441 | 441 |
+| allocator calls for one document | 1,400,002 | 2,200,004 | 2,202,356 | 1,402,357 |
+| largest block | 8.6 MB | 16.8 MB | 8.6 MB | 8.6 MB |
+| CPU time | 2.13 s | 2.79 (1.31x) | 2.79 (1.31x) | 2.61 (1.22x, within the noise) |
+
+Every check is the same for all of them (cJSON's cases, the allocator trace byte for
+byte the C's, nothing outstanding, the memory checker clean). The larger process was
+the one growing list; the extra small blocks cost a little time and no size.
+
+**Decided: the module's second version.** (1) `Released` keeps its first 4 blocks in
+place and the rest in pieces of 510 addresses, each dropped once its blocks are given
+back: a release of one block takes no memory, a release of a million never moves a
+16 MiB buffer. The blocks are still given back only after the call (that is what
+lets safe code list them). (2) For a wrapper piece: `cmem::resize_raw(p, len)`, C's
+`realloc` on a block the caller hands in, called by the wrapper in `src/ffi.rs`
+beside its one call into the logic; `cmem::C_MALLOC` and `cmem::C_FREE`, C's own
+functions by address, for a table the C fills with them. Freeing a pointer handed in
+stays a `Released` of one block: one way to release, not two. (3) `CText::len`,
+`eq_bytes`, `read_into`: reads of a C string that copy nothing or reuse one buffer.
+The measured gain is small; they are in because the code showed what the benchmark
+does not walk: a lookup by key copied every key it compared. (4) The request says
+all three, and that the allocator is reached through the module only; the reply
+screen refuses `std::alloc`, `core::alloc` and `alloc::alloc` on a piece with the
+grant, so the way around that the judge cannot see is closed in words. (5) The
+first version's text is kept by its digest: a try recorded under it is replayed on
+it.
+
+**Not decided, found on the way.** The request does not say how C's `abort()` is
+written (`std::process` is refused, so models silence the panic hook and panic,
+which ends the same way), nor where a `static` C function used as a callback goes
+(models write a private `extern "C"` function in `src/ffi.rs`). Both worked twice;
+neither is written down for the model.
+
+**Revisit when** the second version has been answered by a model on both libraries
+(the wrapper through `resize_raw`, cJSON's size and time measured again), and when a
+generated test program under `[DRIVER MEMORY]` has been read.
+
