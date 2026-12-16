@@ -29,7 +29,8 @@ BUILT 2026-12-16 FROM THE REVIEW, LOCAL (02ff3eff to 6be2a88e's pick; `DECISIONS
 entry): build folders freed at accept; seconds beside each check; `doctor` says who writes
 the Rust, the hints, "Without Claude Code"; the request's missing sentences; test programs
 print line by line. Gate `q1` (`devtools/gates.sh`, all six crates, log `target/gates/q1.log`)
-was running at 10:40: PUSH WHEN CLEAN, then step 1.
+was running at 10:00: PUSH WHEN CLEAN, then step 1. STEPS 3 AND 4 ARE AT OPUS BUILDERS (own
+worktrees, from 6286808f): read the diff, cherry-pick, gate, push.
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
