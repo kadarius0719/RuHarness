@@ -527,14 +527,30 @@ pub(crate) fn normalize(raw: &str, macos: bool) -> &str {
 /// Deliberately shape-checked rather than prefix-checked, so that a candidate
 /// cannot smuggle an arbitrary export past the check by starting its
 /// `#[export_name]` with `_R` or `_ZN`:
-/// - legacy: `_ZN…17h<16 hex>E`, optionally followed by an LLVM `.suffix`;
+/// - legacy: `_ZN…17h<16 hex>E`, optionally followed by an LLVM `.suffix`
+///   (`.llvm.<n>`, or `.<part>.llvm.<n>` for a private `static` LLVM split
+///   into parts before making it reachable from another codegen unit: cJSON's
+///   revised Rust, 2026-12-15, had two such statics and was sent back for
+///   them);
 /// - v0: `_R`, optional decimal version, a path tag (`C M X Y N I B`), then
 ///   only `[A-Za-z0-9_]`, optionally followed by a `.`/`$` vendor suffix.
 pub(crate) fn is_rust_mangled(name: &str) -> bool {
     let ident = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if let Some(body) = name.strip_prefix("_ZN") {
         // Legacy symbols escape punctuation as `$LT$`, `..` etc.
-        let core = body.split_once(".llvm.").map_or(body, |(core, _)| core);
+        let core = body.split_once(".llvm.").map_or(body, |(core, _)| {
+            // `…E.<part>.llvm.<n>`: the part's index stands before `.llvm.`.
+            match core.rsplit_once('.') {
+                Some((head, part))
+                    if head.ends_with('E')
+                        && !part.is_empty()
+                        && part.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    head
+                }
+                _ => core,
+            }
+        });
         let Some(inner) = core.strip_suffix('E') else {
             return false;
         };
@@ -955,6 +971,10 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
         for mangled in [
             "_ZN4core3fmt5write17h0123456789abcdefE",
             "_ZN4core3fmt5write17h0123456789abcdefE.llvm.1234567890",
+            // A private static split into parts, then promoted (cJSON's
+            // revised Rust: `static ERROR_JSON: AtomicPtr<…>`).
+            "_ZN10u_cJSON_rs5logic10ERROR_JSON17h8f7c5110530d30ceE.0.llvm.10484226047036585539",
+            "_ZN10u_cJSON_rs5logic14ERROR_POSITION17h28b4c772197ba831E.12.llvm.7",
             "_ZN55_$LT$X$u20$as$u20$core..fmt..Debug$GT$3fmt17hdeadbeefdeadbeefE",
             "_RNvCs1234_7mycrate3foo",
             "_RNvNtCs1234_7mycrate3bar3baz.llvm.99",
@@ -969,6 +989,9 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
             "ZopfliLengthLimitedCodeLengths",
             "rust_eh_personality",
             "__rust_alloc",
+            // A part that is not a number, or no part at all before the dot:
+            "_ZN3foo17h0123456789abcdefE.x.llvm.1",
+            "_ZN3foo17h0123456789abcdefE..llvm.1",
             // Prefix lookalikes a hostile #[export_name] might try:
             "_Revil",
             "_Read",
