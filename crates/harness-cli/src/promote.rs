@@ -196,6 +196,47 @@ fn finish(
     Ok(())
 }
 
+/// Once a try is accepted (its sources are the piece's crate, verified in
+/// place): delete the build folder of every try of this piece — the
+/// accepted one's too — and keep everything else
+/// ([`harness_core::adopt::delete_try_builds`]). One line, prefixed with
+/// `command`, says how many tries' builds went; nothing when none did. A
+/// folder that cannot be deleted is said in one line and never fails the
+/// promotion. The caller holds the writer lock: every command that builds
+/// in a try's folder takes it too, so none is building there now.
+pub(crate) fn remove_try_builds(ctx: &TargetContext, ledger: &Ledger, unit: &Unit, command: &str) {
+    match harness_core::adopt::delete_try_builds(&ledger.unit_dir(&unit.id)) {
+        Ok(deleted) if deleted.is_empty() => {}
+        Ok(deleted) => out(removed_line(command, deleted.len())),
+        Err(e) => {
+            let why = match &e {
+                Error::Io { path, source } => format!(
+                    "{} could not be removed ({source})",
+                    path.strip_prefix(&ctx.root).unwrap_or(path).display()
+                ),
+                other => other.to_string(),
+            };
+            out(format!(
+                "{command}: the tries' build folders were not all removed: {why}; the piece is \
+                 accepted all the same"
+            ));
+        }
+    }
+}
+
+/// The line [`remove_try_builds`] says when `n` tries' builds went.
+fn removed_line(command: &str, n: usize) -> String {
+    let (folders, tries) = if n == 1 {
+        ("folder", "1 try".to_string())
+    } else {
+        ("folders", format!("{n} tries"))
+    };
+    format!(
+        "{command}: removed the build {folders} of this piece's {tries}; a try is rebuilt when it \
+         is checked again"
+    )
+}
+
 /// Whether the crate on disk is `record`'s candidate (digest match).
 fn swapped_in(unit: &Unit, crate_dir: &Path, record: &AttemptRecord) -> bool {
     crate_dir.exists()
@@ -263,6 +304,7 @@ pub(crate) fn recover_promotion(ctx: &TargetContext, ledger: &Ledger, unit: &Uni
                              finished its bookkeeping",
                             unit.id
                         ));
+                        remove_try_builds(ctx, ledger, unit, "recover");
                     }
                     None => {
                         rollback(&p)?;
@@ -300,6 +342,7 @@ pub(crate) fn recover_promotion(ctx: &TargetContext, ledger: &Ledger, unit: &Uni
                  removed the leftover backup",
                 unit.id
             ));
+            remove_try_builds(ctx, ledger, unit, "recover");
         } else {
             if p.crate_dir.exists() {
                 std::fs::remove_dir_all(&p.crate_dir)
@@ -483,6 +526,8 @@ pub(crate) fn cmd_promote(
                 "promote: {unit_id} attempt {attempt_id} promoted and verified — status set to \
                  verified"
             ));
+            // Before the notes about the Rust, which close what is said.
+            remove_try_builds(&ctx, &ledger, unit, "promote");
             crate::say_worth_knowing(
                 "promote",
                 &harness_core::worth_knowing::notes_in_crate(&candidate),
@@ -497,5 +542,26 @@ pub(crate) fn cmd_promote(
             ));
             Ok(EXIT_ORACLE_RED)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The line after an accepted try: one try or several, the command's
+    /// own prefix.
+    #[test]
+    fn the_removed_line_counts_the_tries() {
+        assert_eq!(
+            removed_line("promote", 1),
+            "promote: removed the build folder of this piece's 1 try; a try is rebuilt when it is \
+             checked again"
+        );
+        assert_eq!(
+            removed_line("migrate", 3),
+            "migrate: removed the build folders of this piece's 3 tries; a try is rebuilt when it \
+             is checked again"
+        );
     }
 }

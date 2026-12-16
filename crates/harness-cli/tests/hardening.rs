@@ -343,6 +343,11 @@ fn hardening_on_zopfli() {
     assert!(!unit_dir.join(".katajainen_rs.prev").exists());
 
     // ---- 4. the explicit act: promote --replace verifies in place.
+    // The try was built where it stands; what the status says of the tries
+    // is kept, to compare once its build folder is gone.
+    let try_build = attempt_dir.join("candidate/target");
+    assert!(try_build.is_dir(), "the try was built in its own folder");
+    let tries_before = unit_event(target, unit)["attempts"].clone();
     let r = harness(&[
         "--json",
         "promote",
@@ -368,6 +373,40 @@ fn hardening_on_zopfli() {
     let r = harness(&["state", "status", "--target", target]);
     assert!(r.stdout.contains("verdict=green (fresh)"), "{}", r.stdout);
     assert!(!r.stdout.contains("CONTRADICTION"), "{}", r.stdout);
+    // ---- 4a. accepting removed the try's build folder, said in one line,
+    //      and nothing else: its sources and record stay, the status says
+    //      the same of the tries, the piece's crate keeps its build, and
+    //      the try is checked again (a replay) as before.
+    let said: Vec<&str> = evs
+        .iter()
+        .filter(|e| e["k"] == "message")
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    assert!(
+        said.contains(
+            &"promote: removed the build folder of this piece's 1 try; a try is rebuilt when it \
+              is checked again"
+        ),
+        "{said:?}"
+    );
+    assert!(!try_build.exists());
+    assert!(attempt_dir.join("candidate/src/logic.rs").is_file());
+    assert!(attempt_dir.join("candidate/Cargo.toml").is_file());
+    assert!(crate_dir.join("target").is_dir());
+    assert_eq!(unit_event(target, unit)["attempts"], tries_before);
+    let r = harness(&[
+        "migrate",
+        "--allow-unsandboxed",
+        unit,
+        "--target",
+        target,
+        "--provider",
+        "replay",
+        "--attempt",
+        &id,
+    ]);
+    assert_eq!(r.code, 0, "replay: {}\n{}", r.stdout, r.stderr);
+    assert!(!r.stdout.contains("removed the build"), "{}", r.stdout);
     // ---- 4b. the status report's shapes: contradiction, write in flight,
     //      a stale input list — every one pinned in JSON.
     let plan_path = tmp.join("migration/plan.toml");
@@ -478,9 +517,12 @@ fn hardening_on_zopfli() {
     assert!(r.stderr.contains("already promoted"), "{}", r.stderr);
 
     // ---- 6. crash recovery by evidence.
-    // (a) A marker left after the tail completed: finished, marker removed.
+    // (a) A marker left after the tail completed: finished, marker removed
+    //     — and, the promotion done, the try's build folder (one stood in
+    //     for here) removed as the promotion itself would have.
     let marker = unit_dir.join(format!(".promote-{id}"));
     std::fs::create_dir(&marker).unwrap();
+    std::fs::create_dir_all(try_build.join("release")).unwrap();
     let r = harness(&["verify", "--allow-unsandboxed", unit, "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
@@ -488,6 +530,15 @@ fn hardening_on_zopfli() {
         "{}",
         r.stdout
     );
+    assert!(
+        r.stdout.contains(
+            "recover: removed the build folder of this piece's 1 try; a try is rebuilt when it \
+             is checked again"
+        ),
+        "{}",
+        r.stdout
+    );
+    assert!(!try_build.exists());
     assert!(!marker.exists());
     // (b) A marker with the candidate swapped in but no verdict bound to it:
     //     the in-place verify never completed → rolled back (a FIRST

@@ -991,7 +991,15 @@ moved aside, so `.prev` is restored when the crate is absent and the marker drop
 so, the committed verdict is green and bound to it (finish the tail) or it is not (roll
 back as in (4)). A bare `.<crate>.prev` with no marker (the pre-marker protocol) is
 resolved the same way. A promoted attempt is bound to the CURRENT `unit_source` and
-`driver` digests; `harness promote` refuses otherwise (stale).
+`driver` digests; `harness promote` refuses otherwise (stale). Once a promotion is
+complete (by `harness promote`, by a green `migrate`, or finished by recovery), the
+build folder `candidate/target/` of EVERY attempt of that unit — under `attempts/` and
+set aside under `dropped/`, the promoted one's included — is deleted, and one line says
+how many (`promote: removed the build folders of this piece's 3 tries; a try is rebuilt
+when it is checked again`; nothing when none was there). Sources, requests, answers and
+records stay; no digest covers `target/`; the unit crate's own `target/` and anything of
+another unit are never touched; a link is deleted itself, never followed. A deletion
+that fails is said in one line and never fails the promotion.
 
 ## CLI additions
 

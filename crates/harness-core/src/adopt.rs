@@ -989,15 +989,34 @@ fn delete_ledger_builds(migration: &Path) -> Result<Vec<PathBuf>, Error> {
             if name.starts_with(".promote-") {
                 remove(&path, &mut deleted)?;
             } else if name == "attempts" || name == crate::waiting::DROPPED_DIR {
-                // A try set aside keeps its candidate folder as it was.
-                for attempt in real_dirs(&path) {
-                    let candidate = attempt.join("candidate");
-                    if is_real_dir(&candidate) {
-                        remove(&candidate.join("target"), &mut deleted)?;
-                    }
-                }
+                // The tries' build folders: [`delete_try_builds`], below.
             } else if is_real_dir(&path) {
                 remove(&path.join("target"), &mut deleted)?;
+            }
+        }
+        deleted.extend(delete_try_builds(&unit)?);
+    }
+    Ok(deleted)
+}
+
+/// Delete the build folder (`candidate/target/`) of every try of the piece
+/// whose folder is `unit_dir` — the tries under `attempts/` and those set
+/// aside — and nothing else: each try's sources, requests, answers and
+/// records stay, and so does the piece's own crate. A try is built again
+/// when it is checked again. A link in place of `target` (or of a try's
+/// `candidate`, `attempts` or set-aside folder, or of `unit_dir` itself) is
+/// never followed: a `target` link is deleted itself, the others are left
+/// alone. Returns what was deleted.
+pub fn delete_try_builds(unit_dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut deleted = Vec::new();
+    if !is_real_dir(unit_dir) {
+        return Ok(deleted);
+    }
+    for folder in ["attempts", crate::waiting::DROPPED_DIR] {
+        for attempt in real_dirs(&unit_dir.join(folder)) {
+            let candidate = attempt.join("candidate");
+            if is_real_dir(&candidate) {
+                remove(&candidate.join("target"), &mut deleted)?;
             }
         }
     }
@@ -1253,6 +1272,100 @@ mod tests {
         assert!(!again.newly);
         assert!(again.deleted.is_empty());
         assert!(m.join("build/y").exists());
+    }
+
+    /// The build folders of one piece's tries go, those of tries set aside
+    /// too; the tries' sources and records, the piece's own crate and its
+    /// build, another piece's tries and whatever a link points at stay.
+    #[test]
+    fn a_pieces_try_builds_are_deleted_and_nothing_else() {
+        let root = tmp("try-builds");
+        let units = root.join("migration/units");
+        let unit = units.join("u1");
+        let other = units.join("u2");
+        let outside = tmp("try-builds-outside");
+        std::fs::write(outside.join("precious"), "x").unwrap();
+        let candidate = |unit: &Path, folder: &str, id: &str| {
+            let c = unit.join(folder).join(id).join("candidate");
+            std::fs::create_dir_all(c.join("src")).unwrap();
+            std::fs::write(c.join("src/logic.rs"), "keep").unwrap();
+            std::fs::write(c.join("Cargo.toml"), "keep").unwrap();
+            std::fs::write(unit.join(folder).join(id).join("attempt.json"), "{}").unwrap();
+            c
+        };
+        // Two built tries, one never built, one set aside and built.
+        let a1 = candidate(&unit, "attempts", "a-1");
+        std::fs::create_dir_all(a1.join("target/release/deps")).unwrap();
+        std::fs::write(a1.join("target/release/libu1.a"), "lib").unwrap();
+        let a2 = candidate(&unit, "attempts", "a-2");
+        std::fs::create_dir_all(a2.join("target")).unwrap();
+        let a3 = candidate(&unit, "attempts", "a-3");
+        let dropped = candidate(&unit, crate::waiting::DROPPED_DIR, "a-4");
+        std::fs::create_dir_all(dropped.join("target/release")).unwrap();
+        // A link in place of a try's `target`: the link goes, not what it
+        // points at.
+        let a5 = candidate(&unit, "attempts", "a-5");
+        std::os::unix::fs::symlink(&outside, a5.join("target")).unwrap();
+        // A try folder that is a link, to a built try elsewhere: never
+        // descended into.
+        let elsewhere = tmp("try-builds-elsewhere");
+        let linked = candidate(&elsewhere, "attempts", "a-6");
+        std::fs::create_dir_all(linked.join("target")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("attempts/a-6"), unit.join("attempts/a-6"))
+            .unwrap();
+        // The piece's own crate, its record of a promotion under way, and
+        // another piece's try.
+        std::fs::create_dir_all(unit.join("u1_rs/target/release")).unwrap();
+        std::fs::create_dir_all(unit.join("u1_rs/src")).unwrap();
+        std::fs::create_dir_all(unit.join(".promote-a-1/u1_rs/target")).unwrap();
+        let theirs = candidate(&other, "attempts", "a-7");
+        std::fs::create_dir_all(theirs.join("target")).unwrap();
+
+        let mut deleted = delete_try_builds(&unit).unwrap();
+        deleted.sort();
+        let mut expected = vec![
+            a1.join("target"),
+            a2.join("target"),
+            a5.join("target"),
+            dropped.join("target"),
+        ];
+        expected.sort();
+        assert_eq!(deleted, expected);
+        for c in [&a1, &a2, &a3, &a5, &dropped] {
+            assert!(
+                std::fs::symlink_metadata(c.join("target")).is_err(),
+                "{c:?}"
+            );
+            assert!(c.join("src/logic.rs").is_file(), "{c:?}");
+            assert!(c.join("Cargo.toml").is_file(), "{c:?}");
+            assert!(c.parent().unwrap().join("attempt.json").is_file(), "{c:?}");
+        }
+        assert!(outside.join("precious").is_file());
+        assert!(linked.join("target").is_dir());
+        assert!(unit.join("u1_rs/target/release").is_dir());
+        assert!(unit.join(".promote-a-1/u1_rs/target").is_dir());
+        assert!(theirs.join("target").is_dir());
+
+        // Once more: nothing left to delete.
+        assert!(delete_try_builds(&unit).unwrap().is_empty());
+        // A piece with no tries, or no folder at all: nothing, no error.
+        std::fs::create_dir_all(units.join("u3")).unwrap();
+        assert!(delete_try_builds(&units.join("u3")).unwrap().is_empty());
+        assert!(delete_try_builds(&units.join("u-missing"))
+            .unwrap()
+            .is_empty());
+        // A linked `attempts` folder or piece folder is not followed.
+        let u4 = units.join("u4");
+        std::fs::create_dir_all(&u4).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("attempts"), u4.join("attempts")).unwrap();
+        assert!(delete_try_builds(&u4).unwrap().is_empty());
+        std::os::unix::fs::symlink(&elsewhere, units.join("u5")).unwrap();
+        assert!(delete_try_builds(&units.join("u5")).unwrap().is_empty());
+        assert!(linked.join("target").is_dir());
+
+        for dir in [&root, &outside, &elsewhere] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

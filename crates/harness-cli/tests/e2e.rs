@@ -389,6 +389,18 @@ fn full_pipeline_on_zopfli() {
     ]);
     assert_eq!(r.code, 0, "promotion run: {}\n{}", r.stdout, r.stderr);
     assert!(r.stdout.contains("promoted and verified"), "{}", r.stdout);
+    // The automatic promotion removes the try's build folder as `promote`
+    // does, and says so with migrate's own prefix.
+    assert!(
+        r.stdout.contains(
+            "migrate: removed the build folder of this piece's 1 try; a try is rebuilt when it \
+             is checked again"
+        ),
+        "{}",
+        r.stdout
+    );
+    assert!(!attempts[0].path().join("candidate/target").exists());
+    assert!(attempts[0].path().join("candidate/src/logic.rs").exists());
     assert!(
         unit_dir.join("katajainen_rs/src/logic.rs").exists(),
         "candidate swapped in"

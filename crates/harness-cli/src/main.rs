@@ -3136,6 +3136,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 out(format!(
                     "migrate: {unit_id} promoted and verified — status set to verified"
                 ));
+                // Before the notes about the Rust, which close what is said.
+                promote::remove_try_builds(&ctx, &ledger, unit, "migrate");
                 say_worth_knowing(
                     "migrate",
                     &harness_core::worth_knowing::notes_in_crate(candidate),
