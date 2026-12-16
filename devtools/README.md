@@ -2,6 +2,13 @@
 
 Not part of the harness and never run by it. Python 3, standard library only; run with `python3 -I`.
 
+## gates.sh — the checks before a push
+
+`devtools/gates.sh <tag> <crate>...` runs the format check, clippy, the build of the three
+programs, each named crate's tests and the guide's check, and prints one line per step (the
+whole output of each goes to `target/gates/`). Its header says how to run it and what a clean
+run reads like. Until 2026-12-16 this script lived only in a session's scratch folder.
+
 ## cockpit-drive/ — drive the cockpit headless, like a person at a terminal
 
 Used for the liblzg walkthrough of docs/TESTING-GUIDE.md (2026-10-07, Parts 4, 6 and 9 through the
