@@ -105,6 +105,7 @@ use harness_core::ledger::Ledger;
 use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
+use harness_core::verdict::{TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS};
 use std::path::{Path, PathBuf};
 
 /// Provider kind that verifies a recorded attempt without touching the ledger.
@@ -1913,15 +1914,6 @@ fn evidence_range(user: &str) -> Option<std::ops::Range<usize>> {
     Some(start..end)
 }
 
-/// What a timed-out run's words say after `timed out after <N>s` when
-/// none of its output had arrived (harness-oracle's `RunFailure::TimedOut`).
-const TIMED_OUT_NONE: &str = "; none of its output had arrived by then (a program holds some \
-                              output back, so it may have printed a little)";
-
-/// How those words end when some output had arrived.
-const TIMED_OUT_SOME_END: &str = " (a program holds some output back, so it had got at least \
-                                  that far)";
-
 /// `evidence` with every time-out's words on how far its output had got
 /// taken out, for re-verification's comparison ONLY (never when a request
 /// is rendered, recorded or keyed). How many bytes of a stopped program's
@@ -1930,9 +1922,12 @@ const TIMED_OUT_SOME_END: &str = " (a program holds some output back, so it had 
 /// same judge differ there, and an attempt recorded before those words
 /// existed ends at the bare `timed out after <N>s`. The rule: right after
 /// each `timed out after <digits>s`, the exact `; none of its output …`
-/// words, or `; <digits> byte(s) of its output had arrived by then, ` up
-/// to the first ` (a program holds some output back, so it had got at
-/// least that far)` on the same line, are removed. The seconds stay (a
+/// words with either of their endings ([`TIMED_OUT_NONE_ENDS`]), or
+/// `; <digits> byte(s) of its output had arrived by then, ` up to the
+/// first of [`TIMED_OUT_SOME_ENDS`] on the same line, are removed: the
+/// words of the project's own program and those of a test program (whose
+/// output arrives line by line since 2026-12-16), so an attempt recorded
+/// with the older words re-checks as one with the newer. The seconds stay (a
 /// different limit is a real difference), as does everything else on the
 /// line; `timed out after` inside other text (a program's stderr) is not
 /// followed by those words and is kept.
@@ -1952,7 +1947,11 @@ pub(crate) fn without_time_out_words(evidence: &str) -> String {
         let kept = after + digits + 1;
         out.push_str(&rest[..kept]);
         rest = &rest[kept..];
-        if let Some(after_none) = rest.strip_prefix(TIMED_OUT_NONE) {
+        if let Some(after_none) = rest.strip_prefix(TIMED_OUT_NONE).and_then(|words| {
+            TIMED_OUT_NONE_ENDS
+                .iter()
+                .find_map(|end| words.strip_prefix(end))
+        }) {
             rest = after_none;
         } else if let Some(skip) = some_arrived_len(rest) {
             rest = &rest[skip..];
@@ -1962,9 +1961,9 @@ pub(crate) fn without_time_out_words(evidence: &str) -> String {
     out
 }
 
-/// The length of `; <digits> byte(s) of its output had arrived by then, …
-/// (a program holds …)` at the start of `text`, within its line; `None`
-/// when `text` does not start so.
+/// The length of `; <digits> byte(s) of its output had arrived by then, …`
+/// up to the first of [`TIMED_OUT_SOME_ENDS`] at the start of `text`,
+/// within its line; `None` when `text` does not start so.
 fn some_arrived_len(text: &str) -> Option<usize> {
     let line = text.split('\n').next().unwrap_or("");
     let rest = line.strip_prefix("; ")?;
@@ -1976,7 +1975,10 @@ fn some_arrived_len(text: &str) -> Option<usize> {
     if digits == 0 {
         return None;
     }
-    let end = rest.find(TIMED_OUT_SOME_END)? + TIMED_OUT_SOME_END.len();
+    let end = TIMED_OUT_SOME_ENDS
+        .iter()
+        .filter_map(|end| rest.find(end).map(|at| at + end.len()))
+        .min()?;
     Some(line.len() - rest.len() + end)
 }
 
@@ -2963,21 +2965,40 @@ mod time_out_words_tests {
         let some =
             format!("check `determinism` failed:\n| run 1 failed: timed out after 120s{SOME}\n");
         assert_eq!(without_time_out_words(&some), bare);
-        let none = format!(
-            "check `determinism` failed:\n| run 1 failed: timed out after 120s{TIMED_OUT_NONE}\n"
+        // Both endings: the project's own program's, and a test program's
+        // (its output arrives line by line).
+        for end in TIMED_OUT_NONE_ENDS {
+            let none = format!(
+                "check `determinism` failed:\n| run 1 failed: timed out after \
+                 120s{TIMED_OUT_NONE}{end}\n"
+            );
+            assert_eq!(without_time_out_words(&none), bare);
+        }
+        let by_line = "; 80412 bytes of its output had arrived by then, ending: \"nest n=64 \
+                       ok=1\" (its output arrives line by line, so it had printed no complete \
+                       line after that)";
+        assert_eq!(
+            without_time_out_words(&format!(
+                "check `determinism` failed:\n| run 1 failed: timed out after 120s{by_line}\n"
+            )),
+            bare
         );
-        assert_eq!(without_time_out_words(&none), bare);
         let one = "| timed out after 9s; 1 byte of its output had arrived by then, only blank \
                    lines (a program holds some output back, so it had got at least that far)";
         assert_eq!(without_time_out_words(one), "| timed out after 9s");
+        let none_by_line = "| timed out after 9s; none of its output had arrived by then (its \
+                            output arrives line by line, so it had printed no complete line)";
+        assert_eq!(without_time_out_words(none_by_line), "| timed out after 9s");
         // A different limit is a real difference.
         assert_ne!(
             without_time_out_words(&some.replace("120s", "60s")),
             without_time_out_words(&some)
         );
         // Both sides of a joined detail keep what follows the words.
+        let none_end = TIMED_OUT_NONE_ENDS[0];
         let joined = format!(
-            "| C-side run failed: timed out after 3s{TIMED_OUT_NONE} | candidate run failed: boom"
+            "| C-side run failed: timed out after 3s{TIMED_OUT_NONE}{none_end} | candidate run \
+             failed: boom"
         );
         assert_eq!(
             without_time_out_words(&joined),

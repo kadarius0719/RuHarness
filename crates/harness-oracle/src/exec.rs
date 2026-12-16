@@ -364,6 +364,12 @@ pub(crate) enum RunFailure {
         /// The last line(s) of them, ready to show ([`output_ending`]):
         /// empty when nothing but blank lines had arrived.
         ending: String,
+        /// Its stdout arrived line by line: a unit's test program, which
+        /// the harness builds with [`crate::stdout_by_line`] (set by
+        /// [`crate::confine::Confinement::run_driver_with`]), so every
+        /// complete line it printed had arrived. `false` for the project's
+        /// own program, which may hold some of its output back.
+        by_line: bool,
     },
     /// Spawn failure or output overflow.
     Failed(String),
@@ -384,6 +390,28 @@ pub(crate) enum RunFailure {
     },
 }
 
+impl RunFailure {
+    /// This failure of a run of a unit's test program, built with
+    /// [`crate::stdout_by_line`]: a time-out's words say that every complete
+    /// line it printed had arrived.
+    pub(crate) fn of_test_program(self) -> RunFailure {
+        match self {
+            RunFailure::TimedOut {
+                secs,
+                stdout_len,
+                ending,
+                ..
+            } => RunFailure::TimedOut {
+                secs,
+                stdout_len,
+                ending,
+                by_line: true,
+            },
+            other => other,
+        }
+    }
+}
+
 impl std::fmt::Display for RunFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -391,28 +419,33 @@ impl std::fmt::Display for RunFailure {
                 secs,
                 stdout_len,
                 ending,
+                by_line,
             } => {
+                use harness_core::verdict::{
+                    TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS,
+                };
                 // Always these words first: other code reads them
-                // (`doctor::timed_out_secs`, the repair's failure class).
-                write!(f, "timed out after {secs}s; ")?;
+                // (`doctor::timed_out_secs`, the repair's failure class);
+                // every branch below goes on with `; `.
+                write!(f, "timed out after {secs}s")?;
                 // A C program writing to a pipe holds its output back in a
-                // buffer: what arrived is a floor, never the exact spot.
+                // buffer: what arrived is a floor, never the exact spot —
+                // unless it is a test program, whose output the harness
+                // makes arrive line by line.
+                let which = usize::from(*by_line);
                 match (*stdout_len, ending.is_empty()) {
-                    (0, _) => f.write_str(
-                        "none of its output had arrived by then (a program holds some output \
-                         back, so it may have printed a little)",
-                    ),
+                    (0, _) => write!(f, "{TIMED_OUT_NONE}{}", TIMED_OUT_NONE_ENDS[which]),
                     (n, true) => write!(
                         f,
-                        "{n} {} of its output had arrived by then, only blank lines (a program \
-                         holds some output back, so it had got at least that far)",
-                        bytes_word(n)
+                        "; {n} {} of its output had arrived by then, only blank lines{}",
+                        bytes_word(n),
+                        TIMED_OUT_SOME_ENDS[which]
                     ),
                     (n, false) => write!(
                         f,
-                        "{n} {} of its output had arrived by then, ending: {ending} (a program \
-                         holds some output back, so it had got at least that far)",
-                        bytes_word(n)
+                        "; {n} {} of its output had arrived by then, ending: {ending}{}",
+                        bytes_word(n),
+                        TIMED_OUT_SOME_ENDS[which]
                     ),
                 }
             }
@@ -754,6 +787,9 @@ impl Runner {
                         tmpdir,
                         &crate::scrub::Scrubber::from_env(&self.root),
                     ),
+                    // The run of a test program says so
+                    // ([`RunFailure::of_test_program`]).
+                    by_line: false,
                 })
             }
             ChildEnd::OutputOverflow => Err(RunFailure::Failed(format!(

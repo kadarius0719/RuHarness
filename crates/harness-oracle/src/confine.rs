@@ -106,7 +106,10 @@ impl Confinement<'_> {
             run.map(|out| DriverRun {
                 out: tokenized(&tmp, out),
                 left,
-            }),
+            })
+            // Every build of a test program writes its stdout line by line
+            // (`crate::build_driver`, the mutants', the boundary's).
+            .map_err(RunFailure::of_test_program),
             collected,
         ))
     }

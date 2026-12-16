@@ -46,6 +46,14 @@ const STRICT_FLAGS: [&str; 7] = [
     "-Werror=uninitialized",
 ];
 
+/// `-c` and [`STRICT_FLAGS`]: how the driver's object is compiled.
+fn strict_cflags() -> Vec<String> {
+    std::iter::once("-c")
+        .chain(STRICT_FLAGS)
+        .map(str::to_string)
+        .collect()
+}
+
 /// Determinism runs.
 const DETERMINISM_RUNS: usize = 3;
 
@@ -573,6 +581,18 @@ impl Ctx<'_> {
         cflags: &[String],
         quiet: bool,
     ) -> Result<Result<(), String>, Error> {
+        self.cc_as_driver(self.driver, out, cflags, quiet)
+    }
+
+    /// Compile `source` alone as the driver is compiled: its arguments,
+    /// `cflags`.
+    fn cc_as_driver(
+        &self,
+        source: &Path,
+        out: &Path,
+        cflags: &[String],
+        quiet: bool,
+    ) -> Result<Result<(), String>, Error> {
         crate::cc_outcome(
             self.runner,
             &CcInvocation {
@@ -580,7 +600,7 @@ impl Ctx<'_> {
                 cflags,
                 quiet,
                 out,
-                inputs: &[self.driver.to_path_buf()],
+                inputs: &[source.to_path_buf()],
                 libs: &[],
             },
         )
@@ -631,10 +651,7 @@ impl Ctx<'_> {
         // 1. driver-build: the driver alone under the strict warning set,
         // then linked with the unit's C at -O2.
         let obj = self.dv.join("driver.o");
-        let strict: Vec<String> = std::iter::once("-c")
-            .chain(STRICT_FLAGS)
-            .map(str::to_string)
-            .collect();
+        let strict = strict_cflags();
         let driver_in = [self.driver.to_path_buf()];
         let o2 = self.dv.join("drv_o2");
         let mut o2_inputs = vec![obj.clone()];
@@ -907,6 +924,20 @@ impl Ctx<'_> {
                 ))
             })?);
         }
+        // The test program's stdout goes line by line in every build of it
+        // ([`crate::stdout_by_line`]): compiled once as the driver's object
+        // is, linked into every mutant's program.
+        let by_line_dir = self.dv.join("by-line");
+        std::fs::create_dir_all(&by_line_dir).map_err(|e| Error::io(&by_line_dir, e))?;
+        let by_line_c = crate::stdout_by_line::write_into(&by_line_dir)?;
+        let by_line_obj = by_line_dir.join("ruharness_stdout_by_line.o");
+        self.cc_as_driver(&by_line_c, &by_line_obj, &strict_cflags(), true)?
+            .map_err(|words| {
+                Error::Invariant(format!(
+                    "mutation: the harness's own stdout file does not compile: {words}"
+                ))
+            })?;
+        dep_objects.push(by_line_obj);
         let mut results = Vec::with_capacity(sampled.len());
         for (index, mutant) in sampled.into_iter().enumerate() {
             let outcome = self.run_mutant(

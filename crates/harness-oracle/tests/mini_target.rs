@@ -347,11 +347,14 @@ fn a_hanging_candidate_is_a_failed_check_not_a_hung_harness() {
         .find(|c| c.name == "differential-driver")
         .expect("differential check present");
     assert!(!diff.passed);
-    // The driver's output waits in its buffer: none of it had arrived.
+    // The driver's output arrives line by line: every line it printed
+    // before the hanging input had arrived (before 2026-12-16 it waited in
+    // its buffer and none of it had).
     assert_eq!(
         diff.detail,
-        "candidate run failed: timed out after 10s; none of its output had arrived by then (a \
-         program holds some output back, so it may have printed a little)"
+        "candidate run failed: timed out after 10s; 7858 bytes of its output had arrived by \
+         then, ending: \"7895740\" / \"7903660\" / \"7911580\" (its output arrives line by \
+         line, so it had printed no complete line after that)"
     );
     // Only the driver hits the hanging input; the rest still ran and passed.
     assert!(

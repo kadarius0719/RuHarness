@@ -377,7 +377,8 @@ fn a_slow_driver_cannot_buy_mutation_kills_with_the_clock() {
 /// A test program that never ends: its `determinism` check says how far it
 /// had got — the bytes of its output that had arrived and its last line —
 /// so a repair need not guess where it went round for ever (the cJSON cold
-/// run, 2026-12-14).
+/// run, 2026-12-14). It never flushes: its output arrives line by line all
+/// the same (the harness's own file linked into every build of it).
 #[test]
 fn a_test_program_that_never_ends_says_how_far_it_got() {
     let tmp = TempDir::new("dv-forever");
@@ -387,7 +388,6 @@ fn a_test_program_that_never_ends_says_how_far_it_got() {
                   int main(void) {\n\
                     printf(\"score %d\\n\", unit_score(1, 2));\n\
                     printf(\"twice %d\\n\", unit_twice(3));\n\
-                    fflush(stdout);\n\
                     for (;;) spin++;\n\
                   }\n";
     let path = tmp
@@ -404,7 +404,7 @@ fn a_test_program_that_never_ends_says_how_far_it_got() {
     assert_eq!(
         det.detail,
         "run 1 failed: timed out after 5s; 17 bytes of its output had arrived by then, ending: \
-         \"score 12\" / \"twice 7\" (a program holds some output back, so it had got at least \
-         that far)",
+         \"score 12\" / \"twice 7\" (its output arrives line by line, so it had printed no \
+         complete line after that)",
     );
 }

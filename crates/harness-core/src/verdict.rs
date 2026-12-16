@@ -44,6 +44,27 @@ pub const SANITIZERS_RUST_FAULTS: [&str; 5] = [
     "the memory checker stopped the run",
 ];
 
+/// How a timed-out run's words say none of its output had arrived, after
+/// the leading `timed out after <N>s` (harness-oracle's
+/// `RunFailure::TimedOut`); then one of [`TIMED_OUT_NONE_ENDS`].
+pub const TIMED_OUT_NONE: &str = "; none of its output had arrived by then";
+
+/// How [`TIMED_OUT_NONE`]'s words end: for a run of the project's own
+/// program, whose output may be held back in a buffer; then for a unit's
+/// test program, whose output the harness makes arrive line by line.
+pub const TIMED_OUT_NONE_ENDS: [&str; 2] = [
+    " (a program holds some output back, so it may have printed a little)",
+    " (its output arrives line by line, so it had printed no complete line)",
+];
+
+/// How a timed-out run's words end when some output had arrived (`…
+/// ending: "<line>"` or `… only blank lines`), as [`TIMED_OUT_NONE_ENDS`]:
+/// the project's own program, then a unit's test program.
+pub const TIMED_OUT_SOME_ENDS: [&str; 2] = [
+    " (a program holds some output back, so it had got at least that far)",
+    " (its output arrives line by line, so it had printed no complete line after that)",
+];
+
 /// One oracle check's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {

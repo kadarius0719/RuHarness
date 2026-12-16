@@ -206,6 +206,26 @@ pub(crate) fn whole_cc_into(
     .map_err(Error::Invariant)
 }
 
+/// `out`'s folder and file name; `Err` when it names no file.
+fn out_parts(out: &Path) -> Result<(&Path, &str), Error> {
+    match (out.parent(), out.file_name().and_then(|n| n.to_str())) {
+        (Some(parent), Some(name)) => Ok((parent, name)),
+        _ => Err(Error::Invariant(format!(
+            "{}: not a file to build",
+            out.display()
+        ))),
+    }
+}
+
+/// The scratch folder of the build of `out`: `<out>.obj/`, made when
+/// missing. [`build_program`] compiles its objects there and removes it
+/// once the link succeeds; a caller may put a harness-written source there
+/// first (the test program's [`crate::stdout_by_line`]), gone with it.
+pub(crate) fn object_folder(out: &Path) -> Result<PathBuf, Error> {
+    let (parent, name) = out_parts(out)?;
+    sub_folder(parent, &format!("{name}.obj"))
+}
+
 /// The oracle's one build of a program from several inputs
 /// (docs/PROJECT-MAP-DESIGN.md §3.7): each `.c` of `inputs` compiled alone
 /// into `<out>.obj/` with the arguments `args_of` gives it, then one link
@@ -220,15 +240,7 @@ pub(crate) fn build_program(
     inputs: &[PathBuf],
     args_of: &dyn Fn(&Path) -> Result<FileArgs, Error>,
 ) -> Result<Result<(), String>, Error> {
-    let (parent, name) = match (out.parent(), out.file_name().and_then(|n| n.to_str())) {
-        (Some(parent), Some(name)) => (parent, name),
-        _ => {
-            return Err(Error::Invariant(format!(
-                "{}: not a file to build",
-                out.display()
-            )))
-        }
-    };
+    out_parts(out)?;
     let mut sources: Vec<(PathBuf, FileArgs)> = Vec::new();
     for input in inputs.iter().filter(|p| is_c_source(p)) {
         sources.push((input.clone(), args_of(input)?));
@@ -236,7 +248,7 @@ pub(crate) fn build_program(
     let (objects, obj_dir) = if sources.is_empty() {
         (Vec::new(), None)
     } else {
-        let obj_dir = sub_folder(parent, &format!("{name}.obj"))?;
+        let obj_dir = object_folder(out)?;
         match compile_objects_with(compile, &sources, &obj_dir)? {
             Ok(objects) => (objects, Some(obj_dir)),
             Err(words) => return Ok(Err(words)),

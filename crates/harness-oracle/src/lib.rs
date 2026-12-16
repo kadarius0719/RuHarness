@@ -102,6 +102,7 @@ mod sandbox;
 mod sanitizers_rust;
 mod scrub;
 mod shape;
+mod stdout_by_line;
 mod symbols;
 #[cfg(test)]
 mod testutil;
@@ -1721,7 +1722,10 @@ pub(crate) fn program_c_files_in(base: &Base, who: &str) -> Result<Vec<PathBuf>,
 /// staticlib) on the multi-source path ([`perf::build::build_program`]):
 /// each `.c` compiled alone with its own arguments — the driver, a
 /// harness-written file, with `driver_args` ([`Base::unit_args`]) — then
-/// one link.
+/// one link. Every such build also links [`stdout_by_line`], written into
+/// the build's own scratch folder and compiled as the driver is: the test
+/// program's stdout arrives line by line. A build of the project's own
+/// program ([`link_program`], [`perf::build::whole_cc_into`]) never does.
 pub(crate) fn build_driver(
     compile: &perf::build::Compile<'_>,
     base: &Base,
@@ -1730,8 +1734,11 @@ pub(crate) fn build_driver(
     out: &Path,
     inputs: &[PathBuf],
 ) -> Result<Result<(), String>, Error> {
-    perf::build::build_program(compile, base, &[], out, inputs, &|c| {
-        if c == driver {
+    let by_line = stdout_by_line::write_into(&perf::build::object_folder(out)?)?;
+    let mut all = inputs.to_vec();
+    all.push(by_line.clone());
+    perf::build::build_program(compile, base, &[], out, &all, &|c| {
+        if c == driver || c == by_line {
             Ok(driver_args.clone())
         } else {
             base.file_args(c)
@@ -3049,6 +3056,7 @@ mod tests {
                 secs: 120,
                 stdout_len: 80_412,
                 ending: "\"nest n=64 obj=1 len=385 ok=1\"".into(),
+                by_line: true,
             }),
         );
         assert!(!check.passed);
@@ -3056,8 +3064,8 @@ mod tests {
         assert_eq!(
             check.detail,
             "candidate run failed: timed out after 120s; 80412 bytes of its output had arrived \
-             by then, ending: \"nest n=64 obj=1 len=385 ok=1\" (a program holds some output \
-             back, so it had got at least that far)"
+             by then, ending: \"nest n=64 obj=1 len=385 ok=1\" (its output arrives line by \
+             line, so it had printed no complete line after that)"
         );
 
         let both = run_failure_check(
@@ -3067,25 +3075,27 @@ mod tests {
                 secs: 3,
                 stdout_len: 0,
                 ending: String::new(),
+                by_line: true,
             }),
         );
         assert_eq!(
             both.detail,
             "C-side run failed: boom | candidate run failed: timed out after 3s; none of its \
-             output had arrived by then (a program holds some output back, so it may have \
-             printed a little)"
+             output had arrived by then (its output arrives line by line, so it had printed no \
+             complete line)"
         );
 
         let san = sanitizer_check(Err(RunFailure::TimedOut {
             secs: 9,
             stdout_len: 1,
             ending: String::new(),
+            by_line: true,
         }));
         assert!(!san.passed);
         assert_eq!(
             san.detail,
-            "timed out after 9s; 1 byte of its output had arrived by then, only blank lines (a \
-             program holds some output back, so it had got at least that far)"
+            "timed out after 9s; 1 byte of its output had arrived by then, only blank lines (its \
+             output arrives line by line, so it had printed no complete line after that)"
         );
         let san = sanitizer_check(Err(RunFailure::Failed("asan: heap-use-after-free".into())));
         assert_eq!(san.detail, "sanitizer reported errors");
@@ -3603,6 +3613,104 @@ mod tests {
         .expect("runs")
         .expect("builds");
         assert_eq!(run_stdout(&out), "8\n");
+    }
+
+    /// A C program writing to a pipe holds its output back in blocks of
+    /// 4,096 bytes: a test program that printed three lines and then went
+    /// round for ever showed none of them, and a repair had to guess where
+    /// it stopped. Every build of a test program now writes its stdout line
+    /// by line ([`stdout_by_line`]), so the time-out's evidence ends at the
+    /// last line it printed. The project's own program, built from the same
+    /// code, gets nothing added: nothing arrives, and its words still say
+    /// that output may be held back.
+    #[test]
+    fn a_hanging_test_program_shows_its_last_line_and_a_whole_program_holds_back() {
+        let bench = testutil::ToolBench::new("by-line");
+        let root = bench.root().to_path_buf();
+        let unit_c = put(&root, "lib/u.c", "int u_step(int x) { return x + 1; }\n");
+        let main = "#include <stdio.h>\nint u_step(int x);\n\
+                    static volatile unsigned long spin;\n\
+                    int main(void) {\n\
+                      printf(\"one %d\\n\", u_step(0));\n\
+                      printf(\"two %d\\n\", u_step(1));\n\
+                      printf(\"three %d\\n\", u_step(2));\n\
+                      for (;;) spin++;\n\
+                    }\n";
+        let program_main = put(&root, "lib/main.c", main);
+        let driver = put(&root, "migration/tools/t-x/units/u/driver.c", main);
+        let target = file_list_context(
+            &root,
+            "{ path = \"lib/u.c\" }, { path = \"lib/main.c\" }",
+            "",
+        );
+        let facts = Facts {
+            frontend: "t".into(),
+            files: vec![record("lib/main.c", &[]), record("lib/u.c", &[])],
+            ..Facts::default()
+        };
+        let unit: Unit = toml::from_str(
+            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"lib/u.c\"]\nsymbols = [\"u_step\"]\n",
+        )
+        .expect("unit");
+        let base = Base::resolve(&target, "u", &["cc"]).expect("base");
+        let (_, build) = base.build_dirs("u").expect("build dirs");
+        let driver_args = base.unit_args(&target, &facts, &unit).expect("driver args");
+        let compile = perf::build::Compile {
+            runner: bench.runner(),
+            cflags: &[],
+            strict: false,
+        };
+        let drv = build.join("drv");
+        build_driver(
+            &compile,
+            &base,
+            &driver,
+            &driver_args,
+            &drv,
+            &[driver.clone(), unit_c.clone()],
+        )
+        .expect("runs")
+        .expect("builds");
+        assert!(!build.join("drv.obj").exists(), "its scratch folder goes");
+        let whole = link_program(
+            &base,
+            &[],
+            bench.runner(),
+            &build.join("whole"),
+            vec![program_main, unit_c],
+        )
+        .expect("runs")
+        .expect("builds");
+
+        // The shortest limit there is: one second.
+        let runner = Runner {
+            timeout: Duration::from_secs(1),
+            ..bench.runner().clone()
+        };
+        let confined = Confinement {
+            runner: &runner,
+            host: bench.symbol_ctx().host,
+            target_root: &root,
+        };
+        let failure = confined
+            .run_driver(&drv)
+            .expect("confined")
+            .expect_err("must time out");
+        assert_eq!(
+            failure.to_string(),
+            "timed out after 1s; 20 bytes of its output had arrived by then, ending: \"one 1\" / \
+             \"two 2\" / \"three 3\" (its output arrives line by line, so it had printed no \
+             complete line after that)"
+        );
+        let failure = confined
+            .run(&whole, &[], &[])
+            .expect("confined")
+            .expect_err("must time out");
+        assert_eq!(
+            failure.to_string(),
+            "timed out after 1s; none of its output had arrived by then (a program holds some \
+             output back, so it may have printed a little)"
+        );
     }
 
     /// A file-list target's paths stay inside the project and out of

@@ -381,6 +381,21 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
         &drv_plain_flags
     );
     let plain_o = build!("the driver", bd.join("plain.o"), &driver_in, &["-O0", "-c"]);
+    // The test program's stdout goes line by line in every build of it
+    // ([`crate::stdout_by_line`]), compiled as the driver is in that build.
+    let by_line_in = [crate::stdout_by_line::write_into(&bd)?];
+    let by_line_asan = build!(
+        "the harness's stdout file (AddressSanitizer)",
+        bd.join("by_line_asan.o"),
+        &by_line_in,
+        &["-O0", "-c", "-fsanitize=address"]
+    );
+    let by_line = build!(
+        "the harness's stdout file",
+        bd.join("by_line.o"),
+        &by_line_in,
+        &["-O0", "-c"]
+    );
     let mut unit_o1 = Vec::new();
     let mut unit_o0 = Vec::new();
     let mut unit_plain = Vec::new();
@@ -444,13 +459,13 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
             Err(stderr) => Err(c_side(format!("{what} does not link: {}", cap(&stderr)))),
         })
     };
-    let mut plain_in = vec![plain_o];
+    let mut plain_in = vec![plain_o, by_line.clone()];
     plain_in.extend(unit_plain.iter().cloned());
     let plain = match link("the plain driver", "plain", plain_in, &["-O0"])? {
         Ok(p) => p,
         Err(c) => return Ok(c),
     };
-    let mut measure_in = vec![drv_asan.clone(), wrap.clone()];
+    let mut measure_in = vec![drv_asan.clone(), by_line_asan.clone(), wrap.clone()];
     measure_in.extend(unit_o1.iter().cloned());
     measure_in.extend([rt_measure.clone(), probe_cov.clone()]);
     let bd_measure = match link(
@@ -462,7 +477,7 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
         Ok(p) => p,
         Err(c) => return Ok(c),
     };
-    let mut measure0_in = vec![drv_asan, wrap.clone()];
+    let mut measure0_in = vec![drv_asan, by_line_asan, wrap.clone()];
     measure0_in.extend(unit_o0.iter().cloned());
     measure0_in.extend([rt_measure, probe_cov]);
     let bd_measure_o0 = match link(
@@ -474,14 +489,14 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
         Ok(p) => p,
         Err(c) => return Ok(c),
     };
-    let mut c_in = vec![drv.clone(), wrap.clone()];
+    let mut c_in = vec![drv.clone(), by_line.clone(), wrap.clone()];
     c_in.extend(unit_plain.iter().cloned());
     c_in.push(rt.clone());
     let bd_c = match link("the guarded C build", "bd_c", c_in, &["-O0"])? {
         Ok(p) => p,
         Err(c) => return Ok(c),
     };
-    let rs_in = vec![drv, wrap, ctx.rust_lib.to_path_buf(), rt];
+    let rs_in = vec![drv, by_line, wrap, ctx.rust_lib.to_path_buf(), rt];
     let bd_rs = match link("the guarded Rust build", "bd_rs", rs_in, &["-O0"])? {
         Ok(p) => p,
         Err(c) => return Ok(c),
