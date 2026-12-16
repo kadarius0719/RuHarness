@@ -131,6 +131,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
 - 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it. On 2026-12-16 its section "The second library, and the module's second version": cmark's allocator piece green and what it lacked, the cJSON measurement (the larger process was one growing list), and the second version decided from both.
+- 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line) and what was turned down
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6839,3 +6840,65 @@ that the reply limit pulls against the coverage asked for (897 lines was what fi
 rule (cmark aborts instead of returning NULL), or a test program under it cannot
 be made to fit the reply limit.
 
+## 2026-12-16 — The review of where we stand, and the first changes from it
+
+**Why.** The person asked for a review by a separate agent: where to improve, the pain in
+the workflow, slow steps, context, scaling, dead code, structure. A Fable lead with seven
+Opus readers read the project without building anything and wrote
+`docs/reviews/2026-12-16-where-we-stand.md`. Its eight main points and its order of work
+("What I would do first") are adopted as the plan; `docs/NEXT-SESSION.md` carries it.
+
+**Decided and built the same day** (each by an Opus builder from a brief, the diff read
+before it was taken):
+
+- **The kickoff is one page.** At most 150 lines; `devtools/gates.sh` prints its length. The
+  kickoff of 2026-10-21 to 2026-12-16 (2,634 lines, about 200 live) is kept whole in
+  `docs/history/`. The pre-push checks, which lived in a session's scratch folder, are
+  `devtools/gates.sh`. The no-debugger rule is in `CLAUDE.md`, the one file every helper is
+  given. *Turned down for now:* an ideas file, until each idea in the old kickoff has been
+  checked against the code.
+- **Accepting a try deletes the build folder of every try of that piece** (`harness promote`,
+  the automatic accept of a green `migrate`, a recovered promotion; `delete_try_builds` in
+  `harness-core/src/adopt.rs`). Sources and records stay; the piece's own build folder stays,
+  because every later check links it. *Turned down:* a general clean-up command with storage
+  settings. *Found, nothing to fix:* a piece's library is on disk twice because cargo copies
+  instead of linking on macOS; the two files most likely share their blocks.
+- **The judge times each check, beside the verdict and never in it** (`harness-core/src/
+  timings.rs`, `OracleStrategy::verify_timed`). One line on a terminal (`verify: took 12.7 s:
+  features 5.9 s, whole-program 4.8 s, differential-driver 0.7 s, the rest 1.3 s`), nothing
+  under `--json`, and `timings.json` in the piece's build folder. A verdict stored with and
+  without timing is the same bytes. FIRST NUMBERS (zopfli, one piece): the whole-program check
+  builds the C program twice (1.1 s and 1.0 s); a test program is validated in full twice,
+  6.6 s and then 5.7 s where it now lives, and about 80 % of each pass is the trial changes.
+- **`harness doctor` says who writes the Rust**: the chat (`claude` found), an API key (the
+  variable is set; its value is never shown), a providers file (its profiles; nothing
+  contacted), or nobody yet. A note, never a failure: the exit status is unchanged. With no
+  tool missing and nobody found, the last line no longer says "ready to migrate" and names
+  the three ways. The command line's hints say "piece" and "test program" and show
+  `--provider <name> --model <model>`. `docs/topics/models.md` has "Without Claude Code".
+  *Turned down:* failing the check-up when nobody is found (the hand-off always exists);
+  changing what is recorded when `--model` is left out (`claude-sonnet-5`: it is part of the
+  request's key).
+- **What the request left out.** C's `abort()` is written `std::process::abort()`: the request
+  says so, the reply screen lets it through on a try whose first request carried the sentence,
+  and the judge's capabilities check puts exactly that function in no class for every piece
+  (it ends the process, which a panic already does; whether it ends where the C does is the
+  comparison's business). A `static` C function handed out by address is a private
+  `unsafe extern "C" fn` in `src/ffi.rs`. A symbol the test program must call that no header
+  declares gets a plain declaration in the test program. The test program's contract is sent
+  once per request, not twice (9,831 characters down to 6,850). *Turned down:* a foreign
+  `extern` block declaring C's `abort` (foreign blocks stay refused); a capability class
+  "abort" granted only when the C calls it.
+- **A test program's output arrives line by line**: one tool-owned C file, linked into every
+  build of a test program the judge makes, sets stdout to line-buffered before `main`. The
+  bytes are the same; a hang or a crash now shows every complete line printed. Never added
+  to a build of the project's own program; the time-out words say which kind of run it was.
+  *Turned down:* asking the model to call `setvbuf` (not among the calls a test program may
+  make, and existing test programs would not get it).
+
+**Not yet proved by a model:** the request's new sentences. To run: cmark's `u-cmark`
+(aborts when out of memory, and is a table of functions) and a cJSON test program
+(`cJSON_Duplicate_rec` is in no header), each by an Opus stand-in from the request alone.
+
+**Revisit when** a run on a C program of a few hundred files has printed its times (which of
+the review's scaling points are real), and when the two proofs are in.
