@@ -202,6 +202,97 @@ fn a_finished_piece_says_one_line_and_its_card_the_long_forms() {
     assert!(!card_at_80(&mut app).contains("Worth knowing"));
 }
 
+/// A crate holding the harness's memory module, its Rust giving memory
+/// back with it at five places (four in `ffi.rs`, one in `logic.rs`), and
+/// with state per thread too when `threads`.
+pub(super) fn releases(threads: bool) -> Vec<Note> {
+    let mut files = vec![
+        ("cmem.rs".to_string(), "pub fn finish() {}\n".to_string()),
+        (
+            "ffi.rs".to_string(),
+            "use crate::cmem;\n\
+             pub extern \"C\" fn a() -> i32 { cmem::finish(logic::a()) }\n\
+             pub extern \"C\" fn b() -> i32 { cmem::finish(logic::b()) }\n\
+             pub extern \"C\" fn c() -> i32 { cmem::finish(logic::c()) }\n\
+             pub extern \"C\" fn d() -> i32 { cmem::finish(logic::d()) }\n"
+                .to_string(),
+        ),
+        (
+            "logic.rs".to_string(),
+            "use crate::cmem;\n\npub fn e(f: &F) { cmem::release_text(&f.t, Allocator::C); }\n"
+                .to_string(),
+        ),
+    ];
+    if threads {
+        files.push(("state.rs".to_string(), "thread_local! {}\n".to_string()));
+    }
+    notes(&files)
+}
+
+/// Memory given back by the Rust itself, alone and beside state per
+/// thread: one line in the View, the long forms on the card; the closing
+/// sentence only beside the other kind, its own last sentence saying what
+/// the judge did.
+#[test]
+fn memory_given_back_is_said_on_the_line_and_the_card() {
+    let long = "This Rust takes memory from C's allocator and gives it back itself \
+                (`cmem::finish` at ffi.rs:2, `cmem::finish` at ffi.rs:3, `cmem::finish` at \
+                ffi.rs:4 and 2 more). The compiler cannot check that each release is right. The \
+                judge ran the test program under a memory checker with this Rust linked, which \
+                sees what that program does and no more.";
+    // Alone.
+    let mut app = with_notes_granted("wk-releases", releases(false), true);
+    let screen = view_at_80(&mut app);
+    show("View, memory given back alone", &screen);
+    assert!(
+        view_words(&screen).contains(
+            "Worth knowing: gives memory back itself, which the compiler cannot check Tries:"
+        ),
+        "{screen}"
+    );
+    let (y, _) = row_of(&screen, "Worth knowing:");
+    let buffer = render(&mut app, 80, 40);
+    for row in [y, y + 1] {
+        for r in runs(&buffer, row as u16) {
+            if ["Worth", "gives", "check"]
+                .iter()
+                .any(|w| r.text.contains(w))
+            {
+                assert_eq!(r.fg, Color::Reset, "{}", r.text);
+            }
+        }
+    }
+    let card = card_at_80(&mut app);
+    show("card (i), memory given back alone", &card);
+    let all = popup_words(&card);
+    assert!(all.contains(&format!("Worth knowing {long}")), "{all}");
+    assert!(!all.contains("cannot see this"), "{all}");
+
+    // Beside state per thread.
+    let mut app = with_notes_granted("wk-releases-threads", releases(true), true);
+    let screen = view_at_80(&mut app);
+    show("View, memory given back beside state per thread", &screen);
+    assert!(
+        view_words(&screen).contains(
+            "Worth knowing: keeps some state per thread; gives memory back itself, which the \
+             compiler cannot check"
+        ),
+        "{screen}"
+    );
+    let card = card_at_80(&mut app);
+    show("card (i), memory given back beside state per thread", &card);
+    let all = popup_words(&card);
+    assert!(
+        all.contains(&format!(
+            "Worth knowing Some state in this Rust is kept once per thread (`thread_local!` at \
+             state.rs:1). C keeps one copy for the whole program. With one thread there is no \
+             difference; with several, each thread sees its own. {long} The judge compares the \
+             C and the Rust from outside, so it cannot see this."
+        )),
+        "{all}"
+    );
+}
+
 /// The notes come from the piece's Rust in use when the project is read:
 /// an accepted piece's crate is read, a piece not accepted is not.
 #[test]

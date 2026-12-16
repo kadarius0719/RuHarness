@@ -4,7 +4,9 @@
 //! inside the Rust that changes nothing a run can see passes. Some of them
 //! the tool can recognise in the source, and says in plain words: memory
 //! kept until the program ends where the C gives it back, state kept once
-//! per thread where the C keeps one copy.
+//! per thread where the C keeps one copy, and memory given back by the
+//! Rust itself through the harness's module over C's allocator, which the
+//! compiler cannot check (noted only on a crate that holds that module).
 //!
 //! The notes are derived from the piece's Rust each time they are shown:
 //! nothing is stored, a piece with notes is as green as one without, and
@@ -17,7 +19,9 @@
 //! ([`memory_granted`]), whose every new try takes and gives back memory
 //! through the harness's module over C's allocator and whose test program
 //! the judge also runs under a memory checker. The functions that say it
-//! take that as `memory_grant`.
+//! take that as `memory_grant`. Memory given back by the Rust itself is
+//! never asked about: it is what such a revision asks for, said so that
+//! its trade-off stays visible once accepted.
 //!
 //! What counts is code: comments (line, block, nested block, doc) and
 //! string and character literals (raw, byte and C strings too) are blanked
@@ -35,6 +39,11 @@ pub enum Kind {
     KeptMemory,
     /// State kept once per thread (`thread_local!`).
     PerThread,
+    /// Memory taken from C's allocator and given back by the piece's own
+    /// Rust, through the harness's module (`cmem::finish`,
+    /// `release_text`): noted only on a crate that holds that module. Never
+    /// revised: the Rust already does what a revision would ask.
+    ReleasesMemory,
 }
 
 /// A kind's words.
@@ -65,6 +74,13 @@ struct KindWords {
     /// Rust it revised did and nothing checked how it does without
     /// ([`needs_caution`]).
     caution: Option<&'static str>,
+    /// Noted only on a crate that holds the harness's memory module (the
+    /// files given to [`notes`] hold a top-level `cmem.rs`): its signs are
+    /// calls into that module, which mean nothing without it.
+    module_only: bool,
+    /// Whether [`CLOSING`] is said after its long form: not when its own
+    /// last sentence says what the judge did.
+    closing: bool,
 }
 
 /// What the tool does about a kind when a revision is asked for.
@@ -105,6 +121,14 @@ enum Revise {
         /// tool offers no revision of it.
         long: &'static str,
     },
+    /// Never asked for, and nothing to leave alone: the Rust already does
+    /// what a revision would ask (it gives memory back itself). No
+    /// paragraph in the revision note, no cost, no caution.
+    Already {
+        /// What the Rust does already, for the refusal: "gives memory back
+        /// itself already".
+        done: &'static str,
+    },
 }
 
 /// Every kind's words, in the order notes are given.
@@ -142,6 +166,8 @@ const KINDS: &[KindWords] = &[
              memory this Rust handed it, and a revision that gives memory back has broken \
              exactly there.",
         ),
+        module_only: false,
+        closing: true,
     },
     KindWords {
         kind: Kind::PerThread,
@@ -161,6 +187,24 @@ const KINDS: &[KindWords] = &[
         },
         revise_granted: None,
         caution: None,
+        module_only: false,
+        closing: true,
+    },
+    KindWords {
+        kind: Kind::ReleasesMemory,
+        short: "gives memory back itself, which the compiler cannot check",
+        lead: "This Rust takes memory from C's allocator and gives it back itself",
+        rest: "The compiler cannot check that each release is right. The judge ran the test \
+               program under a memory checker with this Rust linked, which sees what that \
+               program does and no more.",
+        kept: "gives memory back itself",
+        revise: Revise::Already {
+            done: "gives memory back itself already",
+        },
+        revise_granted: None,
+        caution: None,
+        module_only: true,
+        closing: false,
     },
 ];
 
@@ -239,6 +283,21 @@ const RULES: &[Rule] = &[
         words: &["thread_local", "!"],
         label: Label::Fixed("thread_local!"),
     },
+    // `cmem::finish(logic::f(…))` in a wrapper of `ffi.rs`: gives back the
+    // blocks the call listed.
+    Rule {
+        kind: Kind::ReleasesMemory,
+        words: &["cmem", "::", "finish", "("],
+        label: Label::Fixed("cmem::finish"),
+    },
+    // `cmem::release_text(&field, …)`, the one release `logic.rs` may do
+    // itself (or `release_text(…)` once imported); a `use` of it is not a
+    // release.
+    Rule {
+        kind: Kind::ReleasesMemory,
+        words: &["release_text", "("],
+        label: Label::Fixed("release_text"),
+    },
 ];
 
 /// Where a sign was found.
@@ -308,7 +367,7 @@ pub fn costs(notes: &[Note], memory_grant: bool) -> Vec<&'static str> {
         .iter()
         .filter_map(|n| match n.kind.revise(memory_grant) {
             Revise::Ask { cost, .. } => Some(*cost),
-            Revise::Leave { .. } => None,
+            Revise::Leave { .. } | Revise::Already { .. } => None,
         })
         .collect()
 }
@@ -320,7 +379,7 @@ pub fn costs_short(notes: &[Note], memory_grant: bool) -> Vec<&'static str> {
         .iter()
         .filter_map(|n| match n.kind.revise(memory_grant) {
             Revise::Ask { cost_short, .. } => Some(*cost_short),
-            Revise::Leave { .. } => None,
+            Revise::Leave { .. } | Revise::Already { .. } => None,
         })
         .collect()
 }
@@ -333,9 +392,27 @@ pub fn every_cost(memory_grant: bool) -> Vec<&'static str> {
         .iter()
         .filter_map(|k| match k.kind.revise(memory_grant) {
             Revise::Ask { cost, .. } => Some(*cost),
-            Revise::Leave { .. } => None,
+            Revise::Leave { .. } | Revise::Already { .. } => None,
         })
         .collect()
+}
+
+/// Whether there are notes and every one is of a kind whose Rust already
+/// does what a revision would ask (it gives memory back itself), on a
+/// piece with the memory grant (`memory_grant`) or without: there is
+/// nothing to revise, and [`no_revision`] says so.
+pub fn nothing_to_revise(notes: &[Note], memory_grant: bool) -> bool {
+    !notes.is_empty()
+        && notes
+            .iter()
+            .all(|n| matches!(n.kind.revise(memory_grant), Revise::Already { .. }))
+}
+
+/// Whether [`CLOSING`] is said after the long forms of `notes`: when one of
+/// them is of a kind the judge cannot see from outside. Memory given back
+/// by the Rust itself is not: its long form says what the judge did.
+pub fn says_closing(notes: &[Note]) -> bool {
+    notes.iter().any(|n| n.kind.words().closing)
 }
 
 /// Whether any of `notes` is of a kind a revision can be asked for on a
@@ -394,14 +471,13 @@ pub fn short_words(notes: &[Note]) -> String {
 }
 
 /// The long forms ([`Note::long`], on a piece with the memory grant,
-/// `memory_grant`, or without), one per note, then [`CLOSING`]; empty
-/// without notes.
+/// `memory_grant`, or without), one per note, then [`CLOSING`] when one of
+/// them is of a kind it closes ([`says_closing`]); empty without notes.
 pub fn long_lines(notes: &[Note], memory_grant: bool) -> Vec<String> {
-    if notes.is_empty() {
-        return Vec::new();
-    }
     let mut lines: Vec<String> = notes.iter().map(|n| n.long(memory_grant)).collect();
-    lines.push(CLOSING.to_string());
+    if says_closing(notes) {
+        lines.push(CLOSING.to_string());
+    }
     lines
 }
 
@@ -446,6 +522,8 @@ pub fn revision_note(notes: &[Note], memory_grant: bool) -> Option<String> {
                     leave.push(paragraph.to_string());
                     continue;
                 }
+                // Nothing to ask and nothing to leave alone.
+                Revise::Already { .. } => continue,
             };
             parts.push(if with_places {
                 let places: Vec<Place> = note
@@ -475,8 +553,9 @@ pub fn revision_note(notes: &[Note], memory_grant: bool) -> Option<String> {
 
 /// Why piece `unit`'s Rust, with these `notes`, has no revision to ask for
 /// on a piece with the memory grant (`memory_grant`) or without
-/// ([`revision_note`] is `None`): nothing worth knowing in it, or only what
-/// the tool asks for no revision of, said with why. The refusal of
+/// ([`revision_note`] is `None`): nothing worth knowing in it, only what
+/// the tool asks for no revision of, said with why, or only what the Rust
+/// already does ([`nothing_to_revise`]). The refusal of
 /// `harness migrate <piece> --steer-worth-knowing` and of the cockpit's
 /// chat alike.
 pub fn no_revision(unit: &str, notes: &[Note], memory_grant: bool) -> String {
@@ -486,11 +565,24 @@ pub fn no_revision(unit: &str, notes: &[Note], memory_grant: bool) -> String {
             let words = n.kind.words();
             match *n.kind.revise(memory_grant) {
                 Revise::Leave { why, .. } => Some((words.kept, why)),
-                Revise::Ask { .. } => None,
+                Revise::Ask { .. } | Revise::Already { .. } => None,
             }
         })
         .collect();
     if left.is_empty() {
+        if nothing_to_revise(notes, memory_grant) {
+            let done: Vec<&str> = notes
+                .iter()
+                .filter_map(|n| match *n.kind.revise(memory_grant) {
+                    Revise::Already { done } => Some(done),
+                    Revise::Ask { .. } | Revise::Leave { .. } => None,
+                })
+                .collect();
+            return format!(
+                "{unit}'s Rust {}: there is no revision to ask for",
+                and_words(&done)
+            );
+        }
         return format!("nothing worth knowing in {unit}'s Rust: there is no revision to ask for");
     }
     let kept: Vec<&str> = left.iter().map(|(k, _)| *k).collect();
@@ -587,7 +679,7 @@ pub fn ask_line(notes: &[Note], memory_grant: bool, command: &str) -> Option<Str
         .iter()
         .filter_map(|n| match *n.kind.revise(memory_grant) {
             Revise::Ask { thing, .. } => Some(thing),
-            Revise::Leave { .. } => None,
+            Revise::Leave { .. } | Revise::Already { .. } => None,
         })
         .collect();
     if things.is_empty() {
@@ -606,13 +698,20 @@ pub fn ask_line(notes: &[Note], memory_grant: bool, command: &str) -> Option<Str
 /// its `src/`: they are never the piece's Rust, so they are never read for
 /// notes. `cmem.rs`, over C's allocator, hands a block to the C side with
 /// `mem::forget` by design; `sys.rs` is the file grant's module.
-pub const HARNESS_MODULES: [&str; 2] = ["sys.rs", "cmem.rs"];
+pub const HARNESS_MODULES: [&str; 2] = ["sys.rs", MEMORY_MODULE];
+
+/// The memory module's name from the crate's `src/`
+/// ([`crate::verdict::CMEM_PATH`]).
+const MEMORY_MODULE: &str = "cmem.rs";
 
 /// The notes on a piece's Rust: `files` are its source files, each a
 /// (relative name, text) pair; the harness's own modules
-/// ([`HARNESS_MODULES`]) are passed over. Kinds in [`KINDS`]' order, each
+/// ([`HARNESS_MODULES`]) are passed over, and a kind noted only with the
+/// memory module (memory given back by the Rust itself) is noted only when
+/// a top-level `cmem.rs` is among them. Kinds in [`KINDS`]' order, each
 /// with its places by file and line; nothing for clean code.
 pub fn notes(files: &[(String, String)]) -> Vec<Note> {
+    let holds_module = files.iter().any(|(name, _)| name == MEMORY_MODULE);
     let mut found: Vec<(Kind, Place)> = Vec::new();
     for (name, text) in files {
         if HARNESS_MODULES.contains(&name.as_str()) {
@@ -656,6 +755,7 @@ pub fn notes(files: &[(String, String)]) -> Vec<Note> {
     }
     KINDS
         .iter()
+        .filter(|k| holds_module || !k.module_only)
         .filter_map(|k| {
             let mut places: Vec<Place> = found
                 .iter()
@@ -923,10 +1023,223 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_words() {
-        for kind in [Kind::KeptMemory, Kind::PerThread] {
+        for kind in [Kind::KeptMemory, Kind::PerThread, Kind::ReleasesMemory] {
             assert!(KINDS.iter().any(|k| k.kind == kind), "{kind:?}");
         }
         assert!(RULES.iter().all(|r| !r.words.is_empty()));
+        assert_eq!(
+            crate::verdict::CMEM_PATH,
+            format!("src/{MEMORY_MODULE}"),
+            "the module's name is the judge's"
+        );
+    }
+
+    /// A crate holding the memory module, its Rust giving memory back with
+    /// it: `cmem::finish` in four wrappers of `ffi.rs`, `release_text` once
+    /// in `logic.rs` (the shape of cJSON's revision of 2026-12-15).
+    fn released() -> Vec<(String, String)> {
+        let ffi = "use crate::cmem;\n\
+                   pub extern \"C\" fn a() -> i32 { cmem::finish(logic::a()) }\n\
+                   pub extern \"C\" fn b() -> i32 { cmem::finish(logic::b()) }\n\
+                   pub extern \"C\" fn c() -> i32 { cmem :: finish (logic::c()) }\n\
+                   pub extern \"C\" fn d() -> i32 { cmem::finish(logic::d()) }\n";
+        let logic = "use crate::cmem::{self, release_text};\n\
+                     // cmem::finish(...) is the wrapper's, not ours.\n\
+                     pub fn e(f: &Field) { cmem::release_text(&f.text, Allocator::C); }\n";
+        vec![
+            ("cmem.rs".to_string(), "pub fn finish() {}\n".to_string()),
+            ("ffi.rs".to_string(), ffi.to_string()),
+            ("logic.rs".to_string(), logic.to_string()),
+        ]
+    }
+
+    /// Memory given back by the Rust itself is noted only on a crate that
+    /// holds the memory module, at each call that gives memory back; the
+    /// same text without the module (or with a `cmem.rs` deeper in `src/`)
+    /// gives none.
+    #[test]
+    fn memory_given_back_is_noted_only_with_the_module() {
+        let files = released();
+        assert_eq!(
+            places(&notes(&files)),
+            [
+                (Kind::ReleasesMemory, "ffi.rs:2 cmem::finish".to_string()),
+                (Kind::ReleasesMemory, "ffi.rs:3 cmem::finish".to_string()),
+                (Kind::ReleasesMemory, "ffi.rs:4 cmem::finish".to_string()),
+                (Kind::ReleasesMemory, "ffi.rs:5 cmem::finish".to_string()),
+                (Kind::ReleasesMemory, "logic.rs:3 release_text".to_string()),
+            ]
+        );
+        assert_eq!(notes(&files[1..]), Vec::new());
+        let mut deeper = files[1..].to_vec();
+        deeper.push((
+            "inner/cmem.rs".to_string(),
+            "pub fn finish() {}\n".to_string(),
+        ));
+        assert_eq!(notes(&deeper), Vec::new());
+        // Beside the other kinds, after them; without the module those
+        // stay as they were.
+        let mut mixed = files.clone();
+        mixed.push(("state.rs".to_string(), "thread_local! {}\n".to_string()));
+        let found = notes(&mixed);
+        assert_eq!(
+            found.iter().map(|n| n.kind).collect::<Vec<_>>(),
+            [Kind::PerThread, Kind::ReleasesMemory]
+        );
+        assert_eq!(
+            places(&notes(&mixed[1..])),
+            [(Kind::PerThread, "state.rs:1 thread_local!".to_string())]
+        );
+        // And from a crate folder.
+        let dir = std::env::temp_dir().join(format!(
+            "harness-core-worth-knowing-releases-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        for (name, text) in &files[1..] {
+            std::fs::write(dir.join("src").join(name), text).unwrap();
+        }
+        assert_eq!(notes_in_crate(&dir), Vec::new());
+        std::fs::write(dir.join("src/cmem.rs"), &files[0].1).unwrap();
+        assert_eq!(notes_in_crate(&dir), notes(&files));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Its words, pinned: the short form, the long form with its places
+    /// (three, then how many more), and the closing sentence left out when
+    /// it stands alone, said when a note of another kind is beside it.
+    #[test]
+    fn memory_given_back_is_said_without_the_closing_sentence() {
+        let found = notes(&released());
+        assert_eq!(
+            short_words(&found),
+            "gives memory back itself, which the compiler cannot check"
+        );
+        let long = "This Rust takes memory from C's allocator and gives it back itself \
+                    (`cmem::finish` at ffi.rs:2, `cmem::finish` at ffi.rs:3, `cmem::finish` at \
+                    ffi.rs:4 and 2 more). The compiler cannot check that each release is right. \
+                    The judge ran the test program under a memory checker with this Rust linked, \
+                    which sees what that program does and no more.";
+        for grant in [false, true] {
+            assert_eq!(found[0].long(grant), long);
+            assert_eq!(long_lines(&found, grant), [long]);
+        }
+        assert!(!says_closing(&found));
+        let mut files = released();
+        files.push(("state.rs".to_string(), "thread_local! {}\n".to_string()));
+        let both = notes(&files);
+        assert!(says_closing(&both));
+        let lines = long_lines(&both, true);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("Some state in this Rust is kept once per thread"));
+        assert_eq!(lines[1], long);
+        assert_eq!(lines[2], CLOSING);
+        assert_eq!(
+            short_words(&both),
+            "keeps some state per thread; gives memory back itself, which the compiler cannot \
+             check"
+        );
+    }
+
+    /// Nothing is asked about it: no revision, no paragraph in the note to
+    /// a model, no cost, no caution; the refusal says the Rust does it
+    /// already; beside state per thread, the hint line names that alone.
+    #[test]
+    fn memory_given_back_asks_for_nothing() {
+        let found = notes(&released());
+        let mut files = released();
+        files.push(("state.rs".to_string(), "thread_local! {}\n".to_string()));
+        let with_threads = notes(&files);
+        let threads = notes(&files[3..]);
+        let cmd = "harness migrate u-a --steer-worth-knowing";
+        for grant in [false, true] {
+            assert!(!Kind::ReleasesMemory.can_ask(grant));
+            assert!(!can_ask(&found, grant) && can_ask(&with_threads, grant));
+            assert!(nothing_to_revise(&found, grant));
+            assert!(!nothing_to_revise(&with_threads, grant) && !nothing_to_revise(&[], grant));
+            assert_eq!(revision_note(&found, grant), None);
+            assert_eq!(ask_line(&found, grant, cmd), None);
+            assert!(costs(&found, grant).is_empty() && costs_short(&found, grant).is_empty());
+            assert_eq!(costs(&with_threads, grant), costs(&threads, grant));
+            // The note to a model is the one of state per thread alone.
+            assert_eq!(
+                revision_note(&with_threads, grant),
+                revision_note(&threads, grant)
+            );
+            assert_eq!(
+                ask_line(&with_threads, grant, cmd).as_deref(),
+                Some(
+                    "To ask a model to revise the state kept per thread: harness migrate u-a \
+                     --steer-worth-knowing"
+                )
+            );
+            assert_eq!(
+                no_revision("u-x", &found, grant),
+                "u-x's Rust gives memory back itself already: there is no revision to ask for"
+            );
+            assert!(!needs_caution(&found, &[], false) && !needs_caution(&[], &found, false));
+        }
+        // No cost of a revision is said for it on a card that explains the
+        // revision in general.
+        assert_eq!(every_cost(false).len(), 1);
+        assert_eq!(every_cost(true).len(), 2);
+        // Beside memory kept with the grant: the memory is named alone.
+        let mut kept = released();
+        kept.push((
+            "keep.rs".to_string(),
+            "fn f() { Box::leak(b); }\n".to_string(),
+        ));
+        let kept = notes(&kept);
+        assert_eq!(
+            ask_line(&kept, true, cmd).as_deref(),
+            Some(
+                "To ask a model to revise the memory this Rust keeps: harness migrate u-a \
+                 --steer-worth-knowing"
+            )
+        );
+        // And without it, the refusal says the memory kept, as before.
+        assert_eq!(
+            no_revision("u-x", &kept, false),
+            "u-x's Rust keeps some memory, and the tool asks for no revision of that yet (under \
+             its rules the Rust cannot give memory back the way C does): there is no revision \
+             to ask for"
+        );
+    }
+
+    /// A revision that moved a piece to the memory module (cJSON,
+    /// 2026-12-15): before, memory kept and state per thread; after, memory
+    /// given back by the Rust itself. Gone first, then new, its places
+    /// three at most; no caution, since the new crate holds the module.
+    #[test]
+    fn a_revision_to_the_module_reads_well() {
+        let before = notes(&[(
+            "logic.rs".to_string(),
+            "thread_local! {}\nfn f() { Box::leak(b); }\n".to_string(),
+        )]);
+        let after = notes(&released());
+        assert_eq!(
+            revision_words(&before, &after, true).as_deref(),
+            Some(
+                "the revision no longer keeps some memory; it no longer keeps state per thread; \
+                 it now gives memory back itself (`cmem::finish` at ffi.rs:2, `cmem::finish` at \
+                 ffi.rs:3, `cmem::finish` at ffi.rs:4 and 2 more)"
+            )
+        );
+        assert!(!needs_caution(&before, &after, true));
+        // Still there in a revision of such a Rust; gone from one that
+        // left the module.
+        assert_eq!(
+            revision_words(&after, &after, true).as_deref(),
+            Some(
+                "the revision still gives memory back itself (`cmem::finish` at ffi.rs:2, \
+                 `cmem::finish` at ffi.rs:3, `cmem::finish` at ffi.rs:4 and 2 more)"
+            )
+        );
+        assert_eq!(
+            revision_words(&after, &[], false).as_deref(),
+            Some("the revision no longer gives memory back itself")
+        );
     }
 
     #[test]
@@ -1292,7 +1605,8 @@ mod tests {
         }
         assert_eq!(ask_line(&[], true, cmd), None);
         // The thing's words, for a line beside a note not asked for (with
-        // the grant none is, today): the memory this Rust keeps.
+        // the grant, memory given back by the Rust itself): the memory this
+        // Rust keeps.
         assert!(matches!(
             Kind::KeptMemory.revise(true),
             Revise::Ask {

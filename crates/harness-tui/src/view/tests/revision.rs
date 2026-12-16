@@ -624,3 +624,97 @@ fn without_the_memory_grant_the_card_is_unchanged() {
         "{card:#?}"
     );
 }
+
+/// A piece whose Rust gives memory back itself, through the harness's
+/// module, and holds nothing else worth knowing: the item is listed greyed,
+/// its reason on the menu's line in plain words, and the chat's ask is
+/// refused as the command line refuses it. Beside state per thread, the
+/// revision is offered and asks about that alone. Drawn at 80 columns.
+#[test]
+fn memory_given_back_alone_greys_the_revision() {
+    use crate::app::revision::NOTHING_TO_REVISE;
+    let mut app = noted_granted("revise-releases", "", true);
+    let i = at(&app);
+    app.snapshot.units[i].worth_knowing = super::worth_knowing::releases(false);
+    let it = revise_item(&mut app).expect("listed");
+    assert_eq!(it.greyed.as_deref(), Some(NOTHING_TO_REVISE));
+    assert_eq!(
+        NOTHING_TO_REVISE,
+        "this Rust already gives memory back itself: there is nothing to revise"
+    );
+    assert_eq!(
+        app.revision(app.snapshot.unit(U).unwrap()),
+        Revision::Greyed(NOTHING_TO_REVISE.into())
+    );
+    app.focus = crate::app::Focus::Files;
+    app.open_menu();
+    if let Mode::Menu(m) = &mut app.mode {
+        m.focus = m
+            .items
+            .iter()
+            .position(|i| i.action == Action::Revise)
+            .unwrap();
+    }
+    let screen = text(&render(&mut app, 80, 30));
+    show(
+        "the piece's menu, memory given back alone, the revision focused",
+        &screen,
+    );
+    fits_80(&screen);
+    let all = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        all.contains("this Rust already gives memory back itself: there is nothing to revise"),
+        "{screen}"
+    );
+    assert!(!screen.contains("cmem"), "{screen}");
+    code(&mut app, KeyCode::Esc);
+    // Without the memory grant, the same.
+    app.snapshot.units[i].memory_grant = false;
+    assert_eq!(
+        revise_item(&mut app).unwrap().greyed.as_deref(),
+        Some(NOTHING_TO_REVISE)
+    );
+    app.snapshot.units[i].memory_grant = true;
+    assert_eq!(
+        app.chat_request(
+            1,
+            "r1",
+            "harness_steer",
+            &json!({"unit": U, "worth_knowing": true}),
+            Some(MODEL)
+        )
+        .map(|r| r.words),
+        Err(
+            "u001-katajainen's Rust gives memory back itself already: there is no revision to \
+             ask for"
+                .to_string()
+        )
+    );
+    // No Rust in use: not listed, as before.
+    app.snapshot.units[i].in_use = None;
+    assert!(revise_item(&mut app).is_none());
+
+    // Beside state per thread: offered, and the dialog asks about that
+    // alone, nothing said of memory.
+    let mut both = noted_granted("revise-releases-threads", "", true);
+    let i = at(&both);
+    both.snapshot.units[i].worth_knowing = super::worth_knowing::releases(true);
+    assert_eq!(revise_item(&mut both).expect("offered").greyed, None);
+    let r = both
+        .chat_request(
+            1,
+            "r1",
+            "harness_steer",
+            &json!({"unit": U, "worth_knowing": true}),
+            Some(MODEL),
+        )
+        .expect("accepted");
+    let (_, body) = both.dialog_words(&r.pending);
+    assert_eq!(
+        body[0],
+        "A new try of u001-katajainen from a-ef81, asked to change what the judge cannot see: \
+         it keeps some state per thread. With several threads at work at once, the revision \
+         can run slower. The harness writes the note to the model; the outputs must stay the \
+         same."
+    );
+}

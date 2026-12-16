@@ -502,7 +502,17 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
                 ));
             }
         }
-        text.push_str(&format!("\n{}\n\n", crate::worth_knowing::CLOSING));
+        // The closing sentence, when a note it closes is among them: memory
+        // given back by the Rust itself says what the judge did instead.
+        if facts
+            .worth_knowing
+            .iter()
+            .any(|c| crate::worth_knowing::says_closing(&c.notes))
+        {
+            text.push_str(&format!("\n{}\n\n", crate::worth_knowing::CLOSING));
+        } else {
+            text.push('\n');
+        }
     }
     text.push_str(
         "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
@@ -1054,6 +1064,50 @@ This is a translation of the original program, and its licence terms apply. The 
                     give memory back the way C does.";
         assert!(README_GOLDEN.contains(none));
         assert_eq!(readme_text(&f), README_GOLDEN.replacen(none, "", 1));
+    }
+
+    /// A piece whose Rust gives memory back itself through the harness's
+    /// module, and nothing else: its long form, and no closing sentence
+    /// (its own last sentence says what the judge did); beside a note the
+    /// closing sentence closes, it is said once as before.
+    #[test]
+    fn the_readme_of_a_piece_that_gives_memory_back_itself() {
+        let releases = crate::worth_knowing::notes(&[
+            ("cmem.rs".to_string(), "// the module\n".to_string()),
+            (
+                "ffi.rs".to_string(),
+                "fn f() -> i32 { cmem::finish(logic::f()) }\n".to_string(),
+            ),
+        ]);
+        let mut f = facts();
+        f.worth_knowing[0].notes = releases.clone();
+        f.worth_knowing[0].memory_grant = true;
+        let text = readme_text(&f);
+        assert!(
+            text.contains(
+                "- `pieces/callee_rs/`\n\
+                 \x20 - This Rust takes memory from C's allocator and gives it back itself \
+                 (`cmem::finish` at ffi.rs:1). The compiler cannot check that each release is \
+                 right. The judge ran the test program under a memory checker with this Rust \
+                 linked, which sees what that program does and no more.\n\
+                 \nIt is a faithful translation:"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("cannot see this"), "{text}");
+        // Beside another crate's note the closing sentence closes.
+        let mut both = facts();
+        both.worth_knowing.push(ReadmeNotes {
+            folder: "pieces/caller_rs".into(),
+            notes: releases,
+            memory_grant: true,
+        });
+        let text = readme_text(&both);
+        assert_eq!(text.matches("cannot see this").count(), 1, "{text}");
+        assert!(
+            text.contains("and no more.\n\nThe judge compares the C and the Rust from outside"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -667,24 +667,76 @@ fn with_the_memory_grant_kept_memory_is_asked_for_end_to_end() {
     );
     assert!(!request.contains("Leave the way"), "{request}");
 
-    // ---- the answer gives the byte back. Green: what changed, then what
-    // it costs, no caution.
-    write_response(&pending_request(&traces).unwrap(), logic, ffi);
+    // ---- the answer gives the byte back, its wrapper giving back what
+    // the call lists through the module (nothing, here). Green: what
+    // changed (no longer kept; now given back by the Rust itself, at its
+    // place), then what it costs, no caution.
+    let call = "    crate::logic::length_limited_code_lengths(freqs, maxbits, bits)\n";
+    let finished = ffi.replacen(
+        call,
+        "    crate::cmem::finish((\n        \
+         crate::logic::length_limited_code_lengths(freqs, maxbits, bits),\n        \
+         crate::cmem::Released::new(crate::cmem::Allocator::C),\n    ))\n",
+        1,
+    );
+    assert_ne!(finished, ffi);
+    let finish_at = line_of(&finished, "cmem::finish");
+    write_response(&pending_request(&traces).unwrap(), logic, &finished);
     let r = revise();
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let said = messages(&r);
     assert!(
-        said.contains(
-            "migrate: the revision no longer keeps some memory\nmigrate: worth weighing: the \
-             compiler cannot check that each release is right; the judge runs the test program \
-             under a memory checker with the new Rust linked, which sees what that program does \
-             and no more\nmigrate: green attempt recorded; not promoted"
-        ),
+        said.contains(&format!(
+            "migrate: the revision no longer keeps some memory; it now gives memory back itself \
+             (`cmem::finish` at ffi.rs:{finish_at})\nmigrate: worth weighing: the compiler \
+             cannot check that each release is right; the judge runs the test program under a \
+             memory checker with the new Rust linked, which sees what that program does and no \
+             more\nmigrate: green attempt recorded; not promoted"
+        )),
         "{said}"
     );
     assert!(
         !said.contains("Careful"),
         "the releases were checked: {said}"
+    );
+
+    // ---- accepted: the long form, no closing sentence, no line naming
+    // a revision; asked again, refused saying the Rust does it already.
+    let revised = find(&events(&r), "attempt").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = run(&[
+        "promote",
+        "--allow-unsandboxed",
+        UNIT,
+        &revised,
+        "--replace",
+    ]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let said = messages(&r);
+    assert!(
+        said.contains(&format!(
+            "promote: worth knowing: This Rust takes memory from C's allocator and gives it back \
+             itself (`cmem::finish` at ffi.rs:{finish_at}). The compiler cannot check that each \
+             release is right. The judge ran the test program under a memory checker with this \
+             Rust linked, which sees what that program does and no more."
+        )),
+        "{said}"
+    );
+    // The last line said: no closing sentence, no line naming a revision.
+    assert!(said.trim_end().ends_with("does and no more."), "{said}");
+    assert_eq!(said.matches("worth knowing:").count(), 1, "{said}");
+    assert!(!said.contains("--steer-worth-knowing"), "{said}");
+    let r = revise();
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains(&format!(
+            "{UNIT}'s Rust gives memory back itself already: there is no revision to ask for"
+        )),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }

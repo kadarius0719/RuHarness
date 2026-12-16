@@ -60,7 +60,15 @@ verify: worth knowing: The judge compares the C and the Rust from outside, so it
 verify: worth knowing: To ask a model to revise the state kept per thread: harness migrate u-cJSON --steer-worth-knowing --tool t-test
 ```
 
-Two things are looked for today: memory kept until the program ends (`Box::leak`, a `.leak()` call, `mem::forget`, `ManuallyDrop`), and state kept once per thread (`thread_local!`). Only code counts: a comment or a string that names them is not a finding. The places say where to look; how many there are says nothing about how much memory is kept (one `Box::leak` in a loop keeps everything).
+Three things are looked for today: memory kept until the program ends (`Box::leak`, a `.leak()` call, `mem::forget`, `ManuallyDrop`), state kept once per thread (`thread_local!`), and memory the Rust gives back itself. Only code counts: a comment or a string that names them is not a finding. The places say where to look; how many there are says nothing about how much memory is kept (one `Box::leak` in a loop keeps everything).
+
+The third is said only of a piece whose crate holds the module the tool writes over C's allocator (below), when its own Rust gives memory back through it (a call to its `finish` or its `release_text`). That is a trade-off you accepted with such Rust, and it is said once the piece is accepted:
+
+```
+verify: worth knowing: This Rust takes memory from C's allocator and gives it back itself (`cmem::finish` at ffi.rs:41, `cmem::finish` at ffi.rs:58, `cmem::finish` at ffi.rs:77 and 9 more). The compiler cannot check that each release is right. The judge ran the test program under a memory checker with this Rust linked, which sees what that program does and no more.
+```
+
+It is information only: nothing is offered for it. Alone, it is not followed by the sentence on what the judge cannot see (its own last sentence says what the judge did), nor by a line that names a revision; `--steer-worth-knowing` refuses with `u-cJSON's Rust gives memory back itself already: there is no revision to ask for`. Beside state kept per thread, the last line names that alone. A revision that moved a piece to the module says so: `the revision no longer keeps some memory; it no longer keeps state per thread; it now gives memory back itself (…)`.
 
 The piece stays green: the exit code, its status and its verdict are what they would be without the note, and nothing is stored (the notes are read from the Rust each time). `verify`, a green `migrate` (accepted or not) and `promote` say them. In the cockpit, a finished piece says it in one line under Where it stands (`Worth knowing: keeps some memory until the program ends`), its card (`i`) gives the long form with the places, and once every piece is in Rust the Program row's View says how many pieces have something worth knowing and names up to three. `harness export` lists them in the README it writes, under Worth knowing. Whether it matters is yours to judge.
 

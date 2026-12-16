@@ -539,6 +539,62 @@ fn a_green_verify_says_what_its_checks_do_not() {
     assert!(!v.stdout.contains("worth knowing"), "{}", v.stdout);
 }
 
+/// `u-add`'s Rust holding the harness's memory module and giving back
+/// what its call lists through it (nothing, here).
+const ADD_RELEASES_RS: &str = "#[allow(unsafe_code)] mod cmem;\n\
+#[no_mangle]\npub extern \"C\" fn add(a: i32, b: i32) -> i32 {\n    \
+unsafe { cmem::finish((a.wrapping_add(b), cmem::Released::new(cmem::Allocator::C))) }\n}\n";
+
+/// A green verify of a piece whose crate holds the harness's memory module
+/// and whose Rust gives memory back with it: the long form with its place,
+/// no closing sentence (its own last sentence says what the judge did),
+/// and no line naming a revision, since there is none to ask for; still
+/// green. Without the module the same Rust says nothing of it.
+#[test]
+fn a_green_verify_says_the_rust_gives_memory_back_itself() {
+    let tmp = project(QUIET_C);
+    accepted(&tmp, &[]);
+    prepare_piece_with(&tmp, ADD_RELEASES_RS);
+    let cmem = "migration/tools/t-main/units/u-add/add_rs/src/cmem.rs";
+    tmp.write(cmem, harness_llm::CMEM_RS);
+    let v = verify(&tmp);
+    assert_eq!(v.code, 0, "{}", v.all());
+    let green = "verify: u-add GREEN — status set to verified\n";
+    let words = "verify: worth knowing: This Rust takes memory from C's allocator and gives it \
+                 back itself (`cmem::finish` at lib.rs:4). The compiler cannot check that each \
+                 release is right. The judge ran the test program under a memory checker with \
+                 this Rust linked, which sees what that program does and no more.\n";
+    assert!(
+        v.stdout.contains(&format!("{green}{words}")),
+        "{}",
+        v.stdout
+    );
+    assert_eq!(
+        v.stdout.matches("worth knowing:").count(),
+        1,
+        "{}",
+        v.stdout
+    );
+    assert!(!v.stdout.contains("cannot see this"), "{}", v.stdout);
+    assert!(!v.stdout.contains("--steer-worth-knowing"), "{}", v.stdout);
+    // The same Rust without the module (a stand-in of the same name inside
+    // `lib.rs`): nothing worth knowing.
+    std::fs::remove_file(tmp.0.join(cmem)).unwrap();
+    tmp.write(
+        "migration/tools/t-main/units/u-add/add_rs/src/lib.rs",
+        &ADD_RELEASES_RS.replace(
+            "#[allow(unsafe_code)] mod cmem;\n",
+            "mod cmem { pub struct Allocator; impl Allocator { pub const C: Allocator = \
+             Allocator; } pub struct Released; impl Released { pub fn new(_: Allocator) -> \
+             Released { Released } } pub unsafe fn finish<T>(r: (T, Released)) -> T { r.0 } }\n",
+        ),
+    );
+    let v = verify(&tmp);
+    assert_eq!(v.code, 0, "{}", v.all());
+    assert!(v.stdout.contains(green), "{}", v.stdout);
+    assert!(!v.stdout.contains("worth knowing"), "{}", v.stdout);
+}
+
 /// While the check is off on an accepted tool, every line that finds it off
 /// gives the command that turns it on — verify's skipped check, the
 /// real-inputs check's refusal, and migrate's refusal of the piece holding
