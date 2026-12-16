@@ -14,6 +14,8 @@ It writes:
 - `as-it-stands/main`: the same program with every piece you accepted in Rust, the rest still C. This is Rust a model wrote and the judge checked.
 - `as-it-stands/lib/`: each Rust piece as a static library, in the order to link them (it prints the order).
 
+In the cockpit it is **Build both programs for your own tests**, on the Inputs row's menu right after Check on real inputs (and on the tool row's menu beside that check).
+
 `main` is the program's name as the tool runs it (here the name of cmark's `src/main.c`). `harness build` only compiles and links: it runs nothing. The folder must be outside your project, and new, empty, or written by `harness build` before (a second run replaces only what the first wrote).
 
 ## A program: run its tests twice
