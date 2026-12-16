@@ -456,6 +456,8 @@ pub fn render_spec<S: AsRef<str>>(spec: &FileSpec, files: &[S]) -> String {
 /// `extern "C" fn` definitions), `#[link…`, `#[path`, the macros `include!`
 /// `include_str!` `include_bytes!` `env!` `option_env!` `asm!` `global_asm!`
 /// `todo!` `unimplemented!` (any delimiter), `transmute`, `std::process`
+/// (all but `std::process::abort`, which every piece may call where its C
+/// calls `abort()`: [`uses_process_beyond`])
 /// `std::fs` `std::net` `std::env`, `#![feature`, `allow(unsafe_code)`,
 /// `export_name`, `link_section`, `#[used`, and the word `unsafe` anywhere
 /// in `src/logic.rs` (comments included).
@@ -535,14 +537,17 @@ pub fn deny_scan_naming(
     variables: &[&str],
     file_grant: bool,
 ) -> Vec<String> {
-    deny_scan_rules(logic, ffi, stdio, callees, variables, file_grant, false)
+    deny_scan_rules(
+        logic, ffi, stdio, callees, variables, file_grant, false, true,
+    )
 }
 
 /// The deny scan of the piece holding the program's `main` (its request's
 /// `[PROGRAM]` section): [`deny_scan_naming`] with no C library function to
 /// declare and no file grant, except that the program's start uses Rust's
 /// standard library for its files and streams — `std::fs` is no violation,
-/// nor `std::process::exit` (where the C calls `exit`); the rest of
+/// nor `std::process::exit` (where the C calls `exit`) beside the
+/// `std::process::abort` every piece may call; the rest of
 /// `std::process`, `std::net` and `std::env` still are. `callees` and
 /// `variables` are what its Rust may name of the other pieces
 /// ([`harness_core::deps::Nameable`]). Every other piece's scan is
@@ -553,16 +558,70 @@ pub fn deny_scan_program(
     callees: &[&str],
     variables: &[&str],
 ) -> Vec<String> {
-    deny_scan_rules(logic, ffi, &[], callees, variables, false, true)
+    deny_scan_rules(logic, ffi, &[], callees, variables, false, true, true)
 }
 
-/// The text of `std::process::exit`, the one item of `std::process` the
-/// program's start may use ([`deny_scan_program`]).
-const PROCESS_EXIT: &str = "std::process::exit";
+/// The item of `std::process` the program's start may use
+/// ([`deny_scan_program`]), where its C calls `exit`.
+const PROCESS_EXIT: &str = "exit";
+
+/// The item of `std::process` every piece may use where its C calls
+/// `abort()`: it ends the process as the C does, where a panic prints a
+/// message the C does not.
+const PROCESS_ABORT: &str = "abort";
+
+/// Whether `squeezed` (whitespace removed) names anything of `std::process`
+/// but the items in `allowed`: as a path to one of them
+/// (`std::process::abort()`, `use std::process::abort;`) or in a group of
+/// nothing but them (`use std::process::{abort};`). Any other mention — the
+/// module itself (`use std::process;`), another item, or a group holding
+/// one — is a use of the module.
+fn uses_process_beyond(squeezed: &str, allowed: &[&str]) -> bool {
+    const MODULE: &str = "std::process";
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    // An item, or an item renamed (`abort as die`, squeezed `abortasdie`:
+    // no item of `std::process` begins `abortas` or `exitas`).
+    let allowed_item = |item: &str| {
+        allowed.iter().any(|a| {
+            item.strip_prefix(a)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("as"))
+        })
+    };
+    let mut from = 0;
+    while let Some(found) = squeezed[from..].find(MODULE) {
+        let after = &squeezed[from + found + MODULE.len()..];
+        from += found + MODULE.len();
+        let Some(rest) = after.strip_prefix("::") else {
+            return true;
+        };
+        let name_end = rest.find(|c: char| !is_name(c)).unwrap_or(rest.len());
+        let item = &rest[..name_end];
+        if !item.is_empty() {
+            if !allowed_item(item) {
+                return true;
+            }
+            continue;
+        }
+        let Some(group) = rest.strip_prefix('{').and_then(|g| g.split_once('}')) else {
+            return true;
+        };
+        if group
+            .0
+            .split(',')
+            .any(|item| !item.is_empty() && !allowed_item(item))
+        {
+            return true;
+        }
+    }
+    false
+}
 
 /// The body of [`deny_scan_naming`] and [`deny_scan_program`]: `program`
-/// lets `std::fs` and [`PROCESS_EXIT`] through.
-fn deny_scan_rules(
+/// lets `std::fs` and `std::process::exit` through; `abort` lets
+/// `std::process::abort` through (for a try asked before the system prompt
+/// allowed it, `false`: it is judged again as it was).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn deny_scan_rules(
     logic: &str,
     ffi: &str,
     stdio: &[&str],
@@ -570,6 +629,7 @@ fn deny_scan_rules(
     variables: &[&str],
     file_grant: bool,
     program: bool,
+    abort: bool,
 ) -> Vec<String> {
     let ffi_externs: Vec<&str> = stdio.iter().chain(callees).copied().collect();
     let ffi_externs = ffi_externs.as_slice();
@@ -716,15 +776,30 @@ fn deny_scan_rules(
             if (file_grant || program) && needle == "std::fs" {
                 continue; // the file grant: Rust's own files, as its C does
             }
-            if program && needle == "std::process" {
+            if (program || abort) && needle == "std::process" {
                 // The program's start ends the program where its C calls
-                // `exit`: that one item, and nothing else of the module.
-                if squeezed.replace(PROCESS_EXIT, "").contains(needle) {
+                // `exit`, and every piece where its C calls `abort()`: those
+                // items, and nothing else of the module.
+                let refused = if abort {
+                    let allowed: &[&str] = if program {
+                        &[PROCESS_EXIT, PROCESS_ABORT]
+                    } else {
+                        &[PROCESS_ABORT]
+                    };
+                    uses_process_beyond(&squeezed, allowed)
+                } else {
+                    squeezed
+                        .replace(&format!("{needle}::{PROCESS_EXIT}"), "")
+                        .contains(needle)
+                };
+                if refused && program {
                     hits.push(
                         "`std::process` — no process control (of it only `std::process::exit`, \
                          where the C calls exit)"
                             .into(),
                     );
+                } else if refused {
+                    hits.push(what.into());
                 }
                 continue;
             }
@@ -2605,6 +2680,115 @@ mod tests {
             "use std::collections::HashMap;\n",
         ] {
             assert!(rust_allocator_hits(text, text).is_empty(), "{text}");
+        }
+    }
+
+    /// `std::process::abort` passes for every piece, in either file, spelled
+    /// as a full path call, a `use` of it or a group of nothing but it. The
+    /// rest of `std::process` is refused as before, with the same words: the
+    /// module itself, another item, a group holding one.
+    #[test]
+    fn std_process_abort_passes_and_the_rest_of_std_process_is_refused() {
+        let refused = |path: &str| format!("{path}: `std::process` — no process control");
+        for snippet in [
+            "pub fn stop() -> ! { std::process::abort() }",
+            "pub fn stop() -> ! { ::std::process::abort () }",
+            "use std::process::abort;\npub fn stop() -> ! { abort() }",
+            "use std::process::{abort};\npub fn stop() -> ! { abort() }",
+            "use std::process::{ abort, };\npub fn stop() -> ! { abort() }",
+            "use std::process::abort as die;\npub fn stop() -> ! { die() }",
+            "use std::process::{abort as die};\npub fn stop() -> ! { die() }",
+        ] {
+            let logic = format!("{LOGIC}{snippet}\n");
+            assert_eq!(deny_scan(&logic, FFI), Vec::<String>::new(), "{snippet}");
+            let ffi = format!("{FFI}{snippet}\n");
+            assert_eq!(deny_scan(LOGIC, &ffi), Vec::<String>::new(), "{snippet}");
+            // A unit with the file grant and the program's start alike.
+            assert_eq!(
+                deny_scan_granting(&logic, &ffi, &[], &[], true),
+                Vec::<String>::new(),
+                "{snippet}"
+            );
+            assert_eq!(
+                deny_scan_program(&logic, &ffi, &[], &[]),
+                Vec::<String>::new(),
+                "{snippet}"
+            );
+        }
+        for snippet in [
+            "std::process::exit(0);",
+            "use std::process;",
+            "use std::process::{abort, exit};",
+            "use std::process::{self, abort};",
+            "use std::process::{abort, Command};",
+            "use std::process::*;",
+            "let _ = std::process::Command::new(\"sh\");",
+            "std::process::abort(); std::process::id();",
+        ] {
+            let logic = format!("{LOGIC}{snippet}\n");
+            assert_eq!(deny_scan(&logic, FFI), [refused(LOGIC_PATH)], "{snippet}");
+            let ffi = format!("{FFI}{snippet}\n");
+            assert_eq!(deny_scan(LOGIC, &ffi), [refused(FFI_PATH)], "{snippet}");
+        }
+    }
+
+    /// The program's start may call `std::process::exit` and
+    /// `std::process::abort`, in the same spellings; nothing else of
+    /// `std::process`, refused in its own words as before.
+    #[test]
+    fn the_program_start_may_call_exit_and_abort_of_std_process() {
+        for snippet in [
+            "std::process::exit(2); std::process::abort();",
+            "use std::process::{exit, abort};",
+            "use std::process::exit;\nuse std::process::abort;",
+        ] {
+            let ffi = format!("{FFI}{snippet}\n");
+            assert_eq!(
+                deny_scan_program(LOGIC, &ffi, &[], &[]),
+                Vec::<String>::new(),
+                "{snippet}"
+            );
+        }
+        for snippet in [
+            "use std::process::{exit, Command};",
+            "let _ = std::process::id();",
+        ] {
+            let ffi = format!("{FFI}{snippet}\n");
+            assert_eq!(
+                deny_scan_program(LOGIC, &ffi, &[], &[]),
+                [
+                    "src/ffi.rs: `std::process` — no process control (of it only \
+                  `std::process::exit`, where the C calls exit)"
+                ],
+                "{snippet}"
+            );
+        }
+    }
+
+    /// A try asked before the system prompt allowed `std::process::abort`
+    /// is screened as it was: `abort` refused, and the program's start
+    /// allowed only `std::process::exit` written out in full.
+    #[test]
+    fn without_the_abort_exception_the_screen_is_what_it_was() {
+        let ffi = format!("{FFI}pub fn stop() -> ! {{ std::process::abort() }}\n");
+        assert_eq!(
+            deny_scan_rules(LOGIC, &ffi, &[], &[], &[], false, false, false),
+            ["src/ffi.rs: `std::process` — no process control"]
+        );
+        let program = |ffi: &str| deny_scan_rules(LOGIC, ffi, &[], &[], &[], false, true, false);
+        assert_eq!(
+            program(&format!("{FFI}std::process::exit(1);\n")),
+            Vec::<String>::new()
+        );
+        for snippet in ["std::process::abort();", "use std::process::{exit};"] {
+            assert_eq!(
+                program(&format!("{FFI}{snippet}\n")),
+                [
+                    "src/ffi.rs: `std::process` — no process control (of it only \
+                  `std::process::exit`, where the C calls exit)"
+                ],
+                "{snippet}"
+            );
         }
     }
 }

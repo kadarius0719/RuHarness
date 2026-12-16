@@ -609,6 +609,77 @@ mod tests {
         );
     }
 
+    /// The test-program contract's one exception to its `static` rule: a
+    /// symbol of the unit's contract that none of its headers declares (seen:
+    /// cJSON's `cJSON_Duplicate_rec`) is declared in the test program
+    /// itself, a plain declaration without `static`. Both halves of the gate
+    /// accept it; a definition of such a symbol, or a plain declaration of a
+    /// name outside the contract that the program uses, is refused as
+    /// before.
+    #[test]
+    fn a_plain_declaration_of_a_contract_symbol_passes_and_nothing_more() {
+        let tmp = crate::testutil::TempDir::new("shape-declaration");
+        let unit = vec!["unit_f".to_string(), "unit_rec".to_string()];
+        let gate = |name: &str, text: &str| -> (Vec<String>, Vec<String>) {
+            let src = tmp.path().join(format!("{name}.c"));
+            std::fs::write(&src, text).expect("write");
+            let obj = tmp.path().join(format!("{name}.o"));
+            let status = std::process::Command::new("cc")
+                .args(["-c", "-O0", "-Werror=implicit-function-declaration", "-o"])
+                .arg(&obj)
+                .arg(&src)
+                .status()
+                .expect("cc runs");
+            assert!(status.success(), "{name} compiles");
+            let syms = object_symbols(&obj).expect("reads");
+            (
+                object_violations(&syms, &unit, DriverGrant::Plain),
+                harness_scan::lint_driver(text.as_bytes(), &unit, &[]),
+            )
+        };
+
+        // Declared in the test program, called: accepted by both halves.
+        let (object, lint) = gate(
+            "declared",
+            "#include <stdio.h>\nint unit_f(int);\nint unit_rec(const int *item, int depth);\n\
+             int main(void) {\n  int x = 3;\n\
+             printf(\"%d %d\\n\", unit_f(1), unit_rec(&x, 0));\n  return 0;\n}\n",
+        );
+        assert_eq!(object, Vec::<String>::new());
+        assert_eq!(lint, Vec::<String>::new());
+
+        // Defined in the test program instead: refused by both halves.
+        let (object, lint) = gate(
+            "defined",
+            "#include <stdio.h>\nint unit_f(int);\n\
+             int unit_rec(const int *item, int depth) { return *item + depth; }\n\
+             int main(void) {\n  int x = 3;\n\
+             printf(\"%d %d\\n\", unit_f(1), unit_rec(&x, 0));\n  return 0;\n}\n",
+        );
+        assert!(
+            object.len() == 1 && object[0].contains("may define only `main` externally"),
+            "{object:?}"
+        );
+        assert!(
+            lint.iter()
+                .any(|v| v.contains("unit symbol `unit_rec` may only be called or prototyped")),
+            "{lint:?}"
+        );
+
+        // A plain declaration of a name outside the contract, called:
+        // refused as a function outside the unit.
+        let (object, _) = gate(
+            "other",
+            "#include <stdio.h>\nint unit_f(int);\nint helper(int);\n\
+             int main(void) { printf(\"%d\\n\", unit_f(1) + helper(2)); return 0; }\n",
+        );
+        assert!(
+            object.len() == 1
+                && object[0].ends_with("outside the unit and the driver libc allowlist: helper"),
+            "{object:?}"
+        );
+    }
+
     /// The driver object's symbols come from its own table: an `asm` label
     /// that names a symbol with any text (here a space and a quote, which
     /// an `nm` line would split) is refused by the object rules; a libc

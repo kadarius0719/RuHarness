@@ -183,6 +183,10 @@ pub(crate) struct RunCtx<'a> {
     /// which has no request. A stage may judge by the rules that request
     /// carried (migrate: the screen for Rust's allocator).
     pub(crate) first_user: Option<&'a str>,
+    /// The system text of the attempt's first request, as `first_user`
+    /// is its user text. A stage may judge by the rules it carried
+    /// (migrate: `std::process::abort` past the reply screen).
+    pub(crate) first_system: Option<&'a str>,
 }
 
 /// "No features": what a replay of an attempt recorded without them (or
@@ -575,6 +579,16 @@ impl<'a> Job<'a> {
     /// A request for this run's model and budget under the stage's fixed
     /// system prompt.
     fn request(&self, user: String) -> CompletionRequest {
+        #[cfg(test)]
+        if crate::migrate::ASK_WITHOUT_ABORT_EXCEPTION.with(std::cell::Cell::get) {
+            let exception = format!(" {}", crate::migrate::ABORT_EXCEPTION);
+            return CompletionRequest {
+                model: self.params.model.to_string(),
+                system: self.stage.texts().system.replace(&exception, ""),
+                user,
+                max_tokens: self.params.max_tokens,
+            };
+        }
         CompletionRequest {
             model: self.params.model.to_string(),
             system: self.stage.texts().system.to_string(),
@@ -1532,6 +1546,7 @@ impl Run<'_> {
         let mut wrote_candidate = false;
         let mut last_verdict: Option<harness_core::Verdict>;
         let first_user = first.user.clone();
+        let first_system = first.system.clone();
         let mut request = first;
         let mut index = 0usize;
         loop {
@@ -1679,6 +1694,13 @@ impl Run<'_> {
                                 .first()
                                 .map(|(request, _)| request.user.as_str()),
                             None => Some(first_user.as_str()),
+                        },
+                        first_system: match self.verifying {
+                            Some(_) => self
+                                .recorded_pairs
+                                .first()
+                                .map(|(request, _)| request.system.as_str()),
+                            None => Some(first_system.as_str()),
                         },
                     };
                     let judged = stage.judge(&ctx, &files, record)?;

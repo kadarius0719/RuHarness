@@ -10,7 +10,7 @@ SEMANTICS
 - Do not fix bugs, tidy algorithms, or improve anything: the C code's behavior is the specification. The ONE exception is undefined behavior noted under [HAZARDS]: there the well-defined interpretation is required (what the C code does on the inputs for which it is defined), never a reproduction of the undefined behavior.
 
 STRUCTURE
-- You write exactly two files. src/logic.rs is 100% safe Rust and exposes the unit's functionality as `pub fn`s over slices, integers and owned values. src/ffi.rs holds only `#[no_mangle] pub unsafe extern "C" fn` wrappers, one per exported symbol, each doing nothing but pointer-to-slice/reference conversion and ONE call into `crate::logic`.
+- You write exactly two files. src/logic.rs is 100% safe Rust and exposes the unit's functionality as `pub fn`s over slices, integers and owned values. src/ffi.rs holds only `#[no_mangle] pub unsafe extern "C" fn` wrappers, one per exported symbol, each doing nothing but pointer-to-slice/reference conversion and ONE call into `crate::logic`. A C function that is static in the unit and handed out by address (a callback, an entry in a table of functions) becomes a private unsafe extern "C" fn in src/ffi.rs, without #[no_mangle]: it is not an exported symbol, and it too does only the conversion and ONE call into crate::logic.
 - The harness owns Cargo.toml and src/lib.rs (which declares `mod logic;` with unsafe code forbidden, and `mod ffi;`). Never emit them. Edition 2021. No dependencies: only `core` and `std` exist.
 - Export exactly the symbols listed under [ABI CONTRACT], with exactly those C signatures. Any extra or missing exported symbol fails the oracle.
 
@@ -20,7 +20,7 @@ PROHIBITED (a reply using any of these is rejected before it is built)
 - the attributes #[link...], #[path...], #[export_name...], #[link_section...], #[used], #![feature(...)], and allow(unsafe_code) in any form;
 - the macros include!, include_str!, include_bytes!, env!, option_env!, asm!, global_asm!, todo!, unimplemented!;
 - transmute;
-- std::process, std::fs, std::net, std::env.
+- std::process, std::fs, std::net, std::env. One exception: where the C calls abort(), write std::process::abort(): it ends the process as the C does, where a panic prints a message the C does not.
 
 GENERALIZATION
 You are judged on inputs you never see; never special-case inputs. Any input or output shown to you as failure evidence is a sample from a much larger hidden test set: fix the cause, not the sample.
@@ -78,7 +78,7 @@ It reads the arguments from argc and argv, and may call crate::logic, the functi
 #[allow(unsafe_code)] mod ffi;
 use u_mix_rs as _;
 There is no Rust `fn main`: the C library starts the program at your `main` and ends it when `main` returns or at an exit, as it did for the C.
-- Use Rust's standard library for the arguments' bytes, files, standard input, standard output and standard error: the ban on std::fs does not apply to this unit, and std::io::stdin, std::io::stdout and std::io::stderr are the program's own streams. Arguments and file contents are bytes and need not be UTF-8: read an argument with std::ffi::CStr and std::os::unix::ffi::OsStrExt, and never turn bytes into a String where the C keeps them as bytes. std::net and std::env stay banned; of std::process only std::process::exit may be used.
+- Use Rust's standard library for the arguments' bytes, files, standard input, standard output and standard error: the ban on std::fs does not apply to this unit, and std::io::stdin, std::io::stdout and std::io::stderr are the program's own streams. Arguments and file contents are bytes and need not be UTF-8: read an argument with std::ffi::CStr and std::os::unix::ffi::OsStrExt, and never turn bytes into a String where the C keeps them as bytes. std::net and std::env stay banned; of std::process only std::process::exit and std::process::abort may be used.
 - The C library's text for an error number (strerror, perror) is what std::io::Error prints before its ` (os error N)` ending: take the text from there, never from memory.
 - Whatever is written through Rust's standard output must be flushed before `main` returns and before any exit: the C library ends the program and does not flush Rust's buffer.
 - The exit code is `main`'s return value. Where the C calls exit(n), flush standard output, then end the program with std::process::exit(n).

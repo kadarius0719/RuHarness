@@ -577,7 +577,13 @@ shadowing forging green — all fixed below).
   so the compiler confines `unsafe` to `ffi.rs`. The model emits exactly
   `src/logic.rs` and `src/ffi.rs` (allowlist lookup, never path sanitization).
   Security boundaries are: the compiler-enforced lint structure, the **symbol-set
-  check**, and the sandbox. The textual deny-scan is *quality feedback only*.
+  check**, and the sandbox. The textual deny-scan is *quality feedback only*. *Since
+  2026-12-16* it lets `std::process::abort` through for every piece (the system prompt's
+  one exception to its ban on `std::process`: where the C calls `abort()`), written as a
+  path, a `use` of it or a group of nothing but it — for a try whose first request carried
+  that exception; a try asked before it is screened again as it was. A C function that is
+  static in the unit and handed out by address may be a private `unsafe extern "C" fn` of
+  `ffi.rs` without `#[no_mangle]` (the system prompt says so); no screen rule refuses it.
 - **A piece with the file grant** (its C opens files: the `fs` class of
   `harness_core::grants`, the one list the prompt, the deny-scan and `capabilities`
   read; DECISIONS 2026-11-28) has one file more and one `lib.rs` line more, both
@@ -1086,7 +1092,7 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   `fseek`, `rewind` or `stdin` — and must call `fmemopen`; a test program that does not is
   refused: `the unit reads a stream it is handed, and this test program never makes one: it
   must make its input streams in memory with fmemopen`. Its test-program request gains a
-  `[DRIVER STREAMS]` section directly after `[DRIVER CONTRACT]` (where a file unit's
+  `[DRIVER STREAMS]` section directly after `[C SOURCE]` (where a file unit's
   `[DRIVER FILES]` stands; fixture `driver-generate-streams.txt`); every other unit's request
   is byte for byte what it was.
 - **`sanitizers-rust`** (a candidate crate holding the harness's memory module
@@ -1224,7 +1230,7 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   these same rules ("Pieces no test program can check", below).
 - *Since 2026-12-09:* **the request names the variables of other pieces.** For a unit whose
   plan entry has `uses_variables`, the generate request and every repair request gain a
-  `[LINKED VARIABLES]` section after `[DRIVER CONTRACT]` (and `[DRIVER FILES]`): one line per
+  `[LINKED VARIABLES]` section after `[C SOURCE]` (and `[DRIVER FILES]`): one line per
   name, `- NAME, which piece <id> defines` (the unit whose `variables` holds it; `another
   piece` when none does), then a fixed paragraph: the driver is linked with those pieces'
   original C, so the variables exist with their real values; it must neither define nor name
@@ -1234,7 +1240,7 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   memory grant (`grants::memory_grant`: its C calls `malloc`, `calloc`, `realloc`, `free`,
   `strdup` or `strndup`; never the piece holding `main`, which gets no test program), the
   generate request and every repair request gain a `[DRIVER MEMORY]` section after
-  `[DRIVER CONTRACT]` and after `[DRIVER FILES]` or `[DRIVER STREAMS]` where the unit has one
+  `[C SOURCE]` and after `[DRIVER FILES]` or `[DRIVER STREAMS]` where the unit has one
   (before `[LINKED VARIABLES]`). It names the calls found (`grants::memory_calls`, the
   harness's order) and says the test program, linked with the Rust, is also run under
   AddressSanitizer (`sanitizers-rust`), so it must release all the unit hands out in every way
@@ -1248,6 +1254,16 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   source does not check), printing what the unit returns and the counts, so the unit's
   out-of-memory paths run (cJSON, 2026-12-15: a Rust that skipped a `free(NULL)` the C makes
   on such a path passed a test program whose allocator never failed).
+- *Since 2026-12-16:* **the contract is sent once.** The test-program contract is in the
+  system prompt only, which every turn sends whole; the user message no longer repeats it
+  as a `[DRIVER CONTRACT]` section (about 3,000 characters a request), so the sections a
+  unit may gain (`[DRIVER FILES]`, `[DRIVER STREAMS]`, `[DRIVER MEMORY]`, `[LINKED
+  VARIABLES]`) follow `[C SOURCE]`. The contract also gained one line: a symbol listed
+  under `[ABI CONTRACT]` that none of the unit's headers declares is declared in the test
+  program itself, once, as a plain declaration without `static`. The `driver-shape` check
+  already accepted exactly that (the object leaves the symbol undefined, a unit symbol; the
+  lint lets a unit symbol be prototyped), and refuses as before a definition of it or a
+  declaration of a name outside the contract that the program uses.
 - *Since 2026-12-09:* **the check before the first question** (`harness_oracle::test_link`,
   never on a resume, a replay or a re-check) links the unit as its driver will be linked,
   with an empty `main`, in `migration/build/<unit>/test-link/` (made fresh). When that fails,
@@ -3976,7 +3992,8 @@ The request has the sections every unit's has (unit, ABI contract, hazards, tabl
 functions of other pieces it calls, used names, helpers, C source) and `[PROGRAM]` in place
 of `[ORACLE]`, `[STDOUT]`, `[FILES]` and `[STREAMS]`; it shows the crate's root as the harness
 writes it. The system prompt is the same; the rules of it that do not hold for this piece are
-named in `[PROGRAM]`. Its own deny scan: `std::fs` and `std::process::exit` are allowed, the
+named in `[PROGRAM]`. Its own deny scan: `std::fs`, `std::process::exit` and (as for every
+piece, since 2026-12-16) `std::process::abort` are allowed, the
 rest of `std::process`, `std::net` and `std::env` are not, and the one foreign `extern "C"`
 block may declare only the other pieces' functions.
 
