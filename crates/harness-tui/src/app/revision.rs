@@ -229,9 +229,8 @@ impl App {
     /// is, as the piece's memory grant says), what guards it, what it
     /// costs, what comes after.
     pub(super) fn revise_card(&self, unit: Option<&str>) -> Vec<String> {
-        let grant = unit
-            .and_then(|id| self.snapshot.unit(id))
-            .is_some_and(|u| u.memory_grant);
+        let piece = unit.and_then(|id| self.snapshot.unit(id));
+        let grant = piece.is_some_and(|u| u.memory_grant);
         let memory = if grant {
             "Memory the Rust keeps is asked about too: memory that crosses to the C side is then \
              taken from C's own allocator and given back to it, through a module the tool \
@@ -253,12 +252,15 @@ impl App {
                 .into(),
         ];
         // What the judge does not measure: said in full here, in a few
-        // words in the dialog.
-        card.extend(
-            harness_core::worth_knowing::every_cost(grant)
-                .into_iter()
-                .map(sentence),
-        );
+        // words in the dialog. For what this piece's Rust is asked about;
+        // for every kind when it holds none (the card of a greyed item).
+        let mut costs = piece
+            .map(|u| harness_core::worth_knowing::costs(&u.worth_knowing, grant))
+            .unwrap_or_default();
+        if costs.is_empty() {
+            costs = harness_core::worth_knowing::every_cost(grant);
+        }
+        card.extend(costs.into_iter().map(sentence));
         card.extend([
             "What it costs: one model call, answered here in chat (more turns only if the judge \
              sends it back)."

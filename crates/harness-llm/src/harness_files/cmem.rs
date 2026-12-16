@@ -42,7 +42,7 @@ pub type AllocFn = unsafe extern "C" fn(usize) -> *mut c_void;
 /// A C release function a caller may install in place of `free`: C's `void (*)(void *)`.
 pub type FreeFn = unsafe extern "C" fn(*mut c_void);
 
-/// Where blocks come from and go back to: C's own `malloc` and `free`, or functions a caller installed in their place (`None` keeps C's own).
+/// Where blocks come from and go back to: C's own `malloc` and `free`, or functions a caller installed in their place (`None` keeps C's own). `Copy`, `Send` and `Sync`: one may sit in a `static` behind a lock.
 #[derive(Clone, Copy)]
 pub struct Allocator {
     alloc: Option<AllocFn>,
@@ -104,7 +104,7 @@ pub struct Block {
 }
 
 impl Block {
-    /// `len` bytes from `from` (`malloc(len)` or the caller's function), set to zero; `None` when the allocation fails.
+    /// `len` bytes from `from` (`malloc(len)` or the caller's function), set to zero; `None` when the allocation fails. `len` may be 0: the allocator is asked for 0 bytes, as C's `malloc(0)` is.
     pub fn new(len: usize, from: Allocator) -> Option<Block> {
         let ptr = NonNull::new(from.take(len))?;
         // SAFETY: a fresh block of `len` bytes.
@@ -166,7 +166,7 @@ impl Block {
         p
     }
 
-    /// Hand the block to the C side for good as a C string (its last byte is made NUL if it holds none; a zero-length block cannot hold one: it is given back and the result is null).
+    /// Hand the block to the C side for good as a C string (when no byte of the block is NUL, its last byte is made NUL; a zero-length block cannot hold one: it is given back and the result is null).
     pub fn into_text(mut self) -> CText {
         if self.len == 0 {
             return CText::NULL;
@@ -207,7 +207,7 @@ pub fn place<T>(value: T, from: Allocator) -> Option<&'static T> {
     }
 }
 
-/// A C string pointer (`char *`) as it sits in a C struct or crosses the C interface: null, or the address of bytes ending in NUL that stay alive while it is used. Same size and layout as `char *`.
+/// A C string pointer (`char *`) as it sits in a C struct or crosses the C interface: null, or the address of bytes ending in NUL that stay alive while it is used. `Copy`; same size and layout as `char *` (`repr(transparent)`).
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CText(*mut c_char);
@@ -216,7 +216,7 @@ impl CText {
     /// The null pointer.
     pub const NULL: CText = CText(ptr::null_mut());
 
-    /// A C string the C side handed in.
+    /// A C string the C side handed in (`p` may be null).
     ///
     /// # Safety
     /// `p` is null, or points to bytes ending in NUL that stay alive and are

@@ -9896,7 +9896,7 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(
             items[18],
             "pub unsafe fn CText::from_raw(p: *const c_char) -> CText — A C string the C side \
-             handed in."
+             handed in (`p` may be null)."
         );
         // What the section's rules name, the module has.
         for named in [

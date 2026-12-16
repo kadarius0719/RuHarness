@@ -202,10 +202,10 @@ the caller's pointer prints something else.
 a block given back wrongly is met again later in the run.
 - Where the caller can replace the allocator the unit uses (it installs its own functions), \
 run cases both ways: with C's own allocator, and with two static functions of the driver \
-installed that call malloc and free and count how many blocks were taken and how many were \
-given back. Print both counts after each such case, and once more when everything has been \
-released, so that a copy of the unit that keeps a block, or takes its memory elsewhere, prints \
-something else. Put C's own allocator back the way the header says before the cases that \
+installed that call malloc and free and count how many blocks were taken, how many bytes were \
+asked for in all, and how many blocks were given back. Print the counts after each such case, \
+and once more when everything has been released, so that a copy of the unit that keeps a \
+block, asks for another size, or takes its memory elsewhere, prints something else. Put C's own allocator back the way the header says before the cases that \
 follow. The functions installed are the driver's own: the rule that unit symbols are never \
 passed as callbacks stays.
 - Never print an address, and print nothing that depends on one.";
