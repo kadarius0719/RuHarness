@@ -2079,15 +2079,44 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   and what is open). `ruharness-bin` IS NOT REFRESHED YET (do it after the next
   push: `cargo build -q -p harness-cli -p harness-tui -p harness-mcp`, copy the
   three binaries from `target/debug/`).
-  LOCAL, NOT PUSHED AS THIS IS WRITTEN: 31cc6b13, a judge fix found by the second
-  proof: the symbol-set check took a private Rust static that LLVM split and
-  renamed (`…E.0.llvm.<n>`) for an exported name and sent a correct answer back;
-  gate `$S/gates5.sh j1 harness-oracle harness-cli` is running: push when clean.
-  AT A BUILDER (Opus, from 31cc6b13): a third kind of "worth knowing" note, for a
-  piece whose Rust gives memory back itself through the module (short form "gives
-  memory back itself, which the compiler cannot check"; information only, nothing
-  offered). WHEN IT REPORTS: read the diff and the drawings, cherry-pick, gate
-  core/cli/tui/mcp, push.
+  THE JUDGE FIX IS ON MAIN (31cc6b13, gate `j1` clean: oracle 631, cli 205): the
+  symbol-set check took a private Rust static that LLVM split and renamed
+  (`…E.0.llvm.<n>`) for an exported name and sent a correct answer back.
+  LOCAL, NOT PUSHED AS THIS IS WRITTEN (2026-12-16 morning): e00e4c8a and 20af898a,
+  a third kind of "worth knowing" note, `Kind::ReleasesMemory`: a piece whose crate
+  holds the module and whose Rust calls `cmem::finish(` or `release_text(` says
+  "gives memory back itself, which the compiler cannot check" on its line, its
+  card, the command line and the export README; information only (no revision,
+  the item is not listed for it alone; the closing sentence stands right after
+  the notes it is about). Gate `$S/gates5.sh k1 harness-core harness-cli
+  harness-tui harness-mcp` is running: PUSH WHEN CLEAN, then refresh
+  `ruharness-bin`.
+  THE SECOND LIBRARY (scratch `cmark-speed`, a new try of `u-cmark` with
+  `migrate --retry --no-promote`, an Opus stand-in from the request alone, try
+  `a-9b8924d1ccfb`): GREEN ON THE FIRST TURN incl. `sanitizers-rust`. AND A GAP:
+  that piece IS an allocator table (`{xcalloc, xrealloc, free}`), and the module
+  has nothing to resize a block the C side hands in, nor C's `free` by address;
+  the answer went around it (`std::alloc::System.realloc` with a made-up layout,
+  as the piece's accepted Rust already does) and its `free` allocates a list per
+  call. A TRIAL SECOND VERSION OF THE MODULE is in scratch
+  (`cjson-memproof/variants/cmem-v2.rs`: `Released` with 4 blocks in place and
+  the rest in pieces of 510; `CText::len`, `eq_bytes`, `read_into`; `C_MALLOC`,
+  `C_FREE`, `resize_raw`), BEING MEASURED on cJSON by the experimenter (variants
+  `mem2-c`: the module alone; `mem2-d`: plus the hot `to_vec` calls replaced;
+  "Round 5" in `results/summary.txt`). DECIDE THE MODULE'S SECOND VERSION FROM
+  THOSE NUMBERS, then brief a builder: the module's text (the outgoing digest
+  into `PAST_CMEM_RS_DIGESTS`), the `[MEMORY]` rules (a wrapper's `resize_raw`,
+  the table's `C_FREE`, "never reach the allocator through std::alloc" and the
+  reply screen refusing it on a granted piece), fixtures; then both proofs again.
+  ALSO RUNNING: an Opus stand-in writes a new test program for cJSON under
+  `[DRIVER MEMORY]` (scratch `cjson-mem`, `gen-driver u-cJSON --retry`, request
+  `driver-traces/b573e8ad`): when it reports, re-run the same command, READ the
+  program, and check it tells the first Rust (takes its memory elsewhere) from
+  the second.
+  WHAT THE REQUEST DOES NOT SAY (found by the cmark stand-in, not fixed): how C's
+  `abort()` is written (`std::process` is refused; models silence the panic hook
+  and panic), and where a `static` C function used as a callback goes (models put
+  a private `unsafe extern "C" fn` in `src/ffi.rs`).
   THE SECOND PROOF (scratch `cjson-mem2`, try `a-825e46041fdf`, build `mem-bin3/`):
   `harness migrate u-cJSON --steer-worth-knowing` (the tool's own note, both kinds
   asked), another Opus stand-in from the request alone: GREEN ON THE FIRST TURN
@@ -2129,10 +2158,9 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   TWO POSSIBLE IMPROVEMENTS OF THE MODULE, NOT BUILT (measure first, on
   `cjson-memproof`): the list kept in small pieces; a read of a C string without
   a copy.
-  NEXT, IN ORDER: (a) cmark's `u-cmark` as the second library with the grant (on
-  a copy; the person's `~/cmark-map` is theirs); (b) generate one test program
-  under `[DRIVER MEMORY]` (a stand-in) and read it before asking for a failing
-  allocator; (c) small: the revision dialog floats one column inside the frame,
+  NEXT, IN ORDER: (a) the module's second version (above); (b) the generated
+  test program read (above), before asking for a failing allocator; (c) small:
+  the revision dialog floats one column inside the frame,
   so a letter of the view behind shows beside its border at 80 columns (a "p" in
   the drawings). The README rows are written. NO `leaks`, NO debugger in any of
   it (briefing, section 7).
