@@ -34,6 +34,7 @@ pub mod runtime_view;
 pub mod sources;
 pub mod status;
 pub mod text;
+pub mod timings;
 pub mod traces;
 pub mod traits;
 pub mod verdict;

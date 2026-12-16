@@ -136,7 +136,12 @@ pub use probebuild::{
 };
 pub use program::{ProgramDifferential, REAL_INPUTS_CHECK};
 pub use sandbox::sandbox_mode;
-pub use validate::{test_link, validate_driver, TestLink};
+pub use validate::{test_link, validate_driver, validate_driver_timed, TestLink};
+
+/// The name of a judge's time outside its checks (reading the plan, asking
+/// the tools their versions, digesting what is tested, building the pieces
+/// it calls), as its printed times line and its times file name it.
+pub(crate) const SET_UP: &str = "set-up";
 
 use confine::{Confinement, DriverRun};
 use exec::{RunFailure, RunOutput, Runner};
@@ -147,6 +152,7 @@ use harness_core::error::Error;
 use harness_core::features::{FeatureSnapshot, Sample};
 use harness_core::hash;
 use harness_core::ledger::Ledger;
+use harness_core::timings::{RunTimes, Stopwatch};
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::{Check, VerdictInputs};
 use harness_core::{Facts, Unit, Verdict};
@@ -909,13 +915,27 @@ impl OracleStrategy for CAbiDifferential {
         unit: &Unit,
         features: &FeatureSnapshot,
     ) -> Result<Verdict, Error> {
+        self.verify_timed(target, unit, features).map(|(v, _)| v)
+    }
+
+    /// The checks, each timed by wall clock with its stretches; the times
+    /// stay beside the verdict, never in it.
+    fn verify_timed(
+        &self,
+        target: &TargetContext,
+        unit: &Unit,
+        features: &FeatureSnapshot,
+    ) -> Result<(Verdict, RunTimes), Error> {
         // One scrubber for the whole run: every check detail and every error
         // that leaves this method is rewritten through it, so committed
         // evidence carries `<target>`/`<home>`/`<cargo>`/… placeholders, never
         // this machine's absolute paths.
         let scrubber = Scrubber::from_env(&target.root);
-        self.run_verify(target, unit, features, &scrubber)
-            .map_err(|e| scrubber.scrub_error(e))
+        let mut watch = Stopwatch::start();
+        let verdict = self
+            .run_verify(target, unit, features, &scrubber, &mut watch)
+            .map_err(|e| scrubber.scrub_error(e))?;
+        Ok((verdict, watch.finish()))
     }
 }
 
@@ -929,9 +949,12 @@ impl CAbiDifferential {
         unit: &Unit,
         features: &FeatureSnapshot,
         scrubber: &Scrubber,
+        watch: &mut Stopwatch,
     ) -> Result<Verdict, Error> {
         // The piece holding `main` has the program's judge, never this one.
         harness_core::program::check_kind(unit)?;
+        watch.check(SET_UP);
+        watch.part("read the plan and the facts");
         let prep = Prepared::new(target, unit)?;
         let driver = prep.driver()?.to_path_buf();
         // Refused before cargo ever sees it: a crate folder holding more
@@ -1023,9 +1046,11 @@ impl CAbiDifferential {
             Verdict::new(unit.id.clone(), inputs, checks)
         };
 
+        watch.part("ask the tools their versions");
         let rustc_version = tool_first_line(&runner, &["rustc", "-V"])?;
         let cc_version = tool_first_line(&runner, &["cc", "--version"])?;
 
+        watch.check("rust-build");
         // 1. The unit's Rust staticlib, built inside the crate's own target/
         // (--target-dir pinned explicitly so find_staticlib can never pick up
         // an artifact from elsewhere; --offline because the sandbox has no
@@ -1050,6 +1075,8 @@ impl CAbiDifferential {
         // freshly generated Cargo.lock is part of the rust_crate digest),
         // plus the toolchain identities, the sandbox mode, the cflags and
         // the observable streams.
+        watch.check(SET_UP);
+        watch.part("digest what is tested");
         let boundary = boundary_opt_in(unit)?;
         let mut inputs = compute_inputs(target, unit, &facts)?;
         // The program digest before the whole programs are built (review
@@ -1083,10 +1110,12 @@ impl CAbiDifferential {
 
         // The callees as the program stands: an accepted one's Rust built
         // as the unit's own was, else its C. Recorded for freshness.
+        watch.part("build the pieces it calls");
         let dep_inputs = deps::inputs(target, &runner, &dep_plan)?;
         inputs.dependencies = deps::records(&dep_inputs);
         let dep_links = deps::link_paths(&dep_inputs);
         let others = if whole_built {
+            watch.part("build the other accepted pieces");
             deps::inputs(target, &runner, &program_plan)?
         } else {
             Vec::new()
@@ -1120,6 +1149,7 @@ impl CAbiDifferential {
 
         let mut checks: Vec<Check> = Vec::new();
 
+        watch.check("symbol-set");
         // 2. Symbol set: the staticlib must export exactly the unit's
         // symbols. A candidate that also defines `printf` could forge every
         // later check, so a failure here ends the run — it is never linked.
@@ -1161,6 +1191,7 @@ impl CAbiDifferential {
             return Ok(finish(inputs, checks));
         }
 
+        watch.check("capabilities");
         // 3. Capabilities (R2): the candidate's own code may not reach fs /
         // env / process / net / os / thread / time beyond what the C unit
         // itself uses, nor carry asm. Gating: never linked when red.
@@ -1182,6 +1213,7 @@ impl CAbiDifferential {
             return Ok(finish(inputs, checks));
         }
 
+        watch.check("driver-shape");
         // 4. Driver shape (R1): the driver, compiled alone with the flags of
         // its real builds, may define only `main`, call only the unit and the
         // libc allowlist, carry no weak symbol, and pass the source lint.
@@ -1259,6 +1291,8 @@ impl CAbiDifferential {
         // (docs/BEYOND-LEAVES-DESIGN.md §2): the C side's is the harness's
         // problem (a build problem, not the Rust's), the Rust side's is the
         // candidate's — a Rust that forgot a callee sees a red to repair.
+        watch.check("differential-driver");
+        watch.part("build the C side");
         if let Err(words) = cc_outcome_of(&build.join("drv_c"), &drv_c_inputs, &[])? {
             checks.push(Check {
                 name: "differential-driver".into(),
@@ -1271,6 +1305,7 @@ impl CAbiDifferential {
             });
             return Ok(finish(inputs, checks));
         }
+        watch.part("build the Rust side");
         if let Err(words) = cc_outcome_of(&build.join("drv_rs"), &drv_rs_inputs, &[])? {
             checks.push(Check {
                 name: "rust-build".into(),
@@ -1283,8 +1318,11 @@ impl CAbiDifferential {
             return Ok(finish(inputs, checks));
         }
         // Each run in its own empty folder; what both left is compared too.
+        watch.part("run the C side");
         let c_run = confined.run_driver(&build.join("drv_c"))?;
+        watch.part("run the Rust side");
         let rs_run = confined.run_driver(&build.join("drv_rs"))?;
+        watch.part("compare");
         // A candidate with the memory module is run once more under the
         // sanitizers (step 7b): how this plain run ended is what it is held to.
         let rs_end =
@@ -1308,6 +1346,7 @@ impl CAbiDifferential {
         // staticlib, run with the configured flags over the deterministic
         // samples.
         let mut whole: Option<WholePrograms> = None;
+        watch.check("whole-program");
         match &prep.whole_program {
             None => checks.push(Check {
                 name: "whole-program".into(),
@@ -1316,7 +1355,7 @@ impl CAbiDifferential {
             }),
             Some(args) => {
                 let (wp_checks, built) =
-                    self.whole_program(&prep, unit, &confined, args, &rust_lib, &others)?;
+                    self.whole_program(&prep, unit, &confined, args, &rust_lib, &others, watch)?;
                 checks.extend(wp_checks);
                 whole = Some(built);
             }
@@ -1325,10 +1364,15 @@ impl CAbiDifferential {
         // 7. Sanitizers on the C-side driver (validates driver + baseline).
         let san_flags: Vec<String> = SANITIZER_FLAGS.iter().map(|s| (*s).to_string()).collect();
         let san_bin = build.join("drv_c_san");
+        watch.check("sanitizers");
+        watch.part("build");
         match cc(&san_bin, &drv_c_inputs, &san_flags) {
-            Ok(()) => checks.push(sanitizer_check(
-                confined.run_driver(&san_bin)?.map(|run| run.out),
-            )),
+            Ok(()) => {
+                watch.part("run");
+                checks.push(sanitizer_check(
+                    confined.run_driver(&san_bin)?.map(|run| run.out),
+                ))
+            }
             Err(e) => checks.push(Check {
                 name: "sanitizers".into(),
                 passed: false,
@@ -1344,8 +1388,11 @@ impl CAbiDifferential {
         // Rust side with step 7's flags, run as step 5 runs it.
         if let Some(rs_end) = &rs_end {
             let san_rs_bin = build.join("drv_rs_san");
+            watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
+            watch.part("build");
             match cc(&san_rs_bin, &drv_rs_inputs, &san_flags) {
                 Ok(()) => {
+                    watch.part("run");
                     let env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
                         .iter()
                         .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
@@ -1368,6 +1415,7 @@ impl CAbiDifferential {
         // 8. Boundary (design B, opt-in): last, and only when everything
         // above passed, so recorded red turns keep their evidence.
         if boundary && checks.iter().all(|c| c.passed) {
+            watch.check("boundary");
             let (headers, unit_c) = boundary_inputs(target, &prep, &facts, unit)?;
             checks.push(
                 boundary_run::run(&boundary_run::BoundaryCtx {
@@ -1391,6 +1439,7 @@ impl CAbiDifferential {
         // feature failure never suppresses the boundary check, and only when
         // the run got this far — a verdict that stopped at a gate records no
         // feature field at all.
+        watch.end_check();
         feature_step(&mut FeatureStepCtx {
             target,
             prep: &prep,
@@ -1404,6 +1453,7 @@ impl CAbiDifferential {
             program: &program_now,
             inputs: &mut inputs,
             checks: &mut checks,
+            watch,
         })?;
 
         Ok(finish(inputs, checks))
@@ -1508,6 +1558,7 @@ impl CAbiDifferential {
     /// `whole-program:<sample>` check per deterministic sample. Each run may
     /// read exactly its sample; the harness appends the sample path to the
     /// configured flags.
+    #[allow(clippy::too_many_arguments)]
     fn whole_program(
         &self,
         prep: &Prepared,
@@ -1516,6 +1567,7 @@ impl CAbiDifferential {
         args: &[String],
         rust_lib: &Path,
         others: &[deps::Input],
+        watch: &mut Stopwatch,
     ) -> Result<(Vec<Check>, WholePrograms), Error> {
         let build = &prep.build;
         let c_files = program_c_files(prep, unit)?;
@@ -1535,6 +1587,7 @@ impl CAbiDifferential {
             )));
         }
         // The all-C program not building is the set-up's problem: an error.
+        watch.part("build the C program");
         let c = build_whole_c(prep, confined.runner, &c_files)?;
         // Its bytes right after the build: without the sandbox a candidate
         // run can rewrite it, and every C run after that must fail, never
@@ -1542,6 +1595,7 @@ impl CAbiDifferential {
         let c_digest = hash::file_hash(&c)?;
         // The C program built and the program with this Rust in it does
         // not: a fact about the Rust, one red check and no samples run.
+        watch.part("build the program with the Rust in it");
         let mixed = match build_whole_mixed(prep, confined.runner, &c_files, rust_lib, others)? {
             Ok(mixed) => mixed,
             Err(detail) => {
@@ -1563,6 +1617,7 @@ impl CAbiDifferential {
             mixed: Some(mixed.clone()),
             c_digest,
         };
+        watch.part("run the samples");
         let checks = sample_checks(build, confined, args, &built, &mixed)?;
         Ok((checks, built))
     }
@@ -2532,7 +2587,15 @@ mod tests {
             target_root: &root,
         };
         let (checks, _) = CAbiDifferential
-            .whole_program(&prep, &unit, &confined, &[], &candidate, &[])
+            .whole_program(
+                &prep,
+                &unit,
+                &confined,
+                &[],
+                &candidate,
+                &[],
+                &mut Stopwatch::start(),
+            )
             .unwrap();
         let summary: Vec<(bool, &str)> = checks
             .iter()

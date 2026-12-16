@@ -102,6 +102,15 @@ pub fn line(text: String) {
     }
 }
 
+/// A line for a person at a terminal only: printed as [`line`] prints, and
+/// nothing at all under `--json`, so the cockpit and the chat's server,
+/// which always read `--json`, never see it.
+pub fn human_line(text: String) {
+    if mode() == Mode::Human {
+        write_line(&terminal_safe(&text));
+    }
+}
+
 /// An event: one compact JSON object on stdout under `--json`; nothing in
 /// human mode (the command prints its own lines).
 pub fn event(ev: &impl Serialize) {

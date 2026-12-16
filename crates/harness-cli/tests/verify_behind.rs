@@ -62,6 +62,16 @@ fn harness(args: &[&str]) -> Run {
     }
 }
 
+/// `stdout` without the line each check ends with saying where its time
+/// went (its numbers differ on every run).
+fn without_times(stdout: &str) -> String {
+    stdout
+        .lines()
+        .filter(|l| !l.starts_with("verify: took "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
 fn edit(path: &Path, from: &str, to: &str) {
     let text = std::fs::read_to_string(path).unwrap();
     assert_eq!(
@@ -223,7 +233,7 @@ fn behind_re_checks_every_piece_in_plan_order_and_stops_at_a_red_one() {
         r.stdout
     );
     assert!(
-        r.stdout.ends_with(
+        without_times(&r.stdout).ends_with(
             "verify: u-util GREEN — status set to verified\n\
              verify: 2 pieces re-checked on the program as it stands — all green\n"
         ),
@@ -260,7 +270,7 @@ fn behind_re_checks_every_piece_in_plan_order_and_stops_at_a_red_one() {
     );
     assert!(!r.stdout.contains("(2 of 2)"), "{}", r.stdout);
     assert!(
-        r.stdout.ends_with(
+        without_times(&r.stdout).ends_with(
             "verify: u001-katajainen RED — status demoted verified -> in-progress\n\
              verify: stopped at u001-katajainen — 1 piece not re-checked\n"
         ),
@@ -500,7 +510,7 @@ fn behind_re_checks_a_piece_whose_partner_changed_without_features() {
         r.stdout
     );
     assert!(
-        r.stdout.ends_with(
+        without_times(&r.stdout).ends_with(
             "verify: u-util GREEN — status set to verified\n\
              verify: 1 piece re-checked on the program as it stands — green\n"
         ),

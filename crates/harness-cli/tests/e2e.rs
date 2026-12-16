@@ -138,6 +138,42 @@ fn full_pipeline_on_zopfli() {
     assert!(tmp
         .join("migration/units/u001-katajainen/oracle-last-green.json")
         .exists());
+    // Where the check's time went: said last, kept in the piece's build
+    // folder, and never in the verdict.
+    let last = r.stdout.lines().last().unwrap_or_default();
+    assert!(
+        last.starts_with("verify: took ") && last.ends_with(" s"),
+        "{}",
+        r.stdout
+    );
+    let times = std::fs::read_to_string(tmp.join("migration/build/u001-katajainen/timings.json"))
+        .expect("the times file");
+    let times: serde_json::Value = serde_json::from_str(&times).unwrap();
+    assert_eq!(times["unit"], "u001-katajainen");
+    assert_eq!(times["command"], "verify");
+    assert!(times["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "differential-driver"));
+    for word in ["total_ms", "\"ms\"", "took"] {
+        assert!(!verdict.contains(word), "{word} in {verdict}");
+    }
+    let r = harness(&[
+        "--json",
+        "verify",
+        "--allow-unsandboxed",
+        "u001-katajainen",
+        "--target",
+        target,
+    ]);
+    assert_eq!(r.code, 0, "verify failed: {}\n{}", r.stdout, r.stderr);
+    assert!(!r.stdout.contains("took"), "{}", r.stdout);
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("migration/units/u001-katajainen/oracle-latest.json"))
+            .unwrap(),
+        verdict
+    );
     let plan_text = std::fs::read_to_string(tmp.join("migration/plan.toml")).unwrap();
     assert!(
         plan_text.contains("\"verified\""),
@@ -326,6 +362,20 @@ fn full_pipeline_on_zopfli() {
     );
     assert!(r.stdout.contains("GREEN"), "{}", r.stdout);
     assert!(r.stdout.contains("not promoted"), "{}", r.stdout);
+    // The judged turn's line, then where its check spent its time.
+    let lines: Vec<&str> = r.stdout.lines().collect();
+    let turn = lines
+        .iter()
+        .position(|l| l.starts_with("migrate: turn 1 "))
+        .unwrap_or_else(|| panic!("{}", r.stdout));
+    assert!(
+        lines[turn + 1].starts_with("migrate: took "),
+        "{}",
+        r.stdout
+    );
+    let times = std::fs::read_to_string(tmp.join("migration/build/u001-katajainen/timings.json"))
+        .expect("the times file");
+    assert!(times.contains("\"command\": \"migrate\""), "{times}");
     let attempts: Vec<_> = std::fs::read_dir(unit_dir.join("attempts"))
         .unwrap()
         .filter_map(|e| e.ok())

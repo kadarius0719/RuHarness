@@ -42,10 +42,12 @@ use harness_core::ledger::Ledger;
 use harness_core::observer::Finding;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
 use harness_core::program as core_program;
+use harness_core::timings::RunTimes;
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::{
     Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -1003,6 +1005,10 @@ pub struct MigrationOutcome {
     /// (the deny scan): the violations, one `- …` line each, so the author
     /// learns why. `None` otherwise (a model's reaches its next repair turn).
     pub failure_evidence: Option<String>,
+    /// Where the time of each check this run made went, by its turn's
+    /// 1-based number, in the order they ran: beside the verdicts, never in
+    /// them (nothing of it is stored in the attempt).
+    pub check_times: Vec<(usize, RunTimes)>,
 }
 
 /// Run one migration attempt for `unit`: a translate turn, then repair turns
@@ -1173,6 +1179,7 @@ pub fn run_migration(
         human_edit_cmem: None,
         tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
         program,
+        check_times: RefCell::default(),
     };
     // The person's features, once for the whole command: every turn of a
     // live run is judged under them (docs/FEATURES-DESIGN.md §2.2).
@@ -1203,6 +1210,7 @@ pub fn run_migration(
         verdict: outcome.verdict,
         failure_evidence: None,
         features,
+        check_times: stage.check_times.take(),
     })
 }
 
@@ -1439,6 +1447,7 @@ pub fn record_human_attempt(
         human_edit_cmem: Some(memory_grant && !edit.recorded_without_cmem),
         tables_rs,
         program,
+        check_times: RefCell::default(),
     };
     let response_hash = human_edit_hash(edit.logic, edit.ffi);
     let id = attempts::attempt_id(
@@ -1568,6 +1577,7 @@ pub fn record_human_attempt(
         drifted: None,
         verdict: judged.verdict,
         features,
+        check_times: stage.check_times.take(),
     })
 }
 
@@ -1629,6 +1639,9 @@ struct MigrateStage<'a> {
     /// and its own deny scan applies ([`emission::deny_scan_program`]).
     /// `None` for every other piece.
     program: Option<ProgramParts>,
+    /// The times of every check this run made, by turn number
+    /// ([`MigrationOutcome::check_times`]).
+    check_times: RefCell<Vec<(usize, RunTimes)>>,
 }
 
 /// What the migrate stage needs of the piece holding `main`.
@@ -1824,7 +1837,16 @@ impl Stage for MigrateStage<'_> {
                 self.tables_rs.as_deref(),
             )?,
         };
-        let verdict = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
+        let (verdict, times) = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
+        // Where the check's time went: kept beside the verdict, never in it
+        // (the times file is not part of the attempt, and a failure to
+        // write it is ignored).
+        if let Some(build_root) = self.build_dir.parent() {
+            harness_core::timings::write(build_root, &self.unit.id, "migrate", &times);
+        }
+        self.check_times
+            .borrow_mut()
+            .push((record.turns.len() + 1, times));
         // A red `driver-shape` indicts the unit's DRIVER, not the candidate:
         // it is never fed to the translator as evidence (and never journaled
         // as a model outcome) — the attempt stays resumable once the driver
@@ -1892,7 +1914,11 @@ impl Stage for MigrateStage<'_> {
 impl MigrateStage<'_> {
     /// Verify the candidate: the unit, with `rust_crate` pointed at
     /// `candidate_rel` (relative to the unit dir).
-    fn verify(&self, candidate_rel: &str, features: &FeatureSnapshot) -> Result<Verdict, Error> {
+    fn verify(
+        &self,
+        candidate_rel: &str,
+        features: &FeatureSnapshot,
+    ) -> Result<(Verdict, RunTimes), Error> {
         let mut unit = self.unit.clone();
         let table = unit.oracle.as_mut().ok_or_else(|| {
             Error::Invariant(format!(
@@ -1904,7 +1930,7 @@ impl MigrateStage<'_> {
             "rust_crate".to_string(),
             toml::Value::String(candidate_rel.to_string()),
         );
-        self.oracle.verify_with(self.target, &unit, features)
+        self.oracle.verify_timed(self.target, &unit, features)
     }
 }
 

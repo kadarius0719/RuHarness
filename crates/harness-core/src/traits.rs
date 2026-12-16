@@ -11,6 +11,7 @@ use crate::error::Error;
 use crate::facts::Facts;
 use crate::features::FeatureSnapshot;
 use crate::plan::Unit;
+use crate::timings::{RunTimes, Stopwatch};
 use crate::verdict::Verdict;
 
 /// Scans a target codebase into the language-neutral fact model.
@@ -37,6 +38,21 @@ pub trait OracleStrategy {
         unit: &Unit,
         features: &FeatureSnapshot,
     ) -> Result<Verdict, Error>;
+
+    /// [`OracleStrategy::verify_with`], and beside its verdict where the
+    /// run's time went ([`crate::timings`]): never inside the verdict, which
+    /// is stored and replayed. A strategy that does not time its checks
+    /// gives the run's total alone.
+    fn verify_timed(
+        &self,
+        target: &TargetContext,
+        unit: &Unit,
+        features: &FeatureSnapshot,
+    ) -> Result<(Verdict, RunTimes), Error> {
+        let watch = Stopwatch::start();
+        let verdict = self.verify_with(target, unit, features)?;
+        Ok((verdict, watch.finish()))
+    }
 
     /// [`OracleStrategy::verify_with`] under the features as they are now —
     /// loaded here, so no caller can skip them by forgetting to pass them.

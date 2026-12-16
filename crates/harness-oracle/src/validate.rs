@@ -25,6 +25,7 @@ use harness_core::driver::{
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
 use harness_core::hash;
+use harness_core::timings::{RunTimes, Stopwatch};
 use harness_core::verdict::Check;
 use harness_core::Unit;
 use std::path::{Path, PathBuf};
@@ -71,8 +72,22 @@ pub fn validate_driver(
     unit: &Unit,
     driver: &Path,
 ) -> Result<DriverValidation, Error> {
+    validate_driver_timed(target, unit, driver).map(|(v, _)| v)
+}
+
+/// [`validate_driver`], and beside its record where the run's time went:
+/// each check by wall clock, with its stretches. The times are never part
+/// of the record, which is stored and compared.
+pub fn validate_driver_timed(
+    target: &TargetContext,
+    unit: &Unit,
+    driver: &Path,
+) -> Result<(DriverValidation, RunTimes), Error> {
     let scrubber = Scrubber::from_env(&target.root);
-    run(target, unit, driver, &scrubber).map_err(|e| scrubber.scrub_error(e))
+    let mut watch = Stopwatch::start();
+    let validation =
+        run(target, unit, driver, &scrubber, &mut watch).map_err(|e| scrubber.scrub_error(e))?;
+    Ok((validation, watch.finish()))
 }
 
 fn run(
@@ -80,7 +95,9 @@ fn run(
     unit: &Unit,
     driver: &Path,
     scrubber: &Scrubber,
+    watch: &mut Stopwatch,
 ) -> Result<DriverValidation, Error> {
+    watch.check(crate::SET_UP);
     let policy = target.config.driver_policy().map_err(Error::InvalidPlan)?;
     let Prep {
         base,
@@ -152,7 +169,7 @@ fn run(
         facts: &facts,
         grant,
     };
-    let (mut checks, mutation) = ctx.checks(&policy)?;
+    let (mut checks, mutation) = ctx.checks(&policy, watch)?;
     for check in &mut checks {
         scrubber.scrub_check(check);
     }
@@ -597,6 +614,7 @@ impl Ctx<'_> {
     fn checks(
         &self,
         policy: &harness_core::config::DriverPolicy,
+        watch: &mut Stopwatch,
     ) -> Result<(Vec<Check>, Option<MutationStats>), Error> {
         let mut checks: Vec<Check> = Vec::new();
         macro_rules! gate {
@@ -621,37 +639,43 @@ impl Ctx<'_> {
         let o2 = self.dv.join("drv_o2");
         let mut o2_inputs = vec![obj.clone()];
         o2_inputs.extend(self.unit_paths());
+        watch.check("driver-build");
+        watch.part("compile the test program");
         gate!(match self.cc_driver(&obj, &strict, false)? {
             Err(stderr) => fail(
                 "driver-build",
                 format!("the driver does not compile: {stderr}")
             ),
-            Ok(()) => match self.build(&o2, &o2_inputs, &[])? {
-                Err(stderr) => fail(
-                    "driver-build",
-                    format!("the driver does not link against the unit: {stderr}"),
-                ),
-                Ok(()) => pass(
-                    "driver-build",
-                    format!(
-                        "compiles with -Wall {}; links against {} unit file(s){}",
-                        STRICT_FLAGS[1..].join(" "),
-                        self.unit_c.len(),
-                        if self.dep_c.is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                " and {} C file(s) of the pieces it calls{}",
-                                self.dep_c.len(),
-                                if self.dep_needed { " or needs" } else { "" }
-                            )
-                        }
+            Ok(()) => {
+                watch.part("build it with the piece's C at -O2");
+                match self.build(&o2, &o2_inputs, &[])? {
+                    Err(stderr) => fail(
+                        "driver-build",
+                        format!("the driver does not link against the unit: {stderr}"),
                     ),
-                ),
-            },
+                    Ok(()) => pass(
+                        "driver-build",
+                        format!(
+                            "compiles with -Wall {}; links against {} unit file(s){}",
+                            STRICT_FLAGS[1..].join(" "),
+                            self.unit_c.len(),
+                            if self.dep_c.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    " and {} C file(s) of the pieces it calls{}",
+                                    self.dep_c.len(),
+                                    if self.dep_needed { " or needs" } else { "" }
+                                )
+                            }
+                        ),
+                    ),
+                }
+            }
         });
 
         // 2. driver-shape (R1), on the object just built.
+        watch.check("driver-shape");
         let syms = shape::object_symbols(&obj)?;
         let source = std::fs::read(self.driver).map_err(|e| Error::io(self.driver, e))?;
         let lint = harness_scan::lint_driver(
@@ -669,6 +693,7 @@ impl Ctx<'_> {
         ));
 
         // 3. symbols-called: the object references every unit symbol.
+        watch.check("symbols-called");
         let missing: Vec<&str> = link_symbols
             .iter()
             .filter(|s| !syms.undefined.contains(*s))
@@ -692,6 +717,7 @@ impl Ctx<'_> {
         let mut lefts: Vec<Left> = Vec::new();
         let mut run_failed: Option<Check> = None;
         let mut slowest = Duration::ZERO;
+        watch.check("determinism");
         for i in 0..DETERMINISM_RUNS {
             let started = std::time::Instant::now();
             match self.confined.run_driver(&o2)? {
@@ -746,36 +772,44 @@ impl Ctx<'_> {
         let o0 = self.dv.join("drv_o0");
         let mut o0_inputs = driver_in.to_vec();
         o0_inputs.extend(self.unit_paths());
+        watch.check("opt-levels");
+        watch.part("build");
         gate!(match self.build(&o0, &o0_inputs, &["-O0".to_string()])? {
             Err(stderr) => fail("opt-levels", format!("the -O0 build failed: {stderr}")),
-            Ok(()) => match self.confined.run_driver(&o0)? {
-                Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
-                Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => fail(
-                    "opt-levels",
-                    format!(
-                        "the -O0 build left other files than -O2: {} — undefined or unspecified \
-                         behavior?",
-                        left::two_run_differences(&pinned.left, &run.left).join("; ")
-                    ),
-                ),
-                Ok(DriverRun { out, .. }) if out == pinned.out => pass(
-                    "opt-levels",
-                    format!("-O0 output identical to -O2 ({} bytes)", out.stdout.len()),
-                ),
-                Ok(DriverRun { out, .. }) => {
-                    let (stream, a, b) = differing_stream(&out, &pinned.out);
-                    fail(
+            Ok(()) => {
+                watch.part("run");
+                match self.confined.run_driver(&o0)? {
+                    Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
+                    Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => {
+                        fail(
+                            "opt-levels",
+                            format!(
+                                "the -O0 build left other files than -O2: {} — undefined or \
+                                 unspecified behavior?",
+                                left::two_run_differences(&pinned.left, &run.left).join("; ")
+                            ),
+                        )
+                    }
+                    Ok(DriverRun { out, .. }) if out == pinned.out => pass(
                         "opt-levels",
-                        format!(
-                            "the -O0 build prints something else than -O2{stream} (lens {} vs \
-                                 {}, first diff at byte {}) — undefined or unspecified behavior?",
-                            a.len(),
-                            b.len(),
-                            first_diff(a, b)
-                        ),
-                    )
+                        format!("-O0 output identical to -O2 ({} bytes)", out.stdout.len()),
+                    ),
+                    Ok(DriverRun { out, .. }) => {
+                        let (stream, a, b) = differing_stream(&out, &pinned.out);
+                        fail(
+                            "opt-levels",
+                            format!(
+                                "the -O0 build prints something else than -O2{stream} (lens {} \
+                                 vs {}, first diff at byte {}) — undefined or unspecified \
+                                 behavior?",
+                                a.len(),
+                                b.len(),
+                                first_diff(a, b)
+                            ),
+                        )
+                    }
                 }
-            },
+            }
         });
 
         // 6. sanitizers: the same flags as verify's.
@@ -784,13 +818,19 @@ impl Ctx<'_> {
             .iter()
             .map(|s| (*s).to_string())
             .collect();
+        watch.check("sanitizers");
+        watch.part("build");
         gate!(match self.build(&san, &o0_inputs, &san_flags)? {
             Err(stderr) => fail("sanitizers", format!("sanitizer build failed: {stderr}")),
-            Ok(()) => crate::sanitizer_check(self.confined.run_driver(&san)?.map(|run| run.out)),
+            Ok(()) => {
+                watch.part("run");
+                crate::sanitizer_check(self.confined.run_driver(&san)?.map(|run| run.out))
+            }
         });
 
         // 7. mutation adequacy.
-        let (stats, check) = self.mutation(&obj, &pinned, policy)?;
+        watch.check("mutation");
+        let (stats, check) = self.mutation(&obj, &pinned, policy, watch)?;
         checks.push(check);
         Ok((checks, Some(stats)))
     }
@@ -802,7 +842,9 @@ impl Ctx<'_> {
         driver_obj: &Path,
         pinned: &DriverRun,
         policy: &harness_core::config::DriverPolicy,
+        watch: &mut Stopwatch,
     ) -> Result<(MutationStats, Check), Error> {
+        watch.part("compile the original C once");
         let mut unit_c = Vec::with_capacity(self.unit_c.len());
         for (rel, path) in self.unit_c {
             let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
@@ -875,6 +917,7 @@ impl Ctx<'_> {
                 &confined,
                 &originals,
                 &dep_objects,
+                watch,
             )?;
             results.push((mutant, outcome));
         }
@@ -891,7 +934,9 @@ impl Ctx<'_> {
         confined: &Confinement<'_>,
         originals: &[Original],
         dep_objects: &[PathBuf],
+        watch: &mut Stopwatch,
     ) -> Result<MutantOutcome, Error> {
+        watch.part("build the trial changes");
         let (_, original) = self
             .unit_c
             .iter()
@@ -953,6 +998,7 @@ impl Ctx<'_> {
         }
         // It survives only by printing what the original printed AND
         // leaving the same files, times aside.
+        watch.part("run the trial changes");
         Ok(match confined.run_driver(&bin)? {
             Ok(run) if run.out == pinned.out && run.left.same_but_time(&pinned.left) => {
                 MutantOutcome::Survived

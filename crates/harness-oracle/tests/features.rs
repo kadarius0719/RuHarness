@@ -559,6 +559,59 @@ fn verify_with_uses_the_snapshot_it_is_given() {
     assert!(verdict.inputs.features.is_empty());
 }
 
+/// The times of a check travel beside its verdict, never in it: a timed run
+/// stores exactly the bytes an untimed run of the same tree stores, and the
+/// times name the checks that ran, the features among them.
+#[test]
+fn a_checks_times_stay_beside_its_verdict() {
+    let tmp = TempDir::new("feat-times");
+    let (target, unit) = program(tmp.path(), GOOD, Some(FEATURES), "");
+    let snapshot = FeatureSnapshot::load(&target);
+    let (timed, times) = CAbiDifferential
+        .verify_timed(&target, &unit, &snapshot)
+        .expect("oracle runs");
+    let plain = CAbiDifferential
+        .verify_with(&target, &unit, &snapshot)
+        .expect("oracle runs");
+    assert!(timed.green, "{}", describe(&timed));
+    let bytes = |v: &Verdict| serde_json::to_string_pretty(v).expect("json");
+    assert_eq!(bytes(&timed), bytes(&plain));
+    for word in ["total_ms", "\"ms\"", "parts", "set-up"] {
+        assert!(!bytes(&timed).contains(word), "{word} in the verdict");
+    }
+    let names: Vec<&str> = times.checks.iter().map(|c| c.name.as_str()).collect();
+    for name in [
+        "set-up",
+        "rust-build",
+        "symbol-set",
+        "capabilities",
+        "driver-shape",
+        "differential-driver",
+        "whole-program",
+        "sanitizers",
+        "features",
+    ] {
+        assert!(names.contains(&name), "{name} not timed: {names:?}");
+    }
+    let differential = times
+        .checks
+        .iter()
+        .find(|c| c.name == "differential-driver")
+        .expect("timed");
+    let parts: Vec<&str> = differential.parts.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        parts,
+        [
+            "build the C side",
+            "build the Rust side",
+            "run the C side",
+            "run the Rust side",
+            "compare"
+        ]
+    );
+    assert!(times.checks.iter().map(|c| c.ms).sum::<u64>() <= times.total_ms);
+}
+
 /// The map (docs/FEATURES-DESIGN.md §5): each scenario on a probed copy of
 /// the C — which functions it ran, how it ended, whether it is stable.
 struct Quiet(Vec<(String, usize, usize)>);

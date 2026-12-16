@@ -1580,7 +1580,7 @@ bump the version. Every value is the ledger's own, verbatim.
 
 | `k` | fields |
 |---|---|
-| `message` | `text` — every human line the command prints |
+| `message` | `text` — every human line the command prints, but the line that says where a judge's time went (`verify: took …`, `migrate: took …`, `gen-driver: took …`), which is for a terminal only |
 | `facts` | `files`, `stale` (`state status`) |
 | `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|exports\|configuration\|dependencies]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
 | `turn-start` | `unit`, `attempt`, `index` (1-based), `kind`, `request_key` (HEAD's rendering) |
@@ -2388,6 +2388,7 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 | `build/` | scratch (gitignored) |
 | `build/cockpit.log` | the cockpit's run log (gitignored; one of the cockpit's two writes into the ledger — below) |
 | `build/plan-run.json` | the cockpit's record of its last plan run (gitignored; beside its run log — below) |
+| `build/<unit>/timings.json` | where the last judge's run on the piece spent its time (`verify`, `migrate`, `gen-driver`; gitignored, overwritten each run, never read back nor hashed, not part of any verdict): `{"unit", "command", "total_ms", "checks": [{"name", "ms", "parts": [{"name", "ms"}]}]}` |
 | `.lock` | the writer lock (gitignored) |
 | `.gitignore` | the ledger's own ignore rules |
 | `.ruharness-adopted` | the adoption token (gitignored, never committed: each checkout writes its own) |

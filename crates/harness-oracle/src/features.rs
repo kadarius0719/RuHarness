@@ -12,6 +12,7 @@ use crate::{
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::features::{self, FeatureSnapshot, Scenario, SkipReason, INVALID_DIGEST};
+use harness_core::timings::Stopwatch;
 use harness_core::verdict::{Check, VerdictInputs};
 use harness_core::Unit;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ pub(crate) struct FeatureStepCtx<'a> {
     pub program: &'a str,
     pub inputs: &'a mut VerdictInputs,
     pub checks: &'a mut Vec<Check>,
+    /// The run's stopwatch: the step is timed as the check `features`.
+    pub watch: &'a mut Stopwatch,
 }
 
 /// Run the feature step (§6.1) and record its fields in `inputs`.
@@ -54,6 +57,7 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
     if features.scenarios.is_empty() {
         return Ok(());
     }
+    ctx.watch.check("features");
     let skip_all = |ctx: &mut FeatureStepCtx<'_>, reason: SkipReason| {
         for scenario in &features.scenarios {
             ctx.inputs
@@ -94,6 +98,9 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
     // first when it is configured).
     // 3. The mixed program does not link (there, when the whole-program
     // check is red for it, or here): every scenario fails, closed.
+    if ctx.whole.is_none() {
+        ctx.watch.part("build the C program");
+    }
     let (c_bin, c_digest, mixed_bin) = match ctx.whole {
         Some(built) => (built.c.clone(), built.c_digest.clone(), built.mixed.clone()),
         None => match build_whole_c(ctx.prep, ctx.runner, &c_files) {
@@ -104,6 +111,7 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
             }
             Ok(c) => {
                 let digest = harness_core::hash::file_hash(&c)?;
+                ctx.watch.part("build the program with the Rust in it");
                 let mixed = match build_whole_mixed(
                     ctx.prep,
                     ctx.runner,
@@ -120,6 +128,7 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
         },
     };
 
+    ctx.watch.part("run the scenarios");
     let run_path = ctx
         .prep
         .build
@@ -424,6 +433,7 @@ mod tests {
             program: "",
             inputs: &mut inputs,
             checks: &mut checks,
+            watch: &mut Stopwatch::start(),
         })
         .unwrap();
         assert!(inputs.features_skipped.is_empty(), "{inputs:?}");
@@ -459,6 +469,7 @@ mod tests {
             program: "",
             inputs: &mut inputs,
             checks: &mut checks,
+            watch: &mut Stopwatch::start(),
         })
         .unwrap();
         assert_eq!(checks.len(), 2, "{checks:?}");
@@ -552,6 +563,7 @@ mod tests {
             program: "",
             inputs: &mut inputs,
             checks: &mut checks,
+            watch: &mut Stopwatch::start(),
         })
         .unwrap();
         (inputs, checks)

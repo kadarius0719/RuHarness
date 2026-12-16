@@ -1805,13 +1805,13 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
     // Each kind on its own kind of piece: the program's judge for the piece
     // holding `main`, a test program for every other.
     harness_core::program::check_kind(unit)?;
-    let verdict = match unit.oracle_kind() {
+    let (verdict, times) = match unit.oracle_kind() {
         Some("c-abi-differential") => {
             let strategy = harness_oracle::CAbiDifferential;
-            strategy.verify_with(&ctx, unit, &features)?
+            strategy.verify_timed(&ctx, unit, &features)?
         }
         Some(harness_core::program::PROGRAM_DIFFERENTIAL_KIND) => {
-            harness_oracle::ProgramDifferential.verify_with(&ctx, unit, &features)?
+            harness_oracle::ProgramDifferential.verify_timed(&ctx, unit, &features)?
         }
         Some(kind) => bail!("unknown oracle kind `{kind}` for unit `{unit_id}`"),
         // The piece holding the start gets its judge on its first migrate.
@@ -1827,34 +1827,52 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         ),
     };
     announce_skips(&verdict);
+    // Where the check's time went: beside the verdict, never in it, and
+    // said last, after the lines a verify has always printed (at a terminal
+    // only: the JSON a program reads is unchanged).
+    harness_core::timings::write(&ledger.build_dir(), &unit_id, "verify", &times);
+    let exit = verify_outcome(&ctx, &ledger, &plan_path, unit, &facts, &verdict)?;
+    report::human_line(harness_core::timings::line("verify", &times));
+    Ok(exit)
+}
 
-    verdict.store(&ledger.verdict_latest_path(&unit_id))?;
+/// What `verify` stores and says of `verdict`, and its exit code.
+fn verify_outcome(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    plan_path: &Path,
+    unit: &harness_core::Unit,
+    facts: &Facts,
+    verdict: &harness_core::Verdict,
+) -> Result<u8> {
+    let unit_id = &unit.id;
+    verdict.store(&ledger.verdict_latest_path(unit_id))?;
     harness_core::ledger::write_atomic(
-        &ledger.verdict_md_path(&unit_id),
+        &ledger.verdict_md_path(unit_id),
         verdict.render_md().as_bytes(),
     )?;
-    report::verdict(&unit_id, &verdict, &ledger.verdict_latest_path(&unit_id));
+    report::verdict(unit_id, verdict, &ledger.verdict_latest_path(unit_id));
     for c in &verdict.checks {
         out(format!(
             "verify: {}",
-            harness_oracle::check_screen_line(c, harness_core::program::accepted_tool(&ctx))
+            harness_oracle::check_screen_line(c, harness_core::program::accepted_tool(ctx))
         ));
     }
     if verdict.green {
-        verdict.store(&ledger.verdict_last_green_path(&unit_id))?;
-        plan::set_status(&plan_path, &unit_id, UnitStatus::Verified)?;
+        verdict.store(&ledger.verdict_last_green_path(unit_id))?;
+        plan::set_status(plan_path, unit_id, UnitStatus::Verified)?;
         out(format!("verify: {unit_id} GREEN — status set to verified"));
         say_worth_knowing(
             "verify",
-            &harness_core::worth_knowing::notes_of_unit(&ledger, unit),
-            harness_core::worth_knowing::memory_granted(&facts, unit),
-            Some(&revise::command(&ctx, &unit_id)),
+            &harness_core::worth_knowing::notes_of_unit(ledger, unit),
+            harness_core::worth_knowing::memory_granted(facts, unit),
+            Some(&revise::command(ctx, unit_id)),
         );
         Ok(0)
     } else {
         match unit.status {
             UnitStatus::Verified => {
-                plan::set_status(&plan_path, &unit_id, UnitStatus::InProgress)?;
+                plan::set_status(plan_path, unit_id, UnitStatus::InProgress)?;
                 out(format!(
                     "verify: {unit_id} RED — status demoted verified -> in-progress"
                 ));
@@ -3031,6 +3049,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "?".into()),
             ));
+            // Where this turn's check spent its time (a turn judged in this
+            // run), at a terminal only: never part of the attempt.
+            for (_, times) in outcome.check_times.iter().filter(|(n, _)| *n == i + 1) {
+                report::human_line(harness_core::timings::line("migrate", times));
+            }
         }
         out(format!(
             "migrate: {} attempt {} via `{}` ({}) model `{}` -> {}",

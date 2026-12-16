@@ -255,7 +255,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         // Validation builds and runs the driver several times: a line
         // first, so a long wait is never silent.
         out(checking_line().to_string());
-        harness_oracle::validate_driver(&ctx, unit, candidate)
+        harness_oracle::validate_driver_timed(&ctx, unit, candidate)
+            .map(|(validation, times)| say_times(&ledger, &unit.id, &times, validation))
     };
     // Before the first question (never on a resume or a replay): the piece
     // linked as its test program will be, with an empty one. A piece whose
@@ -447,6 +448,20 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     Ok(0)
 }
 
+/// Where a validation's time went, beside its record and never in it:
+/// written to the piece's build folder and said in one line (at a terminal
+/// only). Gives `validation` back.
+fn say_times(
+    ledger: &Ledger,
+    unit_id: &str,
+    times: &harness_core::timings::RunTimes,
+    validation: DriverValidation,
+) -> DriverValidation {
+    harness_core::timings::write(&ledger.build_dir(), unit_id, "gen-driver", times);
+    crate::report::human_line(harness_core::timings::line("gen-driver", times));
+    validation
+}
+
 /// The progress line printed before each candidate's check: the check
 /// builds and runs the driver several times (tens of seconds on a real
 /// project).
@@ -478,7 +493,9 @@ fn promote_driver(
         Ok(())
     };
     out("gen-driver: checking it once more where it now lives …".to_string());
-    let validation: Result<DriverValidation, _> = harness_oracle::validate_driver(ctx, unit, dest);
+    let validation: Result<DriverValidation, _> =
+        harness_oracle::validate_driver_timed(ctx, unit, dest)
+            .map(|(validation, times)| say_times(ledger, &unit.id, &times, validation));
     match validation {
         Ok(v) if v.green => {
             v.store(&ledger.driver_validation_path(&unit.id))?;

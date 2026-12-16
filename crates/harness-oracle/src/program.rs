@@ -39,6 +39,7 @@ use harness_core::features::FeatureSnapshot;
 use harness_core::inputs_check::{self as ic, Counts, Difference, Programs, Report};
 use harness_core::ledger::Ledger;
 use harness_core::program::{self as core_program, PROGRAM_DIFFERENTIAL_KIND};
+use harness_core::timings::{RunTimes, Stopwatch};
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::{Check, VerdictInputs};
 use harness_core::{Plan, Unit, Verdict};
@@ -77,8 +78,22 @@ impl OracleStrategy for ProgramDifferential {
         unit: &Unit,
         features: &FeatureSnapshot,
     ) -> Result<Verdict, Error> {
+        self.verify_timed(target, unit, features).map(|(v, _)| v)
+    }
+
+    /// The program judged, each check timed by wall clock with its
+    /// stretches; the times stay beside the verdict, never in it.
+    fn verify_timed(
+        &self,
+        target: &TargetContext,
+        unit: &Unit,
+        features: &FeatureSnapshot,
+    ) -> Result<(Verdict, RunTimes), Error> {
         let scrubber = Scrubber::from_env(&target.root);
-        run_verify(target, unit, features, &scrubber).map_err(|e| scrubber.scrub_error(e))
+        let mut watch = Stopwatch::start();
+        let verdict = run_verify(target, unit, features, &scrubber, &mut watch)
+            .map_err(|e| scrubber.scrub_error(e))?;
+        Ok((verdict, watch.finish()))
     }
 }
 
@@ -265,7 +280,10 @@ fn run_verify(
     unit: &Unit,
     features: &FeatureSnapshot,
     scrubber: &Scrubber,
+    watch: &mut Stopwatch,
 ) -> Result<Verdict, Error> {
+    watch.check(crate::SET_UP);
+    watch.part("read the plan and the facts");
     core_program::check_kind(unit)?;
     if !core_program::is_program_unit(unit) {
         return Err(Error::InvalidPlan(format!(
@@ -322,6 +340,7 @@ fn run_verify(
         }
         Verdict::new(unit.id.clone(), inputs, checks)
     };
+    watch.part("ask the tools their versions");
     let rustc_version = tool_first_line(&runner, &["rustc", "-V"])?;
     let cc_version = tool_first_line(&runner, &["cc", "--version"])?;
     let program_now = match features {
@@ -330,7 +349,10 @@ fn run_verify(
     };
 
     // 3. The program, by cargo alone.
+    watch.check("rust-build");
     let built = build_program(&runner, &program);
+    watch.check(crate::SET_UP);
+    watch.part("digest what is tested");
     // Digests of the tree tested, after the build (a fresh Cargo.lock is in
     // the crate's digest); every piece's Rust it was built from, so a
     // changed piece puts this verdict behind.
@@ -378,6 +400,8 @@ fn run_verify(
 
     // 4. The all-C program; the cargo-built one placed beside it, as the
     // whole-program check places its mixed program.
+    watch.check("whole-program");
+    watch.part("build the C program");
     let c_files = program_c_files(&prep, unit)?;
     if let Err(i) = crate::perf::build::kept_c_files(&c_files, &replace_paths(&prep)) {
         return Err(Error::InvalidPlan(format!(
@@ -400,7 +424,9 @@ fn run_verify(
     };
 
     // 5. The checks: the samples, the scenarios, the real inputs.
+    watch.part("run the samples");
     let mut checks = sample_checks(&prep.build, &confined, &args, &whole, &mixed)?;
+    watch.end_check();
     feature_step(&mut FeatureStepCtx {
         target,
         prep: &prep,
@@ -415,7 +441,9 @@ fn run_verify(
         program: &program_now,
         inputs: &mut inputs,
         checks: &mut checks,
+        watch,
     })?;
+    watch.check(REAL_INPUTS_CHECK);
     checks.push(real_inputs(&RealInputs {
         root: &root,
         ledger_dir: &prep.base.ledger,
