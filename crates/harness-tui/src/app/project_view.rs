@@ -43,6 +43,38 @@ fn accept_advice(o: &Offered) -> Advice {
     }
 }
 
+/// Why a program that builds as it is can be accepted, after its id on the
+/// Next line: nothing said how the project is built, and the map built it
+/// with none of the project's own settings (the whole line fits 80
+/// columns).
+pub const AS_IT_BUILDS: &str = "it builds without your project's settings";
+
+/// The Accept dialog's line for a program that builds as it is: the
+/// trade-off in plain words, and the way out when it is the wrong one.
+pub const ACCEPT_AS_IT_BUILDS: &str = "It was built without your project's settings (no -D or -I \
+     flags): accepting it records that your build needs none. If it needs some, choose Say how \
+     the project is built first.";
+
+/// What the Accept dialog adds to "It writes:" for a program that builds as
+/// it is: the build dialog's own statement, and the map under it.
+pub const AS_IT_BUILDS_WRITES: &str = "migration/map/config.toml, saying the build adds no \
+     flags, with the map it made again under it";
+
+/// Accept `o`, which builds as it is ([`App::builds_as_it_is`]): the Next
+/// line says so honestly; its card says what to do if the build needs
+/// settings.
+fn accept_as_it_builds(o: &Offered) -> Advice {
+    Advice {
+        text: format!("Accept {} — {AS_IT_BUILDS}", safe_line(&o.id)),
+        action: Some(Action::AcceptProgram {
+            id: o.id.clone(),
+            run_name: false,
+        }),
+        reason: Some("it builds as it is".to_string()),
+        ..Advice::default()
+    }
+}
+
 /// What the Project view knows of the project.
 #[derive(Debug, Clone)]
 pub struct ProjectState {
@@ -845,6 +877,12 @@ impl App {
             );
         }
         if m.guessed {
+            // Nothing said how it is built, and the program to move builds
+            // as it is: Accept it (the person-pressed Accept states the build
+            // as adding nothing); the build step stays in its menu.
+            if let Some(a) = self.as_it_builds_next(m) {
+                return Some(a);
+            }
             // The chat's item is named only while the chat can be used
             // (the line stays under 80 characters).
             if self.chat_unavailable().is_none() {
@@ -940,21 +978,83 @@ impl App {
 
     /// Accept the program the cursor is on, when it can be accepted now:
     /// a program or library of the map, not accepted yet, that links,
-    /// compiles or asks for a file, its configuration stated and no
-    /// question open.
+    /// compiles or asks for a file, its configuration stated (or a program
+    /// that builds as it is) and no question open.
     fn selected_accept(&self, m: &MapView) -> Option<Advice> {
         let Selection::Program(id) = &self.selection else {
             return None;
         };
         let o = m.get(id)?;
+        let as_it_builds = m.unstated() && self.builds_as_it_is(m, o);
         let can = o.acceptable()
             && !self.project_tools().contains(id)
             && matches!(o.state, State::Linked | State::Compiles | State::Held)
-            && !m.unstated()
+            && (!m.unstated() || as_it_builds)
             && self
                 .question_guard(Act::ProjectAccept, Some(id), false)
                 .is_none();
-        can.then(|| accept_advice(o))
+        can.then(|| {
+            if as_it_builds {
+                accept_as_it_builds(o)
+            } else {
+                accept_advice(o)
+            }
+        })
+    }
+
+    /// Program `o` of map `m` can be accepted as it builds: nothing says
+    /// how the project is built — no statement written, no draft of one
+    /// kept, and the map's guess had nothing behind it, so every file was
+    /// compiled with no flags — and `o` is a `main` program of the map,
+    /// not accepted yet, that links with no choice held. Accept then states
+    /// the build as adding nothing, in the build dialog's own form, without
+    /// a second map (`harness project accept`'s own rule). A program that
+    /// only compiles or asks for a file waits for the build as before: a
+    /// link is the only proof the map has that nothing was missing.
+    pub fn builds_as_it_is(&self, m: &MapView, o: &Offered) -> bool {
+        m.bare_guess()
+            && o.kind == "main"
+            && o.state == State::Linked
+            && o.acceptable()
+            && !self.project_tools().contains(&o.id)
+            && self
+                .draft(super::features_edit::DraftKind::BuildConfig)
+                .is_none()
+            && std::fs::symlink_metadata(self.config.target.join(super::features_edit::CONFIG_FILE))
+                .is_err()
+    }
+
+    /// The project's Next step while nothing says how it is built, when
+    /// the program to move builds as it is: the one program outside the
+    /// folded groups, or the person picks among several that all do.
+    /// `None` (the build step) when none is there, or when any program
+    /// outside the folded groups does not build as it is — one that did
+    /// not compile or link with no settings, or asks for a file, says the
+    /// build likely needs some, so the question comes first (a program
+    /// that links keeps Accept on its own row).
+    fn as_it_builds_next(&self, m: &MapView) -> Option<Advice> {
+        let tools = self.project_tools();
+        let likely = m.group(Group::Likely);
+        let mains: Vec<&Offered> = likely
+            .programs
+            .iter()
+            .copied()
+            .filter(|o| o.kind == "main" && !tools.contains(&o.id))
+            .collect();
+        if mains.is_empty()
+            || !likely.not_compiled.is_empty()
+            || !mains.iter().all(|o| self.builds_as_it_is(m, o))
+        {
+            return None;
+        }
+        Some(match mains.as_slice() {
+            [o] => accept_as_it_builds(o).at(Selection::Program(o.id.clone())),
+            _ => Advice {
+                text: PICK_PROGRAM.into(),
+                reason: Some("pick the program to move".into()),
+                ..Advice::default()
+            },
+        })
     }
 
     /// The build configuration act's words: "Say how the project is
@@ -1023,6 +1123,9 @@ impl App {
                     return open(id);
                 }
                 if m.unstated() {
+                    if self.builds_as_it_is(m, o) {
+                        return Some(accept_as_it_builds(o));
+                    }
                     return self.project_next();
                 }
                 let accept = Some(Action::AcceptProgram {
@@ -1144,7 +1247,7 @@ impl App {
                              project's driver"
                                 .to_string(),
                         )
-                    } else if map.is_some_and(MapView::unstated) {
+                    } else if map.is_some_and(|m| m.unstated() && !self.builds_as_it_is(m, o)) {
                         Some(if self.chat_unavailable().is_none() {
                             project::ACCEPT_NEEDS_STATED.to_string()
                         } else {
@@ -1482,6 +1585,23 @@ impl App {
             ),
         };
         let mut body = project::dialog(act, map, &words);
+        let as_it_builds = act == project::Act::Accept
+            && map.is_some_and(|m| {
+                m.unstated()
+                    && p.unit
+                        .as_deref()
+                        .and_then(|id| m.get(id))
+                        .is_some_and(|o| self.builds_as_it_is(m, o))
+            });
+        if as_it_builds {
+            // The trade-off in one plain clause, then what is written.
+            body.insert(1, ACCEPT_AS_IT_BUILDS.to_string());
+            if let Some(writes) = body.iter_mut().find(|l| l.starts_with("It writes: ")) {
+                if let Some(head) = writes.strip_suffix('.') {
+                    *writes = format!("{head}; and {AS_IT_BUILDS_WRITES}.");
+                }
+            }
+        }
         if act == project::Act::Accept {
             // Each decision in words, before the command's --keep flags.
             let picks = self.keep_words(p.unit.as_deref().unwrap_or_default(), &words);

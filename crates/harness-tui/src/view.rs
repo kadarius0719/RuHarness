@@ -8038,6 +8038,9 @@ pub(crate) mod tests {
     use crate::app::tests::{app, app_of, arm, attempt, code, key, LIB_C, PROVENANCE};
     use crate::testutil::READ_SCALEFACTORS;
 
+    /// A program that builds as it is is accepted at once: no build
+    /// question, no second map (2026-12-16).
+    mod as_it_builds;
     /// Build both programs for your own tests (2026-12-15).
     mod both_programs;
     /// How is this project built?: the build step's dialog of one typed

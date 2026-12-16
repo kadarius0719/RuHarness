@@ -386,9 +386,13 @@ fn a_library_is_accepted_with_its_id_as_name() {
 /// harness.toml, an incomplete closure.
 #[test]
 fn accept_refuses_in_one_sentence_and_writes_nothing() {
-    // A guess: no config.toml.
+    // A guess no statement is written for, of a program that does not link
+    // (a program that links is accepted as it builds: its own test below).
     let tmp = Tmp::new("guess");
-    tmp.write("main.c", "int main(void) { return 0; }\n");
+    tmp.write(
+        "main.c",
+        "int helper(int x);\nint main(void) { return helper(1); }\n",
+    );
     harness_core::adopt::testing::adopt(&tmp.0);
     map(&tmp);
     refused(
@@ -396,6 +400,33 @@ fn accept_refuses_in_one_sentence_and_writes_nothing() {
         "the configuration is a guess, and a tool is built under a stated one",
     );
     assert!(!tmp.0.join("migration/tools").exists());
+    assert!(!tmp.0.join("migration/map/config.toml").exists());
+    // A guess made from a compile_commands.json: its files compiled with its
+    // entries' flags, so a link there is no build with no settings.
+    let cc = Tmp::new("guess-cc");
+    cc.write("main.c", "int main(void) { return 0; }\n");
+    cc.write(
+        "compile_commands.json",
+        &format!(
+            "[{{\"directory\": \"{}\", \"file\": \"main.c\", \"arguments\": [\"cc\", \"-DFAST\", \
+             \"-c\", \"main.c\"]}}]\n",
+            cc.arg()
+        ),
+    );
+    harness_core::adopt::testing::adopt(&cc.0);
+    map(&cc);
+    assert_eq!(
+        map_json(&cc.0)["configuration"]["from"],
+        "compile_commands",
+        "{}",
+        map_json(&cc.0)
+    );
+    refused(
+        &accept(&cc, "t-main", &[]),
+        "the configuration is a guess, and a tool is built under a stated one",
+    );
+    assert!(!cc.0.join("migration/tools").exists());
+    assert!(!cc.0.join("migration/map/config.toml").exists());
     // No map yet.
     let fresh = Tmp::new("no-map");
     fresh.write("main.c", "int main(void) { return 0; }\n");
@@ -466,6 +497,150 @@ fn accept_refuses_in_one_sentence_and_writes_nothing() {
         "the closure of t-main is incomplete (helper.c did not compile and may define helper)",
     );
     assert!(!broken.0.join("migration/tools").exists());
+}
+
+/// Nothing states how the project is built, and the program links with no
+/// settings: the map's closing line names accept, and accept states the
+/// build as adding none — the very file `project map --flags ""` (the
+/// cockpit's build dialog left empty) writes, recorded as the person's —
+/// writes the map it made again under it in place of the guess's (no
+/// second map: the same files, programs and closures; the configuration
+/// and `inputs_hash` are the statement's, exactly as `project map --flags
+/// ""` makes them), stamps the tool with it, and says so in one line; a
+/// later map finds nothing changed for the tool. `--json` adds one
+/// `project-build-stated` event.
+#[test]
+fn a_program_that_links_with_nothing_stated_is_accepted_as_it_builds() {
+    let tmp = Tmp::new("as-it-builds");
+    tmp.write("main.c", "int main(void) { return 0; }\n");
+    harness_core::adopt::testing::adopt(&tmp.0);
+    let first = map(&tmp);
+    assert!(
+        first.stdout.contains(
+            "nothing says how the project is built yet, and t-main links with no settings of the \
+             project's own: accept it as it builds with `harness project accept t-main` (that \
+             states the build as adding no flags), or, if the project's build passes its own -D \
+             or -I flags, state them first in migration/map/config.toml"
+        ),
+        "{}",
+        first.stdout
+    );
+    let guess = map_json(&tmp.0);
+    assert_eq!(guess["configuration"]["name"], "guessed");
+    let run = accept(&tmp, "t-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    let said = format!(
+        "project accept t-main: nothing said how the project is built, and t-main links with no \
+         settings of the project's own, so migration/map/config.toml now says the build adds \
+         none (configuration plain, no flags); if the project's build passes its own -D or -I \
+         flags, state them with `harness project map --target {} --flags \"<flags>\"` and accept \
+         again",
+        tmp.arg()
+    );
+    assert!(run.stdout.contains(&said), "{said}\n{}", run.stdout);
+    assert_eq!(run.stdout.matches("nothing said how").count(), 1);
+    assert!(
+        run.stdout
+            .contains("project accept: wrote migration/tools/t-main/harness.toml"),
+        "{}",
+        run.stdout
+    );
+    // The statement, in the build dialog's own form: the dialog reopens it
+    // with an empty line.
+    let from = harness_oracle::projectmap::config::example_from(
+        &harness_oracle::projectmap::build_files(&tmp.0),
+    );
+    assert_eq!(
+        tmp.read("migration/map/config.toml"),
+        harness_oracle::projectmap::config::statement(from, &[])
+    );
+    assert_eq!(
+        harness_oracle::projectmap::config::simple_statement_flags(&tmp.0, from),
+        Some(Vec::new())
+    );
+    // The map under it, written by accept: the same files; the statement's
+    // configuration; the tool stamped with it.
+    let stated = map_json(&tmp.0);
+    assert_eq!(stated["root_hash"], guess["root_hash"]);
+    assert_ne!(stated["inputs_hash"], guess["inputs_hash"]);
+    assert_eq!(stated["configuration"]["name"], "plain", "{stated}");
+    assert_eq!(stated["configuration"]["source"], "stated", "{stated}");
+    for key in ["files", "programs", "closures", "libraries"] {
+        assert_eq!(stated[key], guess[key], "{key}");
+    }
+    let c = config(&tmp.tool("t-main"));
+    let list = c.target.file_list().expect("the file-list form");
+    let stamp = list.map.as_ref().expect("the map stamp");
+    assert_eq!(serde_json::json!(stamp.root_hash), stated["root_hash"]);
+    assert_eq!(serde_json::json!(stamp.inputs_hash), stated["inputs_hash"]);
+    assert_eq!(list.configuration.name, "plain");
+    // What `project map --flags ""` writes on the same project: the same
+    // statement and the same map.
+    let flags = Tmp::new("as-it-builds-flags");
+    flags.write("main.c", "int main(void) { return 0; }\n");
+    harness_core::adopt::testing::adopt(&flags.0);
+    map(&flags);
+    let run = harness(&["project", "map", "--target", flags.arg(), "--flags", ""]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    assert_eq!(
+        flags.read("migration/map/config.toml"),
+        tmp.read("migration/map/config.toml")
+    );
+    let second = map_json(&flags.0);
+    for key in [
+        "root_hash",
+        "inputs_hash",
+        "configuration",
+        "files",
+        "programs",
+        "closures",
+    ] {
+        assert_eq!(second[key], stated[key], "{key}");
+    }
+    // A later map: nothing changed for the tool.
+    let later = map(&tmp);
+    let again = map_json(&tmp.0);
+    assert_eq!(again["inputs_hash"], stated["inputs_hash"]);
+    assert!(again.get("accepted_tools").is_none(), "{again}");
+    assert!(
+        !later.stdout.contains("accepted tool t-main:"),
+        "{}",
+        later.stdout
+    );
+
+    // --json: one event, beside accept's own.
+    let json = Tmp::new("as-it-builds-json");
+    json.write("main.c", "int main(void) { return 0; }\n");
+    harness_core::adopt::testing::adopt(&json.0);
+    map(&json);
+    let run = accept(&json, "t-main", &["--json"]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    let events: Vec<serde_json::Value> = run
+        .stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l:?}: {e}")))
+        .collect();
+    let stated: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|e| e["k"] == "project-build-stated")
+        .collect();
+    assert_eq!(
+        stated,
+        [&serde_json::json!({
+            "k": "project-build-stated",
+            "path": "migration/map/config.toml",
+            "configuration": "plain",
+            "from": "stated",
+            "flags": [],
+            "by": "accept"
+        })]
+    );
+    let order: Vec<&str> = events.iter().filter_map(|e| e["k"].as_str()).collect();
+    let at = |k: &str| order.iter().position(|o| *o == k).unwrap();
+    assert!(
+        at("project-accept") < at("project-build-stated"),
+        "{order:?}"
+    );
 }
 
 /// accept links again before it writes: the map's own link result is

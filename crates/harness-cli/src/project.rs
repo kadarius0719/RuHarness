@@ -263,7 +263,7 @@ fn map_under_lock(root: &Path, configuration: Option<String>, all: bool) -> Resu
     if wrote_ignore {
         wrote.push_str(&format!(" and {}", mapfile::GITIGNORE));
     }
-    out(closing_line(&wrote, &file));
+    out(closing_line(root, &wrote, &file));
     Ok(0)
 }
 
@@ -325,7 +325,7 @@ fn show_changes(map: &FolderMap, file: &MapFile, json: bool) {
 /// lines of `config.toml` shown, `ask --build` named — and `accept` is not
 /// named; once stated, `harness project accept <id>`, with `ask` named only
 /// when a choice is held.
-fn closing_line(wrote: &str, file: &MapFile) -> String {
+fn closing_line(root: &Path, wrote: &str, file: &MapFile) -> String {
     let held: Vec<String> = {
         let mut sets: Vec<String> = file
             .closures
@@ -364,6 +364,31 @@ fn closing_line(wrote: &str, file: &MapFile) -> String {
         .lines()
         .map(|l| format!("  {l}\n"))
         .collect();
+        // Nothing at all behind the guess, and a program links with no
+        // settings: it can be accepted as it builds (`project accept`
+        // states the build as adding none).
+        let builds = builds_as_they_are(root, file);
+        if let Some(first) = builds.first() {
+            let (ids, which) = if builds.len() == 1 {
+                (
+                    format!("{first} links"),
+                    format!("it as it builds with `harness project accept {first}`"),
+                )
+            } else {
+                (
+                    format!("{} programs (such as {first}) link", builds.len()),
+                    "one as it builds with `harness project accept <id>`".to_string(),
+                )
+            };
+            return format!(
+                "{head}; nothing says how the project is built yet, and {ids} with no settings of \
+                 the project's own: accept {which} (that states the build as adding no flags), \
+                 or, if the project's build passes its own -D or -I flags, state them first in \
+                 {}, for example\n{example}then run `harness project map` again (or have a model \
+                 propose one: `harness project ask --build`)",
+                projectmap::config::CONFIG_FILE
+            );
+        }
         return format!(
             "{head}; the configuration is a guess, so nothing can be accepted yet: next, state \
              the build in {}, for example\n{example}then run `harness project map` again (or \
@@ -390,6 +415,39 @@ fn closing_line(wrote: &str, file: &MapFile) -> String {
         ));
     }
     line
+}
+
+/// The `main` programs `project accept` takes as they build
+/// ([`projectmap::accept::as_it_builds`]): nothing states how the project at
+/// `root` is built (no `config.toml` at all, the map's guess made with no
+/// flags and nothing behind it) and the program's link check passed with no
+/// choice held. In id order.
+fn builds_as_they_are(root: &Path, file: &MapFile) -> Vec<String> {
+    let c = &file.configuration;
+    let bare = c.name == projectmap::config::GUESSED_NAME
+        && c.source == "guessed"
+        && c.from == harness_core::config::ConfigurationFrom::Stated
+        && c.flags.is_empty()
+        && !c.proposed
+        && std::fs::symlink_metadata(root.join(projectmap::config::CONFIG_FILE)).is_err();
+    if !bare {
+        return Vec::new();
+    }
+    let mains: BTreeSet<&str> = file
+        .programs
+        .iter()
+        .filter(|p| p.kind == "main")
+        .map(|p| p.id.as_str())
+        .collect();
+    file.closures
+        .iter()
+        .filter(|c| {
+            mains.contains(c.program.as_str())
+                && c.questions.is_empty()
+                && matches!(c.linked, Some(mapfile::LinkedRec::Ok(_)))
+        })
+        .map(|c| c.program.clone())
+        .collect()
 }
 
 /// When a `main` file did not compile for a header that is nowhere in the

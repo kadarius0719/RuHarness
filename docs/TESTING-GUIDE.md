@@ -6290,7 +6290,7 @@ set aside in src/extra: 1 lua file(s), not read
 set aside in src/extra: 1 pascal file(s), not read
 skipped folder: .git (a dot-folder, 0 C files)
 skipped folder: migration (the harness's own files)
-project map: wrote migration/map/project-map.json and migration/.gitignore (3 program(s), 0 libraries; the project's own files were not changed); the configuration is a guess, so nothing can be accepted yet: next, state the build in migration/map/config.toml, for example
+project map: wrote migration/map/project-map.json and migration/.gitignore (3 program(s), 0 libraries; the project's own files were not changed); nothing says how the project is built yet, and t-lzg links with no settings of the project's own: accept it as it builds with `harness project accept t-lzg` (that states the build as adding no flags), or, if the project's build passes its own -D or -I flags, state them first in migration/map/config.toml, for example
   [[configuration]]
   name = "make"
   from = "make"
@@ -6322,7 +6322,7 @@ git status --short
 
 #### Step 12.3 — State the configuration
 
-The map compiled under a guess, and a guess may hide the errors that matter (a missing include folder makes a file fail to compile, and its functions then look missing). So the harness accepts no program until you say how the project is built. For liblzg the answer is: the header folder is `src/include`, and the Makefiles ask for `-O3`. Your four lines, a heading line and three settings, are below; why exactly these flags is explained under "For the curious".
+The map compiled under a guess, and a guess may hide the errors that matter (a missing include folder makes a file fail to compile, and its functions then look missing). So the harness accepts no program until you say how the project is built — except one that links with no settings at all, which `harness project accept` takes as it builds, writing that the build adds no flags (the map's last line offers it for `t-lzg`). liblzg's Makefiles do pass flags, so say so here. For liblzg the answer is: the header folder is `src/include`, and the Makefiles ask for `-O3`. Your four lines, a heading line and three settings, are below; why exactly these flags is explained under "For the curious".
 
 **Run.** Write the configuration. This is one command down to `EOF`.
 

@@ -1913,7 +1913,10 @@ fn the_next_line_names_a_header_that_is_not_in_the_project() {
          the project again"
     );
 
-    // A program that links: the configuration is the step again.
+    // A program that links: the configuration is the project's step again
+    // (the files that did not compile say the build likely needs settings);
+    // on the program's own row, nothing stated, it is accepted as it builds
+    // (2026-12-16).
     write_map(
         &root,
         &header_map(
@@ -1921,7 +1924,11 @@ fn the_next_line_names_a_header_that_is_not_in_the_project() {
             r#"{"program": "t-ok", "files": ["tools/ok.c"], "questions": [], "duplicates": [], "linked": "ok"}"#,
         ),
     );
-    let app = cockpit(&root);
+    let mut app = cockpit(&root);
+    app.select(Selection::Program("l-cmark".into()));
     let next = app.project_next().unwrap().text;
     assert!(next.starts_with("Say how the project is built"), "{next}");
+    app.select(Selection::Program("t-ok".into()));
+    let next = app.project_next().unwrap().text;
+    assert_eq!(next, format!("Accept t-ok — {}", crate::app::AS_IT_BUILDS));
 }

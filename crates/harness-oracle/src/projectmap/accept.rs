@@ -21,6 +21,14 @@
 //! one of the configuration's `system_headers`); each file keeps its other
 //! include folders. A library is compiled (by the map) and never linked: its
 //! target has no program, and its id is its `name`.
+//!
+//! A guessed configuration is refused, save one case (2026-12-16): nothing
+//! states the build and a `main` program linked under the bare guess with
+//! no choice held ([`as_it_builds`]). The caller then writes `config.toml`
+//! saying the build adds no flags and asks with [`Request::stated_now`];
+//! [`prepare`] checks the map made again under it compiled every file as
+//! the guess did, and hands that map back ([`Prepared::map_file`]) for the
+//! caller to write before the tool's file, so no second map is needed.
 
 use super::closure::{self, Incomplete, IncompleteWhy, Input, Linked, Linker};
 use super::config::{ConfigSource, GUESSED_NAME};
@@ -76,6 +84,32 @@ pub struct Stored {
 pub struct StoredConfiguration {
     /// Its name.
     pub name: String,
+    /// What it stands for (`stated` for a guess made with no
+    /// `compile_commands.json`).
+    #[serde(default)]
+    pub from: String,
+    /// `compile_commands`, `stated` or `guessed`.
+    #[serde(default)]
+    pub source: String,
+    /// Its flags.
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// It came with the project and is only proposed.
+    #[serde(default)]
+    pub proposed: bool,
+}
+
+impl StoredConfiguration {
+    /// The guess with nothing at all behind it: no `config.toml` entry, no
+    /// `compile_commands.json`, nothing that came with the project — every
+    /// file was compiled with no flags.
+    fn bare_guess(&self) -> bool {
+        self.name == GUESSED_NAME
+            && self.source == ConfigSource::Guessed.as_str()
+            && self.from == "stated"
+            && self.flags.is_empty()
+            && !self.proposed
+    }
 }
 
 /// A stored program.
@@ -100,6 +134,12 @@ pub struct StoredClosure {
     /// Its duplicate sets.
     #[serde(default)]
     pub duplicates: Vec<StoredSet>,
+    /// The sets still held for the person.
+    #[serde(default)]
+    pub questions: Vec<String>,
+    /// Its link check: `"ok"`, or what failed.
+    #[serde(default)]
+    pub linked: serde_json::Value,
 }
 
 /// A stored duplicate set.
@@ -281,6 +321,63 @@ pub struct Request {
     /// `--run-with`, as typed: the flags the program is run with on a file,
     /// split on spaces (`""` for none).
     pub run_with: Option<String>,
+    /// The caller has just written the statement [`as_it_builds`] gave, over
+    /// a map made under the bare guess: the map made again is under that
+    /// statement, and it is compared with the stored map as the guess's.
+    pub stated_now: bool,
+}
+
+/// The build statement an accept of a program that builds as it is writes
+/// ([`as_it_builds`]): the build dialog's own "nothing to add".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsItBuilds {
+    /// `migration/map/config.toml`, absolute.
+    pub path: PathBuf,
+    /// Its text: [`super::config::statement`] with no flags.
+    pub text: String,
+    /// The configuration's name in it (`plain`, `make`, `cmake`, `meson`).
+    pub name: &'static str,
+    /// Its `from`.
+    pub from: &'static str,
+}
+
+/// Program `id` of the map at `root` builds as it is: nothing states how
+/// the project is built (no `migration/map/config.toml` at all, and the map
+/// was made under the bare guess: no `compile_commands.json`, nothing that
+/// came with the project, so every file compiled with no flags) and `id` is
+/// a `main` program whose link check passed with no choice held. Accepting
+/// it may then state the build as adding nothing, in the very form the
+/// cockpit's build dialog and `project map --flags ""` write: under that
+/// statement every file compiles with the same (no) flags, so the map made
+/// again finds the same programs, closures and links, and only the
+/// configuration's name, its digest and `inputs_hash` move. `None` for
+/// anything else (the refusals of [`prepare`] then say why).
+pub fn as_it_builds(root: &Path, id: &str) -> Option<AsItBuilds> {
+    let path = root.join(super::config::CONFIG_FILE);
+    if std::fs::symlink_metadata(&path).is_ok()
+        || std::fs::symlink_metadata(root.join(hconfig::CONFIG_FILE)).is_ok()
+    {
+        return None;
+    }
+    let stored = read_stored(root).ok()?;
+    let main = stored
+        .programs
+        .iter()
+        .any(|p| p.id == id && p.kind == "main");
+    let links = stored
+        .closures
+        .iter()
+        .any(|c| c.program == id && c.questions.is_empty() && c.linked == "ok");
+    if !(stored.configuration.bare_guess() && stored.limits_hit.is_empty() && main && links) {
+        return None;
+    }
+    let from = super::config::example_from(&super::build_files(root));
+    Some(AsItBuilds {
+        path,
+        text: super::config::statement(from, &[]),
+        name: if from == "stated" { "plain" } else { from },
+        from,
+    })
 }
 
 /// The flags of `--run-with`, split on spaces and held to the
@@ -408,6 +505,10 @@ pub struct Prepared {
     pub stamp: (String, String),
     /// The `harness.toml` there, as read (rendered again by [`settle`]).
     pub existing: Option<toml::Table>,
+    /// With [`Request::stated_now`]: the map file's bytes under the
+    /// statement — the map made again — for the caller to write in place
+    /// of the guess's before the tool's file ([`mapfile::write_bytes`]).
+    pub map_file: Option<Vec<u8>>,
 }
 
 /// Parse one `--keep`: `(set, value)`.
@@ -813,12 +914,35 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
         ));
     }
     let root_hash = mapfile::root_hash(&map)?;
-    let inputs_hash = mapfile::inputs_hash(
-        &map.configuration.digest,
-        &mapfile::toolchain_rec(&map.toolchain),
-    );
+    let toolchain = mapfile::toolchain_rec(&map.toolchain);
+    let inputs_hash = mapfile::inputs_hash(&map.configuration.digest, &toolchain);
+    // Stated just now over the bare guess: the stored map is compared as
+    // the guess's — its inputs as the guess would have them with this same
+    // compiler — and the map made again must be under that statement, every
+    // file compiled with no flags, as under the guess.
+    let compared_inputs = if req.stated_now {
+        let same_flags = map.configuration.source == ConfigSource::Stated
+            && map.configuration.flags.is_empty()
+            && map.configuration.system_headers.is_empty()
+            && map
+                .files
+                .iter()
+                .all(|f| f.kind != FileKind::C || f.flags.is_empty());
+        if !(stored.configuration.bare_guess() && same_flags) {
+            return Err(refuse(
+                "the build statement just written does not map as the guess did: run `harness \
+                 project map` again, read the screen, then accept",
+            ));
+        }
+        mapfile::inputs_hash(
+            &super::config::digest(GUESSED_NAME, ConfigurationFrom::Stated, &[], &[]),
+            &toolchain,
+        )
+    } else {
+        inputs_hash.clone()
+    };
     if bare(&root_hash) != bare(&stored.root_hash)
-        || bare(&inputs_hash) != bare(&stored.inputs_hash)
+        || bare(&compared_inputs) != bare(&stored.inputs_hash)
     {
         return Err(refuse(
             "the project changed since the map was made (its files, its configuration or the \
@@ -1097,13 +1221,32 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
         } => Some(flags.as_slice()),
         _ => None,
     };
+    // Stated just now: the map made again is the map under the statement,
+    // written in place of the guess's (the tool is stamped with it), so no
+    // second map is made; the record of what changed for each accepted
+    // tool is made as `project map` makes it.
+    let (stamp, map_file) = if req.stated_now {
+        let mut file = fresh.clone();
+        let before = mapfile::previous(&root);
+        file.accepted_tools = mapfile::what_changed(&map, &file, before.as_ref());
+        let bytes = mapfile::to_bytes(&file);
+        if bytes.len() > mapfile::MAX_MAP_BYTES {
+            return Err(refuse(
+                "the map made again would be over its size limit, so nothing can be accepted: map \
+                 a smaller folder",
+            ));
+        }
+        ((file.root_hash, file.inputs_hash), Some(bytes))
+    } else {
+        ((stored.root_hash.clone(), stored.inputs_hash.clone()), None)
+    };
     let rendered = render(
         &Owned {
             id,
             run_name: &run_name,
             shape: &shape,
-            root_hash: &stored.root_hash,
-            inputs_hash: &stored.inputs_hash,
+            root_hash: &stamp.0,
+            inputs_hash: &stamp.1,
             picks: &picks,
             libs: &libs,
             library: fresh_program.is_none(),
@@ -1134,8 +1277,9 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
         dropped,
         whole_program,
         previous,
-        stamp: (stored.root_hash.clone(), stored.inputs_hash.clone()),
+        stamp,
         existing,
+        map_file,
     })
 }
 

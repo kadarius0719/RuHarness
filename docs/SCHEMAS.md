@@ -2538,7 +2538,13 @@ one-time trust question is asked again in each checkout.
 
 How the project is built, as the map should compile it (docs/PROJECT-MAP-DESIGN.md §3.2).
 Without this file the map compiles under a **guess** (no flags) and `project accept` refuses
-every program until a configuration is stated. The file is the person's: no command writes
+every program until a configuration is stated — save one case: when nothing at all states the
+build (no `config.toml`, no root `harness.toml`, no `compile_commands.json`, so the guess is
+`flags = []` with nothing behind it) and a `main` program links with no held choice, `project
+accept <id>` writes this file itself, exactly what `project map --flags ""` writes (`from` from
+the build files found, else `plain`/`stated`, `flags = []`), and keeps the map it made again to
+check the program as the map under it (the same files, programs and links; only the
+configuration record and `inputs_hash` differ), so no second map is made. The file is the person's: no command writes
 it (`project ask --build` writes a proposal beside it, `config.proposed.toml`, to copy from).
 Three lines are enough:
 
@@ -2665,7 +2671,9 @@ them into a folder of the project (for example generated/), or write them by han
 `harness project map` again" (the headers are every one the compiles reported and the
 `build_made_headers`; without evidence "the project's own build may make them, or they belong
 to a library that is not on this computer"), then the configuration's sentence as below. While
-the configuration is a guess it names no accept: "…; the
+the configuration is a guess it names no accept — unless a program can be accepted as it
+builds (`harness project accept` below, 2026-12-16), when the sentence names that accept
+first: "…; the
 configuration is a guess, so nothing can be accepted yet: next, state the build in
 migration/map/config.toml, for example" and the lines `[[configuration]]`, `name = "<word>"`,
 `from = "<word>"` (`make`, `cmake` or `meson` from the build files found, else `plain` and
@@ -3067,6 +3075,34 @@ tried), `exit` 0 for `well`, `on` whether `[oracle.whole_program]` is written, `
 whether it is new or its flags changed, `recheck` the pieces verified or merged then — before
 the trial's own `message` line.
 
+**Accepted as it builds** (2026-12-16). Under the guess, one program is let through: when
+nothing states the build (no `migration/map/config.toml`, no root `harness.toml`, and the map's
+configuration is the bare guess — name `guessed`, source `guessed`, `from = "stated"`, no
+flags, not proposed, so no `compile_commands.json` was found), no limit was hit, and `<id>` is
+a `main` program whose closure holds no choice and whose map link check passed, accept first
+writes `config.toml` as `project map --flags ""` would (`config::statement(from, [])`, its
+`from` from the build files found, the name `plain` when it is `stated`; created new, never over
+a file), then maps under it and checks the program as above. It requires the map made again to
+compile every file with no flags and to find what the file says (programs, libraries, the
+closure); the stored hashes compared are those the bare guess's map would have. It writes that
+map as `project-map.json` (its `accepted_tools` against the previous map, as `project map`
+does), then the tool's file, whose `map` stamp is the new map's. A refusal removes the
+`config.toml` it wrote unless the new map was already written. A library, a program holding a
+choice, one that did not link, or any configuration other than the bare guess keeps the
+guess's refusal. After the usual lines it prints "project accept <id>: nothing said how the
+project is built, and <id> links with no settings of the project's own, so
+migration/map/config.toml now says the build adds none (configuration <name>, no flags); if the
+project's build passes its own -D or -I flags, state them with `harness project map --target
+<dir> --flags \"<flags>\"` and accept again", then the closing line. `--json` adds (after
+`project-accept` and the trial's events) `project-build-stated {path:
+"migration/map/config.toml", configuration, from, flags: [], by: "accept"}`. Exit statuses are
+unchanged. `project map`'s closing line names this accept when such a program is there ("…;
+nothing says how the project is built yet, and t-lzg links with no settings of the project's
+own: accept it as it builds with `harness project accept t-lzg` (that states the build as
+adding no flags), or, if the project's build passes its own -D or -I flags, state them first in
+migration/map/config.toml, for example" and the same example lines; with several, "N programs
+(such as <first>) link" and `<id>`).
+
 **The cockpit** (`harness-tui`), opened on a project with no root `harness.toml` and no
 `--tool` — no mapped tool yet, a map to act on, or several tools — opens on its **Project
 view** (pass 3 of docs/reviews/2026-10-18-cockpit-usability-critique.md): the cockpit's own
@@ -3176,7 +3212,17 @@ chat…": the question is typed into the chat, which answers through harness-mcp
 ask` stays the command line's). While the configuration is a guess (or came with the
 project) Accept is greyed with "Accept waits until you say how the project is
 built: this map's build is a guess (or came with the project) — choose Say how the project is
-built (or Ask for a proposal — ask in chat) first". Accept asks each decision first, in a
+built (or Ask for a proposal — ask in chat) first" — except on a program the CLI accepts as it
+builds (below `harness project accept`, 2026-12-16; the cockpit also wants no draft of the
+build open): its row's Next step is "Accept <id> — it builds without your project's
+settings", its menu item recommended "it builds as it is", its card and the Accept dialog add
+"It was built without your project's settings (no -D or -I flags): accepting it records that
+your build needs none. If it needs some, choose Say how the project is built first.", the
+dialog's "It writes:" ends "; and migration/map/config.toml, saying the build adds no flags,
+with the map it made again under it.", and `y` runs `project accept <id>` alone (no map
+before it). The project's own Next step is that Accept only when every `main` program outside
+the folded groups builds as it is and no program file there failed to compile; otherwise it
+stays "Say how the project is built". Accept asks each decision first, in a
 menu titled "Accept <id>": "Keep which file for the functions both define?", the files as items
 "1  <path>", the advised one marked "← the model advises this one", none recommended but the highlight starting on it, skipping a
 set whose `under` names no choice made so far; a reply bound to the map's digests gives the

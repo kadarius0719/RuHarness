@@ -1821,6 +1821,13 @@ fn program(app: &App, id: &str) -> Explained {
         format!("{id}: a {} of the project; {state}.", o.noun()),
     ]);
     let mut card = vec![format!("{path} · {}.", o.what()), format!("Now: {state}.")];
+    let as_it_builds = !accepted
+        && app
+            .project_map()
+            .is_some_and(|m| m.unstated() && app.builds_as_it_is(m, o));
+    if as_it_builds {
+        card.push(crate::app::ACCEPT_AS_IT_BUILDS.into());
+    }
     if !accepted {
         if !o.held.is_empty() {
             card.push("Two files define the same functions: Accept asks which one to keep.".into());

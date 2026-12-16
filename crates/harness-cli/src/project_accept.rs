@@ -117,13 +117,110 @@ pub(crate) fn cmd_accept(
     } else {
         None
     };
+    // Nothing states how the project is built and the program links with
+    // no settings: the build is stated as adding none, as the cockpit's
+    // build dialog states it, and the map made again below is the map
+    // under it (removed again when the accept does not finish).
+    let as_it_builds = accept::as_it_builds(&root, &id);
+    if let Some(s) = &as_it_builds {
+        state_as_it_builds(&root, s)?;
+    }
     let request = accept::Request {
         id: id.clone(),
         keeps,
         run_name,
         run_with,
+        stated_now: as_it_builds.is_some(),
     };
-    let mut prepared = accept::prepare(&root, &request)?;
+    let mut map_written = false;
+    let result = accept_stated(
+        &root,
+        &target,
+        &request,
+        allow_unsandboxed,
+        &mut map_written,
+    );
+    // The statement goes with an accept that did not finish, unless the
+    // map under it is written already (the two then agree).
+    if let (Err(_), Some(s), false) = (&result, &as_it_builds, map_written) {
+        let _ = std::fs::remove_file(&s.path);
+    }
+    let closing = result?;
+    if let Some(s) = &as_it_builds {
+        if report::mode() == report::Mode::Json {
+            report::event(&StatedEvent {
+                k: "project-build-stated",
+                path: projectmap::config::CONFIG_FILE,
+                configuration: s.name,
+                from: s.from,
+                flags: &[],
+                by: "accept",
+            });
+        }
+        out(stated_line(&id, s, &target));
+    }
+    out(closing);
+    Ok(0)
+}
+
+/// The build statement accept wrote, as the `--json` stream carries it.
+#[derive(Serialize)]
+struct StatedEvent<'a> {
+    k: &'static str,
+    path: &'a str,
+    configuration: &'a str,
+    from: &'a str,
+    flags: &'a [String],
+    by: &'static str,
+}
+
+/// Write `s` (a new file, never over one, never through a link), recorded
+/// as the person's statement — as `project map --flags ""` writes it.
+fn state_as_it_builds(root: &Path, s: &accept::AsItBuilds) -> Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&s.path)?;
+    let written = file
+        .write_all(s.text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(anyhow::Error::from)
+        .and_then(|()| harness_core::adopt::record_stated_config(root).map_err(Into::into));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&s.path);
+    }
+    written
+}
+
+/// The one line on the statement accept wrote: that nothing said how the
+/// project is built, what was written, and how to state the build's own
+/// flags instead.
+fn stated_line(id: &str, s: &accept::AsItBuilds, target: &Path) -> String {
+    format!(
+        "project accept {id}: nothing said how the project is built, and {id} links with no \
+         settings of the project's own, so {} now says the build adds none (configuration {}, \
+         no flags); if the project's build passes its own -D or -I flags, state them with \
+         `harness project map --target {} --flags \"<flags>\"` and accept again",
+        projectmap::config::CONFIG_FILE,
+        s.name,
+        report::shell_quote(&target.to_string_lossy())
+    )
+}
+
+/// The accept itself, once any statement is written: prepared, settled,
+/// written (the map made again under a statement accept wrote first, then
+/// the tool's file; `map_written` says the first was); its closing line
+/// returned.
+fn accept_stated(
+    root: &Path,
+    target: &Path,
+    request: &accept::Request,
+    allow_unsandboxed: bool,
+    map_written: &mut bool,
+) -> Result<String> {
+    let id = &request.id;
+    let mut prepared = accept::prepare(root, request)?;
     let json = report::mode() == report::Mode::Json;
     // Each pick in words before anything is written (§3.3: a new file can
     // shift the indexes, so the person reads which file is kept).
@@ -141,12 +238,16 @@ pub(crate) fn cmd_accept(
     // The program is tried before the file is written, inside the sandbox
     // as the whole-program check runs it; never unconfined unless allowed.
     let may_run = harness_oracle::sandbox_mode() != "none" || allow_unsandboxed;
-    let settled = accept::settle(&root, &mut prepared, may_run)?;
-    accept::write(&root, &prepared)?;
+    let settled = accept::settle(root, &mut prepared, may_run)?;
+    if let Some(bytes) = &prepared.map_file {
+        projectmap::mapfile::write_bytes(root, bytes)?;
+        *map_written = true;
+    }
+    accept::write(root, &prepared)?;
     // The pieces already in Rust, when the check is new or changed: their
     // verdicts were made under the earlier setting.
     let recheck: Vec<String> = match &settled {
-        Some(s) if s.changed => pieces_in_rust(&root, &tool_dir),
+        Some(s) if s.changed => pieces_in_rust(root, &hconfig::tool_dir(root, id)),
         _ => Vec::new(),
     };
     if json {
@@ -183,12 +284,11 @@ pub(crate) fn cmd_accept(
     }
     if let Some(s) = &settled {
         if json {
-            report::event(&trial_event(&id, s, &recheck));
+            report::event(&trial_event(id, s, &recheck));
         }
-        out(trial_line(&id, s, &again_command(&request, &target)));
+        out(trial_line(id, s, &again_command(request, target)));
     }
-    out(closing_line(&prepared, &target, settled.as_ref(), &recheck));
-    Ok(0)
+    Ok(closing_line(&prepared, target, settled.as_ref(), &recheck))
 }
 
 /// The `whole-program-trial` event of `s`.

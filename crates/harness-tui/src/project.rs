@@ -334,9 +334,20 @@ impl MapView {
     }
 
     /// The configuration is not the person's yet (a guess, or proposed):
-    /// nothing can be accepted, and the open question is the build.
+    /// the open question is the build, and nothing can be accepted but a
+    /// program that builds as it is ([`MapView::bare_guess`]).
     pub fn unstated(&self) -> bool {
         self.guessed || self.proposed
+    }
+
+    /// The guess with nothing behind it (no statement, no
+    /// `compile_commands.json`, nothing that came with the project): every
+    /// file was compiled with no flags, so a program that links here links
+    /// with no settings of the project's own, and accepting it may state the
+    /// build as adding none (`harness project accept`'s own rule).
+    pub fn bare_guess(&self) -> bool {
+        self.guess_without_flags
+            && self.configuration == harness_oracle::projectmap::config::GUESSED_NAME
     }
 
     /// The configuration's state in plain words.

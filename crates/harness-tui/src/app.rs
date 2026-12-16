@@ -33,7 +33,9 @@ pub mod setup;
 pub mod speed_acts;
 pub mod typed_ask;
 
-pub use project_view::{Pick, ProjectState, PICK_PROGRAM};
+pub use project_view::{
+    Pick, ProjectState, ACCEPT_AS_IT_BUILDS, AS_IT_BUILDS, AS_IT_BUILDS_WRITES, PICK_PROGRAM,
+};
 
 use crate::chat::{self, Chat};
 use crate::dialog::{Choice, Dialog, Kind, Outcome};

@@ -617,19 +617,24 @@ fn three_mains_are_mapped_written_and_shown() {
          lib/slow.c apart, so the choice is yours",
         "what the link check proves:",
         "shared file: lib/shared.c (in t-alpha, t-beta, t-test_shared)",
-        // A guess: the next step is to state the configuration, the lines
-        // of config.toml shown and `ask --build` named; accept is not.
+        // A guess with nothing behind it, two programs linking with no
+        // settings: accept names them as they build (2026-12-16), then the
+        // way to state the build, the lines of config.toml shown and `ask
+        // --build` named.
         "project map: wrote migration/map/project-map.json and migration/.gitignore (3 \
-         program(s), 0 libraries; the project's own files were not changed); the configuration \
-         is a guess, so nothing can be accepted yet: next, state the build in \
-         migration/map/config.toml, for example\n  [[configuration]]\n  name = \"plain\"\n  \
-         from = \"stated\"\n  flags = []  # the -I and -D flags the build passes, each joined, \
-         like \"-Isrc/include\"\nthen run `harness project map` again (or have a model propose \
-         one: `harness project ask --build`)\n",
+         program(s), 0 libraries; the project's own files were not changed); nothing says how \
+         the project is built yet, and 2 programs (such as t-alpha) link with no settings of the \
+         project's own: accept one as it builds with `harness project accept <id>` (that states \
+         the build as adding no flags), or, if the project's build passes its own -D or -I \
+         flags, state them first in migration/map/config.toml, for example\n  \
+         [[configuration]]\n  name = \"plain\"\n  from = \"stated\"\n  flags = []  # the -I and \
+         -D flags the build passes, each joined, like \"-Isrc/include\"\nthen run `harness \
+         project map` again (or have a model propose one: `harness project ask --build`)\n",
     ] {
         assert!(run.stdout.contains(says), "{says}\n{}", run.stdout);
     }
-    assert!(!run.stdout.contains("project accept"), "{}", run.stdout);
+    // The held program is never named for accept.
+    assert!(!run.stdout.contains("accept t-beta"), "{}", run.stdout);
     // The person's choice is never suggested.
     assert!(!run.stdout.contains("--keep d1=d1.1"), "{}", run.stdout);
     assert!(!run.stdout.contains("--keep d1=d1.2"), "{}", run.stdout);

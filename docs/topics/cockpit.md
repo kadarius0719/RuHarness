@@ -50,7 +50,7 @@ at a scan or a plan that fails, showing why.
 | Step | The screen shows | Space opens, and you confirm |
 |---|---|---|
 | 1. Map | `Next: Map the project` | the map: it reads your C files and runs nothing |
-| 2. Configure | `Next: Say how the project is built` | a one-line dialog: the compiler settings, or nothing; Enter maps |
+| 2. Configure | `Next: Say how the project is built` (skipped when the program links with no settings: `Next: Accept <program> — it builds without your project's settings`, and its Accept records that the build adds none) | a one-line dialog: the compiler settings, or nothing; Enter maps |
 | 3. Accept program | a program `✓ links` (or `⚠ needs a decision`: Space first asks which file to keep) | Accept: the program becomes a tool, then its scan and plan run by themselves (when its whole-program check stays off, the Next step after the plan is `Say how <program> is run`: a one-line dialog of the flags it takes; Enter accepts it again with them) |
 | 4. Scan | runs by itself after the Accept (`Scan the project` stays in the tool row's menu) | the scan of the tool's C files |
 | 5. Plan | runs by itself after the scan (`Make the plan` stays in the menu); `The plan has 2 pieces now — c shows what changed` | the plan: the C cut into pieces |
