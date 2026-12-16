@@ -1331,7 +1331,10 @@ all equivalent → passes, flagged `n/a`. Sites but nothing compiles → harness
 only then `driver-validation.json` is stored (red → rolled back). When the written bytes
 are the ones the run's last green validation judged (by `inputs.driver`), the file in
 place is first held to that validation: every input recomputed as a validation records
-it (`inputs` and `policy` equal), `driver-build`, `driver-shape` and `symbols-called` run
+it (`inputs` and `policy` equal), no name a quoted `#include` of the driver spells (any
+`#if` branch, read by the scanner's include reader) exists beside it where it now lives
+(file, folder or link: the compiler looks there first, in the -O0 and sanitizer builds
+too), `driver-build`, `driver-shape` and `symbols-called` run
 there and equal its first three checks, the -O2 program run once prints and leaves exactly
 its pinned run, and the driver's object is byte for byte the one its later checks linked.
 Then its record is stored (the record a full in-place validation stores, when that

@@ -142,6 +142,12 @@ pub enum Difference {
     /// Another input: the unit's C, the C of the pieces it calls, the
     /// compiler, the sandbox, the flags, the grants, or the policy.
     Inputs,
+    /// A file an `#include "…"` of the test program names lies beside it
+    /// where it now lives: the compiler looks there first, so every build
+    /// of it there (the -O0 and sanitizer builds too, which compile its
+    /// source again with other flags) may read other text than beside the
+    /// candidate.
+    Beside,
     /// The build, the shape or the symbols check said something else.
     Checks,
     /// The program printed or left something else, or its run failed.
@@ -156,7 +162,9 @@ pub enum Difference {
 /// [`validate_driver`] records it, run its first three checks
 /// (`driver-build`, `driver-shape`, `symbols-called`) exactly as it does,
 /// run the -O2 program once, and compare. [`InPlace::Same`] only when the
-/// inputs and the policy equal `earlier`'s, the three checks equal
+/// inputs and the policy equal `earlier`'s, no name a quoted `#include` of
+/// the test program spells (in any `#if` branch) exists beside it where it
+/// now lives (file, folder or link), the three checks equal
 /// `earlier`'s first three, the run printed and left exactly the pinned run,
 /// and the object is byte for byte the one `earlier` linked into every
 /// later build. Then the trial changes, the -O0 build, the sanitizer build
@@ -202,6 +210,9 @@ fn in_place(
     if setup.inputs != earlier.inputs || policy != earlier.policy {
         return Ok(InPlace::Differs(Difference::Inputs));
     }
+    if names_beside(&setup.driver)? {
+        return Ok(InPlace::Differs(Difference::Beside));
+    }
     let ctx = setup.ctx(target, unit);
     let mut checks = Vec::new();
     let built = ctx.first_checks(&mut checks, watch)?;
@@ -221,6 +232,22 @@ fn in_place(
         return Ok(InPlace::Differs(Difference::Object));
     }
     Ok(InPlace::Same)
+}
+
+/// Whether a name some quoted `#include` of the test program at `driver`
+/// spells (as spelled, `sub/x.h` too; read from every `#if` branch by the
+/// one include reader `harness scan` uses,
+/// [`harness_core::sources::include_names`]) exists relative to its
+/// folder: a file, a folder or a link, followed or not.
+fn names_beside(driver: &Path) -> Result<bool, Error> {
+    let source = std::fs::read(driver).map_err(|e| Error::io(driver, e))?;
+    let folder = driver
+        .parent()
+        .ok_or_else(|| Error::Invariant(format!("{} has no folder", driver.display())))?;
+    Ok(harness_core::sources::include_names(&source)
+        .iter()
+        .filter(|(_, quoted)| *quoted)
+        .any(|(name, _)| std::fs::symlink_metadata(folder.join(name)).is_ok()))
 }
 
 fn run(

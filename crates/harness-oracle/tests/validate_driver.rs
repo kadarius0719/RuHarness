@@ -518,27 +518,31 @@ fn another_input_needs_the_full_check() {
 
 /// A test program within every rule whose output depends on where its file
 /// is: the planted header says `UNIT_IN_PLACE` only beside the promoted
-/// file. Its output there is not the pinned one, so a full check is needed
-/// — and the full check indeed stores another record.
+/// file. The check in place finds the header beside it before building
+/// anything, so a full check is needed — and the full check indeed stores
+/// another record.
 #[test]
-fn another_output_in_place_needs_the_full_check() {
+fn a_header_beside_it_that_changes_its_output_needs_the_full_check() {
     let driver = GOOD_DRIVER.replace(
         "int main(void) {\n",
         "int main(void) {\n#ifdef UNIT_IN_PLACE\n  printf(\"in place\\n\");\n#endif\n",
     );
-    let (tmp, target, unit, earlier, found, _) =
+    let (tmp, target, unit, earlier, found, times) =
         candidate_then_in_place("dv-in-place-output", &driver, &driver, &plant_header);
-    assert_eq!(found, InPlace::Differs(Difference::Output));
+    assert_eq!(found, InPlace::Differs(Difference::Beside));
+    assert!(
+        !times.checks.iter().any(|c| c.name == "driver-build"),
+        "nothing built: {times:?}"
+    );
     let full = validate_driver(&target, &unit, &tmp.path().join(IN_PLACE)).expect("it runs");
     assert_ne!(full, earlier, "{}", describe(&full));
 }
 
 /// The same output from another object (beside the planted header the
-/// promoted file calls the unit once more, printing nothing of it): every
-/// trial change would be linked with another object, so a full check is
-/// needed.
+/// promoted file calls the unit once more, printing nothing of it): the
+/// header beside it is found first, and a full check is needed.
 #[test]
-fn another_object_in_place_needs_the_full_check() {
+fn a_header_beside_it_that_changes_its_object_needs_the_full_check() {
     let driver = GOOD_DRIVER.replace(
         "int main(void) {\n",
         "int main(void) {\n  int extra = 0;\n#ifdef UNIT_IN_PLACE\n  extra = unit_twice(1);\n\
@@ -546,5 +550,106 @@ fn another_object_in_place_needs_the_full_check() {
     );
     let (.., found, _) =
         candidate_then_in_place("dv-in-place-object", &driver, &driver, &plant_header);
-    assert_eq!(found, InPlace::Differs(Difference::Object));
+    assert_eq!(found, InPlace::Differs(Difference::Beside));
+}
+
+/// The object and the -O2 program's output, read by hand: the strict
+/// compile's object and what the -O2 program prints, in the unit's `dv/`.
+fn object_and_o2_output(root: &Path) -> (Vec<u8>, Vec<u8>) {
+    let dv = root.join("migration/build/u-score/dv");
+    let object = std::fs::read(dv.join("driver.o")).expect("the object");
+    let run = std::process::Command::new(dv.join("drv_o2"))
+        .current_dir(root)
+        .output()
+        .expect("the -O2 program runs");
+    assert!(run.status.success(), "{run:?}");
+    (object, run.stdout)
+}
+
+/// A header beside the promoted file that changes ONLY the -O0 build (no
+/// `__OPTIMIZE__` there): the object and the -O2 program are exactly the
+/// candidate's, so one build and one run there could not see it, while the
+/// full check's -O0 build prints something else. The check in place finds
+/// the header beside it and asks for the full check, which is red.
+#[test]
+fn a_header_beside_it_that_changes_only_the_o0_build_needs_the_full_check() {
+    let driver = GOOD_DRIVER
+        .replace(
+            "#include \"unit.h\"\n",
+            "#include \"unit.h\"\n#ifndef UNIT_EXTRA\n#define UNIT_EXTRA 0\n#endif\n",
+        )
+        .replace("unit_twice(x));", "unit_twice(x) + UNIT_EXTRA);");
+    assert!(driver.contains("+ UNIT_EXTRA"), "{driver}");
+    let candidate: std::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> = Default::default();
+    let (tmp, target, unit, _, found, _) =
+        candidate_then_in_place("dv-in-place-o0", &driver, &driver, &|root| {
+            *candidate.borrow_mut() = Some(object_and_o2_output(root));
+            write(
+                &root.join("migration/units/u-score/unit.h"),
+                "#ifndef __OPTIMIZE__\n#define UNIT_EXTRA 1\n#endif\n\
+                 int unit_score(int x, int y);\nint unit_twice(int x);\n",
+            );
+        });
+    assert_eq!(found, InPlace::Differs(Difference::Beside));
+    let full = validate_driver(&target, &unit, &tmp.path().join(IN_PLACE)).expect("it runs");
+    assert!(!full.green, "{}", describe(&full));
+    assert_eq!(
+        names(&full),
+        [
+            "driver-build",
+            "driver-shape",
+            "symbols-called",
+            "determinism",
+            "opt-levels"
+        ],
+        "{}",
+        describe(&full)
+    );
+    let (object, output) = object_and_o2_output(tmp.path());
+    let (candidate_object, candidate_output) = candidate.borrow_mut().take().unwrap();
+    assert!(object == candidate_object, "the object is the candidate's");
+    assert_eq!(
+        output, candidate_output,
+        "the -O2 output is the candidate's"
+    );
+}
+
+/// The two last comparisons, reached without a file beside the test
+/// program (none is known that could make them differ then: they are a
+/// second lock), by holding a promoted file to another candidate's pinned
+/// run: one that prints a line more is told by its output; one that only
+/// calls the unit once more, printing the same, by its object.
+#[test]
+fn the_output_and_the_object_are_compared_with_the_pinned_run() {
+    let tmp = TempDir::new("dv-in-place-pins");
+    let (target, unit) = score_target(tmp.path());
+    let judged = |attempt: &str, driver: &str| {
+        let path = tmp.path().join(format!(
+            "migration/units/u-score/driver-attempts/{attempt}/candidate/driver.c"
+        ));
+        write(&path, driver);
+        let (v, _, pinned) = validate_driver_pinned(&target, &unit, &path).expect("it runs");
+        assert!(v.green, "{}", describe(&v));
+        (v, pinned.expect("pinned"))
+    };
+    let (_, good) = judged("d-000000000000", GOOD_DRIVER);
+    let dest = tmp.path().join(IN_PLACE);
+    for (attempt, driver, difference) in [
+        (
+            "d-000000000001",
+            GOOD_DRIVER.replace("return 0;", "printf(\"one more\\n\");\n  return 0;"),
+            Difference::Output,
+        ),
+        (
+            "d-000000000002",
+            GOOD_DRIVER.replace("return 0;", "if (unit_twice(1) < 0) return 1;\n  return 0;"),
+            Difference::Object,
+        ),
+    ] {
+        assert_ne!(driver, GOOD_DRIVER);
+        let (v, _) = judged(attempt, &driver);
+        write(&dest, &driver);
+        let (found, _) = check_in_place_timed(&target, &unit, &dest, &v, &good).expect("it runs");
+        assert_eq!(found, InPlace::Differs(difference), "{driver}");
+    }
 }
