@@ -6664,6 +6664,22 @@ does and no more"); the old caution is said only when the new try holds no modul
 header allows, hand in malloc'd blocks, go on using the piece after releasing, and
 where the caller can install its own functions count blocks and bytes with them).
 
+**A second, independent answer, through the tool's own offer** (`cjson-mem2`, `harness
+migrate u-cJSON --steer-worth-knowing`: the note the tool writes, both kinds asked;
+another stand-in, from the request alone). The judge first sent it back for a reason
+that was the judge's own fault: its two private statics came out of the compiler
+named `…E.0.llvm.<n>` (split into parts, then made reachable from another codegen
+unit), and the symbol-set check took them for exported names. Fixed in
+`crates/harness-oracle/src/symbols.rs` (the shape of a Rust-mangled name allows a
+numeric part before `.llvm.`); with it the same answer is green on the first turn.
+Outside, the same checks as the first: all of cJSON's cases and the plain-`free()`
+rounds pass, 8 threads at the C's time (0.050 s against 0.059 s for the C built
+`-O2`), 0 blocks outstanding, 1.29 times the C's time; and this one follows a
+caller's allocator **call for call**, byte for byte the C's trace (19,760
+allocations, 17,798 releases, the `free(NULL)` included). Its process is as large
+as the first answer's (1.46 times the C's peak after 20 large documents), so that
+cost comes with the approach, not with one answer's code.
+
 **Still open.** A test program that makes an installed function FAIL at its Nth call
 would walk the out-of-memory paths (finding (1) lives there); not asked for yet,
 because no generated test program has been read under the new section. The on-screen
