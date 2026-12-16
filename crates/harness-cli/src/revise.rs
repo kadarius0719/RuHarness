@@ -91,6 +91,13 @@ pub(crate) fn say_what_changed(
     if let Some(words) = worth_knowing::revision_words(&before, &after) {
         out(format!("migrate: {words}"));
     }
+    // What the tool's own note asked for can cost something the judge does
+    // not measure: said once, before the person accepts the try.
+    if attempts::worth_knowing_note_by(record) {
+        for cost in worth_knowing::costs(&before) {
+            out(format!("migrate: {cost}"));
+        }
+    }
 }
 
 /// The command that asks for a revision of `unit`'s Rust in use, spelled

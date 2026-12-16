@@ -186,6 +186,11 @@ impl App {
             .unit(unit)
             .map(|u| u.worth_knowing.clone())
             .unwrap_or_default();
+        // What it can cost, in a few words (the card says why).
+        let cost: String = harness_core::worth_knowing::costs_short(&notes)
+            .into_iter()
+            .map(|c| format!(" {}", sentence(c)))
+            .collect();
         let (asked, left): (Vec<_>, Vec<_>) = notes.into_iter().partition(|n| n.kind.can_ask());
         let what = if asked.is_empty() {
             "what is worth knowing".to_string()
@@ -203,8 +208,8 @@ impl App {
                 model,
                 format!(
                     "A new try of {unit} from {from}, asked to change what the judge cannot see: \
-                     it {what}.{memory} The harness writes the note to the model; the outputs \
-                     must stay the same."
+                     it {what}.{memory}{cost} The harness writes the note to the model; the \
+                     outputs must stay the same."
                 ),
                 "The Rust in use stays as it is until you accept the new try; the judge runs \
                  every check again on it first."
@@ -216,7 +221,7 @@ impl App {
     /// The revision's card (`i` in its dialog): what the model is told,
     /// what guards it, what it costs, what comes after.
     pub(super) fn revise_card(&self) -> Vec<String> {
-        vec![
+        let mut card: Vec<String> = vec![
             "What the model is told: each way this piece's Rust differs from the C that the \
              judge cannot see and a revision can change, with its places in the code, and to \
              keep every output identical. Memory the Rust keeps is not asked about: the model is \
@@ -226,12 +231,33 @@ impl App {
             "What guards it: the judge runs every check again on the new Rust. A try that does \
              not behave the same is never offered to accept, and the Rust in use stays as it is."
                 .into(),
+        ];
+        // What the judge does not measure: said in full here, in a few
+        // words in the dialog.
+        card.extend(
+            harness_core::worth_knowing::every_cost()
+                .into_iter()
+                .map(sentence),
+        );
+        card.extend([
             "What it costs: one model call, answered here in chat (more turns only if the judge \
              sends it back)."
                 .into(),
             "What comes after: a green try waits under the piece's row; accept it to use it, then \
              re-check the pieces that call it — the Worth knowing line then says what is left."
                 .into(),
-        ]
+        ]);
+        card
+    }
+}
+
+/// `words` as a sentence of its own: its first letter a capital, a full
+/// stop at its end ("worth weighing: … slower with it" → "Worth weighing:
+/// … slower with it.").
+fn sentence(words: &str) -> String {
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
     }
 }

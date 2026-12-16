@@ -169,8 +169,9 @@ fn memory_alone_offers_no_revision() {
     assert_eq!(
         body[0],
         "A new try of u001-katajainen from a-ef81, asked to change what the judge cannot see: \
-         it keeps some state per thread. The harness writes the note to the model; the outputs \
-         must stay the same."
+         it keeps some state per thread. With several threads at work at once, the revision \
+         can run slower. The harness writes the note to the model; the outputs must stay the \
+         same."
     );
 }
 
@@ -300,8 +301,9 @@ fn the_chats_call_and_its_confirmation() {
         body,
         [
             "A new try of u001-katajainen from a-ef81, asked to change what the judge cannot \
-             see: it keeps some state per thread. The memory it keeps is left as it is. The \
-             harness writes the note to the model; the outputs must stay the same.",
+             see: it keeps some state per thread. The memory it keeps is left as it is. With \
+             several threads at work at once, the revision can run slower. The harness writes \
+             the note to the model; the outputs must stay the same.",
             "Writes: a new try under migration/units/u001-katajainen/attempts/. The Rust in \
              use stays as it is until you accept the new try.",
             &format!("Asked in chat by {MODEL}; it answers the model's turns here, up to 4."),

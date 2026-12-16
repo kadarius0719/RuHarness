@@ -1650,7 +1650,11 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   when the program's C side frees memory this Rust handed it, and a revision that gives
   memory back has broken exactly there.` Any other green try seeded from another (a
   hand-given `--steer` note, `--steer-speed`) says the same line, caution included, only when
-  that caution is due; otherwise nothing.
+  that caution is due; otherwise nothing. A green `worth-knowing` try also says, on a line of
+  its own before the promotion line, what the revision it asked for can cost, once per kind
+  asked for (`harness_core::worth_knowing::costs` of the seed's notes): `migrate: worth
+  weighing: one copy shared by every thread sits behind a lock, so a program that works on
+  several threads at once can run slower with it`.
 - *Since 2026-12-15:* the `worth knowing:` lines after a green `verify`, a `migrate` whose
   try was promoted and verified, and `promote` end with one more: `<cmd>: worth knowing: To
   ask a model to revise this Rust: harness migrate <UNIT> --steer-worth-knowing` (spelled

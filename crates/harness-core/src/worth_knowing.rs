@@ -62,6 +62,14 @@ enum Revise {
         /// "state kept per thread" ("To ask a model to revise the state
         /// kept per thread: …").
         thing: &'static str,
+        /// What the revision can cost, said before it is asked for and
+        /// after it is made ([`costs`]): the first revision of this kind
+        /// that was run with several threads (cJSON, 2026-12-15) was
+        /// correct and twenty times slower than the C there.
+        cost: &'static str,
+        /// The same in a few words, for the dialog that asks
+        /// ([`costs_short`]).
+        cost_short: &'static str,
     },
     /// Never asked for: a memory revision tried on cJSON passed the judge
     /// and broke when the C side freed a string itself.
@@ -109,6 +117,9 @@ const KINDS: &[KindWords] = &[
             rest: "The C keeps one copy for the whole program. Revise it so that this state is \
                    one copy shared by every thread.",
             thing: "state kept per thread",
+            cost: "worth weighing: one copy shared by every thread sits behind a lock, so a \
+                   program that works on several threads at once can run slower with it",
+            cost_short: "with several threads at work at once, the revision can run slower",
         },
     },
 ];
@@ -215,6 +226,46 @@ impl Kind {
     pub fn can_ask(self) -> bool {
         matches!(self.words().revise, Revise::Ask { .. })
     }
+}
+
+/// What a revision of `notes` can cost, one sentence for each kind a
+/// revision is asked for, in the notes' order ("worth weighing: one copy
+/// shared by every thread sits behind a lock, so …"): said in the cockpit's
+/// dialog before the revision is asked for, and by `harness migrate` after
+/// a revision written from these notes passed. Empty when none has a cost
+/// to say.
+pub fn costs(notes: &[Note]) -> Vec<&'static str> {
+    notes
+        .iter()
+        .filter_map(|n| match n.kind.words().revise {
+            Revise::Ask { cost, .. } => Some(cost),
+            Revise::Leave { .. } => None,
+        })
+        .collect()
+}
+
+/// [`costs`] in a few words each, for one line of a dialog ("with several
+/// threads at work at once, the revision can run slower").
+pub fn costs_short(notes: &[Note]) -> Vec<&'static str> {
+    notes
+        .iter()
+        .filter_map(|n| match n.kind.words().revise {
+            Revise::Ask { cost_short, .. } => Some(cost_short),
+            Revise::Leave { .. } => None,
+        })
+        .collect()
+}
+
+/// The cost of every kind a revision can be asked for, whatever a piece
+/// holds: for a card that explains the revision in general.
+pub fn every_cost() -> Vec<&'static str> {
+    KINDS
+        .iter()
+        .filter_map(|k| match k.revise {
+            Revise::Ask { cost, .. } => Some(cost),
+            Revise::Leave { .. } => None,
+        })
+        .collect()
 }
 
 /// Whether any of `notes` is of a kind a revision can be asked for
@@ -1159,6 +1210,23 @@ mod tests {
         );
         assert!(!needs_caution(&memory, &both) && !needs_caution(&[], &memory));
         assert_eq!(revision_words(&[], &[]), None);
+        // What a revision can cost: said for the kinds a revision is asked
+        // for, never for memory (nothing is asked of it).
+        assert_eq!(
+            costs(&both),
+            vec![
+                "worth weighing: one copy shared by every thread sits behind a lock, so a \
+                 program that works on several threads at once can run slower with it"
+            ]
+        );
+        assert!(costs(&memory).is_empty());
+        assert!(costs(&[]).is_empty());
+        assert_eq!(
+            costs_short(&both),
+            vec!["with several threads at work at once, the revision can run slower"]
+        );
+        assert!(costs_short(&memory).is_empty());
+        assert_eq!(every_cost(), costs(&both));
     }
 
     #[test]

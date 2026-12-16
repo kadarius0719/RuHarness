@@ -405,9 +405,12 @@ fn ask_for_a_revision_end_to_end() {
     let r = revise(&external);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let said = messages(&r);
+    // … and what the judge does not measure about what was asked for.
     let changed = format!(
         "migrate: the revision no longer keeps state per thread; it still keeps some memory \
-         (`Box::leak` at logic.rs:{})\nmigrate: green attempt recorded; not promoted",
+         (`Box::leak` at logic.rs:{})\nmigrate: worth weighing: one copy shared by every thread \
+         sits behind a lock, so a program that works on several threads at once can run slower \
+         with it\nmigrate: green attempt recorded; not promoted",
         line_of(&revised, "Box::leak")
     );
     assert!(said.contains(&changed), "{said}");
