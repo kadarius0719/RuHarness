@@ -340,7 +340,7 @@ fn ask_for_a_revision_end_to_end() {
              start releasing memory it keeps now.\n\n\
              Keep every output identical. Keep to every rule of the original request. If a rule \
              makes part of this impossible, do as much as the rules allow and say which rule \
-             stopped which part."
+             stopped which part in a comment at the top of src/logic.rs."
         )
     );
     // The request carries the note, with its places, as the guidance.
@@ -651,7 +651,7 @@ fn with_the_memory_grant_kept_memory_is_asked_for_end_to_end() {
              {paragraph}\n\n\
              Keep every output identical. Keep to every rule of the original request. If a rule \
              makes part of this impossible, do as much as the rules allow and say which rule \
-             stopped which part."
+             stopped which part in a comment at the top of src/logic.rs."
         )
     );
     assert!(!note.contains("Leave the way"), "{note}");

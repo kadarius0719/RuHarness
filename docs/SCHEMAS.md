@@ -1716,7 +1716,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   memory exactly as it is: do not start releasing memory it keeps now." (no places), then a
   fixed closing (keep every output identical; keep to every rule of the original request; if
   a rule makes part impossible, do as much as the rules allow and say which rule stopped
-  which part). Always ≤ 2000 bytes and accepted by `note_problem` (past that, the places are
+  which part in a comment at the top of src/logic.rs — since 2026-12-15, as the request's
+  output holds nothing but the two files). Always ≤ 2000 bytes and accepted by `note_problem` (past that, the places are
   left out). Said first: `migrate: revising
   <UNIT>'s Rust from <seed> with a note written from what is worth knowing (<N> bytes)` (a
   `message` event under `--json`, as `--steer-speed`'s line; no event of its own). The resume

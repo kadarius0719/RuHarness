@@ -414,7 +414,7 @@ pub const REVISION_OPENING: &str = "The judge passed this Rust, but it differs f
 pub const REVISION_CLOSING: &str = "Keep every output identical. Keep to every rule of the \
                                     original request. If a rule makes part of this impossible, \
                                     do as much as the rules allow and say which rule stopped \
-                                    which part.";
+                                    which part in a comment at the top of src/logic.rs.";
 
 /// The note `harness migrate <piece> --steer-worth-knowing` gives a model
 /// over the try the piece's Rust in use came from: [`REVISION_OPENING`],
@@ -1168,7 +1168,7 @@ mod tests {
              start releasing memory it keeps now.\n\n\
              Keep every output identical. Keep to every rule of the original request. If a rule \
              makes part of this impossible, do as much as the rules allow and say which rule \
-             stopped which part."
+             stopped which part in a comment at the top of src/logic.rs."
         );
         assert!(!note.contains("Box::leak") && !note.contains("released where"));
         assert_eq!(
@@ -1217,7 +1217,7 @@ mod tests {
                  shared by every thread.\n\n\
                  Keep every output identical. Keep to every rule of the original request. If a \
                  rule makes part of this impossible, do as much as the rules allow and say which \
-                 rule stopped which part."
+                 rule stopped which part in a comment at the top of src/logic.rs."
             )
         );
         assert!(!note.contains("Leave the way"), "{note}");
