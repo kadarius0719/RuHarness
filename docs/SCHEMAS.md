@@ -1189,6 +1189,19 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   original C, so the variables exist with their real values; it must neither define nor name
   them (a header macro that expands to one cannot be used either). Every other unit's request
   is byte for byte what it was (fixture `driver-generate-linked-variables.txt`).
+- *Since 2026-12-15:* **the request asks memory to cross the interface.** For a unit with the
+  memory grant (`grants::memory_grant`: its C calls `malloc`, `calloc`, `realloc`, `free`,
+  `strdup` or `strndup`; never the piece holding `main`, which gets no test program), the
+  generate request and every repair request gain a `[DRIVER MEMORY]` section after
+  `[DRIVER CONTRACT]` and after `[DRIVER FILES]` or `[DRIVER STREAMS]` where the unit has one
+  (before `[LINKED VARIABLES]`). It names the calls found (`grants::memory_calls`, the
+  harness's order) and says the test program, linked with the Rust, is also run under
+  AddressSanitizer (`sanitizers-rust`), so it must release all the unit hands out in every way
+  the header allows, hand in blocks of its own `malloc`, overwrite its copy of what the unit
+  copies, go on using the unit after releasing, and, where the caller can install the
+  allocator, run cases with two static counting functions of its own and print both counts.
+  Every other unit's request is byte for byte what it was (fixture
+  `driver-generate-memory.txt`).
 - *Since 2026-12-09:* **the check before the first question** (`harness_oracle::test_link`,
   never on a resume, a replay or a re-check) links the unit as its driver will be linked,
   with an empty `main`, in `migration/build/<unit>/test-link/` (made fresh). When that fails,

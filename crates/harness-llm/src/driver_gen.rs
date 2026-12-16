@@ -167,6 +167,58 @@ take the unit's own branches. After each call print what the unit returned or bu
 stream and where the stream then stands (ftell, or the bytes still unread), so that a broken \
 copy of the unit that reads too little, too much or in another order prints something else.";
 
+/// The first words of the `[DRIVER MEMORY]` section, before the calls
+/// found ([`harness_core::grants::memory_calls`], in the harness's order).
+const DRIVER_MEMORY_LEAD: &str =
+    "This unit's C takes memory from C's allocator or gives memory back to it (";
+
+/// The `[DRIVER MEMORY]` section body after the calls found: present ONLY
+/// for a unit with the memory grant ([`harness_core::grants::memory_grant`]:
+/// its C calls malloc, free and the like), after `[DRIVER CONTRACT]` and
+/// after `[DRIVER FILES]` or `[DRIVER STREAMS]` where the unit has one. The
+/// judge runs the test program linked with the Rust once more under
+/// AddressSanitizer, and that run sees only what the test program does, so
+/// the test program must make memory cross the unit's interface in every
+/// way its header allows. Every other unit's request is byte for byte what
+/// it was.
+const DRIVER_MEMORY: &str = "\
+), so memory crosses its interface, and this driver is the only check of who releases what. \
+Besides the runs the contract names, it is run under AddressSanitizer linked with the unit's \
+Rust translation, where a block released twice, released while it is still in use, or used \
+after its release stops the run. So make memory cross the interface in every way the unit's \
+headers allow:
+- Release everything the unit hands out, the way its header says the caller releases it. Where \
+the header allows more than one way (a release function of the unit; C's free() for a block \
+the header says comes from malloc), use each way, on cases of their own. Never release a block \
+in a way the header does not allow, and never twice.
+- Where a function of the unit keeps or releases a block the caller hands in (it takes the \
+block over, or it is the unit's own release function), hand it blocks the driver took from \
+malloc (or from the unit's own allocation function, where it has one), and do not touch them \
+afterwards.
+- Where the header says the unit copies what it is handed, overwrite or free the driver's own \
+copy after the call and then print what the unit holds, so that a copy of the unit that kept \
+the caller's pointer prints something else.
+- After releasing, go on using the unit: build and release again, several times over, so that \
+a block given back wrongly is met again later in the run.
+- Where the caller can replace the allocator the unit uses (it installs its own functions), \
+run cases both ways: with C's own allocator, and with two static functions of the driver \
+installed that call malloc and free and count how many blocks were taken and how many were \
+given back. Print both counts after each such case, and once more when everything has been \
+released, so that a copy of the unit that keeps a block, or takes its memory elsewhere, prints \
+something else. Put C's own allocator back the way the header says before the cases that \
+follow. The functions installed are the driver's own: the rule that unit symbols are never \
+passed as callbacks stays.
+- Never print an address, and print nothing that depends on one.";
+
+/// The `[DRIVER MEMORY]` section of a unit with the memory grant, naming
+/// the calls found.
+fn driver_memory_section(memory_calls: &[&str]) -> String {
+    format!(
+        "\n[DRIVER MEMORY]\n{DRIVER_MEMORY_LEAD}{}{DRIVER_MEMORY}\n",
+        memory_calls.join(", ")
+    )
+}
+
 /// The `[LINKED VARIABLES]` words after the list of variables other pieces
 /// define ([`linked_variables_section`]): present ONLY for a unit whose
 /// `uses_variables` is not empty, so every other unit's request is byte for
@@ -339,7 +391,14 @@ pub fn run_driver_generation_checked(
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
     let grant = harness_core::grants::driver_grant(facts, unit);
-    let pinned = pinned_sections(plan, unit, &unit_source, &sources, grant)?;
+    // The memory grant, gated as migrate gates it: never the piece holding
+    // `main` (which `preconditions` refuses here anyway).
+    let memory_calls = if unit.holds_main() {
+        Vec::new()
+    } else {
+        harness_core::grants::memory_calls(facts, unit)
+    };
+    let pinned = pinned_sections(plan, unit, &unit_source, &sources, grant, &memory_calls)?;
     // What the test program is linked with, recorded with the attempt: an
     // answer that none can be written holds only for this link.
     let linked = harness_core::deps::transitive(plan, unit)?
@@ -418,16 +477,18 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 /// The sections every turn shares verbatim: `[UNIT]`, `[ABI CONTRACT]`,
 /// `[C SOURCE]`, `[DRIVER CONTRACT]`, `[DRIVER FILES]` only for a unit
 /// with the file grant and `[DRIVER STREAMS]` only for a unit with the
-/// stream allowance (`grant`), and `[LINKED VARIABLES]` only for a unit
-/// whose C reads variables other pieces define (its `uses_variables`):
-/// each absent, not empty, for every other unit, whose request is byte for
-/// byte what it was.
+/// stream allowance (`grant`), `[DRIVER MEMORY]` only for a unit with the
+/// memory grant (`memory_calls` not empty), and `[LINKED VARIABLES]` only
+/// for a unit whose C reads variables other pieces define (its
+/// `uses_variables`): each absent, not empty, for every other unit, whose
+/// request is byte for byte what it was.
 fn pinned_sections(
     plan: &Plan,
     unit: &Unit,
     unit_source: &str,
     sources: &[SourceFile],
     grant: DriverGrant,
+    memory_calls: &[&str],
 ) -> Result<String, Error> {
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -445,6 +506,9 @@ fn pinned_sections(
         DriverGrant::Streams => {
             out.push_str(&format!("\n[DRIVER STREAMS]\n{DRIVER_STREAMS}\n"));
         }
+    }
+    if !memory_calls.is_empty() {
+        out.push_str(&driver_memory_section(memory_calls));
     }
     if let Some(section) = linked_variables_section(plan, unit) {
         out.push_str(&section);
@@ -1383,6 +1447,141 @@ return 0;\n}\n";
         assert!(!both[0].user.contains("DRIVER STREAMS"));
     }
 
+    /// The fixture's facts with the memory grant: the unit's C calls
+    /// `free` and `malloc` (recorded out of the harness's order) and
+    /// nothing else of C's library.
+    fn memory_facts(fx: &Fx) -> Facts {
+        let call = |to: &str| harness_core::facts::RefRecord {
+            from: "add".into(),
+            file: "src/unit.c".into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved: false,
+        };
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![call("free"), call("malloc")];
+        assert!(harness_core::grants::memory_grant(&facts, fx.unit()));
+        assert_eq!(
+            harness_core::grants::driver_grant(&facts, fx.unit()),
+            DriverGrant::Plain
+        );
+        facts
+    }
+
+    /// The `[DRIVER MEMORY]` section as a unit calling malloc and free gets
+    /// it, the calls named in the harness's order.
+    fn malloc_free_section() -> String {
+        format!("{DRIVER_MEMORY_LEAD}malloc, free{DRIVER_MEMORY}\n")
+    }
+
+    /// A unit with the memory grant gets `[DRIVER MEMORY]` exactly once,
+    /// directly after `[DRIVER CONTRACT]`, with its calls named, in the
+    /// generate request and in every repair, rendered as the committed
+    /// fixture; the system prompt stays the frozen one.
+    #[test]
+    fn a_memory_unit_gets_the_driver_memory_section_after_the_contract() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let fx = fixture("pf-driver-memory");
+        let requests = requests_under(
+            &fx,
+            &memory_facts(&fx),
+            vec![good(), good()],
+            vec![failing_at(Some("driver-build"), "error: x"), green()],
+        );
+        assert_eq!(requests.len(), 2);
+        check_prompt_fixture("driver-generate-memory.txt", &fixture_text(&requests[0]));
+        let body = malloc_free_section();
+        for request in &requests {
+            let user = &request.user;
+            assert_eq!(request.system, DRIVER_SYSTEM_PROMPT);
+            assert_eq!(user.matches("\n[DRIVER MEMORY]\n").count(), 1, "{user}");
+            assert_eq!(user.matches(DRIVER_MEMORY).count(), 1, "{user}");
+            assert!(
+                user.contains(&format!(
+                    "\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n\n[DRIVER MEMORY]\n{body}\n["
+                )),
+                "{user}"
+            );
+            assert_eq!(section(user, "DRIVER MEMORY"), body);
+            for other in ["[DRIVER FILES]", "[DRIVER STREAMS]"] {
+                assert!(!user.contains(other), "{user}");
+            }
+        }
+        assert!(requests[1].user.contains("[EVIDENCE]"));
+    }
+
+    /// A unit with both the file grant and the memory grant gets
+    /// `[DRIVER FILES]`, then `[DRIVER MEMORY]`, each once; a stream unit
+    /// with the memory grant gets `[DRIVER STREAMS]`, then `[DRIVER
+    /// MEMORY]`. A unit without the grant gets none of it (its byte-for-byte
+    /// request is pinned by the digest and fixture tests above).
+    #[test]
+    fn the_driver_memory_section_follows_the_file_or_stream_section() {
+        let body = malloc_free_section();
+        let fx = fixture("driver-files-memory");
+        let mut facts = file_facts(&fx);
+        facts.refs.extend(memory_facts(&fx).refs);
+        let both = requests_under(&fx, &facts, vec![good()], vec![green()]);
+        let user = &both[0].user;
+        assert_eq!(user.matches("\n[DRIVER FILES]\n").count(), 1, "{user}");
+        assert_eq!(user.matches("\n[DRIVER MEMORY]\n").count(), 1, "{user}");
+        assert!(
+            user.contains(&format!(
+                "\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n\n[DRIVER FILES]\n{DRIVER_FILES}\n\n\
+                 [DRIVER MEMORY]\n{body}\n["
+            )),
+            "{user}"
+        );
+
+        let fx = fixture("driver-streams-memory");
+        let mut facts = stream_facts(&fx);
+        facts.refs.extend(memory_facts(&fx).refs);
+        let both = requests_under(&fx, &facts, vec![good()], vec![green()]);
+        let user = &both[0].user;
+        assert!(
+            user.contains(&format!(
+                "\n[DRIVER CONTRACT]\n{DRIVER_CONTRACT}\n\n[DRIVER STREAMS]\n{DRIVER_STREAMS}\n\n\
+                 [DRIVER MEMORY]\n{body}\n["
+            )),
+            "{user}"
+        );
+
+        let fx = fixture("no-driver-memory");
+        assert!(!harness_core::grants::memory_grant(&fx.facts, fx.unit()));
+        let plain = requests_under(&fx, &fx.facts, vec![good()], vec![green()]);
+        assert_eq!(prompt_digest(&plain[0]), PINNED_GENERATE_DIGEST);
+        assert!(!plain[0].user.contains("DRIVER MEMORY"));
+        assert!(!plain[0].user.contains(DRIVER_MEMORY));
+    }
+
+    /// The piece holding `main` never gets a test program, so never the
+    /// section: it is refused before any question is put, whatever its C
+    /// allocates.
+    #[test]
+    fn the_piece_holding_main_is_asked_nothing_whatever_it_allocates() {
+        let mut fx = fixture("driver-memory-main");
+        fx.plan = plan("symbols = [\"add\", \"main\"]\n");
+        let facts = memory_facts(&fx);
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        let judge = FakeJudge::with(vec![green()]);
+        let params = MigrateParams {
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let f = |path: &Path| judge.judge(path);
+        let refused = run_driver_generation(&params, &f, &fx.target, &facts, &fx.plan, fx.unit());
+        assert!(matches!(refused, Err(Error::InvalidPlan(_))), "{refused:?}");
+        assert!(seen.borrow().is_empty());
+    }
+
     /// A unit whose C holds a constant table the harness carries: the test
     /// program's request shows the table without its values (the same rule
     /// as the migrate request), and has no `[TABLES]` section: the marker is
@@ -1448,6 +1647,8 @@ return 0;\n}\n";
             ("DRIVER_CONTRACT", DRIVER_CONTRACT),
             ("DRIVER_FILES", DRIVER_FILES),
             ("DRIVER_STREAMS", DRIVER_STREAMS),
+            ("DRIVER_MEMORY_LEAD", DRIVER_MEMORY_LEAD),
+            ("DRIVER_MEMORY", DRIVER_MEMORY),
             ("LINKED_VARIABLES", LINKED_VARIABLES),
             ("GENERATE_TASK", GENERATE_TASK),
             ("DRIVER_REPAIR_TASK", DRIVER_REPAIR_TASK),
