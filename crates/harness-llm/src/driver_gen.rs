@@ -203,11 +203,17 @@ a block given back wrongly is met again later in the run.
 - Where the caller can replace the allocator the unit uses (it installs its own functions), \
 run cases both ways: with C's own allocator, and with two static functions of the driver \
 installed that call malloc and free and count how many blocks were taken, how many bytes were \
-asked for in all, and how many blocks were given back. Print the counts after each such case, \
-and once more when everything has been released, so that a copy of the unit that keeps a \
-block, asks for another size, or takes its memory elsewhere, prints something else. Put C's own allocator back the way the header says before the cases that \
-follow. The functions installed are the driver's own: the rule that unit symbols are never \
-passed as callbacks stays.
+asked for in all, how many blocks were given back, and how many times the release function \
+was called with a null pointer. Print the counts after each such case, and once more when \
+everything has been released, so that a copy of the unit that keeps a block, asks for another \
+size, or takes its memory elsewhere, prints something else. On further cases of their own, \
+make the installed allocation function return NULL at its Nth call and work again afterwards, \
+for several N within what the case allocates, and print what the unit returns and the counts \
+each time: the unit's out-of-memory paths then run, and a copy of the unit that gives back \
+other blocks on them prints something else. Never make a call fail whose result the unit's \
+source does not check. Put C's own allocator back (the way the header says, or the unit's \
+source shows) before the cases that follow. The functions installed are the driver's own: the \
+rule that unit symbols are never passed as callbacks stays.
 - Never print an address, and print nothing that depends on one.";
 
 /// The `[DRIVER MEMORY]` section of a unit with the memory grant, naming
