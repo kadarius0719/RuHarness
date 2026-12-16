@@ -625,14 +625,16 @@ Who releases what:
 the C's size, which is given back where it drops. If the caller can see the allocator's calls \
 (it installed the functions), every allocation the C makes through them is a cmem::Block from \
 the same cmem::Allocator, in the C's order. Hand a Block out with into_raw where the C returns \
-it, or into_text where the C stores it in a struct as a string. C's realloc is Block::resize.
+it, or into_text where the C stores it in a struct as a string. C's realloc is \
+Block::resize, which works only on a block from C's own allocator.
 - A struct the C allocates and hands out is cmem::place(value, allocator); its char * fields \
 are Cell<cmem::CText>. A caller's string that the C keeps arrives in src/ffi.rs as \
 CText::from_raw(p).
 - src/logic.rs never itself releases memory it reached through the C side (a placed struct, a \
-string in it, a pointer the caller passes in to be freed). Each pub fn that would returns \
-(value, cmem::Released), listing those blocks in the order the C frees them, and its wrapper \
-in src/ffi.rs returns cmem::finish(logic::f(...)). For this unit that lifts two rules: a \
+string in it, a pointer the caller passes in to be freed). Each pub fn that would release \
+such memory returns (value, cmem::Released), listing those blocks in the order the C frees \
+them, and its wrapper in src/ffi.rs returns cmem::finish(logic::f(...)). For this unit that \
+lifts two rules: a \
 wrapper may call cmem::finish around its one call into crate::logic and convert a C string \
 with CText::from_raw, and a pub fn of src/logic.rs may return such a pair. The one exception: \
 where the C frees a string field and then allocates again within the same call, use \
