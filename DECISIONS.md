@@ -6808,6 +6808,34 @@ than the C on this loop, with nothing kept and every release where the C makes i
 One oddity, not a fault: it takes one 64-byte block once per process and keeps it
 (most likely the system lock behind a Rust `Mutex`, made at its first use).
 
-**Revisit when** a test program written under the new rule has been run against the
-answer that skips a `free(NULL)` (it must differ) and the ones that do not.
+**The test program under the new rule, written by a model and run (the same day).**
+A stand-in wrote cJSON's test program from the tool's request (`cjson-mem`, try
+`d-67c249b7a487`, 897 lines; my brief warned it of calls whose cost grows fast, which
+is more than the request says). The tool passed it against the C on the first turn.
+It counts releases of a null pointer and makes the allocator fail at every Nth call
+of two scenarios. Outside (`cjson-memproof`, "Round 8"):
+
+| Linked with | Output against the C's | Memory checker |
+|---|---|---|
+| the answer that skips a `free(NULL)` after a failed grow | 8 count lines differ (`nullfree=1` for the C, `0` for it) | clean |
+| the first version's answer that makes the call | identical | clean |
+| the second version's answer | identical | clean |
+
+So the fault the earlier test program could not see is now seen, by the counts
+alone, and the two right answers are not disturbed. The very first Rust of cJSON
+(before the module) also prints the C's output under this program, though it failed
+the one before it on values the caller allocated: this program's cases of that kind
+do not reach what the other one's did. NOT LOOKED INTO; a test program is one
+model's choice of cases, and two of them see more than one.
+
+What this stand-in said the request leaves open (not acted on): a symbol it must
+call that no header declares has to be declared in the program, against "everything
+except main is static"; whether a failed request counts in the bytes asked for;
+which ways of releasing are allowed for a block from the unit's own allocation
+function while hooks are installed; who owns the text of a string reference; and
+that the reply limit pulls against the coverage asked for (897 lines was what fit).
+
+**Revisit when** a piece whose out-of-memory paths differ from cJSON's meets the
+rule (cmark aborts instead of returning NULL), or a test program under it cannot
+be made to fit the reply limit.
 

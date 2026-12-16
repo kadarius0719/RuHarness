@@ -2120,12 +2120,12 @@ The session rehearsed the loading on scratch copies, by command and in the headl
   the trace is the C's call for call, peak 176 / 442 MiB after 20 / 100 documents
   (C 159 / 428; the first version's answer 231 / 651), 0.95 times the C's time
   (the first version's answer 1.32);
-  (3) RUNNING: a new test program for cJSON in `cjson-mem` (`gen-driver u-cJSON
-  --retry`, request `driver-traces/208ae599`; my brief warned of calls whose
-  cost grows fast, also beyond the request): when it reports, re-run the same
-  command, then have the experimenter run it against `mem` (which skips a
-  `free(NULL)` on an out-of-memory path: it must now differ), `mem2` and `mem3`
-  (must not).
+  (3) DONE: a new test program for cJSON in `cjson-mem`, try `d-67c249b7a487`
+  (897 lines, not promoted), green against the C on the first turn; outside
+  ("Round 8", in DECISIONS) the answer that skips a `free(NULL)` now prints
+  `nullfree=0` where the C prints 1 on 8 lines, and the two right answers print
+  the C's output exactly, memory checker clean. ALL THREE PROOFS ARE IN: the
+  second version goes to main when gate `m3` is clean.
   THE REVIEW THE PERSON ASKED FOR IS IN (2026-12-16; a Fable lead, seven Opus
   readers, no builds): `docs/reviews/2026-12-16-where-we-stand.md` (local commit
   8155b878; its top half page was given to the person). ITS EIGHT MAIN POINTS:
