@@ -6923,5 +6923,47 @@ the request alone; the brief added nothing beyond "answer this request"):
 turn's test program again, and waited its full 120 seconds again, before it took the answer.
 A resumed hand-off should not pay an earlier turn's time-out twice (an open item).
 
+**Two more changes from the review, the same day:**
+
+- **A translation whose reply cannot fit the reply limit is refused before it is sent**
+  (`harness-cli/src/reply_size.rs`; the "make it faster" check shares its counting). The
+  piece's Rust is estimated from its own C files, headers left out: 1.0 to 1.7 times the
+  characters (the accepted pieces of a real project), a token 3 to 4 characters. When even
+  the fewest tokens are over `max_tokens`, nothing is sent or recorded and the message
+  gives the size, the limit, the setting, the file and a value that fits (the most, rounded
+  up to a multiple of 4,096, at most 65,536), or says the piece is too large for any reply
+  with a limit. When only the most are over, one warning line and the run goes on. Never
+  for the hand-off, a replay, or a "make it faster" try (its own check). A reply that was
+  cut short now adds one line: the setting, the file, twice the limit. *Found:*
+  `max_tokens` is part of a request's key (the key is a digest of the whole request) and of
+  what a replay compares, so a new default would make every recorded try read as "changed
+  since" and orphan every waiting hand-off. *Decided:* the default stays 8,192; the message
+  is the fix. *Turned down:* a larger default (a model whose own ceiling is lower refuses
+  the request outright).
+- **A test program is checked in full once, not twice** (`check_in_place_timed`,
+  `harness-oracle/src/validate.rs`). The second full pass, where the test program now
+  lives, existed since September with no written reason. The one thing it protects, found
+  by reading and then shown by a test: `#include "unit.h"` is looked up first in the
+  folder of the file that includes it, so a header of that name beside the test program
+  changes the build there and nowhere else. The short check: the same bytes; every input
+  recomputed as the record carries it; no name a quoted `#include` of the test program
+  spells exists beside it; the first three checks run there and equal the earlier ones;
+  the -O2 program run once prints and leaves exactly the pinned run; the object is byte for
+  byte the one checked. Then the first pass's record is stored. Anything else is the full
+  validation, as before, with the same roll-back. zopfli, one piece: 8.3 s down to 0.4 s.
+  *Sent back once:* the builder's first version compared the -O2 object and output only; a
+  header that changes only the -O0 build (`#ifndef __OPTIMIZE__`) left both identical while
+  the full check went red at `opt-levels`. Hence the rule about names beside it.
+  *Found, not fixed:* a trial change that reads past an array is caught on one run and not
+  on the next (zopfli: 18 of 19, then 17 of 19), so the two passes could store different
+  records, and a count near the pass mark could flip (an open item).
+- **The trial changes on several cores: read, not built.** They are independent (own
+  folder each, shared inputs read-only, results taken in sample order). It needs results
+  gathered by index, a worker pool (the pattern of `inputs_check::run_all`), and the runner
+  usable from several threads. The risk is a false catch: under load a survivor near the
+  3-second mark passes the 10-second limit and counts as caught, which weakens the gate.
+  *Decided for when it is built:* at most half the cores, and a trial change that timed
+  out is run again alone before it counts.
+
 **Revisit when** a run on a C program of a few hundred files has printed its times (which of
 the review's scaling points are real).

@@ -21,41 +21,31 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 - **The review of 2026-12-16** (`docs/reviews/2026-12-16-where-we-stand.md`, asked for by the
   person; its top half page was given to them) IS THE PLAN: its section "What I would do first".
   The list below is that order, with what is already done taken out.
-- Tests on main (gate `m3`): core 409, llm 341, oracle 631, cli 206, tui 894, mcp 99.
+- **Built from the review on 2026-12-16** (`DECISIONS.md`, last entry): build
+  folders freed at accept; seconds beside each check; `doctor` says who writes the Rust; the
+  request's missing sentences, proved by a model on cmark and cJSON; test programs print
+  line by line; a reply that cannot fit the limit is refused before it is sent; a test
+  program is checked in full once (zopfli: 8.3 s down to 0.4 s for the second check).
+- THE LAST TWO ARE LOCAL (1d4f8ff7, 983b3703, c28a9c6d) until gate `q2` is read
+  (`target/gates/q2.log`, started 13:02): push when every line is clean.
+- Tests on main (gate `q1`): core 419, llm 348, oracle 635, cli 210, tui 894, mcp 99.
 
 ## Next, in order
 
-BUILT 2026-12-16 FROM THE REVIEW, LOCAL (02ff3eff to 6be2a88e's pick; `DECISIONS.md`, last
-entry): build folders freed at accept; seconds beside each check; `doctor` says who writes
-the Rust, the hints, "Without Claude Code"; the request's missing sentences; test programs
-print line by line. Gate `q1` (`devtools/gates.sh`, all six crates, log `target/gates/q1.log`)
-was running at 10:00: PUSH WHEN CLEAN, then step 1. STEPS 3 AND 4 ARE AT OPUS BUILDERS (own
-worktrees, from 6286808f): read the diff, cherry-pick, gate, push.
-
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **Prove the request's new sentences**, each by an Opus stand-in from the request alone
-   (`migrate`/`gen-driver … --retry --no-promote` on the scratch copies below): cmark's
-   `u-cmark` (expect `std::process::abort()` and private callbacks in `ffi.rs`, green), and a
-   cJSON test program (expect a plain declaration of `cJSON_Duplicate_rec`, green).
-3. **The reply limit** (review, section 3a): before a first translation goes to a LIVE
-   provider, estimate the reply from the C's size (the fit check exists for "make it faster":
-   `answer_fits`, `harness-cli/src/speed.rs`); refuse before sending when it cannot fit, naming
-   the setting and a value that would; say in the plan when a piece is too large for any
-   reply. Do not change the default (8,192) or any request's bytes before reading how
-   `max_tokens` enters a request's key. Never on the hand-off, which has no limit.
-4. **The test program validated once**: `gen-driver` validates the candidate in full, then
-   again where it now lives (measured 6.6 s + 5.7 s on zopfli, 26 s + 28 s on cmark; 80 % is
-   the trial changes). Decide what the second pass must still do (build, run, compare with
-   the pinned output) and drop the rest. Then the trial changes on several cores.
-5. **The cockpit's half of the stranger's path** (review, section 1; drawn screens to read):
+2. **The cockpit's half of the stranger's path** (review, section 1; drawn screens to read):
    four "Next" lines with nothing to press (`next.rs`); three pieces failing in a row names
    no check-up; the build question asked even when the first map links; "the model's answer
-   was cut short" offers no way out; the card's command carrying the cockpit's provider.
-6. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
+   was cut short" offers no way out (the command line now names the setting and a value:
+   `reply_size.rs`); the card's command carrying the cockpit's provider.
+3. **The trial changes on several cores** (80 % of a test program's check; decided in
+   `DECISIONS.md`, last entry: half the cores at most, results by index, a trial change that
+   timed out is run again alone before it counts).
+4. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
    ASK FIRST). Before it, two changes the code already shows: pass the loaded plan when
    reading the state; keep the all-C program between checks (it is built twice per check).
-7. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
+5. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
    matches as shared constants; one rule for "has the C changed since the scan" (two copies
    disagree today); typed messages for the three lines that matter; the tests out of
    `view.rs`. And the briefing: a page "what the program is today", the never-built parts out.
@@ -109,7 +99,13 @@ Left alone on purpose (the review says why): checking pieces side by side, split
     allocation), unverified: check against lz4's source and report upstream if real.
 12. 2026-11-27. While the chat's answer sits in the review dialog the piece says "waiting for
     your answer"; "review the chat's answer" would be exact.
-13. Linux: the test job has been red since September. A decision for the person, not a task.
+13. 2026-12-16. Answering the second turn of a hand-off judges the first turn's answer again:
+    a first turn that timed out costs its 120 seconds again on every resume.
+14. 2026-12-16. A trial change that reads past an array is caught on one run and not on the
+    next (zopfli, `BoundaryPMFinal`): a count near the pass mark could flip.
+15. 2026-12-16. The Rust request shows `&raw const` only (a stand-in needed `&raw mut`), and
+    does not say that a callback that is also a wrapper follows both sentences.
+16. Linux: the test job has been red since September. A decision for the person, not a task.
 
 ## Working here
 
