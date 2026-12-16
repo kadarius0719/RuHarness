@@ -130,7 +130,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-13 — **The program's start in Rust: the design** — the piece holding `main` becomes a piece like any other whose crate is the program and whose judge is the whole program; what the harness owns, what the model writes, when it may move, and what is left
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
-- 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are.
+- 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -6613,3 +6613,64 @@ and its time beside the C.
 
 **Revisit when** (e) has run: if a model cannot produce a correct cJSON from the
 `[MEMORY]` section alone, the section is what to change first, not the module.
+
+### The proof with the tool's own request, the same evening
+
+Run on a scratch copy of cJSON (`cjson-mem`) with the build of that evening. `harness
+migrate u-cJSON --from <the accepted try> --steer "<a hand note in the words the offer
+now uses>"` wrote a 223 KB request holding `[MEMORY]`; an Opus stand-in answered it
+from the request alone, without compiling anything. **Green on the first turn**: every
+check, `sanitizers-rust` included ("asan+ubsan clean with the Rust linked"); 2,779 lines
+of `logic.rs` with no `unsafe`; no `Box::leak`, no address table, no `thread_local!`.
+
+Checked from outside the tool afterwards (`cjson-memproof/`, `scripts/all.sh`,
+`results/summary.txt`; no `leaks`, no debugger):
+
+| | C | the first Rust | the new Rust |
+|---|---|---|---|
+| cJSON's own cases that can run against a separate library (97) and cJSON_Utils (10), 20 runs | all pass | all pass | all pass |
+| a printed string freed with plain `free()`, 2,000,000 rounds | right | right | right |
+| 8 threads, text right; time | 0.060 s | 0.048 s | 0.060 s |
+| blocks outstanding after 20 documents of 200,000 items (counting functions installed) | 0 | 0 | 0 |
+| memory still taken after the same without installed functions | about the input | about 96 MB more | about the input |
+| time, one thread, parse and print | 1 | 2.04 times | 1.27 times |
+| AddressSanitizer on its own tests | clean | clean | clean |
+
+**What is not clean, said as it is.** (1) Not call for call on one path: when growing
+the print buffer fails in `cJSON_PrintBuffered`, the C calls the caller's free
+function once more with a null pointer and the Rust does not (4 lines of a
+19,760-allocation trace; harmless for any correct free function). The tool's test
+program does not walk that path, so the judge could not see it. (2) The process is
+larger: after 20 large documents its peak is 1.46 times the C's (230 against 158 MiB),
+although nothing is kept. Two guesses were measured and ruled out (taking new blocks
+with `calloc` in place of writing zeros: no change; growing by a new block and a copy:
+10 MiB less after 20 documents, 7 MiB more after one), so the module's code stayed as
+it was. The cause is not known; the likeliest remaining one is the many short-lived
+copies the model's `logic.rs` makes when it reads a C string (`CText::to_vec`).
+
+**What the stand-in had to guess, and what was changed for it.** That `Allocator` and
+`CText` are `Copy`; whether a block of 0 bytes may be asked for; what `into_text` does
+to a block; whether `from_raw` takes a null pointer: the items' first lines now say
+each. The revision note told the model to "say which rule stopped which part" while
+the output format forbids any prose: the note now says where (a comment at the top of
+`src/logic.rs`).
+
+**Built the same evening, after it.** (a) the offer: kept memory can be asked for on a
+piece with the grant (`worth_knowing::memory_granted`), with its cost said before and
+after ("the compiler cannot check that each release is right; the judge runs the test
+program under a memory checker with the new Rust linked, which sees what that program
+does and no more"); the old caution is said only when the new try holds no module.
+(b) the test program: `[DRIVER MEMORY]` for a granted piece (release every way the
+header allows, hand in malloc'd blocks, go on using the piece after releasing, and
+where the caller can install its own functions count blocks and bytes with them).
+
+**Still open.** A test program that makes an installed function FAIL at its Nth call
+would walk the out-of-memory paths (finding (1) lives there); not asked for yet,
+because no generated test program has been read under the new section. The on-screen
+line for a piece whose Rust uses the module ((c) above). Whether the tool should
+measure a program's memory beside its time, so that finding (2) reaches the user as a
+trade-off the way a slow workload does.
+
+**Revisit when** a second library has been through it (cmark's `u-cmark` is the next
+piece with the grant), or a generated test program under `[DRIVER MEMORY]` has been
+read.
