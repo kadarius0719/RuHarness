@@ -684,7 +684,7 @@ harness 0.1.0
 harness doctor
 ```
 
-**You should see** nine lines starting `doctor:`. The first five start `doctor: ok —`, and the last one is:
+**You should see** ten lines starting `doctor:`. The first five start `doctor: ok —`, the line before the last says who writes the Rust, and the last one is:
 
 ```text
 doctor: this computer is ready to migrate a C program
@@ -698,6 +698,7 @@ doctor: this computer is ready to migrate a C program
 |---|---|
 | `harness not found` (or the same for the other two) | Run `source "$HOME/.cargo/env"`, or open a new Terminal window and run `cd ~/code/RuHarness`. Then run these boxes again. If it is still missing, redo Step 0.19. |
 | a line starting `doctor: MISSING —` | The line says what to install. Do that, then run `harness doctor` again. |
+| the last line says `nothing here can write the Rust yet` | The tools are there, but no model is set up. The line names the three ways; [Without Claude Code](topics/models.md#without-claude-code) explains them. This guide's own steps still work: they use answers written for you. |
 | `error: unrecognized subcommand 'doctor'` | Your `harness` is older than this guide. Redo Steps 0.17–0.19. |
 
 Whenever you update RuHarness later, run Step 0.19 again (Part 10, "After updating RuHarness", gives the order). If you skip that, the cockpit keeps using the old `harness`.
@@ -1911,7 +1912,7 @@ plan: unit u-encode: added (pending)
 plan: unit u-version: added (pending)
 plan: unit u-lzg: added (pending)
 plan: execution order: u-checksum -> u-decode -> u-encode -> u-version -> u-lzg
-plan: next, write the first unit's differential driver: `harness gen-driver u-checksum --target targets/lzg`
+plan: next, make the first piece's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
 ```
 
 The last line suggests the next step for the first unit; this guide does it in Part 3.
@@ -1927,7 +1928,7 @@ harness plan --target targets/lzg
 ```text
 plan: no changes (5 units)
 plan: execution order: u-checksum -> u-decode -> u-encode -> u-version -> u-lzg
-plan: next, write the first unit's differential driver: `harness gen-driver u-checksum --target targets/lzg`
+plan: next, make the first piece's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The harness wrote `migration/plan.toml`, with one unit for each `.c` file that defines at least one public function. The last line's "differential driver" is the test program of Part 3, whose output is compared between the C and the Rust. Every unit starts as `pending`. The order is a safe order, not a to-do list: Step 2.6 shows which units can actually move.
@@ -6659,7 +6660,7 @@ plan: unit u-encode: added (pending)
 plan: unit u-version: added (pending)
 plan: unit u-lzg: added (pending)
 plan: execution order: u-checksum -> u-encode -> u-version -> u-lzg
-plan: next, write the first unit's differential driver: `harness gen-driver u-checksum --tool t-lzg`
+plan: next, make the first piece's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The harness read the tool's C and cut it into four units, as Part 2 did for `targets/lzg`. There is no `u-decode`: the compressor does not use the decoder. This part takes `u-version`, the smallest unit, instead of the suggested `u-checksum`.
@@ -6916,7 +6917,7 @@ migrate: u-version promoted and verified — status set to verified
 |---|---|
 | a new `awaiting response:` line | As in Step 12.12: same `--model` word both times; redo from the `REQ=` box. |
 | `-> RED` | The answer file was changed while pasting. Paste the `cat >` box again, then redo from the `REQ=` box. |
-| `migrate` refuses: `… its generated driver's validation is …` | Step 12.12 did not end GREEN: redo Steps 12.7–12.12. |
+| `migrate` refuses: `… its test program's check is …` | Step 12.12 did not end GREEN: redo Steps 12.7–12.12. |
 
 #### Step 12.14 — Verify, run the program as Part 6 does, and save
 
@@ -7156,7 +7157,7 @@ harness plan --tool t-lzg
 ```text
 plan: unit u-version: source changed (hash updated)
 plan: execution order: u-checksum -> u-encode -> u-version -> u-lzg
-plan: next, write the first unit's differential driver: `harness gen-driver u-checksum --tool t-lzg`
+plan: next, make the first piece's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The plan records `u-version`'s new fingerprint ("hash"): its C is now the C of today.
@@ -7662,7 +7663,7 @@ In Part 12 the paths and the flag differ from Parts 1–11: where a row says `ta
 | `gen-driver` ends RED (exit 10) | The driver failed validation on every turn. | Run ["List why a driver failed"](#list-why-a-driver-failed) below. (A `driver-build` failure often means the include edit of Step 1.5 is missing.) |
 | `error: mutation: <number> site(s) but none of the <number> sampled mutant(s) compiled — a harness limitation …` | The harness could not build its planted bugs. This is not your driver's fault. | Follow ["If the harness cannot build its planted bugs"](#if-the-harness-cannot-build-its-planted-bugs) below. |
 | `migrate` refuses: `… has no test program yet …` | The unit has no validated driver yet. | Run `harness gen-driver` for the unit first (Part 3, from Step 3.1), or choose Make the test program in the cockpit. |
-| `migrate` refuses: ``… its generated driver's validation is `failed` …`` (or `stale`, or `missing`) | The driver's validation is not a fresh GREEN. | `harness gen-driver u-checksum --target targets/lzg --model guide-written` (for u-version, change the name; Part 12: `harness gen-driver u-version --tool t-lzg --model guide-written`). |
+| `migrate` refuses: ``… its test program's check is `failed` …`` (or `stale`, or `missing`) | The driver's validation is not a fresh GREEN. | `harness gen-driver u-checksum --target targets/lzg --model guide-written` (for u-version, change the name; Part 12: `harness gen-driver u-version --tool t-lzg --model guide-written`). |
 
 ### The chat (Part 4)
 
