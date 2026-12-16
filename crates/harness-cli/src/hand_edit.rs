@@ -433,6 +433,114 @@ mod tests {
         std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
     }
 
+    /// A unit with the memory grant: an edit made on a crate recorded
+    /// before the grant (its `lib.rs` without the `mod cmem;` line, no
+    /// `cmem.rs`) is accepted and keeps that shape; one made on a new crate
+    /// (the line, and a `cmem.rs` of any content, never taken) gets the
+    /// module; with both grants and tables, each line in its place. Without
+    /// the grant, a `cmem.rs` or the line is refused as before.
+    #[test]
+    fn a_memory_units_edit_keeps_the_shape_of_its_crate() {
+        let memory = Grants {
+            file: false,
+            memory: true,
+        };
+        let old_lib = harness_llm::candidate_lib_rs(false, false, false);
+        let new_lib = harness_llm::candidate_lib_rs(false, true, false);
+        let two = [("logic.rs", "x"), ("ffi.rs", "y")];
+        let cases: [(&str, Vec<(&str, &str)>, EditEntries); 5] = [
+            ("two-files", two.to_vec(), EditEntries::default()),
+            (
+                "old-crate",
+                [two.as_slice(), &[("lib.rs", old_lib.as_str())]].concat(),
+                EditEntries {
+                    without_cmem: true,
+                    ..EditEntries::default()
+                },
+            ),
+            (
+                "new-crate",
+                [
+                    two.as_slice(),
+                    &[
+                        ("lib.rs", new_lib.as_str()),
+                        ("cmem.rs", harness_llm::CMEM_RS),
+                    ],
+                ]
+                .concat(),
+                EditEntries::default(),
+            ),
+            (
+                "edited-module",
+                [
+                    two.as_slice(),
+                    &[
+                        ("lib.rs", new_lib.as_str()),
+                        ("cmem.rs", "pub fn mine() {}\n"),
+                    ],
+                ]
+                .concat(),
+                EditEntries {
+                    cmem_differs: true,
+                    ..EditEntries::default()
+                },
+            ),
+            (
+                "module-only",
+                [two.as_slice(), &[("cmem.rs", harness_llm::CMEM_RS)]].concat(),
+                EditEntries::default(),
+            ),
+        ];
+        for (name, files, want) in cases {
+            let src = edit_src(name, &files);
+            assert_eq!(
+                check_entries(&src, memory, None, false).unwrap(),
+                want,
+                "{name}"
+            );
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+
+        // Both grants and a carried table: every harness text is accepted,
+        // the old one says so.
+        let tables = table_text();
+        let both = Grants {
+            file: true,
+            memory: true,
+        };
+        for (cmem, tables_line) in [(false, false), (false, true), (true, false), (true, true)] {
+            let lib = harness_llm::candidate_lib_rs(true, cmem, tables_line);
+            let src = edit_src("both", &[("lib.rs", lib.as_str())]);
+            assert_eq!(
+                check_entries(&src, both, Some(&tables), false)
+                    .unwrap()
+                    .without_cmem,
+                !cmem,
+                "{lib}"
+            );
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+
+        // Without the grant: the line and the module are refused.
+        let plain = Grants::default();
+        let src = edit_src("plain-lib", &[("lib.rs", new_lib.as_str())]);
+        let err = check_entries(&src, plain, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("src/lib.rs differs"), "{err}");
+        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        let src = edit_src("plain-cmem", &[("cmem.rs", harness_llm::CMEM_RS)]);
+        let err = check_entries(&src, plain, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("src/cmem.rs is not accepted"), "{err}");
+        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        // The piece holding `main` has no lib.rs and no module.
+        let src = edit_src("program-cmem", &[("cmem.rs", harness_llm::CMEM_RS)]);
+        assert!(check_entries(&src, memory, None, true).is_err());
+        std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+    }
+
     /// Every other file is still refused: one the edit adds, a `sys.rs` in
     /// a crate without the grant, a changed `lib.rs`.
     #[test]

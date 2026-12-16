@@ -103,7 +103,10 @@ fn memory_target(root: &Path) -> (TargetContext, Unit) {
         &crate_dir.join("src/lib.rs"),
         &harness_llm::candidate_lib_rs(false, true, false),
     );
-    write(&crate_dir.join(harness_llm::CMEM_PATH), harness_llm::CMEM_RS);
+    write(
+        &crate_dir.join(harness_llm::CMEM_PATH),
+        harness_llm::CMEM_RS,
+    );
     write(&crate_dir.join("src/logic.rs"), LOGIC_RS);
     write(&crate_dir.join("src/ffi.rs"), FFI_RS);
 
