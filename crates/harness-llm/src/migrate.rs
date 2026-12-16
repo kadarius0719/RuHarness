@@ -627,16 +627,25 @@ the C's size, which is given back where it drops. If the caller can see the allo
 the same cmem::Allocator, in the C's order. Hand a Block out with into_raw where the C returns \
 it, or into_text where the C stores it in a struct as a string. C's realloc is \
 Block::resize, which works only on a block from C's own allocator.
+- Where the C passes a pointer its caller hands in straight to realloc, without knowing the \
+block's size (a wrapper such as xrealloc), its wrapper in src/ffi.rs calls \
+cmem::resize_raw(p, len) itself, beside its one call into crate::logic. A pointer handed in to \
+be freed is still listed in a cmem::Released of one block, which takes no memory. Where the C \
+stores C's own malloc or free in a table of functions, the table holds cmem::C_MALLOC or \
+cmem::C_FREE.
 - A struct the C allocates and hands out is cmem::place(value, allocator); its char * fields \
 are Cell<cmem::CText>. A caller's string that the C keeps arrives in src/ffi.rs as \
 CText::from_raw(p).
+- Reading a C string: CText::len and CText::eq_bytes copy nothing, and \
+CText::read_into(&mut buf) reads many strings through one Vec; CText::to_vec takes a new Vec \
+each time, so keep it out of loops over many items.
 - src/logic.rs never itself releases memory it reached through the C side (a placed struct, a \
 string in it, a pointer the caller passes in to be freed). Each pub fn that would release \
 such memory returns (value, cmem::Released), listing those blocks in the order the C frees \
 them, and its wrapper in src/ffi.rs returns cmem::finish(logic::f(...)). For this unit that \
-lifts two rules: a \
-wrapper may call cmem::finish around its one call into crate::logic and convert a C string \
-with CText::from_raw, and a pub fn of src/logic.rs may return such a pair. The one exception: \
+lifts two rules: a wrapper may call cmem::finish around its one call into crate::logic, call \
+cmem::resize_raw beside it, and convert a C string with CText::from_raw, and a pub fn of \
+src/logic.rs may return such a pair. The one exception: \
 where the C frees a string field and then allocates again within the same call, use \
 cmem::release_text(&field, allocator) at that place.
 - Never list a block twice. Never list one the C side still holds afterwards (null the field \
@@ -644,6 +653,8 @@ or unlink the item first, as the C does). Never list memory the C does not free 
 caller still owns).
 - Where the caller can replace the allocator, keep it as one cmem::Allocator for the whole \
 process, in a static behind std::sync::RwLock, never thread_local!.
+- Reach C's allocator through cmem only: never std::alloc, core::alloc or alloc::alloc (System, \
+GlobalAlloc, Layout), which is Rust's allocator.
 The harness writes src/cmem.rs and src/lib.rs (which declares `mod cmem;`) for this unit: \
 never emit them, and never define a module named cmem.";
 
@@ -1717,6 +1728,7 @@ impl Stage for MigrateStage<'_> {
         }
         if cmem {
             violations.extend(emission::cmem_module_hits(logic, ffi));
+            violations.extend(emission::rust_allocator_hits(logic, ffi));
         }
         violations.splice(0..0, harness_files);
         if !violations.is_empty() {
@@ -2960,10 +2972,22 @@ fn recorded_sys_rs(recorded_candidate: Option<&Path>) -> String {
 
 /// The digests (`hash::bytes_hash`) of every text the harness wrote as
 /// `src/cmem.rs` before the current [`CMEM_RS`], oldest first: an attempt
-/// recorded under one of them is replayed on it. Empty while the first
-/// module is the current one; add the outgoing text's digest here whenever
-/// [`CMEM_RS`] changes.
-const PAST_CMEM_RS_DIGESTS: &[&str] = &[];
+/// recorded under one of them is replayed on it. Add the outgoing text's
+/// digest here whenever [`CMEM_RS`] changes.
+const PAST_CMEM_RS_DIGESTS: &[&str] = &[
+    // 2026-12-15, the first module: one growing list in `Released`, and
+    // without `C_MALLOC`, `C_FREE`, `resize_raw`, `CText::len`,
+    // `CText::eq_bytes` and `CText::read_into`.
+    "blake3:20c953601787e4227cdc088d891e15f70071112bf3f461a40ed1783e84b296d0",
+];
+
+/// Whether `text` is a `src/cmem.rs` the harness wrote: the current
+/// [`CMEM_RS`] or a text before it ([`PAST_CMEM_RS_DIGESTS`]). A crate
+/// holding an older text holds the harness's module, not one edited by
+/// hand.
+pub fn is_harness_cmem_rs(text: &str) -> bool {
+    text == CMEM_RS || PAST_CMEM_RS_DIGESTS.contains(&hash::bytes_hash(text.as_bytes()).as_str())
+}
 
 /// [`recorded_sys_rs`] for the module over C's allocator: the attempt's own
 /// `src/cmem.rs` when it is a text the harness wrote before (its digest is
@@ -9645,6 +9669,49 @@ int add(int a, int b) { return a + b; }\n";
         assert!(!emission::emits_sys_file(&block("src/cmem.rs", "")));
     }
 
+    /// A memory unit's reply that reaches Rust's allocator is refused in
+    /// words and repaired: the repair request carries them. A unit without
+    /// the grant is not screened for it.
+    #[test]
+    fn a_memory_units_reply_reaching_rusts_allocator_is_refused() {
+        let fx = fixture("memory-rust-alloc");
+        let facts = memory_facts(&fx);
+        let ffi = format!("use std::alloc::{{GlobalAlloc, Layout, System}};\n{FFI}");
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &facts,
+            vec![reply(emit(LOGIC, &ffi)), good()],
+            vec![green()],
+            1,
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!(
+            results(&outcome.record),
+            [("translate", "check"), ("repair", "green")]
+        );
+        let evidence = section(&requests[1].user, "EVIDENCE");
+        assert!(
+            evidence.contains(
+                "- src/ffi.rs: `std::alloc` — this unit reaches C's allocator through \
+                 crate::cmem only (cmem::resize_raw for a pointer the caller hands in to be \
+                 resized, cmem::Released for one to be freed)\n"
+            ),
+            "{evidence}"
+        );
+        assert_eq!(fake.calls.borrow().len(), 1, "only the repair was built");
+
+        // Without the grant: accepted as it always was.
+        let plain = fixture("memory-rust-alloc-plain");
+        let (outcome, _, _) = run_under(
+            &plain,
+            &plain.facts,
+            vec![reply(emit(LOGIC, &ffi))],
+            vec![green()],
+            0,
+        );
+        assert_eq!(results(&outcome.unwrap().record), [("translate", "green")]);
+    }
+
     /// The piece holding `main` never has the memory grant, as it never has
     /// the file grant: its request has no `[MEMORY]` and its crate no module.
     #[test]
@@ -9834,11 +9901,30 @@ int add(int a, int b) { return a + b; }\n";
         );
     }
 
-    /// Which module a replay builds: no past text yet, so the current one;
-    /// a copy edited after the fact is never taken.
+    /// The module's first text (2026-12-15), as crates made before its
+    /// second version hold it.
+    const FIRST_CMEM_RS: &str = include_str!("../tests/fixtures/cmem-first.rs");
+
+    /// The first text is the one past text the harness knows, the current
+    /// one is not among the past, and both are the harness's module.
+    #[test]
+    fn the_first_cmem_text_is_a_known_past_text() {
+        assert_eq!(
+            PAST_CMEM_RS_DIGESTS,
+            [hash::bytes_hash(FIRST_CMEM_RS.as_bytes()).as_str()]
+        );
+        assert!(!PAST_CMEM_RS_DIGESTS.contains(&hash::bytes_hash(CMEM_RS.as_bytes()).as_str()));
+        assert!(is_harness_cmem_rs(CMEM_RS));
+        assert!(is_harness_cmem_rs(FIRST_CMEM_RS));
+        assert!(!is_harness_cmem_rs(&format!("{FIRST_CMEM_RS}// edited\n")));
+        assert!(!is_harness_cmem_rs("pub fn mine() {}\n"));
+    }
+
+    /// Which module a replay builds: the recorded copy when it is the first
+    /// text, else the current one; a copy edited after the fact is never
+    /// taken.
     #[test]
     fn a_replay_builds_only_a_cmem_text_the_harness_wrote() {
-        assert!(PAST_CMEM_RS_DIGESTS.is_empty());
         let dir =
             std::env::temp_dir().join(format!("harness-llm-cmem-replay-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -9846,7 +9932,84 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(recorded_cmem_rs(Some(&dir)), CMEM_RS);
         std::fs::write(dir.join(CMEM_PATH), "pub fn mine() {}\n").unwrap();
         assert_eq!(recorded_cmem_rs(Some(&dir)), CMEM_RS);
+        std::fs::write(dir.join(CMEM_PATH), FIRST_CMEM_RS).unwrap();
+        assert_eq!(recorded_cmem_rs(Some(&dir)), FIRST_CMEM_RS);
+        std::fs::write(dir.join(CMEM_PATH), format!("{FIRST_CMEM_RS}// edited\n")).unwrap();
+        assert_eq!(recorded_cmem_rs(Some(&dir)), CMEM_RS);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An attempt recorded while the module was its first text still
+    /// verifies: the replay is judged on that text, so its digest
+    /// reproduces, and nothing is written. A copy edited after the fact
+    /// diverges, as an edited attempt does.
+    #[test]
+    fn an_attempt_recorded_with_the_first_cmem_text_still_verifies() {
+        let fx = fixture("first-cmem");
+        let facts = memory_facts(&fx);
+        let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
+            let params = MigrateParams {
+                requester: None,
+                answer_key: None,
+                provider,
+                model: "m",
+                max_tokens: 4096,
+                max_repairs: 0,
+                traces_dir: &fx.traces,
+                retry: false,
+                attempt,
+                steer: None,
+            };
+            let fake = oracle(vec![green()]);
+            let outcome =
+                run_migration(&params, &fake, &fx.target, &facts, &fx.plan, fx.unit(), &[]);
+            (outcome, fake)
+        };
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let (recorded, _) = run(&provider, None);
+        let recorded = recorded.unwrap();
+        assert_eq!(results(&recorded.record), [("translate", "green")]);
+        // Make it what the harness recorded before the second version.
+        let candidate = recorded.candidate_dir.clone().unwrap();
+        std::fs::write(candidate.join(CMEM_PATH), FIRST_CMEM_RS).unwrap();
+        let mut record = AttemptRecord::load(&recorded.attempt_dir).unwrap();
+        record.candidate_digest = hash::crate_content_hash(&candidate).unwrap();
+        record.store(&recorded.attempt_dir).unwrap();
+
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&replay_provider(&fx), Some(&record.id));
+        let replayed = replayed.unwrap();
+        assert_eq!(replayed.record, record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert_eq!(fake.calls.borrow().len(), 1, "the replay was judged");
+        assert_eq!(fake.calls.borrow()[0].files, CMEM_CRATE_FILES);
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(CMEM_PATH)).unwrap(),
+            FIRST_CMEM_RS
+        );
+        assert_eq!(
+            snapshot(&fx.unit_dir()),
+            before,
+            "verification writes nothing"
+        );
+
+        std::fs::write(
+            candidate.join(CMEM_PATH),
+            format!("{FIRST_CMEM_RS}// edited\n"),
+        )
+        .unwrap();
+        record.candidate_digest = hash::crate_content_hash(&candidate).unwrap();
+        record.store(&recorded.attempt_dir).unwrap();
+        let (edited, _) = run(&replay_provider(&fx), Some(&record.id));
+        match edited.unwrap_err() {
+            Error::Diverged { differences, .. } => assert!(
+                differences
+                    .iter()
+                    .any(|d| d.starts_with("candidate_digest: recorded ")),
+                "{differences:?}"
+            ),
+            other => panic!("expected Diverged, got {other}"),
+        }
     }
 
     /// The module's items as the prompt lists them, read from the constant,
@@ -9863,6 +10026,9 @@ int add(int a, int b) { return a + b; }\n";
             [
                 "pub type AllocFn = unsafe extern \"C\" fn(usize) -> *mut c_void",
                 "pub type FreeFn = unsafe extern \"C\" fn(*mut c_void)",
+                "pub const C_MALLOC: AllocFn",
+                "pub const C_FREE: FreeFn",
+                "pub unsafe fn resize_raw(block: *mut c_void, len: usize) -> *mut c_void",
                 "pub struct Allocator",
                 "pub const Allocator::C: Allocator",
                 "pub fn Allocator::new(alloc: Option<AllocFn>, free_fn: Option<FreeFn>) -> Allocator",
@@ -9883,6 +10049,9 @@ int add(int a, int b) { return a + b; }\n";
                 "pub fn CText::is_null(self) -> bool",
                 "pub fn CText::as_ptr(self) -> *mut c_char",
                 "pub fn CText::to_vec(self) -> Option<Vec<u8>>",
+                "pub fn CText::len(self) -> Option<usize>",
+                "pub fn CText::eq_bytes(self, bytes: &[u8]) -> bool",
+                "pub fn CText::read_into(self, out: &mut Vec<u8>) -> bool",
                 "pub fn CText::overwrite(self, bytes: &[u8]) -> bool",
                 "pub struct Released",
                 "pub fn Released::new(from: Allocator) -> Released",
@@ -9893,10 +10062,41 @@ int add(int a, int b) { return a + b; }\n";
         );
         // Every item documented, by the first line of its doc comment.
         assert!(items.iter().all(|i| !i.ends_with(" — ")), "{items:?}");
+        let item = |start: &str| {
+            items
+                .iter()
+                .find(|i| i.starts_with(start))
+                .unwrap()
+                .as_str()
+        };
         assert_eq!(
-            items[18],
+            item("pub unsafe fn CText::from_raw"),
             "pub unsafe fn CText::from_raw(p: *const c_char) -> CText — A C string the C side \
              handed in (`p` may be null)."
+        );
+        // The second version's items, each by the first line of its doc
+        // comment (above a `# Safety` paragraph, for `resize_raw`).
+        assert_eq!(
+            item("pub const C_MALLOC"),
+            "pub const C_MALLOC: AllocFn — C's own `malloc`, by address: what a table of \
+             allocation functions holds where the C sets it to `malloc`. This piece never calls it."
+        );
+        assert_eq!(
+            item("pub const C_FREE"),
+            "pub const C_FREE: FreeFn — C's own `free`, by address: what a table of allocation \
+             functions holds where the C sets it to `free`. This piece never calls it."
+        );
+        assert_eq!(
+            item("pub unsafe fn resize_raw"),
+            "pub unsafe fn resize_raw(block: *mut c_void, len: usize) -> *mut c_void — C's \
+             `realloc(block, len)` on a block the C side hands in (null: a new block), for a \
+             wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null \
+             when it fails (the block is then as it was)."
+        );
+        assert_eq!(
+            item("pub fn CText::len"),
+            "pub fn CText::len(self) -> Option<usize> — The number of bytes before the NUL, as \
+             C's `strlen`; `None` for the null pointer."
         );
         // What the section's rules name, the module has.
         for named in [
@@ -9911,6 +10111,13 @@ int add(int a, int b) { return a + b; }\n";
             "(value, cmem::Released)",
             "cmem::finish(logic::f(...))",
             "cmem::release_text(&field, allocator)",
+            "cmem::resize_raw(p, len)",
+            "cmem::C_MALLOC",
+            "cmem::C_FREE",
+            "CText::len",
+            "CText::eq_bytes",
+            "CText::read_into(&mut buf)",
+            "CText::to_vec",
         ] {
             assert!(MEMORY_RULES.contains(named), "{named}");
         }
@@ -9926,6 +10133,13 @@ int add(int a, int b) { return a + b; }\n";
             "pub struct Released",
             "pub unsafe fn finish<T>(result: (T, Released)) -> T",
             "pub fn release_text(field: &Cell<CText>, from: Allocator)",
+            "pub unsafe fn resize_raw(block: *mut c_void, len: usize)",
+            "pub const C_MALLOC",
+            "pub const C_FREE",
+            "pub fn CText::len",
+            "pub fn CText::eq_bytes",
+            "pub fn CText::read_into",
+            "pub fn CText::to_vec",
         ] {
             assert!(signatures.iter().any(|s| s.starts_with(item)), "{item}");
         }

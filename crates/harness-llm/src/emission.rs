@@ -1193,6 +1193,90 @@ pub fn cmem_module_hits(logic: &str, ffi: &str) -> Vec<String> {
     hits
 }
 
+/// The paths into Rust's allocator API that [`rust_allocator_hits`] refuses.
+const RUST_ALLOCATOR_PATHS: [&str; 3] = ["std::alloc", "core::alloc", "alloc::alloc"];
+
+/// Rust's allocator API reached from either file of a unit with the memory
+/// grant: the paths `std::alloc`, `core::alloc` and `alloc::alloc` in code
+/// (never in a comment or a string; whitespace around `::` allowed). What
+/// it gives back or resizes is Rust's memory, never a block C's allocator
+/// made (cmark, 2026-12-15: `std::alloc::System.realloc` with a made-up
+/// layout on a pointer from C's `malloc`). One hit per file, worded as the
+/// deny scan words its hits.
+pub fn rust_allocator_hits(logic: &str, ffi: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    for (path, text) in [(LOGIC_PATH, logic), (FFI_PATH, ffi)] {
+        let code = joined_paths(&harness_core::worth_knowing::code_only(text));
+        let first = RUST_ALLOCATOR_PATHS
+            .iter()
+            .filter_map(|p| path_at(&code, p).map(|at| (at, *p)))
+            .min();
+        if let Some((_, found)) = first {
+            hits.push(format!(
+                "{path}: `{found}` — this unit reaches C's allocator through crate::cmem only \
+                 (cmem::resize_raw for a pointer the caller hands in to be resized, \
+                 cmem::Released for one to be freed)"
+            ));
+        }
+    }
+    hits
+}
+
+/// `code` with every run of whitespace made one space, and none left
+/// beside a `::`: `std :: alloc` reads `std::alloc`, while `return alloc`
+/// keeps its two words apart.
+fn joined_paths(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    let mut out = String::with_capacity(code.len());
+    let mut space = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_whitespace() {
+            space = true;
+            continue;
+        }
+        if space {
+            let colons_next = c == ':' && chars.get(i + 1) == Some(&':');
+            if !out.is_empty() && !out.ends_with("::") && !colons_next {
+                out.push(' ');
+            }
+            space = false;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Where the path `path` first starts in `code` as a path of its own: not
+/// the end of a longer name (`mystd::alloc`), not inside another path
+/// (`cmem::alloc::alloc`), and not the start of a longer name
+/// (`std::allocator`). A path from the root (`::std::alloc`) counts, also
+/// after a keyword ([`joined_paths`] reads `use ::std` as `use::std`).
+fn path_at(code: &str, path: &str) -> Option<usize> {
+    /// Words that end no path: before them, `::` starts one from the root.
+    const KEYWORDS: [&str; 18] = [
+        "as", "box", "break", "const", "dyn", "else", "for", "if", "impl", "in", "let", "match",
+        "move", "mut", "ref", "return", "use", "while",
+    ];
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(path).map(|(at, _)| at).find(|&at| {
+        let before = &code[..at];
+        let after = &code[at + path.len()..];
+        let within = match before.strip_suffix("::") {
+            Some(rest) => {
+                let word_at = rest
+                    .char_indices()
+                    .rev()
+                    .find(|&(_, c)| !is_name(c))
+                    .map_or(0, |(i, c)| i + c.len_utf8());
+                let word = &rest[word_at..];
+                !word.is_empty() && !KEYWORDS.contains(&word)
+            }
+            None => before.ends_with(is_name),
+        };
+        !within && !after.starts_with(is_name)
+    })
+}
+
 /// True when a reply holds a code block for one of `spec`'s paths.
 fn emits_spec_file(reply: &str, spec: &FileSpec) -> bool {
     let normalized = reply.replace("\r\n", "\n");
@@ -2312,5 +2396,92 @@ mod tests {
             "extern\"C\"fnf(){}extern\"C\"{fng();}"
         ));
         assert!(!has_foreign_extern_block("extern\"C"));
+    }
+
+    /// The words a hit on Rust's allocator says, for `token` in `path`.
+    fn refused(path: &str, token: &str) -> String {
+        format!(
+            "{path}: `{token}` — this unit reaches C's allocator through crate::cmem only \
+             (cmem::resize_raw for a pointer the caller hands in to be resized, cmem::Released \
+             for one to be freed)"
+        )
+    }
+
+    /// Each path into Rust's allocator in each file is one hit, in the deny
+    /// scan's words, with whitespace around `::` read through.
+    #[test]
+    fn each_path_into_rusts_allocator_is_refused_in_each_file() {
+        for token in RUST_ALLOCATOR_PATHS {
+            let code = format!("use {token}::Layout;\n");
+            assert_eq!(
+                rust_allocator_hits(&format!("{code}{LOGIC}"), FFI),
+                [refused(LOGIC_PATH, token)]
+            );
+            assert_eq!(
+                rust_allocator_hits(LOGIC, &format!("{FFI}{code}")),
+                [refused(FFI_PATH, token)]
+            );
+            let spaced = token.replace("::", " ::\n    ");
+            assert_eq!(
+                rust_allocator_hits(LOGIC, &format!("{FFI}fn f() {{ {spaced}::dealloc }}\n")),
+                [refused(FFI_PATH, token)],
+                "{spaced}"
+            );
+        }
+        // Both files, one hit each, the first path in the file named.
+        let both = "fn f() { std::alloc::System; core::alloc::Layout::new::<u8>(); }\n";
+        assert_eq!(
+            rust_allocator_hits(both, both),
+            [
+                refused(LOGIC_PATH, "std::alloc"),
+                refused(FFI_PATH, "std::alloc")
+            ]
+        );
+        // What the cmark answer of 2026-12-15 wrote: one hit for the file.
+        let cmark = "let layout = std::alloc::Layout::from_size_align_unchecked(1, 1);\n\
+                     std::alloc::GlobalAlloc::realloc(&std::alloc::System, p, layout, n)\n";
+        assert_eq!(
+            rust_allocator_hits(LOGIC, cmark),
+            [refused(FFI_PATH, "std::alloc")]
+        );
+        // A path from the root, and one after a keyword.
+        assert_eq!(
+            rust_allocator_hits(LOGIC, "use ::core::alloc::Layout;"),
+            [refused(FFI_PATH, "core::alloc")]
+        );
+        assert_eq!(
+            rust_allocator_hits(LOGIC, "fn f() { return alloc::alloc::alloc(l); }"),
+            [refused(FFI_PATH, "alloc::alloc")]
+        );
+    }
+
+    /// Only code counts: a comment or a string names them freely. And
+    /// nothing else is a hit: another path of the `alloc` crate, a local
+    /// named `alloc`, a longer name, the harness's own module.
+    #[test]
+    fn comments_strings_and_other_names_are_no_allocator_hit() {
+        for token in RUST_ALLOCATOR_PATHS {
+            for text in [
+                format!("// never {token}\n{FFI}"),
+                format!("/* {token} */\n{FFI}"),
+                format!("/// {token}\n{FFI}"),
+                format!("{FFI}const S: &str = \"{token}\";\n"),
+                format!("{FFI}const R: &str = r#\"{token}\"#;\n"),
+                format!("{FFI}const B: &[u8] = b\"{token}\";\n"),
+            ] {
+                assert!(rust_allocator_hits(&text, &text).is_empty(), "{text}");
+            }
+        }
+        for text in [
+            "extern crate alloc;\nuse alloc::vec::Vec;\n",
+            "fn f() { let alloc = cmem::Allocator::C; let _ = alloc.is_c(); }\n",
+            "fn f(alloc: Allocator) -> bool { alloc.is_c() }\n",
+            "use crate::cmem::{self, Allocator};\nfn f() { cmem::resize_raw(p, 1); }\n",
+            "fn f() { mystd::alloc(); my_core::alloc::x(); cmem::alloc::alloc(); }\n",
+            "fn f() { std::allocator(); }\n",
+            "use std::collections::HashMap;\n",
+        ] {
+            assert!(rust_allocator_hits(text, text).is_empty(), "{text}");
+        }
     }
 }

@@ -18,7 +18,10 @@
 //!   listed in a `Released`, which `ffi.rs` gives back after the call
 //!   (`finish`); `release_text` is the one release safe code may do itself;
 //! - memory handed to the C side may be released there without the Rust
-//!   being told: never keep its address in a table.
+//!   being told: never keep its address in a table;
+//! - a piece whose C is itself a wrapper around the allocator resizes its
+//!   caller's block with `resize_raw` in `ffi.rs`, and a table of allocation
+//!   functions the C fills with C's own holds `C_MALLOC` and `C_FREE`.
 #![allow(dead_code)]
 
 use std::cell::Cell;
@@ -42,6 +45,23 @@ pub type AllocFn = unsafe extern "C" fn(usize) -> *mut c_void;
 /// A C release function a caller may install in place of `free`: C's `void (*)(void *)`.
 pub type FreeFn = unsafe extern "C" fn(*mut c_void);
 
+/// C's own `malloc`, by address: what a table of allocation functions holds where the C sets it to `malloc`. This piece never calls it.
+pub const C_MALLOC: AllocFn = malloc;
+
+/// C's own `free`, by address: what a table of allocation functions holds where the C sets it to `free`. This piece never calls it.
+pub const C_FREE: FreeFn = free;
+
+/// C's `realloc(block, len)` on a block the C side hands in (null: a new block), for a wrapper in `ffi.rs` whose C passes its caller's pointer straight to `realloc`: null when it fails (the block is then as it was).
+///
+/// # Safety
+/// `block` is null or a live block from C's own allocator, and after a
+/// result that is not null the old address is not used again: what the C's
+/// own `realloc` call at the same place requires.
+pub unsafe fn resize_raw(block: *mut c_void, len: usize) -> *mut c_void {
+    // SAFETY: the caller's promise above.
+    unsafe { realloc(block, len) }
+}
+
 /// Where blocks come from and go back to: C's own `malloc` and `free`, or functions a caller installed in their place (`None` keeps C's own). `Copy`, `Send` and `Sync`: one may sit in a `static` behind a lock.
 #[derive(Clone, Copy)]
 pub struct Allocator {
@@ -53,7 +73,7 @@ impl Allocator {
     /// C's own `malloc`, `realloc` and `free`.
     pub const C: Allocator = Allocator { alloc: None, free: None };
 
-    /// `alloc` in place of `malloc` and `free` in place of `free` (`None` keeps C's own; C's own functions passed by address count as C's own).
+    /// `alloc` in place of `malloc` and `free_fn` in place of `free` (`None` keeps C's own, so `new(None, None)` is `Allocator::C`; C's own functions passed by address count as C's own).
     pub fn new(alloc: Option<AllocFn>, free_fn: Option<FreeFn>) -> Allocator {
         // The same test the C makes (`allocate == malloc`): comparing
         // function addresses is what it means here.
@@ -186,7 +206,7 @@ impl Drop for Block {
     }
 }
 
-/// Move `value` into a fresh block of `size_of::<T>()` bytes from `from` and hand it to the C side for good, as C does with `p = malloc(sizeof *p); *p = value;`: `None` when the allocation fails (or the block is not aligned for `T`). Its destructor never runs; the C side gives it back, or a `Released` lists it.
+/// Move `value`, of any type, into a fresh block of `size_of::<T>()` bytes from `from` and hand it to the C side for good, as C does with `p = malloc(sizeof *p); *p = value;`: `None` when the allocation fails (or the block is not aligned for `T`: it is given back). Its destructor never runs; the C side gives it back, or a `Released` lists it.
 pub fn place<T>(value: T, from: Allocator) -> Option<&'static T> {
     let size = std::mem::size_of::<T>();
     let p = from.take(size);
@@ -244,7 +264,36 @@ impl CText {
         Some(unsafe { CStr::from_ptr(self.0) }.to_bytes().to_vec())
     }
 
-    /// Write `bytes` and a NUL over the string in place, as C's `strcpy(s, bytes)`; false (nothing written) for the null pointer or when `bytes` is longer than the string is now.
+    /// The number of bytes before the NUL, as C's `strlen`; `None` for the null pointer.
+    pub fn len(self) -> Option<usize> {
+        if self.0.is_null() {
+            return None;
+        }
+        // SAFETY: a `CText` is null or a live string ending in NUL.
+        Some(unsafe { CStr::from_ptr(self.0) }.to_bytes().len())
+    }
+
+    /// True when the bytes before the NUL are `bytes` (false for the null pointer): a comparison that copies nothing.
+    pub fn eq_bytes(self, bytes: &[u8]) -> bool {
+        if self.0.is_null() {
+            return false;
+        }
+        // SAFETY: a `CText` is null or a live string ending in NUL.
+        unsafe { CStr::from_ptr(self.0) }.to_bytes() == bytes
+    }
+
+    /// Put the bytes before the NUL into `out` in place of what it held, taking no memory when `out` is already large enough: for reading many strings through one buffer. False, and `out` empty, for the null pointer.
+    pub fn read_into(self, out: &mut Vec<u8>) -> bool {
+        out.clear();
+        if self.0.is_null() {
+            return false;
+        }
+        // SAFETY: a `CText` is null or a live string ending in NUL.
+        out.extend_from_slice(unsafe { CStr::from_ptr(self.0) }.to_bytes());
+        true
+    }
+
+    /// Write `bytes` and a NUL over the string in place, as C's `strcpy(s, bytes)`; false (nothing written) for the null pointer or when `bytes` is longer than the string is now. The result need not be used.
     pub fn overwrite(self, bytes: &[u8]) -> bool {
         if self.0.is_null() {
             return false;
@@ -266,18 +315,45 @@ impl CText {
 /// Blocks reached through pointers from the C side that a call of this piece gives back, in order: `logic.rs` lists them, `ffi.rs` gives them back after the call with `finish`. Dropped without `finish`, the blocks are kept (a leak, never a fault).
 pub struct Released {
     from: Allocator,
-    blocks: Vec<*mut c_void>,
+    count: usize,
+    /// The first blocks, kept in place: a short list takes no memory.
+    first: [*mut c_void; Released::IN_PLACE],
+    /// The others, a page of addresses at a time: a long list never moves.
+    rest: Vec<Vec<*mut c_void>>,
 }
 
 impl Released {
     /// An empty list whose blocks go back to `from`.
     pub fn new(from: Allocator) -> Released {
-        Released { from, blocks: Vec::new() }
+        Released {
+            from,
+            count: 0,
+            first: [ptr::null_mut(); Released::IN_PLACE],
+            rest: Vec::new(),
+        }
     }
+
+    /// How many blocks are kept in place.
+    const IN_PLACE: usize = 4;
+
+    /// How many blocks one further piece of the list holds.
+    const PIECE: usize = 510;
 
     /// Add `block` (null included: it is passed on to the release function, as C does) to be given back after the call.
     pub fn push(&mut self, block: *mut c_void) {
-        self.blocks.push(block);
+        if self.count < Released::IN_PLACE {
+            self.first[self.count] = block;
+        } else {
+            match self.rest.last_mut() {
+                Some(piece) if piece.len() < Released::PIECE => piece.push(block),
+                _ => {
+                    let mut piece = Vec::with_capacity(Released::PIECE);
+                    piece.push(block);
+                    self.rest.push(piece);
+                }
+            }
+        }
+        self.count += 1;
     }
 }
 
@@ -289,9 +365,18 @@ impl Released {
 /// `free`/`deallocate` calls at the same places require.
 pub unsafe fn finish<T>(result: (T, Released)) -> T {
     let (value, released) = result;
-    for block in released.blocks {
+    let from = released.from;
+    let in_place = released.count.min(Released::IN_PLACE);
+    for &block in &released.first[..in_place] {
         // SAFETY: the caller's promise above.
-        unsafe { released.from.give(block) };
+        unsafe { from.give(block) };
+    }
+    // Each piece of the list is dropped once its blocks are given back.
+    for piece in released.rest {
+        for block in piece {
+            // SAFETY: the caller's promise above.
+            unsafe { from.give(block) };
+        }
     }
     value
 }

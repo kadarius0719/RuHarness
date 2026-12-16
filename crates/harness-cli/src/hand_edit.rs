@@ -230,8 +230,9 @@ struct EditEntries {
     /// It holds a `sys.rs` other than the harness's current one (an older
     /// harness-written copy, or one edited by hand); never taken.
     sys_differs: bool,
-    /// It holds a `cmem.rs` other than the harness's current one; never
-    /// taken.
+    /// It holds a `cmem.rs` that is none of the harness's texts (an older
+    /// harness-written copy is the harness's module, not an edit); never
+    /// taken: the candidate gets the current text either way.
     cmem_differs: bool,
     /// For a unit with the memory grant: its `lib.rs` is the harness's text
     /// WITHOUT the `mod cmem;` line, the one of a crate recorded before the
@@ -354,9 +355,10 @@ fn check_entries(
             }
             // The module over C's allocator, as `sys.rs`: the harness's,
             // written anew into the candidate when the edit has its shape.
+            // Only a copy that is none of the harness's texts is noted.
             "cmem.rs" if grants.memory && !program => {
                 entries.cmem_differs = read_edit_file(&src.join("cmem.rs"))
-                    .map_or(true, |text| text != harness_llm::CMEM_RS);
+                    .map_or(true, |text| !harness_llm::is_harness_cmem_rs(&text));
             }
             // A crate with the file grant, copied as it is: its module is the
             // harness's, written anew into the candidate; only whether this
@@ -462,8 +464,10 @@ mod tests {
     /// before the grant (its `lib.rs` without the `mod cmem;` line, no
     /// `cmem.rs`) is accepted and keeps that shape; one made on a new crate
     /// (the line, and a `cmem.rs` of any content, never taken) gets the
-    /// module; with both grants and tables, each line in its place. Without
-    /// the grant, a `cmem.rs` or the line is refused as before.
+    /// module, and only a `cmem.rs` that is none of the harness's texts is
+    /// noted (the first text is the harness's too); with both grants and
+    /// tables, each line in its place. Without the grant, a `cmem.rs` or
+    /// the line is refused as before.
     #[test]
     fn a_memory_units_edit_keeps_the_shape_of_its_crate() {
         let memory = Grants {
@@ -474,7 +478,11 @@ mod tests {
         let new_lib = harness_llm::candidate_lib_rs(false, true, false);
         let two = [("logic.rs", "x"), ("ffi.rs", "y")];
         type Files<'a> = Vec<(&'a str, &'a str)>;
-        let cases: [(&str, Files, EditEntries); 5] = [
+        // The module's first text, which crates made before its second
+        // version hold: still the harness's own.
+        let first_cmem = include_str!("../../harness-llm/tests/fixtures/cmem-first.rs");
+        assert_ne!(first_cmem, harness_llm::CMEM_RS);
+        let cases: [(&str, Files, EditEntries); 6] = [
             ("two-files", two.to_vec(), EditEntries::default()),
             (
                 "old-crate",
@@ -493,6 +501,18 @@ mod tests {
                         ("lib.rs", new_lib.as_str()),
                         ("cmem.rs", harness_llm::CMEM_RS),
                     ],
+                ]
+                .concat(),
+                EditEntries {
+                    has_lib: true,
+                    ..EditEntries::default()
+                },
+            ),
+            (
+                "first-module",
+                [
+                    two.as_slice(),
+                    &[("lib.rs", new_lib.as_str()), ("cmem.rs", first_cmem)],
                 ]
                 .concat(),
                 EditEntries {

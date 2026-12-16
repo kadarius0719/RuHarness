@@ -274,6 +274,135 @@ fn cs_own_functions_by_address_count_as_cs_own() {
     assert!(taken().is_empty() && given().is_empty());
 }
 
+/// A list of any length gives back every block exactly once, in the order
+/// listed: within the blocks kept in place (4), across into the first
+/// piece, across pieces (510 each), and none before `finish`.
+#[test]
+fn a_released_list_of_any_length_gives_back_each_block_once_in_order() {
+    for count in [0, 1, 4, 5, 510 + 4, 510 + 5, 2_000] {
+        let _one = start();
+        let mut released = Released::new(counting());
+        let mut listed = Vec::with_capacity(count);
+        for _ in 0..count {
+            // SAFETY: the counting allocator, one byte.
+            let block = unsafe { counting_alloc(1) };
+            assert!(!block.is_null());
+            listed.push(block as usize);
+            released.push(block);
+        }
+        assert!(given().is_empty(), "{count}: nothing before finish");
+        // SAFETY: live blocks of the list's allocator, each listed once.
+        let value = unsafe { cmem::finish((count, released)) };
+        assert_eq!(value, count);
+        assert_eq!(given(), listed, "{count}");
+    }
+    // Null is passed on wherever it falls in the list, as C's free(NULL).
+    let _one = start();
+    let mut released = Released::new(counting());
+    let mut listed = Vec::new();
+    for at in 0..8 {
+        let block = if at % 3 == 0 {
+            std::ptr::null_mut()
+        } else {
+            c_text(b"x")
+        };
+        listed.push(block as usize);
+        released.push(block);
+    }
+    // SAFETY: live blocks of the list's allocator (and null), listed once.
+    unsafe { cmem::finish(((), released)) };
+    assert_eq!(given(), listed);
+}
+
+/// `resize_raw` is C's `realloc` on a pointer the C side hands in: null
+/// makes a new block; a block keeps its bytes at its new size.
+#[test]
+fn resize_raw_is_cs_realloc_on_a_handed_in_pointer() {
+    let _one = start();
+    // SAFETY: null is what C's realloc takes for a new block.
+    let fresh = unsafe { cmem::resize_raw(std::ptr::null_mut(), 8) };
+    assert!(!fresh.is_null());
+    // SAFETY: a live block of C's allocator, 8 bytes.
+    unsafe { std::ptr::copy_nonoverlapping(b"abcdefgh".as_ptr(), fresh.cast::<u8>(), 8) };
+    // SAFETY: the live block above, not used again after the call.
+    let grown = unsafe { cmem::resize_raw(fresh, 4096) };
+    assert!(!grown.is_null());
+    // SAFETY: the first 8 bytes are kept by realloc.
+    let kept = unsafe { std::slice::from_raw_parts(grown.cast::<u8>(), 8) };
+    assert_eq!(kept, b"abcdefgh");
+    // SAFETY: the live block above, not used again after the call.
+    let shrunk = unsafe { cmem::resize_raw(grown, 3) };
+    assert!(!shrunk.is_null());
+    // SAFETY: the first 3 bytes are kept by realloc.
+    let kept = unsafe { std::slice::from_raw_parts(shrunk.cast::<u8>(), 3) };
+    assert_eq!(kept, b"abc");
+    // A block from C's own malloc, as a caller hands one in.
+    // SAFETY: C's malloc; then the block resized and given back once.
+    unsafe {
+        let p = malloc(2);
+        let q = cmem::resize_raw(p, 64);
+        assert!(!q.is_null());
+        free(q);
+        free(shrunk);
+    }
+    // Nothing went through a caller's functions.
+    assert!(taken().is_empty() && given().is_empty());
+}
+
+/// `C_MALLOC` and `C_FREE` are C's own functions by address: an allocator
+/// made of them is C's own, as a table the C fills with `malloc` and
+/// `free` is.
+#[test]
+fn c_malloc_and_c_free_are_cs_own() {
+    let _one = start();
+    assert!(Allocator::new(Some(cmem::C_MALLOC), Some(cmem::C_FREE)).is_c());
+    assert!(Allocator::new(Some(cmem::C_MALLOC), None).is_c());
+    assert!(Allocator::new(None, Some(cmem::C_FREE)).is_c());
+    assert!(!Allocator::new(Some(cmem::C_MALLOC), Some(counting_free as FreeFn)).is_c());
+    // A block of that allocator resizes, as one of Allocator::C does.
+    let own = Allocator::new(Some(cmem::C_MALLOC), Some(cmem::C_FREE));
+    let mut block = Block::new(2, own).unwrap();
+    assert!(block.resize(16));
+    drop(block);
+    assert!(taken().is_empty() && given().is_empty());
+}
+
+/// Reading a C string without a copy: its length, a comparison, and many
+/// strings through one buffer; the null pointer in each.
+#[test]
+fn a_c_string_is_measured_compared_and_read_into_one_buffer() {
+    let _one = start();
+    let hello = c_text(b"hello");
+    let empty = c_text(b"");
+    // SAFETY: live C strings, alive while used here.
+    let (h, e) = unsafe { (CText::from_raw(hello.cast()), CText::from_raw(empty.cast())) };
+    assert_eq!(h.len(), Some(5));
+    assert_eq!(e.len(), Some(0));
+    assert_eq!(CText::NULL.len(), None);
+
+    assert!(h.eq_bytes(b"hello"));
+    assert!(!h.eq_bytes(b"hell"));
+    assert!(!h.eq_bytes(b"hello!"));
+    assert!(e.eq_bytes(b""));
+    assert!(!CText::NULL.eq_bytes(b""));
+
+    let mut buf = Vec::with_capacity(64);
+    let room = buf.capacity();
+    assert!(h.read_into(&mut buf));
+    assert_eq!(buf, b"hello");
+    assert!(e.read_into(&mut buf));
+    assert!(buf.is_empty());
+    assert!(h.read_into(&mut buf));
+    assert!(!CText::NULL.read_into(&mut buf));
+    assert!(buf.is_empty(), "null: the buffer is left empty");
+    assert_eq!(buf.capacity(), room, "the one buffer is kept");
+    // SAFETY: the blocks c_text took.
+    unsafe {
+        counting_free(hello);
+        counting_free(empty);
+    }
+}
+
 #[test]
 fn the_text_tested_here_is_the_harness_constant() {
     assert_eq!(

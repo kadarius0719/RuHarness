@@ -637,8 +637,8 @@ shadowing forging green — all fixed below).
   or revision whatever its seed holds) of a granted unit gets the module; a repair turn
   keeps its attempt's shape; a replay builds the module only when the recorded first
   request holds `[MEMORY]`, on the copy in that attempt's candidate when its digest is
-  one the harness wrote before (`PAST_CMEM_RS_DIGESTS`, empty while the first text is
-  the current one), else the current text — so an attempt recorded before the grant
+  one the harness wrote before (`PAST_CMEM_RS_DIGESTS`; since 2026-12-16 it holds the
+  first text's), else the current text — so an attempt recorded before the grant
   replays, verifies and promotes with its four files and three-line `lib.rs`, byte for
   byte (its first request is reported as drifted: HEAD would ask with `[MEMORY]`). A
   hand edit keeps the shape of the crate it was made on: a `lib.rs` without the `mod
@@ -648,6 +648,31 @@ shadowing forging green — all fixed below).
   never read from the harness's own modules (`worth_knowing::HARNESS_MODULES`: `src/sys.rs`
   and `src/cmem.rs`, whose `into_raw` hands a block over with `mem::forget` by design). A
   piece without the grant gets byte for byte the requests and crate files it got before.
+- *Since 2026-12-16 (the memory module's second version):* `src/cmem.rs` keeps every item
+  of the first text and adds `C_MALLOC` and `C_FREE` (C's own `malloc` and `free` by
+  address, for a table of allocation functions the C fills with them), `unsafe fn
+  resize_raw(block, len)` (C's `realloc` on a pointer the C side hands in, for a wrapper in
+  `ffi.rs` such as cmark's `xrealloc`), and `CText::len`, `CText::eq_bytes`,
+  `CText::read_into` (a C string read without a new `Vec` each time). A `Released` keeps
+  its first 4 blocks in place (a list of one block takes no memory) and the rest in pieces
+  of 510 addresses, each dropped once `finish` has given its blocks back, so a long list
+  never doubles one buffer (cJSON: a document of 200,000 items listed 1.4 million blocks).
+  `[MEMORY]` gains three rule lines (a wrapper that hands its caller's pointer straight to
+  `realloc` calls `cmem::resize_raw` beside its one call into `crate::logic`, and a table of
+  C's own functions holds `cmem::C_MALLOC` / `cmem::C_FREE`; reading C strings without a
+  copy; C's allocator only through `cmem`, never `std::alloc`, `core::alloc` or
+  `alloc::alloc`), and the lifted rules now let a wrapper call `cmem::resize_raw` too
+  (fixture `migrate-translate-memory.txt`). The screen refuses, for a try asked with
+  `[MEMORY]`, a `src/logic.rs` or `src/ffi.rs` whose code (not a comment or a string)
+  names the path `std::alloc`, `core::alloc` or `alloc::alloc` (whitespace around `::`
+  allowed), one hit per file: "<file>: `std::alloc` — this unit reaches C's allocator
+  through crate::cmem only (cmem::resize_raw for a pointer the caller hands in to be
+  resized, cmem::Released for one to be freed)" (`emission::rust_allocator_hits`); a unit
+  without the grant is not screened for it. A replay of such a try recorded before this
+  screen is screened as well, so one that used Rust's allocator no longer verifies. The
+  first text's digest is kept in `PAST_CMEM_RS_DIGESTS` (an attempt recorded with it is
+  replayed on it), and `harness_llm::is_harness_cmem_rs` counts either text as the
+  harness's own: a hand edit holding the first text is not noted as an edited copy.
 - **A piece whose C has constant tables the harness carries** (2026-12-11) has one
   more harness-owned file, `src/tables.rs` (`harness_llm::TABLES_PATH`), and one more
   last `lib.rs` line, `#[forbid(unsafe_code)] mod tables;` (after `mod sys;` when both).
