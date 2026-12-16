@@ -30,9 +30,11 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    -p harness-mcp` and copy the three programs to `~/code/ruharness-test-downloads/ruharness-bin/`.
 2. **Stop the disk filling:** delete a finished try's build folder when its piece is accepted
    (the review, section 4, names the code that already does this at the end of a migration);
-   the piece's library is stored twice. About an hour; a builder's task.
-3. **Seconds beside each step of a check**, printed and in the record. An hour. Every later
-   claim about speed is then measured.
+   the piece's library is stored twice (the builder reads why, changes nothing for it).
+3. **Seconds beside each step of a check**: one printed line and `timings.json` in the piece's
+   build folder, never in the verdict. Every later claim about speed is then measured.
+   BOTH 2 AND 3 ARE AT OPUS BUILDERS (2026-12-16 09:00, each in its own worktree from
+   eba44888). When one reports: read the diff, not the report; cherry-pick; gate; push.
 4. **The stranger's path** (review, sections 1 and 3a): `harness doctor` says who will write the
    Rust, and says so when the answer is nobody; a "Without Claude Code" section in the user
    pages (an API key, a local model) and `--model` in the hints; the reply limit checked before
