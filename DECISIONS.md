@@ -6896,9 +6896,32 @@ before it was taken):
   *Turned down:* asking the model to call `setvbuf` (not among the calls a test program may
   make, and existing test programs would not get it).
 
-**Not yet proved by a model:** the request's new sentences. To run: cmark's `u-cmark`
-(aborts when out of memory, and is a table of functions) and a cJSON test program
-(`cJSON_Duplicate_rec` is in no header), each by an Opus stand-in from the request alone.
+**Proved by a model, the same day** (build of c2132903; each answer by an Opus stand-in from
+the request alone; the brief added nothing beyond "answer this request"):
+
+- *cmark's `u-cmark`* (scratch copy `cmark-speed`, try `a-c137bca46d59`): green on the first
+  turn, every check passing, the capabilities check included ("no capability beyond the C
+  unit's"). The Rust writes `std::process::abort()` at both places the C calls `abort()`,
+  after printing the C's own message, and `xcalloc` and `xrealloc` are private
+  `unsafe extern "C" fn` in `src/ffi.rs` without `#[no_mangle]`. What the stand-in said it
+  had to guess: whether `xrealloc` falls under the callback sentence or the "a C wrapper
+  calls `cmem::resize_raw` itself" sentence (it applied both, which is right), and that the
+  request shows `&raw const` only where it needed `&raw mut`.
+- *A cJSON test program* (scratch copy `cjson-mem`, try `d-6e96c4562576`, not put in place):
+  green on the second turn. It declares `cJSON * cJSON_Duplicate_rec(const cJSON *item,
+  size_t depth, cJSON_bool recurse);` once, plainly, and the shape check passed on both
+  turns. 124,429 bytes of output, 17 of 18 trial changes caught.
+- *The line-by-line change earned its place in the same run.* The first turn never finished.
+  The evidence the model got back: "timed out after 120s; 69694 bytes of its output had
+  arrived by then, ending: … `nest n=1001 obj=0 len=2002 ok=0 err=1000` (its output arrives
+  line by line, so it had printed no complete line after that)". From that and the C in the
+  request the stand-in named the cause: `cJSON_Compare` checks an object both ways and
+  recurses at each, so a 1,000-deep object costs 2 to the power 1,000 calls. It kept the
+  deep case without the compare and added compares at depths 1, 2, 8 and 14.
+
+**Seen in that run, not fixed:** answering the second turn of a hand-off judged the first
+turn's test program again, and waited its full 120 seconds again, before it took the answer.
+A resumed hand-off should not pay an earlier turn's time-out twice (an open item).
 
 **Revisit when** a run on a C program of a few hundred files has printed its times (which of
-the review's scaling points are real), and when the two proofs are in.
+the review's scaling points are real).
