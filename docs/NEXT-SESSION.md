@@ -14,20 +14,19 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   zopfli and liblzg. The PHP trial was stopped on purpose (`docs/PHP-TRIAL-VERDICT.md`).
 - **The memory module** (for a piece whose C calls C's allocator; `src/cmem.rs`, the `[MEMORY]`
   and `[DRIVER MEMORY]` request sections, the judge's `sanitizers-rust` step, the third "worth
-  knowing" note): first version on main; SECOND VERSION LOCAL (fcae3644 to 6c27c04f), proved
-  three ways on 2026-12-16 (`DECISIONS.md`, last entry: cmark's allocator piece green; cJSON
-  from scratch green at 0.95 times the C's time and 442 MiB for the C's 428; the new test
-  program sees a skipped `free(NULL)`). IT GOES TO MAIN WHEN GATE `m3` IS CLEAN (it was at the
-  command line's tests at 09:00; log in the session's scratch folder, `gates-m3.log`).
+  knowing" note): ITS SECOND VERSION IS ON MAIN since 2026-12-16 (gate `m3` clean on all six
+  crates), proved three ways the same day (`DECISIONS.md`, last entry: cmark's allocator piece
+  green; cJSON from scratch green at 0.95 times the C's time and 442 MiB for the C's 428; the
+  new test program sees a skipped `free(NULL)`).
 - **The review of 2026-12-16** (`docs/reviews/2026-12-16-where-we-stand.md`, asked for by the
   person; its top half page was given to them) IS THE PLAN: its section "What I would do first".
   The list below is that order, with what is already done taken out.
-- On main at adf8a70a: core 409 tests, llm 330, oracle 631, cli 206, tui 894, mcp 99.
+- Tests on main (gate `m3`): core 409, llm 341, oracle 631, cli 206, tui 894, mcp 99.
 
 ## Next, in order
 
-1. Push the module's second version (above); then `cargo build -q -p harness-cli -p harness-tui
-   -p harness-mcp` and copy the three programs to `~/code/ruharness-test-downloads/ruharness-bin/`.
+1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
+   -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
 2. **Stop the disk filling:** delete a finished try's build folder when its piece is accepted
    (the review, section 4, names the code that already does this at the end of a migration);
    the piece's library is stored twice (the builder reads why, changes nothing for it).
