@@ -4,7 +4,7 @@
 //! every steer try, that a direct model connection's reply can hold the
 //! piece's two Rust files.
 
-use crate::{hint, perf};
+use crate::{hint, model_hint, perf};
 use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord, NoTryInUse};
 use harness_core::ledger::Ledger;
@@ -133,7 +133,7 @@ pub(crate) fn seed_in_use(
         bail!(
             "{id} has no Rust in use — accept a try first: {} makes one, and accepting it \
              (Accept in the cockpit, or {}) puts it in use{}",
-            hint(ctx, &format!("migrate {id}")),
+            model_hint(ctx, &format!("migrate {id}")),
             hint(ctx, &format!("promote {id} <try>")),
             words.then
         );
@@ -153,7 +153,7 @@ pub(crate) fn seed_in_use(
         match seed {
             Some(r) => format!(
                 "{what}. A note can still be given by hand over one of its tries: {}",
-                hint(
+                model_hint(
                     ctx,
                     &format!("migrate {id} --from {} --steer \"<your note>\"", r.id)
                 )
@@ -184,7 +184,7 @@ pub(crate) fn seed_in_use(
             } else {
                 "an older test program"
             },
-            hint(ctx, &format!("migrate {id}"))
+            model_hint(ctx, &format!("migrate {id}"))
         ),
     };
     let seed: AttemptRecord = match from {

@@ -513,7 +513,8 @@ fn a_green_verify_says_what_its_checks_do_not() {
     // thread (never of memory), spelled for this tool.
     let ask = format!(
         "verify: worth knowing: To ask a model to revise the state kept per thread: harness \
-         migrate u-add --steer-worth-knowing --tool t-main --target {}\n",
+         migrate u-add --steer-worth-knowing --tool t-main --target {} --provider <name> \
+         --model <model>\n",
         tmp.arg()
     );
     assert!(

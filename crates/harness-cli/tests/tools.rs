@@ -362,9 +362,9 @@ fn a_tools_refusals_name_the_next_step() {
     assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
     assert!(
         r.stderr.contains(&format!(
-            "unit `{unit}` has no [unit.oracle] configured, so nothing can check it yet; run \
-             `harness gen-driver {unit} --tool t-a --target {t}` to write its driver and \
-             configure it"
+            "piece `{unit}` has no test program yet, so nothing can check it; make one: \
+             `harness gen-driver {unit} --tool t-a --target {t} --provider <name> --model \
+             <model>`"
         )),
         "{}",
         r.stderr
@@ -488,9 +488,10 @@ fn the_person_is_told_the_order_the_next_step_and_the_tool_read() {
     let r = harness(&["plan", "--target", target, "--tool", "t-a"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
-        r.stdout.contains(
-            "plan: next, write the first unit's differential driver: `harness gen-driver u-"
-        ) && r.stdout.contains(" --tool t-a"),
+        r.stdout
+            .contains("plan: next, make the first piece's test program: `harness gen-driver u-")
+            && r.stdout.contains(" --tool t-a")
+            && r.stdout.contains(" --provider <name> --model <model>`"),
         "{}",
         r.stdout
     );

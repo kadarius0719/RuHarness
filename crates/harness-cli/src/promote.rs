@@ -59,8 +59,8 @@ pub(crate) fn migrate_preconditions(
     }
     // Asked for its test program, the model answered (about today's C)
     // that none can check it: it stays C, said in one line with the way
-    // out — before "its generated driver's validation is missing". The way
-    // out is spelled for this target, so it runs as typed.
+    // out — before "its test program's check is `missing`". The way out is
+    // spelled for this target, so it runs as typed.
     if harness_core::status::no_test_possible_now(ledger, unit) {
         let id = &unit.id;
         bail!(harness_core::status::no_test_possible_refusal(id).replace(
@@ -78,9 +78,9 @@ pub(crate) fn migrate_preconditions(
             return Err(Error::Stale {
                 subject: format!("unit `{}`", unit.id),
                 hint: format!(
-                    "its generated driver's validation is `{state}`; run `{}` (or re-validate) \
-                     before {what}",
-                    crate::hint(ctx, &format!("gen-driver {}", unit.id))
+                    "its test program's check is `{state}`; make the test program again with \
+                     `{}` (or check it again) before {what}",
+                    crate::model_hint(ctx, &format!("gen-driver {}", unit.id))
                 ),
             }
             .into());
@@ -490,9 +490,9 @@ pub(crate) fn cmd_promote(
         return Err(Error::Stale {
             subject: format!("attempt {attempt_id}"),
             hint: format!(
-                "it is bound to superseded inputs (its {moved} is not the current one); re-run \
-                 `{}` to record an attempt against the current tree",
-                crate::hint(&ctx, &format!("migrate {unit_id} --no-promote"))
+                "it is bound to superseded inputs (its {moved} is not the current one); make a \
+                 new try against today's files: `{}`",
+                crate::model_hint(&ctx, &format!("migrate {unit_id} --no-promote"))
             ),
         }
         .into());

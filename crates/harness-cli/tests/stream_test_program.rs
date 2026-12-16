@@ -113,7 +113,7 @@ fn a_stream_pieces_test_program_made_before_streams_is_out_of_date_and_asked_for
     assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
     assert!(
         r.stderr
-            .contains("its generated driver's validation is `stale`"),
+            .contains("its test program's check is `stale`; make the test program again with"),
         "{}",
         r.stderr
     );

@@ -3,8 +3,11 @@
 //! line and that the computer is ready, exit 0, in plain lines and in
 //! `--json` events, and leaves nothing behind. With a `PATH` that holds no
 //! `cc` it says the compiler is MISSING with the way out, the checks that
-//! need it "not checked", exit 1; with no `claude`, a note, exit 0. The
-//! words themselves are tested in `src/doctor.rs`, without a compiler.
+//! need it "not checked", exit 1; with no `claude`, a note, exit 0, and
+//! the last line says nothing here can write the Rust unless the key is set
+//! (its value said nowhere). Each run sees only the key and the providers
+//! file the test gives it, never the person's own. The words themselves are
+//! tested in `src/doctor.rs`, without a compiler.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,19 +22,56 @@ struct Run {
     stderr: String,
 }
 
-/// Run `harness <args>`, with `path` as its `PATH` when given.
-fn harness(args: &[&str], path: Option<&Path>) -> Run {
+/// What the run sees of the ways besides the chat: the key variable, and
+/// where the providers file is read from (never the person's own).
+struct Ways<'a> {
+    /// `ANTHROPIC_API_KEY`'s value, when set.
+    key: Option<&'a str>,
+    /// `RUHARNESS_PROVIDERS`: a file made by the test, or a place with none.
+    providers: &'a Path,
+}
+
+/// Run `harness <args>`, with `path` as its `PATH` when given, and only the
+/// ways besides the chat `ways` gives.
+fn harness_with(args: &[&str], path: Option<&Path>, ways: &Ways<'_>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_harness"));
     cmd.args(args);
     if let Some(path) = path {
         cmd.env("PATH", path);
     }
+    match ways.key {
+        Some(key) => cmd.env("ANTHROPIC_API_KEY", key),
+        None => cmd.env_remove("ANTHROPIC_API_KEY"),
+    };
+    cmd.env("RUHARNESS_PROVIDERS", ways.providers);
     let out = cmd.output().expect("run harness");
     Run {
         code: out.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
     }
+}
+
+/// A fresh folder of the test's own, in the system's temporary folder.
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "ruharness-doctor-test-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A providers file with one profile (nothing is contacted), in `dir`.
+fn one_profile(dir: &Path) -> PathBuf {
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[providers.local]\nkind = \"anthropic\"\nbase_url = \"http://127.0.0.1:9\"\n",
+    )
+    .unwrap();
+    file
 }
 
 /// `name` on this test's `PATH`.
@@ -47,12 +87,7 @@ fn which(name: &str) -> PathBuf {
 /// the system's temporary folder — outside the home folder, so the
 /// sandboxed tool run can still start them.
 fn links_to(tag: &str, tools: &[&str]) -> PathBuf {
-    let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
-        "ruharness-doctor-test-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(tag);
     for tool in tools {
         std::os::unix::fs::symlink(which(tool), dir.join(tool)).unwrap();
     }
@@ -85,11 +120,18 @@ fn work_folder() -> PathBuf {
 
 #[test]
 fn this_computer_is_ready_in_lines_and_in_events_and_nothing_is_left() {
+    // A providers file of the test's own: someone can write the Rust,
+    // whether or not this computer has `claude`.
+    let dir = scratch("ready");
+    let ways = Ways {
+        key: None,
+        providers: &one_profile(&dir),
+    };
     let started = std::time::Instant::now();
-    let run = harness(&["doctor"], None);
+    let run = harness_with(&["doctor"], None, &ways);
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     let lines: Vec<&str> = run.stdout.lines().collect();
-    assert_eq!(lines.len(), 9, "{}", run.stdout);
+    assert_eq!(lines.len(), 10, "{}", run.stdout);
     assert!(lines.iter().all(|l| l.starts_with("doctor: ")));
     for (line, thing) in lines.iter().zip([
         "the C compiler: ",
@@ -108,15 +150,28 @@ fn this_computer_is_ready_in_lines_and_in_events_and_nothing_is_left() {
     assert!(lines[5].starts_with(box_line), "{}", lines[5]);
     assert!(lines[6].contains("— the chat's program (claude): "));
     assert!(lines[7].contains("— the cockpit and the chat's helper: "));
+    assert!(
+        lines[8].starts_with("doctor: ok — who writes the Rust: "),
+        "{}",
+        lines[8]
+    );
+    assert!(
+        lines[8].ends_with(&format!(
+            "a providers file ({}) with 1 profile: local; nothing was contacted",
+            ways.providers.display()
+        )),
+        "{}",
+        lines[8]
+    );
     assert_eq!(
-        lines[8],
+        lines[9],
         "doctor: this computer is ready to migrate a C program"
     );
     // A few seconds on a warm machine; generous for a loaded one.
     assert!(started.elapsed() < std::time::Duration::from_secs(90));
 
     // The same in events: one per check, then the result.
-    let run = harness(&["--json", "doctor"], None);
+    let run = harness_with(&["--json", "doctor"], None, &ways);
     assert_eq!(run.code, 0, "{}", run.stderr);
     let events: Vec<serde_json::Value> = run
         .stdout
@@ -138,7 +193,8 @@ fn this_computer_is_ready_in_lines_and_in_events_and_nothing_is_left() {
             "nm",
             "safety-box",
             "chat",
-            "cockpit"
+            "cockpit",
+            "who-writes"
         ]
     );
     for check in &checks[..5] {
@@ -146,6 +202,9 @@ fn this_computer_is_ready_in_lines_and_in_events_and_nothing_is_left() {
         assert_eq!(check["required"], true);
         assert!(check["words"].as_str().unwrap().starts_with("ok — "));
     }
+    assert_eq!(checks[8]["state"], "ok");
+    assert_eq!(checks[8]["required"], false);
+    assert_eq!(checks[8]["words"], lines[8].trim_start_matches("doctor: "));
     let done: Vec<&serde_json::Value> = events.iter().filter(|e| e["k"] == "doctor").collect();
     assert_eq!(done.len(), 1);
     assert_eq!(done[0]["ready"], true);
@@ -167,12 +226,18 @@ fn this_computer_is_ready_in_lines_and_in_events_and_nothing_is_left() {
             assert!(!name.contains("doctor"), "{name}");
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn with_no_c_compiler_it_says_missing_with_the_way_out_and_exits_1() {
     let bin = links_to("no-cc", &["cargo", "rustc", "nm"]);
-    let run = harness(&["--json", "doctor"], Some(&bin));
+    let none = bin.join("no-providers.toml");
+    let ways = Ways {
+        key: None,
+        providers: &none,
+    };
+    let run = harness_with(&["--json", "doctor"], Some(&bin), &ways);
     let pid = run
         .stdout
         .lines()
@@ -183,7 +248,7 @@ fn with_no_c_compiler_it_says_missing_with_the_way_out_and_exits_1() {
     assert_eq!(run.code, 1, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(left_behind(&pid), Vec::<String>::new());
 
-    let run = harness(&["doctor"], Some(&bin));
+    let run = harness_with(&["doctor"], Some(&bin), &ways);
     assert_eq!(run.code, 1, "{}\n{}", run.stdout, run.stderr);
     let lines: Vec<&str> = run.stdout.lines().collect();
     let way_out = if cfg!(target_os = "macos") {
@@ -212,7 +277,11 @@ fn with_no_c_compiler_it_says_missing_with_the_way_out_and_exits_1() {
     assert_eq!(
         lines[6],
         "doctor: note — the chat's program (claude): not found: the cockpit's chat is off \
-         without it; everything else works"
+         without it; the last line says how to write the Rust without it"
+    );
+    assert_eq!(
+        lines[8],
+        "doctor: note — who writes the Rust: nobody yet (the last line says the ways)"
     );
     assert_eq!(
         lines.last().copied(),
@@ -222,9 +291,14 @@ fn with_no_c_compiler_it_says_missing_with_the_way_out_and_exits_1() {
 }
 
 #[test]
-fn with_no_claude_the_chat_is_a_note_and_the_computer_is_still_ready() {
+fn with_no_claude_and_no_other_way_it_says_nothing_can_write_the_rust_and_exits_0() {
     let bin = links_to("no-claude", &["cc", "cargo", "rustc", "nm"]);
-    let run = harness(&["doctor"], Some(&bin));
+    let none = bin.join("no-providers.toml");
+    let nothing = Ways {
+        key: None,
+        providers: &none,
+    };
+    let run = harness_with(&["doctor"], Some(&bin), &nothing);
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     let lines: Vec<&str> = run.stdout.lines().collect();
     for line in &lines[..5] {
@@ -233,11 +307,49 @@ fn with_no_claude_the_chat_is_a_note_and_the_computer_is_still_ready() {
     assert_eq!(
         lines[6],
         "doctor: note — the chat's program (claude): not found: the cockpit's chat is off \
-         without it; everything else works"
+         without it; the last line says how to write the Rust without it"
+    );
+    assert_eq!(
+        lines[8],
+        "doctor: note — who writes the Rust: nobody yet (the last line says the ways)"
+    );
+    assert_eq!(
+        lines.last().copied(),
+        Some(
+            "doctor: this computer can map, plan and judge a C program, but nothing here can \
+             write the Rust yet: install Claude Code for the cockpit's chat; or set \
+             ANTHROPIC_API_KEY and use --provider anthropic --model <model>; or add a providers \
+             file (docs/topics/models.md, \"Without Claude Code\")"
+        )
+    );
+
+    // With the key set, the computer is ready again, and the key's value
+    // is said nowhere: not in the lines, not in the events, not on stderr.
+    let secret = "sk-ant-test-NEVER-SHOWN-4f1c";
+    let key = Ways {
+        key: Some(secret),
+        providers: &none,
+    };
+    let run = harness_with(&["doctor"], Some(&bin), &key);
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(
+        lines[6],
+        "doctor: note — the chat's program (claude): not found: the cockpit's chat is off \
+         without it; the command line can still write the Rust (see who writes the Rust)"
+    );
+    assert_eq!(
+        lines[8],
+        "doctor: ok — who writes the Rust: an API key (ANTHROPIC_API_KEY is set, for \
+         --provider anthropic)"
     );
     assert_eq!(
         lines.last().copied(),
         Some("doctor: this computer is ready to migrate a C program")
     );
+    let json = harness_with(&["--json", "doctor"], Some(&bin), &key);
+    for said in [&run.stdout, &run.stderr, &json.stdout, &json.stderr] {
+        assert!(!said.contains("NEVER-SHOWN"), "{said}");
+    }
     let _ = std::fs::remove_dir_all(&bin);
 }

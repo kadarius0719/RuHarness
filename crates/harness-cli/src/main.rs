@@ -1318,6 +1318,16 @@ pub(crate) fn hint(ctx: &TargetContext, cmd: &str) -> String {
     harness_core::runtime_view::command_line(cmd, ctx.tool.as_deref())
 }
 
+/// The flags a hint for a command that asks a model shows, as placeholders
+/// the person fills: who answers is theirs to name, never a default's.
+pub(crate) const MODEL_FLAGS: &str = "--provider <name> --model <model>";
+
+/// [`hint`] for a command that asks a model (`gen-driver`, `migrate`): with
+/// [`MODEL_FLAGS`] after it.
+pub(crate) fn model_hint(ctx: &TargetContext, cmd: &str) -> String {
+    format!("{} {MODEL_FLAGS}", hint(ctx, cmd))
+}
+
 /// The awaiting line of an `external` hand-off (`gen-driver`, `migrate`,
 /// `observe`): where the reply goes, the envelope it is written in
 /// (docs/SCHEMAS.md "Global rules") and the command to run again. With
@@ -1405,9 +1415,9 @@ fn cmd_plan(target: TargetArg) -> Result<u8> {
     Ok(0)
 }
 
-/// The next step after `plan`, for the first unit in execution order that
-/// is not verified yet: write its driver when it has no oracle, else
-/// translate it. `None` when every unit is verified (or the plan is empty).
+/// The next step after `plan`, for the first piece in execution order that
+/// is not verified yet: make its test program when it has none, else
+/// translate it. `None` when every piece is verified (or the plan is empty).
 fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan) -> Option<String> {
     let order = plan_doc.execution_order().ok()?;
     let unit = order.into_iter().find(|u| {
@@ -1422,17 +1432,17 @@ fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan) -> Option<String> {
         format!(
             "translate the last piece, which holds the program's start (it is judged as the \
              whole program, so it needs no test program): `{}`",
-            hint(ctx, &format!("migrate {}", unit.id))
+            model_hint(ctx, &format!("migrate {}", unit.id))
         )
     } else if unit.oracle.is_none() {
         format!(
-            "write the first unit's differential driver: `{}`",
-            hint(ctx, &format!("gen-driver {}", unit.id))
+            "make the first piece's test program: `{}`",
+            model_hint(ctx, &format!("gen-driver {}", unit.id))
         )
     } else {
         format!(
-            "translate the first unit not yet verified: `{}`",
-            hint(ctx, &format!("migrate {}", unit.id))
+            "translate the first piece not yet verified: `{}`",
+            model_hint(ctx, &format!("migrate {}", unit.id))
         )
     })
 }
@@ -1816,14 +1826,13 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         Some(kind) => bail!("unknown oracle kind `{kind}` for unit `{unit_id}`"),
         // The piece holding the start gets its judge on its first migrate.
         None if unit.holds_main() => bail!(
-            "unit `{unit_id}` holds the program's start, so it is judged as the whole program and \
-             needs no test program; nothing can check it before it is translated: run `{}`",
-            hint(&ctx, &format!("migrate {unit_id}"))
+            "piece `{unit_id}` holds the program's start, so it is judged as the whole program \
+             and needs no test program; nothing can check it before it is translated: run `{}`",
+            model_hint(&ctx, &format!("migrate {unit_id}"))
         ),
         None => bail!(
-            "unit `{unit_id}` has no [unit.oracle] configured, so nothing can check it yet; run \
-             `{}` to write its driver and configure it",
-            hint(&ctx, &format!("gen-driver {unit_id}"))
+            "piece `{unit_id}` has no test program yet, so nothing can check it; make one: `{}`",
+            model_hint(&ctx, &format!("gen-driver {unit_id}"))
         ),
     };
     announce_skips(&verdict);

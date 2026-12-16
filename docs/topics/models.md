@@ -1,6 +1,6 @@
 # Models
 
-By the end of this page you will know how RuHarness asks a model through the hand-off and its envelope, why you name who answers, how the cockpit's chat uses your Claude subscription, and where a local model and replay fit.
+By the end of this page you will know how RuHarness asks a model through the hand-off and its envelope, why you name who answers, how the cockpit's chat uses your Claude subscription, and where a local model and replay fit. No Claude Code on your computer? Read [Without Claude Code](#without-claude-code).
 
 ## The hand-off
 
@@ -39,6 +39,44 @@ A **local model** runs on your own computer (for example through Ollama): free a
 Whichever provider answers, the model only ever writes two files for a unit, the translated logic and the thin layer that connects it to the C, and everything it writes is built and run inside the **sandbox** (locked-down build space) before the judge sees it.
 
 **Big constant tables are copied by the harness, not by the model.** Some C is mostly a long list of numbers (cmark's HTML entity table holds over 22,000). When the harness can prove it converts such a table exactly (at least 512 whole numbers, a fixed-width type, nothing a macro could change), it writes the table into the unit's Rust itself, in a file of its own, value for value. The model is shown the C with that table's numbers left out (`= { /* 2125 values not shown */ };`) and a short list of the tables it may use by name; it still writes only its two files. A table the harness cannot prove stays in the request as before. The cockpit's card for the piece says how many tables and values the harness copied.
+
+## Without Claude Code
+
+RuHarness maps, plans and judges a C program on its own. Writing the Rust needs a model, and there are three ways to reach one:
+
+| Way | What you need | The two flags | What it costs you |
+|---|---|---|---|
+| The cockpit's chat | Claude Code, signed in | none: the cockpit sets them | your Claude subscription |
+| An API key | an Anthropic API key | `--provider anthropic --model <model>` | each call is billed to the key |
+| A providers file | a model server, such as Ollama on your own computer | `--provider <profile> --model <model>` | nothing for a local model, but small ones usually fail |
+
+The flags go on the commands that ask a model, `harness gen-driver` and `harness migrate`. `<model>` is the model's own name, as its server knows it.
+
+**An API key needs no file.** Put the key in the **environment variable** (a setting your Terminal passes to the programs it starts) `ANTHROPIC_API_KEY`: `export ANTHROPIC_API_KEY=<your key>`. Then add `--provider anthropic --model <model>`. Keep the key out of the project's files.
+
+**A providers file** names other model servers. Each `[providers.<name>]` table in it is a **profile** (one server, under a name you choose). The file is `~/.config/ruharness/providers.toml`, or the file the variable `RUHARNESS_PROVIDERS` names (a full path). The smallest one, for Ollama on your computer, taken from `providers.example.toml` at the top of RuHarness:
+
+```toml
+[providers.ollama-anthropic]
+kind = "anthropic"
+base_url = "http://127.0.0.1:11434"
+context_tokens = 32768
+```
+
+Then add `--provider ollama-anthropic --model <model>`. `kind` is how the server is spoken to: `anthropic`, or `openai-compat` for servers that speak OpenAI's way (`providers.example.toml` shows one). `context_tokens`, how much text the model can read at once, may be left out. A server that wants a key gets `api_key_env = "MY_KEY"`: the name of the variable that holds the key, never the key itself. The names `external`, `replay` and `anthropic` are taken.
+
+**Large pieces need a larger reply limit.** A model's reply is counted in **tokens** (small pieces of words). RuHarness asks for at most 8,192 tokens per reply. The largest pieces of a real project needed over 20,000. A reply cut at the limit is not a whole answer. Raise it in the project's `harness.toml` (for a mapped project, the tool's: `migration/tools/<id>/harness.toml`):
+
+```toml
+[llm]
+max_tokens = 32768
+```
+
+`[llm.migrate]` and `[llm.driver]` take their own `max_tokens`, for translations and for test programs. The harness refuses more than 65,536.
+
+**Where do you stand?** Run `harness doctor`. Its line `who writes the Rust` lists every way it found: the chat, the key (never its value) and the providers file with its profiles. It contacts nothing.
+
+The hand-off (`--provider external`) always works too: you, or any program, write the answer file.
 
 ## Try it
 

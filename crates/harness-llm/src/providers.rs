@@ -45,7 +45,7 @@ pub const PROFILES_ENV: &str = "RUHARNESS_PROVIDERS";
 const BUILTIN_PROFILES: [&str; 3] = ["external", "replay", "anthropic"];
 
 /// The built-in `anthropic` profile's key variable.
-const BUILTIN_ANTHROPIC_KEY_ENV: &str = "ANTHROPIC_API_KEY";
+pub const BUILTIN_ANTHROPIC_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 
 /// Every `kind` the schema defines (docs/SCHEMAS.md). Which of them THIS
 /// build supports is derived from [`kind_builder`], never listed twice.
@@ -526,6 +526,66 @@ fn resolve_with(
         validated.context_tokens,
         true,
     ))
+}
+
+/// What the user-level profiles file holds, as `harness doctor` looks at it:
+/// read and parsed by the same rules [`resolve`] uses, nothing contacted, no
+/// profile's key read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfilesFound {
+    /// No file where [`profiles_path`] says it is (or no such place).
+    Absent,
+    /// The file parses: the usable profile names it defines, in order.
+    Valid {
+        /// Where it is.
+        path: PathBuf,
+        /// Its profile names.
+        names: Vec<String>,
+    },
+    /// The file is there and [`resolve`] would refuse it: the reason, the
+    /// parser's own line (never the file's content).
+    Broken {
+        /// Where it is.
+        path: PathBuf,
+        /// Why, in one line.
+        why: String,
+    },
+}
+
+/// Look at the profiles file [`resolve`] would read, with the environment
+/// lookup injected.
+pub fn look_for_profiles(env: &dyn Fn(&str) -> Option<OsString>) -> ProfilesFound {
+    let Some(path) = profiles_path_with(env) else {
+        return ProfilesFound::Absent;
+    };
+    if !path.is_absolute() {
+        return ProfilesFound::Broken {
+            why: format!("the path is not absolute: set {PROFILES_ENV} to an absolute path"),
+            path,
+        };
+    }
+    match load_profiles(&path) {
+        Ok(None) => ProfilesFound::Absent,
+        Ok(Some(tables)) => ProfilesFound::Valid {
+            names: tables
+                .into_keys()
+                .filter(|name| is_profile_name(name))
+                .collect(),
+            path,
+        },
+        Err(Error::Parse { message, .. }) => ProfilesFound::Broken { path, why: message },
+        Err(e) => ProfilesFound::Broken {
+            why: e.to_string(),
+            path,
+        },
+    }
+}
+
+/// Whether the built-in `anthropic` profile would find its key: the
+/// variable is set, as text, and not empty — [`resolve`]'s own rule. The
+/// value is never returned.
+pub fn builtin_key_is_set(env: &dyn Fn(&str) -> Option<OsString>) -> bool {
+    env_string(env, BUILTIN_ANTHROPIC_KEY_ENV).is_some_and(|key| !key.is_empty())
 }
 
 /// The unknown-profile error: names the built-ins and the file searched.
@@ -1080,6 +1140,78 @@ max_tokens_field = "max_tokens"
             Some(PathBuf::from("/users/u/.config/ruharness/providers.toml"))
         );
         assert_eq!(path(&[]), None);
+    }
+
+    // ---- what the check-up sees -----------------------------------------
+
+    #[test]
+    fn look_for_profiles_reads_the_file_resolve_reads() {
+        let look = |pairs: &[(&str, &str)]| look_for_profiles(&env_of(pairs));
+        // No place at all, and a place with no file.
+        assert_eq!(look(&[]), ProfilesFound::Absent);
+        let missing = temp_dir("look-missing").join("providers.toml");
+        assert_eq!(
+            look(&[(PROFILES_ENV, missing.to_str().unwrap())]),
+            ProfilesFound::Absent
+        );
+        // A file that parses: its names, in order; nothing is contacted
+        // (the example's endpoints are never reached).
+        let path = profiles_file("look-valid", EXAMPLE);
+        assert_eq!(
+            look(&[(PROFILES_ENV, path.to_str().unwrap())]),
+            ProfilesFound::Valid {
+                path: path.clone(),
+                names: vec!["gateway".into(), "later".into(), "ollama-anthropic".into()],
+            }
+        );
+        // The default place under HOME, as resolve finds it.
+        let home = temp_dir("look-home");
+        std::fs::create_dir_all(home.join(".config/ruharness")).unwrap();
+        let default = home.join(".config/ruharness/providers.toml");
+        std::fs::write(&default, "# nothing yet\n").unwrap();
+        assert_eq!(
+            look(&[("HOME", home.to_str().unwrap())]),
+            ProfilesFound::Valid {
+                path: default,
+                names: vec![],
+            }
+        );
+        // A file that does not parse: the parser's line, never its content.
+        let broken = profiles_file(
+            "look-broken",
+            "[providers.p]\nkind = \"anthropic\"\napi_key = \"sk-ant-SECRET\"\n",
+        );
+        let ProfilesFound::Broken { path: p, why } =
+            look(&[(PROFILES_ENV, broken.to_str().unwrap())])
+        else {
+            panic!("broken");
+        };
+        assert_eq!(p, broken);
+        assert!(why.starts_with("line 3: unknown field `api_key`"), "{why}");
+        assert!(!why.contains("SECRET"), "{why}");
+        // A shadowed built-in is broken too, as resolve says.
+        let shadow = profiles_file(
+            "look-shadow",
+            "[providers.anthropic]\nkind = \"anthropic\"\nbase_url = \"http://x\"\n",
+        );
+        let found = look(&[(PROFILES_ENV, shadow.to_str().unwrap())]);
+        assert!(
+            matches!(&found, ProfilesFound::Broken { why, .. } if why.contains("shadows")),
+            "{found:?}"
+        );
+        // A relative place is refused, as resolve refuses it.
+        assert!(matches!(
+            look(&[(PROFILES_ENV, "providers.toml")]),
+            ProfilesFound::Broken { .. }
+        ));
+    }
+
+    #[test]
+    fn the_builtin_key_is_set_only_when_not_empty() {
+        assert!(!builtin_key_is_set(&env_of(&[])));
+        assert!(!builtin_key_is_set(&env_of(&[("ANTHROPIC_API_KEY", "")])));
+        assert!(!builtin_key_is_set(&env_of(&[("OTHER_KEY", "k")])));
+        assert!(builtin_key_is_set(&env_of(&[("ANTHROPIC_API_KEY", "k")])));
     }
 
     // ---- the real process environment ----------------------------------

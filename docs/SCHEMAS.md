@@ -1800,7 +1800,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
 - *Since 2026-12-15:* the `worth knowing:` lines after a green `verify`, a `migrate` whose
   try was promoted and verified, and `promote` end with one more: `<cmd>: worth knowing: To
   ask a model to revise this Rust: harness migrate <UNIT> --steer-worth-knowing` (spelled
-  with `--tool`/`--target` as every hint). Not after a `migrate` that did not promote (its
+  with `--tool`/`--target` as every hint; *since 2026-12-16* followed by `--provider <name>
+  --model <model>`, placeholders the person fills). Not after a `migrate` that did not promote (its
   Rust is not in use) nor after a `worth-knowing` try's own run. *Since 2026-12-15 (the same
   day):* only when a revision can be asked for (`worth_knowing::ask_line`, `Some` exactly
   when `revision_note` is): not for memory kept alone; with memory kept and state per thread
@@ -4319,9 +4320,28 @@ program` (exit 0), or `doctor: 1 thing is missing; fix it and run harness doctor
 things are missing; fix them …` (exit 1). A check-up that cannot be set up (no home folder) is
 an error, exit 1.
 
+*Since 2026-12-16 (who writes the Rust).* After the eight checks' lines, one more: `doctor:
+<ok|note> — who writes the Rust: <ways>`, every way found in this order, `; `-joined: `the chat
+(claude was found; whether it is signed in is not checked)` (check 7 worked); `an API key
+(ANTHROPIC_API_KEY is set, for --provider anthropic)` (the built-in provider's variable set and
+not empty, `harness_llm::providers::builtin_key_is_set`; its value never read into any line);
+`a providers file (<path>) with <n> profiles: <names>; nothing was contacted` (the file
+`harness_llm::providers::profiles_path` names parses as `--provider` reads it,
+`look_for_profiles`). None found: `note — who writes the Rust: nobody yet (the last line says
+the ways)`. A file that is there and does not parse adds `; note: the providers file <path>
+does not parse: <the parser's line>` either way. It never fails and never changes the exit
+code. With nothing missing and no way found, the last line is `doctor: this computer can map,
+plan and judge a C program, but nothing here can write the Rust yet: install Claude Code for
+the cockpit's chat; or set ANTHROPIC_API_KEY and use --provider anthropic --model <model>; or
+add a providers file (docs/topics/models.md, "Without Claude Code")` (exit 0). Check 7's
+`claude` note ends `the cockpit's chat is off without it; the command line can still write the
+Rust (see who writes the Rust)` when a key or a providers file was found, else `…; the last line
+says how to write the Rust without it` (it said `everything else works` before).
+
 **Events** (`--json`): every line as a `message`; one `doctor-check` per check (`name`, `state`,
-`required`, `words`: the line after `doctor: `), then `doctor` (`ready`, `missing`, `words`: the
-last line after `doctor: `). Added kinds: the stream stays v1.
+`required`, `words`: the line after `doctor: `; since 2026-12-16 also `who-writes`, `required`
+false, last), then `doctor` (`ready`: nothing missing, whoever writes the Rust; `missing`,
+`words`: the last line after `doctor: `). Added kinds: the stream stays v1.
 
 # What the scan missed: the compiler's word (2026-12-14; additive)
 

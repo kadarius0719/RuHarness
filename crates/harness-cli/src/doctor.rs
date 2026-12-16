@@ -1,16 +1,19 @@
 //! `harness doctor` (docs/SCHEMAS.md "`harness doctor`"): a check-up of
 //! this computer. It needs no project, takes no lock, reads no project,
 //! changes nothing on the computer and leaves no file behind; it says one
-//! plain line per thing a migration needs and one line saying whether this
-//! computer is ready. The probes are the oracle's
-//! (`harness_oracle::check_computer`); the words and the exit code here are
-//! a pure function of what they found ([`words`]).
+//! plain line per thing a migration needs, one line saying who can write
+//! the Rust here, and one line saying whether this computer is ready. The
+//! probes are the oracle's (`harness_oracle::check_computer`) and
+//! [`look_for_writers`]; the words and the exit code here are a pure
+//! function of what they found ([`words`]).
 
 use crate::{out, report};
 use anyhow::Result;
 use harness_core::text::safe_line;
+use harness_llm::providers::{ProfilesFound, BUILTIN_ANTHROPIC_KEY_ENV};
 use harness_oracle::{CompanionState, DoctorCheck, Finding, Found, Step};
 use serde::Serialize;
+use std::ffi::OsString;
 
 /// How a check stands, as the screen says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub(crate) struct Line {
 pub(crate) struct Words {
     /// One line per check, in order.
     pub(crate) lines: Vec<Line>,
+    /// The line saying who can write the Rust, after the checks' lines.
+    pub(crate) who: Who,
     /// How many things are missing.
     pub(crate) missing: usize,
     /// The last line, after `doctor: `.
@@ -58,25 +63,134 @@ pub(crate) struct Words {
     pub(crate) exit: u8,
 }
 
+/// The line saying who can write the Rust: a note, never failing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Who {
+    /// `ok` when one way was found, else a note.
+    pub(crate) state: State,
+    /// The line, after `doctor: `.
+    pub(crate) words: String,
+}
+
+/// The ways besides the chat to reach a model, as found on this computer.
+/// Whether `claude` is there is the chat check's own finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Writers {
+    /// The built-in `anthropic` provider's key variable is set (its value
+    /// is never kept).
+    pub(crate) key: bool,
+    /// The providers file, where `--provider` reads it from.
+    pub(crate) profiles: ProfilesFound,
+}
+
+impl Writers {
+    /// A way besides the chat was found.
+    fn any(&self) -> bool {
+        self.key || matches!(self.profiles, ProfilesFound::Valid { .. })
+    }
+}
+
+/// Look for the ways besides the chat, through `env` (the process's own
+/// environment in [`cmd_doctor`]): the key variable is only tested, and the
+/// providers file is read where and as `--provider` reads it.
+pub(crate) fn look_for_writers(env: &dyn Fn(&str) -> Option<OsString>) -> Writers {
+    Writers {
+        key: harness_llm::providers::builtin_key_is_set(env),
+        profiles: harness_llm::providers::look_for_profiles(env),
+    }
+}
+
+/// The page that says how to work without Claude Code.
+const WITHOUT_CLAUDE_CODE: &str = "docs/topics/models.md, \"Without Claude Code\"";
+
 /// Most characters of one line of a tool's output shown.
 const EXCERPT_LINE: usize = 160;
 /// Most lines of a tool's output shown.
 const EXCERPT_LINES: usize = 3;
 
-/// The words for `findings`; `mac` picks the way out by system.
-pub(crate) fn words(findings: &[Finding], mac: bool) -> Words {
-    let lines: Vec<Line> = findings.iter().map(|f| line(f, mac)).collect();
+/// The words for `findings` and `writers`; `mac` picks the way out by
+/// system.
+pub(crate) fn words(findings: &[Finding], mac: bool, writers: &Writers) -> Words {
+    let lines: Vec<Line> = findings
+        .iter()
+        .map(|f| line(f, mac, writers.any()))
+        .collect();
     let missing = lines.iter().filter(|l| l.state == State::Missing).count();
+    let chat = findings
+        .iter()
+        .any(|f| f.check == DoctorCheck::Chat && matches!(f.found, Found::Works(_)));
+    let who = who(chat, writers);
     let last = match missing {
-        0 => "this computer is ready to migrate a C program".to_string(),
+        0 if who.state == State::Ok => "this computer is ready to migrate a C program".to_string(),
+        0 => format!(
+            "this computer can map, plan and judge a C program, but nothing here can write the \
+             Rust yet: install Claude Code for the cockpit's chat; or set \
+             {BUILTIN_ANTHROPIC_KEY_ENV} and use --provider anthropic --model <model>; or add a \
+             providers file ({WITHOUT_CLAUDE_CODE})"
+        ),
         1 => "1 thing is missing; fix it and run harness doctor again".to_string(),
         n => format!("{n} things are missing; fix them and run harness doctor again"),
     };
     Words {
         lines,
+        who,
         missing,
         last,
         exit: u8::from(missing > 0),
+    }
+}
+
+/// The line saying who can write the Rust: every way found, in order (the
+/// chat, an API key, a providers file), or nobody yet. A providers file
+/// that does not parse is said either way, as a note.
+fn who(chat: bool, writers: &Writers) -> Who {
+    let mut ways = Vec::new();
+    if chat {
+        ways.push(
+            "the chat (claude was found; whether it is signed in is not checked)".to_string(),
+        );
+    }
+    if writers.key {
+        ways.push(format!(
+            "an API key ({BUILTIN_ANTHROPIC_KEY_ENV} is set, for --provider anthropic)"
+        ));
+    }
+    let mut broken = None;
+    match &writers.profiles {
+        ProfilesFound::Absent => {}
+        ProfilesFound::Valid { path, names } => ways.push(format!(
+            "a providers file ({}) with {}; nothing was contacted",
+            safe_line(&path.display().to_string()),
+            match names.len() {
+                0 => "no profiles".to_string(),
+                1 => format!("1 profile: {}", safe_line(&names[0])),
+                n => format!("{n} profiles: {}", safe_line(&names.join(", "))),
+            }
+        )),
+        ProfilesFound::Broken { path, why } => {
+            broken = Some(format!(
+                "the providers file {} does not parse: {}",
+                safe_line(&path.display().to_string()),
+                excerpt(why)
+            ));
+        }
+    }
+    let state = if ways.is_empty() {
+        State::Note
+    } else {
+        State::Ok
+    };
+    let mut said = if ways.is_empty() {
+        "nobody yet (the last line says the ways)".to_string()
+    } else {
+        ways.join("; ")
+    };
+    if let Some(broken) = broken {
+        said.push_str(&format!("; note: {broken}"));
+    }
+    Who {
+        state,
+        words: format!("{} — who writes the Rust: {said}", state.word()),
     }
 }
 
@@ -104,8 +218,9 @@ fn c_way_out(mac: bool) -> &'static str {
     }
 }
 
-/// One check's line.
-fn line(finding: &Finding, mac: bool) -> Line {
+/// One check's line; `others` is whether a way besides the chat to write
+/// the Rust was found.
+fn line(finding: &Finding, mac: bool, others: bool) -> Line {
     let check = finding.check;
     let (state, said) = match (&finding.found, check) {
         (Found::NotChecked(needs), _) => (
@@ -142,7 +257,7 @@ fn line(finding: &Finding, mac: bool) -> Line {
         ),
         (Found::Works(_), DoctorCheck::Nm) => (State::Ok, "found".to_string()),
         (Found::Works(_), _) => (State::Ok, String::new()),
-        (problem, DoctorCheck::Chat) => (State::Note, chat_problem(problem)),
+        (problem, DoctorCheck::Chat) => (State::Note, chat_problem(problem, others)),
         (problem, _) => (
             if check.required() {
                 State::Missing
@@ -213,8 +328,9 @@ fn step_failed(step: &Step) -> String {
     }
 }
 
-/// The chat's program's problem: a note, never failing.
-fn chat_problem(found: &Found) -> String {
+/// The chat's program's problem: a note, never failing; `others` is
+/// whether the command line has another way to write the Rust.
+fn chat_problem(found: &Found, others: bool) -> String {
     let what = match found {
         Found::NotFound(_) => "not found".to_string(),
         Found::Failed { printed, .. } => {
@@ -225,7 +341,12 @@ fn chat_problem(found: &Found) -> String {
         }
         _ => "not as expected".to_string(),
     };
-    format!("{what}: the cockpit's chat is off without it; everything else works")
+    let rest = if others {
+        "the command line can still write the Rust (see who writes the Rust)"
+    } else {
+        "the last line says how to write the Rust without it"
+    };
+    format!("{what}: the cockpit's chat is off without it; {rest}")
 }
 
 /// The other two programs' line.
@@ -297,15 +418,16 @@ pub(crate) fn excerpt(text: &str) -> String {
     shown.join(" / ")
 }
 
-/// `harness doctor`: the check-up, its lines, its events; exit 0 when the
-/// computer is ready, 1 when something is missing.
+/// `harness doctor`: the check-up, its lines, its events; exit 0 when
+/// nothing is missing (whoever writes the Rust), 1 when something is.
 pub(crate) fn cmd_doctor() -> Result<u8> {
     let exe = std::env::current_exe().ok();
     let up = harness_oracle::check_computer(&harness_oracle::DoctorOptions {
         exe: exe.as_deref(),
         version: env!("CARGO_PKG_VERSION"),
     })?;
-    let said = words(&up.findings, cfg!(target_os = "macos"));
+    let writers = look_for_writers(&|name| std::env::var_os(name));
+    let said = words(&up.findings, cfg!(target_os = "macos"), &writers);
     for line in &said.lines {
         out(format!("doctor: {}", line.words));
         report::event(&CheckEvent {
@@ -316,6 +438,14 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
             words: &line.words,
         });
     }
+    out(format!("doctor: {}", said.who.words));
+    report::event(&CheckEvent {
+        k: "doctor-check",
+        name: WHO_NAME,
+        state: said.who.state.word(),
+        required: false,
+        words: &said.who.words,
+    });
     report::event(&DoneEvent {
         k: "doctor",
         ready: said.missing == 0,
@@ -326,13 +456,16 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
     Ok(said.exit)
 }
 
+/// The `doctor-check` name of the line saying who writes the Rust.
+const WHO_NAME: &str = "who-writes";
+
 /// `doctor-check`: one check of the check-up.
 #[derive(Serialize)]
 struct CheckEvent<'a> {
     /// The event kind.
     k: &'static str,
     /// The check's name (`c-compiler`, `memory-checks`, `rust`,
-    /// `c-and-rust`, `nm`, `safety-box`, `chat`, `cockpit`).
+    /// `c-and-rust`, `nm`, `safety-box`, `chat`, `cockpit`, `who-writes`).
     name: &'static str,
     /// `ok`, `MISSING` or `note`.
     state: &'static str,
@@ -347,7 +480,8 @@ struct CheckEvent<'a> {
 struct DoneEvent<'a> {
     /// The event kind.
     k: &'static str,
-    /// Nothing is missing.
+    /// Nothing is missing (who writes the Rust is not counted: its own
+    /// `doctor-check` says it).
     ready: bool,
     /// How many things are missing.
     missing: usize,
@@ -400,6 +534,14 @@ mod tests {
         ]
     }
 
+    /// No way besides the chat: no key, no providers file.
+    fn nothing() -> Writers {
+        Writers {
+            key: false,
+            profiles: ProfilesFound::Absent,
+        }
+    }
+
     /// The words of the line for `check`.
     fn line_of(w: &Words, check: DoctorCheck) -> String {
         w.lines
@@ -411,7 +553,7 @@ mod tests {
 
     #[test]
     fn a_ready_computer_reads_ok_on_every_line_and_ready_last() {
-        let w = words(&all_ok(), true);
+        let w = words(&all_ok(), true, &nothing());
         let lines: Vec<&str> = w.lines.iter().map(|l| l.words.as_str()).collect();
         assert_eq!(
             lines,
@@ -428,6 +570,11 @@ mod tests {
                  harness",
             ]
         );
+        assert_eq!(
+            w.who.words,
+            "ok — who writes the Rust: the chat (claude was found; whether it is signed in is \
+             not checked)"
+        );
         assert_eq!(w.last, "this computer is ready to migrate a C program");
         assert_eq!((w.missing, w.exit), (0, 0));
     }
@@ -438,7 +585,7 @@ mod tests {
         findings[0].found = Found::NotFound("cc".into());
         findings[1].found = Found::NotChecked(vec![DoctorCheck::CCompiler]);
         findings[3].found = Found::NotChecked(vec![DoctorCheck::CCompiler]);
-        let mac = words(&findings, true);
+        let mac = words(&findings, true, &nothing());
         assert_eq!(
             line_of(&mac, DoctorCheck::CCompiler),
             "MISSING — the C compiler: cc not found; install Apple's developer tools: \
@@ -459,7 +606,7 @@ mod tests {
             "1 thing is missing; fix it and run harness doctor again"
         );
         assert_eq!(mac.exit, 1);
-        let linux = words(&findings, false);
+        let linux = words(&findings, false, &nothing());
         assert_eq!(
             line_of(&linux, DoctorCheck::CCompiler),
             "MISSING — the C compiler: cc not found; install clang or gcc (on Debian or Ubuntu: \
@@ -475,7 +622,7 @@ mod tests {
         findings[2].found = Found::NotFound("cargo".into());
         findings[3].found = Found::NotChecked(vec![DoctorCheck::CCompiler, DoctorCheck::Rust]);
         findings[4].found = Found::NotFound("nm".into());
-        let w = words(&findings, true);
+        let w = words(&findings, true, &nothing());
         assert_eq!(
             line_of(&w, DoctorCheck::Rust),
             "MISSING — Rust: cargo not found; install Rust from https://rustup.rs"
@@ -602,7 +749,7 @@ mod tests {
         for (i, found, expected) in cases {
             let mut findings = all_ok();
             findings[i].found = found;
-            let w = words(&findings, true);
+            let w = words(&findings, true, &nothing());
             assert_eq!(w.lines[i].words, expected);
             assert_eq!(w.lines[i].state, State::Missing);
             assert_eq!((w.missing, w.exit), (1, 1));
@@ -624,7 +771,11 @@ mod tests {
                 state: CompanionState::BuiltBefore,
             },
         ]);
-        let w = words(&findings, false);
+        let key = Writers {
+            key: true,
+            profiles: ProfilesFound::Absent,
+        };
+        let w = words(&findings, false, &key);
         assert_eq!(
             line_of(&w, DoctorCheck::SafetyBox),
             "note — the safety box: not available on this system: commands that build or run \
@@ -634,7 +785,7 @@ mod tests {
         assert_eq!(
             line_of(&w, DoctorCheck::Chat),
             "note — the chat's program (claude): not found: the cockpit's chat is off without \
-             it; everything else works"
+             it; the command line can still write the Rust (see who writes the Rust)"
         );
         assert_eq!(
             line_of(&w, DoctorCheck::Companions),
@@ -660,11 +811,12 @@ mod tests {
                 state: CompanionState::OtherVersion("harness-mcp 0.0.9".into()),
             },
         ]);
-        let w = words(&findings, false);
+        let w = words(&findings, false, &nothing());
         assert_eq!(
             line_of(&w, DoctorCheck::Chat),
             "note — the chat's program (claude): `claude --version` did not answer within 10 s: \
-             the cockpit's chat is off without it; everything else works"
+             the cockpit's chat is off without it; the last line says how to write the Rust \
+             without it"
         );
         assert_eq!(
             line_of(&w, DoctorCheck::Companions),
@@ -673,6 +825,170 @@ mod tests {
              install --locked --path crates/harness-mcp"
         );
         assert_eq!(w.exit, 0);
+    }
+
+    /// A providers file that parses, with two profiles.
+    fn valid_file() -> ProfilesFound {
+        ProfilesFound::Valid {
+            path: "/home/u/.config/ruharness/providers.toml".into(),
+            names: vec!["ollama-anthropic".into(), "ollama-openai".into()],
+        }
+    }
+
+    /// A providers file that does not parse.
+    fn broken_file() -> ProfilesFound {
+        ProfilesFound::Broken {
+            path: "/home/u/.config/ruharness/providers.toml".into(),
+            why: "line 3: unknown field `api_key`, expected one of `kind`, `base_url`".into(),
+        }
+    }
+
+    const CHAT: &str = "the chat (claude was found; whether it is signed in is not checked)";
+    const KEY: &str = "an API key (ANTHROPIC_API_KEY is set, for --provider anthropic)";
+    const FILE: &str = "a providers file (/home/u/.config/ruharness/providers.toml) with 2 \
+                        profiles: ollama-anthropic, ollama-openai; nothing was contacted";
+    const BROKEN: &str = "note: the providers file /home/u/.config/ruharness/providers.toml does \
+                          not parse: line 3: unknown field `api_key`, expected one of `kind`, \
+                          `base_url`";
+    const READY: &str = "this computer is ready to migrate a C program";
+    const NOBODY: &str = "this computer can map, plan and judge a C program, but nothing here can \
+                          write the Rust yet: install Claude Code for the cockpit's chat; or set \
+                          ANTHROPIC_API_KEY and use --provider anthropic --model <model>; or add \
+                          a providers file (docs/topics/models.md, \"Without Claude Code\")";
+
+    /// Every combination of the three ways: the line saying who writes the
+    /// Rust, the chat's line and the last line; never a failure.
+    #[test]
+    fn who_writes_the_rust_in_every_combination() {
+        for chat in [true, false] {
+            for key in [true, false] {
+                for (file, file_found) in [
+                    (ProfilesFound::Absent, None),
+                    (valid_file(), Some(true)),
+                    (broken_file(), Some(false)),
+                ] {
+                    let mut findings = all_ok();
+                    if !chat {
+                        findings[6].found = Found::NotFound("claude".into());
+                    }
+                    let writers = Writers {
+                        key,
+                        profiles: file,
+                    };
+                    let w = words(&findings, true, &writers);
+                    let case = format!("chat {chat}, key {key}, file {file_found:?}");
+
+                    let mut ways = Vec::new();
+                    if chat {
+                        ways.push(CHAT);
+                    }
+                    if key {
+                        ways.push(KEY);
+                    }
+                    if file_found == Some(true) {
+                        ways.push(FILE);
+                    }
+                    let found = !ways.is_empty();
+                    let mut said = if found {
+                        ways.join("; ")
+                    } else {
+                        "nobody yet (the last line says the ways)".to_string()
+                    };
+                    if file_found == Some(false) {
+                        said = format!("{said}; {BROKEN}");
+                    }
+                    let state = if found { "ok" } else { "note" };
+                    assert_eq!(
+                        w.who.words,
+                        format!("{state} — who writes the Rust: {said}"),
+                        "{case}"
+                    );
+                    assert_eq!(w.last, if found { READY } else { NOBODY }, "{case}");
+                    // A note, never a failure: the exit stays the tools'.
+                    assert_eq!((w.missing, w.exit), (0, 0), "{case}");
+
+                    let chat_line = line_of(&w, DoctorCheck::Chat);
+                    if chat {
+                        assert!(chat_line.starts_with("ok — "), "{case}");
+                    } else if key || file_found == Some(true) {
+                        assert!(
+                            chat_line.ends_with(
+                                "off without it; the command line can still write the Rust \
+                                 (see who writes the Rust)"
+                            ),
+                            "{case}: {chat_line}"
+                        );
+                    } else {
+                        assert!(
+                            chat_line.ends_with(
+                                "off without it; the last line says how to write the Rust \
+                                 without it"
+                            ),
+                            "{case}: {chat_line}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A missing tool keeps the count's last line, whoever writes the Rust;
+    /// the line saying who writes the Rust is still said.
+    #[test]
+    fn a_missing_tool_keeps_its_last_line_whoever_writes_the_rust() {
+        let mut findings = all_ok();
+        findings[2].found = Found::NotFound("cargo".into());
+        findings[3].found = Found::NotChecked(vec![DoctorCheck::Rust]);
+        findings[6].found = Found::NotFound("claude".into());
+        let w = words(&findings, true, &nothing());
+        assert_eq!(
+            w.last,
+            "1 thing is missing; fix it and run harness doctor again"
+        );
+        assert_eq!(
+            w.who.words,
+            "note — who writes the Rust: nobody yet (the last line says the ways)"
+        );
+        assert_eq!(w.exit, 1);
+    }
+
+    /// The key's value is looked at, never said: not in any line, not its
+    /// length. Everything is looked up in an injected environment.
+    #[test]
+    fn the_keys_value_never_appears() {
+        let secret = "sk-ant-api03-TOPSECRETVALUE-0123456789";
+        let env = |name: &str| -> Option<OsString> {
+            match name {
+                "ANTHROPIC_API_KEY" => Some(secret.into()),
+                "RUHARNESS_PROVIDERS" => Some("/nonexistent/ruharness-doctor-test/p.toml".into()),
+                _ => None,
+            }
+        };
+        let writers = look_for_writers(&env);
+        assert_eq!(
+            writers,
+            Writers {
+                key: true,
+                profiles: ProfilesFound::Absent
+            }
+        );
+        assert!(!format!("{writers:?}").contains("TOPSECRET"));
+        let mut findings = all_ok();
+        findings[6].found = Found::NotFound("claude".into());
+        let w = words(&findings, true, &writers);
+        let mut all: Vec<String> = w.lines.iter().map(|l| l.words.clone()).collect();
+        all.push(w.who.words.clone());
+        all.push(w.last.clone());
+        for line in &all {
+            assert!(!line.contains("TOPSECRET"), "{line}");
+            assert!(!line.contains("sk-ant"), "{line}");
+            assert!(!line.contains(&secret.len().to_string()), "{line}");
+        }
+        assert_eq!(w.who.words, format!("ok — who writes the Rust: {KEY}"));
+        assert_eq!(w.last, READY);
+        // An empty key is no key.
+        let empty = |name: &str| (name == "ANTHROPIC_API_KEY").then(OsString::new);
+        assert!(!look_for_writers(&empty).key);
     }
 
     /// A tool's long or hostile output is cut and made safe: no escape
@@ -689,7 +1005,7 @@ mod tests {
             step: Step::Link,
             printed: hostile,
         };
-        let w = words(&findings, true);
+        let w = words(&findings, true, &nothing());
         for line in [&w.lines[0].words, &w.lines[3].words] {
             assert!(
                 !line.chars().any(harness_core::text::unsafe_to_show),

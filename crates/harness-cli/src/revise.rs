@@ -5,7 +5,7 @@
 //! judge cannot see. Found and resumed as `--steer-speed` is (`speed.rs`).
 
 use crate::speed::{self, Asker, InUse, Posed, Words};
-use crate::{hint, out};
+use crate::{model_hint, out};
 use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
@@ -112,5 +112,5 @@ pub(crate) fn say_what_changed(
 /// The command that asks for a revision of `unit`'s Rust in use, spelled
 /// for the target as hints are.
 pub(crate) fn command(ctx: &TargetContext, unit: &str) -> String {
-    hint(ctx, &format!("migrate {unit} --steer-worth-knowing"))
+    model_hint(ctx, &format!("migrate {unit} --steer-worth-knowing"))
 }
