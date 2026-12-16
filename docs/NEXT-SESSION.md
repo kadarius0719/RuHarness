@@ -32,8 +32,10 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    the piece's library is stored twice (the builder reads why, changes nothing for it).
 3. **Seconds beside each step of a check**: one printed line and `timings.json` in the piece's
    build folder, never in the verdict. Every later claim about speed is then measured.
-   BOTH 2 AND 3 ARE AT OPUS BUILDERS (2026-12-16 09:00, each in its own worktree from
-   eba44888). When one reports: read the diff, not the report; cherry-pick; gate; push.
+   2, 3 AND THE COMMAND-LINE HALF OF 4 (`doctor`, the hints, the page) ARE AT OPUS BUILDERS
+   (2026-12-16, own worktrees, from eba44888 and dd354b5a). When one reports: read the diff,
+   not the report; cherry-pick; gate; push. NOT YET AT A BUILDER: the reply limit (after 3 is
+   in: both touch the migrate command) and the cockpit's half of 4 (drawn screens to read).
 4. **The stranger's path** (review, sections 1 and 3a): `harness doctor` says who will write the
    Rust, and says so when the answer is nobody; a "Without Claude Code" section in the user
    pages (an API key, a local model) and `--model` in the hints; the reply limit checked before
