@@ -642,7 +642,9 @@ shadowing forging green — all fixed below).
   replays, verifies and promotes with its four files and three-line `lib.rs`, byte for
   byte (its first request is reported as drifted: HEAD would ask with `[MEMORY]`). A
   hand edit keeps the shape of the crate it was made on: a `lib.rs` without the `mod
-  cmem;` line is judged without the module. What is worth knowing of a piece's Rust is
+  cmem;` line is judged without the module, and an edit with no `lib.rs` (the cockpit's
+  holds only its two files) keeps the shape of the piece's crate in use — without the
+  module when that crate is there and holds no `src/cmem.rs`. What is worth knowing of a piece's Rust is
   never read from the harness's own modules (`worth_knowing::HARNESS_MODULES`: `src/sys.rs`
   and `src/cmem.rs`, whose `into_raw` hands a block over with `mem::forget` by design). A
   piece without the grant gets byte for byte the requests and crate files it got before.
@@ -1598,7 +1600,7 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   itself)"; and, for a piece with the memory grant, a `cmem.rs` of any content, never
   taken, and a `lib.rs` with or without its `mod cmem;` line — without it, the edit is
   judged as the crate it was made on was, without `src/cmem.rs`, and says so in one
-  line); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
+  line; with no `lib.rs` at all, the crate in use decides the same way); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan
