@@ -393,8 +393,7 @@ fn full_pipeline_on_zopfli() {
     // does, and says so with migrate's own prefix.
     assert!(
         r.stdout.contains(
-            "migrate: removed the build folder of this piece's 1 try; a try is rebuilt when it \
-             is checked again"
+            "migrate: removed the build folder of this piece's 1 try (sources and records stay)"
         ),
         "{}",
         r.stdout

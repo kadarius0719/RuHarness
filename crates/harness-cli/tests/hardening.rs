@@ -384,8 +384,7 @@ fn hardening_on_zopfli() {
         .collect();
     assert!(
         said.contains(
-            &"promote: removed the build folder of this piece's 1 try; a try is rebuilt when it \
-              is checked again"
+            &"promote: removed the build folder of this piece's 1 try (sources and records stay)"
         ),
         "{said:?}"
     );
@@ -532,8 +531,7 @@ fn hardening_on_zopfli() {
     );
     assert!(
         r.stdout.contains(
-            "recover: removed the build folder of this piece's 1 try; a try is rebuilt when it \
-             is checked again"
+            "recover: removed the build folder of this piece's 1 try (sources and records stay)"
         ),
         "{}",
         r.stdout

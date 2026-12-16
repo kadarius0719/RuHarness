@@ -232,8 +232,7 @@ fn removed_line(command: &str, n: usize) -> String {
         ("folders", format!("{n} tries"))
     };
     format!(
-        "{command}: removed the build {folders} of this piece's {tries}; a try is rebuilt when it \
-         is checked again"
+        "{command}: removed the build {folders} of this piece's {tries} (sources and records stay)"
     )
 }
 
@@ -555,13 +554,11 @@ mod tests {
     fn the_removed_line_counts_the_tries() {
         assert_eq!(
             removed_line("promote", 1),
-            "promote: removed the build folder of this piece's 1 try; a try is rebuilt when it is \
-             checked again"
+            "promote: removed the build folder of this piece's 1 try (sources and records stay)"
         );
         assert_eq!(
             removed_line("migrate", 3),
-            "migrate: removed the build folders of this piece's 3 tries; a try is rebuilt when it \
-             is checked again"
+            "migrate: removed the build folders of this piece's 3 tries (sources and records stay)"
         );
     }
 }
