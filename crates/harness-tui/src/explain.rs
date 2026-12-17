@@ -2496,10 +2496,3 @@ mod tests {
         );
     }
 }
-
-/// The test program's strength on the card, drawn at 80 columns (declared
-/// here, by the card's builder, so the test module of `view.rs` stays as
-/// it is).
-#[cfg(test)]
-#[path = "view/tests/test_program_strength.rs"]
-mod test_program_strength;

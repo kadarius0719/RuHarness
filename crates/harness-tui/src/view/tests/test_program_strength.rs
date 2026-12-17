@@ -3,9 +3,6 @@
 //! line, or why that could not be measured — read from the record of the
 //! test program in place only. Drawn at 80 columns; set
 //! `RUHARNESS_SHOW_DRAWINGS=1` to print the drawings.
-//!
-//! Declared from `explain.rs` (the card's builder), so the test module of
-//! `view.rs` is left as it is.
 
 use crate::app::tests::{app, app_of_path, code, key};
 use crate::app::App;

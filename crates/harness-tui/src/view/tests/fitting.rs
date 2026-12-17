@@ -246,3 +246,171 @@ fn the_tools_title_header_and_file_rows_fit() {
         }
     }
 }
+
+/// Review SAF-2, fix check N1: an answer's line is shown whole — never
+/// cut, its indentation kept — and a row that goes on with a line is
+/// the cockpit's to mark: an answer's own `↩`, `│` or `┆` never passes a
+/// line of its own off as the rest of the line above.
+#[test]
+fn an_answer_is_drawn_whole_behind_the_cockpits_gutter() {
+    let long = format!("pub fn f() {{}}{}HIDDEN();", " ".repeat(5000));
+    let forged = "    // see below ↩\n    std::process::abort();\n  ┆ x();\n\tdone│";
+    let rows = answer_rows(&format!("{long}\n{forged}"), 60);
+    assert!(rows.iter().all(|r| width_of(r) <= 60), "{rows:?}");
+    // The long line: one numbered row, then rows without a number that
+    // hold every byte of it.
+    assert!(rows[0].starts_with("1│ pub fn f()"), "{}", rows[0]);
+    let first_of = |n: &str| rows.iter().position(|r| r.starts_with(n)).unwrap();
+    let two = first_of("2│");
+    let joined: String = rows[..two]
+        .iter()
+        .map(|r| {
+            r.split_once(['│', '┆'])
+                .unwrap()
+                .1
+                .strip_prefix(' ')
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(joined, long);
+    assert!(rows[1..two].iter().all(|r| r.starts_with(" ┆ ")));
+    // Each line of the forged part starts a numbered row, indentation
+    // kept — its own marks are only its text.
+    assert_eq!(rows[two], "2│     // see below ↩");
+    assert_eq!(rows[two + 1], "3│     std::process::abort();");
+    assert_eq!(rows[two + 2], "4│   ┆ x();");
+    assert_eq!(rows[two + 3], "5│         done│");
+    assert_eq!(rows.len(), two + 4);
+    // CRLF: the `\r` shown as ␍ (fix check 2, finding 7).
+    assert_eq!(answer_rows("a\r\nb", 60), ["1│ a␍", "2│ b"]);
+}
+
+/// The owner's rule for rows (2026-12-15, after fix pass item 8): a
+/// unit row keeps its name whole as long as it can — its state word
+/// goes short (`no test`) first, then goes (its mark stays) — and only
+/// then is its name cut, in the middle, its ending kept.
+#[test]
+fn narrow_rows_keep_the_name_and_shorten_the_state() {
+    let mut app = app_of("targets/zopfli", "narrow-words");
+    app.files_width = Some(24);
+    let screen = text(&render(&mut app, 80, 30));
+    let row = row_with(&screen, "u-hash");
+    assert!(row.contains("u-hash no test"), "{row}");
+    // No room for a word beside the whole name: the word goes.
+    let row = row_with(&screen, "◇ u-cache");
+    assert!(row.contains("◇ u-cache       │"), "{row}");
+    let row = row_with(&screen, "· u-zopfli_bin");
+    assert!(row.contains("· u-zopfli_bin  │"), "{row}");
+    // Only a name wider than the row is cut, in the middle.
+    assert!(screen.contains("◇ u-block…queeze"), "{screen}");
+    assert!(UnitState::TestProgramReady.short_word() == "ready");
+    assert_eq!(UnitState::RustGreen.short_word(), "accept?");
+}
+
+/// Panes that fit (§9.4): the Files pane as wide as its longest row
+/// needs, within 30 and a third of the screen while the View keeps 80,
+/// the state words whole; `files_width` fixes it within 24 and half the
+/// screen. Goldens at 100, 120, 200 and 280 columns.
+#[test]
+fn the_files_pane_fits_its_rows() {
+    let mut app = app_of("targets/zopfli", "fit");
+    app.select(Selection::Unit("u-cache".into()));
+    for w in [100u16, 120, 200, 280] {
+        let buffer = render(&mut app, w, 30);
+        golden(&format!("fit-{w}.txt"), &app, &buffer);
+        let files = files_width(&app, w);
+        let need = app.rows.iter().map(|r| row_need(&app, r)).max().unwrap() as u16 + 2;
+        let upper = (w / 3).min(w - VIEW_KEEPS).max(FILES_MIN);
+        assert_eq!(files, need.clamp(FILES_MIN, upper), "{w}");
+        let screen = text(&buffer);
+        // Every unit row keeps its state word whole once the pane can
+        // hold it.
+        if files >= need {
+            for row in screen.lines().filter(|l| l.contains("◇ u-")) {
+                assert!(row.contains("no test program"), "{w}: {row}");
+            }
+        }
+    }
+    // The View keeps 80 from 120 columns.
+    assert!(120 - files_width(&app, 120) >= VIEW_KEEPS);
+    // files_width fixes it, within 24 and half the screen.
+    for (set, w, want) in [(40, 200, 40), (10, 200, 24), (500, 200, 100), (50, 80, 40)] {
+        app.files_width = Some(set);
+        assert_eq!(files_width(&app, w), want, "{set} at {w}");
+    }
+    app.files_width = Some(40);
+    let buffer = render(&mut app, 200, 30);
+    assert_eq!(buffer[(40, 0)].symbol(), "┌", "{}", text(&buffer));
+}
+
+/// A name that does not fit is cut in the middle; the project row keeps
+/// its tool's name and gives way at the folder's front (§9.4).
+#[test]
+fn names_are_cut_in_the_middle_and_the_tool_kept() {
+    assert_eq!(middle("u-checksum", 9), "u-ch…ksum");
+    assert_eq!(middle("u-checksum", 10), "u-checksum");
+    assert_eq!(width_of(&middle("u-blocksplitter-deflate-squeeze", 17)), 17);
+    let mut app = app_of("targets/zopfli", "fit-name");
+    app.config.tool = Some("t-benchmark".into());
+    // The word "tool" goes first, then the folder's front, then the
+    // folder; the tool's name stays whole.
+    let fit = project_name_fit(&app, 30);
+    assert!(
+        fit.starts_with('…') && fit.ends_with(" · t-benchmark"),
+        "{fit}"
+    );
+    assert_eq!(width_of(&fit), 30, "{fit}");
+    assert_eq!(project_name_fit(&app, 14), "t-benchmark");
+    app.config.target = PathBuf::from("/p/cmark");
+    app.config.tool = Some("t-src-main".into());
+    assert_eq!(project_name_fit(&app, 30), "cmark · tool t-src-main");
+    assert_eq!(project_name_fit(&app, 20), "cmark · t-src-main");
+}
+
+/// Review USE-15: no blank strip at 150 columns and wider — the View
+/// takes the width until the chat exists.
+#[test]
+fn no_blank_strip_at_wide_widths() {
+    let mut app = app("gwide160");
+    render(&mut app, 160, 20);
+    let (view, _) = app
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Pane(Focus::View))
+        .unwrap();
+    assert_eq!(view.x + view.width, 160);
+}
+
+/// The whole-journey check, item 17, under the owner's rule for rows
+/// (2026-12-15): a selected feature row never cuts its state word —
+/// whole, or its shorter word, or none (its mark says it) — and keeps
+/// its name whole before any word, at 100 and 80 columns.
+#[test]
+fn a_feature_row_never_cuts_its_state_word() {
+    let text_ = format!(
+        "{FEATURES_TOML}[[scenario]]\nfeature = \"gzip\"\nid = \"small\"\n\
+             args = [\"-c\", \"{{input}}\"]\ninput = \"tests/small.txt\"\n"
+    );
+    let mut app = zopfli_with_features("feat-row-word", &text_);
+    app.select(Selection::Feature("gzip".into()));
+    for w in [100, 80] {
+        let screen = text(&render(&mut app, w, 44));
+        let row = screen
+            .lines()
+            .find(|l| l.split('│').nth(1).is_some_and(|f| f.contains("⚑ C")))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let files = row.split('│').nth(1).unwrap_or(row).trim_end();
+        // Its name (a phrase) whole, else cut between whole words, its
+        // ending kept; its word never cut, or gone.
+        assert!(files.contains("⚑ Compress"), "{w}: {row}");
+        assert!(
+            files.ends_with("a scenario cannot run")
+                || files.ends_with("can't run")
+                || files.ends_with(" gzip"),
+            "{w}: {row}"
+        );
+        if w == 100 {
+            assert!(files.contains("⚑ Compress to gzip"), "{w}: {row}");
+        }
+    }
+}

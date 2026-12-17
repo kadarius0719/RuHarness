@@ -6,9 +6,6 @@
 //! after such a check says no more than the row. Several ways still read
 //! `all agree`. Drawn at 80 columns; set `RUHARNESS_SHOW_DRAWINGS=1` to
 //! print the drawings.
-//!
-//! Declared from `inputs.rs`, so the test module of `view.rs` is left as it
-//! is.
 
 use crate::app::tests::{app_of, app_of_without_features, code, key};
 use crate::app::{Act, App, Focus, Mode};

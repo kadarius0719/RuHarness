@@ -671,12 +671,6 @@ fn ways(r: &Report) -> Vec<CardLine> {
     out
 }
 
-/// The check that ran the program one way only, drawn at 80 columns
-/// (declared here so the test module of `view.rs` stays as it is).
-#[cfg(test)]
-#[path = "view/tests/inputs_one_way.rs"]
-mod inputs_one_way;
-
 #[cfg(test)]
 mod tests {
     use super::*;
