@@ -4,9 +4,13 @@
 # One line per step on stdout; each step's whole output in
 # target/gates/g-<tag>-<step>.log. A full run names all six crates:
 #   harness-core harness-llm harness-oracle harness-cli harness-tui harness-mcp
-# It takes 30 to 60 minutes on a busy machine, so run it in the background
-# under nice, and read every line before pushing:
+# It takes about 30 minutes (2026-12-17, with other work on the machine), so
+# run it in the background under nice, and read every line before pushing:
 #   CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 nice -n 10 devtools/gates.sh m1 <crates...>
+# This script's own exit status is always 0: the lines are the result.
+# Far slower than that? Count the files in target/debug/deps: hundreds of
+# thousands means stale object files (see [profile.dev] in Cargo.toml), and
+# a laptop that sleeps with its lid closed stops the run while it sleeps.
 # A clean run reads: `fmt exit 0`, `clippy exit 0`, `build exit 0`, then per
 # crate `exit 0; not-ok results 0; FAILED lines 0; passed N`, and last
 # `guide pass lines: 1` and `kickoff lines: N (limit 150)` with N at most 150.

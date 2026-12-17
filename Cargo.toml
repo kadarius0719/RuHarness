@@ -39,6 +39,18 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm_0
 similar = "3"
 tree-sitter-highlight = "0.27"
 
+# No debugger data in debug and test builds. On macOS that data stays in the
+# object files, so the compiler leaves every object file beside the program
+# it built, and after each edit the next build's objects get new names while
+# the old ones are never removed: one checkout's `target/debug/deps` reached
+# 787,000 stale files (95 GB), and every compile and every test start then
+# took minutes reading that folder (2026-12-16; a full check went from over
+# two hours to 30 minutes with an empty folder). Nothing here uses a
+# debugger (CLAUDE.md forbids one on this computer). A panic still names its
+# file and line; a backtrace keeps function names and loses line numbers.
+[profile.dev]
+debug = false
+
 # crossterm 0.29 reads a mouse report's coordinate as `n - 1`: a report
 # with a zero coordinate (or an X10 one past column 223) overflows — a
 # panic in debug builds, the pty tests' cockpit included; release builds
