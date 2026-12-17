@@ -92,6 +92,7 @@ mod features;
 mod fresh_build;
 mod include_rule;
 mod inputs_check;
+mod kept_c;
 mod left;
 mod link_failure;
 mod objsyms;
@@ -1596,16 +1597,29 @@ impl CAbiDifferential {
             )));
         }
         // The all-C program not building is the set-up's problem: an error.
-        watch.part("build the C program");
-        let c = build_whole_c(prep, confined.runner, &c_files)?;
+        // Kept between checks where every run is confined (`kept_c`).
+        let c = build_whole_c(
+            prep,
+            confined.runner,
+            confined.host.is_some(),
+            &c_files,
+            watch,
+        )?;
         // Its bytes right after the build: without the sandbox a candidate
         // run can rewrite it, and every C run after that must fail, never
         // compare the candidate with itself (fix check O3).
-        let c_digest = hash::file_hash(&c)?;
+        let c_digest = hash::file_hash(&c.path)?;
         // The C program built and the program with this Rust in it does
         // not: a fact about the Rust, one red check and no samples run.
         watch.part("build the program with the Rust in it");
-        let mixed = match build_whole_mixed(prep, confined.runner, &c_files, rust_lib, others)? {
+        let mixed = match build_whole_mixed(
+            prep,
+            confined.runner,
+            &c_files,
+            rust_lib,
+            others,
+            c.kept.as_ref(),
+        )? {
             Ok(mixed) => mixed,
             Err(detail) => {
                 let check = Check {
@@ -1614,7 +1628,7 @@ impl CAbiDifferential {
                     detail,
                 };
                 let built = WholePrograms {
-                    c,
+                    c: c.path,
                     mixed: None,
                     c_digest,
                 };
@@ -1622,7 +1636,7 @@ impl CAbiDifferential {
             }
         };
         let built = WholePrograms {
-            c,
+            c: c.path,
             mixed: Some(mixed.clone()),
             c_digest,
         };
@@ -1764,10 +1778,6 @@ pub(crate) fn irregular_c_file(c_files: &[PathBuf]) -> Option<&PathBuf> {
         .find(|p| !std::fs::metadata(p).is_ok_and(|m| m.is_file()))
 }
 
-fn whole_cc(prep: &Prepared, runner: &Runner, out: &Path, inputs: &[PathBuf]) -> Result<(), Error> {
-    perf::build::whole_cc_into(&prep.base, &prep.link_args, runner, out, inputs)
-}
-
 impl WholePrograms {
     /// The all-C program still has the bytes it was built with.
     pub(crate) fn c_unchanged(&self) -> bool {
@@ -1780,15 +1790,36 @@ pub(crate) const C_PROGRAM_CHANGED: &str = "the C program changed while the chec
                                             wrote the build directory) — re-check under the \
                                             sandbox";
 
-/// Build `whole_c` from `c_files`.
+/// The all-C program, at `whole_c` in the unit's build folder.
+pub(crate) struct WholeC {
+    /// `whole_c`.
+    pub path: PathBuf,
+    /// The kept folder it came from or went to ([`kept_c`]), when there is
+    /// one: the program with the Rust in it takes its objects.
+    pub kept: Option<kept_c::Kept>,
+}
+
+/// Build `whole_c` from `c_files` — or take it from the kept folder when
+/// `keep` (every run of this check confined) and the folder is complete
+/// for this build ([`kept_c::whole_c`]); the stretches timed in `watch`.
 pub(crate) fn build_whole_c(
     prep: &Prepared,
     runner: &Runner,
+    keep: bool,
     c_files: &[PathBuf],
-) -> Result<PathBuf, Error> {
+    watch: &mut Stopwatch,
+) -> Result<WholeC, Error> {
     let out = prep.build.join("whole_c");
-    whole_cc(prep, runner, &out, c_files)?;
-    Ok(out)
+    let all = kept_c::AllC {
+        base: &prep.base,
+        link_args: &prep.link_args,
+        runner,
+        build_root: &prep.build_root,
+        c_files,
+        keep,
+    };
+    let kept = kept_c::whole_c(&all, &out, watch)?;
+    Ok(WholeC { path: out, kept })
 }
 
 /// The unit's `replaces` entries' canonical paths, in plan order.
@@ -1802,13 +1833,16 @@ pub(crate) fn replace_paths(prep: &Prepared) -> Vec<PathBuf> {
 /// as Rust, plus `rust_lib` and those pieces' staticlibs.
 /// `Ok(Err(detail))` when the compiler or the linker ran and failed — the
 /// `whole-program` check's detail in plain words ([`link_failure::detail`]);
-/// `Err` when it could not run at all, or for a plan error.
+/// `Err` when it could not run at all, or for a plan error. A C file whose
+/// object `c_program` holds is not compiled again: the all-C build compiled it
+/// with the same arguments, and a copy of it is linked in its place.
 pub(crate) fn build_whole_mixed(
     prep: &Prepared,
     runner: &Runner,
     c_files: &[PathBuf],
     rust_lib: &Path,
     others: &[deps::Input],
+    c_program: Option<&kept_c::Kept>,
 ) -> Result<Result<PathBuf, String>, Error> {
     let kept = perf::build::kept_c_files(c_files, &replace_paths(prep)).map_err(|i| {
         Error::InvalidPlan(format!(
@@ -1822,12 +1856,13 @@ pub(crate) fn build_whole_mixed(
         .chain(std::iter::once(rust_lib.to_path_buf()))
         .chain(libs)
         .collect();
-    link_program(
+    link_program_with(
         &prep.base,
         &prep.link_args,
         runner,
         &prep.build.join("whole_mixed"),
         mixed,
+        &|c| c_program.and_then(|k| k.object_of(c)),
     )
 }
 
@@ -1844,14 +1879,39 @@ pub(crate) fn link_program(
     out: &Path,
     files: Vec<PathBuf>,
 ) -> Result<Result<PathBuf, String>, Error> {
+    link_program_with(base, link_args, runner, out, files, &|_| None)
+}
+
+/// [`link_program`], each C file's object taken from `prebuilt` when it
+/// gives one (copied in under the name this build gives it), else compiled.
+pub(crate) fn link_program_with(
+    base: &Base,
+    link_args: &[String],
+    runner: &Runner,
+    out: &Path,
+    files: Vec<PathBuf>,
+    prebuilt: &dyn Fn(&Path) -> Option<perf::build::Hashed>,
+) -> Result<Result<PathBuf, String>, Error> {
     let compile = perf::build::Compile {
         runner,
         cflags: &[],
         strict: false,
     };
-    let built = perf::build::build_program(&compile, base, link_args, out, &files, &|c| {
-        base.file_args(c)
-    })?;
+    let how = perf::build::How {
+        prebuilt,
+        workers: 1,
+        objects_after: perf::build::AfterLink::Remove,
+    };
+    let built = perf::build::build_program_with(
+        &compile,
+        base,
+        link_args,
+        out,
+        &files,
+        &|c| base.file_args(c),
+        &how,
+    )?
+    .map(|_| ());
     // The objects are named by the C files' places in this list.
     let sources: Vec<PathBuf> = files
         .into_iter()

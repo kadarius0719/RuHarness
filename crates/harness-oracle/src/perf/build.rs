@@ -240,6 +240,47 @@ pub(crate) fn build_program(
     inputs: &[PathBuf],
     args_of: &dyn Fn(&Path) -> Result<FileArgs, Error>,
 ) -> Result<Result<(), String>, Error> {
+    let how = How {
+        prebuilt: &|_| None,
+        workers: 1,
+        objects_after: AfterLink::Remove,
+    };
+    Ok(build_program_with(compile, base, link_args, out, inputs, args_of, &how)?.map(|_| ()))
+}
+
+/// What becomes of `<out>.obj/` once the link succeeds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AfterLink {
+    /// Removed, as every build but the kept C program's does.
+    Remove,
+    /// Left for the caller (the kept C program moves it,
+    /// [`crate::kept_c`]).
+    Keep,
+}
+
+/// How [`build_program_with`] gets each object.
+pub(crate) struct How<'a> {
+    /// An object compiled before for a C file, with its digest: copied into
+    /// `<out>.obj/` under the name this build gives it, never compiled again
+    /// (the kept C program's, [`crate::kept_c`]).
+    pub prebuilt: &'a dyn Fn(&Path) -> Option<Hashed>,
+    /// How many compiles run at once ([`pool`]).
+    pub workers: usize,
+    /// What becomes of `<out>.obj/` after a successful link.
+    pub objects_after: AfterLink,
+}
+
+/// [`build_program`] with its objects got as `how` says. `Ok(Ok(objects))`
+/// (one per C source of `inputs`, in their order) when it linked.
+pub(crate) fn build_program_with(
+    compile: &Compile<'_>,
+    base: &Base,
+    link_args: &[String],
+    out: &Path,
+    inputs: &[PathBuf],
+    args_of: &dyn Fn(&Path) -> Result<FileArgs, Error>,
+    how: &How<'_>,
+) -> Result<Result<Vec<Hashed>, String>, Error> {
     out_parts(out)?;
     let mut sources: Vec<(PathBuf, FileArgs)> = Vec::new();
     for input in inputs.iter().filter(|p| is_c_source(p)) {
@@ -249,7 +290,7 @@ pub(crate) fn build_program(
         (Vec::new(), None)
     } else {
         let obj_dir = object_folder(out)?;
-        match compile_objects_with(compile, &sources, &obj_dir)? {
+        match objects_for(compile, &sources, &obj_dir, how)? {
             Ok(objects) => (objects, Some(obj_dir)),
             Err(words) => return Ok(Err(words)),
         }
@@ -287,11 +328,145 @@ pub(crate) fn build_program(
         libs: &tail,
     })?;
     // The objects served their one link: a successful build leaves no copy
-    // of the program's objects behind (a failed one keeps them to look at).
-    if let (Ok(()), Some(dir)) = (&linked, &obj_dir) {
+    // of the program's objects behind (a failed one keeps them to look at),
+    // unless the caller keeps them.
+    if let (Ok(()), Some(dir), AfterLink::Remove) = (&linked, &obj_dir, how.objects_after) {
         std::fs::remove_dir_all(dir).map_err(|e| Error::io(dir, e))?;
     }
-    Ok(linked)
+    Ok(linked.map(|()| objects))
+}
+
+/// The objects of `sources` in `obj_dir`, in their order: a prebuilt one
+/// copied in under the name this build gives it (its digest kept, so the
+/// check before the link compares the copy with the object as it was
+/// built), every other one compiled, `how.workers` at a time.
+fn objects_for(
+    compile: &Compile<'_>,
+    sources: &[(PathBuf, FileArgs)],
+    obj_dir: &Path,
+    how: &How<'_>,
+) -> Result<Result<Vec<Hashed>, String>, Error> {
+    let mut slots: Vec<Option<Hashed>> = Vec::with_capacity(sources.len());
+    let mut to_compile: Vec<usize> = Vec::new();
+    for (i, (c, _)) in sources.iter().enumerate() {
+        match (how.prebuilt)(c) {
+            Some(kept) => {
+                let copy = obj_dir.join(object_name(i, c)?);
+                // A copy, never a link: a later step that may write this
+                // folder cannot reach the kept object through it.
+                let _ = std::fs::remove_file(&copy);
+                std::fs::copy(&kept.path, &copy).map_err(|e| Error::io(&copy, e))?;
+                slots.push(Some(Hashed {
+                    path: copy,
+                    digest: kept.digest,
+                }));
+            }
+            None => {
+                slots.push(None);
+                to_compile.push(i);
+            }
+        }
+    }
+    let cflags = compile_cflags(compile);
+    let compiled = pool(to_compile.len(), how.workers, &|j| {
+        let i = to_compile[j];
+        let (c, args) = &sources[i];
+        compile_one(compile, &cflags, i, c, args, obj_dir)
+    })?;
+    match compiled {
+        Ok(objects) => {
+            for (i, object) in to_compile.into_iter().zip(objects) {
+                slots[i] = Some(object);
+            }
+            Ok(Ok(slots.into_iter().flatten().collect()))
+        }
+        Err(words) => Ok(Err(words)),
+    }
+}
+
+/// Half the cores this computer has, at least one: how many compiles the
+/// first build of the kept C program runs at once ([`pool`]).
+pub(crate) fn pool_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
+}
+
+/// Run `one(0..jobs)` on `workers` threads (at least one, at most `jobs`),
+/// the jobs handed out in their order, and give the results in that order.
+/// A job that fails (`Ok(Err(words))` or `Err`) stops the hand-out; every
+/// job handed out before it still ends. What a failure gives is the first
+/// failed job's in job order — as one job after another would give it —
+/// an interrupt before anything else. One worker runs the jobs on this
+/// thread, one after another.
+pub(crate) fn pool<T: Send>(
+    jobs: usize,
+    workers: usize,
+    one: &(dyn Fn(usize) -> Result<Result<T, String>, Error> + Sync),
+) -> Result<Result<Vec<T>, String>, Error> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    if workers <= 1 || jobs <= 1 {
+        let mut done = Vec::with_capacity(jobs);
+        for i in 0..jobs {
+            match one(i)? {
+                Ok(value) => done.push(value),
+                Err(words) => return Ok(Err(words)),
+            }
+        }
+        return Ok(Ok(done));
+    }
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let mut results: Vec<Option<Result<Result<T, String>, Error>>> =
+        (0..jobs).map(|_| None).collect();
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Result<T, String>, Error>)>();
+    std::thread::scope(|scope| {
+        for _ in 0..workers.max(1).min(jobs) {
+            let tx = tx.clone();
+            let (next, stop) = (&next, &stop);
+            scope.spawn(move || loop {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= jobs {
+                    break;
+                }
+                let result = one(i);
+                if !matches!(result, Ok(Ok(_))) {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                if tx.send((i, result)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        for (i, result) in rx {
+            results[i] = Some(result);
+        }
+    });
+    let mut done = Vec::with_capacity(jobs);
+    let mut first_failure: Option<Result<Result<Vec<T>, String>, Error>> = None;
+    for result in results.into_iter() {
+        match result {
+            Some(Ok(Ok(value))) if first_failure.is_none() => done.push(value),
+            Some(Ok(Ok(_))) | None => {}
+            Some(Err(Error::Interrupted)) => return Err(Error::Interrupted),
+            Some(Err(e)) => {
+                if first_failure.is_none() {
+                    first_failure = Some(Err(e));
+                }
+            }
+            Some(Ok(Err(words))) => {
+                if first_failure.is_none() {
+                    first_failure = Some(Ok(Err(words)));
+                }
+            }
+        }
+    }
+    match first_failure {
+        Some(failure) => failure,
+        None => Ok(Ok(done)),
+    }
 }
 
 /// `-Wl,--start-group <libs…> -Wl,--end-group`: GNU ld then searches the
@@ -353,28 +528,57 @@ pub(crate) fn compile_objects_with(
     obj_dir: &Path,
 ) -> Result<Result<Vec<Hashed>, String>, Error> {
     let mut out = Vec::with_capacity(sources.len());
-    let mut cflags = compile.cflags.to_vec();
-    cflags.push("-c".to_string());
+    let cflags = compile_cflags(compile);
     for (i, (c, args)) in sources.iter().enumerate() {
-        let stem = c
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| Error::Invariant(format!("{}: not a UTF-8 name", c.display())))?;
-        let obj = obj_dir.join(format!("{:03}-{stem}.o", i + 1));
-        let inv = CcInvocation {
-            args,
-            cflags: &cflags,
-            quiet: true,
-            out: &obj,
-            inputs: std::slice::from_ref(c),
-            libs: &[],
-        };
-        if let Err(words) = compile.cc(&inv)? {
-            return Ok(Err(words));
+        match compile_one(compile, &cflags, i, c, args, obj_dir)? {
+            Ok(object) => out.push(object),
+            Err(words) => return Ok(Err(words)),
         }
-        out.push(Hashed::new(&obj)?);
     }
     Ok(Ok(out))
+}
+
+/// The flags every object's compile gets: `compile`'s, then `-c`.
+fn compile_cflags(compile: &Compile<'_>) -> Vec<String> {
+    let mut cflags = compile.cflags.to_vec();
+    cflags.push("-c".to_string());
+    cflags
+}
+
+/// The object of the C file `c` at place `i` (from 0) of a build's C
+/// files: `<NNN>-<stem>.o`, `NNN` from 001.
+pub(crate) fn object_name(i: usize, c: &Path) -> Result<String, Error> {
+    let stem = c
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| Error::Invariant(format!("{}: not a UTF-8 name", c.display())))?;
+    Ok(format!("{:03}-{stem}.o", i + 1))
+}
+
+/// Compile `c` (place `i`) into `obj_dir` with `cflags` (from
+/// [`compile_cflags`]) and its `args`; the object hashed right after.
+fn compile_one(
+    compile: &Compile<'_>,
+    cflags: &[String],
+    i: usize,
+    c: &Path,
+    args: &FileArgs,
+    obj_dir: &Path,
+) -> Result<Result<Hashed, String>, Error> {
+    let obj = obj_dir.join(object_name(i, c)?);
+    let input = c.to_path_buf();
+    let inv = CcInvocation {
+        args,
+        cflags,
+        quiet: true,
+        out: &obj,
+        inputs: std::slice::from_ref(&input),
+        libs: &[],
+    };
+    if let Err(words) = compile.cc(&inv)? {
+        return Ok(Err(words));
+    }
+    Ok(Ok(Hashed::new(&obj)?))
 }
 
 /// Link one side into `slot_dir/<name>`: `objects` and `libs` (staticlibs,

@@ -98,19 +98,22 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
     // first when it is configured).
     // 3. The mixed program does not link (there, when the whole-program
     // check is red for it, or here): every scenario fails, closed.
-    if ctx.whole.is_none() {
-        ctx.watch.part("build the C program");
-    }
     let (c_bin, c_digest, mixed_bin) = match ctx.whole {
         Some(built) => (built.c.clone(), built.c_digest.clone(), built.mixed.clone()),
-        None => match build_whole_c(ctx.prep, ctx.runner, &c_files) {
+        None => match build_whole_c(
+            ctx.prep,
+            ctx.runner,
+            ctx.confined.host.is_some(),
+            &c_files,
+            ctx.watch,
+        ) {
             Err(Error::Interrupted) => return Err(Error::Interrupted),
             Err(_) => {
                 skip_all(ctx, SkipReason::CSideBuildFailed);
                 return Ok(());
             }
             Ok(c) => {
-                let digest = harness_core::hash::file_hash(&c)?;
+                let digest = harness_core::hash::file_hash(&c.path)?;
                 ctx.watch.part("build the program with the Rust in it");
                 let mixed = match build_whole_mixed(
                     ctx.prep,
@@ -118,12 +121,13 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
                     &c_files,
                     ctx.rust_lib,
                     ctx.others,
+                    c.kept.as_ref(),
                 ) {
                     Ok(Ok(bin)) => Some(bin),
                     Err(Error::Interrupted) => return Err(Error::Interrupted),
                     Ok(Err(_)) | Err(_) => None,
                 };
-                (c, digest, mixed)
+                (c.path, digest, mixed)
             }
         },
     };

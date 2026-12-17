@@ -401,7 +401,6 @@ fn run_verify(
     // 4. The all-C program; the cargo-built one placed beside it, as the
     // whole-program check places its mixed program.
     watch.check("whole-program");
-    watch.part("build the C program");
     let c_files = program_c_files(&prep, unit)?;
     if let Err(i) = crate::perf::build::kept_c_files(&c_files, &replace_paths(&prep)) {
         return Err(Error::InvalidPlan(format!(
@@ -413,7 +412,8 @@ fn run_verify(
                 .unwrap_or_default()
         )));
     }
-    let c = build_whole_c(&prep, &runner, &c_files)?;
+    // Kept between checks where every run is confined (`kept_c`).
+    let c = build_whole_c(&prep, &runner, confined.host.is_some(), &c_files, watch)?.path;
     let c_digest = harness_core::hash::file_hash(&c)?;
     let mixed = prep.build.join("whole_mixed");
     place(&bin, &mixed)?;

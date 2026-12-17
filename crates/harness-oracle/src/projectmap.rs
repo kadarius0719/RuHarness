@@ -1531,9 +1531,6 @@ fn read_dependencies(ctx: &CompileCtx<'_>, facts: &mut FileFacts, listed: &str) 
     }
 }
 
-/// The prerequisites of a make rule as `-MD` writes it: everything after the
-/// first `: `, split on unescaped blanks, with `\ ` a space, `\#` a `#`,
-/// `$$` a `$` and a backslash-newline a blank.
 /// The SDK (`*.sdk`) and toolchain (`*.xctoolchain`) roots the system
 /// include folders sit in, each once: a compile reads the toolchain's own
 /// files outside its header folders (clang 21 lists the SDK's
@@ -1555,7 +1552,11 @@ fn toolchain_roots(sys_dirs: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
-fn dependency_paths(rule: &str) -> Vec<String> {
+/// The prerequisites of a make rule as `-MD` writes it: everything after the
+/// first `: `, split on unescaped blanks, with `\ ` a space, `\#` a `#`,
+/// `$$` a `$` and a backslash-newline a blank. The kept C program reads
+/// its compiles' lists with it too ([`crate::kept_c`]).
+pub(crate) fn dependency_paths(rule: &str) -> Vec<String> {
     let Some((_, rest)) = rule.split_once(": ") else {
         return Vec::new();
     };
