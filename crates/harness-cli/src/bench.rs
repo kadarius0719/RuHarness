@@ -841,8 +841,15 @@ fn compute(
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let Some(case) = selected.get(i) else { break };
-                let result = score_one(&scorer, suite_dir, case, recheck)
-                    .with_context(|| format!("scoring {}", case.path));
+                // Cases already run several at a time: the builds inside
+                // one run one at a time, as in the judge's own pools.
+                let one = || score_one(&scorer, suite_dir, case, recheck);
+                let result = if jobs > 1 {
+                    harness_oracle::with_build_jobs(1, one)
+                } else {
+                    one()
+                }
+                .with_context(|| format!("scoring {}", case.path));
                 if let Ok(scored) = &result {
                     out(format!(
                         "bench: {} [{}] {} — C {}/{} Rust {}/{}{}",

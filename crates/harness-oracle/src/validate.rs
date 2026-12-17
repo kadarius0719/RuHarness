@@ -1193,35 +1193,50 @@ impl Ctx<'_> {
         // once to an object with exactly the flags a mutant gets; a mutant
         // whose object is byte-identical is provably equivalent (identical
         // object code => identical linked program) and is never counted.
+        // The pieces the unit calls or needs: compiled once, linked into
+        // every mutant's program, never mutated. Both lists' compiles run
+        // a few at a time ([`crate::pool::build_workers`]), each with its
+        // own arguments; a failure is the first in this order.
+        let units = self.unit_c.len();
+        let objects = crate::pool::in_order(
+            units + self.dep_c.len(),
+            crate::pool::build_workers(),
+            &|i| {
+                let (dir, path, why) = match self.unit_c.get(i) {
+                    Some((rel, path)) => (
+                        self.dv.join(format!("orig-{i}")),
+                        path,
+                        format!(
+                            "mutation: the ORIGINAL {rel} does not compile to an object on its own"
+                        ),
+                    ),
+                    None => {
+                        let path = &self.dep_c[i - units];
+                        (
+                            self.dv.join(format!("dep-{}", i - units)),
+                            path,
+                            format!(
+                                "mutation: {} (a piece the unit calls or needs) does not compile \
+                                 to an object on its own",
+                                path.display()
+                            ),
+                        )
+                    }
+                };
+                std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+                Ok(self.compile_object(path, &dir)?.ok_or(why))
+            },
+        )?
+        .map_err(Error::Invariant)?;
         let mut originals: Vec<Original> = Vec::new();
-        for (rel, path) in self.unit_c {
-            let dir = self.dv.join(format!("orig-{}", originals.len()));
-            std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-            let obj = self.compile_object(path, &dir)?.ok_or_else(|| {
-                Error::Invariant(format!(
-                    "mutation: the ORIGINAL {rel} does not compile to an object on its own"
-                ))
-            })?;
+        for ((rel, _), obj) in self.unit_c.iter().zip(&objects) {
             originals.push(Original {
                 rel: rel.clone(),
-                bytes: std::fs::read(&obj).map_err(|e| Error::io(&obj, e))?,
-                object: obj,
+                bytes: std::fs::read(obj).map_err(|e| Error::io(obj, e))?,
+                object: obj.clone(),
             });
         }
-        // The pieces the unit calls or needs: compiled once, linked into
-        // every mutant's program, never mutated.
-        let mut dep_objects: Vec<PathBuf> = Vec::new();
-        for (i, path) in self.dep_c.iter().enumerate() {
-            let dir = self.dv.join(format!("dep-{i}"));
-            std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-            dep_objects.push(self.compile_object(path, &dir)?.ok_or_else(|| {
-                Error::Invariant(format!(
-                    "mutation: {} (a piece the unit calls or needs) does not compile to an \
-                     object on its own",
-                    path.display()
-                ))
-            })?);
-        }
+        let mut dep_objects: Vec<PathBuf> = objects[units..].to_vec();
         // The test program's stdout goes line by line in every build of it
         // ([`crate::stdout_by_line`]): compiled once as the driver's object
         // is, linked into every mutant's program.

@@ -170,7 +170,7 @@ fn build(all: &AllC<'_>, out: &Path, objects_after: AfterLink) -> Result<Vec<Has
     };
     let how = How {
         prebuilt: &|_| None,
-        workers: build::pool_workers(),
+        workers: crate::pool::build_workers(),
         objects_after,
     };
     build::build_program_with(
@@ -274,7 +274,7 @@ fn project_files(root: &Path) -> Option<Vec<(String, String)>> {
 /// cannot be had or read, or a file in it cannot be hashed: then nothing
 /// is kept.
 fn compiles_read(all: &AllC<'_>) -> Result<Option<Vec<(PathBuf, String)>>, Error> {
-    let lists = build::pool(all.c_files.len(), build::pool_workers(), &|i| {
+    let lists = build::pool(all.c_files.len(), crate::pool::build_workers(), &|i| {
         let c = &all.c_files[i];
         let args = all.base.file_args(c)?;
         let argv = cc_argv(&CcInvocation {

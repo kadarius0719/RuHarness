@@ -289,30 +289,11 @@ pub(crate) fn inputs(
 #[derive(Debug, Default)]
 pub(crate) struct Built(std::collections::HashMap<PathBuf, Option<(PathBuf, String)>>);
 
-thread_local! {
-    static BUILD_JOBS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// Run `f` with the accepted pieces' crates built `jobs` at a time by every
-/// check on this thread (1: one after another, in the plan's order, as
-/// they always were), in place of half the cores — for tests. A test seam.
-#[doc(hidden)]
-pub fn with_build_jobs<R>(jobs: usize, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<usize>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            BUILD_JOBS.with(|j| j.set(self.0));
-        }
-    }
-    let _restore = Restore(BUILD_JOBS.with(|j| j.replace(Some(jobs.max(1)))));
-    f()
-}
-
 /// [`inputs`], reusing what `built` holds and adding what it builds: the
-/// crates this check has not built yet are built on the judge's pool, half
-/// the cores at a time ([`with_build_jobs`] for a test), each exactly as one
-/// build after another would build it; the inputs come in the plan's
-/// order, whatever order the builds finished in.
+/// crates this check has not built yet are built on the judge's pool,
+/// [`crate::pool::build_workers`] at a time, each exactly as one build
+/// after another would build it; the inputs come in the plan's order,
+/// whatever order the builds finished in.
 pub(crate) fn inputs_with(
     target: &TargetContext,
     runner: &Runner,
@@ -331,10 +312,7 @@ pub(crate) fn inputs_with(
             }
         }
     }
-    let workers = BUILD_JOBS
-        .with(std::cell::Cell::get)
-        .unwrap_or_else(crate::pool::workers);
-    let libs = crate::pool::in_order(to_build.len(), workers, &|j| {
+    let libs = crate::pool::in_order(to_build.len(), crate::pool::build_workers(), &|j| {
         let (unit, crate_dir, target_dir) = to_build[j];
         let lib = crate::unit_crate::check_unit_crate(unit, crate_dir).and_then(|()| {
             crate::build_staticlib(

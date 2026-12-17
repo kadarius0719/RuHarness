@@ -14,6 +14,38 @@ pub(crate) fn workers() -> usize {
     std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
 }
 
+thread_local! {
+    static BUILD_JOBS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// How many builds a build on this thread runs at once: the accepted
+/// pieces' crates of one check ([`crate::deps::inputs_with`]) and the C
+/// files of one program ([`crate::perf::build::build_program`], the
+/// trial changes' callee objects). Half the cores; one inside a job of a
+/// pool of several workers ([`run`]), so that pools never nest and the
+/// judge never runs more than its pool's workers at once; what
+/// [`with_build_jobs`] sets.
+pub(crate) fn build_workers() -> usize {
+    BUILD_JOBS
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(workers)
+}
+
+/// Run `f` with every build on this thread ([`build_workers`]) running
+/// `jobs` at a time (1: one after another, in their order, as they always
+/// were), in place of half the cores — for tests. A test seam.
+#[doc(hidden)]
+pub fn with_build_jobs<R>(jobs: usize, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUILD_JOBS.with(|j| j.set(self.0));
+        }
+    }
+    let _restore = Restore(BUILD_JOBS.with(|j| j.replace(Some(jobs.max(1)))));
+    f()
+}
+
 /// When a result that stops the hand-out stops it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StopAt {
@@ -31,7 +63,9 @@ pub(crate) enum StopAt {
 /// which `stops` is true stops the hand-out (`at` says when): every job
 /// already handed out still ends and is given to `take`, no other starts.
 /// One worker (or one job) runs the jobs on this thread, one after
-/// another, and stops right after the first result `stops` marks.
+/// another, and stops right after the first result `stops` marks. On
+/// several workers, a build inside a job runs one at a time
+/// ([`build_workers`]).
 pub(crate) fn run<T: Send>(
     jobs: usize,
     workers: usize,
@@ -58,20 +92,23 @@ pub(crate) fn run<T: Send>(
         for _ in 0..workers.min(jobs) {
             let tx = tx.clone();
             let (next, stop) = (&next, &stop);
-            scope.spawn(move || loop {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= jobs {
-                    break;
-                }
-                let result = one(i);
-                if at == StopAt::Worker && stops(&result) {
-                    stop.store(true, Ordering::SeqCst);
-                }
-                if tx.send((i, result)).is_err() {
-                    break;
+            scope.spawn(move || {
+                BUILD_JOBS.with(|j| j.set(Some(1)));
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    if i >= jobs {
+                        break;
+                    }
+                    let result = one(i);
+                    if at == StopAt::Worker && stops(&result) {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                    if tx.send((i, result)).is_err() {
+                        break;
+                    }
                 }
             });
         }

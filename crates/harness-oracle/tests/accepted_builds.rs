@@ -3,6 +3,8 @@
 //! a caller that calls four accepted pieces (three whose Rust builds, one
 //! whose crate does not, linked as its C), judged with its whole program,
 //! where the same four are the program's other accepted pieces too.
+//! The check of its test program compiles its C a few at a time and gives
+//! the same record as one compile after another.
 
 mod common;
 
@@ -11,7 +13,7 @@ use harness_core::deps::DependencyKind;
 use harness_core::facts::{FileRecord, RefRecord, SymbolRecord};
 use harness_core::traits::OracleStrategy;
 use harness_core::{Facts, Plan, TargetContext, Verdict};
-use harness_oracle::{with_build_jobs, CAbiDifferential};
+use harness_oracle::{validate_driver, with_build_jobs, CAbiDifferential};
 use std::path::Path;
 
 /// The pieces the caller calls, with each one's multiplier.
@@ -290,5 +292,49 @@ fn the_verdict_is_the_same_with_one_worker_and_with_several() {
     assert_eq!(
         String::from_utf8_lossy(&one_bytes),
         String::from_utf8_lossy(&fresh_bytes)
+    );
+}
+
+/// The check of a test program compiles the C files of each of its builds
+/// (-O2, -O0, the sanitizers) and the trial changes' callee objects a few
+/// at a time: the stored record is the same, byte for byte, with one
+/// compile at a time and with four.
+#[test]
+fn the_test_programs_record_is_the_same_with_one_worker_and_with_several() {
+    let tmp = TempDir::new("test-program-builds");
+    let target = lay_out(tmp.path());
+    let unit = Plan::load(&tmp.path().join("migration/plan.toml"))
+        .expect("plan")
+        .unit("u-caller")
+        .expect("unit")
+        .clone();
+    let driver = tmp.path().join("migration/units/u-caller/driver.c");
+    let stored = |jobs: usize, name: &str| {
+        let validation = with_build_jobs(jobs, || validate_driver(&target, &unit, &driver))
+            .expect("the check runs");
+        let path = tmp.path().join(name);
+        validation.store(&path).expect("stored");
+        (validation, std::fs::read(&path).expect("read back"))
+    };
+    let (one, one_bytes) = stored(1, "one.json");
+    // Every build ran: each check before the trial changes passed, and the
+    // trial changes ran (this test program does not catch them all, which
+    // does not matter here).
+    let said = one
+        .checks
+        .iter()
+        .map(|c| format!("[{}] {} — {}", c.passed, c.name, c.detail))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (last, before) = one.checks.split_last().expect("checks");
+    assert_eq!(last.name, "mutation", "{said}");
+    assert!(before.iter().all(|c| c.passed), "{said}");
+    assert!(one.mutation.is_some(), "{said}");
+    // The four pieces it calls are linked as their C into every build.
+    assert_eq!(one.inputs.dependencies.len(), LEAVES.len());
+    let (_, many_bytes) = stored(4, "many.json");
+    assert_eq!(
+        String::from_utf8_lossy(&one_bytes),
+        String::from_utf8_lossy(&many_bytes)
     );
 }

@@ -116,8 +116,6 @@ mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
-#[doc(hidden)]
-pub use deps::with_build_jobs;
 pub use doctor::{
     check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
     Step,
@@ -138,6 +136,8 @@ pub use perf::measure::{
     RowSide,
 };
 pub use perf::tools::perf_compilers;
+#[doc(hidden)]
+pub use pool::with_build_jobs;
 #[doc(hidden)]
 pub use probebuild::{
     last_map_most_file_compiles, last_map_pass_compiles, with_map_bounds, MapBounds,
@@ -1903,7 +1903,7 @@ pub(crate) fn link_program_with(
     };
     let how = perf::build::How {
         prebuilt,
-        workers: 1,
+        workers: crate::pool::build_workers(),
         objects_after: perf::build::AfterLink::Remove,
     };
     let built = perf::build::build_program_with(

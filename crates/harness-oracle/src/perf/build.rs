@@ -232,6 +232,9 @@ pub(crate) fn object_folder(out: &Path) -> Result<PathBuf, Error> {
 /// of the inputs in their order — objects in their sources' places, the
 /// other inputs (staticlibs, objects built before) as they are — with
 /// `link_args` after them. `<out>.obj/` is removed once the link succeeds.
+/// The compiles run [`crate::pool::build_workers`] at a time, each with
+/// its own arguments; a failure is the first failing file's in file order,
+/// as one compile after another would give it.
 pub(crate) fn build_program(
     compile: &Compile<'_>,
     base: &Base,
@@ -242,7 +245,7 @@ pub(crate) fn build_program(
 ) -> Result<Result<(), String>, Error> {
     let how = How {
         prebuilt: &|_| None,
-        workers: 1,
+        workers: crate::pool::build_workers(),
         objects_after: AfterLink::Remove,
     };
     Ok(build_program_with(compile, base, link_args, out, inputs, args_of, &how)?.map(|_| ()))
@@ -383,10 +386,6 @@ fn objects_for(
         Err(words) => Ok(Err(words)),
     }
 }
-
-/// Half the cores this computer has, at least one: how many compiles the
-/// first build of the kept C program runs at once ([`pool`]).
-pub(crate) use crate::pool::workers as pool_workers;
 
 /// The judge's pool, results in job order, the first failure in job order
 /// ([`crate::pool::in_order`]).
@@ -752,6 +751,70 @@ mod tests {
         let run = |p: &Path| std::process::Command::new(p).output().expect("runs").stdout;
         assert_eq!(run(&c.path), b"3\n");
         assert_eq!(run(&c.path), run(&whole));
+    }
+
+    /// A program whose C files compile a few at a time fails with the
+    /// first broken file's words in file order, as one compile after
+    /// another gives them, and builds the same program when none is broken.
+    #[test]
+    fn compiles_side_by_side_fail_as_one_after_another() {
+        let bench = crate::testutil::ToolBench::new("perf-side-by-side");
+        let root = bench.root().canonicalize().expect("root");
+        let put = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
+            std::fs::write(&p, text).expect("write");
+        };
+        put(
+            "harness.toml",
+            "schema_version = 1\n[target]\nname = \"tool\"\nsource_dir = \"src\"\n\
+             [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+        );
+        put(
+            "src/main.c",
+            "#include <stdio.h>\nint f1(void); int f2(void); int f3(void); int f4(void);\n\
+             int main(void) { printf(\"%d\\n\", f1() + f2() + f3() + f4()); return 0; }\n",
+        );
+        for i in 1..=4 {
+            put(
+                &format!("src/f{i}.c"),
+                &format!("int f{i}(void) {{ return {i}; }}\n"),
+            );
+        }
+        harness_core::adopt::testing::adopt(&root);
+        let target = harness_core::TargetContext::load(&root).expect("target");
+        let base = Base::resolve(&target, "perf", &["cc"]).expect("base");
+        let scratch = perf_scratch(&harness_core::ledger::Ledger::new(&root)).expect("scratch");
+        let c_files = crate::program_c_files_in(&base, "perf").expect("c files");
+        let compile = Compile {
+            runner: bench.runner(),
+            cflags: &[],
+            strict: false,
+        };
+        let build = |jobs: usize, name: &str| {
+            crate::pool::with_build_jobs(jobs, || {
+                build_program(&compile, &base, &[], &scratch.join(name), &c_files, &|c| {
+                    base.file_args(c)
+                })
+            })
+            .expect("runs")
+        };
+        build(1, "one").expect("builds");
+        build(4, "four").expect("builds");
+        let run = |p: &Path| std::process::Command::new(p).output().expect("runs").stdout;
+        assert_eq!(run(&scratch.join("one")), b"10\n");
+        assert_eq!(run(&scratch.join("four")), b"10\n");
+        // Two broken files: the words are the first one's, either way.
+        put("src/f2.c", "int f2(void) { return first_broken; }\n");
+        put("src/f4.c", "int f4(void) { return second_broken; }\n");
+        let one = build(1, "one-broken").expect_err("f2 is broken");
+        let four = build(4, "four-broken").expect_err("f2 is broken");
+        assert!(one.contains("first_broken"), "{one}");
+        assert!(!one.contains("second_broken"), "{one}");
+        assert_eq!(
+            one.replace("one-broken", ""),
+            four.replace("four-broken", "")
+        );
     }
 
     /// Two staticlibs or more leave the inputs for a group in the tail
