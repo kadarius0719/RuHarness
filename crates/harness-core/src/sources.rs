@@ -374,6 +374,9 @@ pub type NamesOf<'a> = dyn FnMut(&str) -> Option<Vec<(String, bool)>> + 'a;
 pub struct Resolver {
     confine: Confine,
     listed: Vec<ListedFile>,
+    /// Each listed path to its first place in `listed`: found without a
+    /// walk of the list for every include.
+    listed_at: std::collections::HashMap<String, usize>,
     iquote: Vec<String>,
     dash_i: Vec<String>,
     isystem: Vec<String>,
@@ -400,8 +403,13 @@ impl Resolver {
         let Some(listed) = confine.listed_in(target)? else {
             return Ok(None);
         };
+        let mut listed_at = std::collections::HashMap::with_capacity(listed.len());
+        for (i, file) in listed.iter().enumerate() {
+            listed_at.entry(file.path.clone()).or_insert(i);
+        }
         let mut resolver = Resolver {
             listed,
+            listed_at,
             iquote: Vec::new(),
             dash_i: Vec::new(),
             isystem: Vec::new(),
@@ -491,10 +499,9 @@ impl Resolver {
             None => "",
         };
         let unit_dirs = self
-            .listed
-            .iter()
-            .find(|f| f.path == unit)
-            .map(|f| f.include_dirs.as_slice())
+            .listed_at
+            .get(unit)
+            .map(|&i| self.listed[i].include_dirs.as_slice())
             .unwrap_or_default();
         let not_system = |dir: &&String| !self.isystem.contains(dir);
         let mut order = Vec::new();
@@ -582,13 +589,25 @@ impl Resolver {
         start: &[String],
         names_of: &mut NamesOf<'_>,
     ) -> Vec<String> {
-        let mut out: BTreeSet<String> = facts.include_closure(start).into_iter().collect();
+        self.closure_from(facts.include_closure(start), start, names_of)
+    }
+
+    /// [`Resolver::closure_with`] given the facts' closure of `start`
+    /// already worked out (`recorded`: [`Facts::include_closure`]), for a
+    /// caller that indexes the facts once for many units.
+    pub fn closure_from(
+        &self,
+        recorded: Vec<String>,
+        start: &[String],
+        names_of: &mut NamesOf<'_>,
+    ) -> Vec<String> {
+        let mut out: BTreeSet<String> = recorded.into_iter().collect();
         // Each listed `.c` of the start is a compile of its own; a header
         // named in the start is read under each of them.
         let mut compiles: Vec<&str> = start
             .iter()
             .filter(|f| f.ends_with(".c"))
-            .filter(|c| self.listed.iter().any(|l| l.path == **c))
+            .filter(|c| self.listed_at.contains_key(c.as_str()))
             .map(String::as_str)
             .collect();
         if compiles.is_empty() {

@@ -55,39 +55,57 @@ pub const CONFIGURATION_ENTRY_PREFIX: &str = "configuration: ";
 /// stale: a changed `-D` can change a struct's layout under the verified
 /// Rust. (A header the unit reaches is the `source` digest's.)
 pub fn configuration_entry(ctx: &TargetContext, unit: &Unit) -> Option<String> {
+    let crate::config::Form::FileList(_) = &ctx.config.target.form else {
+        return None;
+    };
+    configuration_entry_with(
+        ctx,
+        crate::sources::Resolver::of(ctx).ok().flatten().as_ref(),
+        unit,
+    )
+}
+
+/// [`configuration_entry`] with the target's include rule already made
+/// (`resolver`: what [`crate::sources::Resolver::of`] gives, `None` when
+/// it refuses), for a reading of every piece.
+pub fn configuration_entry_with(
+    ctx: &TargetContext,
+    resolver: Option<&crate::sources::Resolver>,
+    unit: &Unit,
+) -> Option<String> {
     let crate::config::Form::FileList(list) = &ctx.config.target.form else {
         return None;
     };
-    let resolver = crate::sources::Resolver::of(ctx).ok().flatten();
     let mut bytes: Vec<u8> = Vec::new();
     let mut field = |s: &str| {
         bytes.extend_from_slice(s.as_bytes());
         bytes.push(0);
     };
     field("flags");
-    let flags = match &resolver {
+    let flags = match resolver {
         Some(resolver) => resolver.resolved_flags(&list.configuration.flags),
         None => list.configuration.flags.clone(),
     };
     for flag in &flags {
         field(flag);
     }
-    let files: Vec<(String, Vec<String>)> = match &resolver {
+    // The unit's files as the plan names them (root-relative, as a scan
+    // records them, which the resolver's listed paths are): only those
+    // are taken from the list.
+    let files: Vec<(&String, &Vec<String>)> = match resolver {
         Some(resolver) => resolver
             .listed()
             .iter()
-            .map(|f| (f.path.clone(), f.include_dirs.clone()))
+            .map(|f| (&f.path, &f.include_dirs))
             .collect(),
         None => list
             .files
             .iter()
-            .map(|f| (f.path.clone(), f.include_dirs.clone()))
+            .map(|f| (&f.path, &f.include_dirs))
             .collect(),
     };
-    // The unit's files as the plan names them (root-relative, as a scan
-    // records them, which the resolver's listed paths are).
-    let mut own: Vec<&(String, Vec<String>)> = files
-        .iter()
+    let mut own: Vec<(&String, &Vec<String>)> = files
+        .into_iter()
         .filter(|(path, _)| unit.files.contains(path))
         .collect();
     own.sort();
@@ -708,8 +726,9 @@ fn compute(
 ) -> Result<UnitReport, Error> {
     // The files the unit's compile reads (a file list's resolver closure,
     // the 2026-10-08 triage, decision 11): what `verify` hashed.
-    let closure = crate::sources::unit_closure(ctx, facts, &unit.files);
-    let source_now = hash::file_set_hash_on_disk(&ctx.root, &closure)
+    let closure = lookup.unit_closure(ctx, facts, &unit.files);
+    let source_now = lookup
+        .file_set_hash_on_disk(&ctx.root, &closure)
         .unwrap_or_else(|_| "blake3:unreadable".into());
     let source_fresh = source_now == unit.source_hash;
 
@@ -758,7 +777,9 @@ fn compute(
                 .toolchain
                 .iter()
                 .find(|t| t.starts_with(CONFIGURATION_ENTRY_PREFIX));
-            if recorded.map(String::as_str) != configuration_entry(ctx, unit).as_deref() {
+            if recorded.map(String::as_str)
+                != configuration_entry_with(ctx, lookup.resolver(ctx), unit).as_deref()
+            {
                 stale.push("configuration".into());
             }
             // The pieces it calls, as the program stands today: a callee

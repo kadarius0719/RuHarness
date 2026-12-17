@@ -577,9 +577,32 @@ pub fn current_binding(
     facts: &crate::Facts,
     unit: &crate::Unit,
 ) -> Result<(String, String), Error> {
-    let ledger = Ledger::of(ctx);
     let closure = facts.include_closure(&unit.files);
     let unit_source = crate::hash::file_set_hash_on_disk(&ctx.root, &closure)?;
+    binding_with_source(ctx, unit, unit_source)
+}
+
+/// [`current_binding`] for a reading of every piece: the facts indexed and
+/// each source file hashed once for the whole reading (`lookup`). The same
+/// digests and the same errors.
+pub fn current_binding_in(
+    ctx: &crate::TargetContext,
+    lookup: &crate::deps::Lookup<'_>,
+    facts: &crate::Facts,
+    unit: &crate::Unit,
+) -> Result<(String, String), Error> {
+    let closure = lookup.include_closure(facts, &unit.files);
+    let unit_source = lookup.file_set_hash_on_disk(&ctx.root, &closure)?;
+    binding_with_source(ctx, unit, unit_source)
+}
+
+/// [`current_binding`] once its `unit_source` is hashed: the driver's half.
+fn binding_with_source(
+    ctx: &crate::TargetContext,
+    unit: &crate::Unit,
+    unit_source: String,
+) -> Result<(String, String), Error> {
+    let ledger = Ledger::of(ctx);
     // The piece holding `main` has no test program: its attempts bind the
     // fixed value in its place, whatever file lies where a driver would.
     if unit.holds_main() {

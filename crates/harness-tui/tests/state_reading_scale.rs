@@ -13,8 +13,14 @@
 //! `main`. `RUH_SCALE_SIZES` (e.g. `20,200`) picks the sizes, `RUH_SCALE_DIR`
 //! where the projects are written (default: this build's `target/tmp`).
 //!
+//! `state_reading_of_projects` times the same readings of projects made
+//! elsewhere (a mapped tool of N listed files, as `devtools/scale-probe`
+//! writes them), release builds alike:
+//! `cargo build --release -p harness-cli` then `cargo test --release …`.
+//!
 //! `dump_state_for_comparison` writes what both readings show of the
-//! targets in `RUH_STATE_DUMP_TARGETS` (`:`-separated) into
+//! targets in `RUH_STATE_DUMP_TARGETS` (`:`-separated, each `<folder>` or
+//! `<folder>@<tool>`) into
 //! `RUH_STATE_DUMP_OUT`, to compare two builds byte for byte.
 
 use harness_core::config::TargetContext;
@@ -29,7 +35,11 @@ use std::time::{Duration, Instant};
 
 fn harness_bin() -> PathBuf {
     harness_core::adopt::testing::adoption_file();
-    let path = Path::new(env!("CARGO_BIN_EXE_harness-tui")).with_file_name("harness");
+    // `RUH_HARNESS_BIN` names another build's `harness` (an older one kept
+    // aside, to time two builds alike).
+    let path = std::env::var_os("RUH_HARNESS_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_BIN_EXE_harness-tui")).with_file_name("harness"));
     assert!(
         path.is_file(),
         "{} is missing: build the CLI first (`cargo build -p harness-cli`)",
@@ -255,15 +265,24 @@ fn lowest_of(runs: usize, mut f: impl FnMut()) -> Duration {
         .expect("at least one")
 }
 
-fn status_run(root: &Path, json: bool) -> std::process::Output {
+fn status_run(root: &Path, tool: Option<&str>, json: bool) -> std::process::Output {
     let mut cmd = Command::new(harness_bin());
     if json {
         cmd.arg("--json");
     }
-    cmd.args(["state", "status", "--target"])
-        .arg(root)
-        .output()
-        .expect("harness runs")
+    cmd.args(["state", "status", "--target"]).arg(root);
+    if let Some(tool) = tool {
+        cmd.args(["--tool", tool]);
+    }
+    cmd.output().expect("harness runs")
+}
+
+/// `<folder>` or `<folder>@<tool>`: a project, and the mapped tool to read.
+fn project_and_tool(spec: &str) -> (PathBuf, Option<&str>) {
+    match spec.rsplit_once('@') {
+        Some((root, tool)) => (PathBuf::from(root), Some(tool)),
+        None => (PathBuf::from(spec), None),
+    }
 }
 
 #[test]
@@ -303,10 +322,47 @@ fn state_reading_at_scale() {
             assert!(fresh > 0 && snap.units.iter().all(|u| !u.report.contradiction));
         });
         let cli = lowest_of(runs, || {
-            let out = status_run(&root, false);
+            let out = status_run(&root, None, false);
             assert!(out.status.success(), "{out:?}");
         });
         println!("{n:>6} | {cockpit:>15.3?} | {cli:>15.3?}   ({fresh} fresh green)");
+    }
+}
+
+/// The same readings of projects made elsewhere (`RUH_SCALE_PROJECTS`,
+/// `:`-separated, each `<folder>` or `<folder>@<tool>`: say those
+/// `devtools/scale-probe/probe.py --stages-only` writes, a mapped tool of
+/// N listed files), each timed `RUH_SCALE_RUNS` times (the lowest given):
+/// the cockpit's reading, `state status` and `--json state status`.
+#[test]
+#[ignore = "a measurement: run by name"]
+fn state_reading_of_projects() {
+    harness_bin();
+    let projects = std::env::var("RUH_SCALE_PROJECTS").expect("set RUH_SCALE_PROJECTS");
+    let runs: usize = std::env::var("RUH_SCALE_RUNS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    println!(
+        "pieces | cockpit reading | `state status` | `--json state status`  (lowest of {runs})"
+    );
+    for spec in projects.split(':') {
+        let (root, tool) = project_and_tool(spec);
+        harness_core::adopt::testing::adopt(&root);
+        let mut pieces = 0;
+        let cockpit = lowest_of(runs, || {
+            let snap = Snapshot::open(&root, tool).expect("the cockpit reads it");
+            pieces = snap.units.len();
+        });
+        let plain = lowest_of(runs, || {
+            let out = status_run(&root, tool, false);
+            assert!(out.status.success(), "{out:?}");
+        });
+        let json = lowest_of(runs, || {
+            let out = status_run(&root, tool, true);
+            assert!(out.status.success(), "{out:?}");
+        });
+        println!("{pieces:>6} | {cockpit:>15.3?} | {plain:>14.3?} | {json:>14.3?}   {spec}");
     }
 }
 
@@ -321,12 +377,12 @@ fn dump_state_for_comparison() {
     };
     std::fs::create_dir_all(&out).expect("out");
     for (k, target) in targets.split(':').enumerate() {
-        let root = PathBuf::from(target);
+        let (root, tool) = project_and_tool(target);
         harness_core::adopt::testing::adopt(&root);
-        let cockpit = format!("{:#?}", Snapshot::load(&root));
+        let cockpit = format!("{:#?}", Snapshot::open(&root, tool));
         std::fs::write(out.join(format!("{k}.cockpit.txt")), cockpit).expect("write");
         for (json, tag) in [(false, "status"), (true, "json")] {
-            let run = status_run(&root, json);
+            let run = status_run(&root, tool, json);
             let text = format!(
                 "exit: {:?}\n--- stdout\n{}--- stderr\n{}",
                 run.status.code(),

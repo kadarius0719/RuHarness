@@ -1029,7 +1029,7 @@ fn unit_view(
     // unreadable: the cockpit shows the file missing. (With the source
     // unbound no attempt is bound whatever the driver's hash, so both are
     // set alike.)
-    let (unit_source, driver) = match attempts::current_binding(ctx, facts, unit) {
+    let (unit_source, driver) = match attempts::current_binding_in(ctx, lookup, facts, unit) {
         Ok(binding) => binding,
         // Missing inputs bind nothing (no record carries this binding);
         // any other error still fails the read.

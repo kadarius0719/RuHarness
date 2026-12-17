@@ -86,16 +86,36 @@ pub fn transitive_in<'p>(lookup: &Lookup<'p>, unit: &Unit) -> Result<Vec<&'p Uni
     closure(lookup, unit, true)
 }
 
+/// One file's include names, `(name, quoted)`, as
+/// [`crate::sources::names_on_disk`] reads them.
+type IncludeNames = Vec<(String, bool)>;
+
 /// One reading of a plan, for a caller that asks something of every piece
 /// (`state status`, the cockpit): each id found through one table made
 /// once, the execution order worked out once, and for each piece its
 /// accepted crate ([`linked_crate`]) looked for and its digest
-/// ([`c_digest`], [`rust_digest`]) hashed once however many pieces link it.
+/// ([`c_digest`], [`rust_digest`]) hashed once however many pieces link it;
+/// for a file-list target, its include rule ([`crate::sources::Resolver`])
+/// made once and each file's include names read once
+/// ([`Lookup::unit_closure`]); the facts' files indexed once
+/// ([`Lookup::include_closure`]); and each source file hashed once
+/// ([`Lookup::file_set_hash_on_disk`]), however many pieces read it.
 /// The plan is never changed and never re-read: a fresh read of the plan
 /// takes a new `Lookup`. What it keeps is of one moment, so it lives as
 /// long as one reading, under one target, one ledger and one facts.
 pub struct Lookup<'p> {
     plan: &'p Plan,
+    /// The target's include rule, made on first use: `None` for a folder
+    /// target or one whose rule refuses (as [`crate::sources::unit_closure`]
+    /// reads it).
+    resolver: std::cell::OnceCell<Option<crate::sources::Resolver>>,
+    /// Each file's include names ([`crate::sources::names_on_disk`]) by its
+    /// root-relative path.
+    names: std::cell::RefCell<std::collections::HashMap<String, Option<IncludeNames>>>,
+    /// The facts' files, each path to its includes, made on first use.
+    facts_files: std::cell::OnceCell<std::collections::HashMap<String, Vec<String>>>,
+    /// Each file's [`hash::file_hash`] by its path, as read this reading.
+    hashes: std::cell::RefCell<std::collections::HashMap<PathBuf, String>>,
     /// Each id to its unit: the first with that id, as [`Plan::unit`].
     by_id: std::collections::HashMap<&'p str, &'p Unit>,
     /// [`Plan::execution_order`] with each id's place in it, `None` when it
@@ -118,6 +138,10 @@ impl<'p> Lookup<'p> {
         }
         Lookup {
             plan,
+            resolver: std::cell::OnceCell::new(),
+            names: Default::default(),
+            facts_files: std::cell::OnceCell::new(),
+            hashes: Default::default(),
             by_id,
             order: std::cell::OnceCell::new(),
             linked: Default::default(),
@@ -129,6 +153,95 @@ impl<'p> Lookup<'p> {
     /// The plan read.
     pub fn plan(&self) -> &'p Plan {
         self.plan
+    }
+
+    /// `ctx`'s include rule, made once: what
+    /// [`crate::sources::Resolver::of`] gives, `None` for a folder target
+    /// or when it refuses.
+    pub fn resolver(&self, ctx: &TargetContext) -> Option<&crate::sources::Resolver> {
+        self.resolver
+            .get_or_init(|| crate::sources::Resolver::of(ctx).ok().flatten())
+            .as_ref()
+    }
+
+    /// [`crate::sources::unit_closure`] of `start`, with the rule made once
+    /// and each file's include names read once for the whole reading.
+    pub fn unit_closure(
+        &self,
+        ctx: &TargetContext,
+        facts: &Facts,
+        start: &[String],
+    ) -> Vec<String> {
+        let resolver = self.resolver(ctx);
+        let mut names_of = |rel: &str| -> Option<Vec<(String, bool)>> {
+            if let Some(names) = self.names.borrow().get(rel) {
+                return names.clone();
+            }
+            let root = resolver.map(|r| r.root())?;
+            let names = crate::sources::names_on_disk(root, rel);
+            self.names
+                .borrow_mut()
+                .insert(rel.to_string(), names.clone());
+            names
+        };
+        let recorded = self.include_closure(facts, start);
+        match resolver {
+            Some(resolver) => resolver.closure_from(recorded, start, &mut names_of),
+            None => recorded,
+        }
+    }
+
+    /// [`Facts::include_closure`] of `start`, through a table of the facts'
+    /// files made once for the reading (the first record of a path wins,
+    /// as there).
+    pub fn include_closure(&self, facts: &Facts, start: &[String]) -> Vec<String> {
+        let by_path = self.facts_files.get_or_init(|| {
+            let mut by_path = std::collections::HashMap::with_capacity(facts.files.len());
+            for f in &facts.files {
+                by_path
+                    .entry(f.path.clone())
+                    .or_insert_with(|| f.includes.clone());
+            }
+            by_path
+        });
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut stack: Vec<String> = start.to_vec();
+        while let Some(p) = stack.pop() {
+            if !seen.insert(p.clone()) {
+                continue;
+            }
+            if let Some(includes) = by_path.get(p.as_str()) {
+                stack.extend(includes.iter().cloned());
+            }
+        }
+        seen.into_iter().collect()
+    }
+
+    /// [`hash::file_hash`] of `path`, each file hashed once for the
+    /// reading (a file that cannot be read is tried again, for its error).
+    pub fn file_hash(&self, path: &std::path::Path) -> Result<String, Error> {
+        if let Some(h) = self.hashes.borrow().get(path) {
+            return Ok(h.clone());
+        }
+        let h = hash::file_hash(path)?;
+        self.hashes
+            .borrow_mut()
+            .insert(path.to_path_buf(), h.clone());
+        Ok(h)
+    }
+
+    /// [`hash::file_set_hash_on_disk`], each file hashed once for the
+    /// reading ([`Lookup::file_hash`]): the same digest, the same error.
+    pub fn file_set_hash_on_disk(
+        &self,
+        root: &std::path::Path,
+        paths: &[String],
+    ) -> Result<String, Error> {
+        let mut pairs = Vec::with_capacity(paths.len());
+        for p in paths {
+            pairs.push((p.clone(), self.file_hash(&root.join(p))?));
+        }
+        Ok(hash::file_set_hash(&pairs))
     }
 
     /// [`Plan::unit`], from the table.
@@ -196,7 +309,11 @@ impl<'p> Lookup<'p> {
         if let Some(d) = self.c_digests.borrow().get(&dep.id) {
             return d.clone();
         }
-        let d = c_digest(ctx, facts, dep);
+        // As [`c_digest`], through the reading's include rule.
+        let closure = self.unit_closure(ctx, facts, &c_files(dep));
+        let d = self
+            .file_set_hash_on_disk(&ctx.root, &closure)
+            .unwrap_or_else(|_| UNREADABLE.into());
         self.c_digests
             .borrow_mut()
             .insert(dep.id.clone(), d.clone());
