@@ -4,6 +4,9 @@
 //! recovery by evidence, the writer lock, and cancellation that kills the
 //! sandboxed process group and dies BY the signal.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -146,6 +149,7 @@ fn children_of(pid: u32) -> Vec<u32> {
 fn hardening_on_zopfli() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp = std::env::temp_dir().join(format!("ruharness-hardening-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let target = tmp.to_str().unwrap();
@@ -686,8 +690,6 @@ fn hardening_on_zopfli() {
         "{}",
         r.stderr
     );
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// A consumer that stopped reading must not keep the harness alive: with
@@ -750,6 +752,7 @@ fn an_ignored_sighup_stays_ignored_when_detached() {
     use std::os::unix::process::ExitStatusExt;
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp = std::env::temp_dir().join(format!("ruharness-sighup-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let target = tmp.to_str().unwrap();
@@ -795,7 +798,6 @@ fn an_ignored_sighup_stays_ignored_when_detached() {
         .success());
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.signal(), Some(15), "{out:?}");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// Review: a signal during `features map` leaves no random folder behind —
@@ -807,6 +809,7 @@ fn a_signal_during_a_map_leaves_no_scratch_folder() {
     use std::os::unix::process::ExitStatusExt;
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp = std::env::temp_dir().join(format!("ruharness-map-sig-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let target_dir = tmp.join("t");
     copy_dir(&repo_root.join("targets/zopfli"), &target_dir);
@@ -862,7 +865,6 @@ fn a_signal_during_a_map_leaves_no_scratch_folder() {
         "left behind: {:?}",
         scratch(&own_tmp)
     );
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// §4 (§3.4 step 2), review: a probed compile that does not finish is
@@ -874,6 +876,7 @@ fn a_signal_during_a_map_leaves_no_scratch_folder() {
 fn a_probed_compile_that_hangs_is_refused_by_name() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = std::env::temp_dir().join(format!("ruharness-map-hang-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let target = tmp.join("t");
     std::fs::create_dir_all(target.join("src")).unwrap();
@@ -957,7 +960,6 @@ fn a_probed_compile_that_hangs_is_refused_by_name() {
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(60));
     }
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The first turn's `request_key` as the ledger journaled it.
@@ -976,6 +978,7 @@ fn evs_turn_key(unit_dir: &Path, id: &str) -> serde_json::Value {
 fn a_maps_compilers_keep_their_temporaries_in_its_folder() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = std::env::temp_dir().join(format!("ruharness-map-tmpdir-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let target = tmp.join("t");
     std::fs::create_dir_all(target.join("src")).unwrap();
@@ -1043,5 +1046,4 @@ fn a_maps_compilers_keep_their_temporaries_in_its_folder() {
             "a compiler ran with TMPDIR {line}"
         );
     }
-    let _ = std::fs::remove_dir_all(&tmp);
 }

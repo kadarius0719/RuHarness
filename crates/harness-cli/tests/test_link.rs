@@ -8,7 +8,10 @@
 //! calls nothing of `b.c`, so the plan gives `u-a` no piece to link with;
 //! `c.c` calls `b.c`'s function, a piece it calls.
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 struct Run {
@@ -38,13 +41,13 @@ fn write(path: &Path, text: &str) {
 }
 
 /// The program, scanned and planned.
-fn program(tag: &str) -> PathBuf {
+fn program(tag: &str) -> common::Scratch {
     program_with(tag, &[])
 }
 
 /// The program with `extra` source files beside its own, scanned and
 /// planned.
-fn program_with(tag: &str, extra: &[(&str, &str)]) -> PathBuf {
+fn program_with(tag: &str, extra: &[(&str, &str)]) -> common::Scratch {
     let t = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("test-link-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
@@ -97,7 +100,7 @@ fn program_with(tag: &str, extra: &[(&str, &str)]) -> PathBuf {
     };
     assert_eq!(entry("u-a"), "depends_on = []", "{plan}");
     assert_eq!(entry("u-c"), "depends_on = [\"u-b\"]", "{plan}");
-    t
+    common::Scratch::new(t)
 }
 
 /// Every stdout line parsed as JSON.
@@ -152,7 +155,6 @@ fn a_piece_that_cannot_link_is_refused_before_any_question() {
     assert!(!evs.iter().any(|e| e["k"] == "awaiting"), "{}", r.stdout);
     // Nothing was asked and nothing was written: no hand-off, no try.
     assert!(!t.join("migration/units/u-a").exists());
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// A piece that links on its own, and one that links with the piece it
@@ -185,7 +187,6 @@ fn a_piece_that_links_is_asked_as_before() {
             "{unit}"
         );
     }
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// C that does not compile as the test builds it: refused before any
@@ -232,7 +233,6 @@ fn a_piece_whose_c_does_not_compile_is_refused_before_any_question() {
     assert_eq!(evs.last().unwrap()["exit"], 1);
     assert!(!evs.iter().any(|e| e["k"] == "awaiting"), "{}", r.stdout);
     assert!(!t.join("migration/units/u-d").exists());
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// The chat's request for `unit`'s test program, answered "no test program
@@ -328,5 +328,4 @@ fn a_blocked_answer_holds_only_for_what_the_test_linked() {
     // The plan as it was: both answers hold again.
     std::fs::write(&plan_path, plan).unwrap();
     assert_eq!(stays_c(&t), ["u-b", "u-c"]);
-    let _ = std::fs::remove_dir_all(&t);
 }

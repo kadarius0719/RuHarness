@@ -2,8 +2,11 @@
 //! temp copy of the vendored zopfli target: the refusals, the starter, the
 //! save's `--expect`, and a map whose functions separate gzip from zlib.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -65,7 +68,7 @@ fn harness(args: &[&str], stdin: Option<&[u8]>) -> Run {
     }
 }
 
-fn zopfli(tag: &str) -> PathBuf {
+fn zopfli(tag: &str) -> common::Scratch {
     let dst = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("features-cli-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dst);
@@ -76,7 +79,7 @@ fn zopfli(tag: &str) -> PathBuf {
     // These tests start from a target without features (the committed
     // zopfli has its own; the oracle's tests run them).
     std::fs::remove_dir_all(dst.join("migration/features")).unwrap();
-    dst
+    common::Scratch::new(dst)
 }
 
 const FEATURES: &str = "schema_version = 1\n\
@@ -173,7 +176,6 @@ fn init_writes_a_starter_once_and_save_guards_the_file() {
         Some(FEATURES.as_bytes()),
     );
     assert_eq!(r.code, 1);
-    std::fs::remove_dir_all(&root).ok();
 }
 
 /// A file with `stdout = "file"` saves as typed and reads back with it
@@ -221,7 +223,6 @@ fn a_scenario_with_stdout_to_a_file_survives_a_save() {
     assert_eq!(r.code, 1);
     assert!(r.stderr.contains("leave it out for a pipe"), "{}", r.stderr);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-    std::fs::remove_dir_all(&root).ok();
 }
 
 #[test]
@@ -250,7 +251,6 @@ fn save_and_init_never_write_through_a_symlinked_directory() {
         std::fs::read_dir(&elsewhere).unwrap().next().is_none(),
         "nothing written"
     );
-    std::fs::remove_dir_all(&root).ok();
 }
 
 #[test]
@@ -313,7 +313,6 @@ fn map_refuses_what_it_cannot_map_and_maps_the_rest() {
     assert!(!names(1).contains(&"ZopfliGzipCompress".to_string()));
     // The scratch copy is gitignored build space; the sources are untouched.
     assert_eq!(std::fs::read(&main).unwrap(), original);
-    std::fs::remove_dir_all(&root).ok();
 }
 
 /// A launchd-started process may have a soft descriptor limit of 256: the
@@ -343,5 +342,4 @@ fn the_map_works_under_a_low_descriptor_limit() {
         assert_eq!(map["scenarios"][i]["noted"], "complete");
         assert!(map["scenarios"][i]["functions"].as_array().unwrap().len() > 50);
     }
-    std::fs::remove_dir_all(&root).ok();
 }

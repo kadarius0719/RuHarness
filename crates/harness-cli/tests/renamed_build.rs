@@ -6,7 +6,10 @@
 //! vendored zopfli target whose plan gives `u-hash` an unexplained
 //! `build_only`.
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -51,7 +54,7 @@ fn harness(args: &[&str]) -> Run {
     }
 }
 
-fn zopfli_with_unfollowed_names(tag: &str) -> PathBuf {
+fn zopfli_with_unfollowed_names(tag: &str) -> common::Scratch {
     let t = std::env::temp_dir().join(format!("harness-renamed-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     copy_dir(
@@ -69,7 +72,7 @@ fn zopfli_with_unfollowed_names(tag: &str) -> PathBuf {
         ),
     )
     .unwrap();
-    t
+    common::Scratch::new(t)
 }
 
 #[test]
@@ -119,5 +122,4 @@ fn a_build_the_harness_cannot_follow_is_refused_before_any_question() {
             assert!(!dir.join(sub).exists(), "{unit}/{sub}");
         }
     }
-    let _ = std::fs::remove_dir_all(&t);
 }

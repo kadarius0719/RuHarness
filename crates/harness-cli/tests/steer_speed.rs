@@ -5,6 +5,9 @@
 //! changed, each refusal in its words, and the answer-size check of a
 //! direct model connection.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -169,6 +172,7 @@ fn make_it_faster_end_to_end() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("steer-speed-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let _ = std::fs::remove_dir_all(tmp.join("migration/perf"));
@@ -470,5 +474,4 @@ fn make_it_faster_end_to_end() {
         r.stderr
     );
     std::fs::write(&driver, &text).unwrap();
-    let _ = std::fs::remove_dir_all(&tmp);
 }

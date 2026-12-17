@@ -5,17 +5,20 @@
 //! hand-written unit crate verifies green with the configuration's `-D`
 //! reaching the build, and maps its features.
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
-fn tmp(tag: &str) -> PathBuf {
+fn tmp(tag: &str) -> common::Scratch {
     let dir = std::env::temp_dir().join(format!(
         "harness-cli-file-list-{tag}-{}-{}",
         std::process::id(),
         harness_core::hash::random_hex(4)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    common::Scratch::new(dir.canonicalize().unwrap())
 }
 
 struct Run {
@@ -119,7 +122,7 @@ const LZG_TOML: &str = "schema_version = 2\n[target]\nname = \"lzg\"\nfiles = [\
     { path = \"src/tools/lzg.c\", include_dirs = [\"src/include\"] },\n]\n\
     configuration = { name = \"make\", from = \"stated\", flags = [] }\n";
 
-fn lzg(tag: &str) -> PathBuf {
+fn lzg(tag: &str) -> common::Scratch {
     let root = tmp(tag);
     for (rel, text) in LZG_FILES {
         put(&root, rel, text);
@@ -260,7 +263,6 @@ fn a_file_list_tool_runs_every_reading_command_inside_its_ledger() {
     run(&["plan"]);
     let plan = std::fs::read_to_string(tool.join("plan.toml")).unwrap();
     assert_ne!(source_hash(&plan, "src/tools/lzg.c"), before);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The unit's header builds only under the configuration, whose
@@ -296,7 +298,7 @@ const PAIR_LEDGER: &str = "migration/tools/t-pair";
 /// The project `app/main.c` + `lib/pair.c` (each finding `pair.h` in `inc/`)
 /// as the tool `t-pair` built under `flags`, with `u-pair`'s driver, its
 /// hand-written crate and a features file.
-fn pair(tag: &str, flags: &str) -> PathBuf {
+fn pair(tag: &str, flags: &str) -> common::Scratch {
     let root = tmp(tag);
     put(
         &root,
@@ -401,5 +403,4 @@ fn a_file_list_tool_verifies_green_through_the_cli() {
     assert!(!root.join("migration/units").exists());
     let plan = std::fs::read_to_string(ledger.join("plan.toml")).unwrap();
     assert!(plan.contains("status = \"verified\""), "{plan}");
-    let _ = std::fs::remove_dir_all(&root);
 }

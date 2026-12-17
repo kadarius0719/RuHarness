@@ -42,7 +42,7 @@ fn copy_dir(src: &Path, dst: &Path) {
 }
 
 /// A fresh copy of zopfli and a folder beside it for the export.
-fn zopfli(tag: &str) -> (PathBuf, PathBuf) {
+fn zopfli(tag: &str) -> (common::Scratch, PathBuf) {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("export-cli-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -51,7 +51,8 @@ fn zopfli(tag: &str) -> (PathBuf, PathBuf) {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
         &root,
     );
-    (root, base.join("out"))
+    let out = base.join("out");
+    (common::Scratch::new(root).also(base), out)
 }
 
 /// Run the harness: exit code, stdout, stderr.
@@ -112,7 +113,6 @@ fn a_program_not_yet_in_rust_is_refused_in_one_sentence_and_nothing_is_written()
         "{stdout}"
     );
     assert!(!out.exists());
-    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 #[test]
@@ -135,7 +135,6 @@ fn without_to_and_without_an_earlier_export_the_refusal_says_what_to_type() {
     );
     assert!(!out.exists());
     assert!(!proposed.exists());
-    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 /// Verify `unit` with `judge` and store its green verdict as `verify` does.

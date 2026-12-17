@@ -4,6 +4,9 @@
 //! file-list target read by every command (tests/file_list.rs runs them in
 //! full).
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,7 +22,7 @@ impl std::ops::Deref for Tmp {
 
 impl Drop for Tmp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        common::remove_unless_failed(std::slice::from_ref(&self.0));
     }
 }
 

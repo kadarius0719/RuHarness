@@ -8,6 +8,9 @@
 //! start. Warnings only: the exit codes and the other pieces are unchanged.
 //! Nothing is said for a library tool or a program whose `main` is read.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +26,7 @@ impl std::ops::Deref for Tmp {
 
 impl Drop for Tmp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        common::remove_unless_failed(std::slice::from_ref(&self.0));
     }
 }
 

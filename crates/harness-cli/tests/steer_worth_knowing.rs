@@ -12,6 +12,9 @@
 //! C's calls to C's allocator taken out of the facts); a second run, on the
 //! same piece with the grant, asks for its kept memory too.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -169,6 +172,7 @@ fn ask_for_a_revision_end_to_end() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("steer-worth-knowing-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let target = tmp.to_str().unwrap();
@@ -518,7 +522,6 @@ fn ask_for_a_revision_end_to_end() {
         r.stderr
     );
     std::fs::write(&logic_rs, &kept).unwrap();
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The same piece with the memory grant (its C calls `malloc` and `free`):
@@ -535,6 +538,7 @@ fn with_the_memory_grant_kept_memory_is_asked_for_end_to_end() {
         "steer-worth-knowing-granted-{}",
         std::process::id()
     ));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let target = tmp.to_str().unwrap();
@@ -738,7 +742,6 @@ fn with_the_memory_grant_kept_memory_is_asked_for_end_to_end() {
         r.stdout,
         r.stderr
     );
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The candidate folder of try `id`.

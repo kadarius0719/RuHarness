@@ -7,7 +7,10 @@
 //! temp copy of the vendored zopfli target, through the `external` hand-off
 //! (no model is called).
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -54,14 +57,14 @@ fn harness(args: &[&str]) -> Run {
     }
 }
 
-fn zopfli(tag: &str) -> PathBuf {
+fn zopfli(tag: &str) -> common::Scratch {
     let t = std::env::temp_dir().join(format!("harness-drop-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
         &t,
     );
-    t
+    common::Scratch::new(t)
 }
 
 /// The keys of the requests in `dir` with no response.
@@ -184,7 +187,6 @@ fn a_waiting_rust_try_is_set_aside_and_asked_again() {
         .join("attempt.json")
         .is_file());
     assert!(set_aside.join("attempt.json").is_file());
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// A try dropped after a turn was answered: a fresh migrate of the same
@@ -246,7 +248,6 @@ fn a_fresh_migrate_replays_the_answered_turns() {
     let other = w.iter().find(|x| x.record.id != before).unwrap();
     let key = other.request.clone().expect("its question");
     assert!(key != first && key != repair);
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// A waiting test-program try is dropped the same way; the emptied
@@ -300,5 +301,4 @@ fn a_waiting_test_program_try_is_set_aside() {
         "{}",
         r.stderr
     );
-    let _ = std::fs::remove_dir_all(&t);
 }

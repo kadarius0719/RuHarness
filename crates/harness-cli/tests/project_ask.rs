@@ -9,6 +9,9 @@
 //! is ever called. Every child runs with the test process's own adoption
 //! file, and each copy of the fixture is adopted before it is asked.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -111,7 +114,7 @@ impl Tmp {
 
 impl Drop for Tmp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        common::remove_unless_failed(std::slice::from_ref(&self.0));
     }
 }
 

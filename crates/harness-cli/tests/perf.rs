@@ -4,6 +4,9 @@
 //! `--expect`, the C alone and the unit measured end to end through the
 //! launcher, `perf-row` events, and `perf show` with its currency.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -88,7 +91,7 @@ fn harness_env(args: &[&str], stdin: Option<&[u8]>, env: &[(&str, &OsStr)]) -> R
     }
 }
 
-fn zopfli(tag: &str) -> PathBuf {
+fn zopfli(tag: &str) -> common::Scratch {
     let dst = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("perf-cli-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dst);
@@ -97,7 +100,14 @@ fn zopfli(tag: &str) -> PathBuf {
         &dst,
     );
     let _ = std::fs::remove_dir_all(dst.join("migration/perf"));
-    dst
+    // Its siblings some tests make: a home folder, folders outside the
+    // project, a stand-in tool folder.
+    let siblings = ["home", "outside", "units-outside"].map(|e| dst.with_extension(e));
+    let stand_in = stand_in_dir(&dst);
+    siblings
+        .into_iter()
+        .fold(common::Scratch::new(dst), |guard, s| guard.also(s))
+        .also(stand_in)
 }
 
 /// A pseudo-random text input of about `words` words.
@@ -134,13 +144,19 @@ fn script(path: &Path, body: &str) {
 /// target (no `PATH` entry under the project reaches a child) and outside
 /// the home folder (the tool profile reads the system's temp folders, so
 /// the sandboxed tool can still be started from there).
+/// (Removed with the target's own guard, [`zopfli`].)
 fn stand_in_bin(t: &Path) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "ruharness-stand-in-{}",
-        t.file_name().unwrap().to_string_lossy()
-    ));
+    let dir = stand_in_dir(t);
     let _ = std::fs::remove_dir_all(&dir);
     dir.join("bin")
+}
+
+/// The folder [`stand_in_bin`] makes for the target `t`.
+fn stand_in_dir(t: &Path) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "ruharness-stand-in-{}",
+        t.file_name().unwrap().to_string_lossy()
+    ))
 }
 
 /// The test's PATH with `dir` first.
@@ -814,6 +830,7 @@ fn show_stops_at_the_first_compiler_that_fails() {
         .canonicalize()
         .unwrap()
         .join(format!("perf-cli-rustc-started-{}", std::process::id()));
+    let _marks_cleanup = common::Scratch::new(&marks);
     let _ = std::fs::remove_dir_all(&marks);
     std::fs::create_dir_all(&marks).unwrap();
     let mark = marks.join("rustc-started");
@@ -1258,7 +1275,7 @@ o.blocksplitting, o.blocksplittinglast, o.blocksplittingmax);\n  return 0;\n}\n"
 /// verify`) and a C that, given `--crash`, aborts; given `--time`, prints
 /// the time; given `--spew`, hands the options' defaulting a `verbose` of
 /// 0x5BE5.
-fn two_units(tag: &str) -> PathBuf {
+fn two_units(tag: &str) -> common::Scratch {
     let t = zopfli(tag);
     let target = t.to_str().unwrap();
     let unit = t.join("migration/units/u-util");

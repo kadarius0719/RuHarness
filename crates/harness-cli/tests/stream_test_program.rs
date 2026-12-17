@@ -10,6 +10,9 @@
 //! - `harness gen-driver` asks the model for a new test program, with the
 //!   request's `[DRIVER STREAMS]` section.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -54,13 +57,13 @@ fn harness(args: &[&str]) -> Run {
 }
 
 /// A temp copy of the case, adopted.
-fn case(tag: &str) -> PathBuf {
+fn case(tag: &str) -> common::Scratch {
     harness_core::adopt::testing::adoption_file();
     let t = std::env::temp_dir().join(format!("harness-stream-tp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CASE), &t);
     harness_core::adopt::testing::adopt(&t);
-    t
+    common::Scratch::new(t)
 }
 
 /// The facts now say `u-lib`'s C calls `fread`: it reads a stream it is
@@ -144,5 +147,4 @@ fn a_stream_pieces_test_program_made_before_streams_is_out_of_date_and_asked_for
         .collect();
     assert_eq!(asked.len(), 1, "{requests:?}");
     assert!(asked[0].contains("fmemopen"), "{}", asked[0]);
-    let _ = std::fs::remove_dir_all(&t);
 }

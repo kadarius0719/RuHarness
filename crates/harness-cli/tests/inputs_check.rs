@@ -3,7 +3,10 @@
 //! identical, the report on disk and fresh, the `--json` events, and the
 //! two refusals. The hidden `--max-inputs` keeps it small.
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -50,7 +53,7 @@ fn harness(args: &[&str]) -> Run {
     }
 }
 
-fn zopfli(tag: &str) -> PathBuf {
+fn zopfli(tag: &str) -> common::Scratch {
     let dst = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("inputs-cli-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dst);
@@ -58,7 +61,7 @@ fn zopfli(tag: &str) -> PathBuf {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli"),
         &dst,
     );
-    dst
+    common::Scratch::new(dst)
 }
 
 #[test]
@@ -139,7 +142,6 @@ fn every_run_is_identical_and_the_report_is_written() {
     assert_eq!(check["different"], 0);
     assert_eq!(check["path"], "migration/inputs-check.json");
     assert_eq!(kinds.last(), Some(&"result"));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -177,5 +179,4 @@ fn it_refuses_without_the_whole_program_check_or_a_piece_in_rust() {
     );
     assert!(!root.join("migration/inputs-check.json").exists());
     assert!(!root.join("migration/build/.inputs-check").exists());
-    let _ = std::fs::remove_dir_all(&root);
 }

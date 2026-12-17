@@ -8,6 +8,9 @@
 //! environment: any request would fail at its missing key, so a refusal in
 //! the check's words is proof that none was made.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -104,6 +107,7 @@ fn a_first_translation_too_large_for_the_reply_limit() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("reply-limit-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let target = tmp.to_str().unwrap();
@@ -248,5 +252,4 @@ fn a_first_translation_too_large_for_the_reply_limit() {
         r.stdout
     );
     std::fs::write(&toml, &config).unwrap();
-    let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -9,6 +9,9 @@
 //! file the test gives it, never the person's own. The words themselves are
 //! tested in `src/doctor.rs`, without a compiler.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -53,14 +56,14 @@ fn harness_with(args: &[&str], path: Option<&Path>, ways: &Ways<'_>) -> Run {
 }
 
 /// A fresh folder of the test's own, in the system's temporary folder.
-fn scratch(tag: &str) -> PathBuf {
+fn scratch(tag: &str) -> common::Scratch {
     let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "ruharness-doctor-test-{tag}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::Scratch::new(dir)
 }
 
 /// A providers file with one profile (nothing is contacted), in `dir`.
@@ -86,7 +89,7 @@ fn which(name: &str) -> PathBuf {
 /// `PATH`, linked under its own name: a rustup proxy reads its name), in
 /// the system's temporary folder — outside the home folder, so the
 /// sandboxed tool run can still start them.
-fn links_to(tag: &str, tools: &[&str]) -> PathBuf {
+fn links_to(tag: &str, tools: &[&str]) -> common::Scratch {
     let dir = scratch(tag);
     for tool in tools {
         std::os::unix::fs::symlink(which(tool), dir.join(tool)).unwrap();
@@ -226,7 +229,6 @@ fn this_computer_is_ready_in_lines_and_in_events_and_nothing_is_left() {
             assert!(!name.contains("doctor"), "{name}");
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -287,7 +289,6 @@ fn with_no_c_compiler_it_says_missing_with_the_way_out_and_exits_1() {
         lines.last().copied(),
         Some("doctor: 1 thing is missing; fix it and run harness doctor again")
     );
-    let _ = std::fs::remove_dir_all(&bin);
 }
 
 #[test]
@@ -351,5 +352,4 @@ fn with_no_claude_and_no_other_way_it_says_nothing_can_write_the_rust_and_exits_
     for said in [&run.stdout, &run.stderr, &json.stdout, &json.stderr] {
         assert!(!said.contains("NEVER-SHOWN"), "{said}");
     }
-    let _ = std::fs::remove_dir_all(&bin);
 }

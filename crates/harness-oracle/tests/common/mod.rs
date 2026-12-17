@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// A unique scratch directory, removed on drop.
+/// A unique scratch directory, removed on drop when the test passes (see
+/// [`remove_unless_failed`]).
 ///
 /// Deliberately NOT under the system temp dir: it lives in cargo's
 /// `CARGO_TARGET_TMPDIR` (inside the workspace `target/`), i.e. where real
@@ -38,7 +39,108 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        remove_unless_failed(std::slice::from_ref(&self.0));
+    }
+}
+
+// ----- scratch folders: removed when the test passes ----------------------
+//
+// Every folder an integration test makes (here and in harness-cli's tests,
+// which include this file) is removed when the test PASSES and kept when it
+// FAILS: a failing test's folder is what one reads to understand it.
+// `RUHARNESS_KEEP_TEST_FOLDERS=1` keeps every folder, passing tests' too.
+// Removal is best effort: folders a test made read-only are made writable
+// first, and what still cannot be removed is left — never failing a test
+// that passed.
+
+/// The guard of a scratch folder a test made (and of its siblings, added
+/// with [`Scratch::also`]): removed on drop by [`remove_unless_failed`].
+/// Keep it alive to the end of the test (`let root = scratch(..)`); it
+/// derefs to the folder's path.
+pub struct Scratch {
+    path: PathBuf,
+    also: Vec<PathBuf>,
+}
+
+impl Scratch {
+    /// The guard of `path` (made already, or about to be).
+    pub fn new(path: impl Into<PathBuf>) -> Scratch {
+        Scratch {
+            path: path.into(),
+            also: Vec::new(),
+        }
+    }
+
+    /// Remove `other` too (a sibling such as `<folder>.home`).
+    pub fn also(mut self, other: impl Into<PathBuf>) -> Scratch {
+        self.also.push(other.into());
+        self
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Scratch {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.path.as_os_str()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let mut paths = vec![self.path.clone()];
+        paths.extend(self.also.iter().cloned());
+        remove_unless_failed(&paths);
+    }
+}
+
+/// Remove `paths` unless the test is failing (this thread is panicking:
+/// they are kept and named on stderr) or `RUHARNESS_KEEP_TEST_FOLDERS=1`.
+pub fn remove_unless_failed(paths: &[PathBuf]) {
+    if std::thread::panicking() {
+        for p in paths.iter().filter(|p| p.exists()) {
+            eprintln!("kept the failing test's folder: {}", p.display());
+        }
+        return;
+    }
+    if std::env::var_os("RUHARNESS_KEEP_TEST_FOLDERS").is_some_and(|v| v == "1") {
+        return;
+    }
+    for p in paths {
+        make_writable(p);
+        let _ = std::fs::remove_dir_all(p);
+    }
+}
+
+/// `path` and every folder under it writable by its owner, so their
+/// entries can be removed; links are not followed. Best effort.
+fn make_writable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o700));
+    }
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for e in entries.flatten() {
+            make_writable(&e.path());
+        }
     }
 }
 

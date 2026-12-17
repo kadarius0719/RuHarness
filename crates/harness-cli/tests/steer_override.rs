@@ -4,6 +4,9 @@
 //! shell; and a labelled human attempt through `harness override`, promoted
 //! by `harness promote`, with its refusals.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -153,6 +156,7 @@ fn steer_and_override_on_zopfli() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     // A path with a space: the resume hint must quote it.
     let tmp = std::env::temp_dir().join(format!("ruharness steer {}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     let target = tmp.to_str().unwrap();
@@ -327,6 +331,7 @@ fn steer_and_override_on_zopfli() {
 
     // ---- override: a hand edit of the steer candidate.
     let edit = std::env::temp_dir().join(format!("ruharness-edit-{}", std::process::id()));
+    let _edit_cleanup = common::Scratch::new(&edit);
     let _ = std::fs::remove_dir_all(&edit);
     std::fs::create_dir_all(edit.join("src")).unwrap();
     let cand = unit_dir
@@ -468,9 +473,6 @@ fn steer_and_override_on_zopfli() {
         "{}",
         r.stdout
     );
-
-    let _ = std::fs::remove_dir_all(&edit);
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// docs/CHAT-PANE-DESIGN.md §4: a chat-requested steer through the CLI —
@@ -483,6 +485,7 @@ fn steer_and_override_on_zopfli() {
 fn a_chat_steer_is_labelled_and_answered_through_the_cli() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tmp = std::env::temp_dir().join(format!("ruharness-chat-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo_root.join("targets/zopfli"), &tmp);
     // The CLI names canonical paths (/var → /private/var on macOS).
@@ -736,5 +739,4 @@ fn a_chat_steer_is_labelled_and_answered_through_the_cli() {
     let r = migrate(&["--from", &seed, "--steer", "name the loop bounds", &a, &k]);
     assert_eq!(r.code, 2, "{}\n{}", r.stdout, r.stderr);
     assert!(r.stderr.contains("--requester"), "{}", r.stderr);
-    let _ = std::fs::remove_dir_all(&tmp);
 }

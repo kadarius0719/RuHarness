@@ -3,6 +3,9 @@
 //! `scan` recording its own ledger, and a benchmark suite adopted as one root.
 //! Every child runs with the test process's own adoption file.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -13,14 +16,14 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn tmp(tag: &str) -> PathBuf {
+fn tmp(tag: &str) -> common::Scratch {
     let dir = std::env::temp_dir().join(format!(
         "harness-cli-adopt-{tag}-{}-{}",
         std::process::id(),
         harness_core::hash::random_hex(4)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    common::Scratch::new(dir.canonicalize().unwrap())
 }
 
 fn copy_dir(src: &Path, dst: &Path) {

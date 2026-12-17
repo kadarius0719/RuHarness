@@ -9,6 +9,9 @@
 //!   object another one there: the full check runs (today's line), finds
 //!   the test program's shape wrong where it lives, and rolls it back.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -98,6 +101,7 @@ fn answer(request: &Path, driver: &str) {
 fn a_promoted_test_program_is_checked_where_it_lives_once_unless_it_differs_there() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let t = std::env::temp_dir().join(format!("ruharness-gd-in-place-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&t);
     let _ = std::fs::remove_dir_all(&t);
     harness_core::adopt::testing::adoption_file();
     copy_dir(&repo.join("targets/zopfli"), &t);
@@ -189,5 +193,4 @@ fn a_promoted_test_program_is_checked_where_it_lives_once_unless_it_differs_ther
     );
     assert!(!dest.exists());
     assert!(!record.exists());
-    let _ = std::fs::remove_dir_all(&t);
 }

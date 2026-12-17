@@ -8,7 +8,10 @@
 //! neither, refused. Beside it, its sibling `harness verify
 //! --made-elsewhere` on a copy of that project adopted for real.
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -123,7 +126,7 @@ name = \"Show the help\"\n\n[[scenario]]\nfeature = \"help\"\nid = \"flag\"\narg
 
 /// The zopfli copy with no features file and two pieces in Rust: u001 (as
 /// vendored) and u-util, verified here.
-fn two_pieces(tag: &str) -> PathBuf {
+fn two_pieces(tag: &str) -> common::Scratch {
     let t = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("verify-behind-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
@@ -159,7 +162,7 @@ fn two_pieces(tag: &str) -> PathBuf {
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let r = harness(&["verify", "u-util", "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
-    t
+    common::Scratch::new(t)
 }
 
 fn write_features(t: &Path, text: &str) {
@@ -285,7 +288,6 @@ fn behind_re_checks_every_piece_in_plan_order_and_stops_at_a_red_one() {
     );
     let line = status_line(target, "u-util");
     assert!(line.contains("features=behind(changed"), "{line}");
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 #[test]
@@ -384,6 +386,7 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
     // The project copied as another computer would receive it.
     let copy = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("verify-elsewhere-copy-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&copy);
     let _ = std::fs::remove_dir_all(&copy);
     copy_tree(&t, &copy);
     let c = copy.canonicalize().unwrap();
@@ -487,8 +490,6 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
         .filter_map(|e| e["unit"].as_str())
         .collect();
     assert_eq!(verdicts, ["u001-katajainen", "u-util"], "{}", r.stdout);
-    let _ = std::fs::remove_dir_all(&copy);
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// With NO features file: a piece in Rust whose check is out of date only
@@ -534,5 +535,4 @@ fn behind_re_checks_a_piece_whose_partner_changed_without_features() {
     let r = harness(&["verify", "--behind", "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert_eq!(r.stdout, NOTHING);
-    let _ = std::fs::remove_dir_all(&t);
 }

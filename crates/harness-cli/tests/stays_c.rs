@@ -4,7 +4,10 @@
 //! is written — on a temp copy of the vendored zopfli target whose facts say
 //! `u-hash`'s C calls `popen` and `getenv`.
 
-use std::path::{Path, PathBuf};
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -51,7 +54,7 @@ fn harness(args: &[&str]) -> Run {
     }
 }
 
-fn zopfli_where_hash_starts_programs(tag: &str) -> PathBuf {
+fn zopfli_where_hash_starts_programs(tag: &str) -> common::Scratch {
     let t = std::env::temp_dir().join(format!("harness-stays-c-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     copy_dir(
@@ -67,7 +70,7 @@ fn zopfli_where_hash_starts_programs(tag: &str) -> PathBuf {
         ));
     }
     std::fs::write(&facts, text).unwrap();
-    t
+    common::Scratch::new(t)
 }
 
 #[test]
@@ -105,20 +108,24 @@ fn a_piece_whose_c_starts_programs_is_refused_before_any_question() {
         "--model=m",
     ]);
     assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// A temp copy of zopfli where `u-lz77`'s one try at its test program was
 /// answered `<blocked>` on today's C (`source` its `unit_source`), its test
 /// linked with the pieces it links under today's plan (the try's `linked`:
 /// the answer holds only for that link).
-fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> PathBuf {
+fn zopfli_where_lz77_cannot_be_tested(tag: &str, source: &str) -> common::Scratch {
     zopfli_where_lz77_was_answered(tag, source, "[]", "")
 }
 
 /// [`zopfli_where_lz77_cannot_be_tested`] with the try's `turns` (JSON)
 /// and `extra` fields (JSON members, each with a leading comma).
-fn zopfli_where_lz77_was_answered(tag: &str, source: &str, turns: &str, extra: &str) -> PathBuf {
+fn zopfli_where_lz77_was_answered(
+    tag: &str,
+    source: &str,
+    turns: &str,
+    extra: &str,
+) -> common::Scratch {
     let t = std::env::temp_dir().join(format!("harness-no-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     copy_dir(
@@ -146,7 +153,7 @@ fn zopfli_where_lz77_was_answered(tag: &str, source: &str, turns: &str, extra: &
         ),
     )
     .unwrap();
-    t
+    common::Scratch::new(t)
 }
 
 /// The plan's `source_hash` of zopfli's `u-lz77`.
@@ -245,7 +252,6 @@ fn a_piece_no_test_program_can_check_stays_c_and_says_so() {
     ]);
     assert_eq!(r.code, 1, "{}", r.stderr);
     assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
-    let _ = std::fs::remove_dir_all(&t);
 }
 
 /// One turn of a recorded try, as JSON.

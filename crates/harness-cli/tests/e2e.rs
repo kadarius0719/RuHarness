@@ -3,6 +3,9 @@
 //! (docs/SCHEMAS.md): subcommands, exit codes 0/1/2/10, the staleness
 //! refusal, red-verdict demotion, and green-evidence preservation.
 
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -102,6 +105,7 @@ fn full_pipeline_on_zopfli() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let src_target = repo_root.join("targets/zopfli");
     let tmp = std::env::temp_dir().join(format!("ruharness-e2e-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&src_target, &tmp);
     let target = tmp.to_str().unwrap();
@@ -625,6 +629,4 @@ fn full_pipeline_on_zopfli() {
     // 8. usage error -> clap's exit 2.
     let r = harness(&["no-such-subcommand"]);
     assert_eq!(r.code, 2, "{}\n{}", r.stdout, r.stderr);
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
