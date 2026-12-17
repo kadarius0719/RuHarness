@@ -975,6 +975,12 @@ fn run(
                 pacer.changed();
             }
         }
+        // The check-up of this computer after a plan run stopped for three
+        // pieces in a row: run as every command is, never while another
+        // runs or once the cockpit is dying.
+        if matches!(command, Command::None) && running.is_none() && !GUARD.dying() {
+            command = app.checkup_step();
+        }
         if !matches!(command, Command::None) {
             pacer.changed();
         }

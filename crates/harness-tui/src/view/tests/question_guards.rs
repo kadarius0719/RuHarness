@@ -569,15 +569,18 @@ fn a_waiting_try_can_be_dropped_when_nobody_answers_it() {
             "{sel:?}"
         );
     }
-    // The Next step keeps pointing at answering.
+    // The Next step names both ways: answer in the file, or drop it (its
+    // Space step, the dialog above).
     app.select(Selection::Unit("u-cache".into()));
     let next = app.advice(&app.selection.clone()).unwrap();
     assert!(
-        next.text.starts_with("waiting for your answer"),
+        next.text
+            .starts_with("a try started on the command line waits for an answer you write")
+            && next.text.ends_with("— or drop it and ask again here"),
         "{}",
         next.text
     );
-    assert_ne!(next.action, Some(Action::Act(Act::DropTry)));
+    assert_eq!(next.action, Some(Action::Act(Act::DropTry)));
     // The confirm: what is set aside, Keep it first and focused.
     let p = drop_item(&app).pending.unwrap();
     app.ask(p.clone());

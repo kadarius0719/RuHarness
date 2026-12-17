@@ -25,7 +25,6 @@ const REPORTS: &[&str] = &[
     "nothing to do — wait a few seconds for it to finish",
     "measuring speed — ",
     "the chat is answering",
-    "waiting for your answer: ",
     "a try has not finished — it may still be running elsewhere",
     "(the chat is off)",
     "the chat does that, and it is unavailable",

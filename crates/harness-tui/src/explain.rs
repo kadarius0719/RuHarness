@@ -72,6 +72,11 @@ pub fn explain(app: &App, sel: &Selection) -> Explained {
         if let Some(command) = &next.terminal {
             e.card.push(format!("{TERMINAL_LEAD}{command}"));
         }
+        // What the line leaves to the card (a file's full path, a command
+        // run elsewhere).
+        if let Some(line) = &next.card {
+            e.card.push(line.clone());
+        }
     }
     e
 }
@@ -1115,6 +1120,37 @@ fn unit(app: &App, id: &str) -> Explained {
     {
         card.push(format!("The model's reason: {reason}"));
     }
+    // Its newest try at its Rust (or, before any, at its test program) was
+    // cut short at its length limit: what to raise, and where.
+    let cut = match u.tries_newest_first().first() {
+        Some(a) if a.record.outcome == "truncated" => Some((a.record.id.clone(), false)),
+        Some(_) => None,
+        None => {
+            harness_core::status::newest_driver_attempt(&app.snapshot.ledger(), &u.driver_attempts)
+                .filter(|d| d.outcome == "truncated")
+                .map(|d| (d.id.clone(), true))
+        }
+    };
+    if let Some((a, driver)) = cut {
+        // The command line's own sentence when it was kept (it says the
+        // same, and what to raise); else the words, then where to raise.
+        match app.cut_short.get(&a) {
+            Some(said) => card.push(format!(
+                "Its last try ({}): {}{}",
+                short_id(&a),
+                said[..1].to_lowercase(),
+                &said[1..]
+            )),
+            None => {
+                card.push(format!(
+                    "Its last try ({}): {}.",
+                    short_id(&a),
+                    crate::app::CUT_SHORT_WORDS
+                ));
+                card.push(app.cut_short_card(&a, driver));
+            }
+        }
+    }
     if let Some(driver) = u
         .unit
         .oracle_param_str("driver")
@@ -1328,7 +1364,7 @@ fn outcome_clause(outcome: &str) -> &'static str {
         "green" => "green means every check passed",
         "red" => "red means a check failed",
         "in-progress" => "it stopped to wait for an answer",
-        "truncated" => "the model's answer was cut short",
+        "truncated" => crate::app::CUT_SHORT_WORDS,
         "format" => "the model's answer was not in the form asked for",
         "blocked" => "it was stopped before it finished",
         _ => "it did not finish",
@@ -1410,11 +1446,21 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
         "Asked from the cockpit or the command line.".into()
     });
     let outcome_line = outcome.to_string();
-    card.push(format!(
-        "{}{}.",
-        outcome_line[..1].to_uppercase(),
-        &outcome_line[1..]
-    ));
+    // Cut short at its length limit: the command line's own sentence,
+    // which says it and what to raise, when it was kept; else the outcome,
+    // then where the setting is.
+    if at.record.outcome == "truncated" && app.cut_short.contains_key(a) {
+        card.push(app.cut_short_card(a, false));
+    } else {
+        card.push(format!(
+            "{}{}.",
+            outcome_line[..1].to_uppercase(),
+            &outcome_line[1..]
+        ));
+        if at.record.outcome == "truncated" {
+            card.push(app.cut_short_card(a, false));
+        }
+    }
     if let Some(t) = tag_clause {
         card.push(format!("{}{}.", t[..1].to_uppercase(), &t[1..]));
     }
@@ -2009,8 +2055,11 @@ mod tests {
     /// line.
     pub(crate) fn banned(text: &str, path_line_ok: bool) -> Option<&'static str> {
         let lower = text.to_lowercase();
+        // A card may name it where it says a setting to change in it: its
+        // build configuration, or the length limit (max_tokens).
         if lower.contains("harness.toml")
-            && !(path_line_ok && text.starts_with("Its build configuration: "))
+            && !(path_line_ok
+                && (text.starts_with("Its build configuration: ") || text.contains("max_tokens")))
         {
             return Some("harness.toml");
         }

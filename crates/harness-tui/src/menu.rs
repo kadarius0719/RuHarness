@@ -1279,6 +1279,19 @@ impl App {
                 .is_some_and(|i| i.state.needs_test_program()),
             _ => false,
         };
+        // Its test program's hand-off, posed here, waits for the answer the
+        // person writes in its file: asked again once written (its Next
+        // line, and Space).
+        let driver_awaits = match sel {
+            Selection::Unit(_) => owner.is_some_and(|u| {
+                self.snapshot.units[u].driver_attempts.iter().any(|d| {
+                    self.awaiting
+                        .iter()
+                        .any(|aw| aw.attempt.as_deref() == Some(d.id.as_str()))
+                })
+            }),
+            _ => false,
+        };
         // The piece holding main while it cannot move yet: Migrate greyed
         // with what is in the way (it moves last). A piece that calls others
         // moves like any other (docs/BEYOND-LEAVES-DESIGN.md §5).
@@ -1344,9 +1357,13 @@ impl App {
             it.model = true;
             it.greyed = Some(crate::files::NO_TEST_PROGRAM_FOR_START.into());
             items.push(it);
-        } else if needs_driver || untestable || stays_c.is_some() {
+        } else if needs_driver || untestable || stays_c.is_some() || driver_awaits {
             let mut it = item(
-                "Make the test program — ask in chat",
+                if driver_awaits {
+                    "Make the test program again — ask in chat"
+                } else {
+                    "Make the test program — ask in chat"
+                },
                 Action::GenDriver,
                 None,
             );

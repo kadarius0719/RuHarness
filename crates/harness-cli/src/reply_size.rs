@@ -6,7 +6,7 @@
 //! checked here.
 
 use anyhow::{bail, Result};
-use harness_core::config::{MigrateSection, CONFIG_FILE, MAX_TOKENS_LIMIT};
+use harness_core::config::{MigrateSection, CONFIG_FILE, MAX_TOKENS_LIMIT, REPLY_CUT_SHORT};
 use harness_core::inputs_check::thousands;
 use harness_core::{TargetContext, Unit};
 
@@ -208,8 +208,7 @@ pub(crate) fn cut_short_line(prefix: &str, max_tokens: u32, at: &Setting, direct
     };
     if limit >= MAX_TOKENS_LIMIT {
         return format!(
-            "{prefix}: the model's answer was cut short at the reply limit of {} tokens \
-             (max_tokens), the most the harness allows{}",
+            "{prefix}: {REPLY_CUT_SHORT} {} tokens (max_tokens), the most the harness allows{}",
             thousands(limit),
             if direct {
                 ": answer through the hand-off (--provider external), which has no such limit"
@@ -220,8 +219,8 @@ pub(crate) fn cut_short_line(prefix: &str, max_tokens: u32, at: &Setting, direct
     }
     let more = limit.saturating_mul(2).min(MAX_TOKENS_LIMIT);
     format!(
-        "{prefix}: the model's answer was cut short at the reply limit of {} tokens \
-         (max_tokens): set max_tokens = {more} under {table} in {file} and run again{handoff}",
+        "{prefix}: {REPLY_CUT_SHORT} {} tokens (max_tokens): set max_tokens = {more} under \
+         {table} in {file} and run again{handoff}",
         thousands(limit)
     )
 }
@@ -351,6 +350,14 @@ mod tests {
 
     #[test]
     fn a_cut_short_answer_names_the_setting_and_a_value_to_try() {
+        // The cockpit keeps this line for the try's card by its opening
+        // words, after the command's name: the shared constant.
+        for direct in [true, false] {
+            for limit in [8192, 65_536] {
+                assert!(cut_short_line("migrate", limit, &at(), direct)
+                    .starts_with(&format!("migrate: {REPLY_CUT_SHORT} ")));
+            }
+        }
         assert_eq!(
             cut_short_line("migrate", 8192, &at(), true),
             "migrate: the model's answer was cut short at the reply limit of 8,192 tokens \

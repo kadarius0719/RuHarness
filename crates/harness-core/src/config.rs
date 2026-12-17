@@ -23,6 +23,11 @@ pub const TOOLS_DIR: &str = "tools";
 pub const MAX_CONFIGURATION_NAME: usize = 64;
 /// Upper bound on any target-configured response token budget.
 pub const MAX_TOKENS_LIMIT: u64 = 65_536;
+/// The words after `migrate: ` (or `gen-driver: `) that open the line a
+/// command says when a model's answer was cut short at its reply limit,
+/// before the limit, the setting, the file and a value to try. The cockpit
+/// keeps that line for the try's card by these words.
+pub const REPLY_CUT_SHORT: &str = "the model's answer was cut short at the reply limit of";
 /// Upper bound on target-configured repair turns per attempt.
 pub const MAX_REPAIRS_LIMIT: u64 = 10;
 /// Allowed range of `[driver] max_mutants` (clamped from BELOW too: a hostile

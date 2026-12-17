@@ -367,7 +367,7 @@ impl App {
 
     /// Keep `rec` as the last run's and write it; a write that fails is
     /// said in the diary once, and never stops anything.
-    fn plan_record_save(&mut self, rec: Record) {
+    pub(super) fn plan_record_save(&mut self, rec: Record) {
         let result = write(&self.config.target, &rec);
         self.plan_report = Some(rec);
         if let Err(why) = result {

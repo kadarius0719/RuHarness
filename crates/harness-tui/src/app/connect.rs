@@ -215,17 +215,28 @@ impl App {
     }
 
     /// The command line's way to a unit's model step while the chat is off
-    /// (fix pass, item 1): the command spelled for this tool and target.
+    /// (fix pass, item 1): the command spelled for this tool and target —
+    /// with the provider the cockpit was started with (`--provider`, the
+    /// first, as Modify passes it), so a person with a model provider of
+    /// their own has it answer; none when it is the hand-off (the default).
+    /// The model is the project's (`harness.toml`), which the command line
+    /// reads as the cockpit does.
     pub(crate) fn command_line_way(&self, act: &str, unit: &str) -> String {
-        harness_core::runtime_view::command_line_for(
-            // Migrate leaves the Accept to the person, as in the cockpit.
-            &if act == "migrate" {
-                format!("{act} {unit} --no-promote")
-            } else {
-                format!("{act} {unit}")
-            },
-            &self.snapshot.ledger_rel(),
-        )
+        // Migrate leaves the Accept to the person, as in the cockpit.
+        let mut cmd = if act == "migrate" {
+            format!("{act} {unit} --no-promote")
+        } else {
+            format!("{act} {unit}")
+        };
+        if let Some(p) = self
+            .config
+            .providers
+            .first()
+            .filter(|p| p.as_str() != super::EXTERNAL_PROVIDER)
+        {
+            cmd.push_str(&format!(" --provider {p}"));
+        }
+        harness_core::runtime_view::command_line_for(&cmd, &self.snapshot.ledger_rel())
     }
 
     /// The unit a Migrate or Make the test program on the selection is for:

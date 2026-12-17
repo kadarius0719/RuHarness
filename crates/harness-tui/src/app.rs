@@ -17,6 +17,7 @@ mod adopt_offer;
 pub mod asks;
 pub mod both_programs_acts;
 pub mod budget_acts;
+pub mod checkup;
 mod connect;
 pub mod faster;
 pub mod features_edit;
@@ -300,11 +301,15 @@ pub enum Act {
     /// piece as a static library, for their project's own tests
     /// (docs/topics/own-tests.md); compiles and links only.
     BuildPrograms,
+    /// `doctor`: the check-up of this computer, run by the cockpit when a
+    /// plan run stops after three pieces in a row were not moved
+    /// ([`checkup`]); it needs no project and changes nothing.
+    CheckUp,
 }
 
 impl Act {
     /// Every act, for the checks that each has its words.
-    pub const ALL: [Act; 32] = [
+    pub const ALL: [Act; 33] = [
         Act::Scan,
         Act::Plan,
         Act::Detect,
@@ -337,6 +342,7 @@ impl Act {
         Act::CheckInputs,
         Act::WriteProgram,
         Act::BuildPrograms,
+        Act::CheckUp,
     ];
 
     /// Its name in the activity panel.
@@ -374,6 +380,7 @@ impl Act {
             Act::CheckInputs => "Check on real inputs",
             Act::WriteProgram => "Write the Rust program to a folder",
             Act::BuildPrograms => crate::both_programs::ITEM,
+            Act::CheckUp => checkup::LABEL,
         }
     }
 
@@ -436,6 +443,7 @@ impl Act {
                 "Writes the finished program to a folder of its own, once it matches the C."
             }
             Act::BuildPrograms => crate::both_programs::ABOUT,
+            Act::CheckUp => checkup::ABOUT,
         }
     }
 
@@ -473,7 +481,8 @@ impl Act {
             | Act::Revise
             | Act::CheckInputs
             | Act::WriteProgram
-            | Act::BuildPrograms => None,
+            | Act::BuildPrograms
+            | Act::CheckUp => None,
         }
     }
 
@@ -877,6 +886,10 @@ pub struct RunPanel {
     pub status: Option<(Option<i32>, Option<String>)>,
     /// A project accept's `whole-program-trial` event, as printed.
     pub trial_event: Option<String>,
+    /// The command line's sentence when a model's answer was cut short at
+    /// its reply limit (the setting, the file, a value to try), without its
+    /// command's name: kept for the try its `attempt` event names next.
+    pub cut_short: Option<String>,
 }
 
 /// An `external` hand-off waiting for its response file.
@@ -1207,6 +1220,10 @@ pub struct App {
     pub try_again: Option<Pending>,
     /// The outstanding `external` hand-offs this cockpit posed.
     pub awaiting: Vec<Awaiting>,
+    /// The command line's sentence for each try whose model's answer was
+    /// cut short at its reply limit, by the try's id, as said when it ended
+    /// in this session ([`RunPanel::cut_short`]): its card says it.
+    pub cut_short: BTreeMap<String, String>,
     /// The pairs the View shows, highlighted.
     pub pairs: Vec<PairView>,
     /// The unit crate's content hash the pairs were built from.
@@ -1226,6 +1243,9 @@ pub struct App {
     /// The re-check of every piece made elsewhere, while it runs
     /// ([`recheck_run`]).
     pub recheck_run: Option<recheck_run::RecheckRun>,
+    /// The check-up of this computer after a plan run stopped for three
+    /// pieces in a row, until its words are said ([`checkup`]).
+    pub checkup: Option<checkup::CheckUp>,
     /// The set-up after an Accept, while it goes on: the tool opened, its
     /// scan, its plan ([`setup`]).
     pub setup: Option<setup::Setup>,
@@ -1695,6 +1715,7 @@ impl App {
             last: None,
             try_again: None,
             awaiting: Vec::new(),
+            cut_short: BTreeMap::new(),
             pairs: Vec::new(),
             pairs_digest: None,
             pairs_unit: None,
@@ -1703,6 +1724,7 @@ impl App {
             driver_repairs,
             plan_run: None,
             recheck_run: None,
+            checkup: None,
             setup: None,
             ask_run: None,
             last_not_moved: Vec::new(),
@@ -2320,6 +2342,19 @@ impl App {
             // its sentences): its messages are those same lines, its trial
             // is kept for the run dialog, and the rest is not shown (its
             // error is on its stderr too).
+            // The check-up: its checks kept for the stop's words, each
+            // shown in the details by its own words (no command's name).
+            ChildMsg::Event { event, .. } if run.act == Act::CheckUp => {
+                if matches!(event, Event::Result { .. }) {
+                    run.saw_result = true;
+                }
+                if let Some(c) = self.checkup.as_mut() {
+                    if let Some(words) = c.read(&event) {
+                        push(run, Tone::Plain, words);
+                    }
+                }
+                return;
+            }
             ChildMsg::Event { event, .. } if run.act.project().is_some() => {
                 let line = match event {
                     Event::NotJson { line } => line,
@@ -2373,6 +2408,17 @@ impl App {
                     && !text.starts_with("plan: next, ")
                 {
                     run.plan_changes += 1;
+                }
+                // A model's answer cut short at its reply limit: the
+                // sentence that says what to raise, kept for its try.
+                if let Some((_, rest)) = text
+                    .split_once(": ")
+                    .filter(|(_, rest)| rest.starts_with(harness_core::config::REPLY_CUT_SHORT))
+                {
+                    let mut c = rest.chars();
+                    run.cut_short = c
+                        .next()
+                        .map(|f| f.to_uppercase().chain(c).collect::<String>());
                 }
                 push(run, Tone::Plain, text)
             }
@@ -2460,6 +2506,10 @@ impl App {
                 // `override` emits it only once the human attempt is
                 // stored: the edit is in the ledger now.
                 run.recorded = true;
+                // The cut-short sentence said before it is this try's.
+                if let Some(c) = &run.cut_short {
+                    self.cut_short.insert(id.clone(), c.clone());
+                }
                 push(
                     run,
                     if outcome == "green" {
@@ -2609,6 +2659,7 @@ impl App {
             log_from: self.runlog.serial(),
             status: None,
             trial_event: None,
+            cut_short: None,
         });
         self.notice = None;
         // Who allowed it (docs/RUN-LOG-DESIGN.md §2): a dialog's button, or
@@ -2619,6 +2670,8 @@ impl App {
             "allowed by the plan run you confirmed"
         } else if self.setup.is_some() && matches!(pending.act, Act::Scan | Act::Plan) {
             "allowed by the Accept you confirmed"
+        } else if pending.act == Act::CheckUp {
+            "by the cockpit, after the plan run stopped; it changes nothing"
         } else {
             "allowed by you"
         };
@@ -2901,6 +2954,16 @@ impl App {
             self.last_wraps = matches!(run.pending.act, Act::WriteProgram | Act::BuildPrograms);
             if let Some(w) = &waiting {
                 self.last = Some(format!("{} — {w}", run.narrator.label));
+            } else if run.cut_short.is_some() && signal.is_none() {
+                // A model's answer cut short at its reply limit: said in
+                // plain words; what to raise is on the card.
+                self.last = Some(format!(
+                    "{} — {CUT_SHORT_WORDS}; the piece's card (i) says what to raise ({})",
+                    run.narrator.label,
+                    crate::narrate::elapsed_words(run.started.elapsed())
+                ));
+                // Read whole, on both rows: its way out is at its end.
+                self.last_wraps = true;
             }
             // A project act's outcome is its exit and its words.
             if run.act.project().is_some() {
@@ -3046,6 +3109,12 @@ impl App {
             {
                 self.selection = sel;
             }
+        }
+        // The check-up after a plan run stopped: the stop's words say
+        // what it found (a thing missing is no failed command).
+        if self.run.as_ref().is_some_and(|r| r.act == Act::CheckUp) {
+            self.checkup_ended(status);
+            return remove;
         }
         if failed {
             self.offer_adoption_after_failure();
@@ -3231,6 +3300,13 @@ impl App {
             Act::BuildPrograms => Ok(pending(
                 self.build_argv()?,
                 crate::both_programs::RUN_LABEL.to_string(),
+                None,
+                None,
+            )),
+            // It needs no project: no target.
+            Act::CheckUp => Ok(pending(
+                self.harness_argv(&[os("doctor")])?,
+                checkup::LABEL.to_string(),
                 None,
                 None,
             )),
@@ -3723,6 +3799,7 @@ impl App {
             // comparison with what it writes in the last.
             Act::WriteProgram => self.write_dialog_lines(p),
             Act::BuildPrograms => self.build_dialog_lines(p),
+            Act::CheckUp => vec![checkup::ABOUT.into()],
             Act::CheckInputs => vec![
                 full.first().cloned().unwrap_or_default(),
                 format!(
@@ -4048,6 +4125,7 @@ impl App {
                 crate::both_programs::DIALOG_TITLE.to_string(),
                 self.build_card_lines(),
             ),
+            Act::CheckUp => (format!("{}?", checkup::LABEL), vec![checkup::ABOUT.into()]),
             Act::RecheckBehind => {
                 let behind = self.behind_pieces();
                 (
@@ -5527,6 +5605,7 @@ impl App {
             Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),
             Act::MakeFaster => self.faster_card(),
             Act::Revise => self.revise_card(p.unit.as_deref()),
+            Act::CheckUp => checkup::card_lines(),
             _ => vec!["The dialog says all this act does.".into()],
         }
     }
@@ -8398,6 +8477,32 @@ pub fn short_file(path: &std::path::Path) -> String {
     format!("…/{}", parts[parts.len() - 3..].join("/"))
 }
 
+/// What a try whose model's answer was cut short at its reply limit says,
+/// in plain words, where a line names it (its row's gloss, the bottom line,
+/// a plan run's reason); its card says what to raise
+/// ([`App::cut_short_card`]).
+pub const CUT_SHORT_WORDS: &str = "the model's answer was cut short at its length limit";
+
+impl App {
+    /// The card's line of try `attempt` whose model's answer was cut short
+    /// at its reply limit: the command line's own sentence when this
+    /// session kept it (the setting, the file and a value to try), else
+    /// where that setting is (`driver`: a test program's try).
+    pub fn cut_short_card(&self, attempt: &str, driver: bool) -> String {
+        if let Some(said) = self.cut_short.get(attempt) {
+            return said.clone();
+        }
+        let file = self.config.config_file();
+        let file = file.strip_prefix(&self.config.target).unwrap_or(&file);
+        format!(
+            "Its length limit is the setting max_tokens under [llm] (or [llm.{}], for this stage \
+             alone) in {}: raise it, then ask again.",
+            if driver { "driver" } else { "migrate" },
+            file.display()
+        )
+    }
+}
+
 /// What a hand-off's pause says, on the status line, in the details and as
 /// the Next step: the harness waits for the person's answer in `file`;
 /// `again` is how to go on once it is written.
@@ -8795,6 +8900,7 @@ pub(crate) mod tests {
             Act::CheckInputs,
             Act::WriteProgram,
             Act::BuildPrograms,
+            Act::CheckUp,
         ];
         // Every act is listed (a new one must be added here).
         for act in all {
@@ -8830,7 +8936,8 @@ pub(crate) mod tests {
                 | Act::Revise
                 | Act::CheckInputs
                 | Act::WriteProgram
-                | Act::BuildPrograms => {}
+                | Act::BuildPrograms
+                | Act::CheckUp => {}
             }
         }
         for act in all {

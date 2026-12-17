@@ -320,7 +320,9 @@ fn outcome_reason(step: &str, outcome: &str) -> Option<String> {
     Some(match outcome {
         "red" => format!("{step} did not pass the checks"),
         "blocked" => format!("{step} was not made: the model answered that it cannot make it"),
-        "truncated" => format!("{step} was not made: the model's answer was cut short"),
+        "truncated" => {
+            format!("{step} was not made: {CUT_SHORT_WORDS} — the piece's card says what to raise")
+        }
         "format" => {
             format!("{step} was not made: the model's answers were not in the form asked for")
         }
@@ -369,6 +371,13 @@ pub enum Stop {
 
 const AGAIN: &str = "Space on the tool row starts a new run over what is left";
 
+/// What three pieces in a row not moved may mean, until the check-up of
+/// this computer says ([`super::checkup`]).
+pub(crate) const SETUP_DOUBT: &str = "something may be wrong with the setup";
+
+/// The way out of three in a row: each piece's card says why.
+pub(crate) const OPEN_THEM: &str = "open them and read why";
+
 impl Stop {
     /// What happened, and the way out.
     fn words(&self) -> (String, String) {
@@ -395,10 +404,9 @@ impl Stop {
             ),
             Stop::ThreeInARow([a, b, c]) => (
                 format!(
-                    "three pieces in a row could not be moved, {a}, {b} and {c} — something may \
-                     be wrong with the setup"
+                    "three pieces in a row could not be moved, {a}, {b} and {c} — {SETUP_DOUBT}"
                 ),
-                format!("open them and read why; then {AGAIN}"),
+                format!("{OPEN_THEM}; then {AGAIN}"),
             ),
             Stop::Esc => ("you pressed Esc".into(), again()),
             Stop::ChatStopped => ("you stopped the chat".into(), again()),
@@ -2764,11 +2772,16 @@ impl App {
         if !matches!(why, Stop::Quit | Stop::LeftScreen) && self.snapshot.unit(&piece).is_some() {
             self.select(Selection::Unit(piece));
         }
-        self.say(line);
+        self.say(line.clone());
         // A stop the run decided itself opens its report; never the
         // person's own.
         if why.by_the_run() {
             self.plan_report_by_itself();
+        }
+        // Three in a row: the cockpit checks this computer, and the stop's
+        // words say what it found once it has ([`super::checkup`]).
+        if matches!(why, Stop::ThreeInARow(_)) {
+            self.checkup = Some(super::checkup::CheckUp::new(line, what));
         }
     }
 }

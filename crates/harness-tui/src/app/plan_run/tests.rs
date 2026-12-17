@@ -4408,7 +4408,8 @@ fn a_bare_exit_gives_way_to_the_tries_outcome() {
     for (outcome, want) in [
         (
             "truncated",
-            "its Rust was not made: the model's answer was cut short",
+            "its Rust was not made: the model's answer was cut short at its length limit — the \
+             piece's card says what to raise",
         ),
         (
             "format",
@@ -5382,4 +5383,217 @@ fn only_a_run_that_finished_the_program_goes_on() {
     assert_eq!(a.plan_run_step(quiet()), Command::None, "decided");
     no_end_step(&a);
     assert!(last(&a).contains("three pieces in a row"), "{}", last(&a));
+}
+
+/// A try cut short at its length limit: the run's reason says so in plain
+/// words, and that the piece's card says what to raise.
+#[test]
+fn a_try_cut_short_says_the_card_has_what_to_raise() {
+    assert_eq!(
+        outcome_reason("its Rust", "truncated").as_deref(),
+        Some(
+            "its Rust was not made: the model's answer was cut short at its length limit — the \
+             piece's card says what to raise"
+        )
+    );
+}
+
+/// A run stopped for three pieces in a row not moved: the stop's words as
+/// before, then the run decided.
+fn stopped_three_in_a_row(tag: &str, tmp: &TmpDir) -> App {
+    let (mut a, _log) = started(tag, tmp);
+    for _ in 0..3 {
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+        turn_ends(&mut a);
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "decided");
+    }
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    a
+}
+
+/// The check-up's events: one `doctor-check` per `(state, words)`, then
+/// its count, then its result.
+fn checkup_events(a: &mut App, checks: &[(&str, &str)]) {
+    event(
+        a,
+        r#"{"k":"header","schema":"ruharness-events","schema_version":1,"command":"doctor","args":[],"pid":1,"harness":"0"}"#,
+    );
+    let mut missing = 0;
+    for (state, words) in checks {
+        if *state == "MISSING" {
+            missing += 1;
+        }
+        event(
+            a,
+            &json!({"k": "doctor-check", "name": "x", "state": state, "required": true,
+                    "words": format!("{state} — {words}")})
+            .to_string(),
+        );
+    }
+    event(
+        a,
+        &json!({"k": "doctor", "ready": missing == 0, "missing": missing,
+                "words": "the last line"})
+        .to_string(),
+    );
+    event(a, r#"{"k":"result","exit":0}"#);
+}
+
+/// The screen at 80 columns, printed under `RUHARNESS_SHOW_DRAWINGS`.
+fn drawn(a: &mut App, what: &str) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
+    term.draw(|f| crate::view::draw(f, a)).unwrap();
+    let screen: String = term
+        .backend()
+        .buffer()
+        .content()
+        .chunks(80)
+        .map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+        .collect();
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("── {what} ──\n{screen}");
+    }
+    screen
+}
+
+/// Three pieces in a row not moved: the cockpit runs the check-up of this
+/// computer itself, as every command (handed to the loop, never waited
+/// for), and the stop's words say what it found — the first thing missing
+/// and how many more, each one's own sentence on the run's report; the
+/// command's name never on screen.
+#[test]
+fn three_in_a_row_check_this_computer_and_say_what_is_missing() {
+    let tmp = TmpDir::new("plan-checkup-missing");
+    let mut a = stopped_three_in_a_row("plan-checkup-missing", &tmp);
+    let before = last(&a);
+    assert!(before.contains(SETUP_DOUBT), "{before}");
+    // Its command, handed to the loop once nothing runs: no project.
+    let p = match a.checkup_step() {
+        Command::Spawn(p) => p,
+        other => panic!("the check-up spawns: {other:?}"),
+    };
+    assert_eq!(p.act, Act::CheckUp);
+    assert_eq!(
+        crate::app::tests::strs(&p.argv),
+        [crate::app::tests::HARNESS, "--json", "doctor"]
+    );
+    a.on_spawned(&p);
+    assert_eq!(a.checkup_step(), Command::None, "one at a time");
+    let running = drawn(&mut a, "three in a row: the check-up running");
+    assert!(!running.contains("doctor"), "{running}");
+    checkup_events(
+        &mut a,
+        &[
+            ("ok", "the C compiler: Apple clang 17"),
+            (
+                "MISSING",
+                "Rust: cargo not found; install Rust from https://rustup.rs",
+            ),
+            ("MISSING", "C and Rust together: not checked: it needs Rust"),
+            ("note", "the safety box: not available on this system"),
+        ],
+    );
+    let _ = a.on_child_exit(ExitStatus::from_raw(1 << 8));
+    assert!(a.checkup.is_none());
+    let line = last(&a);
+    assert_eq!(
+        line,
+        "The plan run stopped at u-lz77: three pieces in a row could not be moved, u-cache, \
+         u-hash and u-lz77 — the check of this computer found a problem with Rust, and 1 more — \
+         the run's report says how to fix them; then Space on the tool row starts a new run over \
+         what is left. No piece went green; 3 were not moved (u-cache, u-hash, u-lz77) — each \
+         card says why."
+    );
+    assert!(a.last_stopped && !a.last_bad);
+    // The record and its report: the words, and each missing thing.
+    let rec = a.plan_report.clone().unwrap();
+    let ended = rec.ended.clone().unwrap();
+    assert_eq!(ended.words, line);
+    assert_eq!(
+        ended.end,
+        [
+            "Missing on this computer: Rust: cargo not found; install Rust from \
+             https://rustup.rs",
+            "Missing on this computer: C and Rust together: not checked: it needs Rust",
+        ]
+    );
+    let saved = crate::app::plan_report::read(&a.config.target, None);
+    assert_eq!(saved.and_then(|r| r.ended).map(|e| e.words), Some(line));
+    assert!(logged(
+        &a,
+        "the check of this computer: 2 things missing — Rust: cargo not found; install Rust \
+         from https://rustup.rs; C and Rust together: not checked: it needs Rust"
+    ));
+    // On screen: never the command's name.
+    a.mode = Mode::Normal;
+    let screen = drawn(&mut a, "three in a row, something missing: the screen");
+    assert!(!screen.contains("doctor"), "{screen}");
+    a.open_plan_report();
+    let report = drawn(
+        &mut a,
+        "three in a row, something missing: the run's report",
+    );
+    assert!(!report.contains("doctor"), "{report}");
+    assert!(report.contains("Missing on this computer"), "{report}");
+}
+
+/// Nothing missing: the stop says this computer has what a migration
+/// needs, then the advice as before.
+#[test]
+fn three_in_a_row_on_a_ready_computer_say_so() {
+    let tmp = TmpDir::new("plan-checkup-ready");
+    let mut a = stopped_three_in_a_row("plan-checkup-ready", &tmp);
+    let Command::Spawn(p) = a.checkup_step() else {
+        panic!("the check-up spawns")
+    };
+    a.on_spawned(&p);
+    checkup_events(
+        &mut a,
+        &[
+            ("ok", "the C compiler: Apple clang 17"),
+            ("ok", "Rust: cargo 1.90"),
+        ],
+    );
+    let _ = a.on_child_exit(ExitStatus::from_raw(0));
+    assert_eq!(
+        last(&a),
+        "The plan run stopped at u-lz77: three pieces in a row could not be moved, u-cache, \
+         u-hash and u-lz77 — this computer has what a migration needs — open them and read why; \
+         then Space on the tool row starts a new run over what is left. No piece went green; 3 \
+         were not moved (u-cache, u-hash, u-lz77) — each card says why."
+    );
+    assert!(a.plan_report.clone().unwrap().ended.unwrap().end.is_empty());
+    a.mode = Mode::Normal;
+    drawn(&mut a, "three in a row, nothing missing: the screen");
+}
+
+/// A check-up that cannot be read (it ended another way, or its events do
+/// not add up) or cannot run (no harness to run): the words stay.
+#[test]
+fn a_check_up_that_cannot_be_read_leaves_the_words() {
+    let tmp = TmpDir::new("plan-checkup-unread");
+    let mut a = stopped_three_in_a_row("plan-checkup-unread", &tmp);
+    let before = last(&a);
+    let Command::Spawn(p) = a.checkup_step() else {
+        panic!("the check-up spawns")
+    };
+    a.on_spawned(&p);
+    // It stopped before its count.
+    event(
+        &mut a,
+        &json!({"k": "doctor-check", "name": "rust", "state": "MISSING", "required": true,
+                "words": "MISSING — Rust: cargo not found"})
+        .to_string(),
+    );
+    let _ = a.on_child_exit(ExitStatus::from_raw(2 << 8));
+    assert_eq!(last(&a), before);
+    assert_eq!(a.plan_report.clone().unwrap().ended.unwrap().words, before);
+    // No harness to run it with: nothing runs, the words stay.
+    let tmp = TmpDir::new("plan-checkup-none");
+    let mut a = stopped_three_in_a_row("plan-checkup-none", &tmp);
+    let before = last(&a);
+    a.config.harness = None;
+    assert_eq!(a.checkup_step(), Command::None);
+    assert!(a.checkup.is_none());
+    assert_eq!(last(&a), before);
 }

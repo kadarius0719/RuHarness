@@ -51,6 +51,9 @@ pub struct Advice {
     /// does it in a terminal, shown only on the row's `i` card (never on
     /// the Next line or in a menu).
     pub terminal: Option<String>,
+    /// What the Next line leaves to the card: one more line the row's `i`
+    /// card says under it (a file's full path, a command run elsewhere).
+    pub card: Option<String>,
 }
 
 /// The words Space and a finished tool's rows say when the whole tool has
@@ -174,6 +177,17 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
         Cause::SourceChanged => Some(Action::Act(Act::Plan)),
         Cause::ChangedOutside | Cause::NoEvidence => None,
     }
+}
+
+/// The Next line of a piece whose try the command line started and left
+/// waiting for the person's answer, in `file` (shortened): the chat answers
+/// only its own tries, so Space opens the try's Drop dialog — the way to ask
+/// again here; how to answer it there is on the `i` card.
+pub fn command_line_waits_next(file: &str) -> String {
+    format!(
+        "a try started on the command line waits for an answer you write ({file}) — or drop it \
+         and ask again here"
+    )
 }
 
 /// The Next line of a piece whose re-check is due
@@ -624,11 +638,7 @@ impl App {
                     .differences
                     .is_empty()
                 {
-                    advice(
-                        "with its Rust the program behaves differently on a workload — change its \
-                         Rust as said below",
-                        None,
-                    )
+                    self.change_rust_advice(unit)
                 } else if unit.failed_speed_try().is_some() {
                     // The last round did not keep the behaviour: the Rust in
                     // use is fine; one more round, or accept it as it is.
@@ -660,6 +670,50 @@ impl App {
             }
             UnitState::Other(_) => idle(""),
         })
+    }
+
+    /// The Next step of a piece in Rust whose program behaves differently
+    /// on a workload whose outputs were not kept (nothing to Compare): the
+    /// cockpit's own way to change its Rust, on the try in use — as the
+    /// card's words below it say ([`crate::speed::change_words`]): Modify a
+    /// model's Rust with a note, Hand edit the person's own. A Rust whose
+    /// making is not recorded has no way here (the card says the command
+    /// line's): the line only says so.
+    fn change_rust_advice(&self, unit: &crate::model::UnitView) -> Advice {
+        use crate::model::ProvenanceView as P;
+        let id = &unit.unit.id;
+        const LEAD: &str = "with its Rust the program behaves differently on a workload";
+        let model_made = match &unit.provenance {
+            P::Pipeline(a) | P::Steered(a) | P::Chat(a) => Some(a.clone()),
+            P::Ambiguous(ids) => ids.iter().min().cloned(),
+            _ => None,
+        };
+        if let Some(a) = model_made.filter(|a| unit.attempt(a).is_some()) {
+            return advice(
+                format!(
+                    "{LEAD} — Modify {} with a note to change its Rust",
+                    crate::app::short_id(&a)
+                ),
+                Some(Action::Modify),
+            )
+            .at(Selection::Attempt(id.clone(), a));
+        }
+        let human = match &unit.provenance {
+            P::Human { attempt, .. } => Some(attempt.clone()),
+            _ => None,
+        };
+        let editable = unit
+            .crate_dir
+            .as_ref()
+            .is_some_and(|d| d.join("src/logic.rs").is_file() && d.join("src/ffi.rs").is_file());
+        if let Some(a) = human.filter(|a| editable && unit.attempt(a).is_some()) {
+            return advice(
+                format!("{LEAD} — Hand edit its Rust to change it"),
+                Some(Action::HandEdit),
+            )
+            .at(Selection::Attempt(id.clone(), a));
+        }
+        advice(format!("{LEAD} — change its Rust as said below"), None)
     }
 
     /// The try of a unit left waiting on a hand-off, and the answer file it
@@ -705,17 +759,20 @@ impl App {
             let words = crate::app::waiting_words(
                 &crate::app::short_file(&aw.path),
                 if driver {
-                    "choose Make the test program again"
+                    "Make the test program again"
                 } else {
                     "choose Resume"
                 },
             );
-            // Its try's Resume: Space goes to the try (a test program's
-            // hand-off is answered in the file, then asked again).
+            // Its try's Resume: Space goes to the try. A test program's
+            // hand-off is answered in the file, then asked again: Space
+            // asks again, on this piece (its menu's Make the test program).
             return match aw.attempt.clone().filter(|_| !driver) {
                 Some(a) => advice(words, Some(Action::ChooseAttempt(a.clone())))
                     .at(Selection::Attempt(unit.unit.id.clone(), a)),
-                None => advice(words, None),
+                None => {
+                    advice(words, Some(Action::GenDriver)).at(Selection::Unit(unit.unit.id.clone()))
+                }
             };
         }
         match self.pending_answer(unit) {
@@ -726,26 +783,62 @@ impl App {
                 advice(LEFT_BY_A_CHAT_NEXT, Some(Action::Act(Act::DropTry)))
             }
             // The command line's try: its answer is the person's (the chat
-            // answers only its own tries).
+            // answers only its own tries) — written in its file, then the
+            // same command run again there, which the `i` card says; or the
+            // try dropped (its confirmation dialog) and asked again here.
             Some((w, path)) => {
-                let command = if w.is_driver() {
-                    "gen-driver"
-                } else {
-                    "migrate"
-                };
-                advice(
-                    format!(
-                        "waiting for your answer: {} — write the reply there, then run the same \
-                         {command} command again",
-                        crate::app::short_file(&path)
-                    ),
-                    None,
-                )
+                let shown = path.strip_prefix(&self.config.target).unwrap_or(&path);
+                Advice {
+                    card: Some(format!(
+                        "Its answer goes in {}: write it there, then run the same {} command \
+                         again in the terminal where it was started.",
+                        shown.display(),
+                        if w.is_driver() {
+                            "gen-driver"
+                        } else {
+                            "migrate"
+                        }
+                    )),
+                    ..advice(
+                        command_line_waits_next(&crate::app::short_file(&path)),
+                        Some(Action::Act(Act::DropTry)),
+                    )
+                }
             }
-            None => advice(
-                "a try has not finished — it may still be running elsewhere",
-                None,
-            ),
+            // No hand-off found: the try may still be running elsewhere.
+            // Space goes to it, where its menu offers what can be done
+            // (drop it; Retry, when it may be asked again).
+            None => {
+                let open = unit.waiting.iter().find(|w| w.request.is_none());
+                match open.filter(|w| !w.is_driver() && unit.attempt(&w.record.id).is_some()) {
+                    Some(w) => advice(
+                        format!(
+                            "try {} has not finished — it may still be running elsewhere; its \
+                             menu offers to drop it",
+                            crate::app::short_id(&w.record.id)
+                        ),
+                        None,
+                    )
+                    .at(Selection::Attempt(
+                        unit.unit.id.clone(),
+                        w.record.id.clone(),
+                    ))
+                    .choice(),
+                    // A test program's try has no row: the piece's menu
+                    // offers to drop it.
+                    _ if !unit.waiting.is_empty() => advice(
+                        "a try has not finished — it may still be running elsewhere; the \
+                         piece's menu offers to drop it",
+                        None,
+                    )
+                    .at(Selection::Unit(unit.unit.id.clone()))
+                    .choice(),
+                    _ => advice(
+                        "a try has not finished — it may still be running elsewhere",
+                        None,
+                    ),
+                }
+            }
         }
     }
 
@@ -763,6 +856,14 @@ impl App {
                 crate::app::waiting_words(&aw.path.display().to_string(), "choose Resume"),
                 Some(Action::Act(Act::Resume)),
             ));
+        }
+        // The piece's step is to change this Rust (Modify it, or Hand edit
+        // it): the same line here, where Space takes it.
+        if let Some(step) = self.unit_advice(u).filter(|s| {
+            s.at.as_ref() == Some(&Selection::Attempt(unit.unit.id.clone(), id.to_string()))
+                && matches!(s.action, Some(Action::Modify | Action::HandEdit))
+        }) {
+            return Some(step);
         }
         if r.promoted && unit.earlier_rust(a) {
             return Some(idle(format!(
@@ -811,6 +912,28 @@ impl App {
                 Some(Action::Act(Act::Accept)),
             ),
             "in-progress" => self.waiting_advice(unit),
+            // Cut short at its length limit: its card says what to raise;
+            // then the same request again (a hand-off's try, which Retry
+            // never runs again, with a note).
+            "truncated" if !a.is_human() => {
+                if crate::app::blind(r) {
+                    advice(
+                        format!(
+                            "{} — its card (i) says what to raise; then Modify it with a note",
+                            crate::app::CUT_SHORT_WORDS
+                        ),
+                        Some(Action::Modify),
+                    )
+                } else {
+                    advice(
+                        format!(
+                            "{} — its card (i) says what to raise; then Retry it",
+                            crate::app::CUT_SHORT_WORDS
+                        ),
+                        Some(Action::Act(Act::Retry)),
+                    )
+                }
+            }
             _ if a.is_human() => advice(
                 "your hand edit did not pass — Show the checks, then Hand edit again",
                 Some(Action::HandEdit),
