@@ -25,27 +25,32 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   folders freed at accept; seconds beside each check; `doctor` says who writes the Rust; the
   request's missing sentences, proved by a model on cmark and cJSON; test programs print
   line by line; a reply that cannot fit the limit is refused before it is sent; a test
-  program is checked in full once. LOCAL (93092f75, de8d159f, 67d9479a) until gate `q3` is
-  read (`target/gates/q3.log`, started 17:00; push when every line is clean): a program
-  that builds as it is is accepted at once; every "Next" line has something to press; three
-  pieces failing in a row run the check-up; a cut-short answer says what to raise.
-- Tests on main (gate `q2`): core 419, llm 348, oracle 642, cli 220, tui 894, mcp 99.
+  program is checked in full once; a program that builds as it is is accepted at once;
+  every "Next" line has something to press; three pieces failing in a row run the check-up;
+  a cut-short answer says what to raise. LOCAL (40495937, ec7fd55b) until gate `q4` is read
+  (`target/gates/q4.log`, started 18:47; push when every line is clean): the trial changes
+  several at a time; the all-C program kept between checks.
+- Tests on main (gate `q3`): core 419, llm 348, oracle 642, cli 221, tui 909, mcp 99.
 
 ## Next, in order
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **The trial changes on several cores** (80 % of a test program's check; decided in
-   `DECISIONS.md`, last entry: half the cores at most, results by index, a trial change that
-   timed out is run again alone before it counts).
+2. **Reading the state without repeated work** (review, section 4: the plan parsed again
+   per piece, pieces found by walking the list): AT AN OPUS BUILDER since 18:50 (own
+   worktree, from ec7fd55b; it measures at 20, 200 and 2,000 pieces first): read the diff
+   and the two tables, cherry-pick, gate, push.
 3. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
-   ASK FIRST). Before it, two changes the code already shows: pass the loaded plan when
-   reading the state; keep the all-C program between checks (it is built twice per check).
+   ASKED 2026-12-16, see "Waiting on the person"). It says which of the review's scaling
+   points are real: the Rust build tool started once per accepted piece at every check, the
+   map's one-file-at-a-time compiles and its 30-minute limit, no search in the list of
+   pieces, the cost of reading every project file at each check.
 4. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
    matches as shared constants; one rule for "has the C changed since the scan" (two copies
    disagree today); typed messages for the three lines that matter; the tests out of
-   `view.rs` (new ones go under `view/tests/`). And the briefing: a page "what the program
-   is today", the never-built parts out.
+   `view.rs` (new ones go under `view/tests/`); one worker pool for the judge's three. And
+   the briefing: a page "what the program is today", the never-built parts out.
+5. Small, when at hand: the real-inputs check and the export take the kept all-C program.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
 `migrate.rs` (8,100 of its 11,169 lines are tests), a general clean-up command, Linux.
@@ -56,6 +61,9 @@ Left alone on purpose (the review says why): checking pieces side by side, split
   Apache-2.0)? Say "macOS only, for now" in the README? May I delete a builder's build folder
   once its work is merged, and my own leftovers after each full check? DO NONE OF IT BEFORE
   THEY ANSWER. (They cleared the finished agents' build folders themselves: 247 GB free.)
+- **Asked 2026-12-16, not answered:** may zstd be downloaded for the scaling run (about 130
+  C files, builds with plain `make`, the same kind of program as lz4 and zopfli), into
+  `~/code/ruharness-test-downloads/` only? Or another program of their choosing.
 - **Asked 2026-12-16, not answered:** should the cockpit's own "Migrate" and "Make the test
   program" call a model provider directly when the chat is off? Today a person with only an
   API key is sent to a terminal (the review's first point). Do not build it before they say.
