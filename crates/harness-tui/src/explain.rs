@@ -1159,6 +1159,11 @@ fn unit(app: &App, id: &str) -> Explained {
         card.push(format!(
             "Its test program: {driver}, a small C program the judge runs on the C and the Rust."
         ));
+        // How strong it is: the planted bugs it caught, from the record of
+        // the test program in place only (the read model's rule).
+        if let Some(line) = u.test_program_strength.as_ref().and_then(strength_words) {
+            card.push(line);
+        }
     }
     // Its speed against the budget, in harness-core's words; a raised one
     // not while a changed try waits for its Accept (the line below is the
@@ -1205,6 +1210,64 @@ fn unit(app: &App, id: &str) -> Explained {
         shorter: Vec::new(),
         card,
     }
+}
+
+/// The most missed bugs the card names by file and line.
+const MISSED_NAMED: usize = 3;
+
+/// The card's sentence of how strong a piece's test program is, from the
+/// planted-bug counts of its record: `Its test program caught 12 of 13
+/// small bugs planted in copies of the C. It missed: src/blocks.c line
+/// 114.`, at most [`MISSED_NAMED`] missed ones named, then how many more;
+/// when nothing could be planted, that the strength could not be measured
+/// and why. `None` when the counts say nothing (no bug counted, for a
+/// reason the record does not give).
+pub(crate) fn strength_words(m: &harness_core::driver::MutationStats) -> Option<String> {
+    const UNMEASURED: &str = "How strong its test program is could not be measured:";
+    if m.sites == 0 {
+        return Some(format!(
+            "{UNMEASURED} its C has no place where a small bug could be planted."
+        ));
+    }
+    if m.compiled == 0 {
+        return (m.equivalent > 0).then(|| {
+            format!(
+                "{UNMEASURED} every small bug planted in copies of its C built the very same \
+                 machine code as the C, so no test could tell them apart."
+            )
+        });
+    }
+    let caught = match (m.killed, m.compiled) {
+        (1, 1) => "the one small bug planted in a copy of the C".to_string(),
+        (k, n) if k == n => format!("all {n} small bugs planted in copies of the C"),
+        (k, 1) => format!("{k} of 1 small bug planted in a copy of the C"),
+        (k, n) => format!("{k} of {n} small bugs planted in copies of the C"),
+    };
+    let mut line = format!("Its test program caught {caught}.");
+    if !m.survivors.is_empty() {
+        // Grouped by file, in the record's order (file, then line).
+        let mut named: Vec<String> = Vec::new();
+        let mut last_file: Option<&str> = None;
+        for s in m.survivors.iter().take(MISSED_NAMED) {
+            if last_file == Some(s.file.as_str()) {
+                named.push(format!("line {}", s.line));
+            } else {
+                named.push(format!(
+                    "{} line {}",
+                    harness_core::text::safe_line(&s.file),
+                    s.line
+                ));
+                last_file = Some(s.file.as_str());
+            }
+        }
+        let more = m.survivors.len().saturating_sub(MISSED_NAMED);
+        line.push_str(&format!(" It missed: {}", named.join(", ")));
+        if more > 0 {
+            line.push_str(&format!(", and {more} more"));
+        }
+        line.push('.');
+    }
+    Some(line)
 }
 
 /// A piece slower than the C, not accepted, that asks nothing because the
@@ -2433,3 +2496,10 @@ mod tests {
         );
     }
 }
+
+/// The test program's strength on the card, drawn at 80 columns (declared
+/// here, by the card's builder, so the test module of `view.rs` stays as
+/// it is).
+#[cfg(test)]
+#[path = "view/tests/test_program_strength.rs"]
+mod test_program_strength;

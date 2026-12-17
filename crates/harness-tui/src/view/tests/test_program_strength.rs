@@ -1,0 +1,277 @@
+//! How strong a piece's test program is, on its card (`i`): how many small
+//! bugs planted in copies of its C it caught, the ones it missed by file and
+//! line, or why that could not be measured — read from the record of the
+//! test program in place only. Drawn at 80 columns; set
+//! `RUHARNESS_SHOW_DRAWINGS=1` to print the drawings.
+//!
+//! Declared from `explain.rs` (the card's builder), so the test module of
+//! `view.rs` is left as it is.
+
+use crate::app::tests::{app, app_of_path, code, key};
+use crate::app::App;
+use crate::explain::strength_words;
+use crate::tree::Selection;
+use crate::view::tests::{render, text};
+use harness_core::driver::{DriverValidation, MutationStats, Survivor};
+use harness_core::ledger::Ledger;
+use ratatui::crossterm::event::KeyCode;
+
+/// The read_scalefactors piece, its test program validated (23 of 23).
+const PIECE: &str = "u-lib";
+
+/// Print `screen` when asked to (reading the drawings by eye).
+fn show(what: &str, screen: &str) {
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== {what} =====\n{screen}");
+    }
+}
+
+/// The piece's card (`i`) at 80 columns.
+fn card_at_80(app: &mut App) -> String {
+    app.select(Selection::Unit(PIECE.into()));
+    key(app, 'i');
+    let screen = text(&render(app, 80, 50));
+    code(app, KeyCode::Esc);
+    screen
+}
+
+/// A popup's words (between its borders), joined with one space.
+fn words(screen: &str) -> String {
+    screen
+        .lines()
+        .map(|l| l.trim_matches(|c: char| c == '│' || c == ' '))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A missed bug at `file` line `line`.
+fn missed(file: &str, line: u32) -> Survivor {
+    Survivor {
+        file: file.into(),
+        line,
+        function: "f".into(),
+        operator: "ror".into(),
+    }
+}
+
+/// Counts with `killed` of `compiled` caught and `survivors` missed.
+fn stats(killed: u32, compiled: u32, survivors: Vec<Survivor>) -> MutationStats {
+    MutationStats {
+        sites: 40,
+        sampled: compiled,
+        compiled,
+        equivalent: 0,
+        killed,
+        survivors,
+    }
+}
+
+/// The app with the piece's counts set to `m`, as a read would give them.
+fn with_strength(tag: &str, m: Option<MutationStats>) -> App {
+    let mut app = app(tag);
+    let at = app
+        .snapshot
+        .units
+        .iter()
+        .position(|u| u.unit.id == PIECE)
+        .unwrap();
+    app.snapshot.units[at].test_program_strength = m;
+    app
+}
+
+/// The piece's validation record rewritten by `f`; the app re-read.
+fn record_changed(app: &App, f: impl FnOnce(&mut DriverValidation)) -> App {
+    let path = Ledger::new(&app.config.target).driver_validation_path(PIECE);
+    let mut v = DriverValidation::load(&path).unwrap();
+    f(&mut v);
+    v.store(&path).unwrap();
+    app_of_path(&app.config.target)
+}
+
+/// None of the project's own words for these numbers reach the screen.
+fn no_inner_words(line: &str) {
+    for w in [
+        "mutant",
+        "mutation",
+        "kill",
+        "driver",
+        "validation",
+        "survivor",
+        "TCE",
+    ] {
+        assert!(
+            !line.to_lowercase().contains(&w.to_lowercase()),
+            "{w}: {line}"
+        );
+    }
+}
+
+/// The real record of the test program in place: read once with the
+/// project, every planted bug caught, said on the card under the test
+/// program's line — and not on the piece's row.
+#[test]
+fn the_card_says_its_test_program_caught_every_planted_bug() {
+    let mut app = app("strength-all");
+    let u = app.snapshot.unit(PIECE).unwrap();
+    assert_eq!(u.driver, crate::model::DriverState::Validated);
+    let m = u
+        .test_program_strength
+        .clone()
+        .expect("read with the project");
+    assert_eq!((m.killed, m.compiled), (23, 23));
+    let line = strength_words(&m).unwrap();
+    assert_eq!(
+        line,
+        "Its test program caught all 23 small bugs planted in copies of the C."
+    );
+    no_inner_words(&line);
+    let screen = card_at_80(&mut app);
+    show("card, every planted bug caught", &screen);
+    let all = words(&screen);
+    assert!(all.contains(&line), "{all}");
+    // Right after the line that names the test program.
+    let at_program = all.find("Its test program migration").unwrap();
+    let at_line = all.find(&line).unwrap();
+    assert!(at_program < at_line, "{all}");
+    // Only on the card: not on the tree's row, nor on the View.
+    app.select(Selection::Unit(PIECE.into()));
+    let view = text(&render(&mut app, 80, 50));
+    assert!(!view.contains("small bugs"), "{view}");
+}
+
+/// Some missed: how many caught of how many, and the missed ones by file
+/// and line, one file named once.
+#[test]
+fn the_card_names_the_missed_bugs() {
+    let m = stats(
+        11,
+        13,
+        vec![missed("src/blocks.c", 114), missed("src/blocks.c", 230)],
+    );
+    let line = strength_words(&m).unwrap();
+    assert_eq!(
+        line,
+        "Its test program caught 11 of 13 small bugs planted in copies of the C. It missed: \
+         src/blocks.c line 114, line 230."
+    );
+    no_inner_words(&line);
+    let mut app = with_strength("strength-missed", Some(m));
+    let screen = card_at_80(&mut app);
+    show("card, two missed", &screen);
+    assert!(words(&screen).contains(&line), "{screen}");
+}
+
+/// More than three missed: three named, then how many more.
+#[test]
+fn the_card_names_three_missed_bugs_and_counts_the_rest() {
+    let m = stats(
+        15,
+        20,
+        vec![
+            missed("src/a.c", 3),
+            missed("src/a.c", 9),
+            missed("src/b.c", 1),
+            missed("src/b.c", 40),
+            missed("src/c.c", 7),
+        ],
+    );
+    let line = strength_words(&m).unwrap();
+    assert_eq!(
+        line,
+        "Its test program caught 15 of 20 small bugs planted in copies of the C. It missed: \
+         src/a.c line 3, line 9, src/b.c line 1, and 2 more."
+    );
+    let mut app = with_strength("strength-many", Some(m));
+    let screen = card_at_80(&mut app);
+    show("card, five missed", &screen);
+    assert!(words(&screen).contains(&line), "{screen}");
+    // One bug, missed: said in the singular.
+    assert_eq!(
+        strength_words(&stats(0, 1, vec![missed("src/a.c", 3)])).unwrap(),
+        "Its test program caught 0 of 1 small bug planted in a copy of the C. It missed: \
+         src/a.c line 3."
+    );
+    assert_eq!(
+        strength_words(&stats(1, 1, vec![])).unwrap(),
+        "Its test program caught the one small bug planted in a copy of the C."
+    );
+}
+
+/// Nothing could be planted, or every planted bug built the same machine
+/// code: the strength could not be measured, and why.
+#[test]
+fn the_card_says_when_the_strength_could_not_be_measured() {
+    let none = MutationStats {
+        sites: 0,
+        sampled: 0,
+        compiled: 0,
+        equivalent: 0,
+        killed: 0,
+        survivors: vec![],
+    };
+    let line = strength_words(&none).unwrap();
+    assert_eq!(
+        line,
+        "How strong its test program is could not be measured: its C has no place where a \
+         small bug could be planted."
+    );
+    no_inner_words(&line);
+    let mut app = with_strength("strength-nothing", Some(none));
+    let screen = card_at_80(&mut app);
+    show("card, nothing to plant", &screen);
+    assert!(words(&screen).contains(&line), "{screen}");
+    let same = MutationStats {
+        sites: 12,
+        sampled: 3,
+        compiled: 0,
+        equivalent: 3,
+        killed: 0,
+        survivors: vec![],
+    };
+    let line = strength_words(&same).unwrap();
+    assert_eq!(
+        line,
+        "How strong its test program is could not be measured: every small bug planted in \
+         copies of its C built the very same machine code as the C, so no test could tell \
+         them apart."
+    );
+    no_inner_words(&line);
+    let mut app = with_strength("strength-same", Some(same));
+    let screen = card_at_80(&mut app);
+    show("card, every planted bug the same machine code", &screen);
+    assert!(words(&screen).contains(&line), "{screen}");
+}
+
+/// A record from before the counts existed, a record of another test
+/// program (out of date), and no counts at all: nothing said.
+#[test]
+fn an_old_or_out_of_date_record_says_nothing() {
+    // Before the counts: the record has none.
+    let mut old = record_changed(&app("strength-old"), |v| v.mutation = None);
+    let u = old.snapshot.unit(PIECE).unwrap();
+    assert_eq!(u.driver, crate::model::DriverState::Validated);
+    assert_eq!(u.test_program_strength, None);
+    let screen = card_at_80(&mut old);
+    show("card, a record from before the counts", &screen);
+    let all = words(&screen);
+    assert!(all.contains("Its test program migration"), "{all}");
+    assert!(!all.contains("small bug"), "{all}");
+    assert!(!all.contains("could not be measured"), "{all}");
+    // The record is of another test program: not the one in place, so
+    // its counts are not said (the test program reads out of date).
+    let stale = record_changed(&app("strength-stale"), |v| {
+        v.inputs.driver = "blake3:another".into()
+    });
+    let u = stale.snapshot.unit(PIECE).unwrap();
+    assert_eq!(u.driver, crate::model::DriverState::Stale);
+    assert_eq!(u.test_program_strength, None);
+    // A record that failed: no counts either.
+    let red = record_changed(&app("strength-red"), |v| v.green = false);
+    assert_eq!(
+        red.snapshot.unit(PIECE).unwrap().test_program_strength,
+        None
+    );
+}

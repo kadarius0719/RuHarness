@@ -243,6 +243,13 @@ pub struct UnitView {
     /// files, false for an older one, for a piece with no such record, and
     /// for every piece that opens no files.
     pub test_program_files: bool,
+    /// How many small bugs planted in copies of its C its test program
+    /// caught ([`harness_core::driver::MutationStats`]), from the validation
+    /// record of the test program in place: only when that record is green
+    /// and bound to today's C, test program and linked pieces. `None`
+    /// without such a record (none, out of date, a test program written by
+    /// hand) or when the record has no counts.
+    pub test_program_strength: Option<harness_core::driver::MutationStats>,
     /// Why it stays C: its C uses what the rules cannot grant
     /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
     /// `harness migrate` refuses it with). `None` = it can move.
@@ -437,6 +444,8 @@ impl DriverState {
 /// computed). With `streams` (the unit has the stream allowance today,
 /// [`harness_core::grants::DriverGrant::Streams`]) a generated driver
 /// checked before test programs could make streams is out of date.
+/// `validation` is the unit's validation record as read (`None` when it is
+/// missing or cannot be read).
 pub fn driver_state(
     ledger: &Ledger,
     unit: &Unit,
@@ -444,6 +453,7 @@ pub fn driver_state(
     driver: &str,
     dependencies: Option<&[harness_core::deps::Dependency]>,
     streams: bool,
+    validation: Option<&harness_core::driver::DriverValidation>,
 ) -> DriverState {
     let complete = unit.oracle_kind() == Some("c-abi-differential")
         && unit.oracle_param_str("driver").is_some()
@@ -456,8 +466,8 @@ pub fn driver_state(
     if !record.exists() && !generated {
         return DriverState::Validated;
     }
-    match harness_core::driver::DriverValidation::load(&record) {
-        Ok(v) if v.is_fresh_green(unit_source, driver, dependencies, streams) => {
+    match validation {
+        Some(v) if v.is_fresh_green(unit_source, driver, dependencies, streams) => {
             DriverState::Validated
         }
         _ => DriverState::Stale,
@@ -1135,6 +1145,39 @@ fn unit_view(
         .no_test_possible
         .then(|| harness_core::status::no_test_possible_reason(ledger, unit))
         .flatten();
+    // The test program's record, read once: what judges whether the test
+    // program in place is ready, whether it looked at files, and how many
+    // planted bugs it caught.
+    let validation =
+        harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(&unit.id)).ok();
+    let dependencies = harness_core::deps::now_or_none_in(
+        ctx,
+        facts,
+        lookup,
+        unit,
+        harness_core::deps::Stand::OriginalC,
+    );
+    let streams = harness_core::grants::driver_grant(facts, unit)
+        == harness_core::grants::DriverGrant::Streams;
+    let driver_now = driver_state(
+        ledger,
+        unit,
+        &unit_source,
+        &driver,
+        dependencies.as_deref(),
+        streams,
+        validation.as_ref(),
+    );
+    // Its planted-bug counts only when the record is that of the test
+    // program in place: green and bound to today's C, test program and
+    // linked pieces (never an older or a merely recorded one).
+    let test_program_strength = validation
+        .as_ref()
+        .filter(|v| {
+            driver_now == DriverState::Validated
+                && v.is_fresh_green(&unit_source, &driver, dependencies.as_deref(), streams)
+        })
+        .and_then(|v| v.mutation.clone());
     Ok(UnitView {
         unit: unit.clone(),
         report,
@@ -1143,32 +1186,15 @@ fn unit_view(
         crate_dir: crate_dir.clone(),
         verdict: Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok(),
         crate_digest,
-        driver: driver_state(
-            ledger,
-            unit,
-            &unit_source,
-            &driver,
-            harness_core::deps::now_or_none_in(
-                ctx,
-                facts,
-                lookup,
-                unit,
-                harness_core::deps::Stand::OriginalC,
-            )
-            .as_deref(),
-            harness_core::grants::driver_grant(facts, unit)
-                == harness_core::grants::DriverGrant::Streams,
-        ),
+        driver: driver_now,
+        test_program_strength,
         callees: Vec::new(),
         stale_callees: Vec::new(),
         driver_attempts,
         waiting,
         no_test_reason,
         file_grant: harness_core::grants::file_grant(facts, unit),
-        test_program_files: harness_core::driver::DriverValidation::load(
-            &ledger.driver_validation_path(&unit.id),
-        )
-        .is_ok_and(|v| v.looked_at_files()),
+        test_program_files: validation.as_ref().is_some_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),
