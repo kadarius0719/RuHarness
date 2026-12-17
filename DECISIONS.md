@@ -7212,8 +7212,46 @@ runs, before the copy was made. The four hand-offs answered in sessions since (2
 and 2026-12-16, asked by nobody's chat) record Opus. The rule that handed-off work runs on
 Opus was not broken.
 
-**Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
-runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
+**The first fix from the probe: an accepted piece is built once per check, several at a
+time** (2026-12-17; `deps::Built`, `deps::inputs_with`, `harness-oracle/src/pool.rs`).
+
+- **One worker pool for the judge.** The three pools of the same shape (the real-inputs
+  runs, the trial changes, the kept C program's compiles) are one module. *What did not
+  fit one shape:* WHEN a failure stops the hand-out. The compiles stop at the worker that
+  met the failure; the trial changes and the real-inputs runs stop only when the failure is
+  taken in order, or an interrupt that came later could not win over it. The pool takes
+  that choice; each user keeps its own meaning for a failure.
+- **Each accepted crate is built once per check** (a check kept no memory between "the
+  pieces it calls" and "the other accepted pieces", so a piece in both was started twice)
+  **and the crates still to build go on the pool**, half the cores, results in the plan's
+  order. Every cargo runs as before under the same sandbox; a crate that does not build is
+  still linked as its C; an interrupt is still an error. *Proved the same:* a new test
+  judges a caller of four accepted pieces (one that does not build) with one worker, with
+  four, and with four from empty build folders, and compares the stored verdicts byte for
+  byte; on a copy of the 150-piece project the stored verdict is the same file under the
+  old and the new program.
+
+| On the 150-piece copy, a late piece | Before | After |
+|---|---|---|
+| a check, crates already built | 28.5 to 33.4 s | 8.7 to 9.5 s |
+| a check, crates built from nothing | 52.9 s | 17.4 s |
+| the real-inputs check | 45 to 48 s | 21 to 37 s |
+
+  Six workers gave three to three and a half times, not six: the builds slow each other
+  (believed: processor and disk; no sign of one shared lock).
+- **`migrate` says the second check's time**: "migrate: the check again, with the Rust in
+  its place: took …" (`promote` the same for its one check), at a terminal only.
+  *Decided: the second check stays a full one.* It is what binds the verdict to the crate
+  where it lives: the first check built the Rust in the try's folder, the second builds it
+  in the piece's own folder, with that folder's older build files and its own lock file,
+  and the state's freshness and the recovery after a crash both read that verdict. After
+  this change it costs one warm check (about 9 s at piece 150, was 27).
+- *A test that failed once under load, fixed:* the pool's test assumed a second worker
+  thread starts before the first job fails. Its two jobs now wait for each other.
+- *Still to do, at the same builder:* where a test program's check spends its time at 150
+  pieces (51 s; the planted-bug step alone 26 s though it already compiles the callees
+  once), lists of C files compiled several at a time, and the speed measurement's own
+  one-after-another builds.
 
 **Revisit when** a run on a C program of a few hundred files has printed its times (which of
 the review's scaling points are real).
