@@ -4662,25 +4662,12 @@ fn to_the_last_recheck(a: &mut App, log: &Path) {
 }
 
 /// The check on real inputs ends: its report written (831 runs,
-/// `different` of them differing, the program run two ways as zopfli's
+/// `different` of them differing, the program run each way zopfli's
 /// features describe), its counts, its exit, the read after.
 fn inputs_end(a: &mut App, different: u64) {
-    inputs_end_in(a, different, 2);
-}
-
-/// [`inputs_end`], the program run `ways` ways (1: one way only).
-fn inputs_end_in(a: &mut App, different: u64, ways: usize) {
     let _ = with_report(a, |r| {
         r.counts.identical = 831 - different;
         r.counts.different = different;
-        if ways > 1 {
-            r.shapes.push(harness_core::inputs_check::Shape {
-                args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
-                stdout: "pipe".into(),
-                from: vec!["compress/zlib".into()],
-                one_output: None,
-            });
-        }
     });
     event(
         a,
@@ -5036,12 +5023,21 @@ fn the_run_checks_the_real_inputs_and_writes_the_program() {
 #[test]
 fn a_one_way_check_is_said_in_the_runs_closing_line() {
     let tmp = TmpDir::new("plan-fin-one-way");
-    let (mut a, log) = finishing_run("plan-fin-one-way", &tmp, RunChoice::Accept);
+    // No features stated: the check runs the program one way, its
+    // whole-program check's. Otherwise as [`finishing_run`].
+    let (mut a, log) = run_app_without_features("plan-fin-one-way", &tmp);
+    a.home = a.config.target.parent().map(Path::to_path_buf);
+    let pieces = a.plan_run_pieces();
+    assert_eq!(pieces.last().map(String::as_str), Some(MAIN));
+    a.plan_run_start(pieces, RunChoice::Accept);
+    assert!(a.plan_run.is_some(), "{}", said(&a));
+    a.plan_run.as_mut().unwrap().pieces.truncate(1);
+    accept_start(&a.config.target);
     to_the_last_recheck(&mut a, &log);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(spawned(&mut a).act, Act::CheckInputs);
     a.log_pass();
-    inputs_end_in(&mut a, 0, 1);
+    inputs_end(&mut a, 0);
     assert!(a.snapshot.inputs.one_way().is_some());
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(logged(
@@ -5197,8 +5193,7 @@ fn real_inputs_already_agreeing_go_straight_to_the_write() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(logged(
         &a,
-        "the plan run: the real inputs already agree — 831 real-input runs agree with the C, run \
-         one way only"
+        "the plan run: the real inputs already agree — 831 real-input runs agree with the C"
     ));
     let p = spawned(&mut a);
     assert_eq!(p.act, Act::WriteProgram, "no new check");
@@ -5208,8 +5203,8 @@ fn real_inputs_already_agreeing_go_straight_to_the_write() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(
         last(&a).ends_with(&format!(
-            "831 real-input runs agree with the C, run one way only. The program is written to \
-             {}: build it there with cargo build --release.",
+            "831 real-input runs agree with the C. The program is written to {}: build it there \
+             with cargo build --release.",
             shown_folder(&a)
         )),
         "{}",

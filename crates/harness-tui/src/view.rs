@@ -1095,14 +1095,14 @@ fn tree_row(app: &App, row: &Row, width: usize) -> Line<'static> {
 
 /// The colour of the Inputs row's state words: good when every run
 /// agreed, failing when one differed (or the program did not link), out of
-/// date (the colour of a row that wants a look) when it must run again or
-/// compared nothing; else the label's.
+/// date (the colour of a row that wants a look) when it must run again,
+/// has more ways to run, or compared nothing; else the label's.
 fn inputs_row_style(row: crate::inputs::Row) -> Style {
     use crate::inputs::Row;
     match row {
         Row::Agree => good(),
         Row::Differ | Row::NoLink => bad(),
-        Row::RunAgain | Row::NoneCompared => attention(),
+        Row::RunAgain | Row::MoreWays | Row::NoneCompared => attention(),
         Row::NotRun | Row::NotYet(_) => label_role(),
     }
 }

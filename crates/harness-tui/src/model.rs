@@ -771,6 +771,8 @@ impl Snapshot {
     pub fn open(target: &Path, tool: Option<&str>) -> Result<Snapshot, Error> {
         let ctx = TargetContext::open(target, tool)?;
         let ledger = Ledger::of(&ctx);
+        let features = FeatureSnapshot::load(&ctx);
+        let inputs = crate::inputs::read(&ctx, &ledger, &features);
         let mut snapshot = Snapshot {
             root: ctx.root.clone(),
             ledger_dir: ctx.ledger.clone(),
@@ -779,13 +781,13 @@ impl Snapshot {
             unrecorded: Vec::new(),
             units: Vec::new(),
             note: None,
-            features: FeatureSnapshot::load(&ctx),
+            features,
             features_now: None,
             target: ctx.config.target.clone(),
             program_name: harness_core::features::program_name(&ctx.config),
             perf: crate::perfread::PerfRead::default(),
             project_notice: harness_core::ledger::project_changed_notice(&ctx),
-            inputs: crate::inputs::read(&ctx, &ledger),
+            inputs,
             rust_program: crate::rust_program::read(&ctx),
         };
         // perf's files: the live lock holder read here (as `unit_report`

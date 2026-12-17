@@ -15,6 +15,9 @@ use harness_core::inputs_check as ic;
 /// run one way only, for want of features.
 pub const ONE_WAY_NEXT: &str = "checked one way only — state your features to check more ways";
 
+/// The step after the features describe more ways than the last check ran.
+pub const MORE_WAYS_STEP: &str = "check the real inputs again";
+
 impl App {
     /// Why Check on real inputs cannot run, with the way out; `None` when
     /// it can.
@@ -94,6 +97,7 @@ impl App {
         match read.row() {
             Row::NotRun => say(inputs::CHECK_NEXT.into(), check()),
             Row::RunAgain => say(format!("{} again", inputs::CHECK_NEXT), check()),
+            Row::MoreWays => say(self.inputs_more_ways_next().unwrap_or_default(), check()),
             Row::NotYet(NotYet::NoPiece) => Advice {
                 text: "nothing to compare yet — no piece is in Rust".into(),
                 idle: true,
@@ -146,6 +150,17 @@ impl App {
         }
     }
 
+    /// The Next step when the person's features describe more ways than the
+    /// last check ran (the row's [`Row::MoreWays`]): the fact, then the
+    /// step — `checked one way; your features now describe 25 ways — check
+    /// the real inputs again`.
+    pub fn inputs_more_ways_next(&self) -> Option<String> {
+        self.snapshot
+            .inputs
+            .more_ways_words()
+            .map(|words| format!("{words} — {MORE_WAYS_STEP}"))
+    }
+
     /// The tool row's step once every piece that can move is in Rust: the
     /// check, when it can run and its report is missing or out of date;
     /// the differences, when it is up to date and found some (Space then
@@ -164,6 +179,11 @@ impl App {
         match read.row() {
             Row::NotRun | Row::RunAgain => Some(Advice {
                 text: inputs::CHECK_NEXT.into(),
+                action: Some(Action::Act(Act::CheckInputs)),
+                ..Advice::default()
+            }),
+            Row::MoreWays => Some(Advice {
+                text: self.inputs_more_ways_next().unwrap_or_default(),
                 action: Some(Action::Act(Act::CheckInputs)),
                 ..Advice::default()
             }),

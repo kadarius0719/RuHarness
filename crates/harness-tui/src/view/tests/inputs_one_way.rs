@@ -12,7 +12,7 @@ use crate::app::{Act, App, Focus, Mode};
 use crate::inputs::{OneWay, ONE_WAY_WORD};
 use crate::spawn::ChildMsg;
 use crate::tree::Selection;
-use crate::view::tests::inputs::with_report;
+use crate::view::tests::inputs::{one_way_features, with_report};
 use crate::view::tests::{render, runs, text};
 use harness_core::inputs_check::Shape;
 use ratatui::crossterm::event::KeyCode;
@@ -33,14 +33,25 @@ fn no_features(tag: &str) -> App {
     with_report(&app_of_without_features("targets/zopfli", tag), |_| {})
 }
 
-/// zopfli with its features, the report run one way all the same.
+/// zopfli with features that run the program one way only, the report run
+/// that way.
 fn with_features_one_way(tag: &str) -> App {
-    with_report(&app_of("targets/zopfli", tag), |_| {})
+    let app = app_of("targets/zopfli", tag);
+    one_way_features(&app.config.target);
+    with_report(&app, |_| {})
 }
 
-/// zopfli, the report run two ways.
+/// zopfli's own features file, as the repository holds it.
+fn zopfli_features() -> Vec<u8> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../targets/zopfli/migration/features/features.toml");
+    std::fs::read(path).unwrap()
+}
+
+/// zopfli, the report run two ways (no features on disk now, so nothing
+/// says more ways are described).
 fn two_ways(tag: &str) -> App {
-    with_report(&app_of("targets/zopfli", tag), |r| {
+    with_report(&app_of_without_features("targets/zopfli", tag), |r| {
         r.shapes.push(Shape {
             args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
             stdout: "pipe".into(),
@@ -242,7 +253,11 @@ fn one_way_as_set_up_says_only_that() {
     );
     assert!(!all.contains("stated no features"), "{all}");
     assert!(!all.contains("state your features"), "{all}");
-    assert!(all.contains("Next: Open u-cache, "), "{all}");
+    // The Next line is the tool's (its features were just changed, so
+    // mapping them comes first), never the row's own.
+    let tool = app.next_step().unwrap().text;
+    assert!(all.contains(&format!("Next: {tool}")), "{all}");
+    assert!(!all.contains("check the real inputs again"), "{all}");
     assert_eq!(
         colour_of(&mut app, "But the program was run"),
         Some(Color::Reset)
@@ -312,43 +327,124 @@ fn the_status_line_says_no_more_than_the_row() {
 
 /// The finished tool's line after a check that ran the program one way
 /// only says so, as the row does (a fact, never more than the row); a
-/// check run several ways keeps its words. Drawn at 80 columns.
+/// check run several ways keeps its words. The line drawn at 80 columns
+/// (the View's 54).
 #[test]
 fn the_finished_line_says_the_one_way() {
-    let mut app = super::space::finished("oneway-finished");
+    let app = no_features("oneway-finished");
     assert!(app.snapshot.inputs.one_way().is_some());
-    let next = app.next_step().unwrap();
-    assert!(next.is_done(), "{next:?}");
-    assert!(
-        next.text
-            .ends_with("; 831 real-input runs agree with the C, run one way only"),
-        "{next:?}"
+    let words = app.inputs_done_words().unwrap();
+    assert_eq!(
+        words,
+        "831 real-input runs agree with the C, run one way only"
     );
-    app.select(Selection::Project);
-    let screen = text(&render(&mut app, 80, 30));
+    let line = crate::app::finished_line(crate::app::ALL_IN_RUST_WORDS, Some(&words), None);
+    let next = crate::next::Advice {
+        text: line,
+        ..Default::default()
+    };
+    let rows: Vec<String> = crate::view::next_rows(&app, &next, 54)
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
     show(
-        "the finished tool after a one-way check, 80 columns",
-        &screen,
+        "the finished line after a one-way check, 80 columns",
+        &rows.join("\n"),
     );
+    assert!(
+        rows.join(" ")
+            .contains("831 real-input runs agree with the C, run one way only"),
+        "{rows:#?}"
+    );
+    // Run several ways: as before.
+    let wide = two_ways("oneway-finished-two");
+    assert_eq!(
+        wide.inputs_done_words().unwrap(),
+        "1,662 real-input runs agree with the C"
+    );
+}
+
+/// Features stated after a check that ran the program one way: once the
+/// features on disk describe more ways than the check ran, the row reads
+/// `more ways` in the colour of a row that wants a look (never failing),
+/// its card and the Next line say the fact, then the step, and Space opens
+/// the check's own dialog. Run every way they describe, it reads all agree
+/// again. Drawn at 80 columns.
+#[test]
+fn features_stated_after_a_one_way_check_ask_for_the_check_again() {
+    let app = no_features("oneway-then-features");
+    assert_eq!(app.snapshot.inputs.one_way(), Some(OneWay::NoFeatures));
+    // The person states their features: zopfli's own file.
+    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+    let path = harness_core::features::features_path(&ledger);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, zopfli_features()).unwrap();
+    let mut app = crate::app::tests::app_of_path(&app.config.target);
+    let read = &app.snapshot.inputs;
+    assert_eq!(read.row(), crate::inputs::Row::MoreWays);
+    assert_eq!(read.one_way(), None);
+    let n = read.more_ways.unwrap();
+    assert!(n > 1, "{n}");
+    let next = format!(
+        "checked one way; your features now describe {n} ways — check the real inputs again"
+    );
+    let screen = tree_at_80(&mut app);
+    show("tree, features stated after a one-way check", &screen);
+    assert!(row_line(&screen).contains("Inputs — more ways"), "{screen}");
+    // Its state's words in the colour of a row that wants a look (the
+    // row not selected, so drawn in its own colours).
+    let buffer = render(&mut app, 80, 40);
+    let colour = (0..buffer.area.height).find_map(|y| {
+        runs(&buffer, y)
+            .into_iter()
+            .find(|r| r.text.contains("more ways"))
+            .map(|r| r.fg)
+    });
+    let attention = crate::theme::style(crate::theme::Role::Attention).fg;
+    assert_eq!(colour, Some(attention.unwrap_or(Color::Reset)));
+    assert_ne!(
+        colour,
+        crate::theme::style(crate::theme::Role::Bad).fg,
+        "never the failing colour"
+    );
+    let screen = view_at_80(&mut app);
+    show("View, features stated after a one-way check", &screen);
     let all = joined(&view_lines(&screen));
     assert!(
-        all.contains("831 real-input runs agree with the C, run one way only"),
+        all.contains(&format!("Next: C{} — press Space", &next[1..])),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!(
+            "But your features now describe {n} ways, and that check ran the program one way: \
+             check the real inputs again to run every file each way."
+        )),
+        "{all}"
+    );
+    // The card (`i`) says the state in its own words.
+    let screen = card_at_80(&mut app);
+    show("card (i), features stated after a one-way check", &screen);
+    let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains(&format!(
+            "Now checked one way; your features now describe {n} ways."
+        )),
         "{screen}"
     );
-    let mut wide = super::space::finished("oneway-finished-two");
-    wide = with_report(&wide, |r| {
-        r.shapes.push(Shape {
-            args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
-            stdout: "pipe".into(),
-            from: vec!["compress/zlib".into()],
-            one_output: None,
-        });
-    });
-    super::space::only_u001(&mut wide);
-    let next = wide.next_step().unwrap();
-    assert!(
-        next.text
-            .ends_with("; 831 real-input runs agree with the C"),
-        "{next:?}"
+    // The Next line is the row's; Space runs the check (its dialog).
+    let advice = app.inputs_advice();
+    assert_eq!(advice.text, next);
+    assert_eq!(
+        advice.action,
+        Some(crate::menu::Action::Act(Act::CheckInputs))
     );
+    app.select(Selection::Inputs);
+    app.focus = Focus::Files;
+    key(&mut app, ' ');
+    assert!(matches!(app.mode, Mode::Dialog(_)), "{:?}", app.mode);
+    code(&mut app, KeyCode::Esc);
+    // Checked every way they describe: all agree again.
+    let app = with_report(&app, |_| {});
+    assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::Agree);
+    assert_eq!(app.snapshot.inputs.more_ways, None);
 }

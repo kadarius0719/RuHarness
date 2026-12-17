@@ -15,10 +15,45 @@ fn zopfli(tag: &str) -> App {
     app_of("targets/zopfli", tag)
 }
 
+/// The zopfli features at `target` made to run the program one way only:
+/// every scenario that runs it on a file does so with `-c`, as the
+/// whole-program check does (a report run that way is then up to date
+/// with them).
+pub(crate) fn one_way_features(target: &std::path::Path) {
+    let ledger = harness_core::ledger::Ledger::new(target);
+    let path = harness_core::features::features_path(&ledger);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut out = String::new();
+    for l in text.lines() {
+        if l.starts_with("args = [") && l.contains("{input}") {
+            out.push_str("args = [\"-c\", \"{input}\"]");
+        } else {
+            out.push_str(l);
+        }
+        out.push('\n');
+    }
+    std::fs::write(&path, out).unwrap();
+}
+
+/// zopfli with features that run the program one way only.
+fn zopfli_one_way(tag: &str) -> App {
+    let app = zopfli(tag);
+    one_way_features(&app.config.target);
+    app
+}
+
 /// A report of the check over `app`'s pieces in Rust now: 831 runs, every
-/// one the same; `f` changes it before it is written. The app re-read.
+/// one the same, run each way the features on disk describe; `f` changes
+/// it before it is written. The app re-read.
 pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     let ctx = harness_core::config::TargetContext::open(&app.config.target, None).unwrap();
+    let features = harness_core::features::FeatureSnapshot::load(&ctx);
+    let scenarios = match &features {
+        harness_core::features::FeatureSnapshot::Valid { features, .. } => {
+            features.scenarios.as_slice()
+        }
+        _ => &[],
+    };
     let mut r = Report {
         schema: ic::SCHEMA_NAME.into(),
         schema_version: ic::SCHEMA_VERSION,
@@ -37,7 +72,9 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
             .collect(),
         mixed_link: None,
         run_timeout_secs: ic::RUN_TIMEOUT_SECS,
-        shapes: ic::shapes(&["-c".into()], &[]).0,
+        // The ways a check run now would run: `-c`, then each way the
+        // person's features describe (one way without features).
+        shapes: ic::shapes(&["-c".into()], scenarios).0,
         shapes_left_out: 0,
         counts: Counts {
             inputs_found: 831,
@@ -83,18 +120,18 @@ fn a_finished_programs_report_is_up_to_date() {
     std::fs::write(dir.join("src/logic.rs"), "// the program's start\n").unwrap();
     let mut app = with_report(&crate::app::tests::app_of_path(&root), |_| {});
     let ctx = harness_core::config::TargetContext::open(&root, None).unwrap();
-    let read = crate::inputs::read(&ctx, &ledger);
+    let features = harness_core::features::FeatureSnapshot::load(&ctx);
+    let read = crate::inputs::read(&ctx, &ledger, &features);
     let listed = read
         .report
         .as_ref()
         .is_some_and(|r| r.pieces.iter().any(|p| p.unit == start));
     assert!(listed, "the report lists the program's start");
     assert!(matches!(read.state, ic::State::Fresh));
-    // Run one way (its whole-program flags): every run agreed, said as
-    // one way.
-    assert_eq!(read.word(), "one way");
-    let (line, _) = row(&mut app, "— one way");
-    assert!(line.contains("Inputs — one way"), "{line}");
+    // Run every way its features describe: every run agreed.
+    assert_eq!(read.word(), "all agree");
+    let (line, _) = row(&mut app, "— all agree");
+    assert!(line.contains("Inputs — all agree"), "{line}");
 }
 
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
@@ -183,7 +220,7 @@ fn the_row_says_its_state_in_its_colour() {
     let (line, _) = row(&mut app, "— not yet");
     assert!(line.contains("Inputs — not yet"), "{line}");
     // Every run agreed, run one way: the good colour.
-    let mut app = with_report(&zopfli("in-row-agree"), |_| {});
+    let mut app = with_report(&zopfli_one_way("in-row-agree"), |_| {});
     let (line, colour) = row(&mut app, "— one way");
     assert!(line.contains("Inputs — one way"), "{line}");
     assert_eq!(colour, fg(good()));
@@ -235,7 +272,7 @@ fn the_card_in_each_state() {
     assert!(all.contains("[oracle.whole_program] args = [...]"), "{all}");
     assert!(!all.contains("Next: Check the whole program"), "{all}");
     // Every run agreed, run one way.
-    let mut app = with_report(&zopfli("in-card-agree"), |_| {});
+    let mut app = with_report(&zopfli_one_way("in-card-agree"), |_| {});
     let lines = card(&mut app);
     let all = joined(&lines);
     assert!(all.contains("831 runs (831 inputs, 1 way)."), "{all}");
@@ -246,9 +283,14 @@ fn the_card_in_each_state() {
         ),
         "{all}"
     );
-    // Nothing to do on it: the tool's step, never "Nothing to do — …
-    // — press Space" (the cold walk of 2026-12-15); checking again stays
-    // in its menu.
+    // Every run agreed, run each way the features describe. Nothing to do
+    // on it: the tool's step, never "Nothing to do — … — press Space" (the
+    // cold walk of 2026-12-15); checking again stays in its menu. (The
+    // one-way copy above changed its features, so its tool's step is to
+    // map them again.)
+    let mut app = with_report(&zopfli("in-card-agree-all"), |_| {});
+    let all = joined(&card(&mut app));
+    assert!(all.contains("831 runs (831 inputs, 5 ways)."), "{all}");
     assert!(all.contains("Next: Open u-cache, "), "{all}");
     assert!(!all.contains("Nothing to do"), "{all}");
     app.select(Selection::Inputs);
@@ -439,21 +481,20 @@ fn the_tool_rows_next_step_in_three_states() {
     key(&mut app, ' ');
     assert_eq!(app.selection, Selection::Inputs);
     assert!(!matches!(app.mode, Mode::Dialog(_) | Mode::Menu(_)));
-    // Agree: done, and says so (this report ran the program one way, and
-    // says that too, as the row does).
+    // Agree: done, and says so.
     let mut app = super::space::finished("in-tool-agree");
     let next = app.next_step().unwrap();
     assert!(next.is_done(), "{next:?}");
     assert!(
         next.text
-            .ends_with("; 831 real-input runs agree with the C, run one way only"),
+            .ends_with("; 831 real-input runs agree with the C"),
         "{next:?}"
     );
     app.select(Selection::Project);
     // The words wrap at 80 columns: read without the pane's border.
     let all = joined(&card_of_project(&mut app)).replace(" │", "");
     assert!(
-        all.contains("831 real-input runs agree with the C, run one way only"),
+        all.contains("831 real-input runs agree with the C"),
         "{all}"
     );
 }
@@ -464,7 +505,7 @@ fn the_tool_rows_next_step_in_three_states() {
 /// recorded) or found the outputs different says nothing of it.
 #[test]
 fn a_program_that_reads_no_input_is_said_on_the_card() {
-    let mut app = with_report(&zopfli("in-card-one-output"), |r| {
+    let mut app = with_report(&zopfli_one_way("in-card-one-output"), |r| {
         r.shapes[0].one_output = Some(true);
         r.counts.identical_both_error = 0;
     });
@@ -494,7 +535,7 @@ fn a_program_that_reads_no_input_is_said_on_the_card() {
         }
     }
     for one_output in [None, Some(false)] {
-        let mut app = with_report(&zopfli("in-card-not-one"), |r| {
+        let mut app = with_report(&zopfli_one_way("in-card-not-one"), |r| {
             r.shapes[0].one_output = one_output;
         });
         let all = joined(&card(&mut app));

@@ -6,6 +6,7 @@
 //! functions (`harness_core::inputs_check`) say what they already say.
 
 use harness_core::config::TargetContext;
+use harness_core::features::FeatureSnapshot;
 use harness_core::inputs_check::{self as ic, Report, State};
 use harness_core::ledger::Ledger;
 
@@ -47,6 +48,10 @@ pub struct InputsRead {
     /// The person has a features file (valid or not): without one, the
     /// check runs the program one way only, its whole-program arguments.
     pub features_stated: bool,
+    /// How many ways a check would run the program now, when the person's
+    /// features describe a way the report's check did not run
+    /// ([`more_ways`]); `None` otherwise, and whenever it cannot be told.
+    pub more_ways: Option<usize>,
 }
 
 impl Default for InputsRead {
@@ -57,6 +62,7 @@ impl Default for InputsRead {
             whole_program_on: false,
             in_rust: 0,
             features_stated: false,
+            more_ways: None,
         }
     }
 }
@@ -107,6 +113,9 @@ pub enum Row {
     NoLink,
     /// A piece's Rust changed since the report.
     RunAgain,
+    /// Up to date, every run agreed, but the person's features now
+    /// describe a way the check did not run (stated since): check again.
+    MoreWays,
 }
 
 impl Row {
@@ -119,6 +128,7 @@ impl Row {
             Row::NoneCompared => "skipped",
             Row::Differ | Row::NoLink => "differ",
             Row::RunAgain => "run again",
+            Row::MoreWays => "more ways",
         }
     }
 }
@@ -129,8 +139,9 @@ impl Row {
 /// included — once it is accepted the program as it stands is the one
 /// cargo builds, and the report lists it) so the cockpit and the command
 /// never disagree. The digests are hashed only when a report exists;
-/// without one, the pieces are counted the same way, unhashed.
-pub fn read(ctx: &TargetContext, ledger: &Ledger) -> InputsRead {
+/// without one, the pieces are counted the same way, unhashed. `features`
+/// are the person's features as this read found them ([`more_ways`]).
+pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) -> InputsRead {
     let whole_program_on = ctx.config.oracle.contains_key("whole_program");
     let report = ic::load(ledger);
     let (in_rust, state) = match &report {
@@ -144,12 +155,53 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger) -> InputsRead {
     // file" from one that cannot be used): one look, no parse.
     let features_stated =
         std::fs::symlink_metadata(harness_core::features::features_path(ledger)).is_ok();
+    let more_ways = report.as_ref().and_then(|r| more_ways(r, features));
     InputsRead {
         report,
         state,
         whole_program_on,
         in_rust,
         features_stated,
+        more_ways,
+    }
+}
+
+/// How many ways a check would run the program now, when that is more
+/// than `report`'s check ran: the ways built as the check builds them
+/// ([`ic::shapes`]) from the report's own whole-program way (its first,
+/// which every report records) and today's `features`. `Some` only when a
+/// way today is one the report did not run (same arguments, same output);
+/// `None` when every way was run, when the features cannot be used (a
+/// file with an error says its own words on the Features row), or when the
+/// report does not say its whole-program way — never "behind" on a guess.
+pub fn more_ways(report: &Report, features: &FeatureSnapshot) -> Option<usize> {
+    let FeatureSnapshot::Valid { features, .. } = features else {
+        return None;
+    };
+    let first = report
+        .shapes
+        .first()
+        .filter(|s| s.from.iter().any(|f| f == ic::WHOLE_PROGRAM_FROM))?;
+    let (last, whole_program) = first.args.split_last()?;
+    if last != harness_core::features::INPUT_ARG {
+        return None;
+    }
+    let (now, left_out) = ic::shapes(whole_program, &features.scenarios);
+    let ran = |s: &ic::Shape| {
+        report
+            .shapes
+            .iter()
+            .any(|r| r.args == s.args && r.stdout == s.stdout)
+    };
+    now.iter().any(|s| !ran(s)).then_some(now.len() + left_out)
+}
+
+/// `one way`, `3 ways`.
+fn ways_words(n: usize) -> String {
+    if n == 1 {
+        ONE_WAY_WORD.to_string()
+    } else {
+        format!("{n} ways")
     }
 }
 
@@ -195,6 +247,8 @@ impl InputsRead {
                 Row::Differ
             } else if r.counts.identical == 0 && r.counts.runs > 0 {
                 Row::NoneCompared
+            } else if self.more_ways.is_some() {
+                Row::MoreWays
             } else {
                 Row::Agree
             };
@@ -270,7 +324,20 @@ impl InputsRead {
             Row::Differ => self.fresh().map(differ_words).unwrap_or_default(),
             Row::NoLink => "the program with your Rust pieces does not link".into(),
             Row::RunAgain => "a piece's Rust changed since the last check".into(),
+            Row::MoreWays => self.more_ways_words().unwrap_or_default(),
         }
+    }
+
+    /// `checked one way; your features now describe 25 ways`: what was run
+    /// and what the features describe now, when they describe more.
+    pub fn more_ways_words(&self) -> Option<String> {
+        let now = self.more_ways?;
+        let ran = self.fresh()?.shapes.len();
+        Some(format!(
+            "checked {}; your features now describe {}",
+            ways_words(ran),
+            ways_words(now)
+        ))
     }
 }
 
@@ -436,6 +503,28 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                     ),
                     Tone::Attention,
                 ));
+            }
+        }
+        Row::MoreWays => {
+            if let (Some(r), Some(now)) = (read.fresh(), read.more_ways) {
+                out.push(line(
+                    format!("Last check: {} — {}.", cx.when, runs_words(r)),
+                    Tone::Plain,
+                ));
+                out.push(line(
+                    "The Rust program and the C program agreed on every run.",
+                    Tone::Plain,
+                ));
+                out.push(line(
+                    format!(
+                        "But your features now describe {}, and that check ran the program {}: \
+                         check the real inputs again to run every file each way.",
+                        ways_words(now),
+                        ways_words(r.shapes.len())
+                    ),
+                    Tone::Attention,
+                ));
+                out.push(own_inputs());
             }
         }
         Row::Agree | Row::NoneCompared => {
@@ -702,6 +791,7 @@ mod tests {
             Row::Differ,
             Row::NoLink,
             Row::RunAgain,
+            Row::MoreWays,
         ] {
             let label = format!("{ROW_NAME} — {}", row.word());
             assert!(label.chars().count() <= 19, "{label}");
