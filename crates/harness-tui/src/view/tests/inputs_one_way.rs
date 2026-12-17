@@ -309,3 +309,46 @@ fn the_status_line_says_no_more_than_the_row() {
         );
     }
 }
+
+/// The finished tool's line after a check that ran the program one way
+/// only says so, as the row does (a fact, never more than the row); a
+/// check run several ways keeps its words. Drawn at 80 columns.
+#[test]
+fn the_finished_line_says_the_one_way() {
+    let mut app = super::space::finished("oneway-finished");
+    assert!(app.snapshot.inputs.one_way().is_some());
+    let next = app.next_step().unwrap();
+    assert!(next.is_done(), "{next:?}");
+    assert!(
+        next.text
+            .ends_with("; 831 real-input runs agree with the C, run one way only"),
+        "{next:?}"
+    );
+    app.select(Selection::Project);
+    let screen = text(&render(&mut app, 80, 30));
+    show(
+        "the finished tool after a one-way check, 80 columns",
+        &screen,
+    );
+    let all = joined(&view_lines(&screen));
+    assert!(
+        all.contains("831 real-input runs agree with the C, run one way only"),
+        "{screen}"
+    );
+    let mut wide = super::space::finished("oneway-finished-two");
+    wide = with_report(&wide, |r| {
+        r.shapes.push(Shape {
+            args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
+            stdout: "pipe".into(),
+            from: vec!["compress/zlib".into()],
+            one_output: None,
+        });
+    });
+    super::space::only_u001(&mut wide);
+    let next = wide.next_step().unwrap();
+    assert!(
+        next.text
+            .ends_with("; 831 real-input runs agree with the C"),
+        "{next:?}"
+    );
+}

@@ -4662,11 +4662,25 @@ fn to_the_last_recheck(a: &mut App, log: &Path) {
 }
 
 /// The check on real inputs ends: its report written (831 runs,
-/// `different` of them differing), its counts, its exit, the read after.
+/// `different` of them differing, the program run two ways as zopfli's
+/// features describe), its counts, its exit, the read after.
 fn inputs_end(a: &mut App, different: u64) {
+    inputs_end_in(a, different, 2);
+}
+
+/// [`inputs_end`], the program run `ways` ways (1: one way only).
+fn inputs_end_in(a: &mut App, different: u64, ways: usize) {
     let _ = with_report(a, |r| {
         r.counts.identical = 831 - different;
         r.counts.different = different;
+        if ways > 1 {
+            r.shapes.push(harness_core::inputs_check::Shape {
+                args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
+                stdout: "pipe".into(),
+                from: vec!["compress/zlib".into()],
+                one_output: None,
+            });
+        }
     });
     event(
         a,
@@ -5015,6 +5029,47 @@ fn the_run_checks_the_real_inputs_and_writes_the_program() {
     assert!(!last(&a).contains("harness "), "{}", last(&a));
 }
 
+/// A check on real inputs that ran the program one way only: the run's
+/// line on it, its end line and its report's sentences say so with the
+/// words the Inputs row's status line uses (`, run one way only`) — a
+/// fact, on one line of the report at 80 columns.
+#[test]
+fn a_one_way_check_is_said_in_the_runs_closing_line() {
+    let tmp = TmpDir::new("plan-fin-one-way");
+    let (mut a, log) = finishing_run("plan-fin-one-way", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    a.log_pass();
+    inputs_end_in(&mut a, 0, 1);
+    assert!(a.snapshot.inputs.one_way().is_some());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(logged(
+        &a,
+        "the plan run: on real inputs, 831 real-input runs agree with the C, run one way only"
+    ));
+    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+    a.log_pass();
+    let to = beside(&a.config.target);
+    write_ends(&mut a, 0, &written_events(&to));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none(), "{}", last(&a));
+    let said = "831 real-input runs agree with the C, run one way only.";
+    assert!(last(&a).contains(said), "{}", last(&a));
+    assert_eq!(
+        record_file(&a)["ended"]["end"][0],
+        json!(said),
+        "{}",
+        record_file(&a)
+    );
+    let screen = report_drawn(&mut a);
+    show("the report after a one-way check, 80 columns", &screen);
+    assert!(
+        screen.lines().any(|l| l.contains(said)),
+        "not on one line:\n{screen}"
+    );
+}
+
 /// Some real-input runs differ: the write is never started; the end line
 /// says how many, in the failing colour; the Next step is the Inputs row's.
 #[test]
@@ -5142,7 +5197,8 @@ fn real_inputs_already_agreeing_go_straight_to_the_write() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(logged(
         &a,
-        "the plan run: the real inputs already agree — 831 real-input runs agree with the C"
+        "the plan run: the real inputs already agree — 831 real-input runs agree with the C, run \
+         one way only"
     ));
     let p = spawned(&mut a);
     assert_eq!(p.act, Act::WriteProgram, "no new check");
@@ -5152,8 +5208,8 @@ fn real_inputs_already_agreeing_go_straight_to_the_write() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(
         last(&a).ends_with(&format!(
-            "831 real-input runs agree with the C. The program is written to {}: build it there \
-             with cargo build --release.",
+            "831 real-input runs agree with the C, run one way only. The program is written to \
+             {}: build it there with cargo build --release.",
             shown_folder(&a)
         )),
         "{}",

@@ -213,7 +213,9 @@ impl App {
     }
 
     /// The finished tool's extra words when the check is up to date and
-    /// every run agreed: `831 real-input runs agree with the C`.
+    /// every run agreed: `831 real-input runs agree with the C` — and, as
+    /// the row and the status line say, `, run one way only` when the check
+    /// ran the program one way only (never more than the row).
     pub fn inputs_done_words(&self) -> Option<String> {
         let read = &self.snapshot.inputs;
         (read.row() == Row::Agree)
@@ -221,12 +223,17 @@ impl App {
             .flatten()
             .map(|r| {
                 format!(
-                    "{} real-input {} with the C",
+                    "{} real-input {} with the C{}",
                     ic::thousands(r.counts.runs),
                     if r.counts.runs == 1 {
                         "run agrees"
                     } else {
                         "runs agree"
+                    },
+                    if read.one_way().is_some() {
+                        inputs::ONE_WAY_TAIL
+                    } else {
+                        ""
                     }
                 )
             })

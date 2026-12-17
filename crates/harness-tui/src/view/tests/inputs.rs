@@ -439,19 +439,21 @@ fn the_tool_rows_next_step_in_three_states() {
     key(&mut app, ' ');
     assert_eq!(app.selection, Selection::Inputs);
     assert!(!matches!(app.mode, Mode::Dialog(_) | Mode::Menu(_)));
-    // Agree: done, and says so.
+    // Agree: done, and says so (this report ran the program one way, and
+    // says that too, as the row does).
     let mut app = super::space::finished("in-tool-agree");
     let next = app.next_step().unwrap();
     assert!(next.is_done(), "{next:?}");
     assert!(
         next.text
-            .ends_with("; 831 real-input runs agree with the C"),
+            .ends_with("; 831 real-input runs agree with the C, run one way only"),
         "{next:?}"
     );
     app.select(Selection::Project);
-    let all = joined(&card_of_project(&mut app));
+    // The words wrap at 80 columns: read without the pane's border.
+    let all = joined(&card_of_project(&mut app)).replace(" │", "");
     assert!(
-        all.contains("831 real-input runs agree with the C"),
+        all.contains("831 real-input runs agree with the C, run one way only"),
         "{all}"
     );
 }

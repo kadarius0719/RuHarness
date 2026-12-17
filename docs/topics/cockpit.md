@@ -70,7 +70,8 @@ agrees, written to ~/cmark-rust as cmark (a folder of its own, outside this proj
 only when the run holds the program's start and a folder and a name can be proposed). The status
 line says `checking on real inputs`, then `writing the Rust program`; the end line and the run's
 card add `831 real-input runs agree with the C. The program is written to ~/cmark-rust: build it
-there with cargo build --release.`, or why it was not written (`3 of 831 real-input runs differ:
+there with cargo build --release.` (`…agree with the C, run one way only.` when the check ran the
+program one way), or why it was not written (`3 of 831 real-input runs differ:
 the program was not written.`, a sample that differs, a folder refused with the way out), and
 the Next step offers what is left. While a run is offered, its
 line is the tool row's Next step even when pieces are due a re-check: the run's end takes them.
