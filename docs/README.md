@@ -44,4 +44,4 @@ built and where the truth lives now. A new document gets a row here, or it is no
 | [REPLAY-DESIGN.md](REPLAY-DESIGN.md) | history | Evidence-first replay; read its §R and §C first |
 | [PROJECT-MAP-INVESTIGATION.md](PROJECT-MAP-INVESTIGATION.md) | history | The spike behind the map, with its measurements |
 | [reviews/](reviews/) | history | Review and check records, one file each, dated; never edited |
-| [history/](history/) | history | The kickoff as it stood from 2026-10-21 to 2026-12-16 (2,634 lines), kept whole; not read at the start of a session, searched by keyword |
+| [history/](history/) | history | The kickoff as it stood from 2026-10-21 to 2026-12-16 (2,634 lines), kept whole; not read at the start of a session, searched by keyword; and [BRIEFING-NOT-BUILT.md](history/BRIEFING-NOT-BUILT.md), the briefing's designs that were never built, moved out word for word (2026-12-16) |

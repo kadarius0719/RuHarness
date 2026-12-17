@@ -2,9 +2,69 @@
 
 You are an engineering agent working on a **provider-agnostic migration harness** that incrementally converts existing codebases to Rust. **The harness itself is implemented in Rust.** Read this entire briefing before doing anything. It defines the mission, the architecture, the current phase, the engineering standards, and the rules you must follow.
 
-This brief was written before the first milestone (2026-09-17) and is kept as the spec. Where the program turned out differently, the text says so in place: real names are given, and anything the brief describes that was never built is marked **(not built)**. `docs/README.md` says what every other document is for; `docs/SCHEMAS.md` is the contract for every file and command that exists.
+This brief was written before the first milestone (2026-09-17) and is kept as the spec. Where the program turned out differently, the text says so in place: real names are given, and anything the brief describes that was never built is marked **(not built)**, and the longer never-built designs were moved, word for word, to `docs/history/BRIEFING-NOT-BUILT.md` (2026-12-16). **§0 is the program as it stands today; where §0 and a later section differ, §0 is right.** `docs/README.md` says what every other document is for; `docs/SCHEMAS.md` is the contract for every file and command that exists.
 
 ---
+
+## 0. What the program is today (2026-12-16)
+
+**What a user does, in order.** The cockpit (`harness-tui`) walks them through it; every step is
+also a `harness` command.
+
+1. **Check the computer**: `harness doctor` (the compiler, Rust, the sandbox, and who will write
+   the Rust: a model provider, the cockpit's chat, or nobody yet).
+2. **Map the project**: `harness project …` finds which C files make up which programs. A program
+   that builds as it is is accepted at once; otherwise the user says how the project is built.
+   An accepted program is a *tool*, with a ledger of its own under `migration/tools/<id>/`.
+3. **Scan and plan**: `harness scan` writes the facts, `harness plan` the pieces in dependency
+   order. A piece (a `unit` in the code) is one C file, or the files that call each other in a ring.
+4. **Each piece, leaves first**: a C test program (`harness gen-driver`), then the Rust
+   (`harness migrate`), then the judge (`harness verify`), then the accept (`harness promote`).
+   "Run the plan" in the cockpit does this for every pending piece in one go and stops at the
+   first thing only a person can decide.
+5. **`main` last**: the piece that holds the program's start.
+6. **The program works**: the person's features (`harness features`), many real inputs
+   (`harness inputs check`), the project's own tests on the Rust (`harness build`), and speed
+   against the C (`harness perf`), with a budget and "make it faster" when the Rust is slower.
+7. **`harness export`**: the program written out as a cargo workspace of its own.
+
+**Who writes the Rust.** Three ways, the same requests and the same judge (`docs/topics/models.md`):
+a model provider (`--provider anthropic` with an API key, or a profile from a providers file,
+for example a local server); the chat inside the cockpit (the person's own Claude Code, driving
+the tools of `harness-mcp`); or the hand-off (`--provider external`: the command writes a request
+file and waits, and anything may write the answer). `--provider replay` answers from recorded
+calls. In the cockpit, a piece moves only through the chat today (open with the person). A model
+writes two files of a piece, `src/logic.rs` (safe Rust) and `src/ffi.rs` (the C boundary); the
+harness itself writes `src/sys.rs` and `src/cmem.rs` where the C opens files or allocates.
+
+**What checks it.** A test program is validated against the original C before it is trusted: it
+builds, calls the piece's functions, prints the same twice, the same at `-O0` and `-O2`, is clean
+under the sanitizers, and catches most of a set of trial changes made to the C. The judge
+(`harness-oracle`, `run_verify`) then checks the Rust: its symbols, what it is allowed to touch,
+the test program on the C and on the Rust, the whole program with the Rust linked in, sanitizers
+on both sides, the boundary, and the person's features. Every check prints its seconds.
+
+**What fences it.** Every build and run of code a model wrote happens inside the macOS sandbox
+(`sandbox-exec`): no network, no home folder, writes only in its own folders. So the program is
+macOS only today; Linux is a decision not yet taken.
+
+**The eight crates**: `harness-core` (the ledger's types, the plan, the state; starts no
+process), `harness-scan`, `harness-detect`, `harness-llm` (requests, replies, providers),
+`harness-oracle` (the judge, the map, speed, export), `harness-cli` (`harness`), `harness-tui`
+(the cockpit and its chat), `harness-mcp` (the chat's tools). About 2,700 tests;
+`devtools/gates.sh` runs them all before a push, one to two hours on a busy machine.
+
+**Proven on**: liblzg, zopfli (13 files), lz4, cJSON (to the end) and cmark (33 files; all 18
+pieces on the person's project, `main` left). Nothing larger yet: how it behaves at
+a few hundred files is the open question of the week (`docs/NEXT-SESSION.md`).
+
+**What does not exist**, though later sections describe it: storage profiles and a clean-up
+command (§14.2); token budgets and `harness usage` (§16.3); routing by risk and automatic
+escalation between model tiers (§16); plugins as separate programs and `EXTENDING.md` (§13.3); a
+second source language (Phase 2); Linux; an installer (a clone and a build from source).
+
+**Where the truth is**: `docs/SCHEMAS.md` for every file and command; `docs/topics/` for one
+short page per part; `docs/README.md` for every other document and whether it is current.
 
 ## 1. Mission
 
@@ -70,15 +130,7 @@ All build/test execution happens inside the sandbox rules of §12.2.
 
 ## 5. Milestone plan (Phase 1), with its status
 
-Status on 2026-10-21: M0 to M4 are done (M0, M1 and M2 on 2026-09-17, M3 on 2026-09-19, M4 on 2026-09-23). Before M5, by the person's decision of 2026-10-20, come two pieces of engineering the milestones never named and a large program needs: past the leaf cap (a piece that calls another piece can move; docs/PROJECT-MAP-DESIGN.md §8) and the last stage, "the program works" (the program built with its Rust in place, its own tests and the person's features run on it) — docs/NEXT-SESSION.md items 2 and 3. Built since M4, outside this list: the review cockpit (`harness-tui`, a friendly wrapper with a file tree and the mouse), the chat inside the cockpit, `harness-mcp` (the harness's tools for an agent), the person's features (scenarios checked on every verify), the C-against-Rust speed measurements, the project map (a whole C project's programs, accepted as tools), and the cockpit's guided path (2026-10-18 to 2026-10-21: the whole journey from map to accepted Rust runs from the screen, with the chat doing the model work and proposing the features). DECISIONS.md's index has each one; the README's status table is the short version.
-
-- **M0 — end-to-end thread (do this first, keep it embarrassingly small):** one real C library (Zopfli or smaller), one leaf function, one binary: extract call graph → pick leaf → LLM produces Rust + `extern "C"` shim → link → differential test passes. No abstractions yet; this thread *is* the harness in embryo.
-- **M1 — ledger + fact schema:** generalize M0's ad-hoc state into `facts.jsonl` and `plan.toml` (first planned as `facts.db` and `plan.yaml`); multi-unit ordering; promote to the workspace layout of §10.1. **Includes the state-backend research spike (§14.1), completed before the schemas are frozen.**
-- **M2 — observer:** gotcha detectors + LLM triage pass.
-- **M3 — provider adapter #2:** prove agnosticism by running the same unit migration through a second model/provider with zero code changes outside the adapter and config.
-- **M4 — benchmark:** run against the TRACTOR public test corpus; record scores; scores become the regression suite for harness changes.
-- **M5 — extension proof:** implement one detector as an *external* plugin (§13.3) and document the process in `EXTENDING.md` (not written yet: it is this milestone's deliverable).
-- **M6+ — Phase 2 spike:** second language frontend; planner plans around feature seams; oracle = golden tests at an API boundary.
+M0 to M4 are done (M0, M1 and M2 on 2026-09-17, M3 on 2026-09-19, M4 on 2026-09-23). M5 (one detector as an external plugin, and `EXTENDING.md`) and M6+ (a second source language) are not built, and no session is working on them: since 2026-10-20 the work follows what a real program needs, and `docs/NEXT-SESSION.md` holds it. What was built outside the milestones is §0. The milestones as first written are in `docs/history/BRIEFING-NOT-BUILT.md`.
 
 ## 6. Gotcha taxonomy to encode as detectors (C, Phase 1)
 
@@ -109,8 +161,6 @@ Working on the harness itself (this repository): read `CLAUDE.md`, which gives t
 Working on a target (a C project being migrated):
 1. Read the target's ledger if it exists (`migration/`); resume from recorded state. If it doesn't exist, the target has not been started: scan it (or map it first, for a whole C project).
 2. Record every notable choice in the target's `migration/DECISIONS.md` (and harness-repo decisions in the harness's own `DECISIONS.md`), so future agents and humans inherit the reasoning, not just the artifacts.
-
-(When this brief was written, step 1 read "If it doesn't exist, you are at M0", and step 2 proposed M0's target, leaf function and oracle command. M0 is long done.)
 
 ---
 
@@ -187,14 +237,13 @@ The goal: a third party extends the harness **without forking core**. Three sanc
 - `PlannerStrategy` — facts + observations → ordered units. **(Not built:** the planner is plain code in `harness-core` (`planner.rs`), with no trait.)
 - `ProviderAdapter` — messages (+ optional tool schema) → response; capability metadata (context size, JSON-mode support) declared, not assumed.
 - `OracleStrategy` — unit + build context → verdict with evidence.
-The four that exist live in `harness-core` (`traits.rs`). Built-ins implement these; users add crates to the workspace implementing the same traits and register them in one place. Keep each trait's surface minimal — adding a method later is easy; removing one is a breaking change.
+The four that exist live in `harness-core` (`traits.rs`). Built-ins implement these. **(Not built:** a place where a user's own implementation is registered; a new one is wired in where the built-in is constructed.) Keep each trait's surface minimal — adding a method later is easy; removing one is a breaking change.
 
 ### 13.2 Configuration (no-code extension)
-`harness.toml` selects and parameterizes implementations: per-stage model routing, detector enable/disable and severity overrides, oracle timeouts, sandbox settings, custom test commands. Everything a user can reasonably vary without new logic lives here, validated with helpful errors. Include a `record`/`replay` mode toggle for LLM calls so pipeline development is deterministic and cheap.
+`harness.toml` holds what a user can vary without new logic, validated with helpful errors. As built: `[target]` (its files and how they compile), `[llm]` (provider, model and the reply limit `max_tokens`; `[llm.migrate]` and `[llm.driver]` set them for one stage, with the number of repairs), `[driver]` (how many trial changes a test program faces, and the share it must catch) and `[oracle]` (the judge's parameters for the target). Model servers are named in a providers file (`docs/topics/models.md`), and `--provider replay` answers from recorded calls, so pipeline development is deterministic and cheap. **(Not built:** switching detectors on or off, changing their severity, and sandbox settings.)
 
 ### 13.3 Subprocess plugins (run-time extension, no recompile)
-**(Not built:** M5 builds the first one, an external detector.)
-For users who won't recompile: external executables speaking a small JSON protocol over stdin/stdout (versioned envelope: `{schema_version, kind, payload}`). Phase 1 supports external **detectors** and **oracle checks**; frontends later. Plugins are declared in `harness.toml` with an explicit path (no auto-discovery from `$PATH`), run under the same sandbox rules as §12.2, and their output is validated against the schema before ingestion. **Do not use dynamic library loading (`dlopen`/`cdylib`)** — Rust has no stable ABI, and the crash/security surface isn't worth it; subprocess isolation is safer and language-agnostic.
+**Not built** (M5 would build the first one, an external detector). The design, external programs speaking a small JSON protocol over stdin and stdout and never a loaded library, is in `docs/history/BRIEFING-NOT-BUILT.md`.
 
 ### 13.4 Stable contracts
 The extension surface is only as good as its contracts:
@@ -205,35 +254,12 @@ The extension surface is only as good as its contracts:
 ## 14. State storage: research spike, profiles, and runtime integration
 
 ### 14.1 Research spike (subtask within M1 — time-boxed to roughly half a day)
-Before freezing the ledger schemas, survey the **current** landscape of state-persistence approaches — do not rely on training-data memory of these tools; check their present status — and record a comparison in `DECISIONS.md`. Cover at minimum:
-- **Embedded stores:** SQLite (the baseline), `redb`, the current maintenance status of `sled`; and the honest question of when a plain JSONL append-log beats a database for this workload.
-- **Git-native state:** ledger as ordinary committed files vs. git notes/refs; how ledger state behaves across branches, rebases, and merges; worktrees as the sandbox-build mechanism.
-- **Content-addressed artifact storage:** hash-keyed unit inputs/outputs for dedup, caching, and cheap GC.
-- **Agent-runtime conventions:** how Claude Code and comparable runtimes expect project state/context to be exposed (project context files, the `AGENTS.md` convention, MCP resources), so the harness cooperates with them rather than fighting them.
-
-Deliverable: chosen defaults plus rejected alternatives with reasons, in `DECISIONS.md`. Constraints: the spike cannot introduce dependencies outside §11 without the standard justification, and SQLite + flat files remain the default unless the spike demonstrates a compelling, recorded win.
+Done in M1 (DECISIONS 2026-09-17: plain committed files, TOML, no database). The spike's brief is in `docs/history/BRIEFING-NOT-BUILT.md`.
 
 ### 14.2 Storage profiles — configurable retention, not configurable truth
-**Not built:** storage profiles, `[state] profile` and `harness state gc` below do not exist; `harness state` has one command, `status` (staleness of facts, plan and verdicts). The design stands for when disk use calls for it.
+**Not built:** storage profiles, `[state] profile` and `harness state gc` do not exist (the design is in `docs/history/BRIEFING-NOT-BUILT.md`). As built: `harness state status` reports staleness (of facts, plan and verdicts), and one clean-up is automatic: when a piece is accepted, the build folders of its finished tries are deleted (2026-12-16).
 
-Define a **minimum resumable set** that every profile always keeps: `facts.jsonl`, `plan.toml`, per-unit status + interface contracts, `DECISIONS.md`, and the latest oracle verdict per unit. Storage profiles govern evidence retention *above* that floor; no configuration may drop below it, because cold-resume (§2.2) is non-negotiable.
-
-Configured in `harness.toml`:
-
-```toml
-[state]
-profile = "standard"        # minimal | standard | archival
-transcripts = "failures"    # none | failures | all
-replay_traces = false        # record/replay of LLM calls (§13.2)
-compress_artifacts = true    # zstd on retained artifacts
-size_budget_mb = 500         # warn (never silently delete) when exceeded
-```
-
-- **minimal** (constrained disk): the resumable set only; transcripts kept for failed/blocked units only; intermediates GC'd when a unit verifies; artifacts compressed.
-- **standard** (default): minimal + final artifacts per unit and full failure evidence.
-- **archival** (abundant disk): everything — full transcripts, record/replay traces of every LLM call, every attempt content-addressed. Note in docs that this doubles as an evaluation/fine-tuning dataset later, which is often worth the disk.
-
-Provide two subcommands: `harness state status` (disk usage broken down by category, budget check; as built it reports staleness instead) and `harness state gc` (**not built**) (prune to the active profile's policy; refuses to touch the resumable set; dry-run by default).
+The rule that stands whatever is built: a **minimum resumable set** is always kept — `facts.jsonl`, `plan.toml`, per-unit status and interface contracts, `DECISIONS.md`, and the latest oracle verdict per unit. No clean-up and no setting may go below it, because cold-resume (§2.2) is non-negotiable.
 
 ### 14.3 Agent-runtime integration — derived views, single source of truth
 The ledger is the only source of truth; runtime-facing files are generated *views* of it, never peers:
@@ -255,7 +281,7 @@ The state-backend spike (§14.1) is one instance of a general rule: **every majo
 
 Frontier-model tokens are the scarcest resource in this project. The harness is designed so the top tier is spent only where it changes outcomes.
 
-This section and principle 9 describe how the harness routes ITS model calls on a migration. Which model a session working on this repository gives its own helpers is not decided here: `CLAUDE.md` says it (Opus for everything handed off), and it wins.
+This section and principle 9 describe how the harness routes ITS model calls on a migration. Which model a session working on this repository gives its own helpers is not decided here: `CLAUDE.md` says it (Opus for everything handed off), and it wins. As built, nothing routes by risk and nothing escalates on its own: a target has one provider and model, or one per stage (`[llm]`, `[llm.migrate]`, `[llm.driver]`), or the ones named on the command.
 
 ### 16.1 Task tiers
 - **Tier 0 — no LLM:** scanning, graph queries, detectors, ABI checks, diffing, GC, formatting. If a script can do it, a script does it (§2.3). This is the biggest budget lever in the design.
@@ -273,17 +299,7 @@ This section and principle 9 describe how the harness routes ITS model calls on 
 
 ### 16.3 Budgets (config + ledger)
 
-**Not built:** the `[budget]` section and `harness usage` below do not exist yet (a carry-forward since M3 in DECISIONS).
-```toml
-[budget]
-per_unit_tokens = 200_000     # placeholder — calibrate from real runs
-daily_tokens   = 2_000_000    # placeholder
-warn_at        = 0.8
-on_exhausted   = "checkpoint" # checkpoint | ask | downshift
-```
-- Token usage of every LLM call is recorded in the unit record; `harness usage` reports spend by stage, tier, and unit.
-- On exhaustion: checkpoint to the ledger and exit cleanly (fully resumable), pause and ask, or downshift all routing one tier — whichever is configured, never a silent behavior change.
-- Track **frontier tokens per verified unit** as a first-class metric alongside TRACTOR scores. It should fall over time as detectors, prompts, and tiering improve; if it rises, something regressed.
+**Not built:** a `[budget]` section and `harness usage` (a carry-forward since M3). The design is in `docs/history/BRIEFING-NOT-BUILT.md`.
 
 ## 17. Development-time token discipline (building the harness itself)
 
@@ -325,4 +341,4 @@ The lasting practice of the sessions that built the harness, moved here from old
 
 ---
 
-**Summary of your operating posture:** verify everything through the oracle, keep state on disk, keep the core small and safe, treat all external input as hostile, justify every dependency, research the current landscape before building, route every call to the cheapest capable tier, and extend through the sanctioned seams — never by widening the core.
+**Summary of your operating posture:** verify everything through the oracle, keep state on disk, keep the core small and safe, treat all external input as hostile, justify every dependency, research the current landscape before building, route the harness's own model calls to the cheapest capable tier (a session's helpers follow `CLAUDE.md`), and extend through the sanctioned seams — never by widening the core.
