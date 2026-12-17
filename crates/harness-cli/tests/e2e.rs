@@ -439,6 +439,20 @@ fn full_pipeline_on_zopfli() {
     ]);
     assert_eq!(r.code, 0, "promotion run: {}\n{}", r.stdout, r.stderr);
     assert!(r.stdout.contains("promoted and verified"), "{}", r.stdout);
+    // The second check, with the Rust in its place, says its time too: once,
+    // after the first check's line.
+    let lines: Vec<&str> = r.stdout.lines().collect();
+    let first = lines
+        .iter()
+        .position(|l| l.starts_with("migrate: took "))
+        .unwrap_or_else(|| panic!("{}", r.stdout));
+    let again: Vec<usize> = (0..lines.len())
+        .filter(|i| {
+            lines[*i].starts_with("migrate: the check again, with the Rust in its place: took ")
+        })
+        .collect();
+    assert_eq!(again.len(), 1, "{}", r.stdout);
+    assert!(again[0] > first, "{}", r.stdout);
     // The automatic promotion removes the try's build folder as `promote`
     // does, and says so with migrate's own prefix.
     assert!(

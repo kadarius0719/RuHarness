@@ -360,8 +360,11 @@ pub(crate) fn recover_promotion(ctx: &TargetContext, ledger: &Ledger, unit: &Uni
 /// Promote `record`'s candidate (at `candidate`) into the unit's crate and
 /// verify it IN PLACE; nothing is persisted unless the verdict is green.
 /// The caller has taken the writer lock, run [`recover_promotion`], and
-/// established the refusals of docs/CLI-HARDENING.md §2.
+/// established the refusals of docs/CLI-HARDENING.md §2. `command` (`migrate`,
+/// `promote`) begins the line that says the check's time.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn promote_attempt(
+    command: &str,
     ctx: &TargetContext,
     ledger: &Ledger,
     oracle: &dyn OracleStrategy,
@@ -393,7 +396,17 @@ pub(crate) fn promote_attempt(
     }
     std::fs::rename(&staged, &p.crate_dir).context("swapping candidate in")?;
 
-    let in_place = oracle.verify_with(ctx, unit, features);
+    // The judge again, the Rust now in its place: its time said in its own
+    // line, as the first check's is (at a terminal only).
+    let in_place = oracle
+        .verify_timed(ctx, unit, features)
+        .map(|(verdict, times)| {
+            report::human_line(harness_core::timings::line(
+                &format!("{command}: the check again, with the Rust in its place"),
+                &times,
+            ));
+            verdict
+        });
     let verdict = match in_place {
         Ok(v) if v.green => v,
         other => {
@@ -519,7 +532,9 @@ pub(crate) fn cmd_promote(
     // §2.2).
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     crate::announce_features(&features);
-    match promote_attempt(&ctx, &ledger, oracle, unit, &record, &candidate, &features)? {
+    match promote_attempt(
+        "promote", &ctx, &ledger, oracle, unit, &record, &candidate, &features,
+    )? {
         Promotion::Verified => {
             out(format!(
                 "promote: {unit_id} attempt {attempt_id} promoted and verified — status set to \

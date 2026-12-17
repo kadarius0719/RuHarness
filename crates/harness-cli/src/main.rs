@@ -3163,6 +3163,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             return Ok(0);
         };
         match promote::promote_attempt(
+            "migrate",
             &ctx,
             &ledger,
             oracle,
