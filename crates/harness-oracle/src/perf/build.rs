@@ -386,88 +386,11 @@ fn objects_for(
 
 /// Half the cores this computer has, at least one: how many compiles the
 /// first build of the kept C program runs at once ([`pool`]).
-pub(crate) fn pool_workers() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
-}
+pub(crate) use crate::pool::workers as pool_workers;
 
-/// Run `one(0..jobs)` on `workers` threads (at least one, at most `jobs`),
-/// the jobs handed out in their order, and give the results in that order.
-/// A job that fails (`Ok(Err(words))` or `Err`) stops the hand-out; every
-/// job handed out before it still ends. What a failure gives is the first
-/// failed job's in job order — as one job after another would give it —
-/// an interrupt before anything else. One worker runs the jobs on this
-/// thread, one after another.
-pub(crate) fn pool<T: Send>(
-    jobs: usize,
-    workers: usize,
-    one: &(dyn Fn(usize) -> Result<Result<T, String>, Error> + Sync),
-) -> Result<Result<Vec<T>, String>, Error> {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    if workers <= 1 || jobs <= 1 {
-        let mut done = Vec::with_capacity(jobs);
-        for i in 0..jobs {
-            match one(i)? {
-                Ok(value) => done.push(value),
-                Err(words) => return Ok(Err(words)),
-            }
-        }
-        return Ok(Ok(done));
-    }
-    let next = AtomicUsize::new(0);
-    let stop = AtomicBool::new(false);
-    let mut results: Vec<Option<Result<Result<T, String>, Error>>> =
-        (0..jobs).map(|_| None).collect();
-    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Result<T, String>, Error>)>();
-    std::thread::scope(|scope| {
-        for _ in 0..workers.max(1).min(jobs) {
-            let tx = tx.clone();
-            let (next, stop) = (&next, &stop);
-            scope.spawn(move || loop {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= jobs {
-                    break;
-                }
-                let result = one(i);
-                if !matches!(result, Ok(Ok(_))) {
-                    stop.store(true, Ordering::SeqCst);
-                }
-                if tx.send((i, result)).is_err() {
-                    break;
-                }
-            });
-        }
-        drop(tx);
-        for (i, result) in rx {
-            results[i] = Some(result);
-        }
-    });
-    let mut done = Vec::with_capacity(jobs);
-    let mut first_failure: Option<Result<Result<Vec<T>, String>, Error>> = None;
-    for result in results.into_iter() {
-        match result {
-            Some(Ok(Ok(value))) if first_failure.is_none() => done.push(value),
-            Some(Ok(Ok(_))) | None => {}
-            Some(Err(Error::Interrupted)) => return Err(Error::Interrupted),
-            Some(Err(e)) => {
-                if first_failure.is_none() {
-                    first_failure = Some(Err(e));
-                }
-            }
-            Some(Ok(Err(words))) => {
-                if first_failure.is_none() {
-                    first_failure = Some(Ok(Err(words)));
-                }
-            }
-        }
-    }
-    match first_failure {
-        Some(failure) => failure,
-        None => Ok(Ok(done)),
-    }
-}
+/// The judge's pool, results in job order, the first failure in job order
+/// ([`crate::pool::in_order`]).
+pub(crate) use crate::pool::in_order as pool;
 
 /// `-Wl,--start-group <libs…> -Wl,--end-group`: GNU ld then searches the
 /// staticlibs again until nothing new resolves, whatever their order.

@@ -35,7 +35,6 @@ use harness_core::inputs_check::{
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// The check's build folder under the ledger's `build/`: a dotted name, so
@@ -724,39 +723,22 @@ pub(crate) fn run_all(
     progress: &mut dyn InputsProgress,
     mut take: impl FnMut(usize, Outcome),
 ) -> Result<(), Error> {
-    let next = AtomicUsize::new(0);
-    let stop = AtomicBool::new(false);
-    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Outcome, Error>)>();
     let mut failed: Option<Error> = None;
     progress.runs(0, jobs as u64);
-    std::thread::scope(|scope| {
-        for _ in 0..ic::WORKERS.min(jobs) {
-            let tx = tx.clone();
-            let (next, stop) = (&next, &stop);
-            scope.spawn(move || loop {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= jobs {
-                    break;
-                }
-                let outcome = runs.one(i);
-                if tx.send((i, outcome)).is_err() {
-                    break;
-                }
-            });
-        }
-        drop(tx);
-        let mut done = 0u64;
-        let mut said = Instant::now();
-        for (i, outcome) in rx {
+    let mut done = 0u64;
+    let mut said = Instant::now();
+    crate::pool::run(
+        jobs,
+        ic::WORKERS,
+        &|i| runs.one(i),
+        &|outcome| outcome.is_err(),
+        crate::pool::StopAt::Taken,
+        |i, outcome| {
             done += 1;
             match outcome {
                 Ok(outcome) if failed.is_none() => take(i, outcome),
                 Ok(_) => {}
                 Err(e) => {
-                    stop.store(true, Ordering::SeqCst);
                     if failed.is_none() || matches!(e, Error::Interrupted) {
                         failed = Some(e);
                     }
@@ -766,8 +748,8 @@ pub(crate) fn run_all(
                 progress.runs(done, jobs as u64);
                 said = Instant::now();
             }
-        }
-    });
+        },
+    );
     match failed {
         Some(e) => Err(e),
         None => Ok(()),

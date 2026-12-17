@@ -29,7 +29,8 @@ use harness_core::timings::{RunTimes, Stopwatch};
 use harness_core::verdict::Check;
 use harness_core::Unit;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Tools driver validation runs by name.
@@ -1378,45 +1379,23 @@ fn pool(
     jobs: usize,
     one: &(dyn Fn(usize) -> Result<Trial, Error> + Sync),
 ) -> Result<Vec<Trial>, Error> {
-    let jobs = jobs.min(count);
-    if jobs <= 1 {
-        return (0..count).map(one).collect();
-    }
-    let next = AtomicUsize::new(0);
-    let stop = AtomicBool::new(false);
-    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Trial, Error>)>();
     let mut got: Vec<Option<Trial>> = vec![None; count];
     let mut failed: Option<Error> = None;
-    std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            let tx = tx.clone();
-            let (next, stop) = (&next, &stop);
-            scope.spawn(move || loop {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= count {
-                    break;
-                }
-                if tx.send((i, one(i))).is_err() {
-                    break;
-                }
-            });
-        }
-        drop(tx);
-        for (i, result) in rx {
-            match result {
-                Ok(trial) => got[i] = Some(trial),
-                Err(e) => {
-                    stop.store(true, Ordering::SeqCst);
-                    if failed.is_none() || matches!(e, Error::Interrupted) {
-                        failed = Some(e);
-                    }
+    crate::pool::run(
+        count,
+        jobs,
+        one,
+        &|result| result.is_err(),
+        crate::pool::StopAt::Taken,
+        |i, result| match result {
+            Ok(trial) => got[i] = Some(trial),
+            Err(e) => {
+                if failed.is_none() || matches!(e, Error::Interrupted) {
+                    failed = Some(e);
                 }
             }
-        }
-    });
+        },
+    );
     if let Some(e) = failed {
         return Err(e);
     }
@@ -1754,7 +1733,11 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         let started = started.load(Ordering::SeqCst);
         assert!(started < 400, "the others went on: {started}");
 
+        // Job 0 fails only once job 1 has begun (however late its thread
+        // starts on a busy machine), so job 1 is always handed out.
+        let both = std::sync::Barrier::new(2);
         let err = pool(2, 2, &|i| {
+            both.wait();
             if i == 0 {
                 Err(Error::Invariant("first".into()))
             } else {

@@ -98,6 +98,7 @@ mod link_failure;
 mod objsyms;
 mod out_folder;
 mod perf;
+mod pool;
 mod probebuild;
 mod probecopy;
 mod program;
