@@ -278,26 +278,89 @@ pub(crate) fn inputs(
     runner: &Runner,
     plan: &Plan,
 ) -> Result<Vec<Input>, Error> {
+    inputs_with(target, runner, plan, &mut Built::default())
+}
+
+/// What one check has built of the accepted crates, by crate folder: the
+/// staticlib and its digest, or `None` for a crate refused or that does
+/// not build (linked as its C). A crate the check links twice — a piece the
+/// unit calls is also one of the program's other accepted pieces — is
+/// built once ([`inputs_with`]): nothing changes it between the two.
+#[derive(Debug, Default)]
+pub(crate) struct Built(std::collections::HashMap<PathBuf, Option<(PathBuf, String)>>);
+
+thread_local! {
+    static BUILD_JOBS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with the accepted pieces' crates built `jobs` at a time by every
+/// check on this thread (1: one after another, in the plan's order, as
+/// they always were), in place of half the cores — for tests. A test seam.
+#[doc(hidden)]
+pub fn with_build_jobs<R>(jobs: usize, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUILD_JOBS.with(|j| j.set(self.0));
+        }
+    }
+    let _restore = Restore(BUILD_JOBS.with(|j| j.replace(Some(jobs.max(1)))));
+    f()
+}
+
+/// [`inputs`], reusing what `built` holds and adding what it builds: the
+/// crates this check has not built yet are built on the judge's pool, half
+/// the cores at a time ([`with_build_jobs`] for a test), each exactly as one
+/// build after another would build it; the inputs come in the plan's
+/// order, whatever order the builds finished in.
+pub(crate) fn inputs_with(
+    target: &TargetContext,
+    runner: &Runner,
+    plan: &Plan,
+    built: &mut Built,
+) -> Result<Vec<Input>, Error> {
+    let mut to_build: Vec<(&str, &Path, &Path)> = Vec::new();
+    for p in &plan.planned {
+        if let Some((crate_dir, target_dir)) = &p.rust {
+            if !built.0.contains_key(crate_dir)
+                && !to_build
+                    .iter()
+                    .any(|(_, dir, _)| *dir == crate_dir.as_path())
+            {
+                to_build.push((&p.unit, crate_dir, target_dir));
+            }
+        }
+    }
+    let workers = BUILD_JOBS
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(crate::pool::workers);
+    let libs = crate::pool::in_order(to_build.len(), workers, &|j| {
+        let (unit, crate_dir, target_dir) = to_build[j];
+        let lib = crate::unit_crate::check_unit_crate(unit, crate_dir).and_then(|()| {
+            crate::build_staticlib(
+                runner,
+                runner.tool_profile.as_deref(),
+                crate_dir,
+                target_dir,
+            )
+        });
+        match lib {
+            Ok(lib) => Ok(Ok(Some((lib, core_deps::rust_digest(target, crate_dir))))),
+            Err(Error::Interrupted) => Err(Error::Interrupted),
+            Err(_) => Ok(Ok(None)),
+        }
+    })?;
+    // No build gives words: only an interrupt stops them, as an error.
+    let libs = libs.map_err(Error::Invariant)?;
+    for ((_, crate_dir, _), lib) in to_build.iter().zip(libs) {
+        built.0.insert(crate_dir.to_path_buf(), lib);
+    }
     let mut out = Vec::with_capacity(plan.planned.len());
     for p in &plan.planned {
-        let built = match &p.rust {
-            None => None,
-            Some((crate_dir, target_dir)) => {
-                let lib = crate::unit_crate::check_unit_crate(&p.unit, crate_dir).and_then(|()| {
-                    crate::build_staticlib(
-                        runner,
-                        runner.tool_profile.as_deref(),
-                        crate_dir,
-                        target_dir,
-                    )
-                });
-                match lib {
-                    Ok(lib) => Some((lib, core_deps::rust_digest(target, crate_dir))),
-                    Err(Error::Interrupted) => return Err(Error::Interrupted),
-                    Err(_) => None,
-                }
-            }
-        };
+        let built = p
+            .rust
+            .as_ref()
+            .and_then(|(crate_dir, _)| built.0.get(crate_dir).cloned().flatten());
         out.push(match built {
             Some((lib, digest)) => Input {
                 dependency: Dependency {

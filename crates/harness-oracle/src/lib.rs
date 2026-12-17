@@ -116,6 +116,8 @@ mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
+#[doc(hidden)]
+pub use deps::with_build_jobs;
 pub use doctor::{
     check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
     Step,
@@ -146,7 +148,6 @@ pub use validate::{
     check_in_place_timed, test_link, validate_driver, validate_driver_pinned,
     validate_driver_timed, Difference, InPlace, Pinned, TestLink,
 };
-#[doc(hidden)]
 pub use validate::{with_trial_seam, TrialSeam};
 
 /// The name of a judge's time outside its checks (reading the plan, asking
@@ -1122,12 +1123,13 @@ impl CAbiDifferential {
         // The callees as the program stands: an accepted one's Rust built
         // as the unit's own was, else its C. Recorded for freshness.
         watch.part("build the pieces it calls");
-        let dep_inputs = deps::inputs(target, &runner, &dep_plan)?;
+        let mut built = deps::Built::default();
+        let dep_inputs = deps::inputs_with(target, &runner, &dep_plan, &mut built)?;
         inputs.dependencies = deps::records(&dep_inputs);
         let dep_links = deps::link_paths(&dep_inputs);
         let others = if whole_built {
             watch.part("build the other accepted pieces");
-            deps::inputs(target, &runner, &program_plan)?
+            deps::inputs_with(target, &runner, &program_plan, &mut built)?
         } else {
             Vec::new()
         };
