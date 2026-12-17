@@ -13,7 +13,7 @@ use harness_core::inputs_check as ic;
 
 /// The Inputs row's Next step when every run agreed but the program was
 /// run one way only, for want of features.
-pub const ONE_WAY_NEXT: &str = "run one way only — state your features to run it more ways";
+pub const ONE_WAY_NEXT: &str = "checked one way only — state your features to check more ways";
 
 impl App {
     /// Why Check on real inputs cannot run, with the way out; `None` when

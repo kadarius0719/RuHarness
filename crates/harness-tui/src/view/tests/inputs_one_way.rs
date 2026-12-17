@@ -148,7 +148,7 @@ fn one_way_for_want_of_features() {
     let all = joined(&lines);
     assert!(
         all.contains(
-            "Next: Run one way only — state your features to run it more ways — press Space"
+            "Next: Checked one way only — state your features to check more ways — press Space"
         ),
         "{all}"
     );
