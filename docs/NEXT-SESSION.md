@@ -35,11 +35,10 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **Reading the state without repeated work**: BUILT by an Opus builder (500bb100 on
-   branch `worktree-agent-a5de2612fe1a467eb`, read and accepted: at 2,000 made-up pieces the
-   cockpit's reading from 10 minutes to 8 s). To do: cherry-pick, gate `q5`, push, and the
-   entry in `DECISIONS.md`.
-   **A scaling probe with no download** runs at a second builder since 20:10 (a made-up C
+2. **Reading the state without repeated work**: built (269363a4, 0c78b483; at 2,000 made-up
+   pieces the cockpit's reading from 10 minutes to 8 s), LOCAL until gate `q5` is read
+   (`target/gates/q5.log`, started 21:12; push when every line is clean).
+   **A scaling probe with no download** runs at an Opus builder since 20:10 (a made-up C
    program of 30, 150, up to 400 files with script-written test programs and Rust, the
    whole journey timed; `devtools/scale-probe/`): read its numbers before choosing more.
 3. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
@@ -50,8 +49,8 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 4. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
    matches as shared constants; one rule for "has the C changed since the scan" (two copies
    disagree today); typed messages for the three lines that matter; the tests out of
-   `view.rs` (new ones go under `view/tests/`); one worker pool for the judge's three. And
-   the briefing: a page "what the program is today", the never-built parts out.
+   `view.rs` (new ones go under `view/tests/`); one worker pool for the judge's three.
+   (The briefing's page "what the program is today" is written: its section 0.)
 5. Small, when at hand: the real-inputs check and the export take the kept all-C program.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
@@ -70,10 +69,14 @@ Left alone on purpose (the review says why): checking pieces side by side, split
   program" call a model provider directly when the chat is off? Today a person with only an
   API key is sent to a terminal (the review's first point). Do not build it before they say.
 - **Not asked yet:** "Find risky patterns" writes a file nothing later reads (review, section
-  5): take it off the menu, or put its findings on the piece's card?
+  5): take it off the menu, or put its findings on the piece's card? Should "Run the plan?"
+  name the chat's model and its likely cost, and offer a cheaper one (a cmark run spent
+  $81.77 unannounced)? Does the README's animation play on GitHub (never checked)? The PHP
+  trial's image (1.53 GB) and downloads are still on the machine: theirs to remove.
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
   never while a run is live): pull and reinstall; the Speed measurement with the hard input;
-  "Make it faster" on `u-scanners`; then `u-main`, real inputs, write the program. The exact
+  "Make it faster" on `u-scanners`; wrong-use scenarios proposed through the chat (so the
+  error messages are judged); then `u-main`, real inputs, write the program. The exact
   commands: the history file, "THE STEPS TO GIVE THEM" and "THE PERSON'S OWN LAST STEPS".
 
 ## Open items (dated; at most 20)
@@ -89,10 +92,10 @@ Left alone on purpose (the review says why): checking pieces side by side, split
    before it (values the caller allocated): not looked into.
 4. 2026-12-16. In the cmark scratch copy 18 of 23 tries record `claude-fable-5-2`: the
    cockpit's chat (allowed), or hand-offs answered against the Opus rule? Look.
-5. 2026-12-16. The ideas never taken (from rust-anything, the editors, the Messages API port,
-   the review page and run record of "Do it All") sit in the history file: sort them into one
-   `docs/IDEAS.md`, each checked against the code, and re-check its "Small open items" list
-   (eleven, last checked 2026-10-18).
+5. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted (checked by key words
+   only). The three that matter most to a stranger: say the model and the likely cost before
+   a run; the card says how much a test program proved and how much `unsafe` the Rust holds;
+   the real-inputs card says "all agree" after one way only when there is no features file.
 6. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
     session's to design (what cJSON showed it takes: history file, "STILL TO DESIGN").
 7. 2026-12-15. The revision dialog floats one column inside the frame: a letter of the view
@@ -122,8 +125,8 @@ Left alone on purpose (the review says why): checking pieces side by side, split
 
 ## Working here
 
-- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; 30 to 60
-  minutes for all six crates; in the background, under `nice`; never two at once in one
+- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; one to two
+  hours for all six crates; in the background, under `nice`; never two at once in one
   checkout; read every line before pushing). Timed tests that fail under load or across a
   laptop sleep are re-run alone before they count: tui `chat_e2e`,
   `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`; core

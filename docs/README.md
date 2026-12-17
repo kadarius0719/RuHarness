@@ -36,6 +36,7 @@ built and where the truth lives now. A new document gets a row here, or it is no
 | [AGENT-BRIEFING.md](AGENT-BRIEFING.md) | current | The mission, the architecture, the engineering standards |
 | [NEXT-SESSION.md](NEXT-SESSION.md) | current | Where things stand, the work in order, what waits on the person, the open items: one page, at most 150 lines |
 | [../DECISIONS.md](../DECISIONS.md) | current | The engineering log, newest last: what was decided and why |
+| [IDEAS.md](IDEAS.md) | current | Ideas and known gaps sorted out of the old kickoff (2026-12-16): not a plan, not read at the start; a session picks from it only when the kickoff says so |
 | **History** | | |
 | [TUI-DESIGN.md](TUI-DESIGN.md) | history | The first cockpit; §2 and §4 still describe its engine |
 | [M4-DESIGN.md](M4-DESIGN.md) | history | The TRACTOR benchmark and driver generation; reference: SCHEMAS "M4 additions" |

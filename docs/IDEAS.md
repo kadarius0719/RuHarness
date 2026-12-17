@@ -1,0 +1,140 @@
+# Ideas, sorted out of the old kickoff on 2026-12-16
+
+The ideas, known gaps and open questions of `docs/history/KICKOFF-2026-10-21-to-2026-12-16.md`,
+each checked against the code by its key words only (a search, not a reading or a run). Nothing
+here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` says so.
+
+## The user's path, from a new program to the finished folder
+
+- Before a plan run, say which model will answer and roughly what it will cost, and offer a
+  cheaper one: the third cmark run spent $81.77 on Fable unannounced. (history line 1441)
+- A review step before a run: the choices only the owner can make, asked in rounds with a
+  recommended answer each, the rough cost, a forecast of the result. (history line 2536)
+- `harness setup`: register harness-mcp and a skill with the person's own Claude Code, so any
+  session can drive a migration; the owner chose to wait on it. (history line 717)
+- "Open in my editor" on every file row (VS Code, Zed or `$EDITOR`, at the line): the `vi`
+  fallback traps a newcomer. Reading is free; changing goes through the judge. (history line 696)
+- `harness answer <piece> <file>`: wrap a plain file into the hand-off's envelope; its shape is
+  for the owner to decide. (history line 128)
+- Learn the program's real name from the build system: the tool is `t-src-main` and the export
+  must ask for `--name`. (history line 1644)
+- The real-inputs card should say when it ran one way only for lack of a features file, offer
+  "Propose features", and estimate the time left. (history line 1567)
+- The chat copies the project's own test inputs into the tool's inputs folder (a chat tool
+  with limits, the owner confirming); a difference found becomes a scenario. (history line 2421)
+- Rust that reads like Rust: an "Improve" ask on a done piece, a steered try toward idiomatic,
+  safer code, the chat saying what it changed and why. (history line 434)
+- A real stranger's first hour, the first-hour page redone, and a real build identity
+  (`--version`): the check-up tells builds apart by file dates. (history line 2474, 1711)
+
+## The cockpit's screens
+
+- A second "Drop …?" dialog opens a second after a drop when Space is pressed again.
+  (history line 1557)
+- A try an earlier chat left reads "waiting for your answer"; better "ask the chat to finish
+  it" (the same ask resumes it), and a run could take such a piece. (history line 1524)
+- The Details pane shows records of unknown kinds as raw lines (`[export] {…}`).
+  (history line 1698)
+- A run's end line should lead with its outcome (cut at 80 columns); a stopped run's report
+  repeats the whole stop line in its head. (history line 1726, 2491)
+- "Step 3 of 8: Accept program" beside an accepted tool; with the chat off a piece's menu
+  leads with something else; a finished copy counts programs unlike a fresh map.
+  (history line 2043, 2353)
+- The screen for an accepted piece a re-check turns red has never been seen. (history line 359)
+- A card sentence for a piece that only needs another to link; while a run is paused, the
+  owner's own acts refused in the run's words. (history line 2493)
+- The tool's screen keeps prose where the project view has a card; "run the project's own
+  build once" does not say how. (history line 93, 1037)
+
+## What a model is given
+
+- A catalogue of awkward inputs by parameter type (NULL, zero lengths, type edges, NaN, -0,
+  non-ASCII) in the test-program request, the judge checking each is reached. (history line 452)
+- A rules file per project, approved by the owner and read into every request, so a second
+  piece does not hit the first piece's wall. (history line 760)
+- May a test program call the functions of pieces its piece is linked with, to build inputs?
+  Six cmark turns were lost to that rule. A design question. (history line 1505)
+- Sentences still missing: a piece that is all pointer work on a linked tree; two
+  state-changing calls in one `printf`; what to pass for a `FILE *`. (history line 1255)
+- With an API provider, ask for the rest of a reply cut at the limit (designed, not built);
+  a repair answered as edits instead of both files again. (history line 1843)
+- A piece too large for one chat's memory, when its summary does not help. (history line 2495)
+- Tables the tool carries: strings and arrays of structs; a table in an include-guarded
+  header. (history line 1422, 1542)
+- File pieces: a macro hiding a file call; a piece that only reads stdin or exits; a `FILE *`
+  across the boundary; the stream names never run on Linux. (history line 266, 1466)
+
+## The judge and what it cannot see
+
+- Say where, not at which byte: name the first labelled line that differs, to the model and on
+  the card. (history line 756)
+- The card says how many planted mistakes the test program caught, not only "ready", and
+  which lines of the C it reached (coverage). (history line 607, 534)
+- Before Accept, count what the compiler cannot check (unsafe in `ffi.rs`, helpers turning
+  numbers into references); only kept memory and per-thread state are noted. (history line 776)
+- No panic in a function whose C returns an error code unless marked why; every error return
+  of the C reached by some case. (history line 458)
+- A known-differences file: a deliberate difference with its exact result and reason, never an
+  input excluded silently. (history line 548)
+- A self-test planting cheating Rust (answers written into the code, an empty port) for the
+  named check to refuse; a second model reading for shortcuts. (history line 594, 764)
+- One fingerprint per failure ("the same failure as try 2"); stop on lack of progress, not on a
+  count of repairs. (history line 790, 544)
+- Run twice and sort the noise (times, ids, order) for output that holds timings: why the
+  benchmark piece stayed C. (history line 463, 223)
+- A foreign static's type and size are not checked against the C. (history line 2501)
+- Should the run flags enter what makes a verdict out of date? (history line 1756)
+
+## Speed
+
+- The earlier figure kept across a restart, "no clear gain", the C's quietest reading, a try
+  measured before it is accepted; "put it back in C", its own design. (history line 425)
+- Say when a workload does not run a piece; time a fast program under the 64 MiB input cap.
+  (history line 361)
+- Link-time optimisation on a slow piece's crate, a lever with no model call. (history line 591)
+- Pieces in parallel in a plan run. (history line 2472)
+
+## Larger programs, and beyond C
+
+- Remove the C seam between neighbouring pieces that are both Rust. (history line 795, 2470)
+- A risk list per piece (static helpers, debug-only `#if`, inline assembly, bitfields, packed
+  layouts) and a plan page with "Start here". (history line 512, 567)
+- One numbering and one set of names across cockpit, commands, chat tools and docs, kept in
+  step by a test. (history line 509, 565)
+- Editors: a native extension only when users ask; an "optimise" mode (Rust against faster
+  Rust); a "learn" mode. (history line 719)
+
+## The project's own tests, tools and documents
+
+- Bring the bench's records up to this computer: case 017 and `colourblind_lib` replay
+  differently, and the replay reads "INCOMPARABLE" since the compiler update. (history line 2482)
+- The launcher timing test `stale_launchers_go_but_never_one_in_use` flakes. (history line 1156)
+- A failed read right after an Accept counts the piece as left red in a run. (history line 1159)
+- `uses_functions` is proved on a fixture only. (history line 1260)
+- An accepted stream piece with an older test program reads "done" until a re-check refuses
+  it; `fmemopen` under strict C99 on Linux. (history line 1463)
+- No warning on the command line before Scan or Refresh while a question is open; a repair's
+  request is found by time, not by a key. (history line 680, 686)
+- The old "small open items", ten still true by keyword (ask-prompt field order, re-linking at
+  accept, the map's read allow-list, include hashing, scanner tree walks, …). (history line 2587)
+- Pages: what the judge cannot catch; which stages are proved on real code; pitfalls to hand
+  every brief; the exported README in the new style. (history line 490, 552, 555, 1903)
+- Two more possible faults in lz4's C, unverified: a file name shorter than its suffix, a
+  suffix over 19 characters (`…MultipleFilenames`). (history line 239)
+
+## Already in the kickoff
+
+- A provider called directly with the chat off; licence texts; "macOS only": Waiting on the person.
+- A resumed hand-off judging an earlier turn again: open item 13.
+- The project's own tests on the Rust, the finish line a library needs: open item 6.
+- The map and C++ tests, and a "0 passed" run: open item 8.
+- The build trial not kept, greyed items, the check-up's MISSING lines, one install: item 9.
+- The status line after Scan and Refresh; `plan` naming a blocked piece: open item 10.
+- lz4's `LZ4F_compressBegin`: item 11. "Review the chat's answer": item 12.
+- The revision dialog one column off: item 7. The memory module's first lines: item 2.
+- A trial change caught on one run only: item 14. Linux: item 17.
+- One worker pool, shared sentences, one "has the C changed" rule: Next, step 4.
+- The kept C program for the real-inputs check and the export: Next, step 5.
+
+About 60 more were built since they were written (the decisions of their dates say where) and
+about 10 dropped (the PHP trial, and what the old text itself turned down).
