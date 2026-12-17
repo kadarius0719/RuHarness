@@ -7010,5 +7010,40 @@ line read as drawn at 80 columns):
 program" should call a model provider directly when the chat is off. Today they need the
 chat; a person with only an API key is sent to a terminal.
 
+**Two changes to the judge's speed, the same day** (each read before it was merged):
+
+- **A test program's trial changes run several at a time** (`pool`, `settle` in
+  `harness-oracle/src/validate.rs`): half the cores at most, `RUHARNESS_TRIAL_JOBS=<n>` for
+  one run (1 is the old order of work). Results are gathered by index, and the stored
+  validation is the same bytes with one worker and with many (a test compares the files).
+  *The rule that keeps the gate honest:* among others, a trial change the test program does
+  NOT catch can pass the 10-second limit only because the machine is busy, and would count
+  as caught. So a run that ended by the time limit among others is run once more alone,
+  and only that run counts; another output, a crash or an exit is final at once. zopfli,
+  one piece: the step from 4.8 s to 1.4 s, a whole validation from 6.1 s to 2.7 s.
+- **The project's all-C program is built once and kept** (`harness-oracle/src/kept_c.rs`;
+  `migration/build/.c-program/<key>/`). Before, every check of every piece compiled every C
+  file of the program again, one after another, and deleted the parts. *What the builder
+  found:* no existing fingerprint covered the whole program's C; a change elsewhere was
+  noticed only because everything was rebuilt. *The key now:* every file of the project
+  outside `.git/` and `migration/` by path and bytes, every compile's and the link's
+  arguments, the compiler's full version text, the tools' PATH and working folder, the
+  sandbox mode. The marker, written last, lists each kept part and every file the compiles
+  read as the compiler itself lists them (system headers too), each with its digest, and
+  all are hashed again before reuse; anything off is a rebuild from nothing. *Kept only
+  under the sandbox:* there, code a model wrote can write nothing but its run's own
+  temporary folder; without the sandbox nothing is kept. The tool's own process moves the
+  result into place, so no child ever writes the kept folder. The program with the Rust in
+  it takes copies of the kept parts under its own names, so its messages and the verdict
+  are the same bytes cold and warm (tested, with a changed C file and a changed header).
+  The first build compiles on half the cores. zopfli (13 files): the check from 1.3 s to
+  0.9 s; the gain grows with the program. *Not wired yet, same compile:* the real-inputs
+  check and the export. *Left alone on purpose:* the speed measurement (what it measures
+  must not change). *Known cost:* every project file is read at each check (40 ms on
+  zopfli; a timed part, "look for the kept C program", so a large program will show it).
+
+**Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
+runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
+
 **Revisit when** a run on a C program of a few hundred files has printed its times (which of
 the review's scaling points are real).
