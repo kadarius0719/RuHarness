@@ -9,9 +9,11 @@ use harness_core::driver::DriverValidation;
 use harness_core::facts::FileRecord;
 use harness_core::{Facts, TargetContext, Unit};
 use harness_oracle::{
-    check_in_place_timed, validate_driver, validate_driver_pinned, Difference, InPlace,
+    check_in_place_timed, validate_driver, validate_driver_pinned, validate_driver_timed,
+    with_trial_seam, Difference, InPlace, TrialSeam,
 };
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Two symbols; a file-scope table; every operator class the gate needs.
 const UNIT_C: &str = "#include \"unit.h\"\n\
@@ -651,5 +653,162 @@ fn the_output_and_the_object_are_compared_with_the_pinned_run() {
         write(&dest, &driver);
         let (found, _) = check_in_place_timed(&target, &unit, &dest, &v, &good).expect("it runs");
         assert_eq!(found, InPlace::Differs(difference), "{driver}");
+    }
+}
+
+/// A test program too weak for the gate: several trial changes survive it,
+/// the same ones every run. (The synthetic unit's one read past an array,
+/// `i <= 4`, reads the program's constant data beside the table, the same
+/// bytes on every run — unlike zopfli's `BoundaryPMFinal`, whose catch
+/// changes from run to run; and this program never reaches it: `x` is 0.)
+const WEAK_DRIVER: &str = "#include <stdio.h>\n#include \"unit.h\"\n\
+int main(void) {\n\
+  printf(\"%d %d\\n\", unit_score(0, 0), unit_twice(3));\n\
+  return 0;\n\
+}\n";
+
+/// The trial changes' settings of a test: `jobs` at a time, the limit of
+/// a run among others and of a run alone.
+fn seam(jobs: usize, in_pool: Duration, alone: Duration) -> TrialSeam {
+    TrialSeam {
+        jobs,
+        limit_in_pool: in_pool,
+        limit_alone: alone,
+    }
+}
+
+/// The trial changes' own time limit.
+const TEN_SECONDS: Duration = Duration::from_secs(10);
+
+/// `driver` validated as a candidate under `seam`: the record as
+/// `gen-driver` stores it (its bytes), the record and its times.
+fn stored_under(
+    root: &Path,
+    target: &TargetContext,
+    unit: &Unit,
+    driver: &str,
+    seam: TrialSeam,
+) -> (String, DriverValidation, harness_core::timings::RunTimes) {
+    let path = root.join(CANDIDATE);
+    write(&path, driver);
+    let (v, times) = with_trial_seam(seam, || validate_driver_timed(target, unit, &path))
+        .expect("validation runs");
+    let stored = root.join("stored.json");
+    v.store(&stored).unwrap();
+    (std::fs::read_to_string(&stored).unwrap(), v, times)
+}
+
+/// The parts of the `mutation` step's time.
+fn mutation_parts(times: &harness_core::timings::RunTimes) -> Vec<String> {
+    times
+        .checks
+        .iter()
+        .find(|c| c.name == "mutation")
+        .expect("mutation timed")
+        .parts
+        .iter()
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+/// The stored record does not depend on how many trial changes run at a
+/// time: one after another and four at a time store the same bytes — for a
+/// test program that passes and for one whose survivors are listed.
+#[test]
+fn the_record_is_the_same_bytes_with_one_worker_and_with_many() {
+    let tmp = TempDir::new("dv-trial-jobs");
+    let (target, unit) = score_target(tmp.path());
+    for (driver, green) in [(GOOD_DRIVER, true), (WEAK_DRIVER, false)] {
+        let (one, v, times) = stored_under(
+            tmp.path(),
+            &target,
+            &unit,
+            driver,
+            seam(1, TEN_SECONDS, TEN_SECONDS),
+        );
+        assert_eq!(v.green, green, "{}", describe(&v));
+        let stats = v.mutation.as_ref().expect("mutation ran");
+        assert!(stats.compiled >= 20, "{stats:?}");
+        assert_eq!(
+            mutation_parts(&times),
+            [
+                "compile the original C once",
+                "the trial changes, 1 at a time"
+            ]
+        );
+        if !green {
+            assert!(stats.survivors.len() >= 3, "{stats:?}");
+        }
+        let (many, v, times) = stored_under(
+            tmp.path(),
+            &target,
+            &unit,
+            driver,
+            seam(4, TEN_SECONDS, TEN_SECONDS),
+        );
+        assert_eq!(one, many, "{}", describe(&v));
+        assert_eq!(
+            mutation_parts(&times),
+            [
+                "compile the original C once",
+                "the trial changes, 4 at a time"
+            ]
+        );
+    }
+}
+
+/// Among others, a trial change whose run passed the time limit is run
+/// again alone, and only that run counts. Every run in the pool is given
+/// no time at all here, so every one times out there: run alone with the
+/// real limit, the survivors finish as the original did and are NOT
+/// caught — the record is byte for byte the one-at-a-time record. Given no
+/// time alone either, every one times out twice and is caught. One at a
+/// time, a time-out is a catch and nothing is run again.
+#[test]
+fn a_time_out_among_others_counts_only_as_its_run_alone_says() {
+    let tmp = TempDir::new("dv-trial-alone");
+    let (target, unit) = score_target(tmp.path());
+    let none = Duration::ZERO;
+    let (one, _, _) = stored_under(
+        tmp.path(),
+        &target,
+        &unit,
+        WEAK_DRIVER,
+        seam(1, TEN_SECONDS, TEN_SECONDS),
+    );
+    let (again, v, times) = stored_under(
+        tmp.path(),
+        &target,
+        &unit,
+        WEAK_DRIVER,
+        seam(4, none, TEN_SECONDS),
+    );
+    assert_eq!(one, again, "{}", describe(&v));
+    assert!(!v.mutation.as_ref().unwrap().survivors.is_empty());
+    assert_eq!(
+        mutation_parts(&times),
+        [
+            "compile the original C once",
+            "the trial changes, 4 at a time",
+            "the time-outs again, alone"
+        ]
+    );
+    for (jobs, in_pool) in [(4, none), (1, TEN_SECONDS)] {
+        let (_, v, times) = stored_under(
+            tmp.path(),
+            &target,
+            &unit,
+            WEAK_DRIVER,
+            seam(jobs, in_pool, none),
+        );
+        let stats = v.mutation.as_ref().expect("mutation ran");
+        assert!(stats.compiled >= 20, "{stats:?}");
+        assert_eq!(stats.killed, stats.compiled, "{jobs}: {stats:?}");
+        assert!(stats.survivors.is_empty(), "{jobs}: {stats:?}");
+        assert_eq!(
+            mutation_parts(&times).len(),
+            if jobs > 1 { 3 } else { 2 },
+            "{jobs}: {times:?}"
+        );
     }
 }

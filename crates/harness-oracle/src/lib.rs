@@ -144,6 +144,8 @@ pub use validate::{
     check_in_place_timed, test_link, validate_driver, validate_driver_pinned,
     validate_driver_timed, Difference, InPlace, Pinned, TestLink,
 };
+#[doc(hidden)]
+pub use validate::{with_trial_seam, TrialSeam};
 
 /// The name of a judge's time outside its checks (reading the plan, asking
 /// the tools their versions, digesting what is tested, building the pieces

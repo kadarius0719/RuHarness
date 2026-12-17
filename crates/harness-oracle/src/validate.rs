@@ -29,6 +29,7 @@ use harness_core::timings::{RunTimes, Stopwatch};
 use harness_core::verdict::Check;
 use harness_core::Unit;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Tools driver validation runs by name.
@@ -64,6 +65,56 @@ const MAX_DRIVER_OUTPUT: usize = 256 * 1024;
 const MUTANT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Slowest allowed run of the original driver: a third of [`MUTANT_TIMEOUT`].
 const MAX_DRIVER_RUN: Duration = Duration::from_secs(3);
+
+/// Sets, for one run, how many trial changes are built and run at a time
+/// (`RUHARNESS_TRIAL_JOBS=<n>`; 1 runs them one after another, as they
+/// always ran). A value that is not a whole number of at least 1 is
+/// ignored.
+const TRIAL_JOBS_VAR: &str = "RUHARNESS_TRIAL_JOBS";
+
+/// How many trial changes run at a time, of `count`: `set` (the value of
+/// [`TRIAL_JOBS_VAR`]) when it reads as a whole number of at least 1, else
+/// half of `cores` (at least 1; the default of `harness bench`'s jobs);
+/// never more than `count`, never fewer than 1.
+fn trial_jobs(count: usize, set: Option<&str>, cores: Option<usize>) -> usize {
+    set.and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or_else(|| cores.map_or(1, |n| n / 2))
+        .min(count)
+        .max(1)
+}
+
+/// A test's own settings for the trial changes ([`with_trial_seam`]).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrialSeam {
+    /// How many at a time (still never more than there are).
+    pub jobs: usize,
+    /// The time limit of a run among others (with more than one at a time).
+    pub limit_in_pool: Duration,
+    /// The time limit of a run alone (one at a time, or a time-out's
+    /// second run).
+    pub limit_alone: Duration,
+}
+
+thread_local! {
+    static TRIAL_SEAM: std::cell::Cell<Option<TrialSeam>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with `seam` as the trial changes' settings of every validation
+/// on this thread, in place of [`TRIAL_JOBS_VAR`], the cores and
+/// [`MUTANT_TIMEOUT`] — for tests. A test seam.
+#[doc(hidden)]
+pub fn with_trial_seam<R>(seam: TrialSeam, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<TrialSeam>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TRIAL_SEAM.with(|s| s.set(self.0));
+        }
+    }
+    let _restore = Restore(TRIAL_SEAM.with(|s| s.replace(Some(seam))));
+    f()
+}
 
 /// Validate `driver` (a path inside the target root — the promoted
 /// `units/<id>/driver.c` or an attempt's `candidate/driver.c`) against the
@@ -1105,12 +1156,36 @@ impl Ctx<'_> {
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         let sampled = sample_mutants(&all, &self.unit.symbols, max);
 
-        let mutant_runner = Runner {
-            timeout: MUTANT_TIMEOUT,
+        let seam = TRIAL_SEAM.with(std::cell::Cell::get);
+        let jobs = match seam {
+            Some(seam) => seam.jobs.min(sampled.len()).max(1),
+            None => trial_jobs(
+                sampled.len(),
+                std::env::var(TRIAL_JOBS_VAR).ok().as_deref(),
+                std::thread::available_parallelism()
+                    .ok()
+                    .map(std::num::NonZeroUsize::get),
+            ),
+        };
+        let (limit_in_pool, limit_alone) = seam.map_or((MUTANT_TIMEOUT, MUTANT_TIMEOUT), |s| {
+            (s.limit_in_pool, s.limit_alone)
+        });
+        // A run among others has the pool's limit; one at a time, every run
+        // is alone.
+        let pool_runner = Runner {
+            timeout: if jobs > 1 { limit_in_pool } else { limit_alone },
             ..self.runner.clone()
         };
         let confined = Confinement {
-            runner: &mutant_runner,
+            runner: &pool_runner,
+            ..self.confined
+        };
+        let alone_runner = Runner {
+            timeout: limit_alone,
+            ..self.runner.clone()
+        };
+        let confined_alone = Confinement {
+            runner: &alone_runner,
             ..self.confined
         };
         // Trivial Compiler Equivalence: every original unit file compiled
@@ -1160,23 +1235,39 @@ impl Ctx<'_> {
                 ))
             })?;
         dep_objects.push(by_line_obj);
-        let mut results = Vec::with_capacity(sampled.len());
-        for (index, mutant) in sampled.into_iter().enumerate() {
-            let outcome = self.run_mutant(
+        // The trial changes, `jobs` at a time: each builds, compares, links
+        // and runs in its own `dv/mut-N/` and its own run folder; what they
+        // share is read only. One stretch of the step: the workers' own
+        // times overlap, so they are never added up into parts.
+        watch.part(&format!("the trial changes, {jobs} at a time"));
+        let trials = pool(sampled.len(), jobs, &|index| {
+            self.run_mutant(
                 index,
-                &mutant,
+                &sampled[index],
                 driver_obj,
                 pinned,
                 &confined,
                 &originals,
                 &dep_objects,
-                watch,
-            )?;
-            results.push((mutant, outcome));
+            )
+        })?;
+        if jobs > 1 && trials.iter().any(|t| matches!(t, Trial::TimedOut(_))) {
+            watch.part("the time-outs again, alone");
         }
+        let outcomes = settle(trials, jobs, |bin| {
+            let run = confined_alone.run_driver(bin)?;
+            Ok(match judge_run(run, pinned, bin) {
+                Trial::Done(outcome) => outcome,
+                Trial::TimedOut(_) => MutantOutcome::Killed,
+            })
+        })?;
+        let results: Vec<_> = sampled.into_iter().zip(outcomes).collect();
         evaluate_mutation(sites, &results, &self.unit.symbols, policy)
     }
 
+    /// Build trial change `index` (`mutant`) in `dv/mut-<index>/`, compare
+    /// its object with the original's, link it with the test program's
+    /// object, and run it under `confined`.
     #[allow(clippy::too_many_arguments)]
     fn run_mutant(
         &self,
@@ -1187,9 +1278,7 @@ impl Ctx<'_> {
         confined: &Confinement<'_>,
         originals: &[Original],
         dep_objects: &[PathBuf],
-        watch: &mut Stopwatch,
-    ) -> Result<MutantOutcome, Error> {
-        watch.part("build the trial changes");
+    ) -> Result<Trial, Error> {
         let (_, original) = self
             .unit_c
             .iter()
@@ -1214,14 +1303,14 @@ impl Ctx<'_> {
         // original's neighbours: its original directory is searched first.
         let includes = self.mutant_includes(original)?;
         let Some(mutant_obj) = self.compile_object_with(&mutated_path, &dir, &includes)? else {
-            return Ok(MutantOutcome::NotCompiled);
+            return Ok(Trial::Done(MutantOutcome::NotCompiled));
         };
         let obj_bytes = std::fs::read(&mutant_obj).map_err(|e| Error::io(&mutant_obj, e))?;
         if originals
             .iter()
             .any(|o| o.rel == mutant.file && o.bytes == obj_bytes)
         {
-            return Ok(MutantOutcome::Equivalent);
+            return Ok(Trial::Done(MutantOutcome::Equivalent));
         }
         // One link: the driver's object, the mutant's, and the other unit
         // files' objects, each compiled once with its own arguments.
@@ -1247,21 +1336,126 @@ impl Ctx<'_> {
             },
         )?;
         if built.is_err() {
-            return Ok(MutantOutcome::NotCompiled);
+            return Ok(Trial::Done(MutantOutcome::NotCompiled));
         }
-        // It survives only by printing what the original printed AND
-        // leaving the same files, times aside.
-        watch.part("run the trial changes");
-        Ok(match confined.run_driver(&bin)? {
-            Ok(run) if run.out == pinned.out && run.left.same_but_time(&pinned.left) => {
-                MutantOutcome::Survived
-            }
-            Ok(_)
-            | Err(RunFailure::Failed(_))
-            | Err(RunFailure::Exited { .. })
-            | Err(RunFailure::TimedOut { .. }) => MutantOutcome::Killed,
-        })
+        Ok(judge_run(confined.run_driver(&bin)?, pinned, &bin))
     }
+}
+
+/// How one trial change came out among the others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Trial {
+    /// Its outcome, final.
+    Done(MutantOutcome),
+    /// Its run (the program at this path) ended by the time limit.
+    TimedOut(PathBuf),
+}
+
+/// What the run of the trial change's program `bin` says: it survives only
+/// by printing what the original printed AND leaving the same files, times
+/// aside; any other output, a crash or a non-zero exit catches it; a run
+/// ended by the time limit is [`Trial::TimedOut`] ([`settle`] decides).
+fn judge_run(run: Result<DriverRun, RunFailure>, pinned: &DriverRun, bin: &Path) -> Trial {
+    match run {
+        Ok(run) if run.out == pinned.out && run.left.same_but_time(&pinned.left) => {
+            Trial::Done(MutantOutcome::Survived)
+        }
+        Err(RunFailure::TimedOut { .. }) => Trial::TimedOut(bin.to_path_buf()),
+        Ok(_) | Err(RunFailure::Failed(_)) | Err(RunFailure::Exited { .. }) => {
+            Trial::Done(MutantOutcome::Killed)
+        }
+    }
+}
+
+/// Every one of `count` trial changes, `jobs` at a time: `one(i)` builds
+/// and runs trial change `i`; the results in index order, whatever order
+/// they finished in. With one at a time they run on this thread in sample
+/// order, as they always did. As [`crate::inputs_check::run_all`]: the
+/// first error stops the workers (each finishes the trial change in its
+/// hands) and is returned, an interrupt before any other.
+fn pool(
+    count: usize,
+    jobs: usize,
+    one: &(dyn Fn(usize) -> Result<Trial, Error> + Sync),
+) -> Result<Vec<Trial>, Error> {
+    let jobs = jobs.min(count);
+    if jobs <= 1 {
+        return (0..count).map(one).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<Trial, Error>)>();
+    let mut got: Vec<Option<Trial>> = vec![None; count];
+    let mut failed: Option<Error> = None;
+    std::thread::scope(|scope| {
+        for _ in 0..jobs {
+            let tx = tx.clone();
+            let (next, stop) = (&next, &stop);
+            scope.spawn(move || loop {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= count {
+                    break;
+                }
+                if tx.send((i, one(i))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        for (i, result) in rx {
+            match result {
+                Ok(trial) => got[i] = Some(trial),
+                Err(e) => {
+                    stop.store(true, Ordering::SeqCst);
+                    if failed.is_none() || matches!(e, Error::Interrupted) {
+                        failed = Some(e);
+                    }
+                }
+            }
+        }
+    });
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    got.into_iter()
+        .enumerate()
+        .map(|(i, trial)| {
+            trial.ok_or_else(|| {
+                Error::Invariant(format!("internal: trial change {i} has no result"))
+            })
+        })
+        .collect()
+}
+
+/// The final outcomes of `trials`, in their order. With more than one at a
+/// time, a trial change whose run ended by the time limit is run once more
+/// ALONE (`again`, after the pool has finished, one after another) and only
+/// that run counts. Why: a time-out counts as a catch only because the
+/// original test program finishes far inside the limit (at most a third
+/// of it, `MAX_DRIVER_RUN`); among other builds and runs a trial change
+/// the test program does NOT catch, running as long as the original, can
+/// pass the limit only because the machine is busy, and would count as
+/// caught — a false catch that weakens the gate. A trial change caught by
+/// another output, a crash or an exit is not run again (a busy machine
+/// slows a run, it does not change how it ends). With one at a time every
+/// run was alone: a time-out is a catch, and nothing is run again, as
+/// before.
+fn settle(
+    trials: Vec<Trial>,
+    jobs: usize,
+    mut again: impl FnMut(&Path) -> Result<MutantOutcome, Error>,
+) -> Result<Vec<MutantOutcome>, Error> {
+    trials
+        .into_iter()
+        .map(|trial| match trial {
+            Trial::Done(outcome) => Ok(outcome),
+            Trial::TimedOut(_) if jobs <= 1 => Ok(MutantOutcome::Killed),
+            Trial::TimedOut(bin) => again(&bin),
+        })
+        .collect()
 }
 
 /// What [`Ctx::mutant_includes`] gives: `original`'s own arguments, its
@@ -1442,6 +1636,241 @@ ld.lld: error: undefined symbol: DEFAULT_MEM_ALLOCATOR\n\
 >>> referenced by node.c\n\
 >>>               /p/migration/build/u-node/test-link/obj/002-node.o:(cmark_node_new)\n\
 clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+
+    /// Half the cores by default, at least 1; the variable over it when it
+    /// reads as a whole number of at least 1; never more than there are.
+    #[test]
+    fn how_many_trial_changes_run_at_a_time() {
+        assert_eq!(trial_jobs(24, None, Some(10)), 5);
+        assert_eq!(trial_jobs(24, None, Some(1)), 1);
+        assert_eq!(trial_jobs(24, None, None), 1);
+        assert_eq!(trial_jobs(3, None, Some(16)), 3);
+        assert_eq!(trial_jobs(1, None, Some(16)), 1);
+        assert_eq!(trial_jobs(0, None, Some(16)), 1);
+        assert_eq!(trial_jobs(24, Some("1"), Some(16)), 1);
+        assert_eq!(trial_jobs(24, Some(" 12 "), Some(2)), 12);
+        assert_eq!(trial_jobs(5, Some("12"), Some(2)), 5);
+        for unreadable in ["", "0", "-2", "many", "2.5"] {
+            assert_eq!(
+                trial_jobs(24, Some(unreadable), Some(8)),
+                4,
+                "{unreadable:?}"
+            );
+        }
+    }
+
+    fn done(o: MutantOutcome) -> Trial {
+        Trial::Done(o)
+    }
+
+    fn timed_out(i: usize) -> Trial {
+        Trial::TimedOut(PathBuf::from(format!("mut-{i}/bin")))
+    }
+
+    /// Trial change `i`'s made-up result: every third survives, the others
+    /// are caught.
+    fn made_up(i: usize) -> Trial {
+        done(if i.is_multiple_of(3) {
+            MutantOutcome::Survived
+        } else {
+            MutantOutcome::Killed
+        })
+    }
+
+    /// More trial changes than workers, fewer, exactly one, none: every
+    /// result in index order, each trial change built once; with several
+    /// workers, on several threads.
+    #[test]
+    fn the_pool_gives_every_result_by_its_index() {
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+        for (count, jobs) in [(50, 4), (3, 8), (1, 4), (0, 4), (7, 1)] {
+            let seen = Mutex::new(Vec::new());
+            let threads = Mutex::new(HashSet::new());
+            let got = pool(count, jobs, &|i| {
+                // Later ones finish first: the order is the index's.
+                std::thread::sleep(Duration::from_millis(((count - i) % 5) as u64));
+                seen.lock().unwrap().push(i);
+                threads.lock().unwrap().insert(std::thread::current().id());
+                Ok(made_up(i))
+            })
+            .unwrap();
+            assert_eq!(got, (0..count).map(made_up).collect::<Vec<_>>());
+            let mut seen = seen.into_inner().unwrap();
+            seen.sort_unstable();
+            assert_eq!(seen, (0..count).collect::<Vec<_>>(), "{count} {jobs}");
+            let threads = threads.into_inner().unwrap();
+            if count > 1 && jobs > 1 {
+                assert!(threads.len() > 1, "{count} {jobs}: one thread did all");
+                assert!(threads.len() <= jobs.min(count));
+            }
+        }
+    }
+
+    /// One at a time: on this thread, in sample order, as before; the first
+    /// error stops it there.
+    #[test]
+    fn one_at_a_time_runs_here_in_order() {
+        let order = std::sync::Mutex::new(Vec::new());
+        let here = std::thread::current().id();
+        pool(6, 1, &|i| {
+            assert_eq!(std::thread::current().id(), here);
+            order.lock().unwrap().push(i);
+            Ok(made_up(i))
+        })
+        .unwrap();
+        assert_eq!(order.into_inner().unwrap(), [0, 1, 2, 3, 4, 5]);
+        let order = std::sync::Mutex::new(Vec::new());
+        let err = pool(6, 1, &|i| {
+            order.lock().unwrap().push(i);
+            if i == 2 {
+                Err(Error::Invariant("cc could not start".into()))
+            } else {
+                Ok(made_up(i))
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Invariant(ref w) if w == "cc could not start"));
+        assert_eq!(order.into_inner().unwrap(), [0, 1, 2]);
+    }
+
+    /// An error in one worker (a tool that could not run, not a trial
+    /// change that does not compile) stops the others and is the result;
+    /// an interrupt wins over an error that came first.
+    #[test]
+    fn an_error_in_one_worker_stops_the_others() {
+        let started = AtomicUsize::new(0);
+        let err = pool(400, 4, &|i| {
+            started.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(2));
+            if i == 3 {
+                Err(Error::Invariant("cc could not start".into()))
+            } else {
+                Ok(made_up(i))
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Invariant(ref w) if w == "cc could not start"));
+        let started = started.load(Ordering::SeqCst);
+        assert!(started < 400, "the others went on: {started}");
+
+        let err = pool(2, 2, &|i| {
+            if i == 0 {
+                Err(Error::Invariant("first".into()))
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+                Err(Error::Interrupted)
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Interrupted), "{err:?}");
+    }
+
+    /// Among others, a time-out is run again alone and only that run
+    /// counts: one that finishes alone, printing what the original printed,
+    /// is NOT caught; one that times out again is. Nothing else is run
+    /// again. One at a time, a time-out is a catch and nothing is run again.
+    #[test]
+    fn settle_runs_a_time_out_among_others_again_alone() {
+        let trials = || {
+            vec![
+                done(MutantOutcome::Killed),
+                timed_out(1),
+                done(MutantOutcome::Survived),
+                timed_out(3),
+                done(MutantOutcome::NotCompiled),
+                done(MutantOutcome::Equivalent),
+            ]
+        };
+        let mut ran = Vec::new();
+        let got = settle(trials(), 4, |bin| {
+            ran.push(bin.to_path_buf());
+            // mut-1 finishes alone as the original did; mut-3 times out
+            // again (a catch).
+            Ok(if bin == Path::new("mut-1/bin") {
+                MutantOutcome::Survived
+            } else {
+                MutantOutcome::Killed
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            got,
+            [
+                MutantOutcome::Killed,
+                MutantOutcome::Survived,
+                MutantOutcome::Survived,
+                MutantOutcome::Killed,
+                MutantOutcome::NotCompiled,
+                MutantOutcome::Equivalent,
+            ]
+        );
+        assert_eq!(
+            ran,
+            [PathBuf::from("mut-1/bin"), PathBuf::from("mut-3/bin")],
+            "only the time-outs, in index order"
+        );
+        let got = settle(trials(), 1, |_| panic!("nothing runs again")).unwrap();
+        assert_eq!(got[1], MutantOutcome::Killed);
+        assert_eq!(got[3], MutantOutcome::Killed);
+        let err = settle(trials(), 2, |_| Err(Error::Interrupted)).unwrap_err();
+        assert!(matches!(err, Error::Interrupted));
+    }
+
+    /// What a run says: the same output and files survive; another output,
+    /// a crash or an exit is a catch at once; only a time-out waits.
+    #[test]
+    fn only_a_time_out_waits_for_a_run_alone() {
+        let pinned = DriverRun {
+            out: out(b"same\n", b""),
+            left: Left::empty(),
+        };
+        let bin = Path::new("mut-0/bin");
+        let ran = |stdout: &[u8]| {
+            Ok(DriverRun {
+                out: out(stdout, b""),
+                left: Left::empty(),
+            })
+        };
+        assert_eq!(
+            judge_run(ran(b"same\n"), &pinned, bin),
+            done(MutantOutcome::Survived)
+        );
+        assert_eq!(
+            judge_run(ran(b"other\n"), &pinned, bin),
+            done(MutantOutcome::Killed)
+        );
+        assert_eq!(
+            judge_run(Err(RunFailure::Failed("overflow".into())), &pinned, bin),
+            done(MutantOutcome::Killed)
+        );
+        assert_eq!(
+            judge_run(
+                Err(RunFailure::Exited {
+                    words: "signal 11".into(),
+                    code: None,
+                    stdout_len: 0,
+                    stderr: Vec::new(),
+                }),
+                &pinned,
+                bin
+            ),
+            done(MutantOutcome::Killed)
+        );
+        assert_eq!(
+            judge_run(
+                Err(RunFailure::TimedOut {
+                    secs: 10,
+                    stdout_len: 0,
+                    ending: String::new(),
+                    by_line: true,
+                }),
+                &pinned,
+                bin
+            ),
+            Trial::TimedOut(bin.to_path_buf())
+        );
+    }
 
     /// A unit without a carried table gets exactly the mutants it always
     /// got (zopfli's `katajainen.c`, the mutation step's own fixture).
