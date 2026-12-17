@@ -7121,6 +7121,49 @@ left behind, because a new session took them for the program. The old kickoff's 
 sorted into `docs/IDEAS.md` (140 lines), which the review had asked to wait until each idea
 was checked against the code; they were checked by key words only, and the page says so.
 
+**A made-up program of 150 pieces: what grows** (`devtools/scale-probe/probe.py`; no model,
+no download). Everything proven so far ran on programs of 33 C files or fewer. The script
+writes a C program of N files that really builds and runs, and, because it wrote every
+function, also each piece's test program and Rust; it answers the hand-off itself and times
+every command from an empty `migration/` to the exported Rust program. The sandbox stays on.
+N = 30 and N = 150 went the whole way, every piece green on the first answer; N = 1,000 and
+3,000 went as far as the plan. Nothing stopped, timed out or refused. What it measured:
+
+| Per piece, at piece number | 1 | 25 | 50 | 100 | 150 |
+|---|---|---|---|---|---|
+| test program made and checked | 3 s | 9 s | 14 s | 38 s | 58 s |
+| Rust judged and accepted | 7 s | 8 s | 13 s | 38 s | 58 s |
+
+- **Each new piece costs more the more pieces are already accepted**, so the whole migration
+  grows with the square of the piece count: 150 pieces took 2 hours 5 minutes; by the same
+  line 400 would take 15 to 23 hours and 1,000 four days or more.
+- **The largest cause: every check starts the Rust build tool once for each accepted piece,
+  twice** (once as "the pieces it calls", once as "the other accepted pieces"), one after
+  another, about 0.1 s each with nothing to build: 26 of the judge's 31 seconds at piece
+  150. And `migrate` runs the judge a second time after accepting (the re-check where the
+  Rust now lives) without printing its time: the command took 58 s and said 31.
+- **The second cause: every build of a test program compiles the C of every piece it calls
+  again**, and each planted bug does so once more (26 s at piece 150). The made-up program
+  is a worst case here (nearly every piece reaches nearly every earlier one); a real
+  program with shorter call chains grows less.
+- **Reading the state grows with the square of the FILES on a mapped tool**, before any
+  piece moves: `state status` took 0.3 s at 150 files, 15 s at 1,000, 132 s at 3,000. The
+  cockpit reads the state every two seconds. (The earlier fix was measured on another kind
+  of project and did not show this.)
+- **Disk:** each accepted piece's own build folder is 33 to 50 MB (5 GB at 150 pieces, 97 %
+  of `migration/`); the piece holding `main` adds 2.3 GB because it builds every piece
+  again. 1,000 pieces would need about 65 GB.
+- **Not a problem at this size:** looking for the kept all-C program (0.05 s, flat); scan
+  and plan (1.3 s at 3,000 files); the map (0.1 s per file: 5 minutes at 3,000, its
+  30-minute stop would come near 16,000 files). Accept maps the project a second time
+  (twice the map's time).
+
+*Decided from it, at two builders the same night:* an accepted piece is built once per
+check and several at a time, the three worker pools become one, and `migrate` prints the
+second check's time; the state is read with one include look-up per reading. *Not decided
+yet:* whether the second check after an accept can be a short one; compiling the callees'
+C once per check; the size of a piece's build folder.
+
 **Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
 runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
 
