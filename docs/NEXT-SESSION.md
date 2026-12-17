@@ -21,35 +21,31 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 - **The review of 2026-12-16** (`docs/reviews/2026-12-16-where-we-stand.md`, asked for by the
   person; its top half page was given to them) IS THE PLAN: its section "What I would do first".
   The list below is that order, with what is already done taken out.
-- **Built from the review on 2026-12-16** (`DECISIONS.md`, last entry): build
+- **Built from the review on 2026-12-16** (`DECISIONS.md`, last entry). ON MAIN: build
   folders freed at accept; seconds beside each check; `doctor` says who writes the Rust; the
   request's missing sentences, proved by a model on cmark and cJSON; test programs print
   line by line; a reply that cannot fit the limit is refused before it is sent; a test
-  program is checked in full once (zopfli: 8.3 s down to 0.4 s for the second check).
-- THE LAST TWO ARE LOCAL (1d4f8ff7, 983b3703, c28a9c6d) until gate `q2` is read
-  (`target/gates/q2.log`, started 13:02): push when every line is clean.
-- Tests on main (gate `q1`): core 419, llm 348, oracle 635, cli 210, tui 894, mcp 99.
+  program is checked in full once. LOCAL (93092f75, de8d159f, 67d9479a) until gate `q3` is
+  read (`target/gates/q3.log`, started 17:00; push when every line is clean): a program
+  that builds as it is is accepted at once; every "Next" line has something to press; three
+  pieces failing in a row run the check-up; a cut-short answer says what to raise.
+- Tests on main (gate `q2`): core 419, llm 348, oracle 642, cli 220, tui 894, mcp 99.
 
 ## Next, in order
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **The cockpit's half of the stranger's path** (review, section 1; drawn screens to read;
-   AT TWO OPUS BUILDERS since 13:10, own worktrees from 70cefda1: read each diff and drawing):
-   four "Next" lines with nothing to press (`next.rs`); three pieces failing in a row names
-   no check-up; the build question asked even when the first map links; "the model's answer
-   was cut short" offers no way out (the command line now names the setting and a value:
-   `reply_size.rs`); the card's command carrying the cockpit's provider.
-3. **The trial changes on several cores** (80 % of a test program's check; decided in
+2. **The trial changes on several cores** (80 % of a test program's check; decided in
    `DECISIONS.md`, last entry: half the cores at most, results by index, a trial change that
    timed out is run again alone before it counts).
-4. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
+3. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
    ASK FIRST). Before it, two changes the code already shows: pass the loaded plan when
    reading the state; keep the all-C program between checks (it is built twice per check).
-5. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
+4. **Structure, small steps** (review, section 6): exit numbers and the sentences the cockpit
    matches as shared constants; one rule for "has the C changed since the scan" (two copies
    disagree today); typed messages for the three lines that matter; the tests out of
-   `view.rs`. And the briefing: a page "what the program is today", the never-built parts out.
+   `view.rs` (new ones go under `view/tests/`). And the briefing: a page "what the program
+   is today", the never-built parts out.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
 `migrate.rs` (8,100 of its 11,169 lines are tests), a general clean-up command, Linux.
@@ -60,6 +56,9 @@ Left alone on purpose (the review says why): checking pieces side by side, split
   Apache-2.0)? Say "macOS only, for now" in the README? May I delete a builder's build folder
   once its work is merged, and my own leftovers after each full check? DO NONE OF IT BEFORE
   THEY ANSWER. (They cleared the finished agents' build folders themselves: 247 GB free.)
+- **Asked 2026-12-16, not answered:** should the cockpit's own "Migrate" and "Make the test
+  program" call a model provider directly when the chat is off? Today a person with only an
+  API key is sent to a terminal (the review's first point). Do not build it before they say.
 - **Not asked yet:** "Find risky patterns" writes a file nothing later reads (review, section
   5): take it off the menu, or put its findings on the piece's card?
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
@@ -106,7 +105,10 @@ Left alone on purpose (the review says why): checking pieces side by side, split
     next (zopfli, `BoundaryPMFinal`): a count near the pass mark could flip.
 15. 2026-12-16. The Rust request shows `&raw const` only (a stand-in needed `&raw mut`), and
     does not say that a callback that is also a wrapper follows both sentences.
-16. Linux: the test job has been red since September. A decision for the person, not a task.
+16. 2026-12-16. The testing guide's cockpit walk (Steps 12.24 to 12.27) does not show the
+    one-step accept; the cockpit cannot raise the reply limit itself (the card names the
+    setting); the laptop's idle sleep pauses a gate (`request_keep_awake` holds it awake).
+17. Linux: the test job has been red since September. A decision for the person, not a task.
 
 ## Working here
 
