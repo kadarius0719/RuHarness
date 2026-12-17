@@ -27,19 +27,21 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   line by line; a reply that cannot fit the limit is refused before it is sent; a test
   program is checked in full once; a program that builds as it is is accepted at once;
   every "Next" line has something to press; three pieces failing in a row run the check-up;
-  a cut-short answer says what to raise. LOCAL (40495937, ec7fd55b) until gate `q4` is read
-  (`target/gates/q4.log`, started 18:47; push when every line is clean): the trial changes
-  several at a time; the all-C program kept between checks.
-- Tests on main (gate `q3`): core 419, llm 348, oracle 642, cli 221, tui 909, mcp 99.
+  a cut-short answer says what to raise; the trial changes several at a time; the all-C
+  program kept between checks.
+- Tests on main (gate `q4`): core 419, llm 348, oracle 661, cli 221, tui 909, mcp 99.
 
 ## Next, in order
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **Reading the state without repeated work** (review, section 4: the plan parsed again
-   per piece, pieces found by walking the list): AT AN OPUS BUILDER since 18:50 (own
-   worktree, from ec7fd55b; it measures at 20, 200 and 2,000 pieces first): read the diff
-   and the two tables, cherry-pick, gate, push.
+2. **Reading the state without repeated work**: BUILT by an Opus builder (500bb100 on
+   branch `worktree-agent-a5de2612fe1a467eb`, read and accepted: at 2,000 made-up pieces the
+   cockpit's reading from 10 minutes to 8 s). To do: cherry-pick, gate `q5`, push, and the
+   entry in `DECISIONS.md`.
+   **A scaling probe with no download** runs at a second builder since 20:10 (a made-up C
+   program of 30, 150, up to 400 files with script-written test programs and Rust, the
+   whole journey timed; `devtools/scale-probe/`): read its numbers before choosing more.
 3. **One run on a C program of a few hundred files**, with the seconds printed (A DOWNLOAD:
    ASKED 2026-12-16, see "Waiting on the person"). It says which of the review's scaling
    points are real: the Rust build tool started once per accepted piece at every check, the
