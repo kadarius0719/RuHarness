@@ -180,15 +180,12 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
 }
 
 /// The Next line of a piece whose try the command line started and left
-/// waiting for the person's answer, in `file` (shortened): the chat answers
-/// only its own tries, so Space opens the try's Drop dialog — the way to ask
-/// again here; how to answer it there is on the `i` card.
-pub fn command_line_waits_next(file: &str) -> String {
-    format!(
-        "a try started on the command line waits for an answer you write ({file}) — or drop it \
-         and ask again here"
-    )
-}
+/// waiting for the person's answer: the chat answers only its own tries, so
+/// Space opens the try's Drop dialog — the way to ask again here; where the
+/// answer goes and how to answer it there is on the `i` card (no file of
+/// ours on the bottom line).
+pub const COMMAND_LINE_WAITS_NEXT: &str = "a try started on the command line waits for an answer \
+     you write (its card says where) — or drop it and ask again here";
 
 /// The Next line of a piece whose re-check is due
 /// ([`UnitState::RecheckDue`]): the facts and its Re-check, in one line.
@@ -800,7 +797,7 @@ impl App {
                         }
                     )),
                     ..advice(
-                        command_line_waits_next(&crate::app::short_file(&path)),
+                        COMMAND_LINE_WAITS_NEXT.to_string(),
                         Some(Action::Act(Act::DropTry)),
                     )
                 }

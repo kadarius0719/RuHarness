@@ -8103,6 +8103,9 @@ pub(crate) mod tests {
     mod speed_budget;
     /// A measurement again, read as a comparison (2026-11-29).
     mod speed_rerun;
+    /// Every Next line has a step Space can do; an answer cut short says
+    /// what to raise (2026-12-16).
+    mod ways_out;
     /// One word per thing: the harness's own names never on screen (§9.8,
     /// 2026-12-02).
     mod words;
@@ -8830,57 +8833,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The card's command for a terminal carries the provider the cockpit
-    /// was started with (its first `--provider`, as Modify passes it), so a
-    /// person with a model provider of their own can paste it and have
-    /// their model answer; started without one (the hand-off), it stays as
-    /// it was.
-    #[test]
-    fn the_cards_command_carries_the_cockpits_own_provider() {
-        let show = |what: &str, screen: &str| {
-            if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
-                eprintln!("── {what} ──\n{screen}");
-            }
-        };
-        let mut app = app_of("targets/zopfli", "chat-off-provider");
-        app.chat_on = false;
-        let sel = Selection::Unit("u-cache".into());
-        app.select(sel.clone());
-        // The default: the hand-off, no provider named.
-        assert_eq!(app.config.providers, ["external"]);
-        assert_eq!(
-            app.advice(&sel).unwrap().terminal.as_deref(),
-            Some("harness gen-driver u-cache")
-        );
-        // Started with --provider my-gateway (and the hand-off after it).
-        app.config.providers = vec!["my-gateway".into(), "external".into()];
-        assert_eq!(
-            app.advice(&sel).unwrap().terminal.as_deref(),
-            Some("harness gen-driver u-cache --provider my-gateway")
-        );
-        assert_eq!(
-            app.command_line_way("migrate", "u-cache"),
-            "harness migrate u-cache --no-promote --provider my-gateway"
-        );
-        let screen = text(&render(&mut app, 80, 30));
-        assert!(!screen.contains("--provider"), "{screen}");
-        let card = crate::explain::explain(&app, &sel).card;
-        assert!(
-            card.contains(&format!(
-                "{}harness gen-driver u-cache --provider my-gateway",
-                crate::explain::TERMINAL_LEAD
-            )),
-            "{card:#?}"
-        );
-        crate::app::tests::key(&mut app, 'i');
-        let shown = text(&render(&mut app, 80, 30));
-        show(
-            "chat off, started with a provider: the piece's card",
-            &shown,
-        );
-        assert!(shown.contains("my-gateway"), "{shown}");
-    }
-
     /// Fix pass, item 3: an attempt the command line left waiting is the
     /// unit's state, and its Next names the answer file — never a new try.
     #[test]
@@ -8911,13 +8863,13 @@ pub(crate) mod tests {
         let next = app.advice(&app.selection.clone()).unwrap();
         // The facts, no command's name: the answer is written in its file,
         // or the try dropped and asked again here (Space: its dialog).
+        assert_eq!(next.text, crate::next::COMMAND_LINE_WAITS_NEXT);
         assert!(
-            next.text
-                .starts_with("a try started on the command line waits for an answer you write (…/")
-                && next.text.contains("0badcafe.response.json")
-                && next.text.ends_with("— or drop it and ask again here"),
-            "{}",
-            next.text
+            next.card
+                .as_deref()
+                .is_some_and(|c| c.contains("0badcafe.response.json")),
+            "{:?}",
+            next.card
         );
         assert_eq!(next.action, Some(crate::menu::Action::Act(Act::DropTry)));
         let screen = text(&render(&mut app, 160, 40));
@@ -13594,120 +13546,6 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         );
     }
 
-    /// A unit row that behaves differently on a workload whose outputs were
-    /// not kept (nothing to Compare): the Next line offers the cockpit's own
-    /// way to change its Rust, on the try in use — Modify a model's Rust
-    /// with a note (Space goes to that try and opens the note), Hand edit
-    /// the person's own; a Rust whose making is not recorded only says so.
-    #[test]
-    fn a_difference_with_nothing_to_compare_offers_to_change_the_rust() {
-        use harness_core::perf::results as res;
-        let app = app_of("targets/zopfli", "speed-differs-change");
-        let app = write_speed_results(&app, false);
-        let root = app.config.target.clone();
-        let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&root));
-        let id = "u001-katajainen";
-        let path = res::unit_path(&perf, id);
-        let mut file = res::read_unit(&path, id).unwrap().unwrap();
-        let r = &mut file.rows[0];
-        r.outcome = "behaves-differently".into();
-        r.c = None;
-        r.other = None;
-        r.runs = None;
-        r.short = None;
-        r.platform_metrics = None;
-        r.std = None;
-        r.first_difference = Some(res::Difference {
-            stream: "stdout".into(),
-            c_len: 18,
-            other_len: 16,
-            offset: 14,
-            c_end: "exit 0".into(),
-            other_end: "exit 0".into(),
-            over_cap: false,
-            kept: Vec::new(),
-        });
-        res::write_unit(&path, &file).unwrap();
-        let mut app = crate::app::tests::app_of_path(&root);
-        let unit = Selection::Unit(id.into());
-        app.select(unit.clone());
-        // Its Rust's making not recorded (the fixture): the line says so,
-        // as before — the card says the command line's way.
-        let next = app.advice(&unit).unwrap();
-        assert_eq!(
-            next.text,
-            "with its Rust the program behaves differently on a workload — change its Rust as \
-             said below"
-        );
-        assert!(!next.has_step());
-        // A model's Rust (the pipeline's try a-ef81857896e5 in use): Modify
-        // it with a note, on that try.
-        let try_id = "a-ef81857896e5";
-        let u = app
-            .snapshot
-            .units
-            .iter()
-            .position(|u| u.unit.id == id)
-            .unwrap();
-        app.snapshot.units[u].provenance = crate::model::ProvenanceView::Pipeline(try_id.into());
-        let next = app.advice(&unit).unwrap();
-        assert_eq!(
-            next.text,
-            "with its Rust the program behaves differently on a workload — Modify a-ef81 with a \
-             note to change its Rust"
-        );
-        assert_eq!(next.action, Some(crate::menu::Action::Modify));
-        let at = Selection::Attempt(id.into(), try_id.into());
-        assert_eq!(next.at.as_ref(), Some(&at));
-        // The try's own row says the same, and Space takes it there.
-        assert_eq!(app.advice(&at).unwrap().text, next.text);
-        let screen = text(&render(&mut app, 80, 30));
-        if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
-            eprintln!("── a difference, nothing to compare: the piece, 80 columns ──\n{screen}");
-        }
-        assert!(
-            screen.contains("Next: With its Rust the program behaves differently on"),
-            "{screen}"
-        );
-        app.focus = Focus::Files;
-        app.space();
-        assert_eq!(app.selection, at);
-        match &app.mode {
-            Mode::Note { unit, attempt, .. } => {
-                assert_eq!(unit, id);
-                assert_eq!(attempt, try_id);
-            }
-            other => panic!(
-                "the note of Modify: {other:?} ({:?})",
-                app.notice.as_ref().map(|n| &n.text)
-            ),
-        }
-        let note = text(&render(&mut app, 80, 30));
-        if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
-            eprintln!("── Space: Modify's note, 80 columns ──\n{note}");
-        }
-        app.mode = Mode::Normal;
-        // The person's own Rust (a hand edit in use, in the two files a
-        // hand edit stages): Hand edit it.
-        app.select(unit.clone());
-        let dir = app.snapshot.units[u].crate_dir.clone().unwrap();
-        for f in ["src/logic.rs", "src/ffi.rs"] {
-            std::fs::write(dir.join(f), "").unwrap();
-        }
-        app.snapshot.units[u].provenance = crate::model::ProvenanceView::Human {
-            attempt: try_id.into(),
-            origin: try_id.into(),
-        };
-        let next = app.advice(&unit).unwrap();
-        assert_eq!(
-            next.text,
-            "with its Rust the program behaves differently on a workload — Hand edit its Rust to \
-             change it"
-        );
-        assert_eq!(next.action, Some(crate::menu::Action::HandEdit));
-        assert_eq!(next.at.as_ref(), Some(&at));
-    }
-
     /// A behaves-differently fact is kept through an Accept (§3.11 [m25]):
     /// it clears only when a re-measure ends measured or too-short; after
     /// the unit's crate changed it stays, "found before the unit's Rust
@@ -15504,16 +15342,12 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
             let advice = app.pane_next(&app.selection).unwrap();
             let next = advice.text;
             let command = if driver { "gen-driver" } else { "migrate" };
-            assert!(
-                next.starts_with("a try started on the command line waits for an answer you write")
-                    && next.contains("0badf00d.response.json")
-                    && next.ends_with("— or drop it and ask again here"),
-                "{kind}: {next}"
-            );
+            assert_eq!(next, crate::next::COMMAND_LINE_WAITS_NEXT, "{kind}");
             assert!(
                 advice
                     .card
-                    .is_some_and(|c| c.contains(&format!("the same {command} command again"))),
+                    .is_some_and(|c| c.contains("0badf00d.response.json")
+                        && c.contains(&format!("the same {command} command again"))),
                 "{kind}"
             );
             let (_, word) = app.node_label(&Selection::Attempt("u-cache".into(), id.into()));
@@ -15679,290 +15513,14 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(screen.contains("waiting for your answer"), "{screen}");
         assert!(!screen.contains("◇ u-cache"), "{screen}");
         let next = app.advice(&app.selection).unwrap();
-        assert!(
-            next.text
-                .starts_with("a try started on the command line waits for an answer you write")
-                && next.text.contains("driver-traces/0badf00d.response.json")
-                && next.text.ends_with("— or drop it and ask again here"),
-            "{}",
-            next.text
-        );
+        assert_eq!(next.text, crate::next::COMMAND_LINE_WAITS_NEXT);
         assert!(
             next.card
                 .as_deref()
-                .is_some_and(|c| c.contains("the same gen-driver command")),
+                .is_some_and(|c| c.contains("driver-traces/0badf00d.response.json")
+                    && c.contains("the same gen-driver command")),
             "{:?}",
             next.card
-        );
-    }
-
-    /// A try with no question found (it may still be running elsewhere):
-    /// Space goes to it and opens its menu, which offers to drop it (and
-    /// Retry, when it may be asked again); a test program's try, which has
-    /// no row, opens the piece's menu, which offers the same.
-    #[test]
-    fn a_try_that_has_not_finished_leads_to_its_menu() {
-        let show = |what: &str, screen: &str| {
-            if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
-                eprintln!("── {what} ──\n{screen}");
-            }
-        };
-        let mut app = app_of("targets/zopfli", "try-unfinished");
-        crate::app::asks::tests::give_test_program(&mut app, "u-cache");
-        let id = "a-000000000001";
-        waiting_try(&app, "u-cache", id, false);
-        let traces = harness_core::ledger::Ledger::new(&app.config.target)
-            .unit_dir("u-cache")
-            .join("traces");
-        std::fs::remove_file(traces.join("0badf00d.request.json")).unwrap();
-        assert!(app.reload(true));
-        let unit = Selection::Unit("u-cache".into());
-        app.select(unit.clone());
-        let next = app.advice(&unit).unwrap();
-        assert_eq!(
-            next.text,
-            "try a-0000 has not finished — it may still be running elsewhere; its menu offers to \
-             drop it"
-        );
-        let at = Selection::Attempt("u-cache".into(), id.into());
-        assert_eq!(next.at.as_ref(), Some(&at));
-        assert!(next.choice);
-        show(
-            "an unfinished try: the piece, 80 columns",
-            &text(&render(&mut app, 80, 30)),
-        );
-        app.focus = Focus::Files;
-        app.space();
-        assert_eq!(app.selection, at);
-        let Mode::Menu(m) = &app.mode else {
-            panic!("its menu: {:?}", app.mode)
-        };
-        let labels: Vec<&str> = m.items.iter().map(|i| i.label.as_str()).collect();
-        assert!(labels.contains(&"Drop the waiting try"), "{labels:?}");
-        show(
-            "Space: the try's menu, 80 columns",
-            &text(&render(&mut app, 80, 30)),
-        );
-        app.mode = Mode::Normal;
-        // A test program's try: no row of its own — the piece's menu.
-        let mut app = app_of("targets/zopfli", "driver-unfinished");
-        waiting_try(&app, "u-cache", "d-000000000001", true);
-        let traces = harness_core::ledger::Ledger::new(&app.config.target)
-            .unit_dir("u-cache")
-            .join("driver-traces");
-        std::fs::remove_file(traces.join("0badf00d.request.json")).unwrap();
-        assert!(app.reload(true));
-        app.select(unit.clone());
-        let next = app.advice(&unit).unwrap();
-        assert_eq!(
-            next.text,
-            "a try has not finished — it may still be running elsewhere; the piece's menu offers \
-             to drop it"
-        );
-        app.focus = Focus::Files;
-        app.space();
-        let Mode::Menu(m) = &app.mode else {
-            panic!("the piece's menu: {:?}", app.mode)
-        };
-        assert!(
-            m.items
-                .iter()
-                .any(|i| i.action == crate::menu::Action::Act(Act::DropTry)),
-            "{:?}",
-            m.items.iter().map(|i| &i.label).collect::<Vec<_>>()
-        );
-    }
-
-    /// A test program's hand-off this cockpit posed, waiting for the answer
-    /// the person writes in its file: Space asks for the test program
-    /// again, on that piece (its menu's item, which types the request into
-    /// the chat).
-    #[test]
-    fn a_test_programs_hand_off_here_is_asked_again_with_space() {
-        let tmp = crate::testutil::TmpDir::new("driver-awaits-here");
-        let mut app = app_of("targets/zopfli", "driver-awaits-here");
-        let id = "d-000000000001";
-        waiting_try(&app, "u-cache", id, true);
-        assert!(app.reload(true));
-        app.chat_on = true;
-        app.chat.test_live(&tmp.0, "claude-opus-5-5");
-        app.chat.turn = false;
-        let file = harness_core::ledger::Ledger::new(&app.config.target)
-            .unit_dir("u-cache")
-            .join("driver-traces/0badf00d.response.json");
-        app.awaiting.push(crate::app::Awaiting {
-            attempt: Some(id.into()),
-            path: file,
-            argv: Vec::new(),
-            label: "Make the test program".into(),
-            resume_hint: String::new(),
-            response_present: false,
-        });
-        let unit = Selection::Unit("u-cache".into());
-        app.select(unit.clone());
-        let next = app.advice(&unit).unwrap();
-        assert!(
-            next.text.starts_with("waiting for your answer: ")
-                && next
-                    .text
-                    .contains("write the reply there, then Make the test program again"),
-            "{}",
-            next.text
-        );
-        assert_eq!(next.action, Some(crate::menu::Action::GenDriver));
-        let screen = text(&render(&mut app, 80, 30));
-        if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
-            eprintln!("── a test program's hand-off posed here, 80 columns ──\n{screen}");
-        }
-        app.focus = Focus::Files;
-        app.space();
-        assert_eq!(app.chat.input.text, "Make the test program for u-cache");
-        assert_eq!(app.focus, Focus::Chat);
-    }
-
-    /// A model's answer cut short at its reply limit: the command line's
-    /// sentence (the setting, the file, a value to try) is kept for its try
-    /// when it ends here; the bottom line says it in plain words and that
-    /// the card says what to raise; the try's card and the piece's card say
-    /// the sentence; the try's Next line offers Retry.
-    #[test]
-    fn an_answer_cut_short_says_what_to_raise_on_the_card() {
-        use std::os::unix::process::ExitStatusExt;
-        let show = |what: &str, screen: &str| {
-            if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
-                eprintln!("── {what} ──\n{screen}");
-            }
-        };
-        let mut app = app_of("targets/zopfli", "cut-short");
-        crate::app::asks::tests::give_test_program(&mut app, "u-cache");
-        let id = "a-00000000c0de";
-        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
-        let seed = app
-            .snapshot
-            .unit("u001-katajainen")
-            .and_then(|u| u.attempts.first())
-            .expect("u001's try")
-            .record
-            .clone();
-        let record = harness_core::attempts::AttemptRecord {
-            id: id.into(),
-            unit: "u-cache".into(),
-            outcome: "truncated".into(),
-            provider: "anthropic".into(),
-            provider_kind: "anthropic".into(),
-            promoted: false,
-            seeded_from: None,
-            steer_note: None,
-            requester: None,
-            ..seed
-        };
-        let dir = harness_core::attempts::attempt_dir(&ledger, "u-cache", id);
-        std::fs::create_dir_all(&dir).unwrap();
-        record.store(&dir).unwrap();
-        // The command that made it, as the cockpit reads it.
-        let said = format!(
-            "migrate: {} 8,192 tokens (max_tokens): set max_tokens = 16384 under [llm] (or \
-             [llm.migrate], for this stage alone) in harness.toml and run again, or answer \
-             through the hand-off (--provider external), which has no such limit",
-            harness_core::config::REPLY_CUT_SHORT
-        );
-        let p = crate::app::Pending {
-            act: Act::Retry,
-            argv: vec!["harness".into(), "--json".into(), "migrate".into()],
-            label: "Retry a-0000".into(),
-            unit: Some("u-cache".into()),
-            attempt: None,
-            cleanup: None,
-            expect_attempt: None,
-            note: None,
-            shown_digest: None,
-            chat: None,
-            stdin: None,
-        };
-        app.on_spawned(&p);
-        for line in [
-            format!(r#"{{"k":"message","text":"migrate: u-cache attempt {id} -> TRUNCATED"}}"#),
-            serde_json::json!({"k": "message", "text": said}).to_string(),
-            format!(
-                r#"{{"k":"attempt","unit":"u-cache","id":"{id}","outcome":"truncated","provider":"anthropic","model":"m","promoted":false,"promotion":"not promoted: not green"}}"#
-            ),
-            r#"{"k":"result","exit":3}"#.to_string(),
-        ] {
-            app.on_child_msg(crate::spawn::ChildMsg::event(crate::events::parse_line(
-                &line,
-            )));
-        }
-        let _ = app.on_child_exit(std::process::ExitStatus::from_raw(3 << 8));
-        assert!(app.reload(true));
-        let last = app.last.clone().unwrap_or_default();
-        assert!(
-            last.starts_with(
-                "Retry a-0000 — the model's answer was cut short at its length limit; the piece's \
-                 card (i) says what to raise ("
-            ),
-            "{last}"
-        );
-        let sentence = said
-            .strip_prefix("migrate: t")
-            .map(|rest| format!("T{rest}"))
-            .unwrap();
-        assert_eq!(app.cut_short.get(id), Some(&sentence));
-        // The bottom line, at 80 columns: plain words, no setting's name.
-        let unit = Selection::Unit("u-cache".into());
-        app.select(unit.clone());
-        app.notice = None;
-        let screen = text(&render(&mut app, 80, 30));
-        show("an answer cut short: the bottom line, 80 columns", &screen);
-        assert!(!screen.contains("max_tokens"), "{screen}");
-        // The try: its Next line, and its card with the sentence.
-        let at = Selection::Attempt("u-cache".into(), id.into());
-        let next = app.advice(&at).unwrap();
-        assert_eq!(
-            next.text,
-            "the model's answer was cut short at its length limit — its card (i) says what to \
-             raise; then Retry it"
-        );
-        assert_eq!(next.action, Some(crate::menu::Action::Act(Act::Retry)));
-        let card = crate::explain::explain(&app, &at).card;
-        assert!(card.contains(&sentence), "{card:#?}");
-        app.select(at.clone());
-        crate::app::tests::key(&mut app, 'i');
-        show(
-            "an answer cut short: the try's card, 80 columns",
-            &text(&render(&mut app, 80, 30)),
-        );
-        app.mode = Mode::Normal;
-        // The piece's card: its last try, in the sentence.
-        let card = crate::explain::explain(&app, &unit).card;
-        assert!(
-            card.contains(&format!(
-                "Its last try (a-0000): {}",
-                said.strip_prefix("migrate: ").unwrap()
-            )),
-            "{card:#?}"
-        );
-        app.select(unit.clone());
-        crate::app::tests::key(&mut app, 'i');
-        show(
-            "an answer cut short: the piece's card, 80 columns",
-            &text(&render(&mut app, 80, 30)),
-        );
-        app.mode = Mode::Normal;
-        // Not kept (a try another session made): the words, then where
-        // the setting is.
-        app.cut_short.clear();
-        let card = crate::explain::explain(&app, &unit).card;
-        assert!(
-            card.contains(&format!(
-                "Its last try (a-0000): {}.",
-                crate::app::CUT_SHORT_WORDS
-            )),
-            "{card:#?}"
-        );
-        assert_eq!(
-            app.cut_short_card(id, false),
-            "Its length limit is the setting max_tokens under [llm] (or [llm.migrate], for this \
-             stage alone) in harness.toml: raise it, then ask again."
         );
     }
 
@@ -15979,11 +15537,14 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:empty\"\n\n\
         assert!(app.reload(true));
         let sel = Selection::Attempt("u-cache".into(), id.into());
         app.select(sel.clone());
-        let next = app.advice(&sel).unwrap().text;
+        let next = app.advice(&sel).unwrap();
+        assert_eq!(next.text, crate::next::COMMAND_LINE_WAITS_NEXT);
         assert!(
-            next.contains("traces/0badf00d.response.json")
-                && next.ends_with("— or drop it and ask again here"),
-            "{next}"
+            next.card
+                .as_deref()
+                .is_some_and(|c| c.contains("traces/0badf00d.response.json")),
+            "{:?}",
+            next.card
         );
         let card = crate::explain::explain(&app, &sel).card;
         assert!(!card.iter().any(|l| l.contains("0 turns")), "{card:?}");

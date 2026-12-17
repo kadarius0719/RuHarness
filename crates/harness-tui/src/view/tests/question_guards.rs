@@ -573,13 +573,7 @@ fn a_waiting_try_can_be_dropped_when_nobody_answers_it() {
     // Space step, the dialog above).
     app.select(Selection::Unit("u-cache".into()));
     let next = app.advice(&app.selection.clone()).unwrap();
-    assert!(
-        next.text
-            .starts_with("a try started on the command line waits for an answer you write")
-            && next.text.ends_with("— or drop it and ask again here"),
-        "{}",
-        next.text
-    );
+    assert_eq!(next.text, crate::next::COMMAND_LINE_WAITS_NEXT);
     assert_eq!(next.action, Some(Action::Act(Act::DropTry)));
     // The confirm: what is set aside, Keep it first and focused.
     let p = drop_item(&app).pending.unwrap();
@@ -741,11 +735,15 @@ fn a_stray_request_makes_no_piece_wait() {
     std::fs::write(traces.join("ffffffff.request.json"), "{}").unwrap();
     assert!(app.reload(true));
     assert_eq!(app.files.units[u].state, UnitState::Waiting);
+    // The answer file its own request names (on the card; the line says
+    // the card has it).
     let next = app.advice(&app.selection.clone()).unwrap();
     assert!(
-        next.text.contains(&format!("{key}.response.json")),
-        "{}",
-        next.text
+        next.card
+            .as_deref()
+            .is_some_and(|c| c.contains(&format!("{key}.response.json"))),
+        "{:?}",
+        next.card
     );
     assert_eq!(app.open_questions(), vec![("u-hash".to_string(), false)]);
 }
