@@ -7202,8 +7202,9 @@ minutes on a busy machine"; every builder's checkout has the same growth, more s
 
 **The tries in the cmark scratch copy that record the Fable model** (an open item): all 37
 were asked by the cockpit's chat between 2026-12-09 and 2026-12-13, in the person's own
-runs, before the copy was made. The eight hand-offs answered in sessions since record Opus.
-The rule that handed-off work runs on Opus was not broken.
+runs, before the copy was made. The four hand-offs answered in sessions since (2026-12-15
+and 2026-12-16, asked by nobody's chat) record Opus. The rule that handed-off work runs on
+Opus was not broken.
 
 **Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
 runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
