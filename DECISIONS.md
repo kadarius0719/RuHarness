@@ -6965,5 +6965,50 @@ A resumed hand-off should not pay an earlier turn's time-out twice (an open item
   *Decided for when it is built:* at most half the cores, and a trial change that timed
   out is run again alone before it counts.
 
+**The cockpit's half of the stranger's path, the same day** (two builders; every changed
+line read as drawn at 80 columns):
+
+- **A program that builds as it is can be accepted at once.** The rule "say how the project
+  is built before anything is accepted" exists because a link is not proof of the right
+  build: a program can link without the project's own defines and be a different program
+  (`docs/PROJECT-MAP-DESIGN.md`; the decision of 2026-10-07). It also made every newcomer
+  answer a question about `-D` and `-I` flags, and mapped the project three times. Now,
+  when nothing at all says how the project is built (no statement, no
+  `compile_commands.json`, nothing that came with the project) and a program with `main`
+  links with no choice held, Accept is its Next step: "Accept t-lzg — it builds without
+  your project's settings". The card and the dialog carry the trade-off in one sentence and
+  the way out. Accepting writes the same statement the build dialog's "nothing to add"
+  writes, and the map accept makes anyway becomes the map under it: 2 presses instead of 4,
+  one build-and-link pass fewer. The command line has the same rule (`harness project
+  accept`; one new event, `project-build-stated`; exit statuses unchanged). *Kept as it
+  was:* libraries, a program that holds a choice between files, any guess that has
+  something behind it. *The builder's narrowing, accepted:* the project's own Next step
+  stays the build question when a neighbouring program did not compile or holds a choice,
+  since that hints the build needs settings; the linking program's own row still offers
+  Accept. *Turned down:* accepting silently, with no word about the settings.
+- **Every "Next" line has something to press.** A difference on a workload with nothing to
+  compare opens the note box that changes the Rust (or Hand edit, when the person wrote
+  it). A try the command line left waiting says so without a file or a command on the
+  bottom line ("its card says where") and Space opens the existing "Drop it?" dialog, Keep
+  first. *This reverses an older test rule* that the waiting try's Next step is never Drop:
+  answering is not something Space can do, and the dialog cannot delete by accident. An
+  unfinished try leads to its own menu. A test program's hand-off posed here is asked again
+  (a state that cannot arise today; built and tested by hand-made state).
+- **Three pieces in a row not moved: the cockpit runs the check-up itself** (the command
+  line's `doctor`, as any other command, never on screen by name) and the stop says what is
+  missing with its way out, or that this computer has what a migration needs. Unreadable,
+  the old words stay. *Turned down:* naming a command for the person to run.
+- **An answer cut short says what to raise:** the bottom line and the run's report say it
+  hit its length limit and point at the card; the card carries the command line's own
+  sentence with the setting and the value (the sentence's beginning is one shared constant;
+  kept in memory for the session, a plain fallback otherwise). The rule that a card never
+  names the settings file has one more exception: the line about this limit.
+- **With the chat off, the card's terminal command carries the cockpit's own provider.**
+  The cockpit has no model option of its own (the model is the project's setting).
+
+**Not decided, the person's:** whether the cockpit's own "Migrate" and "Make the test
+program" should call a model provider directly when the chat is off. Today they need the
+chat; a person with only an API key is sent to a terminal.
+
 **Revisit when** a run on a C program of a few hundred files has printed its times (which of
 the review's scaling points are real).
