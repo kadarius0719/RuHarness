@@ -53,10 +53,9 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    three lines the cockpit matches; the tests out of `view.rs` into `view/tests/` (fold in
    the two test files declared by `#[path]` from `explain.rs` and `inputs.rs`); advice
    chosen by searching an error's words (`view.rs`).
-5. Small, when at hand: the real-inputs check and the export take the kept all-C program;
-   the plan run's closing line says "831 real-input runs agree" without "one way only";
-   features stated after a one-way check do not prompt a new check; in a folder project
-   the cockpit counts a new C file as unscanned and the command line's count does not.
+5. Small: the real-inputs check and the export take the kept all-C program; the plan run's
+   closing line lacks "one way only"; features stated after a one-way check prompt no new
+   check; a folder project's new C file is counted by the cockpit, not the command line.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
 `migrate.rs` (8,100 of its 11,169 lines are tests), a general clean-up command, Linux.
