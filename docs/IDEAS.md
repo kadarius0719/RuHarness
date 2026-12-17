@@ -45,6 +45,9 @@ here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` 
   owner's own acts refused in the run's words. (history line 2493)
 - The tool's screen keeps prose where the project view has a card; "run the project's own
   build once" does not say how. (history line 93, 1037)
+- The build dialog would replace a project's own build statement when that statement has the
+  dialog's simple shape; the cockpit cannot raise the reply limit itself, its card names the
+  setting. (the kickoff's open items of 2026-12-14 and 2026-12-16)
 
 ## What a model is given
 
