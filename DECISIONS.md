@@ -131,7 +131,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
 - 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it. On 2026-12-16 its section "The second library, and the module's second version": cmark's allocator piece green and what it lacked, the cJSON measurement (the larger process was one growing list), and the second version decided from both.
-- 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line) and what was turned down
+- 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line), the cockpit's half of a newcomer's path, the judge's speed (trial changes several at a time, the all-C program kept, a test program checked once), the state read with one look-up, one rule for "has the C changed", two cards that say what was checked, and what was turned down
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7068,6 +7068,58 @@ plans: the cockpit's whole state and both forms of `state status`, byte for byte
 every facts file is rebuilt per piece (about 1 s at 2,000); the adoption file is read once
 per piece. The measurement is kept: `crates/harness-tui/tests/state_reading_scale.rs`, run
 by name.
+
+**One rule for "has the C changed since the scan"** (`features::since_scan` in
+`harness-core`). The command line and the cockpit each had a copy and they disagreed, so a
+person could be told "scan again" by one and "up to date" by the other. *Decided:* the
+command line's rule is the right one, and it lives once in the core. It answers with two
+lists: recorded files whose bytes no longer match or that are gone, and (for a tool made of
+a list of files) files a scan would record that the record lacks, such as a new listed file
+or a header an `#include` now finds first. The command line counts them and refuses as
+before; the cockpit lists them; the chat's tool server reports the same number. *What a
+person sees differently:* a file the scan could not read is no longer "changed" for ever;
+a file the scan never saw reads "not scanned yet" on its row and on the Next line ("2
+files not scanned yet — Scan the project again"), never "changed". *Left:* in a project
+given as a folder, the cockpit counts a new C file and the command line's count does not
+(its check of the whole program catches it, with other words); the cockpit's summary line
+does not count a recorded file whose includes moved.
+
+**Three things written in several places are named once** (the review's "one place for a
+rule"): the exit status that means "the judge said no" (10), the words `locked` and
+`interrupted` that a failed command writes as the kind of its error, and the largest
+answer accepted (512 KiB, written four times across three crates). Nothing printed changed.
+*Left:* the other error kinds are still bare words on both sides.
+
+**Two cards that say what was checked, not only that it passed** (the review's point that
+a green mark hides how much stood behind it):
+
+- **How strong a piece's test program is**, on the piece's card. The judge has always
+  planted small bugs in copies of the C to see whether the test program notices; the
+  counts were stored and shown nowhere. The card now reads "Its test program caught 11 of
+  13 small bugs planted in copies of the C. It missed: src/blocks.c line 114, line 230."
+  (three places at most, then "and 2 more"), "caught all 23", or that it could not be
+  measured and why. Only for the test program in place, from a record that is green and
+  matches today's C; otherwise the card says nothing. *Known looseness:* "caught" counts a
+  crash or a time-out as well as a different output.
+- **A real-inputs check that ran the program one way only says so.** On cmark every one of
+  831 files agreed and the row read "all agree", though the program had been run one way
+  instead of the 25 its features describe. The row now reads "Inputs — one way" (still the
+  good colour: nothing differed), its card says every file agreed, the one way, and, when
+  no features are stated, that this is why; Space goes to the Features row's own step. The
+  Next line states a fact ("Checked one way only — state your features to check more
+  ways"); the builder's first words, "Run one way only", read like an order and were
+  changed. *Left:* the plan run's closing line still says "831 real-input runs agree with
+  the C" without "one way only"; features stated after such a check do not yet prompt a
+  new check.
+
+**What a session reads first now says what exists.** `docs/AGENT-BRIEFING.md` opens with
+"What the program is today": the user's seven steps, who writes the Rust, what checks it,
+what fences it, the eight crates, what it is proven on, what does not exist. The designs
+that were never built (the registry of projects, the detector and sandbox settings, two
+research plans) moved word for word to `docs/history/BRIEFING-NOT-BUILT.md` with a pointer
+left behind, because a new session took them for the program. The old kickoff's ideas are
+sorted into `docs/IDEAS.md` (140 lines), which the review had asked to wait until each idea
+was checked against the code; they were checked by key words only, and the page says so.
 
 **Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
 runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
