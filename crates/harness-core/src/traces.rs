@@ -12,6 +12,11 @@ use std::path::{Path, PathBuf};
 /// Largest trace file [`load_recorded`] reads.
 pub const MAX_TRACE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Largest answer to a model's question taken, in bytes: harness-cli's
+/// `--answer` refuses a longer one, and harness-mcp and the cockpit's chat
+/// refuse it before they hand it on.
+pub const MAX_ANSWER_BYTES: usize = 512 * 1024;
+
 /// Trace key: first 8 lowercase hex of blake3 over the request's
 /// canonical JSON serialization — `serde_json::to_string(req)`, i.e.
 /// compact, struct field order (`model`, `system`, `user`,

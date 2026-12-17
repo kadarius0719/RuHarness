@@ -291,7 +291,7 @@ pub fn promote_argv(
 }
 
 /// Largest reply `harness_answer` takes (the CLI's `--answer` limit).
-pub const MAX_ANSWER_BYTES: usize = 512 * 1024;
+pub use harness_core::traces::MAX_ANSWER_BYTES;
 
 /// The reply of `harness_answer` as the CLI's stdin (`--answer=-`,
 /// docs/CHAT-PANE-DESIGN.md §4.4): this server writes it nowhere — not in

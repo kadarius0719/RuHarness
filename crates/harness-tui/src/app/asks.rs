@@ -28,8 +28,8 @@ pub const BURST_TAIL: Duration = Duration::from_millis(100);
 pub const TYPED_RECENTLY: Duration = Duration::from_secs(2);
 /// A waiting Continue waits this long after the person's last key or press.
 pub const CONTINUE_QUIET: Duration = Duration::from_secs(1);
-/// Longest answer the chat may give (the CLI's own bound).
-pub const MAX_ANSWER_BYTES: usize = 512 * 1024;
+// Longest answer the chat may give: the CLI's own bound, from the core.
+use harness_core::traces::MAX_ANSWER_BYTES;
 /// Largest outcome message sent back to the chat.
 pub const MAX_OUTCOME_BYTES: usize = 8 * 1024;
 /// Migrate's refusal on a unit with no test program, after its name (§9.4).

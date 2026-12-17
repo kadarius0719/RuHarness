@@ -642,7 +642,10 @@ fn a_chat_steer_is_labelled_and_answered_through_the_cli() {
         "answer-refused"
     );
     assert!(r.stderr.contains("the answer is empty"), "{}", r.stderr);
-    let r = stdin_answer(&first_key, &"x".repeat(512 * 1024 + 1));
+    let r = stdin_answer(
+        &first_key,
+        &"x".repeat(harness_core::traces::MAX_ANSWER_BYTES + 1),
+    );
     assert_eq!(
         find(&events(&r), "error").unwrap()["kind"],
         "answer-refused"

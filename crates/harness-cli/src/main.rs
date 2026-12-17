@@ -2536,8 +2536,8 @@ impl MigrateArgs {
     }
 }
 
-/// Largest `--answer` file (as harness-mcp's `harness_answer` took).
-const MAX_ANSWER_BYTES: u64 = 512 * 1024;
+// Largest `--answer` file: the core's one bound, harness-mcp's and the chat's too.
+use harness_core::traces::MAX_ANSWER_BYTES;
 
 /// `--answer FILE --answer-key KEY [--answer-bytes N]`, checked: KEY 8
 /// lowercase hex; FILE (or `-`: stdin, as harness-mcp passes it — the answer
@@ -2578,10 +2578,10 @@ fn read_answer(file: &Path, key: &str, expected: Option<u64>) -> Result<(String,
         let mut bytes = Vec::new();
         std::io::stdin()
             .lock()
-            .take(MAX_ANSWER_BYTES + 1)
+            .take(MAX_ANSWER_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| refuse(e.to_string()))?;
-        if bytes.len() as u64 > MAX_ANSWER_BYTES {
+        if bytes.len() > MAX_ANSWER_BYTES {
             return Err(refuse(format!("longer than {MAX_ANSWER_BYTES} bytes")));
         }
         bytes
@@ -2589,7 +2589,7 @@ fn read_answer(file: &Path, key: &str, expected: Option<u64>) -> Result<(String,
         // Looked at once (never through a symlink), opened without
         // blocking, the handle checked to be that file, read bounded (§R
         // CS-6, CR-11).
-        harness_core::ledger::read_regular(file, MAX_ANSWER_BYTES).map_err(|e| {
+        harness_core::ledger::read_regular(file, MAX_ANSWER_BYTES as u64).map_err(|e| {
             anyhow::Error::new(Error::AnswerRefused {
                 why: format!("--answer {e}"),
             })

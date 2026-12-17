@@ -24,8 +24,8 @@ use std::path::Path;
 
 /// The provider profile a chat's answer is recorded under.
 pub const PROVIDER: &str = "chat";
-/// The largest answer taken (as a hand-off's answer).
-pub const ANSWER_MAX_BYTES: usize = 512 * 1024;
+// The largest answer taken (as a hand-off's answer): the core's one bound.
+use harness_core::traces::MAX_ANSWER_BYTES;
 /// The two texts of the question, as their pages fence them.
 const PARTS: [&str; 2] = ["map-question-system", "map-question-user"];
 
@@ -171,10 +171,10 @@ pub fn answer(root: &Path, model: &str, batch: u64, text: &str) -> Result<Value,
                 .into(),
         );
     }
-    if text.trim().is_empty() || text.len() > ANSWER_MAX_BYTES {
+    if text.trim().is_empty() || text.len() > MAX_ANSWER_BYTES {
         return Err(format!(
             "`text` must be the whole reply: not empty, at most {} KiB",
-            ANSWER_MAX_BYTES >> 10
+            MAX_ANSWER_BYTES >> 10
         ));
     }
     // As `project ask`: under the project lock, on the map as it is now.
