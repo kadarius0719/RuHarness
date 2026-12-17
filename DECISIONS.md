@@ -7042,6 +7042,33 @@ chat; a person with only an API key is sent to a terminal.
   must not change). *Known cost:* every project file is read at each check (40 ms on
   zopfli; a timed part, "look for the kept C program", so a large program will show it).
 
+**Reading the project's state: the plan read once, each digest hashed once**
+(`deps::Lookup` in `harness-core/src/deps.rs`; `unit_report_in`, `now_or_none_in`). The
+review had seen the plan file parsed again for every piece. The builder measured first, on a
+made-up project (each piece one C file, 0 to 3 dependencies, 70 % accepted), and found the
+larger cost the review had missed: every piece hashed again the C or the Rust of every piece
+it links, so the same digests were computed once per piece that links them.
+
+| Pieces | Cockpit's reading before | after | `state status` before | after |
+|---|---|---|---|---|
+| 20 | 45 ms | 13 ms | 24 ms | 11 ms |
+| 200 | 3.5 s | 0.2 s | 1.4 s | 0.11 s |
+| 2,000 | 619 s | 8 s | 196 s | 4 s |
+
+(Debug build, busy machine, lowest of three; the two "before" figures at 2,000 are one run.)
+*The rule:* one look-up per reading, never kept longer: it holds the ids in a table, the
+order of the pieces worked out once, and each piece's accepted crate and digests as first
+asked. *What changed in meaning, on purpose:* a piece's dependencies are now read from the
+plan the caller holds, not from the file again; every caller loads the plan just before. A
+piece that reads out of date is still read a second time from the file, with fresh digests,
+so a writer's half-done change is still caught. *Proved the same:* old and new code side by
+side on four fixtures, three made-up projects (one with changed files) and three broken
+plans: the cockpit's whole state and both forms of `state status`, byte for byte.
+*Left, each a straight line per piece:* the cockpit parses each verdict twice; the table of
+every facts file is rebuilt per piece (about 1 s at 2,000); the adoption file is read once
+per piece. The measurement is kept: `crates/harness-tui/tests/state_reading_scale.rs`, run
+by name.
+
 **Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
 runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
 
