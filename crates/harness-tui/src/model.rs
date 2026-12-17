@@ -9,7 +9,6 @@ use harness_core::attempts::{self, AttemptRecord, Authorship, Provenance, Supers
 use harness_core::error::Error;
 use harness_core::facts::Facts;
 use harness_core::features::{FeatureSnapshot, FeaturesNow};
-use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::plan::{Plan, Unit};
 use harness_core::status::{self, UnitReport};
@@ -24,8 +23,10 @@ pub struct FactsState {
     pub files: usize,
     /// Of them, files whose hash no longer matches the tree.
     pub stale: usize,
-    /// Those files (repo-relative, as the facts record them); a missing or
-    /// unreadable file counts as stale. Additive (the cockpit's file tree).
+    /// Those files (repo-relative, as the facts record them); a missing file
+    /// counts as stale, one the scan recorded as unreadable does not while
+    /// it stays so ([`harness_core::features::since_scan`]'s `changed`).
+    /// Additive (the cockpit's file tree).
     pub stale_paths: Vec<String>,
 }
 
@@ -691,6 +692,12 @@ pub struct Snapshot {
     pub facts: Option<Facts>,
     /// Its freshness.
     pub facts_state: Option<FactsState>,
+    /// Files a scan would record otherwise that are not changed records: a
+    /// file-list target's files the facts lack, or recorded ones whose
+    /// includes now land elsewhere
+    /// ([`harness_core::features::since_scan`]'s `unrecorded`). Never
+    /// counted as changed: [`Snapshot::since_scan`] counts them.
+    pub unrecorded: Vec<String>,
     /// The plan's units, in plan order (empty without facts or a plan).
     pub units: Vec<UnitView>,
     /// Why there are no units, when there are none.
@@ -759,6 +766,7 @@ impl Snapshot {
             ledger_dir: ctx.ledger.clone(),
             facts: None,
             facts_state: None,
+            unrecorded: Vec::new(),
             units: Vec::new(),
             note: None,
             features: FeatureSnapshot::load(&ctx),
@@ -796,20 +804,13 @@ impl Snapshot {
             }
             Err(e) => return Err(e),
         };
-        let stale_paths: Vec<String> = facts
-            .files
-            .iter()
-            .filter(|f| {
-                hash::file_hash(&ctx.root.join(&f.path))
-                    .map(|h| h != f.hash)
-                    .unwrap_or(true)
-            })
-            .map(|f| f.path.clone())
-            .collect();
+        // The command line's own rule (one function for both sides).
+        let since = harness_core::features::since_scan(&ctx, &facts);
+        snapshot.unrecorded = since.unrecorded;
         snapshot.facts_state = Some(FactsState {
             files: facts.files.len(),
-            stale: stale_paths.len(),
-            stale_paths,
+            stale: since.changed.len(),
+            stale_paths: since.changed,
         });
         let has_workloads = !matches!(
             snapshot.perf.workloads,
@@ -903,6 +904,54 @@ fn link_callees(lookup: &harness_core::deps::Lookup<'_>, units: &mut [UnitView])
             .cloned()
             .collect();
         view.callees = list;
+    }
+}
+
+/// What the scan is behind on, as the cockpit counts it
+/// ([`Snapshot::since_scan`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SinceScan {
+    /// Files the scan recorded that changed or are gone since — with those
+    /// whose bytes are the same but whose includes now land elsewhere.
+    pub changed: usize,
+    /// Files the scan has never seen: the tree's new files and the files a
+    /// scan would add, each once.
+    pub new: usize,
+}
+
+impl SinceScan {
+    /// Both, counted: 0 is a scan that is current.
+    pub fn total(self) -> usize {
+        self.changed + self.new
+    }
+}
+
+impl Snapshot {
+    /// What the scan is behind on (`None` before any scan): the core's rule
+    /// (the command line's count, [`harness_core::features::since_scan`]),
+    /// with the tree's new files (`files`, [`crate::files::FileState::New`])
+    /// counted once among the files a scan would add.
+    pub fn since_scan(&self, files: &[crate::files::FileInfo]) -> Option<SinceScan> {
+        let state = self.facts_state.as_ref()?;
+        let recorded: std::collections::BTreeSet<&str> = self
+            .facts
+            .as_ref()
+            .map(|f| f.files.iter().map(|r| r.path.as_str()).collect())
+            .unwrap_or_default();
+        let (seen, unseen): (Vec<&String>, Vec<&String>) = self
+            .unrecorded
+            .iter()
+            .partition(|p| recorded.contains(p.as_str()));
+        let mut new: std::collections::BTreeSet<&str> = files
+            .iter()
+            .filter(|f| f.state == crate::files::FileState::New)
+            .map(|f| f.path.as_str())
+            .collect();
+        new.extend(unseen.into_iter().map(String::as_str));
+        Some(SinceScan {
+            changed: state.stale + seen.len(),
+            new: new.len(),
+        })
     }
 }
 
@@ -1420,5 +1469,137 @@ mod tests {
         );
         assert_eq!(notice("t-hand"), None);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The cockpit reads "has the C changed since the scan" by the command
+    /// line's rule (the core's `since_scan`): a file-list tool whose file was
+    /// unreadable at the scan and still is reads as scanned and current; a
+    /// new file its list names reads as needing a scan — "not scanned yet",
+    /// never "changed". Drawn at 80 columns; `RUHARNESS_SHOW_DRAWINGS=1`
+    /// prints it.
+    #[test]
+    fn the_cockpit_reads_a_changed_c_as_the_command_line_does() {
+        use crate::app::{tests::HARNESS, App, Config, LayoutMode};
+        use crate::testutil::LZG_TOOL;
+        use std::os::unix::fs::PermissionsExt;
+        let open = |root: &Path| {
+            let read = crate::load::read_tool(root, Some(LZG_TOOL)).unwrap();
+            App::new(
+                Config {
+                    target: root.to_path_buf(),
+                    tool: Some(LZG_TOOL.into()),
+                    harness: Some(PathBuf::from(HARNESS)),
+                    allow_unsandboxed: false,
+                    layout: LayoutMode::Auto,
+                    providers: vec!["external".into()],
+                },
+                read,
+            )
+        };
+        let ledger = |root: &Path| harness_core::config::tool_dir(root, LZG_TOOL);
+
+        // (a) src/tools/lzg.c unreadable at the scan, and still unreadable;
+        // no plan yet (a plan's piece holding an unreadable file fails the
+        // whole read, `an_unreadable_source_still_fails_the_read`): the
+        // cockpit must let the plan be made, as the command line does.
+        let t = crate::testutil::file_list_tool("since-scan-unreadable");
+        std::fs::remove_file(ledger(&t.0).join("plan.toml")).unwrap();
+        let facts_path = ledger(&t.0).join("facts.jsonl");
+        let mut facts = Facts::load(&facts_path).unwrap();
+        for f in facts
+            .files
+            .iter_mut()
+            .filter(|f| f.path == "src/tools/lzg.c")
+        {
+            f.hash = harness_core::sources::UNREADABLE_HASH.into();
+        }
+        facts.store(&facts_path).unwrap();
+        let lzg = t.0.join("src/tools/lzg.c");
+        std::fs::set_permissions(&lzg, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&lzg).is_err() {
+            let app = open(&t.0);
+            let state = app.snapshot.facts_state.clone().expect("scanned");
+            assert_eq!((state.stale, state.stale_paths.len()), (0, 0));
+            assert!(app.snapshot.unrecorded.is_empty());
+            let since = app.snapshot.since_scan(&app.files.files).unwrap();
+            assert_eq!(since.total(), 0, "{since:?}");
+            let next = app.next_step().map(|a| a.text).unwrap_or_default();
+            assert_eq!(next, "Make the plan");
+        } // run as root: nothing is unreadable
+        std::fs::set_permissions(&lzg, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // (d) A new file the tool's list names, which the facts lack.
+        let t = crate::testutil::file_list_tool("since-scan-new");
+        std::fs::write(
+            t.0.join("src/lib/extra.c"),
+            "int extra(void) { return 4; }\n",
+        )
+        .unwrap();
+        let toml = ledger(&t.0).join("harness.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(
+            &toml,
+            text.replace(
+                "{ path = \"src/tools/lzg.c\"",
+                "{ path = \"src/lib/extra.c\" },\n{ path = \"src/tools/lzg.c\"",
+            ),
+        )
+        .unwrap();
+        let mut app = open(&t.0);
+        assert_eq!(app.snapshot.unrecorded, ["src/lib/extra.c"]);
+        assert_eq!(app.snapshot.facts_state.as_ref().unwrap().stale, 0);
+        assert_eq!(
+            app.files.file("src/lib/extra.c").map(|f| &f.state),
+            Some(&crate::files::FileState::New)
+        );
+        let since = app.snapshot.since_scan(&app.files.files).unwrap();
+        assert_eq!((since.changed, since.new), (0, 1));
+        let next = app.next_step().unwrap();
+        assert_eq!(next.text, "1 file not scanned yet — Scan the project again");
+        let screen = crate::view::tests::text(&crate::view::tests::render(&mut app, 80, 24));
+        if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+            eprintln!("===== a new listed file at 80 columns =====\n{screen}");
+        }
+        assert!(
+            screen.contains("1 file not scanned yet — Scan the project again"),
+            "{screen}"
+        );
+        assert!(!screen.contains("changed since the scan"), "{screen}");
+
+        // A header an include now finds first (a folder put before the
+        // old one): no file's bytes changed, the header is outside the list
+        // — yet a scan would record otherwise, so the cockpit says so.
+        let t = crate::testutil::file_list_tool("since-scan-header");
+        std::fs::create_dir_all(t.0.join("src/alt")).unwrap();
+        std::fs::write(
+            t.0.join("src/alt/lzg.h"),
+            "unsigned lzg_encode(unsigned n);\n",
+        )
+        .unwrap();
+        let toml = ledger(&t.0).join("harness.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(
+            &toml,
+            text.replace(
+                "{ path = \"src/tools/lzg.c\", include_dirs = [\"src/include\"] }",
+                "{ path = \"src/tools/lzg.c\", include_dirs = [\"src/alt\", \"src/include\"] }",
+            ),
+        )
+        .unwrap();
+        let app = open(&t.0);
+        assert_eq!(
+            app.snapshot.unrecorded,
+            ["src/alt/lzg.h", "src/tools/lzg.c"]
+        );
+        assert_eq!(
+            app.files.file("src/alt/lzg.h").map(|f| &f.state),
+            Some(&crate::files::FileState::New)
+        );
+        let since = app.snapshot.since_scan(&app.files.files).unwrap();
+        assert_eq!((since.changed, since.new), (1, 1));
+        assert_eq!(
+            app.next_step().unwrap().text,
+            "2 files changed or new since the scan — Scan the project again"
+        );
     }
 }

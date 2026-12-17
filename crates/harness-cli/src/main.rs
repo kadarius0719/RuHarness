@@ -1374,22 +1374,10 @@ pub(crate) fn load_facts(ctx: &TargetContext, ledger: &Ledger) -> Result<Facts> 
     }
 }
 
-/// Count facts file records whose hash no longer matches the working tree
-/// (a file the scan recorded as unreadable is current while it stays so),
-/// and — for a file-list target — the files a scan would record otherwise
-/// (a file the facts lack, or one whose includes now resolve elsewhere).
+/// How many files a scan would record otherwise than the facts do: the
+/// core's one rule ([`harness_core::features::since_scan`]), counted.
 pub(crate) fn stale_fact_files(ctx: &TargetContext, facts: &Facts) -> usize {
-    facts
-        .files
-        .iter()
-        .filter(|f| match hash::file_hash(&ctx.root.join(&f.path)) {
-            Ok(h) => h != f.hash,
-            Err(_) => {
-                f.hash != harness_core::sources::UNREADABLE_HASH || !ctx.root.join(&f.path).exists()
-            }
-        })
-        .count()
-        + harness_core::features::unrecorded_program_files(ctx, facts).len()
+    harness_core::features::since_scan(ctx, facts).count()
 }
 
 fn cmd_plan(target: TargetArg) -> Result<u8> {

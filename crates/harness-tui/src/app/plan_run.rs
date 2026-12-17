@@ -1533,16 +1533,10 @@ impl App {
         if let Some(e) = &self.last_load_error {
             return Some(format!("the project could not be read ({e})"));
         }
-        let Some(state) = &self.snapshot.facts_state else {
+        let Some(since) = self.snapshot.since_scan(&self.files.files) else {
             return Some("nothing is scanned".into());
         };
-        let new = self
-            .files
-            .files
-            .iter()
-            .filter(|f| f.state == FileState::New)
-            .count();
-        let changed = state.stale + new;
+        let changed = since.total();
         if changed > 0 {
             return Some(format!(
                 "{changed} C file{} changed or new since the scan",

@@ -1,6 +1,6 @@
 ┌ Files ───────────────────────────────┐┌ src/zopfli · 1 failing · 1 needs attention · 1 changed since the scan · 1… ──┐
 │▾ harness-tui-gglyph-0000000000  ✓3/10││Map ✓ · Configure ✓ · Accept program ✓ · Scan ○ · Plan                        │
-│  ▾ Pieces (11)                       ││Next: 1 file changed since the scan — Scan the project again — press Space    │
+│  ▾ Pieces (11)                       ││Next: 1 file not scanned yet — Scan the project again — press Space           │
 │    ▸ ⊘ u001-katajainen      set aside││                                                                              │
 │      ⚠ u-cache        needs attention││1 failing · 1 needs attention · 1 changed since the scan · 1 not scanned yet ·│
 │      ✗ u-hash                 failing││1 missing · 3 of its 10 pieces that can move are in Rust                      │

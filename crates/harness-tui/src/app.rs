@@ -6007,25 +6007,24 @@ impl App {
                 None,
             );
         }
-        let Some(state) = &self.snapshot.facts_state else {
+        // The stale paths hold the missing files too (review ENG-6).
+        let Some(since) = self.snapshot.since_scan(&self.files.files) else {
             return say(
                 "Nothing is scanned yet — Scan the project".into(),
                 Some(Action::Act(Act::Scan)),
             );
         };
-        // The stale paths hold the missing files too (review ENG-6).
-        let changed = state.stale
-            + self
-                .files
-                .files
-                .iter()
-                .filter(|f| f.state == FileState::New)
-                .count();
-        if changed > 0 {
+        if since.total() > 0 {
+            // A file the scan never saw is never called changed.
+            let (n, what) = match (since.changed, since.new) {
+                (n, 0) => (n, "changed since the scan"),
+                (0, n) => (n, "not scanned yet"),
+                (c, n) => (c + n, "changed or new since the scan"),
+            };
             return say(
                 format!(
-                    "{changed} file{} changed since the scan — Scan the project again",
-                    if changed == 1 { "" } else { "s" }
+                    "{n} file{} {what} — Scan the project again",
+                    if n == 1 { "" } else { "s" }
                 ),
                 Some(Action::Act(Act::Scan)),
             );

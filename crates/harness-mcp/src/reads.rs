@@ -611,7 +611,11 @@ pub fn status(
         "target": fence::path("path", &snapshot.root.to_string_lossy()),
         "tool": tool,
         "speed": speed_head(snapshot, &model),
-        "facts": snapshot.facts_state.as_ref().map(|f| json!({"files": f.files, "stale": f.stale})),
+        // `stale` is the command line's count (the core's `since_scan`).
+        "facts": snapshot.facts_state.as_ref().map(|f| json!({
+            "files": f.files,
+            "stale": f.stale + snapshot.unrecorded.len(),
+        })),
         "note": status_note(snapshot).map(|n| short("note", &n)),
         "routing": routing,
         "act_in_flight": in_flight,

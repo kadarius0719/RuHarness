@@ -1302,6 +1302,12 @@ pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
         .as_ref()
         .map(|s| s.stale_paths.iter().map(String::as_str).collect())
         .unwrap_or_default();
+    let unseen: BTreeSet<&str> = snapshot
+        .unrecorded
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !recorded.contains(p))
+        .collect();
     // Functions per file, in span order.
     let mut functions: BTreeMap<&str, Vec<(u32, &str, bool)>> = BTreeMap::new();
     if let Some(facts) = facts {
@@ -1330,6 +1336,11 @@ pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
             fns.retain(|(_, name, _)| named.insert(*name));
             let state = if walk.absent.contains(path) {
                 FileState::Missing
+            } else if unseen.contains(path) {
+                // A file a scan would add (a file-list tool's new file, or a
+                // header an include now reaches): part of the tool, not
+                // scanned yet — never "changed".
+                FileState::New
             } else if walk.not_in_tool.contains(path) {
                 FileState::NotInTool
             } else if stale.contains(path) {

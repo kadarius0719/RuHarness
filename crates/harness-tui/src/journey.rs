@@ -17,7 +17,7 @@
 //! spans.
 
 use crate::app::{Act, App};
-use crate::files::{FileState, UnitState};
+use crate::files::UnitState;
 use crate::menu::Action;
 use crate::model::UnitView;
 use crate::theme::{self, Role};
@@ -414,9 +414,10 @@ impl App {
     fn tool_journey(&self, sel: &crate::tree::Selection) -> Journey {
         let mut done = [true; 8];
         let mut counts = [None; 8];
-        let scanned = self.snapshot.facts_state.as_ref().is_some_and(|s| {
-            s.stale == 0 && !self.files.files.iter().any(|f| f.state == FileState::New)
-        });
+        let scanned = self
+            .snapshot
+            .since_scan(&self.files.files)
+            .is_some_and(|s| s.total() == 0);
         let no_plan = self.snapshot.units.is_empty()
             && self.snapshot.note.as_deref()
                 == Some(crate::model::no_plan(&self.snapshot.ledger_rel()).as_str());

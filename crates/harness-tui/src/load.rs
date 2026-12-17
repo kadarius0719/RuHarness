@@ -147,6 +147,7 @@ impl Read {
                 ledger_dir: root.join(harness_core::ledger::MIGRATION_DIR),
                 facts: None,
                 facts_state: None,
+                unrecorded: Vec::new(),
                 units: Vec::new(),
                 note: None,
                 features: FeatureSnapshot::None,

@@ -1980,6 +1980,55 @@ pub fn program_digest_now(ctx: &crate::config::TargetContext, facts: &crate::Fac
     }
 }
 
+/// What a scan would record otherwise than the facts do, by path: the one
+/// rule for "has the C changed since the scan" ([`since_scan`]), read by the
+/// command line (it refuses and counts) and the cockpit (it lists).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SinceScan {
+    /// Recorded files whose bytes no longer match their record, or that are
+    /// gone, in the facts' order. A file the scan recorded as unreadable
+    /// ([`crate::sources::UNREADABLE_HASH`]) is current while it stays
+    /// unreadable and still exists.
+    pub changed: Vec<String>,
+    /// [`unrecorded_program_files`]: for a file-list target, the files a
+    /// scan would record that the facts lack, and recorded ones whose bytes
+    /// are the same but whose includes now land elsewhere. Never in
+    /// `changed`.
+    pub unrecorded: Vec<String>,
+}
+
+impl SinceScan {
+    /// How many files a scan would record otherwise; 0 is current.
+    pub fn count(&self) -> usize {
+        self.changed.len() + self.unrecorded.len()
+    }
+
+    /// The facts are current.
+    pub fn is_empty(&self) -> bool {
+        self.count() == 0
+    }
+}
+
+/// [`SinceScan`] of the target's facts against today's tree.
+pub fn since_scan(ctx: &crate::config::TargetContext, facts: &crate::Facts) -> SinceScan {
+    let changed = facts
+        .files
+        .iter()
+        .filter(|f| {
+            let path = ctx.root.join(&f.path);
+            match hash::file_hash(&path) {
+                Ok(now) => now != f.hash,
+                Err(_) => f.hash != crate::sources::UNREADABLE_HASH || !path.exists(),
+            }
+        })
+        .map(|f| f.path.clone())
+        .collect();
+    SinceScan {
+        changed,
+        unrecorded: unrecorded_program_files(ctx, facts),
+    }
+}
+
 /// The files a scan of a file-list target would record otherwise than its
 /// facts do, root-relative and sorted; empty for a folder target (its rule
 /// is the walk's, in [`program_digest_now`]). Stale only where a scan would
@@ -3894,5 +3943,96 @@ args = ["-h"]
         let mut ran = r.clone();
         ran.end = "exit 0".into();
         assert_eq!(ran.unusable(), None);
+    }
+
+    /// The one rule for "has the C changed since the scan" ([`since_scan`]),
+    /// on a file-list tool: a file unreadable at the scan and still so is
+    /// current, gone it is changed; a changed file is changed; a file a scan
+    /// would add is counted apart, never as changed.
+    #[test]
+    fn since_scan_is_the_one_rule_for_a_changed_c() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "rh-since-scan-{}-{}",
+            std::process::id(),
+            hash::random_hex(4)
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("src/main.c"), "int main(void) { return 0; }\n").unwrap();
+        std::fs::write(root.join("src/b.c"), "int b(void) { return 1; }\n").unwrap();
+        let ctx_with = |listed: &[&str]| {
+            let ledger = crate::config::tool_dir(&root, "t-s");
+            std::fs::create_dir_all(&ledger).unwrap();
+            let files: Vec<String> = listed
+                .iter()
+                .map(|p| format!("{{ path = \"{p}\" }}"))
+                .collect();
+            std::fs::write(
+                ledger.join("harness.toml"),
+                format!(
+                    "schema_version = 2\n[target]\nname = \"s\"\nfiles = [{}]\n\
+                     configuration = {{ name = \"plain\", from = \"stated\", flags = [] }}\n",
+                    files.join(", ")
+                ),
+            )
+            .unwrap();
+            crate::config::TargetContext {
+                root: root.clone(),
+                config: TargetConfig::load_file(&ledger.join("harness.toml"), &root).unwrap(),
+                ledger,
+                tool: Some("t-s".into()),
+            }
+        };
+        let ctx = ctx_with(&["src/main.c", "src/b.c"]);
+        let b = root.join("src/b.c");
+        let facts = crate::Facts {
+            files: vec![
+                crate::facts::FileRecord {
+                    path: "src/main.c".into(),
+                    hash: hash::file_hash(&root.join("src/main.c")).unwrap(),
+                    includes: Vec::new(),
+                },
+                crate::facts::FileRecord {
+                    path: "src/b.c".into(),
+                    hash: crate::sources::UNREADABLE_HASH.into(),
+                    includes: Vec::new(),
+                },
+            ],
+            ..crate::Facts::default()
+        };
+        // (a) Unreadable at the scan and still unreadable: current.
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&b).is_err() {
+            let since = since_scan(&ctx, &facts);
+            assert_eq!(since, SinceScan::default());
+            assert!(since.is_empty());
+        } // run as root: nothing is unreadable
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
+        // (b) The same file removed: changed.
+        std::fs::remove_file(&b).unwrap();
+        let since = since_scan(&ctx, &facts);
+        assert_eq!(since.changed, ["src/b.c"]);
+        assert_eq!(since.count(), 1);
+        // (c) A recorded file changed: changed.
+        std::fs::write(root.join("src/main.c"), "int main(void) { return 2; }\n").unwrap();
+        assert_eq!(since_scan(&ctx, &facts).changed, ["src/main.c", "src/b.c"]);
+        // (d) A new file a scan would record (listed, not in the facts):
+        // counted, never as changed.
+        let fresh = crate::Facts {
+            files: vec![crate::facts::FileRecord {
+                path: "src/main.c".into(),
+                hash: hash::file_hash(&root.join("src/main.c")).unwrap(),
+                includes: Vec::new(),
+            }],
+            ..crate::Facts::default()
+        };
+        assert!(since_scan(&ctx_with(&["src/main.c"]), &fresh).is_empty());
+        std::fs::write(root.join("src/c.c"), "int c(void) { return 3; }\n").unwrap();
+        let since = since_scan(&ctx_with(&["src/main.c", "src/c.c"]), &fresh);
+        assert!(since.changed.is_empty(), "{since:?}");
+        assert_eq!(since.unrecorded, ["src/c.c"]);
+        assert_eq!(since.count(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
