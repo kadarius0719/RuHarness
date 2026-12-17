@@ -7198,6 +7198,12 @@ folder fills again); packing the debugger data (a slow extra step per test progr
 them); merging each crate's test files into one program (no longer needed for speed).
 *What this corrects:* the kickoff's "one to two hours" and the script header's "30 to 60
 minutes on a busy machine"; every builder's checkout has the same growth, more slowly.
+The setting's own full check (gate `q7`, everything built again, three builders working
+beside it) took 35 minutes; one test of the trial-change pool failed there and passes
+alone: it assumes a second worker thread starts before the first job fails (being fixed
+with the one pool). **Also found:** the tests leave their temporary folders under
+`target/tmp` for ever (4,103 folders, 23 GB, since October); at a builder: a test removes
+its folder when it passes and keeps it when it fails.
 **Revisit when** a check slows again: count the files in `target/debug/deps` first.
 
 **The tries in the cmark scratch copy that record the Fable model** (an open item): all 37

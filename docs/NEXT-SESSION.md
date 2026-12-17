@@ -29,7 +29,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   is today"; one rule for "has the C changed since the scan"; the red exit status, two
   error kinds and the answer limit named once; a piece's card says how many planted bugs
   its test program caught; a real-inputs check run one way only reads "one way".
-- Tests on main (gate `q6`): core 421, llm 348, oracle 661, cli 221, tui 921, mcp 99.
+- Tests on main (gate `q7`): core 421, llm 348, oracle 661, cli 221, tui 921, mcp 99.
 
 ## Next, in order
 
@@ -37,18 +37,17 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
 2. **A full check takes 30 minutes now** (it took over two hours: the build folder held
    787,000 stale object files; `DECISIONS.md`). `debug = false` in `Cargo.toml` stops the
-   growth: d29769a7, LOCAL until gate `q7` is read (`target/gates/q7.log`), then push.
-   At a third builder: every test removes its temporary folder when it passes.
+   growth and is on main (gate `q7`). At a third builder: tests remove their own folders.
 3. **Scale: each new piece costs more the more pieces are accepted** (a made-up program of
    150 pieces, `devtools/scale-probe/`: 2 hours; 1,000 would take days; `DECISIONS.md` has
-   the table). AT TWO OPUS BUILDERS since 2026-12-17 00:00, each to be read (the diff and
-   its numbers, not the report), cherry-picked, gated, pushed: (a) an accepted piece built
+   the table). AT TWO OPUS BUILDERS (restarted 2026-12-17 13:00, the network had dropped),
+   each to be read (the diff and its numbers), cherry-picked, gated, pushed: (a) a piece built
    once per check and several at a time, the judge's three worker pools made one, and
    `migrate` printing its second check's time; (b) the state read with one include look-up
    per reading (`state status` took 15 s at 1,000 files with nothing accepted). MINE TO
-   DECIDE after (a) reports: may the second check after an accept be a short one; the
-   callees' C compiled once per check instead of once per planted bug; a piece's build
-   folder is 16 to 50 MB. A real program of that size is still a download (asked).
+   DECIDE after (a) reports: the callees' C compiled once per check instead of once per
+   planted bug; a piece's build folder is 16 to 50 MB; the second check after an accept
+   stays a full one unless its numbers say otherwise. A real program: a download (asked).
 4. **Structure, small steps** (review, section 6), what is left: typed messages for the
    three lines the cockpit matches; the tests out of `view.rs` into `view/tests/` (fold in
    the two test files declared by `#[path]` from `explain.rs` and `inputs.rs`); advice
@@ -91,8 +90,8 @@ Left alone on purpose (the review says why): checking pieces side by side, split
    functions are installed, who owns a string reference's text): `DECISIONS.md`, last entry.
 2. 2026-12-16. At the module's next change of text: add the outgoing digest to
    `PAST_CMEM_RS_DIGESTS`, and say in the items' first lines that `place` takes any `T`, that a
-   misaligned block is given back, that `Allocator::new(None, None)` is C's own, and that
-   `overwrite`'s result may be ignored.
+   misaligned block is given back, `Allocator::new(None, None)` is C's own, `overwrite`'s
+   result may be ignored.
 3. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
    before it (values the caller allocated): not looked into.
 4. 2026-12-17. "Run the plan?" says no cost can be told in advance: it could name the
@@ -131,7 +130,8 @@ Left alone on purpose (the review says why): checking pieces side by side, split
   30 minutes for all six crates; in the background, under `nice`; never two at once in one
   checkout; read every line before pushing). Timed tests that fail under load or across a
   laptop sleep are re-run alone before they count: tui `chat_e2e`,
-  `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`; core
+  `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`;
+  oracle `an_error_in_one_worker_stops_the_others` (being fixed with the one pool); core
   `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
   `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
   `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`.
