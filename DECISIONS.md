@@ -7253,5 +7253,60 @@ time** (2026-12-17; `deps::Built`, `deps::inputs_with`, `harness-oracle/src/pool
   once), lists of C files compiled several at a time, and the speed measurement's own
   one-after-another builds.
 
-**Revisit when** a run on a C program of a few hundred files has printed its times (which of
-the review's scaling points are real).
+**The state of a project accepted from the map is read in seconds, not minutes**
+(2026-12-17; `deps::Lookup`, `Resolver::closure_from`, `configuration_entry_with`,
+`attempts::current_binding_in`).
+
+- *What was repeated.* Such a project lists its C files in `harness.toml`, and making its
+  include rule looks every listed file up on disk (25 to 37 ms at 1,000 to 3,000 files).
+  The rule was made again for every piece, in three places: the piece's own source digest,
+  the C digests of the pieces it links, and the configuration entry of a piece with a
+  verdict. So the reading grew with the square of the files, with nothing accepted yet.
+  Also once per piece: the table of the facts' files, the hash of a header every piece
+  includes, each file's include names, a copy of the whole file list; and inside the rule
+  each include walked the list of listed files.
+- *The fix.* The reading's one `Lookup` (the value that already held the plan's look-up)
+  makes the rule once, indexes the facts once, reads each file's include names once and
+  hashes each file once; the rule finds a listed file through a table. Nothing is kept
+  longer than one reading: a check's second reading starts a new one and reads the disk
+  again. Public functions keep their signatures; the ones taking the `Lookup` sit beside
+  them.
+
+| Files, nothing accepted | `state status`, before → after | the cockpit's reading, before → after |
+|---|---|---|
+| 150 | 0.32 s → 0.05 s | 0.61 s → 0.05 s |
+| 1,000 | 12.9 s → 0.32 s | 29 s → 0.62 s |
+| 3,000 | 185 s → 1.0 s | 486 s → 3.5 s |
+
+- *Proved the same:* both forms of `state status` (exit code and both streams) and the
+  cockpit's whole state, written out by the old and the new program for four fixtures and
+  four file-list projects (pieces accepted, a C file edited, a new header the facts do not
+  record): 24 files, the same byte for byte. `state_reading_of_projects` (ignored, run by
+  name) times such projects.
+- *Left, measured:* at 3,000 files a piece's list of the pieces it links has about 820
+  entries and the cockpit builds it twice per piece (0.8 s each: the program's size, not
+  repeated work); the checks of what a piece's C calls scan every unresolved call for every
+  piece (0.34 s). Not touched, and far larger: at 3,000 files `project map` takes 550 s and
+  `project accept` 837 s (accept maps the project a second time).
+
+**Tests remove the folders they make** (2026-12-17). The person asked where the disk went.
+Measured: this checkout's `target/tmp` held 4,103 folders, 23 GB; the system's temporary
+folder holds 250,993 entries of ours in 923 kinds, an estimated 47 GB (the count times the
+average of eight measured of each kind), 180,029 of them older than two days. Nearly all
+are copies of a fixture that a cockpit test made and left (about 290 of each of some 900
+tests), with 58,875 empty chat folders and 8,934 adoption folders, one per test process.
+*The rule, one for every crate:* a folder a test makes is removed when the test passes,
+kept and named on stderr when it fails, and `RUHARNESS_KEEP_TEST_FOLDERS=1` keeps
+everything. *Done:* the integration tests of `harness-cli` and `harness-oracle` (one guard,
+`Scratch`, in `harness-oracle/tests/common/mod.rs`; 43 hand-written removals at the ends of
+tests are gone, so the variable holds; a passing run of both leaves nothing). *At a
+builder:* the cockpit's tests, where a guard handed to each test does not fit (helpers
+return an `App` built on the copy), so the helpers keep a list per test thread, emptied
+when the thread ends; and the other crates. *Decided on the way:* no crate loosens
+`#![forbid(unsafe_code)]` for this (a hook at the process's exit would need an unsafe
+call), so the one folder a test process shares, its adoption file's, is removed by a later
+run once it is a day old. What is already on disk is the person's to delete (asked).
+
+**Revisit when** a real C program of a few hundred files has printed its times (a download:
+asked, not answered). The made-up programs say which costs grow; only a real one says
+which of them a person meets.

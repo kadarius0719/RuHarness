@@ -5,7 +5,7 @@ that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same comm
 here goes; a day's diary belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 (2,634
 lines) is kept whole in `docs/history/`: not read at the start, searched by keyword.
 
-## Where things stand (2026-12-16)
+## Where things stand (2026-12-17)
 
 - **The journey runs end to end, in the cockpit and on the command line:** map, say how the
   project is built, accept a program, scan, plan, test program, Rust, judge, the piece holding
@@ -29,32 +29,31 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   is today"; one rule for "has the C changed since the scan"; the red exit status, two
   error kinds and the answer limit named once; a piece's card says how many planted bugs
   its test program caught; a real-inputs check run one way only reads "one way".
-- Tests on main (gate `q7`): core 421, llm 348, oracle 661, cli 221, tui 921, mcp 99.
+- Tests on main (gate `q8`): core 421, llm 348, oracle 662, cli 221, tui 921, mcp 99.
 
 ## Next, in order
 
 1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
    -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **A full check takes 30 minutes now** (it took over two hours: the build folder held
-   787,000 stale object files; `DECISIONS.md`). `debug = false` in `Cargo.toml` stops the
-   growth and is on main (gate `q7`). At a third builder: tests remove their own folders.
+2. **Tests remove the folders they make** (the system's temporary folder holds 250,000 of
+   ours, about 47 GB; `DECISIONS.md`). Done for the integration tests of cli and oracle; AT
+   AN OPUS BUILDER for the cockpit's tests and the other crates (a list per test thread, kept
+   in harness-core; no crate loosens `forbid(unsafe_code)` for it).
 3. **Scale: each new piece costs more the more pieces are accepted** (a made-up program of
-   150 pieces, `devtools/scale-probe/`: 2 hours; 1,000 would take days; `DECISIONS.md` has
-   the table). AT TWO OPUS BUILDERS (restarted 2026-12-17 13:00, the network had dropped),
-   each to be read (the diff and its numbers), cherry-picked, gated, pushed: (a) a piece built
-   once per check and several at a time, the judge's three worker pools made one, and
-   `migrate` printing its second check's time; (b) the state read with one include look-up
-   per reading (`state status` took 15 s at 1,000 files with nothing accepted). MINE TO
-   DECIDE after (a) reports: the callees' C compiled once per check instead of once per
-   planted bug; a piece's build folder is 16 to 50 MB; the second check after an accept
-   stays a full one unless its numbers say otherwise. A real program: a download (asked).
+   150 pieces, `devtools/scale-probe/`: 2 hours; `DECISIONS.md` has the tables). DONE
+   2026-12-17: an accepted piece is built once per check, several at a time (a check at piece
+   150: 30 s to 9 s); a mapped project's state is read once (3,000 files: 185 s to 1 s).
+   AT AN OPUS BUILDER: where a test program's check spends its 51 s at piece 150, and lists
+   of C files compiled several at a time. NOT STARTED: at 3,000 files `project map` takes
+   550 s and `project accept` 837 s (accept maps a second time); a piece's build folder is
+   16 to 50 MB. A real program: a download (asked).
 4. **Structure, small steps** (review, section 6), what is left: typed messages for the
-   three lines the cockpit matches; the tests out of `view.rs` into `view/tests/` (fold in
-   the two test files declared by `#[path]` from `explain.rs` and `inputs.rs`); advice
-   chosen by searching an error's words (`view.rs`).
-5. Small: the real-inputs check and the export take the kept all-C program; the plan run's
-   closing line lacks "one way only"; features stated after a one-way check prompt no new
-   check; a folder project's new C file is counted by the cockpit, not the command line.
+   three lines the cockpit matches; advice chosen by searching an error's words (`view.rs`,
+   now 8,169 lines: its tests live in `view/tests/`).
+5. Small, AT AN OPUS BUILDER: the plan run's closing line lacks "one way only"; features
+   stated after a one-way check prompt no new check; a folder project's new C file is
+   counted by the cockpit, not the command line. Not started: the real-inputs check and the
+   export take the kept all-C program.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
 `migrate.rs` (8,100 of its 11,169 lines are tests), a general clean-up command, Linux.
@@ -63,9 +62,9 @@ Left alone on purpose (the review says why): checking pieces side by side, split
 
 - **Asked 2026-12-16, not answered:** add the two licence texts `Cargo.toml` names (MIT and
   Apache-2.0)? Say "macOS only, for now" in the README? May I delete a builder's build folder
-  once its work is merged, and my own leftovers (this checkout's
-  `target/debug-old-2026-12-16`, 72 GB of stale files, and `target/tmp`, 23 GB of folders
-  the tests left)? DO NONE OF IT BEFORE THEY ANSWER.
+  once its work is merged, and the leftovers (this checkout's `target/debug-old-2026-12-16`,
+  72 GB, and `target/tmp`, 23 GB; the tests' folders in the system's temporary folder, 47 GB,
+  named `harness-*` and `ruharness-*`)? DO NONE OF IT BEFORE THEY ANSWER.
 - **Asked 2026-12-16, not answered:** may zstd be downloaded for the scaling run (about 130
   C files, builds with plain `make`, the same kind of program as lz4 and zopfli), into
   `~/code/ruharness-test-downloads/` only? Or another program of their choosing.
@@ -131,10 +130,10 @@ Left alone on purpose (the review says why): checking pieces side by side, split
   checkout; read every line before pushing). Timed tests that fail under load or across a
   laptop sleep are re-run alone before they count: tui `chat_e2e`,
   `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`;
-  oracle `an_error_in_one_worker_stops_the_others` (being fixed with the one pool); core
-  `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
+  core `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
   `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
-  `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`.
+  `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`,
+  `a_signal_during_a_map_leaves_no_scratch_folder`.
 - **Scratch copies** (all under `~/code/ruharness-test-downloads/`; a copied project needs
   `RUHARNESS_ADOPTED=<its trust file>` on each command): `cjson-mem` and `cjson-mem2` (trust
   `cjson-mem-adopted.toml`, `cjson-mem2-adopted.toml`), `cmark-speed`
