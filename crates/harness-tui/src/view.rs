@@ -1445,7 +1445,7 @@ fn view_title(app: &App) -> String {
     }
     let sel = &app.selection;
     if *sel == Selection::Inputs {
-        return format!(" Real inputs · {} ", app.snapshot.inputs.row().word());
+        return format!(" Real inputs · {} ", app.snapshot.inputs.word());
     }
     if *sel == Selection::RustProgram {
         return format!(
@@ -6262,7 +6262,8 @@ const HELP_SPEED_WORDS: &[(&str, &str)] = &[
 /// the finished program written to a folder.
 const HELP_END: &[&str] = &[
     "Inputs: the whole program, as C and with your Rust pieces in it, run on many real files \
-     and compared; its row says all agree, differ or run again.",
+     and compared; its row says all agree, one way (every run agreed, but the program ran one \
+     way only), differ or run again.",
     "Program: once every piece and the program's start are in Rust, Write the Rust program to \
      a folder (on its menu, or Space) builds it, compares it with the C program on three \
      samples and writes it to a folder of its own, outside the project, that builds with cargo \

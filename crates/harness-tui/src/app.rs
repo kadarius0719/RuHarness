@@ -2106,6 +2106,7 @@ impl App {
             self.notice = notice("re-read");
         }
         if why >= LoadWhy::Reaped {
+            self.inputs_last_one_way();
             self.chat_after_read(None);
         }
         true

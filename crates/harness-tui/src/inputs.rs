@@ -44,6 +44,9 @@ pub struct InputsRead {
     pub whole_program_on: bool,
     /// The pieces with accepted Rust now.
     pub in_rust: usize,
+    /// The person has a features file (valid or not): without one, the
+    /// check runs the program one way only, its whole-program arguments.
+    pub features_stated: bool,
 }
 
 impl Default for InputsRead {
@@ -53,9 +56,30 @@ impl Default for InputsRead {
             state: State::None,
             whole_program_on: false,
             in_rust: 0,
+            features_stated: false,
         }
     }
 }
+
+/// Why an up-to-date check where every run agreed ran the program one way
+/// only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OneWay {
+    /// The person has stated no features: the one way is the whole-program
+    /// check's own arguments, and features would add more.
+    NoFeatures,
+    /// The person's features give that one way (or the report does not say
+    /// why): said, with no reason.
+    AsSetUp,
+}
+
+/// The row's word when every run agreed but the program was run one way
+/// only (`Inputs — one way`).
+pub const ONE_WAY_WORD: &str = "one way";
+
+/// What the status line adds after `831 runs agree` when the check ran the
+/// program one way only: never more than the row says.
+pub const ONE_WAY_TAIL: &str = ", run one way only";
 
 /// Why the check cannot run yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,11 +140,16 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger) -> InputsRead {
         }
         None => (count_in_rust(ledger), State::None),
     };
+    // A features file there, valid or not (as the features read tells "no
+    // file" from one that cannot be used): one look, no parse.
+    let features_stated =
+        std::fs::symlink_metadata(harness_core::features::features_path(ledger)).is_ok();
     InputsRead {
         report,
         state,
         whole_program_on,
         in_rust,
+        features_stated,
     }
 }
 
@@ -177,9 +206,42 @@ impl InputsRead {
         }
     }
 
-    /// The tree's label: `Inputs — all agree`.
+    /// Every run agreed on an up-to-date report, but the program was run
+    /// one way only (one way in the report, none left out): why, from the
+    /// report and the features on disk. `None` in every other state.
+    pub fn one_way(&self) -> Option<OneWay> {
+        if self.row() != Row::Agree {
+            return None;
+        }
+        let r = self.fresh()?;
+        let [way] = r.shapes.as_slice() else {
+            return None;
+        };
+        if r.shapes_left_out > 0 {
+            return None;
+        }
+        // No features now, and none of the person's ran it when it ran.
+        let from_whole_program_only = way.from.iter().all(|f| f == ic::WHOLE_PROGRAM_FROM);
+        Some(if !self.features_stated && from_whole_program_only {
+            OneWay::NoFeatures
+        } else {
+            OneWay::AsSetUp
+        })
+    }
+
+    /// The row's word: [`Row::word`], or [`ONE_WAY_WORD`] when every run
+    /// agreed but the program was run one way only.
+    pub fn word(&self) -> &'static str {
+        if self.one_way().is_some() {
+            ONE_WAY_WORD
+        } else {
+            self.row().word()
+        }
+    }
+
+    /// The tree's label: `Inputs — all agree` (`Inputs — one way`).
     pub fn label(&self) -> String {
-        format!("{ROW_NAME} — {}", self.row().word())
+        format!("{ROW_NAME} — {}", self.word())
     }
 
     /// The row's state in a few words, for its hint line and card.
@@ -192,7 +254,17 @@ impl InputsRead {
             }
             Row::Agree => self
                 .fresh()
-                .map(|r| format!("{} agree", runs_count(r.counts.runs)))
+                .map(|r| {
+                    format!(
+                        "{} agree{}",
+                        runs_count(r.counts.runs),
+                        if self.one_way().is_some() {
+                            ONE_WAY_TAIL
+                        } else {
+                            ""
+                        }
+                    )
+                })
                 .unwrap_or_default(),
             Row::NoneCompared => "no run could be compared".into(),
             Row::Differ => self.fresh().map(differ_words).unwrap_or_default(),
@@ -372,6 +444,15 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                     format!("Last check: {} — {}.", cx.when, runs_words(r)),
                     Tone::Plain,
                 ));
+                if let Some(why) = read.one_way() {
+                    out.extend(one_way_lines(r, why));
+                    if let Some(remark) = ic::one_output_remark(r) {
+                        out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
+                    }
+                    out.extend(notes(r));
+                    out.push(own_inputs());
+                    return out;
+                }
                 if read.row() == Row::Agree {
                     out.push(line(
                         "The Rust program and the C program agree on every one.",
@@ -452,6 +533,43 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 }
             }
         }
+    }
+    out
+}
+
+/// The card's first lines after `Last check:` when every run agreed but
+/// the program was run one way only: that every file agreed, the one way
+/// (as `Ways it was run:` words it), and, without features, why and what
+/// to do (the Next line's Space goes to the Features row's own step).
+fn one_way_lines(r: &Report, why: OneWay) -> Vec<CardLine> {
+    let way = r.shapes.first().map(|s| s.words()).unwrap_or_default();
+    let mut out = vec![
+        line(
+            if r.counts.skipped_total() > 0 {
+                "The Rust program and the C program agree on every file that could be compared."
+            } else {
+                "The Rust program and the C program agree on every file."
+            },
+            Tone::Good,
+        ),
+        line(
+            format!("But the program was run one way only, with {way}."),
+            match why {
+                OneWay::NoFeatures => Tone::Attention,
+                OneWay::AsSetUp => Tone::Plain,
+            },
+        ),
+    ];
+    if why == OneWay::NoFeatures {
+        out.push(line(
+            "That is because you have stated no features yet: each feature that runs the program \
+             on a file adds a way, and every file is then run each way.",
+            Tone::Plain,
+        ));
+        out.push(line(
+            "To add ways, state your features on the Features row: Space goes there.",
+            Tone::Plain,
+        ));
     }
     out
 }
@@ -553,6 +671,12 @@ fn ways(r: &Report) -> Vec<CardLine> {
     out
 }
 
+/// The check that ran the program one way only, drawn at 80 columns
+/// (declared here so the test module of `view.rs` stays as it is).
+#[cfg(test)]
+#[path = "view/tests/inputs_one_way.rs"]
+mod inputs_one_way;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,5 +712,7 @@ mod tests {
             let label = format!("{ROW_NAME} — {}", row.word());
             assert!(label.chars().count() <= 19, "{label}");
         }
+        let label = format!("{ROW_NAME} — {ONE_WAY_WORD}");
+        assert!(label.chars().count() <= 19, "{label}");
     }
 }

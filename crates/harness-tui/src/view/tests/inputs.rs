@@ -90,9 +90,11 @@ fn a_finished_programs_report_is_up_to_date() {
         .is_some_and(|r| r.pieces.iter().any(|p| p.unit == start));
     assert!(listed, "the report lists the program's start");
     assert!(matches!(read.state, ic::State::Fresh));
-    assert_eq!(read.row().word(), "all agree");
-    let (line, _) = row(&mut app, "— all agree");
-    assert!(line.contains("Inputs — all agree"), "{line}");
+    // Run one way (its whole-program flags): every run agreed, said as
+    // one way.
+    assert_eq!(read.word(), "one way");
+    let (line, _) = row(&mut app, "— one way");
+    assert!(line.contains("Inputs — one way"), "{line}");
 }
 
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
@@ -180,10 +182,10 @@ fn the_row_says_its_state_in_its_colour() {
     let mut app = crate::app::tests::app("in-row-notyet");
     let (line, _) = row(&mut app, "— not yet");
     assert!(line.contains("Inputs — not yet"), "{line}");
-    // All agree: the good colour.
+    // Every run agreed, run one way: the good colour.
     let mut app = with_report(&zopfli("in-row-agree"), |_| {});
-    let (line, colour) = row(&mut app, "— all agree");
-    assert!(line.contains("Inputs — all agree"), "{line}");
+    let (line, colour) = row(&mut app, "— one way");
+    assert!(line.contains("Inputs — one way"), "{line}");
     assert_eq!(colour, fg(good()));
     // Differ: the failing colour.
     let mut app = with_report(&zopfli("in-row-differ"), differ);
@@ -232,16 +234,18 @@ fn the_card_in_each_state() {
     assert!(all.contains("the whole-program check is off"), "{all}");
     assert!(all.contains("[oracle.whole_program] args = [...]"), "{all}");
     assert!(!all.contains("Next: Check the whole program"), "{all}");
-    // All agree.
+    // Every run agreed, run one way.
     let mut app = with_report(&zopfli("in-card-agree"), |_| {});
     let lines = card(&mut app);
     let all = joined(&lines);
     assert!(all.contains("831 runs (831 inputs, 1 way)."), "{all}");
     assert!(
-        all.contains("The Rust program and the C program agree on every one."),
+        all.contains(
+            "The Rust program and the C program agree on every file. But the program was run \
+             one way only, with -c."
+        ),
         "{all}"
     );
-    assert!(all.contains("Ways it was run:"), "{all}");
     // Nothing to do on it: the tool's step, never "Nothing to do — …
     // — press Space" (the cold walk of 2026-12-15); checking again stays
     // in its menu.
@@ -472,8 +476,8 @@ fn a_program_that_reads_no_input_is_said_on_the_card() {
     let all = joined(&card(&mut app));
     assert!(
         all.contains(
-            "The Rust program and the C program agree on every one. Every input gave the same \
-             output: this program does not seem to read its input, so these runs show one \
+            "The Rust program and the C program agree on every file. But the program was run \
+             one way only, with -c. Every input gave the same output: this program does not seem to read its input, so these runs show one \
              behaviour, not 831."
         ),
         "{all}"
@@ -492,7 +496,7 @@ fn a_program_that_reads_no_input_is_said_on_the_card() {
             r.shapes[0].one_output = one_output;
         });
         let all = joined(&card(&mut app));
-        assert!(all.contains("agree on every one."), "{all}");
+        assert!(all.contains("agree on every file."), "{all}");
         assert!(!all.contains("same output"), "{all}");
     }
 }

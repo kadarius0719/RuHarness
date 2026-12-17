@@ -11,6 +11,10 @@ use crate::next::Advice;
 use crate::tree::Selection;
 use harness_core::inputs_check as ic;
 
+/// The Inputs row's Next step when every run agreed but the program was
+/// run one way only, for want of features.
+pub const ONE_WAY_NEXT: &str = "run one way only — state your features to run it more ways";
+
 impl App {
     /// Why Check on real inputs cannot run, with the way out; `None` when
     /// it can.
@@ -99,6 +103,19 @@ impl App {
                 "turn the whole-program check on first, as said below".into(),
                 None,
             ),
+            // Every run agreed, but one way only for want of features: the
+            // Features row's own step (with the chat on, Propose features;
+            // with it off, Write your features file), Space going there.
+            Row::Agree
+                if read.one_way() == Some(inputs::OneWay::NoFeatures)
+                    && !self.features.no_single_main =>
+            {
+                Advice {
+                    text: ONE_WAY_NEXT.into(),
+                    ..Advice::default()
+                }
+                .at(Selection::Features)
+            }
             // Nothing to do here: the row takes the tool's next step (the
             // cold walk of 2026-12-15: "Nothing to do — … — press Space");
             // checking again stays in its menu.
@@ -168,6 +185,30 @@ impl App {
                 at_inputs("no run on real inputs could be compared — open the Inputs row".into())
             }
             Row::Agree | Row::NotYet(_) => None,
+        }
+    }
+
+    /// After the project is read again on a check's end: when every run
+    /// agreed but the program was run one way only, the status line says so
+    /// (`831 runs agree, run one way only`), never more than the row.
+    pub(crate) fn inputs_last_one_way(&mut self) {
+        let Some(run) = self.run.as_ref().filter(|r| r.act == Act::CheckInputs) else {
+            return;
+        };
+        if self.snapshot.inputs.one_way().is_none() {
+            return;
+        }
+        let Some(c) = run.narrator.inputs_counts() else {
+            return;
+        };
+        if c.different > 0 || !c.linked {
+            return;
+        }
+        let ending = inputs::ending_words(c.runs, c.identical, c.different, c.linked);
+        if let Some(last) = self.last.as_mut() {
+            if !last.contains(inputs::ONE_WAY_TAIL) {
+                *last = last.replacen(&ending, &format!("{ending}{}", inputs::ONE_WAY_TAIL), 1);
+            }
         }
     }
 
