@@ -111,6 +111,21 @@ its step line is the tool row's, with the tool's counts.
 While the chat is off, a step that needs it says so in words, with the way to turn it on; the
 piece's card (`i`) ends with the command that does it in a terminal.
 
+## The same things on the command line
+
+The screen and the command line use different words for the same things:
+
+| On screen | On the command line |
+|---|---|
+| a piece (`u-checksum`) | a unit: the `<UNIT>` a command takes |
+| a try (`a-1b2c`) | an attempt: the `<ATTEMPT>` a command takes |
+| the test program | the driver: `harness gen-driver <UNIT>` asks a model for it |
+| the Rust | `harness migrate <UNIT>` asks a model for it, judges it, accepts it when green |
+| Accept | `harness promote <UNIT> <ATTEMPT>`, for a green try not accepted yet |
+| Re-check | `harness verify <UNIT>` |
+| the check on real inputs | `harness inputs check` |
+| Write the Rust program | `harness export --to <folder>` |
+
 ## When something needs you
 
 - `⚠ needs attention`: the middle pane says why in one line; Space does the fix.
