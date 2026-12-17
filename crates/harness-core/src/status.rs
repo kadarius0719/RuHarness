@@ -347,13 +347,22 @@ fn blocked_on_today(
 /// as none, as the cockpit shows it), its test program looked for under
 /// the ledger's target root, and today's link worked out from `plan`.
 pub fn no_test_possible_in(ledger: &Ledger, plan: &Plan, unit: &Unit) -> bool {
+    no_test_possible_lookup(ledger, &crate::deps::Lookup::new(plan), unit)
+}
+
+/// [`no_test_possible_in`] through the reading's [`crate::deps::Lookup`].
+fn no_test_possible_lookup(ledger: &Ledger, lookup: &crate::deps::Lookup<'_>, unit: &Unit) -> bool {
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     blocked_on_today(
         ledger,
         unit,
         test_program_present(ledger.target_root(), unit),
         &driver_attempts,
-        || linked_ids(plan, unit),
+        || {
+            crate::deps::transitive_in(lookup, unit)
+                .ok()
+                .map(|units| units.into_iter().map(|u| u.id.clone()).collect())
+        },
     )
 }
 
@@ -573,12 +582,42 @@ pub fn unit_report(
     unit: &Unit,
     features: Option<&crate::features::FeaturesNow>,
 ) -> Result<UnitReport, Error> {
-    let mut report = compute(ctx, ledger, facts, plan, unit, features)?;
+    unit_report_in(
+        ctx,
+        ledger,
+        facts,
+        &crate::deps::Lookup::new(plan),
+        unit,
+        features,
+    )
+}
+
+/// [`unit_report`] for a caller that reads every piece of the plan: one
+/// [`crate::deps::Lookup`] of the plan for the whole reading, so the plan is
+/// walked, ordered and its pieces' digests hashed once, not once per piece.
+/// The same report. (Phase two still reads the plan again, with a lookup of
+/// its own.)
+pub fn unit_report_in(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &crate::Facts,
+    lookup: &crate::deps::Lookup<'_>,
+    unit: &Unit,
+    features: Option<&crate::features::FeaturesNow>,
+) -> Result<UnitReport, Error> {
+    let mut report = compute(ctx, ledger, facts, lookup, unit, features)?;
     if report.contradiction || !report.verdict.stale.is_empty() {
         // Phase two: the plan entry and the verdict, re-read.
         let plan = Plan::load(&ledger.plan_path())?;
         let again = match plan.units.iter().find(|u| u.id == unit.id) {
-            Some(fresh_unit) => compute(ctx, ledger, facts, &plan, fresh_unit, features)?,
+            Some(fresh_unit) => compute(
+                ctx,
+                ledger,
+                facts,
+                &crate::deps::Lookup::new(&plan),
+                fresh_unit,
+                features,
+            )?,
             None => report.clone(),
         };
         report = again;
@@ -663,7 +702,7 @@ fn compute(
     ctx: &TargetContext,
     ledger: &Ledger,
     facts: &crate::Facts,
-    plan: &Plan,
+    lookup: &crate::deps::Lookup<'_>,
     unit: &Unit,
     features: Option<&crate::features::FeaturesNow>,
 ) -> Result<UnitReport, Error> {
@@ -724,8 +763,13 @@ fn compute(
             }
             // The pieces it calls, as the program stands today: a callee
             // whose Rust was accepted since, or whose C or Rust changed.
-            let deps_now =
-                crate::deps::now_or_none(ctx, facts, unit, crate::deps::Stand::AsItStands);
+            let deps_now = crate::deps::now_or_none_in(
+                ctx,
+                facts,
+                lookup,
+                unit,
+                crate::deps::Stand::AsItStands,
+            );
             if deps_now.as_deref() != Some(v.inputs.dependencies.as_slice()) {
                 stale.push("dependencies".into());
                 changed_callees = changed(deps_now.as_deref(), &v.inputs.dependencies);
@@ -790,7 +834,7 @@ fn compute(
         holds_main: unit.holds_main(),
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
-        no_test_possible: source_fresh && no_test_possible_in(ledger, plan, unit),
+        no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
     })
 }
@@ -1075,10 +1119,17 @@ mod tests {
                 .expect("stored");
         };
         let stale = |ctx: &TargetContext| -> Vec<String> {
-            compute(ctx, &ledger, &facts, &empty_plan(), &unit, None)
-                .expect("report")
-                .verdict
-                .stale
+            compute(
+                ctx,
+                &ledger,
+                &facts,
+                &crate::deps::Lookup::new(&empty_plan()),
+                &unit,
+                None,
+            )
+            .expect("report")
+            .verdict
+            .stale
         };
         std::fs::create_dir_all(ledger.unit_dir("u")).expect("unit dir");
         store(vec!["cflags: -ffp-contract=off".into(), entry.clone()]);
@@ -1148,11 +1199,18 @@ mod tests {
                 .expect("stored");
         };
         let exports = |unit: &Unit| -> bool {
-            compute(&ctx, &ledger, &facts, &empty_plan(), unit, None)
-                .expect("report")
-                .verdict
-                .stale
-                .contains(&"exports".to_string())
+            compute(
+                &ctx,
+                &ledger,
+                &facts,
+                &crate::deps::Lookup::new(&empty_plan()),
+                unit,
+                None,
+            )
+            .expect("report")
+            .verdict
+            .stale
+            .contains(&"exports".to_string())
         };
         // Judged a Rust crate with no variables.
         store("blake3:crate", &[]);
@@ -1291,7 +1349,17 @@ mod tests {
         Verdict::new("u", inputs, Vec::new())
             .store(&ledger.verdict_latest_path("u"))
             .expect("stored");
-        let now = || compute(&ctx, &ledger, &facts, &empty_plan(), &unit, None).expect("report");
+        let now = || {
+            compute(
+                &ctx,
+                &ledger,
+                &facts,
+                &crate::deps::Lookup::new(&empty_plan()),
+                &unit,
+                None,
+            )
+            .expect("report")
+        };
         assert!(now().source_fresh);
         assert!(now().verdict.stale.is_empty(), "{:?}", now().verdict.stale);
         // b.c's header moves nothing of a's; a's moves both.

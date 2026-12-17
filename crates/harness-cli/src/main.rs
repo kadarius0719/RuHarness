@@ -1649,12 +1649,13 @@ fn pieces_where(
         &harness_core::features::FeatureSnapshot::load(&ctx),
     );
     let mut picked = Vec::new();
+    let lookup = harness_core::deps::Lookup::new(&plan_doc);
     for unit in &plan_doc.units {
-        let r = harness_core::status::unit_report(
+        let r = harness_core::status::unit_report_in(
             &ctx,
             &ledger,
             &facts,
-            &plan_doc,
+            &lookup,
             unit,
             now.as_ref(),
         )?;
@@ -2041,13 +2042,15 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     );
     let mut elsewhere: Vec<String> = Vec::new();
     let mut no_test: Vec<String> = Vec::new();
+    // One look-up of the plan for every piece (each digest hashed once).
+    let lookup = harness_core::deps::Lookup::new(&plan_doc);
     for unit in &plan_doc.units {
         // One computation renders both surfaces (docs/CLI-HARDENING.md §4).
-        let r = harness_core::status::unit_report(
+        let r = harness_core::status::unit_report_in(
             &ctx,
             &ledger,
             &facts,
-            &plan_doc,
+            &lookup,
             unit,
             features_now.as_ref(),
         )?;

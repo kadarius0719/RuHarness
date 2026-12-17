@@ -371,6 +371,9 @@ impl Plan {
                     .insert(u.id.as_str());
             }
         }
+        // Each id to its unit, once: the ids are unique (checked above), so
+        // this finds what `Plan::unit` would, without a walk per unit.
+        let by_id: BTreeMap<&str, &Unit> = self.units.iter().map(|u| (u.id.as_str(), u)).collect();
         let mut ready: BTreeSet<&str> = indegree
             .iter()
             .filter(|(_, &d)| d == 0)
@@ -379,7 +382,12 @@ impl Plan {
         let mut order: Vec<&Unit> = Vec::with_capacity(self.units.len());
         while let Some(&id) = ready.iter().next() {
             ready.remove(id);
-            order.push(self.unit(id)?);
+            order.push(
+                by_id
+                    .get(id)
+                    .copied()
+                    .ok_or_else(|| Error::UnknownUnit(id.to_string()))?,
+            );
             if let Some(deps) = dependents.get(id) {
                 for &d in deps {
                     let e = indegree.get_mut(d).ok_or_else(|| {
@@ -393,11 +401,12 @@ impl Plan {
             }
         }
         if order.len() != self.units.len() {
+            let placed: BTreeSet<&str> = order.iter().map(|u| u.id.as_str()).collect();
             let stuck: Vec<&str> = self
                 .units
                 .iter()
                 .map(|u| u.id.as_str())
-                .filter(|id| !order.iter().any(|u| u.id == *id))
+                .filter(|id| !placed.contains(id))
                 .collect();
             return Err(Error::InvalidPlan(format!(
                 "dependency cycle among units: {}",

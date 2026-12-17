@@ -73,7 +73,147 @@ pub enum Stand {
 ///
 /// What the unit's Rust may CALL is narrower: [`callees`].
 pub fn transitive<'p>(plan: &'p Plan, unit: &Unit) -> Result<Vec<&'p Unit>, Error> {
-    closure(plan, unit, true)
+    if unit.depends_on.is_empty() && unit.needs.is_empty() {
+        // Nothing to follow: no table made for it.
+        return Ok(Vec::new());
+    }
+    closure(&Lookup::new(plan), unit, true)
+}
+
+/// [`transitive`] through a [`Lookup`] made once for a reading of every
+/// piece: the same list, without walking the plan for each piece.
+pub fn transitive_in<'p>(lookup: &Lookup<'p>, unit: &Unit) -> Result<Vec<&'p Unit>, Error> {
+    closure(lookup, unit, true)
+}
+
+/// One reading of a plan, for a caller that asks something of every piece
+/// (`state status`, the cockpit): each id found through one table made
+/// once, the execution order worked out once, and for each piece its
+/// accepted crate ([`linked_crate`]) looked for and its digest
+/// ([`c_digest`], [`rust_digest`]) hashed once however many pieces link it.
+/// The plan is never changed and never re-read: a fresh read of the plan
+/// takes a new `Lookup`. What it keeps is of one moment, so it lives as
+/// long as one reading, under one target, one ledger and one facts.
+pub struct Lookup<'p> {
+    plan: &'p Plan,
+    /// Each id to its unit: the first with that id, as [`Plan::unit`].
+    by_id: std::collections::HashMap<&'p str, &'p Unit>,
+    /// [`Plan::execution_order`] with each id's place in it, `None` when it
+    /// fails (asked again then, for its error).
+    order: std::cell::OnceCell<Option<Order<'p>>>,
+    /// [`linked_crate`] by unit id.
+    linked: std::cell::RefCell<std::collections::HashMap<String, Option<PathBuf>>>,
+    /// [`c_digest`] by unit id.
+    c_digests: std::cell::RefCell<std::collections::HashMap<String, String>>,
+    /// [`rust_digest`] by crate folder.
+    rust_digests: std::cell::RefCell<std::collections::HashMap<PathBuf, String>>,
+}
+
+impl<'p> Lookup<'p> {
+    /// The look-ups of `plan`.
+    pub fn new(plan: &'p Plan) -> Lookup<'p> {
+        let mut by_id = std::collections::HashMap::with_capacity(plan.units.len());
+        for u in &plan.units {
+            by_id.entry(u.id.as_str()).or_insert(u);
+        }
+        Lookup {
+            plan,
+            by_id,
+            order: std::cell::OnceCell::new(),
+            linked: Default::default(),
+            c_digests: Default::default(),
+            rust_digests: Default::default(),
+        }
+    }
+
+    /// The plan read.
+    pub fn plan(&self) -> &'p Plan {
+        self.plan
+    }
+
+    /// [`Plan::unit`], from the table.
+    pub fn unit(&self, id: &str) -> Result<&'p Unit, Error> {
+        self.by_id
+            .get(id)
+            .copied()
+            .ok_or_else(|| Error::UnknownUnit(id.to_string()))
+    }
+
+    /// [`Plan::execution_order`], worked out once; a plan whose order
+    /// cannot be worked out gives the same error each time.
+    pub fn execution_order(&self) -> Result<Vec<&'p Unit>, Error> {
+        Ok(self.order()?.units.clone())
+    }
+
+    /// The order and each id's place in it, worked out once.
+    fn order(&self) -> Result<&Order<'p>, Error> {
+        let order = self.order.get_or_init(|| {
+            self.plan.execution_order().ok().map(|units| Order {
+                place: units
+                    .iter()
+                    .enumerate()
+                    .map(|(i, u)| (u.id.as_str(), i))
+                    .collect(),
+                units,
+            })
+        });
+        match order {
+            Some(order) => Ok(order),
+            None => {
+                Err(self.plan.execution_order().err().unwrap_or_else(|| {
+                    Error::Invariant("internal: the plan's order changed".into())
+                }))
+            }
+        }
+    }
+
+    /// The units of `ids` in the execution order: what filtering the order
+    /// down to `ids` gives, without a walk of the whole order.
+    fn in_order(&self, ids: &BTreeSet<&str>) -> Result<Vec<&'p Unit>, Error> {
+        let order = self.order()?;
+        let mut places: Vec<usize> = ids
+            .iter()
+            .filter_map(|id| order.place.get(id).copied())
+            .collect();
+        places.sort_unstable();
+        Ok(places.into_iter().map(|i| order.units[i]).collect())
+    }
+
+    /// [`linked_crate`] of `dep`, looked for once.
+    pub fn linked_crate(&self, ledger: &Ledger, dep: &Unit) -> Option<PathBuf> {
+        if let Some(found) = self.linked.borrow().get(&dep.id) {
+            return found.clone();
+        }
+        let found = linked_crate(ledger, dep);
+        self.linked
+            .borrow_mut()
+            .insert(dep.id.clone(), found.clone());
+        found
+    }
+
+    /// [`c_digest`] of `dep`, hashed once.
+    pub fn c_digest(&self, ctx: &TargetContext, facts: &Facts, dep: &Unit) -> String {
+        if let Some(d) = self.c_digests.borrow().get(&dep.id) {
+            return d.clone();
+        }
+        let d = c_digest(ctx, facts, dep);
+        self.c_digests
+            .borrow_mut()
+            .insert(dep.id.clone(), d.clone());
+        d
+    }
+
+    /// [`rust_digest`] of `crate_dir`, hashed once.
+    pub fn rust_digest(&self, ctx: &TargetContext, crate_dir: &std::path::Path) -> String {
+        if let Some(d) = self.rust_digests.borrow().get(crate_dir) {
+            return d.clone();
+        }
+        let d = rust_digest(ctx, crate_dir);
+        self.rust_digests
+            .borrow_mut()
+            .insert(crate_dir.to_path_buf(), d.clone());
+        d
+    }
 }
 
 /// Every unit `unit` calls, transitively — its `depends_on` followed
@@ -81,11 +221,15 @@ pub fn transitive<'p>(plan: &'p Plan, unit: &Unit) -> Result<Vec<&'p Unit>, Erro
 /// order. `unit` itself is never in the list. What its Rust may call and
 /// declare ([`symbols`]); never widened by `needs`.
 pub fn callees<'p>(plan: &'p Plan, unit: &Unit) -> Result<Vec<&'p Unit>, Error> {
-    closure(plan, unit, false)
+    if unit.depends_on.is_empty() {
+        // Nothing to follow: no table made for it.
+        return Ok(Vec::new());
+    }
+    closure(&Lookup::new(plan), unit, false)
 }
 
 /// [`transitive`] (`with_needs`) or [`callees`].
-fn closure<'p>(plan: &'p Plan, unit: &Unit, with_needs: bool) -> Result<Vec<&'p Unit>, Error> {
+fn closure<'p>(plan: &Lookup<'p>, unit: &Unit, with_needs: bool) -> Result<Vec<&'p Unit>, Error> {
     /// A unit's outgoing ids, each with the words of its kind.
     fn edges(u: &Unit, with_needs: bool) -> impl Iterator<Item = (&str, &'static str)> {
         let needs: &[String] = if with_needs { &u.needs } else { &[] };
@@ -112,11 +256,13 @@ fn closure<'p>(plan: &'p Plan, unit: &Unit, with_needs: bool) -> Result<Vec<&'p 
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(plan
-        .execution_order()?
-        .into_iter()
-        .filter(|u| wanted.contains(u.id.as_str()))
-        .collect())
+    plan.in_order(&wanted)
+}
+
+/// A plan's execution order, and each id's place in it.
+struct Order<'p> {
+    units: Vec<&'p Unit>,
+    place: std::collections::HashMap<&'p str, usize>,
 }
 
 /// The plan `unit`'s dependencies are read from: `None` for a unit that
@@ -193,29 +339,41 @@ pub fn now(
     unit: &Unit,
     stand: Stand,
 ) -> Result<Vec<Dependency>, Error> {
+    now_in(ctx, facts, &Lookup::new(plan), unit, stand)
+}
+
+/// [`now`] through a [`Lookup`] made once for a reading of every piece:
+/// the same list, each digest hashed once for the whole reading.
+pub fn now_in(
+    ctx: &TargetContext,
+    facts: &Facts,
+    lookup: &Lookup<'_>,
+    unit: &Unit,
+    stand: Stand,
+) -> Result<Vec<Dependency>, Error> {
     let ledger = Ledger::of(ctx);
     if stand == Stand::AsItStands && crate::program::is_program_unit(unit) {
-        return Ok(crate::program::pieces(&ledger, plan, unit)?
+        return Ok(crate::program::pieces(&ledger, lookup.plan(), unit)?
             .into_iter()
             .map(|piece| Dependency {
-                digest: rust_digest(ctx, &piece.crate_dir),
+                digest: lookup.rust_digest(ctx, &piece.crate_dir),
                 unit: piece.unit,
                 kind: DependencyKind::Rust,
             })
             .collect());
     }
-    Ok(transitive(plan, unit)?
+    Ok(transitive_in(lookup, unit)?
         .into_iter()
-        .map(|dep| match (stand, linked_crate(&ledger, dep)) {
+        .map(|dep| match (stand, lookup.linked_crate(&ledger, dep)) {
             (Stand::AsItStands, Some(dir)) => Dependency {
                 unit: dep.id.clone(),
                 kind: DependencyKind::Rust,
-                digest: rust_digest(ctx, &dir),
+                digest: lookup.rust_digest(ctx, &dir),
             },
             _ => Dependency {
                 unit: dep.id.clone(),
                 kind: DependencyKind::C,
-                digest: c_digest(ctx, facts, dep),
+                digest: lookup.c_digest(ctx, facts, dep),
             },
         })
         .collect())
@@ -239,6 +397,20 @@ pub fn now_or_none(
         Ok(Some(plan)) => now(ctx, facts, &plan, unit, stand).ok(),
         Err(_) => None,
     }
+}
+
+/// [`now_or_none`] for a caller that already holds the plan, read once for
+/// every piece (`lookup`): the plan file is not read again. `None` when the
+/// list cannot be computed (an unknown dependency, a plan whose order
+/// cannot be worked out), as there.
+pub fn now_or_none_in(
+    ctx: &TargetContext,
+    facts: &Facts,
+    lookup: &Lookup<'_>,
+    unit: &Unit,
+    stand: Stand,
+) -> Option<Vec<Dependency>> {
+    now_in(ctx, facts, lookup, unit, stand).ok()
 }
 
 /// The symbols of every unit `unit` depends on, transitively
@@ -397,6 +569,139 @@ mod tests {
             ids(&transitive(&p, top).expect("deps")),
             ["base", "left", "right"]
         );
+    }
+
+    /// The closure as it was worked out before [`Lookup`]: each id found by
+    /// a walk of the plan, the whole order filtered. Kept here to hold the
+    /// look-up to the same answers.
+    fn closure_by_walking<'p>(
+        plan: &'p Plan,
+        unit: &Unit,
+        with_needs: bool,
+    ) -> Result<Vec<&'p Unit>, Error> {
+        let mut wanted: BTreeSet<&str> = BTreeSet::new();
+        let edges = |u: &'p Unit| -> Vec<(&'p str, &'static str)> {
+            let needs: &[String] = if with_needs { &u.needs } else { &[] };
+            u.depends_on
+                .iter()
+                .map(|d| (d.as_str(), "depends on"))
+                .chain(needs.iter().map(|d| (d.as_str(), "needs")))
+                .collect()
+        };
+        let mut stack: Vec<(String, &str)> = {
+            let needs: &[String] = if with_needs { &unit.needs } else { &[] };
+            unit.depends_on
+                .iter()
+                .map(|d| (d.clone(), "depends on"))
+                .chain(needs.iter().map(|d| (d.clone(), "needs")))
+                .collect()
+        };
+        while let Some((id, how)) = stack.pop() {
+            if id == unit.id || wanted.contains(id.as_str()) {
+                continue;
+            }
+            let dep = plan.unit(&id).map_err(|_| {
+                Error::InvalidPlan(format!("unit `{}` {how} unknown unit `{id}`", unit.id))
+            })?;
+            if with_needs && dep.holds_main() {
+                continue;
+            }
+            wanted.insert(dep.id.as_str());
+            stack.extend(edges(dep).into_iter().map(|(d, h)| (d.to_string(), h)));
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(plan
+            .execution_order()?
+            .into_iter()
+            .filter(|u| wanted.contains(u.id.as_str()))
+            .collect())
+    }
+
+    /// One [`Lookup`] for a whole reading gives what each piece's own walk
+    /// of the plan gives — lists, order and errors alike — on a made-up
+    /// plan of chains and joins, on one with a `needs` cycle and `main`,
+    /// on one whose order has a cycle and one naming an unknown piece.
+    #[test]
+    fn a_lookup_gives_what_walking_the_plan_gives() {
+        let block = |id: &str, deps: &[&str], needs: &[&str], symbols: &[&str]| {
+            let q = |l: &[&str]| {
+                l.iter()
+                    .map(|d| format!("{d:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!(
+                "[[unit]]\nid = \"{id}\"\nstatus = \"pending\"\nsymbols = [{}]\n\
+                 depends_on = [{}]\nneeds = [{}]\n\n",
+                q(symbols),
+                q(deps),
+                q(needs)
+            )
+        };
+        // Sixty pieces, listed backwards: each calls the one before, every
+        // fifth also one ten back, every seventh needs one further on.
+        let mut many = String::from("schema_version = 1\n\n");
+        for i in (0..60).rev() {
+            let id = format!("p{i:02}");
+            let mut deps: Vec<String> = Vec::new();
+            if i > 0 {
+                deps.push(format!("p{:02}", i - 1));
+            }
+            if i % 5 == 0 && i >= 10 {
+                deps.push(format!("p{:02}", i - 10));
+            }
+            let needs: Vec<String> = if i % 7 == 0 && i + 3 < 60 {
+                vec![format!("p{:02}", i + 3)]
+            } else {
+                Vec::new()
+            };
+            let d: Vec<&str> = deps.iter().map(String::as_str).collect();
+            let n: Vec<&str> = needs.iter().map(String::as_str).collect();
+            many.push_str(&block(&id, &d, &n, &[&format!("{id}_fn")]));
+        }
+        let plans = [
+            many,
+            format!(
+                "schema_version = 1\n\n{}{}{}{}",
+                block("a", &[], &["b", "m"], &["a_fn"]),
+                block("b", &["a"], &[], &["b_fn"]),
+                block("c", &["b"], &[], &["c_fn"]),
+                block("m", &["c"], &["a"], &["main"]),
+            ),
+            format!(
+                "schema_version = 1\n\n{}{}{}",
+                block("a", &["b"], &[], &["a_fn"]),
+                block("b", &["a"], &[], &["b_fn"]),
+                block("c", &[], &[], &["c_fn"]),
+            ),
+            format!(
+                "schema_version = 1\n\n{}{}",
+                block("a", &["nowhere"], &[], &["a_fn"]),
+                block("b", &["a"], &[], &["b_fn"]),
+            ),
+        ];
+        let shown = |r: Result<Vec<&Unit>, Error>| match r {
+            Ok(units) => Ok(ids(&units)),
+            Err(e) => Err(e.to_string()),
+        };
+        for text in &plans {
+            let p = plan(text);
+            let lookup = Lookup::new(&p);
+            assert_eq!(shown(lookup.execution_order()), shown(p.execution_order()));
+            for u in &p.units {
+                for with_needs in [true, false] {
+                    assert_eq!(
+                        shown(closure(&lookup, u, with_needs)),
+                        shown(closure_by_walking(&p, u, with_needs)),
+                        "{} (needs: {with_needs})",
+                        u.id
+                    );
+                }
+                assert_eq!(shown(transitive_in(&lookup, u)), shown(transitive(&p, u)));
+            }
+        }
     }
 
     #[test]

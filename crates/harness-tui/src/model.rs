@@ -831,12 +831,20 @@ impl Snapshot {
             Err(e) => return Err(e),
         };
         let now = FeaturesNow::compute(&ctx, &facts, &snapshot.features);
+        // One look-up of the plan for every piece: each id found, the order
+        // worked out and each piece's digest hashed once per reading.
+        let lookup = harness_core::deps::Lookup::new(&plan);
         for unit in &plan.units {
-            snapshot
-                .units
-                .push(unit_view(&ctx, &ledger, &facts, &plan, unit, now.as_ref())?);
+            snapshot.units.push(unit_view(
+                &ctx,
+                &ledger,
+                &facts,
+                &lookup,
+                unit,
+                now.as_ref(),
+            )?);
         }
-        link_callees(&plan, &mut snapshot.units);
+        link_callees(&lookup, &mut snapshot.units);
         // The program's digest for perf's currency: the features' when
         // computed, else hashed here — only with a workloads file.
         if has_workloads {
@@ -868,17 +876,18 @@ impl Snapshot {
 /// Each unit's callees and, of them, the accepted ones whose own verdict
 /// is not fresh and green ([`UnitView::stale_callees`]). A plan whose
 /// order cannot be computed leaves both empty.
-fn link_callees(plan: &Plan, units: &mut [UnitView]) {
-    let lists: Vec<Vec<String>> = plan
+fn link_callees(lookup: &harness_core::deps::Lookup<'_>, units: &mut [UnitView]) {
+    let lists: Vec<Vec<String>> = lookup
+        .plan()
         .units
         .iter()
         .map(|u| {
-            harness_core::deps::transitive(plan, u)
+            harness_core::deps::transitive_in(lookup, u)
                 .map(|deps| deps.into_iter().map(|d| d.id.clone()).collect())
                 .unwrap_or_default()
         })
         .collect();
-    let unsure: Vec<String> = units
+    let unsure: std::collections::HashSet<String> = units
         .iter()
         .filter(|u| {
             matches!(u.report.status.as_str(), "verified" | "merged")
@@ -890,7 +899,7 @@ fn link_callees(plan: &Plan, units: &mut [UnitView]) {
     for (view, list) in units.iter_mut().zip(lists) {
         view.stale_callees = list
             .iter()
-            .filter(|id| unsure.contains(id))
+            .filter(|id| unsure.contains(id.as_str()))
             .cloned()
             .collect();
         view.callees = list;
@@ -906,10 +915,16 @@ impl Snapshot {
             target: String::new(),
             units: self.units.iter().map(|u| u.unit.clone()).collect(),
         };
+        // Each id to its first index, as a walk of the units finds it.
+        let mut index: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::with_capacity(self.units.len());
+        for (i, v) in self.units.iter().enumerate() {
+            index.entry(v.unit.id.as_str()).or_insert(i);
+        }
         match plan.execution_order() {
             Ok(order) => order
                 .iter()
-                .filter_map(|u| self.units.iter().position(|v| v.unit.id == u.id))
+                .filter_map(|u| index.get(u.id.as_str()).copied())
                 .collect(),
             Err(_) => (0..self.units.len()).collect(),
         }
@@ -943,11 +958,12 @@ fn unit_view(
     ctx: &TargetContext,
     ledger: &Ledger,
     facts: &Facts,
-    plan: &Plan,
+    lookup: &harness_core::deps::Lookup<'_>,
     unit: &Unit,
     features: Option<&FeaturesNow>,
 ) -> Result<UnitView, Error> {
-    let report = status::unit_report(ctx, ledger, facts, plan, unit, features)?;
+    let plan = lookup.plan();
+    let report = status::unit_report_in(ctx, ledger, facts, lookup, unit, features)?;
     let records = attempts::load_unit_attempts(ledger, &unit.id)?;
     // A source or driver deleted since the scan binds nothing — as `state
     // status` reads it ("unreadable") — rather than making the whole ledger
@@ -1083,8 +1099,14 @@ fn unit_view(
             unit,
             &unit_source,
             &driver,
-            harness_core::deps::now_or_none(ctx, facts, unit, harness_core::deps::Stand::OriginalC)
-                .as_deref(),
+            harness_core::deps::now_or_none_in(
+                ctx,
+                facts,
+                lookup,
+                unit,
+                harness_core::deps::Stand::OriginalC,
+            )
+            .as_deref(),
             harness_core::grants::driver_grant(facts, unit)
                 == harness_core::grants::DriverGrant::Streams,
         ),
