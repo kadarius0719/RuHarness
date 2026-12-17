@@ -437,9 +437,17 @@ fn behind(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Vec<Stri
     let now =
         harness_core::features::FeaturesNow::compute(target, facts, &FeatureSnapshot::load(target));
     let mut out = Vec::new();
-    for unit in plan.execution_order()? {
-        let report =
-            harness_core::status::unit_report(target, &ledger, facts, plan, unit, now.as_ref())?;
+    // One look-up of the plan for every piece (each digest hashed once).
+    let lookup = harness_core::deps::Lookup::new(plan);
+    for unit in lookup.execution_order()? {
+        let report = harness_core::status::unit_report_in(
+            target,
+            &ledger,
+            facts,
+            &lookup,
+            unit,
+            now.as_ref(),
+        )?;
         let behind = report.contradiction
             || report.verdict.green != Some(true)
             || !report.verdict.stale.is_empty()

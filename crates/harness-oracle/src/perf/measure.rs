@@ -163,6 +163,8 @@ fn select(
     plan: &Plan,
 ) -> Result<Vec<Selected>, Error> {
     let mut out = Vec::new();
+    // One look-up of the plan for every piece (each digest hashed once).
+    let lookup = harness_core::deps::Lookup::new(plan);
     for (i, unit) in plan.units.iter().enumerate() {
         if !matches!(unit.status, UnitStatus::Verified | UnitStatus::Merged) {
             continue;
@@ -180,7 +182,8 @@ fn select(
             });
             continue;
         }
-        let report = harness_core::status::unit_report(target, ledger, facts, plan, unit, None)?;
+        let report =
+            harness_core::status::unit_report_in(target, ledger, facts, &lookup, unit, None)?;
         if !report.fresh_green() {
             out.push(Selected::NotVerified {
                 id: unit.id.clone(),
