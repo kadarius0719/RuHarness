@@ -131,7 +131,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-14 — **The first program never seen: cJSON, run cold** — what the first cold run decided: a scan that can no longer be wrong quietly, accept trying the program to learn how it is run, a reply longer than one answer (parts in the chat, asking for the rest on an API), what a time-out should say, and that a library needs its own finish line.
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
 - 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it. On 2026-12-16 its section "The second library, and the module's second version": cmark's allocator piece green and what it lacked, the cJSON measurement (the larger process was one growing list), and the second version decided from both.
-- 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line), the cockpit's half of a newcomer's path, the judge's speed (trial changes several at a time, the all-C program kept, a test program checked once), the state read with one look-up, one rule for "has the C changed", two cards that say what was checked, and what was turned down
+- 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line), the cockpit's half of a newcomer's path, the judge's speed (trial changes several at a time, the all-C program kept, a test program checked once), the state read with one look-up, one rule for "has the C changed", two cards that say what was checked, what a made-up program of 150 pieces showed about scale, why a full check took two hours (a build folder of 787,000 stale files), and what was turned down
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7163,6 +7163,47 @@ check and several at a time, the three worker pools become one, and `migrate` pr
 second check's time; the state is read with one include look-up per reading. *Not decided
 yet:* whether the second check after an accept can be a short one; compiling the callees'
 C once per check; the size of a piece's build folder.
+
+**Why a full check took two hours: the build folder, not the tests and not the compiler**
+(2026-12-17, just after midnight). The tests of all six crates run for about 19 minutes; a
+full check took 109 to 144. I first told the person the rest was compiling 63 test programs
+with full debugger data, and wrote a measurement before changing anything. The measurement
+said otherwise:
+
+| Built from nothing, the two heaviest crates' tests | Seconds | Size |
+|---|---|---|
+| full debugger data (the setting until now) | 47 | 2.1 GB |
+| line numbers only | 44 | 1.8 GB |
+| none | 42 | 1.4 GB |
+
+So compiling is under a minute. Then the smallest crate, in this checkout's own build
+folder: 2 minutes 22 to build after a one-crate change, and 3 minutes to RUN tests that
+take 2 seconds, the processor nearly idle (2 to 17 %). The same in an empty build folder:
+24 seconds and 2.8 seconds. *The cause:* `target/debug/deps` held 789,678 files, 787,380
+of them object files of earlier builds. On macOS the debugger data stays in the object
+files, so the compiler leaves each one beside the program it built; after an edit the next
+build's object files get new names and the old ones are never removed (shown on one crate:
+1,109, 1,616, 2,125, 2,636 object files after three small edits; with debugger data off:
+none, and 191 files in all, each time). Every compile and every test start reads that
+folder's list. *The second cause, smaller:* the laptop slept twice during the check (16 and
+15 minutes, by the power log); a closed lid sleeps whatever asks it to stay awake.
+
+*Decided:* `[profile.dev] debug = false` in `Cargo.toml`. Nothing here may use a debugger
+anyway; a panic still names its file and line; a backtrace keeps function names and loses
+line numbers. The old folder was moved aside as `target/debug-old-2026-12-16` (95 GB with
+its neighbours; NOT deleted: the person has been asked). With an empty folder the full
+check took 29 minutes 39 seconds (gate `q6`, two builders working beside it) where the one
+before took 2 hours 24. *Turned down:* line numbers only (the object files stay, so the
+folder fills again); packing the debugger data (a slow extra step per test program, 63 of
+them); merging each crate's test files into one program (no longer needed for speed).
+*What this corrects:* the kickoff's "one to two hours" and the script header's "30 to 60
+minutes on a busy machine"; every builder's checkout has the same growth, more slowly.
+**Revisit when** a check slows again: count the files in `target/debug/deps` first.
+
+**The tries in the cmark scratch copy that record the Fable model** (an open item): all 37
+were asked by the cockpit's chat between 2026-12-09 and 2026-12-13, in the person's own
+runs, before the copy was made. The eight hand-offs answered in sessions since record Opus.
+The rule that handed-off work runs on Opus was not broken.
 
 **Seen, to tidy:** the judge now has three worker pools of the same shape (the real-inputs
 runs, the trial changes, the C compiles): one shared pool is a step of the structure work.
