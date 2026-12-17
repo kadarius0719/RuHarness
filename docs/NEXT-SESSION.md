@@ -33,24 +33,26 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 
 ## Next, in order
 
-1. Refresh the scratch programs after each push: `cargo build -q -p harness-cli -p harness-tui
-   -p harness-mcp`, then copy the three to `~/code/ruharness-test-downloads/ruharness-bin/`.
-2. **Tests remove the folders they make** (the system's temporary folder holds 250,000 of
-   ours, about 47 GB; `DECISIONS.md`). Done for the integration tests of cli and oracle; AT
-   AN OPUS BUILDER for the cockpit's tests and the other crates (a list per test thread, kept
-   in harness-core; no crate loosens `forbid(unsafe_code)` for it).
-3. **Scale: each new piece costs more the more pieces are accepted** (a made-up program of
-   150 pieces, `devtools/scale-probe/`: 2 hours; `DECISIONS.md` has the tables). DONE
-   2026-12-17: an accepted piece is built once per check, several at a time (a check at piece
-   150: 30 s to 9 s); a mapped project's state is read once (3,000 files: 185 s to 1 s).
-   AT AN OPUS BUILDER: where a test program's check spends its 51 s at piece 150, and lists
-   of C files compiled several at a time. NOT STARTED: at 3,000 files `project map` takes
-   550 s and `project accept` 837 s (accept maps a second time); a piece's build folder is
-   16 to 50 MB. A real program: a download (asked).
-4. **Structure, small steps** (review, section 6), what is left: typed messages for the
-   three lines the cockpit matches; advice chosen by searching an error's words (`view.rs`,
-   now 8,169 lines: its tests live in `view/tests/`).
-5. Small, AT AN OPUS BUILDER: the plan run's closing line lacks "one way only"; features
+1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
+   `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
+2. **`harness run`: the whole plan from one command.** The cockpit has "Run the plan"; the
+   command line had nothing, so a person without the chat types two commands per piece. AT
+   AN OPUS BUILDER (2026-12-17; the design goes to `DECISIONS.md` with the result): one rule
+   in harness-core for which pieces a run takes and each one's step, `plan`'s closing line
+   made from it, the run going on past a piece not moved, then the real-inputs check and the
+   export. Mine after it: the README; `harness --help` in the journey's order, plain words.
+3. **Tests remove the folders they make** (`DECISIONS.md`). Done for cli's and oracle's
+   integration tests; AT AN OPUS BUILDER for the cockpit's tests and the other crates (a
+   list per test thread in harness-core; no crate loosens `forbid(unsafe_code)` for it).
+4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). DONE 2026-12-17: an
+   accepted piece built once per check, several at a time (a check at piece 150: 30 s to
+   9 s); a mapped project's state read once (3,000 files: 185 s to 1 s). AT AN OPUS BUILDER:
+   where a test program's check spends its 51 s at piece 150. NOT STARTED: at 3,000 files
+   `project map` takes 550 s and `project accept` 837 s (accept maps a second time); a
+   piece's build folder is 16 to 50 MB. A real program: a download (asked).
+5. **Structure** (review, section 6), left: typed messages for the three lines the cockpit
+   matches; advice chosen by searching an error's words (`view.rs`, now 8,169 lines).
+6. Small, AT AN OPUS BUILDER: the plan run's closing line lacks "one way only"; features
    stated after a one-way check prompt no new check; a folder project's new C file is
    counted by the cockpit, not the command line. Not started: the real-inputs check and the
    export take the kept all-C program.
@@ -95,9 +97,8 @@ Left alone on purpose (the review says why): checking pieces side by side, split
    before it (values the caller allocated): not looked into.
 4. 2026-12-17. "Run the plan?" says no cost can be told in advance: it could name the
    chat's model and what the pieces already done cost each (the chat reports both).
-5. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted (checked by key words
-   only). Most useful to a stranger and not built: say the model and the likely cost before
-   a run; the card says how much `unsafe` the Rust holds.
+5. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted (by key words only);
+   most useful to a stranger, not built: the card says how much `unsafe` the Rust holds.
 6. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
     session's to design (what cJSON showed it takes: history file, "STILL TO DESIGN").
 7. 2026-12-15. The revision dialog floats one column inside the frame (a letter of the view
