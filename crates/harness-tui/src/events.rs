@@ -461,7 +461,7 @@ mod tests {
                     kind,
                     holder: Some(h),
                     ..
-                } if kind == "locked" => Some(h.clone()),
+                } if kind == harness_core::error::ERROR_KIND_LOCKED => Some(h.clone()),
                 _ => None,
             })
             .expect("a locked error with its holder");

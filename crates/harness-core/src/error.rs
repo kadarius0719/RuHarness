@@ -2,6 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
+/// The exit status of a command whose judge said no (a red verdict):
+/// harness-cli exits with it, the cockpit reads it as "red".
+pub const EXIT_RED: u8 = 10;
+
+/// The `kind` of an `error` event for [`Error::Locked`] (another command
+/// holds the ledger): harness-cli writes it, the cockpit reads it.
+pub const ERROR_KIND_LOCKED: &str = "locked";
+
+/// The `kind` of an `error` event for [`Error::Interrupted`] (stopped by a
+/// signal): harness-cli writes it, the cockpit reads it.
+pub const ERROR_KIND_INTERRUPTED: &str = "interrupted";
+
 /// Errors produced by harness-core operations.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

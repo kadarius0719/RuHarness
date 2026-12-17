@@ -702,7 +702,12 @@ fn a_trial_that_hangs_or_cannot_run_never_fails_the_accept() {
     assert_eq!(args_of(&tmp).as_deref(), Some("[\"-9\"]"));
     prepare_piece(&tmp);
     let v = verify(&tmp);
-    assert_eq!(v.code, 10, "{}", v.all());
+    assert_eq!(
+        v.code,
+        i32::from(harness_core::error::EXIT_RED),
+        "{}",
+        v.all()
+    );
     assert!(
         v.stdout.contains(
             "verify: [FAIL] whole-program:sample_text.txt — C-side run failed: timed out after 2s"

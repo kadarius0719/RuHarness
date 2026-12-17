@@ -5,6 +5,7 @@
 //! Every value it quotes is untrusted: the view filters it for display.
 
 use crate::events::Event;
+use harness_core::error::{ERROR_KIND_INTERRUPTED, ERROR_KIND_LOCKED, EXIT_RED};
 use std::ffi::OsString;
 use std::time::Duration;
 
@@ -553,7 +554,7 @@ impl Narrator {
                 match kind.as_str() {
                     // Folded into the pause.
                     "awaiting" => {}
-                    "locked" => {
+                    ERROR_KIND_LOCKED => {
                         // In the screen's words, never the command's own
                         // name (it stays in the run log and Details).
                         let who = holder.as_ref().map_or_else(
@@ -566,7 +567,7 @@ impl Narrator {
                         );
                     }
                     "stale" => self.step = format!("Out of date: {message}"),
-                    "interrupted" => self.step = "Stopped.".into(),
+                    ERROR_KIND_INTERRUPTED => self.step = "Stopped.".into(),
                     _ if self.subcommand == "inputs" => {
                         self.step = crate::inputs::message_words(message)
                     }
@@ -603,10 +604,10 @@ impl Narrator {
         }
         match (code, self.error.as_ref().map(|(k, _)| k.as_str())) {
             (Some(0), _) => Ending::Done,
-            (Some(10), _) => Ending::Red,
+            (Some(code), _) if code == i32::from(EXIT_RED) => Ending::Red,
             (Some(1), _) if self.awaited => Ending::Paused,
-            (Some(1), Some("locked")) => Ending::Locked,
-            (_, Some("interrupted")) => Ending::Stopped,
+            (Some(1), Some(ERROR_KIND_LOCKED)) => Ending::Locked,
+            (_, Some(ERROR_KIND_INTERRUPTED)) => Ending::Stopped,
             (Some(1), _) => Ending::Refused,
             _ => Ending::Other,
         }
@@ -786,6 +787,9 @@ mod tests {
     use crate::events::parse_line;
     use std::path::PathBuf;
 
+    /// The command line's exit status for a red verdict, as the reaper sees it.
+    const RED: i32 = EXIT_RED as i32;
+
     fn argv(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
     }
@@ -859,17 +863,17 @@ mod tests {
         let mut n = Narrator::new("Re-check 3 pieces", &argv);
         run(&mut n, &sweep_events(true));
         assert_eq!(
-            n.last(Some(10), None, took),
+            n.last(Some(RED), None, took),
             "Re-check 3 pieces — stopped at u-b: RED — 1 of 1 checks failed: same outputs as \
              C (45 s)"
         );
-        assert!(n.sweep_stopped(Some(10), None));
+        assert!(n.sweep_stopped(Some(RED), None));
         // A plain verify is unchanged: never a sweep.
         let n = Narrator::new(
             "Re-check u-b",
             &super::tests::argv(&["harness", "--json", "verify", "u-b"]),
         );
-        assert!(!n.sweep_stopped(Some(10), None));
+        assert!(!n.sweep_stopped(Some(RED), None));
         assert_eq!(sweep_piece("verify: u-a (1 of 3)"), Some("u-a"));
         assert_eq!(sweep_piece("verify: [PASS] x — y (2 of 3)"), None);
         assert_eq!(
@@ -999,7 +1003,7 @@ mod tests {
             "Verdict: RED — 1 of 3 checks failed: same outputs as C"
         );
         assert_eq!(
-            n.last(Some(10), None, Duration::from_secs(125)),
+            n.last(Some(RED), None, Duration::from_secs(125)),
             "Re-check u-lib — RED — 1 of 3 checks failed: same outputs as C (2 min 5 s)"
         );
         assert_eq!(n.ending(None, Some("SIGINT")), Ending::Stopped);
@@ -1022,9 +1026,9 @@ mod tests {
             steps.contains(&"Checked: same outputs as C — FAILED".to_string()),
             "{steps:#?}"
         );
-        assert_eq!(red.ending(Some(10), None), Ending::Red);
+        assert_eq!(red.ending(Some(RED), None), Ending::Red);
         assert_eq!(
-            red.last(Some(10), None, Duration::from_secs(3)),
+            red.last(Some(RED), None, Duration::from_secs(3)),
             "Re-check u-lib — RED — 1 of 6 checks failed: same outputs as C; 1 not set up \
              (whole program) (3 s)"
         );

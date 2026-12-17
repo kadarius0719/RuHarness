@@ -421,7 +421,13 @@ fn steer_and_override_on_zopfli() {
     )
     .unwrap();
     let r = override_(&[]);
-    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.code,
+        i32::from(harness_core::error::EXIT_RED),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
     let evs = events(&r);
     assert!(
         evs.iter().any(|e| e["k"] == "message"

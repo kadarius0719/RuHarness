@@ -2721,7 +2721,11 @@ fn told_message(o: &Owed) -> Option<String> {
 
 fn outcome_word(o: &Owed) -> &'static str {
     let c = &o.collect;
-    if o.signal.is_some() || c.error.as_ref().is_some_and(|(k, _)| k == "interrupted") {
+    if o.signal.is_some()
+        || c.error
+            .as_ref()
+            .is_some_and(|(k, _)| k == harness_core::error::ERROR_KIND_INTERRUPTED)
+    {
         return "interrupted";
     }
     if c.awaiting.is_some() {

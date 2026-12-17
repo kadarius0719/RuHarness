@@ -192,10 +192,10 @@ pub fn result(exit: i32, signal: Option<&str>) {
 /// `harness_core::Error` variants, never from prose.
 pub fn error_kind(e: &anyhow::Error) -> &'static str {
     match e.downcast_ref::<harness_core::Error>() {
-        Some(harness_core::Error::Locked { .. }) => "locked",
+        Some(harness_core::Error::Locked { .. }) => harness_core::error::ERROR_KIND_LOCKED,
         Some(harness_core::Error::Stale { .. }) => "stale",
         Some(harness_core::Error::Awaiting { .. }) => "awaiting",
-        Some(harness_core::Error::Interrupted) => "interrupted",
+        Some(harness_core::Error::Interrupted) => harness_core::error::ERROR_KIND_INTERRUPTED,
         Some(harness_core::Error::AnswerUnused { .. }) => "answer-unused",
         Some(harness_core::Error::AnswerRefused { .. }) => "answer-refused",
         _ => "harness",

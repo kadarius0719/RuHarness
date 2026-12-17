@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// Exit code for a red oracle verdict (distinct from clap's usage code 2).
-pub(crate) const EXIT_ORACLE_RED: u8 = 10;
+pub(crate) const EXIT_ORACLE_RED: u8 = harness_core::error::EXIT_RED;
 
 #[derive(Parser)]
 #[command(

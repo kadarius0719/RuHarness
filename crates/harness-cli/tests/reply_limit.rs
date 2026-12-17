@@ -227,7 +227,13 @@ fn a_first_translation_too_large_for_the_reply_limit() {
     });
     std::fs::write(response, serde_json::to_string_pretty(&body).unwrap()).unwrap();
     let r = migrate("external");
-    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.code,
+        i32::from(harness_core::error::EXIT_RED),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
     let attempt = events(&r)
         .into_iter()
         .find(|e| e["k"] == "attempt")

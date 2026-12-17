@@ -86,10 +86,10 @@ pub const STALE_INPUTS: &[&str] = &[
 pub const COVERAGE_REASONS: &[&str] = &["not-yet", "changed", "invalid", "program", "skipped"];
 /// An `error` event's `kind`.
 pub const ERROR_KINDS: &[&str] = &[
-    "locked",
+    harness_core::error::ERROR_KIND_LOCKED,
     "stale",
     "awaiting",
-    "interrupted",
+    harness_core::error::ERROR_KIND_INTERRUPTED,
     "answer-unused",
     "answer-refused",
     "harness",

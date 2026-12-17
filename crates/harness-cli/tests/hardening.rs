@@ -478,7 +478,13 @@ fn hardening_on_zopfli() {
         target,
         "--replace",
     ]);
-    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.code,
+        i32::from(harness_core::error::EXIT_RED),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
     let evs = events(&r);
     assert_eq!(find(&evs, "promote").unwrap()["result"], "rolled-back");
     assert!(
@@ -603,7 +609,7 @@ fn hardening_on_zopfli() {
     );
     let evs = events(&r);
     let err = find(&evs, "error").unwrap();
-    assert_eq!(err["kind"], "locked");
+    assert_eq!(err["kind"], harness_core::error::ERROR_KIND_LOCKED);
     assert_eq!(err["holder"]["pid"], pid);
     // Ctrl-C: the group dies, the harness dies BY SIGINT.
     assert!(

@@ -262,7 +262,13 @@ fn behind_re_checks_every_piece_in_plan_order_and_stops_at_a_red_one() {
     text.push_str("\nthis does not build\n");
     std::fs::write(&lib, text).unwrap();
     let r = harness(&["verify", "--behind", "--target", target]);
-    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.code,
+        i32::from(harness_core::error::EXIT_RED),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
     assert!(
         r.stdout.contains("verify: u001-katajainen (1 of 2)\n"),
         "{}",
@@ -408,7 +414,13 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
     let good = std::fs::read_to_string(&lib).unwrap();
     std::fs::write(&lib, format!("{good}\nthis does not build\n")).unwrap();
     let r = harness(&["verify", "--made-elsewhere", "--target", target]);
-    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.code,
+        i32::from(harness_core::error::EXIT_RED),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
     let at = |line: &str| {
         r.stdout
             .find(line)

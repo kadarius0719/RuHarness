@@ -547,9 +547,11 @@ fn full_pipeline_on_zopfli() {
         target,
     ]);
     assert_eq!(
-        r.code, 10,
+        r.code,
+        i32::from(harness_core::error::EXIT_RED),
         "expected oracle red: {}\n{}",
-        r.stdout, r.stderr
+        r.stdout,
+        r.stderr
     );
     assert!(r.stdout.contains("RED"), "{}", r.stdout);
     let verdict =

@@ -2653,12 +2653,12 @@ fn told_the_chat_says_how_it_ended_in_plain_words() {
         ..Collected::default()
     };
     assert_eq!(
-        told_words(&owed(Some(10), red)),
+        told_words(&owed(Some(i32::from(harness_core::error::EXIT_RED)), red)),
         "red — differential-driver"
     );
     let refused = Collected {
         error: Some((
-            "locked".into(),
+            harness_core::error::ERROR_KIND_LOCKED.into(),
             "the ledger is held by another command\nsecond line".into(),
         )),
         ..Collected::default()

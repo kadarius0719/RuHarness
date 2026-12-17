@@ -9815,7 +9815,7 @@ pub(crate) mod tests {
         let p = app.act_argv(Act::Scan, None, None, None).unwrap();
         app.on_spawned(&p);
         app.on_child_msg(ChildMsg::event(Event::Error {
-            kind: "locked".into(),
+            kind: harness_core::error::ERROR_KIND_LOCKED.into(),
             message: "ledger is locked".into(),
             holder: Some(crate::events::Holder {
                 pid: Some(1),
@@ -10216,7 +10216,7 @@ pub(crate) mod tests {
         let argv = p.argv.clone();
         app.on_spawned(&p);
         app.on_child_msg(ChildMsg::event(Event::Error {
-            kind: "locked".into(),
+            kind: harness_core::error::ERROR_KIND_LOCKED.into(),
             message: "ledger is locked".into(),
             holder: None,
         }));
@@ -10477,7 +10477,7 @@ pub(crate) mod tests {
     pub(crate) fn locked(app: &mut App, p: &Pending) {
         app.on_spawned(p);
         app.on_child_msg(ChildMsg::event(Event::Error {
-            kind: "locked".into(),
+            kind: harness_core::error::ERROR_KIND_LOCKED.into(),
             message: "ledger is locked".into(),
             holder: Some(crate::events::Holder {
                 pid: Some(1),
