@@ -414,10 +414,7 @@ impl App {
     fn tool_journey(&self, sel: &crate::tree::Selection) -> Journey {
         let mut done = [true; 8];
         let mut counts = [None; 8];
-        let scanned = self
-            .snapshot
-            .since_scan(&self.files.files)
-            .is_some_and(|s| s.total() == 0);
+        let scanned = self.snapshot.since_scan().is_some_and(|s| s.total() == 0);
         let no_plan = self.snapshot.units.is_empty()
             && self.snapshot.note.as_deref()
                 == Some(crate::model::no_plan(&self.snapshot.ledger_rel()).as_str());

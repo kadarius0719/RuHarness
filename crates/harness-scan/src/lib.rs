@@ -133,7 +133,7 @@ impl LanguageFrontend for CFrontend {
 }
 
 /// The C frontend's source extensions.
-pub const C_EXTENSIONS: [&str; 2] = ["c", "h"];
+pub const C_EXTENSIONS: [&str; 2] = sources::C_EXTENSIONS;
 
 /// What a scan says beside its facts (docs/PROJECT-MAP-DESIGN.md §3.7 "The
 /// scanner"): a walk error or an odd file is a note of that path, never a
@@ -305,12 +305,9 @@ fn read_folder(
     notes: &mut ScanNotes,
 ) -> Result<Vec<Scanned>, Error> {
     let src_dir = target.root.join(&folder.source_dir);
-    let walked = walk::confined_except(
-        &src_dir,
-        &C_EXTENSIONS,
-        walk::Limits::default(),
-        &sources::pruned(target),
-    );
+    // The core's walk of a folder target: the rule for "has the C changed
+    // since the scan" asks the same one which files a scan records.
+    let walked = sources::folder_walk(target, folder);
     for issue in &walked.issues {
         if let (true, walk::Why::Unreadable(why)) = (issue.path == src_dir, &issue.why) {
             // The folder itself: there is nothing to scan.
@@ -676,20 +673,16 @@ fn static_macros_in(src: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Render `path` relative to `root` with forward slashes.
+/// Render `path` relative to `root` with forward slashes
+/// ([`sources::repo_relative`]).
 fn repo_relative(root: &Path, path: &Path) -> Result<String, Error> {
-    let rel = path.strip_prefix(root).map_err(|_| {
+    sources::repo_relative(root, path).ok_or_else(|| {
         Error::Invariant(format!(
             "{} escapes target root {}",
             path.display(),
             root.display()
         ))
-    })?;
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    Ok(parts.join("/"))
+    })
 }
 
 /// The clean segments of a repo-relative path (`.`/empty segments dropped,

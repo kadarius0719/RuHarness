@@ -643,7 +643,7 @@ impl App {
     /// Why the project's facts cannot feed `plan`/`detect`, if so.
     fn facts_gate(&self) -> Option<String> {
         // The stale paths hold the missing files already (review ENG-6).
-        let Some(since) = self.snapshot.since_scan(&self.files.files) else {
+        let Some(since) = self.snapshot.since_scan() else {
             return Some("nothing is scanned yet — scan first".into());
         };
         let n = since.total();

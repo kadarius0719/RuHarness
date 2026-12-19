@@ -1507,7 +1507,7 @@ impl App {
         if let Some(e) = &self.last_load_error {
             return Some(format!("the project could not be read ({e})"));
         }
-        let Some(since) = self.snapshot.since_scan(&self.files.files) else {
+        let Some(since) = self.snapshot.since_scan() else {
             return Some("nothing is scanned".into());
         };
         let changed = since.total();

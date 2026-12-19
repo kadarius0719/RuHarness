@@ -1351,11 +1351,20 @@ pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
     let recorded: BTreeSet<&str> = facts
         .map(|f| f.files.iter().map(|r| r.path.as_str()).collect())
         .unwrap_or_default();
-    let stale: BTreeSet<&str> = snapshot
+    // Changed since the scan: a changed or gone record, and a recorded file
+    // whose includes now land elsewhere (the core's rule counts it there).
+    let mut stale: BTreeSet<&str> = snapshot
         .facts_state
         .as_ref()
         .map(|s| s.stale_paths.iter().map(String::as_str).collect())
         .unwrap_or_default();
+    stale.extend(
+        snapshot
+            .unrecorded
+            .iter()
+            .map(String::as_str)
+            .filter(|p| recorded.contains(p)),
+    );
     let unseen: BTreeSet<&str> = snapshot
         .unrecorded
         .iter()
@@ -1412,7 +1421,15 @@ pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
                 // decides.
                 FileState::Header
             } else if !recorded.contains(path) {
-                FileState::New
+                if facts.is_none() {
+                    // Before any scan, every file is not scanned yet.
+                    FileState::New
+                } else {
+                    // Scanned, unrecorded, and not one the core's rule says
+                    // a scan would add (`unseen` above): the scan leaves it
+                    // out, so it is not part of the tool.
+                    FileState::NotInTool
+                }
             } else if let Some(u) = owner {
                 // A file owned by a unit takes its owner's state — a header
                 // in a unit's files too (review ENG-12).

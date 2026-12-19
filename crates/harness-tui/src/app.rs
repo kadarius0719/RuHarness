@@ -6009,7 +6009,7 @@ impl App {
             );
         }
         // The stale paths hold the missing files too (review ENG-6).
-        let Some(since) = self.snapshot.since_scan(&self.files.files) else {
+        let Some(since) = self.snapshot.since_scan() else {
             return say(
                 "Nothing is scanned yet — Scan the project".into(),
                 Some(Action::Act(Act::Scan)),

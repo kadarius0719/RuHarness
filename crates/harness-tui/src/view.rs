@@ -2958,10 +2958,22 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
                 s.files,
                 if s.files == 1 { "" } else { "s" }
             );
+            // The core's rule, as the Next line counts: a recorded file
+            // whose includes now land elsewhere is changed too.
+            let since = app
+                .snapshot
+                .since_scan()
+                .unwrap_or(crate::model::SinceScan {
+                    changed: s.stale,
+                    new: 0,
+                });
             for (n, what) in [
                 // The stale paths hold the missing files too (ENG-6).
-                (s.stale.saturating_sub(count(FileState::Missing)), "changed"),
-                (count(FileState::New), "new"),
+                (
+                    since.changed.saturating_sub(count(FileState::Missing)),
+                    "changed",
+                ),
+                (since.new, "new"),
                 (count(FileState::Missing), "missing"),
             ] {
                 if n > 0 {
@@ -8136,6 +8148,8 @@ pub(crate) mod tests {
     mod run_dialog;
     /// The finished program written to a folder of its own (2026-12-14).
     pub(crate) mod rust_program;
+    /// A C file added to a project given as a folder, after its scan.
+    mod scan_folder;
     /// The newcomer's flow from a map to a plan: the set-up after an
     /// Accept, and the plain words on its way (2026-12-15).
     mod setup_chain;

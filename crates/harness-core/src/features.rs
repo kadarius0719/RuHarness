@@ -1990,10 +1990,11 @@ pub struct SinceScan {
     /// ([`crate::sources::UNREADABLE_HASH`]) is current while it stays
     /// unreadable and still exists.
     pub changed: Vec<String>,
-    /// [`unrecorded_program_files`]: for a file-list target, the files a
-    /// scan would record that the facts lack, and recorded ones whose bytes
-    /// are the same but whose includes now land elsewhere. Never in
-    /// `changed`.
+    /// [`unrecorded_program_files`]: the files a scan would record that the
+    /// facts lack (for a folder target, a C file its walk now finds; for a
+    /// file-list target, also a header an include now finds first), and,
+    /// for a file-list target, recorded ones whose bytes are the same but
+    /// whose includes now land elsewhere. Never in `changed`.
     pub unrecorded: Vec<String>,
 }
 
@@ -2030,8 +2031,9 @@ pub fn since_scan(ctx: &crate::config::TargetContext, facts: &crate::Facts) -> S
 }
 
 /// The files a scan of a file-list target would record otherwise than its
-/// facts do, root-relative and sorted; empty for a folder target (its rule
-/// is the walk's, in [`program_digest_now`]). Stale only where a scan would
+/// facts do, root-relative and sorted; for a folder target, the files the
+/// scan's walk finds that the facts lack ([`unrecorded_folder_files`]).
+/// Stale only where a scan would
 /// record otherwise, so a scan clears it (docs/PROJECT-MAP-DESIGN.md
 /// §3.7). The include rule ([`crate::sources::Resolver::walk`]) is run over
 /// today's bytes and compared with the record, both ways:
@@ -2050,8 +2052,10 @@ pub fn unrecorded_program_files(
     ctx: &crate::config::TargetContext,
     facts: &crate::Facts,
 ) -> Vec<String> {
-    let Ok(Some(resolver)) = crate::sources::Resolver::of(ctx) else {
-        return Vec::new();
+    let resolver = match crate::sources::Resolver::of(ctx) {
+        Ok(Some(resolver)) => resolver,
+        Ok(None) => return unrecorded_folder_files(ctx, facts),
+        Err(_) => return Vec::new(),
     };
     let recorded: std::collections::HashMap<&str, &crate::facts::FileRecord> =
         facts.files.iter().map(|f| (f.path.as_str(), f)).collect();
@@ -2099,6 +2103,32 @@ pub fn unrecorded_program_files(
         }
     }
     differ.into_iter().collect()
+}
+
+/// A folder target's files the scan's own walk
+/// ([`crate::sources::folder_walk`]) finds that the facts lack — a C file
+/// added under its `source_dir` since the scan — root-relative and sorted.
+/// Only a regular file: the scan records nothing else. Its includes are
+/// not compared (a recorded file whose quoted includes now land elsewhere
+/// is not told here for a folder target).
+fn unrecorded_folder_files(
+    ctx: &crate::config::TargetContext,
+    facts: &crate::Facts,
+) -> Vec<String> {
+    let crate::config::Form::Folder(folder) = &ctx.config.target.form else {
+        return Vec::new();
+    };
+    let recorded: std::collections::HashSet<&str> =
+        facts.files.iter().map(|f| f.path.as_str()).collect();
+    let mut out: Vec<String> = crate::sources::folder_walk(ctx, folder)
+        .files
+        .iter()
+        .filter(|abs| abs.is_file())
+        .filter_map(|abs| crate::sources::repo_relative(&ctx.root, abs))
+        .filter(|rel| !recorded.contains(rel.as_str()))
+        .collect();
+    out.sort();
+    out
 }
 
 /// Two program digests describe the same program: equal, and neither

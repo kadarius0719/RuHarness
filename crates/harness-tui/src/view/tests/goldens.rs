@@ -313,7 +313,7 @@ fn golden_every_glyph() {
         ("✓", "done"),
         ("✓?", "Rust green — accept it"),
         ("◐", "Rust tried"),
-        ("◇", "test program ready"),
+        ("◈", "test program ready"),
         ("◇", "no test program"),
         ("?", "missing"),
         ("!", "changed since scan"),

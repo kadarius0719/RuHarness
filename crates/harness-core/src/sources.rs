@@ -86,7 +86,7 @@
 //! instead of after the including file's folder. An include built by a macro names no file. The reader's time grows
 //! with the file's length, never with its square.
 
-use crate::config::{TargetContext, TargetSection};
+use crate::config::{FolderForm, TargetContext, TargetSection};
 use crate::error::Error;
 use crate::facts::Facts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,6 +123,35 @@ pub fn unreadable_note(abs: &Path, why: &dyn std::fmt::Display) -> String {
 /// own ledger, when it lies elsewhere.
 pub fn pruned(ctx: &TargetContext) -> Vec<PathBuf> {
     pruned_at(&ctx.root, &ctx.ledger)
+}
+
+/// The extensions of the C files a scan reads.
+pub const C_EXTENSIONS: [&str; 2] = ["c", "h"];
+
+/// A folder target's C files as the scan finds them: the confined walk of
+/// its `source_dir` (a file reached through a link once, under its path
+/// with no link in it), dot-folders, `migration/` and the ledger left out
+/// ([`pruned`]). The scan reads what it returns, and the one rule for "has
+/// the C changed since the scan" ([`crate::features::since_scan`]) asks it
+/// which files a scan would record: one walk for both.
+pub fn folder_walk(ctx: &TargetContext, folder: &FolderForm) -> crate::walk::Walk {
+    crate::walk::confined_except(
+        &ctx.root.join(&folder.source_dir),
+        &C_EXTENSIONS,
+        crate::walk::Limits::default(),
+        &pruned(ctx),
+    )
+}
+
+/// `path` relative to `root`, its parts joined with `/`: the form a scan
+/// records a path in. `None` when `path` is not under `root`.
+pub fn repo_relative(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Some(parts.join("/"))
 }
 
 fn pruned_at(root: &Path, ledger: &Path) -> Vec<PathBuf> {

@@ -700,7 +700,8 @@ pub struct Snapshot {
     /// Its freshness.
     pub facts_state: Option<FactsState>,
     /// Files a scan would record otherwise that are not changed records: a
-    /// file-list target's files the facts lack, or recorded ones whose
+    /// C file the facts lack (a folder target's walk or a file-list
+    /// target's list finds it), or a file-list target's recorded one whose
     /// includes now land elsewhere
     /// ([`harness_core::features::since_scan`]'s `unrecorded`). Never
     /// counted as changed: [`Snapshot::since_scan`] counts them.
@@ -923,8 +924,8 @@ pub struct SinceScan {
     /// Files the scan recorded that changed or are gone since — with those
     /// whose bytes are the same but whose includes now land elsewhere.
     pub changed: usize,
-    /// Files the scan has never seen: the tree's new files and the files a
-    /// scan would add, each once.
+    /// Files the scan has never seen that a scan would add, as the core's
+    /// rule finds them.
     pub new: usize,
 }
 
@@ -937,29 +938,24 @@ impl SinceScan {
 
 impl Snapshot {
     /// What the scan is behind on (`None` before any scan): the core's rule
-    /// (the command line's count, [`harness_core::features::since_scan`]),
-    /// with the tree's new files (`files`, [`crate::files::FileState::New`])
-    /// counted once among the files a scan would add.
-    pub fn since_scan(&self, files: &[crate::files::FileInfo]) -> Option<SinceScan> {
+    /// alone (the command line's count,
+    /// [`harness_core::features::since_scan`]), for a folder project as for
+    /// a file-list one — the cockpit keeps no count of its own.
+    pub fn since_scan(&self) -> Option<SinceScan> {
         let state = self.facts_state.as_ref()?;
         let recorded: std::collections::BTreeSet<&str> = self
             .facts
             .as_ref()
             .map(|f| f.files.iter().map(|r| r.path.as_str()).collect())
             .unwrap_or_default();
-        let (seen, unseen): (Vec<&String>, Vec<&String>) = self
+        let seen = self
             .unrecorded
             .iter()
-            .partition(|p| recorded.contains(p.as_str()));
-        let mut new: std::collections::BTreeSet<&str> = files
-            .iter()
-            .filter(|f| f.state == crate::files::FileState::New)
-            .map(|f| f.path.as_str())
-            .collect();
-        new.extend(unseen.into_iter().map(String::as_str));
+            .filter(|p| recorded.contains(p.as_str()))
+            .count();
         Some(SinceScan {
-            changed: state.stale + seen.len(),
-            new: new.len(),
+            changed: state.stale + seen,
+            new: self.unrecorded.len() - seen,
         })
     }
 }
@@ -1551,7 +1547,7 @@ mod tests {
             let state = app.snapshot.facts_state.clone().expect("scanned");
             assert_eq!((state.stale, state.stale_paths.len()), (0, 0));
             assert!(app.snapshot.unrecorded.is_empty());
-            let since = app.snapshot.since_scan(&app.files.files).unwrap();
+            let since = app.snapshot.since_scan().unwrap();
             assert_eq!(since.total(), 0, "{since:?}");
             let next = app.next_step().map(|a| a.text).unwrap_or_default();
             assert_eq!(next, "Make the plan");
@@ -1582,7 +1578,7 @@ mod tests {
             app.files.file("src/lib/extra.c").map(|f| &f.state),
             Some(&crate::files::FileState::New)
         );
-        let since = app.snapshot.since_scan(&app.files.files).unwrap();
+        let since = app.snapshot.since_scan().unwrap();
         assert_eq!((since.changed, since.new), (0, 1));
         let next = app.next_step().unwrap();
         assert_eq!(next.text, "1 file not scanned yet — Scan the project again");
@@ -1625,11 +1621,27 @@ mod tests {
             app.files.file("src/alt/lzg.h").map(|f| &f.state),
             Some(&crate::files::FileState::New)
         );
-        let since = app.snapshot.since_scan(&app.files.files).unwrap();
+        let since = app.snapshot.since_scan().unwrap();
         assert_eq!((since.changed, since.new), (1, 1));
         assert_eq!(
             app.next_step().unwrap().text,
             "2 files changed or new since the scan — Scan the project again"
+        );
+        // The recorded file whose include now lands elsewhere is changed
+        // on the tree and in the summary line, as in the count above.
+        assert_eq!(
+            app.files.file("src/tools/lzg.c").map(|f| &f.state),
+            Some(&crate::files::FileState::Changed)
+        );
+        let mut app = app;
+        app.select(crate::tree::Selection::Project);
+        let screen = crate::view::tests::text(&crate::view::tests::render(&mut app, 80, 24));
+        if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+            eprintln!("===== an include that lands elsewhere at 80 columns =====\n{screen}");
+        }
+        assert!(
+            screen.contains("4 files scanned · 1 changed · 1 new"),
+            "{screen}"
         );
     }
 }
