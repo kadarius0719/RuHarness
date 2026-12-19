@@ -1931,7 +1931,7 @@ plan: execution order: u-checksum -> u-decode -> u-encode -> u-version -> u-lzg
 plan: next, move the 5 pieces that can move, one after another: `harness run --target targets/lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
 ```
 
-**What it means.** The harness wrote `migration/plan.toml`, with one unit for each `.c` file that defines at least one public function. The last line's "differential driver" is the test program of Part 3, whose output is compared between the C and the Rust. Every unit starts as `pending`. The order is a safe order, not a to-do list: Step 2.6 shows which units can actually move.
+**What it means.** The harness wrote `migration/plan.toml`, with one unit for each `.c` file that defines at least one public function. The last line's "u-checksum's test program" is the differential driver of Part 3, whose output is compared between the C and the Rust. Every unit starts as `pending`. The order is a safe order, not a to-do list: Step 2.6 shows which units can actually move.
 
 **If you do not see that.**
 
@@ -6804,11 +6804,15 @@ harness gen-driver u-version --tool t-lzg --model guide-written
 
 ```text
 gen-driver: checking the driver against the original C (it is built and run several times; this can take a minute) …
+gen-driver: took 1.5 s: sanitizers 0.5 s, opt-levels 0.3 s, determinism 0.3 s, the rest 0.3 s
 gen-driver: turn 1 generate -> green
 gen-driver: u-version attempt d-<12hex> via `external` (external) model `guide-written` -> GREEN
-gen-driver: checking it once more where it now lives …
+gen-driver: checked where it now lives: same file, same inputs, same output as the check just made
+gen-driver: took 0.3 s: driver-build 0.1 s, one run 0.1 s, set-up 0.0 s, the rest 0.0 s
 gen-driver: promoted migration/tools/t-lzg/units/u-version/driver.c and recorded /Users/<you>/lzg-map/migration/tools/t-lzg/units/u-version/driver-validation.json
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **What it means.** The harness checked your driver against the original C and made it `u-version`'s test, in the tool's ledger.
 
@@ -6907,8 +6911,11 @@ harness migrate u-version --tool t-lzg --model guide-written
 
 ```text
 migrate: turn 1 translate -> green (tokens in/out: ?/?)
+migrate: took 2.4 s: whole-program 0.9 s, differential-driver 0.5 s, sanitizers 0.4 s, the rest 0.6 s
 migrate: u-version attempt a-<12hex> via `external` (external) model `guide-written` -> GREEN
+migrate: the check again, with the Rust in its place: took 1.7 s: whole-program 0.5 s, differential-driver 0.5 s, sanitizers 0.4 s, the rest 0.3 s
 migrate: u-version promoted and verified — status set to verified
+migrate: removed the build folder of this piece's 1 try (sources and records stay)
 ```
 
 **What it means.** The judge found your Rust behaves exactly like the C, and `migrate` made it the unit's Rust (no Accept step: see the start of 12B). `?/?` means the token counts are unknown: nobody counted tokens for an answer written by hand.
@@ -6941,6 +6948,7 @@ verify: [PASS] whole-program:sample_rand.bin — 16400 bytes identical
 verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
 verify: u-version GREEN — status set to verified
+verify: took 1.7 s: whole-program 0.7 s, differential-driver 0.4 s, sanitizers 0.3 s, the rest 0.3 s
 ```
 
 Eight checks ran and passed, three of them the whole program run as Step 12.5's accept settled: `lzg <sample>`, with no flags. Part 6 ran it as `lzg -9 <sample>`, because `targets/lzg/harness.toml` says `args = ["-9"]`. Give the tool the same: accepting it again with `--run-with` tries the program with those flags and writes them.
@@ -6986,6 +6994,7 @@ verify: [PASS] whole-program:sample_rand.bin — 16400 bytes identical
 verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
 verify: u-version GREEN — status set to verified
+verify: took 1.4 s: whole-program 0.5 s, differential-driver 0.4 s, sanitizers 0.2 s, the rest 0.3 s
 ```
 
 **Run.** Save the work.
@@ -7174,10 +7183,11 @@ plan: next, move the 3 pieces that can move, one after another: `harness run --t
 harness verify u-version --tool t-lzg
 ```
 
-**You should see** the eight checks of Step 12.14, ending:
+**You should see** the eight checks of Step 12.14, ending with these two lines:
 
 ```text
 verify: u-version GREEN — status set to verified
+verify: took 1.7 s: whole-program 0.7 s, differential-driver 0.4 s, sanitizers 0.3 s, the rest 0.3 s
 ```
 
 **What it means.** This answers the first half of 12C: the harness noticed the change (Step 12.16), and scan, plan and verify brought the unit back to a fresh GREEN. Running `harness state status --tool t-lzg` now shows `facts fresh` and `verdict=green (fresh)` again.
