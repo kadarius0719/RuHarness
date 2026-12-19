@@ -1085,6 +1085,17 @@ fn collect_functions_in(node: tree_sitter::Node, src: &[u8], file: &str, defs: &
                         .collect::<Vec<_>>()
                         .join(" ");
                     start_row = head.start_position().row;
+                } else if let Some(start) = head_after_macro_call(child, src) {
+                    // A macro call on a line of its own above the head
+                    // (zstd's `HUF_DGEN(fn)`): the head is what follows it.
+                    signature = String::from_utf8_lossy(&src[start..end])
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    start_row += src[child.start_byte()..start]
+                        .iter()
+                        .filter(|b| **b == b'\n')
+                        .count();
                 }
                 let mut calls = BTreeSet::new();
                 collect_calls(child, src, &mut calls);
@@ -1145,6 +1156,11 @@ fn collect_functions_in(node: tree_sitter::Node, src: &[u8], file: &str, defs: &
                 push_children(&mut stack, child, under_error, true);
             }
         } else {
+            if child.is_error() && !nested {
+                // A definition the parser never closed: its head is left
+                // loose in the error (see [`unclosed_definitions`]).
+                defs.extend(unclosed_definitions(child, src, file));
+            }
             let error = under_error || child.is_error();
             push_children(&mut stack, child, error, nested);
         }
@@ -2511,6 +2527,209 @@ fn split_head<'t>(def: tree_sitter::Node<'t>, src: &[u8]) -> Option<tree_sitter:
                 .is_some_and(|t| t.id() == first.id())
     });
     (shape_ok && typed_by_name).then_some(head)
+}
+
+/// Where the head of `def` really starts when the parser took a macro call
+/// written at file scope on the line above it for its return type (zstd's
+/// `HUF_DGEN(fn)`, which expands to whole definitions, then `size_t
+/// HUF_decompress1X2_DCtx_wksp(…)`, the run of 2026-12-19): the definition
+/// opens with that call (a `macro_type_specifier`), a line break follows
+/// it, and the next word is one that begins a head of its own — a type or
+/// storage keyword, or a `…_t` name ([`type_word`]). `None` for every other
+/// shape: a macro that is the return type (`CJSON_PUBLIC(int)
+/// CJSON_CDECL f(…)`, `MY_API(char *)\nname(…)`) is followed by the name or
+/// another macro word, never a type word, and stays in the head.
+fn head_after_macro_call(def: tree_sitter::Node, src: &[u8]) -> Option<usize> {
+    let call = def.child_by_field_name("type")?;
+    if call.kind() != "macro_type_specifier" || def.child(0)?.id() != call.id() {
+        return None;
+    }
+    let declarator = def.child_by_field_name("declarator")?;
+    let gap = blank_comments(src.get(call.end_byte()..declarator.start_byte())?);
+    let word_at = gap.iter().position(|b| !b.is_ascii_whitespace())?;
+    if !gap[..word_at].contains(&b'\n') {
+        return None;
+    }
+    let len = gap[word_at..]
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+        .count();
+    let word = std::str::from_utf8(&gap[word_at..word_at + len]).ok()?;
+    type_word(word).then_some(call.end_byte() + word_at)
+}
+
+/// Definitions the parser never closed (zstd 1.6.0's
+/// `ZSTD_decompressBlock_internal`, the run of 2026-12-19): a body with an
+/// `#if`/`#else` whose branches each open a brace (`if (x) {` / `{`) holds
+/// one `{` too many for a parser that reads every branch, so the definition
+/// never ends; the parser gives up and leaves its head in a parse error —
+/// the return type, a bare function declarator, then the body's `{` — with
+/// the body's statements and every later definition after it. Each such
+/// head among `error`'s children is recorded (rule 1, never watched): its
+/// return type and specifiers right before it (at least one type), a name
+/// that is no keyword, a parameter list that reads as one, and a body that
+/// closes when only the first branch of every `#if` group is read — what
+/// one build would take — before any later definition the parser found
+/// starts. Anything else is left unrecorded, as before.
+fn unclosed_definitions(error: tree_sitter::Node, src: &[u8], file: &str) -> Vec<FnDef> {
+    let mut cursor = error.walk();
+    let children: Vec<tree_sitter::Node> = error.children(&mut cursor).collect();
+    let mut found = Vec::new();
+    for (k, head) in children.iter().enumerate() {
+        let mut function = *head;
+        while function.kind() == "pointer_declarator" {
+            let Some(inner) = function.child_by_field_name("declarator") else {
+                break;
+            };
+            function = inner;
+        }
+        if function.kind() != "function_declarator" {
+            continue;
+        }
+        let Some(open) = children[k + 1..].iter().find(|n| n.kind() != "comment") else {
+            continue;
+        };
+        if open.kind() != "{" || open.is_named() {
+            continue;
+        }
+        let (Some(name), Some(parameters)) = (
+            function
+                .child_by_field_name("declarator")
+                .filter(|d| d.kind() == "identifier")
+                .map(|d| text(d, src))
+                .filter(|n| !C_KEYWORDS.contains(n)),
+            function.child_by_field_name("parameters"),
+        ) else {
+            continue;
+        };
+        let params =
+            String::from_utf8(blank_comments(text(parameters, src).as_bytes())).unwrap_or_default();
+        let empty = params.split_whitespace().collect::<String>() == "()";
+        if !(decl_shaped(&params) || empty) {
+            continue;
+        }
+        // The return type and specifiers right before the head.
+        let specifiers: Vec<tree_sitter::Node> = children[..k]
+            .iter()
+            .rev()
+            .take_while(|n| {
+                matches!(
+                    n.kind(),
+                    "storage_class_specifier"
+                        | "type_qualifier"
+                        | "primitive_type"
+                        | "sized_type_specifier"
+                        | "type_identifier"
+                        | "struct_specifier"
+                        | "union_specifier"
+                        | "enum_specifier"
+                        | "attribute_specifier"
+                        | "comment"
+                )
+            })
+            .copied()
+            .collect();
+        let typed = specifiers.iter().any(|n| {
+            matches!(
+                n.kind(),
+                "primitive_type"
+                    | "sized_type_specifier"
+                    | "type_identifier"
+                    | "struct_specifier"
+                    | "union_specifier"
+                    | "enum_specifier"
+            )
+        });
+        let Some(first) = specifiers.iter().rev().find(|n| n.kind() != "comment") else {
+            continue;
+        };
+        if !typed {
+            continue;
+        }
+        let Some(close) = first_branch_close(&src[open.start_byte()..error.end_byte()])
+            .map(|at| open.start_byte() + at)
+        else {
+            continue;
+        };
+        let later_definition = children[k + 1..]
+            .iter()
+            .any(|n| n.kind() == "function_definition" && n.start_byte() <= close);
+        if later_definition {
+            continue;
+        }
+        let mut calls = BTreeSet::new();
+        for statement in children[k + 1..]
+            .iter()
+            .filter(|n| n.start_byte() > open.start_byte() && n.start_byte() < close)
+        {
+            if statement.kind() == "call_expression" {
+                if let Some(f) = statement
+                    .child_by_field_name("function")
+                    .filter(|f| f.kind() == "identifier")
+                {
+                    calls.insert(text(f, src).to_string());
+                }
+            }
+            collect_calls(*statement, src, &mut calls);
+        }
+        let rows = |at: usize| {
+            error.start_position().row
+                + src[error.start_byte()..at]
+                    .iter()
+                    .filter(|b| **b == b'\n')
+                    .count()
+        };
+        found.push(FnDef {
+            name: name.to_string(),
+            file: file.to_string(),
+            is_static: specifiers
+                .iter()
+                .any(|n| n.kind() == "storage_class_specifier" && text(*n, src) == "static"),
+            signature: String::from_utf8_lossy(&src[first.start_byte()..open.start_byte()])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            span: (
+                (rows(first.start_byte()) + 1) as u32,
+                (rows(close) + 1) as u32,
+            ),
+            calls,
+            note_at: Err(NoNote::Parser),
+            naked_head: false,
+            nested: false,
+        });
+    }
+    found
+}
+
+/// Where a body (`body`, starting at its `{`) closes when only the first
+/// branch of every `#if` group is read: the offset of its closing `}`, or
+/// `None` when it never closes so.
+fn first_branch_close(body: &[u8]) -> Option<usize> {
+    let mut branches: Vec<usize> = Vec::new();
+    let mut depth = 0i64;
+    for event in body_events(body) {
+        match event {
+            BodyEvent::If => branches.push(0),
+            BodyEvent::Else(_) => {
+                if let Some(branch) = branches.last_mut() {
+                    *branch += 1;
+                }
+            }
+            BodyEvent::Endif => {
+                branches.pop();
+            }
+            BodyEvent::Brace(step, at) => {
+                if branches.iter().all(|b| *b == 0) {
+                    depth += step;
+                    if depth <= 0 {
+                        return (depth == 0).then_some(at);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// The name of a definition whose head [`split_head`] found split at one
@@ -4329,5 +4548,165 @@ mod tests {
             "",
         );
         assert_eq!(got, pairs(&[("kept", "int kept")]));
+    }
+
+    /// The zstd run of 2026-12-19 (`ZSTD_decompressBlock_internal`): a body
+    /// whose `#if` and `#else` each open a brace holds one `{` too many for
+    /// a parser that reads both, so the definition never closes and the
+    /// parser leaves its head loose in a parse error. It is found, under
+    /// its own name and visibility, with the body the first branch closes,
+    /// its calls, and never a place for a note; the definition after it is
+    /// read as before.
+    #[test]
+    fn a_definition_the_parser_never_closed_is_found() {
+        let t = TempTarget::new("unclosed", "[]");
+        t.write(
+            "src/block.c",
+            "static int helper(int x) { return x * 2; }\n\n\
+             int block_twice(int x)\n{\n    int r = x;\n#if !defined(ONE_WAY)\n    \
+             if (r > 0) {\n#else\n    {\n#endif\n        r = helper(r);\n    }\n    \
+             return r;\n}\n\nint block_after(int x) { return block_twice(x) + 1; }\n",
+        );
+        let target = TargetContext::load(&t.0).expect("target loads");
+        let (facts, _) = CFrontend.scan_reporting(&target).expect("scan");
+        let got: Vec<(&str, &str, &str, (u32, u32))> = facts
+            .symbols
+            .iter()
+            .map(|s| {
+                (
+                    s.name.as_str(),
+                    s.visibility.as_str(),
+                    s.signature.as_str(),
+                    s.span,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "src/block.c::helper",
+                    "internal",
+                    "static int helper(int x)",
+                    (1, 1)
+                ),
+                ("block_twice", "public", "int block_twice(int x)", (3, 14)),
+                ("block_after", "public", "int block_after(int x)", (16, 16)),
+            ]
+        );
+        let calls: Vec<(&str, &str, bool)> = facts
+            .refs
+            .iter()
+            .map(|r| (r.from.as_str(), r.to.as_str(), r.resolved))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("block_after", "block_twice", true),
+                ("block_twice", "src/block.c::helper", true),
+            ]
+        );
+        // Never watched by the features probe: its bounds are the scan's guess.
+        let src = std::fs::read(t.0.join("src/block.c")).expect("read");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_c::LANGUAGE.into())
+            .expect("grammar");
+        let tree = parser.parse(&src, None).expect("parses");
+        let mut defs = Vec::new();
+        collect_functions(tree.root_node(), &src, "src/block.c", &mut defs);
+        let twice = defs
+            .iter()
+            .find(|d| d.name == "block_twice")
+            .expect("found");
+        assert_eq!(twice.note_at, Err(NoNote::Parser));
+    }
+
+    /// The recovery reads only a whole head: a static one keeps `static`, a
+    /// pointer return type is read, and a loose head with no type, a body
+    /// that never closes on the first branch, or a call-shaped macro with a
+    /// block records nothing.
+    #[test]
+    fn an_unclosed_definition_needs_a_whole_head_and_a_body_that_closes() {
+        let unbalanced = |head: &str| {
+            format!(
+                "{head}\n{{\n#if A\n    if (x) {{\n#else\n    {{\n#endif\n        x++;\n    }}\n    \
+                 return 0;\n}}\n"
+            )
+        };
+        let found = heads_of(&unbalanced("static char *pick(int x)"));
+        assert_eq!(
+            found,
+            [(
+                "pick".to_string(),
+                true,
+                "static char *pick(int x)".to_string(),
+                (1, 11)
+            )]
+        );
+        for head in ["pick(int x)", "FOR_EACH(x)", "int if(int x)"] {
+            assert!(
+                heads_of(&unbalanced(head)).is_empty(),
+                "{head}: {:?}",
+                heads_of(&unbalanced(head))
+            );
+        }
+        // Only the second branch closes the body: the first never does.
+        let never = "int f(int x)\n{\n#if A\n    {\n#else\n    if (x) {\n#endif\n        \
+                     x++;\n    }\n    return 0;\n\n";
+        assert!(heads_of(never).is_empty(), "{:?}", heads_of(never));
+    }
+
+    /// The zstd run of 2026-12-19 (`HUF_DGEN(…)` above
+    /// `HUF_decompress1X2_DCtx_wksp`): a macro call written at file scope on
+    /// the line above a head is no part of it — the signature and the span
+    /// start at the head's own first word. A macro that is the return type
+    /// stays in the head.
+    #[test]
+    fn a_macro_call_above_a_head_is_not_part_of_its_signature() {
+        let cases: [Case; 5] = [
+            (
+                "HUF_DGEN(inner)\n\nsize_t outer(int x, void* p)\n{\n    return inner(x);\n}\n",
+                "outer",
+                false,
+                "size_t outer(int x, void* p)",
+                (3, 6),
+            ),
+            (
+                "HUF_DGEN(inner)\n/* why */\nstatic size_t outer(void)\n{\n    return 0;\n}\n",
+                "outer",
+                true,
+                "static size_t outer(void)",
+                (3, 6),
+            ),
+            (
+                "CJSON_PUBLIC(int) CJSON_CDECL f(const char *s) { return 0; }\n",
+                "f",
+                false,
+                "CJSON_PUBLIC(int) CJSON_CDECL f(const char *s)",
+                (1, 1),
+            ),
+            (
+                "MY_API(char *)\nname(int x)\n{ return 0; }\n",
+                "name",
+                false,
+                "MY_API(char *) name(int x)",
+                (1, 3),
+            ),
+            (
+                "M(x) size_t f(void) { return 0; }\n",
+                "f",
+                false,
+                "M(x) size_t f(void)",
+                (1, 1),
+            ),
+        ];
+        for (src, name, is_static, signature, span) in cases {
+            assert_eq!(
+                heads_of(src),
+                [(name.to_string(), is_static, signature.to_string(), span)],
+                "{src}"
+            );
+        }
     }
 }
