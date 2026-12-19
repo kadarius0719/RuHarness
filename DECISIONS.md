@@ -134,6 +134,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line), the cockpit's half of a newcomer's path, the judge's speed (trial changes several at a time, the all-C program kept, a test program checked once), the state read with one look-up, one rule for "has the C changed", two cards that say what was checked, what a made-up program of 150 pieces showed about scale, why a full check took two hours (a build folder of 787,000 stale files), and what was turned down
 - 2026-12-18 — **The start screen: one screen, one Start, the cockpit behind it** — asked for by the person after they pointed at Rustify; the four states, what Space does in each, where it plugs into the cockpit, what it must never do; what reading Rustify and Rust Anything's source showed.
 - 2026-12-18 — **`harness run`: the whole plan from one command** — the command line could only move one piece at a time; one rule (`harness_core::plan_run`) now says which pieces a run takes, read by `plan`, `harness run`, the cockpit's run and the start screen; what stops a run and what does not; where the command's run and the cockpit's differ on purpose
+- 2026-12-18 — **`harness demo`: a first minute with no model** — a newcomer could see nothing move without a model and an account; one command now writes a small made-up C program, lets the judge catch a wrong Rust written beforehand and pass the right one, and ends with the program in Rust; who answers is a writer no other command can reach; the story fits one screen.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7523,7 +7524,27 @@ What differs from the design above, and why:
   `main`, how many C files it has, and "builds" (the project view says "t-lzg links").
   Words that name a key of the other view ("(i says how)", "; c for details") are left
   off this screen, in one place.
-*Not done:* the README's pictures show the detail view only.
+- *Pieces checked on another computer come first* (found by opening the README's own
+  example as a newcomer would: a copy of `targets/zopfli`, adopted). The screen named the
+  piece under "Needs you first", offered no key, and Space did nothing and said nothing;
+  a finished copy listed every piece as needing attention and offered to open one. Now a
+  state of its own, before every other: "One thing first: check N pieces on this
+  computer", Space runs the step-by-step view's own re-check through its item and its
+  guards, and the screen goes on by itself to what is true then; a piece that fails leads
+  "Needs you" with why. *The cause:* a piece due that check is not counted as in Rust, so
+  it fell to the states for pieces that need the person.
+- *Space is never silent:* where a screen offers no action (the chat off, a step at
+  work, nothing left to do), the note line says why and the way out.
+- *While it works, the screen says the step in its own words* ("reading your C"), where
+  it said the other view's ("Map the project: Starting…").
+*The pictures* (`devtools/screens/`): a scene for the start screen (`start.svg`, in the
+README beside the five minutes; taken with the chat off, and its caption says so). The
+journey scene had drifted from the cockpit since 2026-12-15 without anyone seeing: cJSON
+is no longer asked how it is built, and Space on the Inputs row became that row's own
+extra. Re-made, seven frames. **The lesson:** nothing runs the scenes (they take minutes
+and need the downloaded projects), so a change to the journey's words breaks them
+silently; run `make.py` after such a change. The first picture's scene (cmark) was
+checked the same way.
 
 ## 2026-12-18 — `harness run`: the whole plan from one command
 
@@ -7595,3 +7616,62 @@ whole page to the long layout, so the two global options' long texts are added t
 command below the top (`cli_command`), not written on the top struct. The refusal for
 stale facts now says "3 files have changed since the scan (edited, added or removed)":
 since the folder rule, an added file counts, and a removed one always did.
+
+## 2026-12-18 — `harness demo`: a first minute with no model
+
+**Why.** The outside assessment's point about the first five minutes
+(`docs/reviews/2026-12-18-ours-against-rust-anything.md`): nothing of ours moved without
+a model and an account, so a newcomer could not see what is ours, a judge that is itself
+checked, before investing. The README's five minutes opened an example in the cockpit,
+where every step that matters asks the chat.
+
+**Decided.**
+- *One command, no project, about 25 seconds:* `harness demo [--to <dir>]` writes a
+  made-up C program of four pieces (`mix`; `fold`, which calls it; `twist`; `main`, which
+  reads a file) into a new folder and moves it with the product's own steps: scan, plan,
+  the first piece's test program and Rust, `harness run` for the others, the check on
+  real inputs, the export to `<dir>-rust`. It never writes into, or deletes, a folder
+  that exists (refused, with the way out), and refuses where there is no sandbox.
+- *The first answer is wrong on purpose* (the Rust adds 8 where the C adds 7), as turn 1
+  of the ordinary try: the judge says no, its words go back as the ordinary repair turn,
+  the second answer passes. So what is shown is the real loop, not a staged failure. The
+  demo's "the judge said no" line is read from the repair question's recorded evidence
+  (the judge keeps only its last verdict), with the checks named as the cockpit names
+  them (`check_words` moved to harness-core; the cockpit re-exports it).
+- *Who answers is said truthfully and fenced in:* a writer that hands out replies written
+  beforehand (`harness_llm::providers::written_beforehand`), recorded on every try as
+  provider `demo`, model `written-beforehand`. `providers::resolve` refuses the name
+  `demo` from every caller, a profiles file may not define it, and `migrate` and
+  `gen-driver` reach it only while this command runs (a flag only it sets). *Considered
+  and dropped:* answering through the file hand-off (every step runs twice and the screen
+  fills with "awaiting response"), and a made-up model name on the `external` provider
+  (the records would say a person or a model answered).
+- *The story fits one screen.* The first version printed every line of every step: 85
+  lines in 23 seconds, most in the command line's inner words (try ids, "-> oracle",
+  absolute paths), and the line that matters had scrolled away when it ended. Now the
+  steps' own lines are held back in memory (`report::hold`), the demo's 27 lines and the
+  run's per-piece results are shown (`report::shown`), a step that fails prints what it
+  held, and `--all` shows everything as it comes. Nothing reads another command's words
+  to decide; under `--json` nothing is held.
+- *One copy of the made-up program* (`crates/harness-cli/demo/`): the tests of `harness
+  run` answer with the same files through the hand-off.
+- *It ends by pointing on:* the Rust folder and how to build it, `--all`, the same folder
+  in the cockpit (opened for real: "is in Rust ✓ / Done"), then the person's own program.
+- *In the documents:* the README's five minutes and `docs/FIRST-HOUR.md` run it right
+  after `harness doctor`; `harness --help` lists it second.
+
+**Found on the way.**
+- The command line's per-step lines still speak the older words (unit, attempt, driver,
+  oracle, "tokens in/out: ?/?", absolute paths), where `harness run`, the demo and the
+  cockpit say piece, try, test program and judge. Left as it is: those words are also
+  the commands' names and the tutorial's glossary, and the demo no longer shows them by
+  default. A pass over them means re-walking the guide's boxes.
+- The testing guide's Parts 3, 5, 6 and 7 were walked for real the same day (an Opus
+  agent, the built programs, a scratch copy of liblzg) and their boxes made exact: the
+  timing lines, the short second check of a test program, a ninth check
+  (`sanitizers-rust`) on a piece that handles memory, 15 of 17 planted bugs where the
+  guide said 12 of 13. Not run, and unchanged: the steps that use a chat (Part 4, Steps
+  6.10 to 6.14, 7.9). The tutorial's table of commands follows today's help.
+
+**Revisit when** the first person other than the owner runs it: do they go on to their
+own program, and where do they stop.

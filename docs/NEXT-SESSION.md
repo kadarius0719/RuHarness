@@ -36,17 +36,15 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
-2. **`harness run`: the whole plan from one command.** ON MAIN (`DECISIONS.md`, last
-   entry: what stops a run, and where it differs from the cockpit's run on purpose), with
-   `harness --help` in the order of a migration. AT AN OPUS BUILDER: `harness demo`, a
-   first minute with no model; mine after it: the README's five minutes, the decisions.
-   The guide's Steps 2.1-2.4 and 12.2-12.21 were run for real that day and made exact;
-   three boxes not run (near lines 2414, 3817, 4358) still show an old `gen-driver` line,
-   and `docs/TUTORIAL.md`'s table of commands (near line 404) has the old order.
-3. **Tests remove the folders they make**: DONE, on main (`harness_core::test_folders`, a
-   list per test thread; a failed test keeps its folders and names them). Left: three
-   sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
-   fails by time under load (a dialog's "· or click" appears after a second).
+2. **`harness run` and `harness demo`** (`DECISIONS.md`, the last two entries). `run`: the
+   whole plan from one command, ON MAIN. `demo`: a first minute with no model (a wrong
+   Rust caught, a right one accepted, a small program whole in Rust, one screen of
+   lines), IN GATE `q16`. The guide's Parts 2, 3, 5 to 7 and 12 were run for real on
+   2026-12-18 and made exact; its chat steps (Part 4, Steps 6.10-6.14, 7.9) were not.
+   Left: the command line's per-step lines still say unit, attempt and oracle.
+3. **Tests remove the folders they make** (on main: `harness_core::test_folders`). Left:
+   a few sites in `view/tests/` remove by hand; `three_screens_in_four_themes` fails by
+   time under load (a dialog's "· or click" appears after a second).
 4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
    program's C files compiled several at a time; a piece written from now
    on is not built a second time inside the program crate (30 pieces: 1,445 MB to 971;
@@ -55,12 +53,11 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    `project accept` 837 s.
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
-6. Small, ON MAIN: a folder project's new C file counted by one rule, and a
-   `source_dir` outside the target never walked.
-7. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, the entry before last: the
-   design, then what was built). ON MAIN, all of it: the cockpit opens on it,
-   `--steps` opens on every step. Left: the README's pictures show the detail view
-   only; the topic pages were not read again for it.
+6. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, its own entry: the design,
+   then what was built). ON MAIN: the cockpit opens on it, `--steps` opens on every
+   step. IN GATE `q16`: pieces checked on another computer are checked first, on Space
+   (the README's own example opened on a screen with nothing to press); its picture in
+   the README. Left: a cell of its own for "to check"; the topic pages not read again.
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
@@ -141,6 +138,9 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
   `cjson-mem-adopted.toml`, `cjson-mem2-adopted.toml`), `cmark-speed`
   (`cmark-speed-adopted.toml`), `cjson-memproof/` (the outside measurements: `scripts/all.sh`,
   `results/summary.txt`), `mem-bin4/`. Programs built from downloads run in `sandbox-exec`.
+- **Pictures:** `devtools/screens/make.py` (its README has the line; projects `cJSON`,
+  `cjson-pic`, `cmark-pic` in the downloads folder). Nothing runs the scenes: run it
+  after a change to the journey's words, or a scene breaks unseen.
 - **Hand-offs:** `--provider external --model claude-opus-5-5`; the tool writes
   `<key>.request.json` and waits for `<key>.response.json`; an Opus subagent answers "from the
   request alone" (effort high). What a brief adds beyond the request is recorded with the result.

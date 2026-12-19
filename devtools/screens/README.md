@@ -28,6 +28,8 @@ python3 -I devtools/screens/make.py \
   picture: the judge re-checking them one after another).
 - `--work`: a scratch folder: the copies, their own trust file, every frame as its own still
   (`frames/`), and each snapshot as text.
+  Not under `/tmp` or the system's temporary folder: a scene's `home` puts the cockpit's home
+  folder there, and the harness refuses to build under a temporary folder (every check would fail).
 - `--out` (default `docs/img`), `--only journey cockpit` to make some.
 
 About half a minute for the start screen (`start`: the cockpit's first screen on `--project new=`,
