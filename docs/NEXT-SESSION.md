@@ -39,8 +39,8 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 2. **`harness run`: the whole plan from one command.** IN GATE `q14` (`DECISIONS.md`, last
    entry: what stops a run, and where it differs from the cockpit's run on purpose). AT AN
    OPUS BUILDER: `harness --help` in the order of a migration, one plain line a command.
-   BEING RUN FOR REAL: the testing guide's four quotes of `plan`'s closing line (their
-   piece counts were written from reading; the one at Step 12.20 looks wrong).
+   The guide's Steps 2.1-2.4 and 12.2-12.21 were run for real that day and made exact;
+   three boxes not run (near lines 2414, 3817, 4358) still show an old `gen-driver` line.
 3. **Tests remove the folders they make**: DONE, on main (`harness_core::test_folders`, a
    list per test thread; a failed test keeps its folders and names them). Left: three
    sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
