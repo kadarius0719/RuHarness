@@ -21,14 +21,14 @@ use std::path::Path;
 const ZOPFLI: &str = "targets/zopfli";
 
 /// Print `screen` when asked to (reading the drawings by eye).
-fn show(what: &str, screen: &str) {
+pub(super) fn show(what: &str, screen: &str) {
     if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
         eprintln!("===== {what} =====\n{screen}");
     }
 }
 
 /// The screen at 80 by 24, printed when asked.
-fn screen(app: &mut App, what: &str) -> String {
+pub(super) fn screen(app: &mut App, what: &str) -> String {
     let s = text(&render(app, 80, 24));
     show(what, &s);
     s
@@ -36,7 +36,7 @@ fn screen(app: &mut App, what: &str) -> String {
 
 /// `app` with the start screen up, motion off (the drawings steady), its
 /// home the scratch folder's parent so paths read `~/…`.
-fn up(mut app: App) -> App {
+pub(super) fn up(mut app: App) -> App {
     app.home = app.config.target.parent().map(Path::to_path_buf);
     app.start.motion = false;
     app.start_open(Instant::now());
@@ -44,7 +44,7 @@ fn up(mut app: App) -> App {
 }
 
 /// zopfli with its chat live (a sink) and idle.
-fn live_app(tag: &str, tmp: &TmpDir) -> App {
+pub(super) fn live_app(tag: &str, tmp: &TmpDir) -> App {
     let mut a = app_of(ZOPFLI, tag);
     a.chat_on = true;
     a.chat.test_live(&tmp.0, MODEL);
@@ -53,7 +53,7 @@ fn live_app(tag: &str, tmp: &TmpDir) -> App {
 }
 
 /// [`live_app`] with the start screen up.
-fn live(tag: &str, tmp: &TmpDir) -> App {
+pub(super) fn live(tag: &str, tmp: &TmpDir) -> App {
     up(live_app(tag, tmp))
 }
 
@@ -74,7 +74,8 @@ fn run_of(app: &App) -> (Vec<String>, usize, RunChoice, bool, String) {
 
 // The states, drawn.
 
-/// e. A project not read yet: the begin screen; Space shows every step.
+/// e. A project not read yet: the begin screen; Space begins the chain
+/// (the check-up first), the screen staying up.
 #[test]
 fn the_begin_screen() {
     let (_tmp, root) = super::project::project("start-begin");
@@ -86,11 +87,14 @@ fn the_begin_screen() {
     );
     assert!(s.contains("Check this computer"), "{s}");
     assert!(s.contains("Read your C"), "{s}");
-    assert!(s.contains("▶  press Space to see every step"), "{s}");
+    assert!(s.contains("leave your C as it is:"), "{s}");
+    assert!(!s.contains("change nothing"), "{s}");
+    assert!(s.contains("▶  press Space to begin"), "{s}");
     assert!(!s.contains("Files"), "no pane: {s}");
     press(&mut app, KeyCode::Char(' '));
-    assert!(!app.start.up);
-    assert!(screen(&mut app, "begin, Space").contains("┌ Project"));
+    assert!(app.start.up);
+    assert!(app.start.chain.as_ref().is_some_and(|c| c.check));
+    assert!(screen(&mut app, "begin, Space").contains("Esc  stop after this step"));
 }
 
 /// c. A plan, the chat ready: "Before you start", Space starts the run;
@@ -160,6 +164,13 @@ fn before_you_start_with_the_chat_off() {
         "{s}"
     );
     assert!(!s.contains("▶"), "no action: {s}");
+    // The way out wraps in the value column, whole: never cut before
+    // the word the person needs.
+    assert!(!s.contains("without…"), "{s}");
+    let line = s.lines().find(|l| l.contains("Who writes")).unwrap();
+    let col = line[..line.find('⚠').unwrap()].chars().count();
+    let last = s.lines().find(|l| l.contains("--no-chat")).unwrap();
+    assert_eq!(last.chars().position(|c| c != ' '), Some(col), "{s}");
     press(&mut app, KeyCode::Char(' '));
     assert!(app.plan_run.is_none() && app.start.up);
 }
@@ -227,14 +238,20 @@ fn the_running_screen_paused() {
     app.plan_run_pause_for_test("13:00");
     let model = app.start_model(Instant::now());
     assert_eq!(model.mood, crate::start::Mood::Asleep);
+    // The fullest of the pause's sentences: it fits in two lines at 80.
     let note = model.note.clone().unwrap();
-    assert!(note.contains("goes on at 13:00"), "{note}");
+    assert!(
+        note.starts_with("Paused: your Claude subscription's usage limit is reached"),
+        "{note}"
+    );
+    assert!(note.contains("goes on at 13:00 · Esc ends it"), "{note}");
     let s = screen(&mut app, "running, paused");
-    assert!(s.contains("goes on at 13:00"), "{s}");
+    assert!(s.contains("Paused: your Claude subscription's"), "{s}");
+    assert!(s.contains("at 13:00 · Esc ends it"), "{s}");
 }
 
 /// The zopfli copy finished and written to its own folder.
-fn written(tag: &str) -> App {
+pub(super) fn written(tag: &str) -> App {
     use super::rust_program::{accept_start, all_in_rust, beside, write_marker, write_record};
     let root = crate::testutil::scratch_target(ZOPFLI, tag);
     accept_start(&root);
@@ -260,7 +277,12 @@ fn the_end() {
         "{s}"
     );
     assert!(
-        s.contains("Not proved") && s.contains("whether the C itself is right"),
+        s.contains("Not proved    anything your test programs and real inputs never ran"),
+        "{s}"
+    );
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("nor whether the C itself is right; no person has reviewed the Rust"),
         "{s}"
     );
     assert!(!s.contains("▶"), "nothing to do: {s}");
@@ -406,13 +428,13 @@ fn a_guards_refusal_is_the_note() {
     app.running = true;
     press(&mut app, KeyCode::Char(' '));
     assert!(app.plan_run.is_none());
-    let note = app.start.refused.clone().expect("a refusal");
+    let note = app.start.note.clone().expect("a refusal");
     assert_eq!(note, "a command is running (one at a time)");
     let s = screen(&mut app, "before you start, refused");
     assert!(s.contains(&note), "{s}");
     assert!(app.start.up && matches!(app.mode, Mode::Normal));
     press(&mut app, KeyCode::Char('x'));
-    assert!(app.start.refused.is_none());
+    assert!(app.start.note.is_none());
 }
 
 /// `d` shows every step, `s` brings the screen back; help says so; every
@@ -481,7 +503,7 @@ fn a_click_on_the_action_and_none_on_a_hidden_pane() {
         assert_eq!(app.selection, sel, "{at:?}");
     }
     click_on(&mut app, &Hit::Next, t + ms(5000));
-    assert!(!app.start.up, "the action shows every step");
+    assert!(app.start.chain.is_some(), "the action begins the chain");
 }
 
 // The motion.

@@ -13,7 +13,7 @@ use crate::menu::Action;
 /// the two due pieces are in Rust and accepted, their verdicts green and
 /// out of date only because a piece they are checked with changed — so
 /// each is behind by the core's own rule, with no features at all.
-fn two_due(tag: &str) -> (App, [String; 2]) {
+pub(super) fn two_due(tag: &str) -> (App, [String; 2]) {
     let mut app = crate::app::tests::app_of_without_features("targets/zopfli", tag);
     assert!(matches!(
         app.snapshot.features,

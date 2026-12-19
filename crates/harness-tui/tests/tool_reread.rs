@@ -277,9 +277,7 @@ fn without_steps_the_binary_opens_on_the_start_screen() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    let first = wait("the start screen", &|s| {
-        s.contains("pressSpacetoseeeverystep")
-    });
+    let first = wait("the start screen", &|s| s.contains("pressSpacetobegin"));
     assert!(!first.contains("Files"), "{first}");
     keys.write_all(b"d").unwrap();
     keys.flush().unwrap();

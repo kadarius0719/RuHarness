@@ -2673,6 +2673,8 @@ impl App {
             "allowed by the chat's continuation permission"
         } else if self.plan_run_spawns(pending) {
             "allowed by the plan run you confirmed"
+        } else if self.start_chain_allowed(pending) {
+            "allowed by Space on the start screen"
         } else if self.setup.is_some() && matches!(pending.act, Act::Scan | Act::Plan) {
             "allowed by the Accept you confirmed"
         } else if pending.act == Act::CheckUp {

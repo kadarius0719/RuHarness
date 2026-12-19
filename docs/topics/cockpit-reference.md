@@ -22,6 +22,8 @@ To keep a choice, or to change one colour, write the settings file `cockpit.toml
 # ~/Library/Application Support/ruharness/cockpit.toml
 
 files_width = 40         # the left pane's width, fixed (leave it out: it follows its rows)
+open = "steps"           # open on every step, not on the start screen (as --steps does)
+motion = false           # nothing on the start screen moves (as --no-motion does)
 
 [theme]
 name = "terminal"        # dark, light, terminal or mono (leave it out: dark or light, from your terminal's background)
@@ -44,6 +46,8 @@ attention   = "#ffaf00"  # beside ⚠ — an amber, for example
 # backdrop  = 243        # the panes behind an open dialog, menu or help
 # panel     = 237        # the background of a dialog, a menu and the help
 ```
+
+**The start screen.** The cockpit opens on the start screen ([cockpit.md](cockpit.md#the-start-screen)). `harness-tui --steps` opens on every step instead, as `open = "steps"` does; `--no-motion` keeps the start screen still (the title, the crab and the cells drawn once), as `motion = false` does. `s` opens the start screen from anywhere, `d` leaves it.
 
 A row with `▸` is folded and `▾` is open; `→` and `←` open and close. `Esc` steps back one level. `g` reads the project again, for example after a command you typed elsewhere. `c` shows the exact command of the last action and everything it reported.
 

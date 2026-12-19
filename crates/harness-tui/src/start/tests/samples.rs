@@ -59,7 +59,7 @@ pub(super) fn begin() -> Start {
             fact("Project", "~/code/cmark", State::Plain),
             Row::Gap,
             Row::Text(s(
-                "First, two steps that ask no model and change nothing of yours:",
+                "First, two steps that ask no model and leave your C as it is:",
             )),
             Row::Step {
                 n: 1,
@@ -223,9 +223,12 @@ pub(super) fn done() -> Start {
             ),
             fact(
                 "Not proved",
-                "what your tests and real inputs never ran",
+                "anything your test programs and real inputs never ran",
                 State::Dim,
             ),
+            Row::More(s(
+                "nor whether the C itself is right; no person has reviewed the Rust",
+            )),
         ],
         action: None,
         note: None,

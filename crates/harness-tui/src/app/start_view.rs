@@ -17,6 +17,7 @@ use super::{App, Command, Focus, Mode, Purpose};
 use crate::dialog::Choice;
 use crate::files::UnitState;
 use crate::menu::{self, Action};
+use crate::next::Advice;
 use crate::start::{self, Cell, Mood, Row, Start, State, Station, StationState};
 use crate::tree::Selection;
 use harness_core::plan_run::{RunPlan, Step, Why};
@@ -24,6 +25,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::Frame;
 use std::time::{Duration, Instant};
+
+pub mod chain;
+mod steps;
 
 /// How often the frame counts up while something on the screen moves.
 pub const FRAME_EVERY: Duration = Duration::from_millis(150);
@@ -47,6 +51,23 @@ pub const PIECES_TITLE: &str = "The pieces";
 /// The line under the begin screen's title.
 const BEGIN_UNDER: &str = "your C program, moved to Rust piece by piece";
 
+/// The begin screen's first sentence. The map compiles and links your C in
+/// the sandbox and the Accept builds the program and tries it on sample
+/// files there; both, and the scan and the plan after them, write under the
+/// project's `migration/` folder. Your C files are not changed, but the
+/// folder is: so "leave your C as it is", never "change nothing of yours".
+pub const BEGIN_FIRST: &str = "First, two steps that ask no model and leave your C as it is:";
+
+/// The begin screen's action: Space runs the begin chain.
+pub const BEGIN_ACTION: &str = "press Space to begin";
+
+/// The end screen's last fact: what the checks do not show.
+pub const NOT_PROVED: &str = "anything your test programs and real inputs never ran";
+
+/// The line under it.
+pub const NOT_PROVED_MORE: &str =
+    "nor whether the C itself is right; no person has reviewed the Rust";
+
 /// The start screen's own state: everything it shows is read from the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartScreen {
@@ -59,12 +80,16 @@ pub struct StartScreen {
     pub motion: bool,
     /// The choice highlighted, when the screen shows choices.
     pub choice: usize,
-    /// What a guard said when Space did not start the run: the note, until
-    /// the next key.
-    pub refused: Option<String>,
+    /// The note under the action until the next key: what a guard said
+    /// when Space did not start the run, or where the begin chain stopped
+    /// on Esc.
+    pub note: Option<String>,
     /// The last frame drawn has something that moves (an action, a piece
     /// in hand, the crab walking).
     pub moves: bool,
+    /// The begin chain Space started ([`chain`]), while it is on or where
+    /// it stopped at a failed step.
+    pub chain: Option<chain::Chain>,
 }
 
 impl Default for StartScreen {
@@ -74,8 +99,9 @@ impl Default for StartScreen {
             opened: Instant::now(),
             motion: true,
             choice: 0,
-            refused: None,
+            note: None,
             moves: false,
+            chain: None,
         }
     }
 }
@@ -96,6 +122,8 @@ pub struct RunPeek {
     pub sent_at: Option<Instant>,
     /// The current piece's step in the cockpit's words.
     pub step: Option<&'static str>,
+    /// While paused: the status line's forms, the fullest first.
+    pub pause_lines: Vec<String>,
 }
 
 /// Which screen the state calls for.
@@ -103,14 +131,29 @@ pub struct RunPeek {
 enum Screen {
     /// A plan run is on.
     Running,
+    /// The begin chain is on.
+    Chain,
+    /// The begin chain stopped at a step that failed.
+    Stopped,
     /// The program is finished and written.
     End,
     /// A plan, and a run would take at least one piece.
     Before(RunPlan),
     /// Pieces left, and a run would take none.
     NeedsYou(RunPlan),
-    /// Anything else.
+    /// Nothing read yet: Space runs the begin chain from the check-up.
     Begin,
+    /// The begin chain can go on by itself from here (the map made again,
+    /// the one program's Accept, the tool opened): its Next step.
+    GoOn(Advice),
+    /// Several programs could be the one to move.
+    Which(Vec<String>),
+    /// How the project is built must be said: the one-line dialog.
+    HowBuilt(Advice),
+    /// Anything else the project's Next step asks.
+    OneThing(Advice),
+    /// A tool's state none of the above names: its Next step.
+    Tool(Option<Advice>),
 }
 
 /// What a piece left out of a run is, for the screen.
@@ -245,8 +288,18 @@ impl App {
         self.start.up = true;
         self.start.opened = now;
         self.start.choice = 0;
-        self.start.refused = None;
+        self.start.note = None;
         self.start.moves = false;
+        // Where a chain stopped is said once: opened again, the screen is
+        // the state's.
+        if self
+            .start
+            .chain
+            .as_ref()
+            .is_some_and(|c| c.failed.is_some())
+        {
+            self.start.chain = None;
+        }
         // The keys are the screen's: never the chat's typing.
         if self.focus == Focus::Chat {
             self.focus = Focus::Files;
@@ -256,7 +309,7 @@ impl App {
     /// Show the detail view (today's cockpit).
     pub fn start_close(&mut self) {
         self.start.up = false;
-        self.start.refused = None;
+        self.start.note = None;
     }
 
     /// The screen's clock: the frame's, never before the last input's.
@@ -268,6 +321,8 @@ impl App {
     /// on.
     fn start_resting(&self, t: Instant) -> bool {
         self.plan_run.is_none()
+            && !self.running
+            && !self.start_chain_on()
             && t.saturating_duration_since(self.now.max(self.start.opened)) >= REST_AFTER
     }
 
@@ -331,10 +386,34 @@ impl App {
         if self.plan_run.is_some() {
             return Screen::Running;
         }
-        if self.in_project_view() || self.snapshot.units.is_empty() {
-            return Screen::Begin;
+        if self
+            .start
+            .chain
+            .as_ref()
+            .is_some_and(|c| c.failed.is_some())
+        {
+            return Screen::Stopped;
         }
-        if self.snapshot.rust_program.still_there().is_some()
+        if self.start_chain_busy() {
+            return Screen::Chain;
+        }
+        if self.in_project_view() {
+            return self.start_project_screen();
+        }
+        if self.snapshot.units.is_empty() {
+            let next = self.next_step();
+            return match next.as_ref().and_then(|a| a.action.as_ref()) {
+                Some(Action::Act(super::Act::Scan)) => Screen::Begin,
+                _ => Screen::Tool(next),
+            };
+        }
+        let recheck_due = self
+            .files
+            .units
+            .iter()
+            .any(|i| matches!(i.state, UnitState::RecheckDue(_)));
+        if !recheck_due
+            && self.snapshot.rust_program.still_there().is_some()
             && matches!(
                 self.rust_program_row(),
                 crate::rust_program::Row::Written | crate::rust_program::Row::Changed
@@ -349,7 +428,7 @@ impl App {
         if self.files.units.iter().any(|i| !i.state.in_rust()) {
             return Screen::NeedsYou(plan);
         }
-        Screen::Begin
+        Screen::Tool(self.next_step())
     }
 
     /// A piece's state, by its id.
@@ -433,7 +512,18 @@ impl App {
             Screen::Before(plan) => self.start_before(&plan),
             Screen::NeedsYou(plan) => self.start_needs_you(&plan),
             Screen::Begin => self.start_begin(),
+            Screen::Chain => self.start_chain_model(now),
+            Screen::Stopped => self.start_stopped(),
+            Screen::GoOn(next) => self.start_go_on(&next),
+            Screen::Which(ids) => self.start_which(&ids),
+            Screen::HowBuilt(next) => self.start_how_built(&next),
+            Screen::OneThing(next) => self.start_one_thing(&next),
+            Screen::Tool(next) => self.start_tool(next.as_ref()),
         };
+        // A note of the screen's own (a refusal, where Esc stopped).
+        if out.note.is_none() {
+            out.note = self.start.note.clone();
+        }
         // A request of the chat's is answered in the chat pane: said here
         // with the way to it, as the status row says it outside the chat.
         if let Some(r) = self.asks.shown() {
@@ -539,8 +629,15 @@ impl App {
             }
         }
         // The note: the pause line, else what the activity line says.
+        // Paused: the fullest of the pause's sentences that fits in two
+        // lines of the window.
         let note = if peek.paused {
-            self.plan_run_line_fit(start::FULL_WIDTH as usize)
+            let w = self.start_width();
+            peek.pause_lines
+                .iter()
+                .find(|l| start::note_fits(l, w, 2))
+                .or(peek.pause_lines.last())
+                .cloned()
         } else {
             self.start_activity(now)
         };
@@ -618,14 +715,9 @@ impl App {
                 State::Plain,
             ));
         }
-        // What a passed check does not show, in the words the real-inputs
-        // card and the written program's README use.
-        rows.push(fact(
-            "Not proved",
-            "whether the C itself is right",
-            State::Dim,
-        ));
-        rows.push(Row::More("and no person has reviewed the Rust".into()));
+        // What the checks do not show.
+        rows.push(fact("Not proved", NOT_PROVED, State::Dim));
+        rows.push(Row::More(NOT_PROVED_MORE.into()));
         // An action only when the cockpit's own Next step has one (writing
         // it again after a change), in its words.
         let action = self
@@ -808,7 +900,7 @@ impl App {
             cells,
             rows,
             action,
-            note: self.start.refused.clone(),
+            note: self.start.note.clone(),
             keys: keys(&[
                 ("i", "the pieces"),
                 ("d", "every step, by hand"),
@@ -933,26 +1025,20 @@ impl App {
             State::Plain,
         )];
         rows.push(Row::Gap);
-        if self.in_project_view() || self.snapshot.units.is_empty() {
-            rows.extend([
-                Row::Text("First, two steps that ask no model and change nothing of yours:".into()),
-                Row::Step {
-                    n: 1,
-                    name: "Check this computer".into(),
-                    what: "a C compiler, cargo, a sandbox".into(),
-                },
-                Row::Step {
-                    n: 2,
-                    name: "Read your C".into(),
-                    what: "what it builds, cut into pieces".into(),
-                },
-                Row::Text("Then you see what moving it takes, and you decide.".into()),
-            ]);
-        } else if let Some(next) = self.next_step() {
-            // A tool the screens above do not cover yet: its Next step, in
-            // the cockpit's own words.
-            rows.push(Row::Text(next.line()));
-        }
+        rows.extend([
+            Row::Text(BEGIN_FIRST.into()),
+            Row::Step {
+                n: 1,
+                name: "Check this computer".into(),
+                what: "a C compiler, cargo, a sandbox".into(),
+            },
+            Row::Step {
+                n: 2,
+                name: "Read your C".into(),
+                what: "what it builds, cut into pieces".into(),
+            },
+            Row::Text("Then you see what moving it takes, and you decide.".into()),
+        ]);
         Start {
             name: None,
             under: BEGIN_UNDER.into(),
@@ -971,7 +1057,7 @@ impl App {
             cells: Vec::new(),
             cells_line: String::new(),
             rows,
-            action: Some("press Space to see every step".into()),
+            action: Some(BEGIN_ACTION.into()),
             note: None,
             keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
             frame: 0,
@@ -1017,7 +1103,7 @@ impl App {
 
     /// A key while the start screen is up and nothing is open over it.
     pub(crate) fn start_key(&mut self, key: KeyEvent, ctrl_c: bool, plain: bool) -> Command {
-        self.start.refused = None;
+        self.start.note = None;
         if ctrl_c {
             return self.quit();
         }
@@ -1042,6 +1128,8 @@ impl App {
             KeyCode::Esc if self.plan_run.is_some() || self.recheck_run.is_some() => {
                 return self.normal_key(key, false, true);
             }
+            // The begin chain too.
+            KeyCode::Esc if self.start_chain_on() => self.start_chain_esc(),
             KeyCode::Up | KeyCode::Down => {
                 let n = self
                     .start_model(self.start_clock())
@@ -1098,10 +1186,42 @@ impl App {
                     }
                 }
             }
-            Screen::Begin => {
-                self.start_close();
+            Screen::Chain => Command::None,
+            Screen::Stopped => {
+                self.open_log();
                 Command::None
             }
+            // From the check-up on a project not read yet; from where the
+            // project stands otherwise.
+            Screen::Begin => {
+                self.start_chain_begin(true, None);
+                Command::None
+            }
+            Screen::GoOn(_) => {
+                self.start_chain_begin(false, None);
+                Command::None
+            }
+            Screen::Which(ids) => match ids.get(self.start.choice).cloned() {
+                Some(id) => self.start_take(id),
+                None => Command::None,
+            },
+            Screen::HowBuilt(_) => {
+                // The chain goes on once the dialog has mapped.
+                self.start_chain_begin(false, None);
+                self.open_build_step()
+            }
+            Screen::OneThing(next) => {
+                self.start_close();
+                if let Some(at) = next.at {
+                    self.focus = Focus::Files;
+                    self.jump(at);
+                }
+                Command::None
+            }
+            Screen::Tool(next) => match next.filter(|n| n.has_step()) {
+                Some(_) => self.start_tool_space(),
+                None => Command::None,
+            },
         }
     }
 
@@ -1121,7 +1241,7 @@ impl App {
             .or_else(|| self.question_open_refusal());
         if let Some(why) = it.greyed {
             // The guard's own words, as the menu would grey the item.
-            self.start.refused = Some(why);
+            self.start.note = Some(why);
             return Command::None;
         }
         let mut command = self.choose(&it);
@@ -1131,7 +1251,7 @@ impl App {
             }
         }
         if self.plan_run.is_none() && self.notice != before {
-            self.start.refused = self.notice.as_ref().map(|n| n.text.clone());
+            self.start.note = self.notice.as_ref().map(|n| n.text.clone());
         }
         command
     }

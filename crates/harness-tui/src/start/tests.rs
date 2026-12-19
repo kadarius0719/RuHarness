@@ -576,21 +576,104 @@ fn short_windows_drop_the_gaps_then_the_note() {
     );
 }
 
-/// A value too long for the window is cut at a word with `…`, never
-/// wrapped into the label column.
+/// A value too long for the window wraps in its own column, never into
+/// the label's; past two lines it is cut at a word with `…`. A `More`
+/// line does the same.
 #[test]
-fn a_long_value_is_cut_at_a_word() {
+fn a_long_value_wraps_in_its_column_then_is_cut_at_a_word() {
     let screen = text(&render(&samples::before(), 64, 24));
-    let row = row_with(&screen, "~/cmark-rust");
-    assert!(row.ends_with('…'), "{row:?}");
-    assert!(!row.ends_with(" …"));
-    assert!(row.width() <= 64);
-    let next = screen
+    show("before, 64x24", &screen);
+    let value = x_of(&screen, "~/cmark-rust");
+    let lines: Vec<&str> = screen
         .lines()
         .skip_while(|l| !l.contains("~/cmark-rust"))
-        .nth(1)
+        .take(2)
+        .collect();
+    assert!(!lines[0].ends_with('…'), "{lines:?}");
+    let second = lines[1];
+    assert_eq!(
+        second.width() - second.trim_start().width(),
+        usize::from(value)
+    );
+    assert!(second.trim_end().ends_with("is)"), "{second:?}");
+    // Three lines' worth: two, the second cut at a word.
+    let long = Start {
+        rows: vec![
+            Row::Fact {
+                label: "Who writes".into(),
+                value: "one two three four five six seven eight nine ten ".repeat(4),
+                state: State::Attention,
+            },
+            Row::More("alpha beta gamma delta epsilon zeta eta theta ".repeat(4)),
+            Row::Fact {
+                label: "Next".into(),
+                value: "after".into(),
+                state: State::Plain,
+            },
+        ],
+        ..samples::before()
+    };
+    let screen = text(&render(&long, 64, 30));
+    show("long values, 64x30", &screen);
+    let at = screen
+        .lines()
+        .position(|l| l.contains("Who writes"))
         .unwrap();
-    assert!(next.trim_start().starts_with("Time, cost"), "{next:?}");
+    let rows: Vec<&str> = screen.lines().skip(at).take(5).collect();
+    let mark = x_of(&screen, "⚠ one");
+    assert_eq!(x_of(&screen, "⚠ one"), mark);
+    assert!(
+        !rows[0].ends_with('…') && rows[1].ends_with('…'),
+        "{rows:?}"
+    );
+    assert!(!rows[1].ends_with(" …"));
+    assert_eq!(
+        rows[1].width() - rows[1].trim_start().width(),
+        usize::from(mark) + 2
+    );
+    assert!(rows[2].trim_start().starts_with("alpha") && rows[3].ends_with('…'));
+    assert!(rows[4].trim_start().starts_with("Next"), "{rows:?}");
+    for r in &rows {
+        assert!(r.width() <= 64, "{r:?}");
+    }
+}
+
+/// A folder wider than the value column breaks after a `/`, its end kept
+/// on the second line in the column; one with no `/` breaks where the
+/// column ends.
+#[test]
+fn a_long_folder_keeps_its_end() {
+    let folder =
+        "/private/var/folders/ll/cdf3f4_53wn80_30vz126pm00000gn/T/harness-tui-tool-reread-87905";
+    let long = Start {
+        rows: vec![
+            Row::Fact {
+                label: "Project".into(),
+                value: folder.into(),
+                state: State::Plain,
+            },
+            Row::Fact {
+                label: "Written to".into(),
+                value: "x".repeat(70),
+                state: State::Plain,
+            },
+        ],
+        ..samples::begin()
+    };
+    let screen = text(&render(&long, 80, 24));
+    show("a long folder, 80x24", &screen);
+    let at = screen.lines().position(|l| l.contains("Project")).unwrap();
+    let rows: Vec<&str> = screen.lines().skip(at).take(4).collect();
+    let value = x_of(&screen, "/private");
+    assert!(rows[0].trim_end().ends_with('/'), "{rows:?}");
+    assert_eq!(
+        rows[1].width() - rows[1].trim_start().width(),
+        usize::from(value)
+    );
+    let joined = format!("{}{}", rows[0].trim(), rows[1].trim());
+    assert!(joined.ends_with(folder), "{rows:?}");
+    assert!(!screen.contains('…'), "{screen}");
+    assert!(rows[3].trim_start().starts_with('x'), "{rows:?}");
 }
 
 /// Every sample at every size from 1 by 1 to 100 by 40, drawn into an

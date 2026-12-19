@@ -429,6 +429,11 @@ impl App {
             accepting: run.accepting.is_some(),
             sent_at: run.sent_at.filter(|_| run.sent),
             step: run.piece().map(|id| self.plan_run_step_words(id)),
+            pause_lines: if run.pause.is_some() && run.accepting.is_none() {
+                self.plan_run_lines().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
         })
     }
 

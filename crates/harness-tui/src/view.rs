@@ -8177,6 +8177,9 @@ pub(crate) mod tests {
     mod speed_rerun;
     /// The Speed view: its groups, workloads and menus.
     mod speed_view;
+    /// The start screen before a plan: the begin chain, the one thing to
+    /// decide, a tool's own Next step.
+    mod start_chain;
     /// The start screen in the cockpit: its states, keys and motion
     /// (2026-12-18).
     mod start_screen;

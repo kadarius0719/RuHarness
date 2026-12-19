@@ -1710,6 +1710,8 @@ impl App {
         // The set-up after an Accept goes on in the tool it opened.
         next.setup = self.setup.take();
         next.ask_run = self.ask_run.take();
+        // The start screen and its chain go on in the tool it opened.
+        next.start = std::mem::take(&mut self.start);
         // A run cut short is said in the diary once a session.
         next.plan_report_noticed = self.plan_report_noticed;
         next.plan_report_notice();

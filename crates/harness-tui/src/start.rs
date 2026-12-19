@@ -325,6 +325,77 @@ fn wrap(text: &str, max: u16) -> Vec<String> {
     lines
 }
 
+/// `text` in at most two lines of `max` columns, at words; a word wider
+/// than the column (a long folder) breaks after a `/`, else where the
+/// column ends, so its end is kept. What does not fit in two is cut at a
+/// word with `…` on the second.
+fn wrap_two(text: &str, max: u16) -> Vec<String> {
+    let room = usize::from(max).max(1);
+    // The words, each wide one in parts glued without a space.
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    for word in text.split_whitespace() {
+        let mut left = word;
+        let mut first = true;
+        while left.width() > room {
+            let mut end = 0;
+            let mut slash = None;
+            let mut w = 0;
+            for (i, c) in left.char_indices() {
+                w += c.width().unwrap_or(0);
+                if w > room {
+                    break;
+                }
+                end = i + c.len_utf8();
+                if c == '/' {
+                    slash = Some(end);
+                }
+            }
+            let at = slash
+                .unwrap_or(end)
+                .max(left.chars().next().map_or(1, char::len_utf8));
+            parts.push((left[..at].to_string(), first));
+            left = &left[at..];
+            first = false;
+        }
+        parts.push((left.to_string(), first));
+    }
+    // Each line, and whether it began at a space (not inside a word).
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    let mut line = (String::new(), true);
+    for (part, spaced) in parts {
+        let next = match (line.0.is_empty(), spaced) {
+            (true, _) => part.clone(),
+            (false, true) => format!("{} {part}", line.0),
+            (false, false) => format!("{}{part}", line.0),
+        };
+        if next.width() <= room {
+            line.0 = next;
+        } else {
+            lines.push(std::mem::replace(&mut line, (part, spaced)));
+        }
+    }
+    if !line.0.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    if lines.len() > 2 {
+        let mut rest = String::new();
+        for (l, spaced) in &lines[1..] {
+            if !rest.is_empty() && *spaced {
+                rest.push(' ');
+            }
+            rest.push_str(l);
+        }
+        return vec![lines.swap_remove(0).0, cut(&rest, max)];
+    }
+    lines.into_iter().map(|(l, _)| l).collect()
+}
+
+/// The note `text` fits a window `w` wide in at most `lines` lines, as
+/// [`draw`] wraps it under the action.
+pub fn note_fits(text: &str, w: u16, lines: usize) -> bool {
+    wrap(text, w.saturating_sub(4).max(1)).len() <= lines
+}
+
 /// `text` centred in a window `w` wide: its column.
 fn centre(text: &str, w: u16) -> u16 {
     w.saturating_sub(width(text)) / 2
@@ -751,18 +822,33 @@ fn body(rows: &[Row], x: u16, w: u16) -> Vec<Line> {
                     State::Bad => ("✗ ", Role::Bad),
                     State::Dim => ("", Role::Muted),
                 };
-                out.push(
-                    Line::new(keep::BODY)
-                        .at(x, cut(label, label_w.saturating_sub(1)), style(Role::Label))
-                        .at(
-                            value_x,
-                            cut(&format!("{mark}{value}"), value_room),
-                            style(role),
-                        ),
-                );
+                // The value wraps in its own column, under its first word
+                // (past the mark), two lines at most: never into the
+                // label's.
+                let indent = width(mark);
+                let lines = wrap_two(value, value_room.saturating_sub(indent));
+                for (i, part) in lines.into_iter().enumerate() {
+                    let line = if i == 0 {
+                        Line::new(keep::BODY)
+                            .at(x, cut(label, label_w.saturating_sub(1)), style(Role::Label))
+                            .at(value_x, format!("{mark}{part}"), style(role))
+                    } else {
+                        // A state's colour stays beside its mark: the rest
+                        // of its words plain (a muted value stays muted).
+                        let rest = if role == Role::Muted {
+                            Role::Muted
+                        } else {
+                            Role::Text
+                        };
+                        Line::new(keep::BODY).at(value_x + indent, part, style(rest))
+                    };
+                    out.push(line);
+                }
             }
             Row::More(t) => {
-                out.push(Line::new(keep::BODY).at(value_x, cut(t, value_room), style(Role::Text)));
+                for part in wrap_two(t, value_room) {
+                    out.push(Line::new(keep::BODY).at(value_x, part, style(Role::Text)));
+                }
             }
             Row::Step { n, name, what } => {
                 let what_x = x + 5 + names + 3;

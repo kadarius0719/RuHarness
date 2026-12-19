@@ -28,7 +28,7 @@ fn show(what: &str, screen: &str) {
 /// every other program file outside the folded groups compiled.
 /// With `held`, t-unlzg is there too and asks for a file; with `links`
 /// false, t-lzg does not link.
-fn bare_guess(root: &Path, held: bool, links: bool) {
+pub(super) fn bare_guess(root: &Path, held: bool, links: bool) {
     bare_guess_with(root, held, links, false);
 }
 

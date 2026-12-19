@@ -1718,7 +1718,7 @@ fn a_tool_with_work_waiting_comes_first_and_its_card_says_so() {
 /// `cmark_version.h` too; `tools/bad.c` stops at a compile error; the
 /// configuration is a guess. `programs` is the map's programs list, with
 /// its closures.
-fn header_map(programs: &str, closures: &str) -> String {
+pub(super) fn header_map(programs: &str, closures: &str) -> String {
     format!(
         r#"{{
       "root_hash": "blake3:aa", "inputs_hash": "blake3:bb",

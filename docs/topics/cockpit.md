@@ -7,6 +7,21 @@ choose one:`). Nothing that builds, measures or changes your Rust runs
 until you confirm a dialog. **The judge** is the harness's own checks that
 the Rust behaves like the C.
 
+## The start screen
+
+The cockpit opens on one screen: where your program is on its way to Rust,
+the one thing to do next, and **Space** to do it. It shows one of four states:
+
+- **Begin**: nothing read yet. Space checks this computer, reads your C, accepts the one program that builds as it is, then scans it and makes its plan; `Esc` stops after the step in hand.
+- **Before you start**: a plan, and pieces a run can move. Space starts the run.
+- **Running**: the run on, a cell per piece; `Esc` stops it after the step in hand.
+- **Done**: the program in Rust and written out; what is not proved says so.
+
+When a step needs you (which program, how the project is built, a header to
+add), the screen says that one thing and Space goes there. `d` shows every
+step (the detail view below); `s` comes back. Every step is still there by
+hand, in the detail view, with its dialog.
+
 ## Where things are
 
 Press `?` to see this map on screen. The left pane lists your project; the
@@ -151,6 +166,8 @@ The screen and the command line use different words for the same things:
 | `Tab` | the other pane (the chat, when it is on) |
 | `i` | what is this row; in a menu, what the highlighted act does |
 | `L` | what happened: the log |
+| `s` | the start screen: where the program is, and Space for the next thing |
+| `d` | on the start screen: every step, by hand (this detail view); a run or a step in hand goes on |
 | `Esc` | back, or close |
 | `?` | the map; `↓` there shows every key and mark (in the chat: on an empty line, or `F1`) |
 | `q` | quit |

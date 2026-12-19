@@ -960,6 +960,15 @@ fn run(
                 pacer.changed();
             }
         }
+        // The start screen's begin chain (the check-up, the map, the one
+        // Accept), as the set-up's: never while a command runs.
+        if matches!(command, Command::None) && running.is_none() && !GUARD.dying() {
+            let before = app.start.chain.clone();
+            command = app.start_chain_step();
+            if app.start.chain != before {
+                pacer.changed();
+            }
+        }
         // The plan run's step (docs/RUN-THE-PLAN-DESIGN.md), after the
         // chat's: never while a command runs or once the cockpit is dying.
         if matches!(command, Command::None)
