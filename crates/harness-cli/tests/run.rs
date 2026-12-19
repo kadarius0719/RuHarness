@@ -1,7 +1,8 @@
-//! `harness run`: the whole plan from one command, on a small four-piece
-//! program (`mix`, `fold` which calls it, `twist`, and `main`), through the
-//! `external` hand-off: the test writes each answer beside its request, as
-//! a person or a script would; no model is called.
+//! `harness run`: the whole plan from one command, on `harness demo`'s
+//! small four-piece program (`mix`, `fold` which calls it, `twist`, and
+//! `main`; `src/demo_program.rs`), through the `external` hand-off: the
+//! test writes each answer the demo has beside its request, as a person or
+//! a script would; no model is called.
 //!
 //! What it shows: the order (the piece holding `main` last), each `run:`
 //! line, the exit status; a run that waits for an answer stops and the same
@@ -12,6 +13,10 @@
 
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
+
+#[path = "../src/demo_program.rs"]
+#[allow(dead_code)]
+mod demo_program;
 
 use common::TempDir;
 use std::path::Path;
@@ -44,59 +49,11 @@ fn run(root: &Path, extra: &[&str]) -> Run {
     harness_in(root, &args)
 }
 
-const HARNESS_TOML: &str = "schema_version = 1
-
-[target]
-name = \"demo\"
-source_dir = \"src/demo\"
-
-[oracle]
-allowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]
-
-[oracle.whole_program]
-args = [\"-c\"]
-";
-
-const MAIN_C: &str = "#include <stdio.h>
-#include \"fold.h\"
-#include \"twist.h\"
-int main(int argc, char** argv) {
-  int count = 0, c;
-  FILE* f = argc > 2 ? fopen(argv[2], \"rb\") : NULL;
-  if (!f) return 2;
-  while ((c = fgetc(f)) != EOF) count++;
-  fclose(f);
-  printf(\"%d %d\\n\", fold(count % 50), twist(count));
-  return 0;
-}
-";
-
-const FOLD_C: &str = "#include \"fold.h\"
-#include \"mix.h\"
-int fold(int n) {
-  unsigned s = 0;
-  for (int i = 0; i < n; i++) s += (unsigned)mix(i) ^ (unsigned)i;
-  return (int)(s % 100000u);
-}
-";
-
 /// The four-piece program at `root`, adopted, scanned and planned.
 fn lay_out(root: &Path) {
-    let src = root.join("src/demo");
-    common::write(&root.join("harness.toml"), HARNESS_TOML);
-    common::write(&src.join("mix.h"), "int mix(int a);\n");
-    common::write(
-        &src.join("mix.c"),
-        "#include \"mix.h\"\nint mix(int a) { return (int)((unsigned)a * 31u + 7u); }\n",
-    );
-    common::write(&src.join("fold.h"), "int fold(int n);\n");
-    common::write(&src.join("fold.c"), FOLD_C);
-    common::write(&src.join("twist.h"), "int twist(int a);\n");
-    common::write(
-        &src.join("twist.c"),
-        "#include \"twist.h\"\nint twist(int a) { return a ^ (a >> 3); }\n",
-    );
-    common::write(&src.join("main.c"), MAIN_C);
+    for (rel, text) in demo_program::FILES {
+        common::write(&root.join(rel), text);
+    }
     let scan = harness_in(root, &["--adopt", "scan", "--target", "."]);
     assert_eq!(scan.code, 0, "{}{}", scan.stdout, scan.stderr);
     let plan = harness_in(root, &["plan", "--target", "."]);
@@ -107,72 +64,6 @@ fn lay_out(root: &Path) {
         "{}",
         plan.stdout
     );
-}
-
-/// The test program the model writes for `unit`.
-fn driver(unit: &str) -> &'static str {
-    match unit {
-        "u-mix" => {
-            "#include <stdio.h>\n#include \"mix.h\"\nint main(void) {\n  for (int a = -300; a \
-             <= 300; a++) printf(\"%d %d\\n\", a, mix(a));\n  printf(\"%d\\n\", \
-             mix(2147483647));\n  return 0;\n}\n"
-        }
-        "u-fold" => {
-            "#include <stdio.h>\n#include \"fold.h\"\nint main(void) {\n  for (int n = -3; n <= \
-             80; n++) printf(\"%d %d\\n\", n, fold(n));\n  return 0;\n}\n"
-        }
-        "u-twist" => {
-            "#include <stdio.h>\n#include \"twist.h\"\nint main(void) {\n  for (int a = -300; a \
-             <= 300; a++) printf(\"%d %d\\n\", a, twist(a));\n  printf(\"%d %d\\n\", \
-             twist(2147483647), twist(-2147483647 - 1));\n  return 0;\n}\n"
-        }
-        other => panic!("no test program for {other}"),
-    }
-}
-
-/// The Rust the model writes for `unit`: its safe part and its C-facing
-/// part. `wrong` gives `mix` a different constant.
-fn rust(unit: &str, wrong: bool) -> (&'static str, &'static str) {
-    match unit {
-        "u-mix" if wrong => (
-            "pub fn mix(a: i32) -> i32 {\n    (a as u32).wrapping_mul(31).wrapping_add(8) as \
-             i32\n}\n",
-            "#[no_mangle]\npub extern \"C\" fn mix(a: i32) -> i32 {\n    crate::logic::mix(a)\n}\n",
-        ),
-        "u-mix" => (
-            "pub fn mix(a: i32) -> i32 {\n    (a as u32).wrapping_mul(31).wrapping_add(7) as \
-             i32\n}\n",
-            "#[no_mangle]\npub extern \"C\" fn mix(a: i32) -> i32 {\n    crate::logic::mix(a)\n}\n",
-        ),
-        "u-fold" => (
-            "pub fn fold(n: i32, mix: impl Fn(i32) -> i32) -> i32 {\n    let mut s: u32 = 0;\n    \
-             let mut i = 0;\n    while i < n {\n        s = s.wrapping_add((mix(i) as u32) ^ (i \
-             as u32));\n        i += 1;\n    }\n    (s % 100000) as i32\n}\n",
-            "extern \"C\" {\n    fn mix(a: i32) -> i32;\n}\n\n#[no_mangle]\npub extern \"C\" fn \
-             fold(n: i32) -> i32 {\n    crate::logic::fold(n, |a| unsafe { mix(a) })\n}\n",
-        ),
-        "u-twist" => (
-            "pub fn twist(a: i32) -> i32 {\n    a ^ (a >> 3)\n}\n",
-            "#[no_mangle]\npub extern \"C\" fn twist(a: i32) -> i32 {\n    \
-             crate::logic::twist(a)\n}\n",
-        ),
-        "u-main" => (
-            "//! The program's safe part.\n/// How many bytes the file at `path` holds; `None` \
-             when it cannot be read.\npub fn count_bytes(path: &std::ffi::OsStr) -> Option<i32> \
-             {\n    std::fs::read(path).ok().map(|bytes| bytes.len() as i32)\n}\n",
-            "use std::ffi::{c_char, c_int, CStr, OsStr};\nuse std::io::Write;\nuse \
-             std::os::unix::ffi::OsStrExt;\n\nextern \"C\" {\n    fn fold(n: c_int) -> c_int;\n    \
-             fn twist(a: c_int) -> c_int;\n}\n\n/// The program's start, as the C's.\n#[no_mangle]\n\
-             pub unsafe extern \"C\" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {\n    \
-             if argc <= 2 {\n        return 2;\n    }\n    let path = CStr::from_ptr(*argv.add(2));\n    \
-             let Some(count) = crate::logic::count_bytes(OsStr::from_bytes(path.to_bytes())) else \
-             {\n        return 2;\n    };\n    let line = format!(\"{} {}\\n\", fold(count % 50), \
-             twist(count));\n    let mut out = std::io::stdout().lock();\n    if \
-             out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_err() {\n        return \
-             1;\n    }\n    0\n}\n",
-        ),
-        other => panic!("no Rust for {other}"),
-    }
 }
 
 /// How the test answers each piece's Rust.
@@ -213,14 +104,11 @@ fn respond(dir: &Path, key: &str, text: &str) {
 fn answer_all(root: &Path, how: Answer) -> usize {
     let units = root.join("migration/units");
     let mut n = 0;
-    for unit in ["u-mix", "u-fold", "u-twist", "u-main"] {
+    for unit in demo_program::PIECES {
         let dir = units.join(unit).join("driver-traces");
         for key in unanswered(&dir) {
-            let text = format!(
-                "driver.c\n```c\n{}```\nRUHARNESS_END_OF_OUTPUT\n",
-                driver(unit)
-            );
-            respond(&dir, &key, &text);
+            let driver = demo_program::driver(unit).expect("a test program for the piece");
+            respond(&dir, &key, &demo_program::driver_reply(driver));
             n += 1;
         }
         let dir = units.join(unit).join("traces");
@@ -228,11 +116,8 @@ fn answer_all(root: &Path, how: Answer) -> usize {
             let text = if how == Answer::Blocked && unit != "u-main" {
                 "<blocked>it reads the clock, which a test cannot pin</blocked>\n".to_string()
             } else {
-                let (logic, ffi) = rust(unit, how == Answer::WrongMix);
-                format!(
-                    "src/logic.rs\n```rust\n{logic}```\nsrc/ffi.rs\n```rust\n{ffi}```\n\
-                     RUHARNESS_END_OF_OUTPUT\n"
-                )
+                let wrong = how == Answer::WrongMix && unit == demo_program::WRONG_FIRST;
+                demo_program::rust_reply(demo_program::rust(unit, wrong).expect("its Rust"))
             };
             respond(&dir, &key, &text);
             n += 1;
@@ -289,7 +174,7 @@ fn run_lines(stdout: &str) -> Vec<String> {
 /// Copy the requests and answers recorded in `from` into `to`, an
 /// identical project: its run asks the same questions, answered already.
 fn copy_answers(from: &Path, to: &Path) {
-    for unit in ["u-mix", "u-fold", "u-twist", "u-main"] {
+    for unit in demo_program::PIECES {
         for dir in ["traces", "driver-traces"] {
             let src = from.join("migration/units").join(unit).join(dir);
             let Ok(entries) = std::fs::read_dir(&src) else {
@@ -624,7 +509,7 @@ fn left_out_pieces_are_named_and_a_run_stops_for_what_is_not_the_pieces() {
 
     // The C changed since the scan: refused before anything runs.
     common::write(
-        &root.join("src/demo/mix.c"),
+        &root.join("src/mix.c"),
         "#include \"mix.h\"\nint mix(int a) { return a * 33; }\n",
     );
     let stale = run(root, &[]);

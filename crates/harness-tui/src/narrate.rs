@@ -9,26 +9,9 @@ use harness_core::error::{ERROR_KIND_INTERRUPTED, ERROR_KIND_LOCKED, EXIT_RED};
 use std::ffi::OsString;
 use std::time::Duration;
 
-/// A check's name in words (the raw name stays in the details).
-pub fn check_words(name: &str) -> String {
-    match name {
-        "symbol-set" => "same exports".into(),
-        "capabilities" => "allowed calls only".into(),
-        "driver-shape" => "test program shape".into(),
-        "rust-build" => "the Rust builds".into(),
-        "differential-driver" => "same outputs as C".into(),
-        "sanitizers" => "sanitizers".into(),
-        "sanitizers-rust" => "sanitizers with the Rust".into(),
-        "boundary" => "boundary calls".into(),
-        n if n.starts_with("whole-program") => "whole program".into(),
-        // A feature's scenario: "scenario compress/text" (fix 22 of the
-        // newcomer walk: no internal prefix on the main line).
-        n => match n.strip_prefix("feature:") {
-            Some(s) => format!("scenario {s}"),
-            None => n.into(),
-        },
-    }
-}
+/// A check's name in words (the raw name stays in the details): one rule,
+/// shared with `harness demo`.
+pub use harness_core::verdict::check_words;
 
 /// What a check proves, in one sentence, for the checks overlay (fix 22 of
 /// the newcomer walk); `None` for a name it does not know.

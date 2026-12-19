@@ -221,7 +221,12 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     } else {
         safe_ledger_dir(&ctx, &components)?
     };
-    let mut resolved = harness_llm::providers::resolve(&provider_name, &traces)?;
+    let mut resolved = crate::demo::resolve(
+        &provider_name,
+        &traces,
+        &unit_id,
+        crate::demo::Asks::TestProgram,
+    )?;
     let slot = match answer {
         Some((key, text)) => {
             if resolved.kind != harness_core::attempts::EXTERNAL_KIND {

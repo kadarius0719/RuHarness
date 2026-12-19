@@ -4,6 +4,11 @@ RuHarness moves a C program to Rust one piece at a time, and a judge proves each
 This page takes you from nothing to one piece of a real program (liblzg, a small compressor) in Rust, proven by the judge, then broken on purpose and caught.
 Paste each box into the Terminal app (Applications → Utilities) whole and press Return; the line above each box says the one thing to look for.
 
+The first thing to run, as soon as step 1 has built `harness`: the demo, about a minute, no model and no account. It writes a small made-up C program into a new folder `harness-demo` where you stand, and moves it to Rust: you see the judge say no to a wrong Rust, with the input and both outputs, then accept the right one; the Rust program ends in `harness-demo-rust`. Look for: `demo: done in` near the end.
+```bash
+harness demo
+```
+
 ## 1. Get the tools and RuHarness (the build about 2 minutes on an M3 Mac, the installs longer)
 
 Install Apple's developer tools (they hold the C compiler and git); click **Install** in the window that opens and wait for it to finish.

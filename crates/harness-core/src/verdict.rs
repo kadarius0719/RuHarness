@@ -65,6 +65,28 @@ pub const TIMED_OUT_SOME_ENDS: [&str; 2] = [
     " (its output arrives line by line, so it had printed no complete line after that)",
 ];
 
+/// A check's name in the words a person reads (the cockpit's, and `harness
+/// demo`'s); the raw name stays in the details.
+pub fn check_words(name: &str) -> String {
+    match name {
+        "symbol-set" => "same exports".into(),
+        "capabilities" => "allowed calls only".into(),
+        "driver-shape" => "test program shape".into(),
+        "rust-build" => "the Rust builds".into(),
+        "differential-driver" => "same outputs as C".into(),
+        "sanitizers" => "sanitizers".into(),
+        "sanitizers-rust" => "sanitizers with the Rust".into(),
+        "boundary" => "boundary calls".into(),
+        n if n.starts_with("whole-program") => "whole program".into(),
+        // A feature's scenario: "scenario compress/text" (fix 22 of the
+        // newcomer walk: no internal prefix on the main line).
+        n => match n.strip_prefix("feature:") {
+            Some(s) => format!("scenario {s}"),
+            None => n.into(),
+        },
+    }
+}
+
 /// One oracle check's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {

@@ -7,6 +7,8 @@
 
 mod bench;
 mod build;
+mod demo;
+mod demo_program;
 mod doctor;
 mod drop_try;
 mod export;
@@ -182,8 +184,8 @@ impl Cmd {
                 | PerfCmd::Accept { target, .. } => project(&target.target),
             },
             Cmd::Bench { cmd } => bench::suite_root(cmd).map(|s| (s, adopt::Scope::Suite)),
-            // The check-up reads no project.
-            Cmd::Doctor => None,
+            // The check-up reads no project; the demo makes its own.
+            Cmd::Doctor | Cmd::Demo { .. } => None,
         }
     }
 
@@ -225,7 +227,9 @@ impl Cmd {
                 | PerfCmd::Budget { target, .. }
                 | PerfCmd::Accept { target, .. } => target,
             },
-            Cmd::Project { .. } | Cmd::Bench { .. } | Cmd::Doctor => return None,
+            Cmd::Project { .. } | Cmd::Bench { .. } | Cmd::Doctor | Cmd::Demo { .. } => {
+                return None
+            }
         };
         target.tool.as_deref()
     }
@@ -273,6 +277,26 @@ fn open_ledger(
 enum Cmd {
     /// Check that this computer has what a migration needs
     Doctor,
+    /// See the judge at work in a minute: no model, no project of yours
+    ///
+    /// Writes a small made-up C program (four pieces) into a new folder
+    /// (--to, default ./harness-demo) and moves it to Rust with the tool's
+    /// own steps: scan, plan, the first piece's test program and Rust, `run`
+    /// for the others, the check on many real inputs, and the export, which
+    /// writes the Rust program into the same folder's name with `-rust`
+    /// (./harness-demo-rust). No model is asked and nothing is downloaded:
+    /// the test programs and the Rust were written beforehand, and the
+    /// records say so (provider `demo`, model `written-beforehand`). The
+    /// first Rust of the first piece is wrong on purpose, so the judge's
+    /// "no" and the repair after it are seen. Refused when either folder
+    /// is there already: the demo never writes into, or deletes, a folder
+    /// that exists
+    Demo {
+        /// The new folder to write the made-up program into (it must not
+        /// exist); the Rust program goes beside it, its name ending `-rust`
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
+    },
     /// Read a whole C project: find its programs and the files of each
     ///
     /// Which files make up each program: docs/PROJECT-MAP-DESIGN.md
@@ -1025,31 +1049,7 @@ fn main() -> ExitCode {
     // The first command that made this folder's ledger records it as made
     // on this computer.
     if let (true, Some((root, scope))) = (fresh, &opened) {
-        if let Err(e) = adopt::record_created(root, *scope) {
-            let _ = writeln!(
-                std::io::stderr(),
-                "harness: could not record {} as made on this computer ({}); the next command \
-                 will ask for `--adopt`",
-                root.display(),
-                report::terminal_safe(&e.to_string())
-            );
-        }
-        // The token and the locks are the harness's scratch: the ledger's
-        // first command writes the same `.gitignore` the map writes, so
-        // they never show up in `git status` (never over one already there).
-        if *scope == adopt::Scope::Project
-            && root.join(harness_core::ledger::MIGRATION_DIR).is_dir()
-        {
-            if let Err(e) = harness_oracle::projectmap::mapfile::write_gitignore(root) {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "harness: could not write {}/.gitignore ({}); git will list the harness's \
-                     scratch files until you add one",
-                    root.join(harness_core::ledger::MIGRATION_DIR).display(),
-                    report::terminal_safe(&e.to_string())
-                );
-            }
-        }
+        record_created(root, *scope);
     }
     let code = match result {
         Ok(code) => code,
@@ -1068,10 +1068,45 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
+/// The first command that made `root`'s ledger records it as made on this
+/// computer, and writes the ledger's `.gitignore`; a failure is said on
+/// stderr, never fatal.
+fn record_created(root: &Path, scope: adopt::Scope) {
+    if let Err(e) = adopt::record_created(root, scope) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "harness: could not record {} as made on this computer ({}); the next command will \
+             ask for `--adopt`",
+            root.display(),
+            report::terminal_safe(&e.to_string())
+        );
+    }
+    // The token and the locks are the harness's scratch: the ledger's
+    // first command writes the same `.gitignore` the map writes, so they
+    // never show up in `git status` (never over one already there).
+    if scope == adopt::Scope::Project && root.join(harness_core::ledger::MIGRATION_DIR).is_dir() {
+        if let Err(e) = harness_oracle::projectmap::mapfile::write_gitignore(root) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "harness: could not write {}/.gitignore ({}); git will list the harness's \
+                 scratch files until you add one",
+                root.join(harness_core::ledger::MIGRATION_DIR).display(),
+                report::terminal_safe(&e.to_string())
+            );
+        }
+    }
+}
+
+/// [`record_created`] for the project `harness demo` made.
+pub(crate) fn record_made_here(root: &Path) {
+    record_created(root, adopt::Scope::Project);
+}
+
 /// Run one command.
 fn run(cmd: Cmd) -> Result<u8> {
     match cmd {
         Cmd::Doctor => doctor::cmd_doctor(),
+        Cmd::Demo { to } => demo::cmd_demo(to),
         Cmd::Scan { target } => cmd_scan(target),
         Cmd::Plan { target } => cmd_plan(target),
         Cmd::Verify {
@@ -1277,6 +1312,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             list,
             to,
             name,
+            then_finish: true,
         }),
         Cmd::GenDriver {
             unit,
@@ -3054,7 +3090,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     } else {
         safe_ledger_dir(&ctx, &components)?
     };
-    let mut resolved = harness_llm::providers::resolve(&provider_name, &traces)?;
+    let mut resolved = demo::resolve(&provider_name, &traces, &unit_id, demo::Asks::Rust)?;
     let slot = match answer {
         Some((key, text)) => {
             if resolved.kind != attempts::EXTERNAL_KIND {

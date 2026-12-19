@@ -1,0 +1,11 @@
+schema_version = 1
+
+[target]
+name = "demo"
+source_dir = "src"
+
+[oracle]
+allowlist = ["cc", "cargo", "rustc", "nm"]
+
+[oracle.whole_program]
+args = ["-c"]

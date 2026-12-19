@@ -4559,4 +4559,22 @@ The words are the cockpit's (piece, test program, the Rust, accepted). Durations
 | `run-result` | `unit`, `result` (`moved` / `not-moved` / `left-for-later`), `why` (not when moved), `seconds` — a piece's turn ended |
 | `run-end` | `moved` and `not_moved` (unit ids), `left_out [{unit, why}]`, `stopped` (`waiting` / `locked` / `stale` / `provider` / `interrupted` / `not-moved-in-a-row`; absent at the end), `seconds` |
 
+**`harness demo [--to <dir>]`** (2026-12-18; additive) goes through the same path on a made-up
+four-piece program (`crates/harness-cli/demo/`, read through `src/demo_program.rs`; the tests of
+`harness run` answer with the same files), written into a new `<dir>` (default `./harness-demo`):
+scan, plan, the first piece's `gen-driver` and `migrate`, `harness run` for the rest (stopping
+before its own check and export), `inputs check`, then `export --to <dir>-rust --name demo`.
+Refused, writing nothing, when `<dir>` or `<dir>-rust` exists, or when there is no sandbox (no
+`--allow-unsandboxed`). Every answer comes from the provider `demo`
+(`harness_llm::providers::written_beforehand`: replies written beforehand, handed out in order;
+`live`, so its questions and replies are recorded as a direct connection's), recorded as
+provider and kind `demo`, model `written-beforehand`; the first piece's first Rust is wrong on
+purpose, so its try holds two turns (a no, then the repair turn's yes). Only `harness demo`
+reaches that provider: `providers::resolve` refuses the name `demo` (from `--provider`, a
+`harness.toml` or anywhere else), and a profiles file may not define `[providers.demo]`. Its own
+lines start `demo:`; the judge's no is read from the repair turn's recorded question (its
+`[EVIDENCE]`), the planted bugs from `driver-validation.json`. Exit 0 when every step ended as
+expected; else 1, the step named, the folder kept. `--json`: its lines are `message` events; no
+kinds added.
+
 A stop is followed by the usual `error` event of the step's typed error (`awaiting`, `locked`, …).

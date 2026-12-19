@@ -33,6 +33,10 @@ pub struct RunArgs {
     pub to: Option<std::path::PathBuf>,
     /// The program's name for that (`export --name`).
     pub name: Option<String>,
+    /// Once every piece is in Rust, go on to the check on many real inputs
+    /// and the export (always, from the command line); `harness demo`
+    /// takes those as a step of their own.
+    pub then_finish: bool,
 }
 
 /// How one step ended.
@@ -260,6 +264,9 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     if n == 0 {
         if rp.left_out.is_empty() {
             out("run: every piece is in Rust and accepted — nothing to move".into());
+            if !args.then_finish {
+                return Ok(0);
+            }
             return finish(&ctx, &ledger, &args);
         }
         out("run: nothing to move now".into());
@@ -404,6 +411,9 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let (ctx, ledger, plan, facts) = read(&args.target)?;
     let after = plan_run::plan_run(&plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?, true);
     if after.taken.is_empty() && after.left_out.is_empty() {
+        if !args.then_finish {
+            return Ok(0);
+        }
         return finish(&ctx, &ledger, &args);
     } else {
         for id in &not_moved {

@@ -1,0 +1,1 @@
+int mix(int a);

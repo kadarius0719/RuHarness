@@ -7,6 +7,7 @@ use std::process::Command;
 /// last. A command added later fails this test until it is placed here.
 const ORDER: &[&str] = &[
     "doctor",
+    "demo",
     "project",
     "scan",
     "plan",

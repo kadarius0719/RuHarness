@@ -44,6 +44,19 @@ pub const PROFILES_ENV: &str = "RUHARNESS_PROVIDERS";
 /// Profile names that need no file and can never be redefined by one.
 const BUILTIN_PROFILES: [&str; 3] = ["external", "replay", "anthropic"];
 
+/// The answerer of `harness demo` alone ([`written_beforehand`]): its
+/// replies were written before the demo ran, and no model is asked. No
+/// command resolves it by name ([`resolve`] refuses it, whatever a
+/// `harness.toml` or a `--provider` says), and no profiles file may define
+/// a table of that name.
+pub const DEMO_PROFILE: &str = "demo";
+
+/// The model name the demo's records carry: what answered is no model.
+pub const DEMO_MODEL: &str = "written-beforehand";
+
+/// The names a profiles file may not define: the built-ins and the demo's.
+const RESERVED_PROFILES: [&str; 4] = ["external", "replay", "anthropic", DEMO_PROFILE];
+
 /// The built-in `anthropic` profile's key variable.
 pub const BUILTIN_ANTHROPIC_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 
@@ -351,7 +364,7 @@ fn toml_error(path: &Path, text: &str, e: &toml::de::Error) -> Error {
 /// Parse profiles-file text and enforce the reserved built-in names.
 fn parse_profiles(path: &Path, text: &str) -> Result<BTreeMap<String, RawProfile>, Error> {
     let file: ProfilesFile = toml::from_str(text).map_err(|e| toml_error(path, text, &e))?;
-    if let Some(shadowed) = BUILTIN_PROFILES
+    if let Some(shadowed) = RESERVED_PROFILES
         .iter()
         .find(|builtin| file.providers.contains_key(**builtin))
     {
@@ -360,7 +373,7 @@ fn parse_profiles(path: &Path, text: &str) -> Result<BTreeMap<String, RawProfile
             format!(
                 "[providers.{shadowed}] shadows the built-in `{shadowed}` profile: the names {} \
                  are reserved — rename the profile",
-                BUILTIN_PROFILES.join(", ")
+                RESERVED_PROFILES.join(", ")
             ),
         ));
     }
@@ -517,6 +530,7 @@ fn resolve_with(
             })?;
             return Ok(resolved(Box::new(adapter), "anthropic", None, true));
         }
+        DEMO_PROFILE => return Err(demo_refusal()),
         _ => {}
     }
 
@@ -538,6 +552,62 @@ fn resolve_with(
         validated.context_tokens,
         true,
     ))
+}
+
+/// Why `demo` is refused by name: it answers inside `harness demo` only.
+fn demo_refusal() -> Error {
+    Error::Invariant(format!(
+        "the provider `{DEMO_PROFILE}` answers only inside `harness demo`, with replies written \
+         before it ran; choose another: {} or one of your own profiles",
+        BUILTIN_PROFILES.join(", ")
+    ))
+}
+
+/// `harness demo`'s answerer: `replies`, written before the demo ran,
+/// handed out one a question in their order (the last one again once they
+/// run out); none at all is an error. Its records say who answered:
+/// provider and kind [`DEMO_PROFILE`], with the model the caller names
+/// ([`DEMO_MODEL`]). It counts as a direct connection (`live`), so each
+/// question and reply is recorded beside the try as a model's would be.
+/// Never reachable by name: [`resolve`] refuses `demo`.
+pub fn written_beforehand(replies: Vec<String>) -> ResolvedProvider {
+    ResolvedProvider {
+        adapter: Box::new(WrittenBeforehand {
+            replies,
+            next: std::sync::atomic::AtomicUsize::new(0),
+        }),
+        profile: DEMO_PROFILE.to_string(),
+        kind: DEMO_PROFILE.to_string(),
+        context_tokens: None,
+        live: true,
+    }
+}
+
+/// See [`written_beforehand`].
+struct WrittenBeforehand {
+    replies: Vec<String>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl ProviderAdapter for WrittenBeforehand {
+    fn name(&self) -> &'static str {
+        DEMO_PROFILE
+    }
+
+    fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse, Error> {
+        let n = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let text = self.replies.get(n).or(self.replies.last()).ok_or_else(|| {
+            Error::Invariant(format!(
+                "the `{DEMO_PROFILE}` provider has no reply written beforehand for this question"
+            ))
+        })?;
+        Ok(CompletionResponse {
+            text: text.clone(),
+            input_tokens: 0,
+            output_tokens: 0,
+            stop_reason: "end_turn".into(),
+        })
+    }
 }
 
 /// What the user-level profiles file holds, as `harness doctor` looks at it:
@@ -1003,7 +1073,7 @@ max_tokens_field = "max_tokens"
 
     #[test]
     fn user_profiles_may_not_shadow_builtins() {
-        for builtin in BUILTIN_PROFILES {
+        for builtin in RESERVED_PROFILES {
             let path = profiles_file(
                 &format!("shadow-{builtin}"),
                 &format!(
@@ -1025,6 +1095,46 @@ max_tokens_field = "max_tokens"
                 assert!(err.contains(path.to_str().unwrap()), "{err}");
             }
         }
+    }
+
+    /// `demo` answers inside `harness demo` only: by name it is refused,
+    /// with or without a profiles file, and never listed as a choice.
+    #[test]
+    fn the_demo_provider_is_refused_by_name() {
+        let missing = std::env::temp_dir().join("ruharness-no-such-profiles.toml");
+        for path in [missing, profiles_file("demo-by-name", EXAMPLE)] {
+            let err = resolve_in(DEMO_PROFILE, &path, &[])
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("answers only inside `harness demo`"), "{err}");
+            assert!(err.contains("external, replay, anthropic"), "{err}");
+        }
+        let unknown = resolve_in("nope", &profiles_file("unlisted", EXAMPLE), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            unknown.contains("not a built-in (external, replay, anthropic) and"),
+            "{unknown}"
+        );
+    }
+
+    /// The demo's answerer hands out its replies in order, the last again
+    /// once they run out, and says who it is.
+    #[test]
+    fn written_beforehand_answers_in_order() {
+        let p = written_beforehand(vec!["one".into(), "two".into()]);
+        assert_eq!(
+            (p.profile.as_str(), p.kind.as_str(), p.live),
+            (DEMO_PROFILE, DEMO_PROFILE, true)
+        );
+        let texts: Vec<String> = (0..3)
+            .map(|_| p.adapter.complete(&req()).unwrap().text)
+            .collect();
+        assert_eq!(texts, ["one", "two", "two"]);
+        assert!(written_beforehand(Vec::new())
+            .adapter
+            .complete(&req())
+            .is_err());
     }
 
     #[test]
