@@ -477,8 +477,64 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         dest_rel,
         validation_path.display()
     ));
+    if let Some(line) = unmeasured_line(&ctx, unit, &validation_path) {
+        out(line);
+    }
     attempt_event(true, "promoted: the unit's test program");
     Ok(0)
+}
+
+/// The line `gen-driver` says when the test program it promoted faced no
+/// planted bug (its record's `mutation.sites` is 0: the mutation check
+/// passed as "n/a"), so its strength was never measured — zstd's pool.c
+/// and error_private.c, the run of 2026-12-19, promoted in silence before.
+/// With why when the harness can tell: the piece's code sits inside `#if`
+/// branches, where no bug is planted (harness_scan::conditional_sites).
+/// `None` when bugs were planted, or the record cannot be read.
+fn unmeasured_line(
+    ctx: &TargetContext,
+    unit: &harness_core::plan::Unit,
+    validation_path: &Path,
+) -> Option<String> {
+    let validation = DriverValidation::load(validation_path).ok()?;
+    let sites = validation.mutation.as_ref()?.sites;
+    if sites != 0 {
+        return None;
+    }
+    let inside: usize = unit
+        .files
+        .iter()
+        .filter(|f| !harness_core::planner::is_header(f))
+        .filter_map(|f| {
+            let bytes = harness_core::ledger::read_regular(
+                &ctx.root.join(f),
+                harness_core::sources::MAX_SOURCE_BYTES,
+            )
+            .ok()?;
+            harness_scan::conditional_sites(f, &bytes).ok()
+        })
+        .sum();
+    unmeasured_words(&unit.id, sites, inside)
+}
+
+/// [`unmeasured_line`]'s words for a piece whose test program faced
+/// `sites` planted bugs, with `inside` sites left out in `#if` branches.
+fn unmeasured_words(unit: &str, sites: u32, inside: usize) -> Option<String> {
+    if sites != 0 {
+        return None;
+    }
+    let why = match inside {
+        0 => String::new(),
+        n => format!(
+            ": its code sits inside #if blocks ({n} place{} a bug could go), and the harness \
+             does not yet plant bugs there",
+            if n == 1 { "" } else { "s" }
+        ),
+    };
+    Some(format!(
+        "gen-driver: no bug could be planted in {unit}'s C, so this test program's strength was \
+         not measured{why}"
+    ))
 }
 
 /// Where a validation's time went, beside its record and never in it:
@@ -587,5 +643,36 @@ fn promote_driver(
             rollback()?;
             Err(e).context("in-place driver validation errored — rolled back")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A test program that faced no planted bug is said, in one line, with
+    /// why when the piece's code sits inside `#if` branches (zstd's pool.c
+    /// and error_private.c, the run of 2026-12-19); nothing is said when
+    /// bugs were planted.
+    #[test]
+    fn a_test_program_no_bug_was_planted_for_is_said() {
+        assert_eq!(unmeasured_words("u-x", 12, 40), None);
+        assert_eq!(
+            unmeasured_words("u-pool", 0, 0).as_deref(),
+            Some(
+                "gen-driver: no bug could be planted in u-pool's C, so this test program's \
+                 strength was not measured"
+            )
+        );
+        assert_eq!(
+            unmeasured_words("u-pool", 0, 1).as_deref(),
+            Some(
+                "gen-driver: no bug could be planted in u-pool's C, so this test program's \
+                 strength was not measured: its code sits inside #if blocks (1 place a bug \
+                 could go), and the harness does not yet plant bugs there"
+            )
+        );
+        assert!(unmeasured_words("u-pool", 0, 7)
+            .is_some_and(|l| l.contains("(7 places a bug could go)")));
     }
 }

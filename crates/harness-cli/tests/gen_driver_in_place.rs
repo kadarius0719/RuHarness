@@ -140,6 +140,12 @@ fn a_promoted_test_program_is_checked_where_it_lives_once_unless_it_differs_ther
         r.stdout
     );
     assert!(!r.stdout.contains(FULL_IN_PLACE), "{}", r.stdout);
+    // Bugs were planted in katajainen.c: nothing to say of its strength.
+    assert!(
+        !r.stdout.contains("no bug could be planted"),
+        "{}",
+        r.stdout
+    );
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), driver);
     // The record stored is the one the attempt stored, byte for byte.
     let attempts: Vec<PathBuf> = std::fs::read_dir(unit_dir.join("driver-attempts"))

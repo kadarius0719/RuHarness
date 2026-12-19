@@ -46,6 +46,22 @@ use harness_core::error::Error;
 /// verbatim in each [`Mutant::file`]), sorted by start offset (ties by end,
 /// operator, replacement). `Err` only when tree-sitter cannot parse at all.
 pub fn mutants(rel_path: &str, source: &[u8]) -> Result<Vec<Mutant>, Error> {
+    sites_of(rel_path, source, false)
+}
+
+/// How many sites [`mutants`] leaves out because they sit in a branch of an
+/// `#if` group (every branch counted, the conditions never): what a planted
+/// bug could reach if the harness knew which branch the build compiles.
+/// zstd's pool.c (the run of 2026-12-19) is all inside `#ifdef
+/// ZSTD_MULTITHREAD … #else … #endif`: no site of [`mutants`], many here.
+pub fn conditional_sites(rel_path: &str, source: &[u8]) -> Result<usize, Error> {
+    let all = sites_of(rel_path, source, true)?.len();
+    Ok(all.saturating_sub(sites_of(rel_path, source, false)?.len()))
+}
+
+/// The sites of `source`, entering the branches of `#if` groups when
+/// `conditionals` (never their conditions, never another directive).
+fn sites_of(rel_path: &str, source: &[u8], conditionals: bool) -> Result<Vec<Mutant>, Error> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_c::LANGUAGE.into())
@@ -58,6 +74,7 @@ pub fn mutants(rel_path: &str, source: &[u8]) -> Result<Vec<Mutant>, Error> {
         src: source,
         line_starts: line_starts(source),
         out: Vec::new(),
+        conditionals,
     };
     sites.visit(tree.root_node(), None);
     let mut out = sites.out;
@@ -91,6 +108,9 @@ struct Sites<'a> {
     src: &'a [u8],
     line_starts: Vec<usize>,
     out: Vec<Mutant>,
+    /// Whether the branches of `#if` groups are entered
+    /// ([`conditional_sites`] only; [`mutants`] never does).
+    conditionals: bool,
 }
 
 impl Sites<'_> {
@@ -127,7 +147,38 @@ impl Sites<'_> {
     /// body, `None` at file scope.
     fn visit(&mut self, node: tree_sitter::Node, function: Option<&str>) {
         let kind = node.kind();
-        if kind.starts_with("preproc_") || node.is_error() || node.is_missing() {
+        if node.is_error() || node.is_missing() {
+            return;
+        }
+        if kind.starts_with("preproc_") {
+            let group = matches!(
+                kind,
+                "preproc_if"
+                    | "preproc_ifdef"
+                    | "preproc_elif"
+                    | "preproc_elifdef"
+                    | "preproc_else"
+            );
+            if self.conditionals && group {
+                // The branch's code, never its condition or name.
+                let mut cursor = node.walk();
+                let mut code = Vec::new();
+                if cursor.goto_first_child() {
+                    loop {
+                        let field = cursor.field_name();
+                        let child = cursor.node();
+                        if child.is_named() && !matches!(field, Some("condition" | "name")) {
+                            code.push(child);
+                        }
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                }
+                for child in code {
+                    self.visit(child, function);
+                }
+            }
             return;
         }
         if kind == "function_definition" {
@@ -799,5 +850,24 @@ mod tests {
             assert_ne!(mutated, src, "{m:?} changes nothing");
             assert_eq!(m.file, "src/zopfli/katajainen.c");
         }
+    }
+
+    /// zstd's pool.c (the run of 2026-12-19): every function inside `#ifdef
+    /// … #else … #endif`. No site, as ever; the sites left out are counted
+    /// in every branch, never in a condition or another directive.
+    #[test]
+    fn sites_inside_conditional_branches_are_counted_not_planted() {
+        let src = "#define LIMIT (1 + 2)\n#ifdef THREADS\nint f(int x) { return x + 1; }\n\
+                   #elif LEVEL > 3\nint f(int x) { return x - 1; }\n#else\nint f(int x) { return x; }\n\
+                   #endif\nint g(int y) { return y * 2; }\n";
+        let planted = mutants("src/pool.c", src.as_bytes()).unwrap();
+        // Only g's body: `*` and the literal 2 (twice: +1 and zero).
+        assert!(planted.iter().all(|m| m.function == "g"), "{planted:?}");
+        assert_eq!(planted.len(), 3, "{planted:?}");
+        // `+`, `1` (two), `-`, `1` (two): the first two branches; the
+        // condition `LEVEL > 3` and the `#define` never.
+        assert_eq!(conditional_sites("src/pool.c", src.as_bytes()).unwrap(), 6);
+        let plain = "int g(int y) { return y * 2; }\n";
+        assert_eq!(conditional_sites("src/g.c", plain.as_bytes()).unwrap(), 0);
     }
 }

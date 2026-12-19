@@ -1357,6 +1357,13 @@ Equivalence**: a mutant whose `-c` object is byte-identical to the original file
 non-equivalent) mutants n: n ≥ 10 → killed ≥ ratio·n; 1 ≤ n < 10 → killed ≥ n − 1;
 every unit symbol with ≥ 2 counted mutants in its own body has ≥ 1 kill. 0 sites or
 all equivalent → passes, flagged `n/a`. Sites but nothing compiles → harness error.
+A promotion whose record has 0 sites is said in one line after the `promoted` line
+(2026-12-19, zstd's pool.c and error_private.c, whose code is all inside `#if` groups):
+`gen-driver: no bug could be planted in <unit>'s C, so this test program's strength was not
+measured`, followed, when the unit's `.c` files hold sites inside `#if` branches (every branch
+counted, never a condition: `harness_scan::conditional_sites`), by `: its code sits inside #if
+blocks (<n> places a bug could go), and the harness does not yet plant bugs there`. The
+record itself is unchanged (`mutation.sites` 0, the check's `n/a`).
 
 **Promotion.** Green → `units/<id>/driver.c` is written, RE-VALIDATED IN PLACE, and
 only then `driver-validation.json` is stored (red → rolled back). When the written bytes
