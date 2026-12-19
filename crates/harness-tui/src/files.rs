@@ -1232,6 +1232,60 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     UnitState::Other(status.to_string())
 }
 
+/// `unit` in state `state` as the plan run's one rule reads a piece
+/// ([`harness_core::plan_run::plan_run`]): the cockpit's states folded into
+/// the rule's, with the step each would take next.
+pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::Piece {
+    use harness_core::plan_run::{Now, Piece, Start, Step};
+    let start = unit.program_start().map(|p| Start {
+        still_c: p.still_c.clone(),
+        check_off: p.check_off.clone(),
+    });
+    let test_program = Step::TestProgram {
+        again: unit.driver == DriverState::Stale,
+        earlier_try: unit
+            .driver_attempts
+            .iter()
+            .any(|a| a.outcome != "in-progress"),
+    };
+    let earlier_try = unit
+        .attempts
+        .iter()
+        .any(|a| a.record.outcome != "in-progress");
+    let rust = if start.is_some() {
+        Step::Start { earlier_try }
+    } else {
+        Step::Rust { earlier_try }
+    };
+    let next = if unit.rust_next() { rust } else { test_program };
+    let now = match state {
+        UnitState::Blocked => Now::SetAside,
+        UnitState::Busy(_) => Now::Busy,
+        UnitState::Attention(_) | UnitState::Other(_) => Now::NeedsAttention(state.word()),
+        UnitState::Failing => Now::Failing,
+        UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => Now::InRust,
+        UnitState::RustGreen => Now::GreenWaits(acceptable(unit).unwrap_or_default().to_string()),
+        UnitState::Waiting | UnitState::ChatAnswering => Now::Waiting(if driver_waiting(unit) {
+            test_program
+        } else {
+            rust
+        }),
+        UnitState::MovesLast => Now::MovesLast,
+        UnitState::NoTestPossible => Now::StaysC,
+        UnitState::RustTried
+        | UnitState::LastReady
+        | UnitState::TestProgramReady
+        | UnitState::TestProgramStale
+        | UnitState::NoTestProgram => Now::Next(next),
+    };
+    Piece {
+        id: unit.unit.id.clone(),
+        now,
+        cannot_move: unit.cannot_move.clone(),
+        start,
+    }
+}
+
 /// Whether a partner in state `s` leaves a piece that is due a re-check
 /// calm: the partner is only due a re-check itself, or a harness command is
 /// at work on it right now (its own re-check, or its Accept). The second

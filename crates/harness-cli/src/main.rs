@@ -1397,42 +1397,48 @@ fn cmd_plan(target: TargetArg) -> Result<u8> {
     // The plan was just made from these facts: they load.
     if let Ok(facts) = Facts::load(&ledger.facts_path()) {
         say_start_gap(&ctx, &facts, &plan_doc, "plan");
-    }
-    if let Some(next) = plan_next_step(&ctx, &plan_doc) {
-        out(format!("plan: next, {next}"));
+        if let Some(next) = plan_next_step(&ctx, &plan_doc, &facts) {
+            out(format!("plan: next, {next}"));
+        }
     }
     Ok(0)
 }
 
-/// The next step after `plan`, for the first piece in execution order that
-/// is not verified yet: make its test program when it has none, else
-/// translate it. `None` when every piece is verified (or the plan is empty).
-fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan) -> Option<String> {
-    let order = plan_doc.execution_order().ok()?;
-    let unit = order.into_iter().find(|u| {
-        !matches!(
-            u.status,
-            plan::UnitStatus::Verified | plan::UnitStatus::Merged
-        )
-    })?;
+/// The next step after `plan`, by the plan run's one rule
+/// ([`harness_core::plan_run`]): the first piece a run takes, with the step
+/// it needs — never a piece a run leaves out (set aside, staying C, a green
+/// try waiting); when it takes none, the first piece left out and why.
+/// `None` when every piece is in Rust.
+fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan, facts: &Facts) -> Option<String> {
+    use harness_core::plan_run::{self, Step};
+    let pieces = plan_run::pieces_now(ctx, &Ledger::of(ctx), plan_doc, facts).ok()?;
+    let run = plan_run::plan_run(&pieces, true);
+    let Some(first) = run.taken.first() else {
+        // Nothing can move: the first piece left out, and why.
+        let left = run.left_out.first()?;
+        return Some(format!(
+            "no piece can move now — {}: {}",
+            left.id,
+            left.why.words(&left.id, ctx.tool.as_deref())
+        ));
+    };
+    let id = &first.id;
     // The piece holding the program's start has no test program to write:
     // it is judged as the whole program (`gen-driver` refuses it).
-    Some(if unit.holds_main() {
-        format!(
+    Some(match first.step {
+        Step::Start { .. } => format!(
             "translate the last piece, which holds the program's start (it is judged as the \
              whole program, so it needs no test program): `{}`",
-            model_hint(ctx, &format!("migrate {}", unit.id))
-        )
-    } else if unit.oracle.is_none() {
-        format!(
+            model_hint(ctx, &format!("migrate {id}"))
+        ),
+        Step::TestProgram { .. } => format!(
             "make the first piece's test program: `{}`",
-            model_hint(ctx, &format!("gen-driver {}", unit.id))
-        )
-    } else {
-        format!(
+            model_hint(ctx, &format!("gen-driver {id}"))
+        ),
+        Step::Rust { .. } => format!(
             "translate the first piece not yet verified: `{}`",
-            model_hint(ctx, &format!("migrate {}", unit.id))
-        )
+            model_hint(ctx, &format!("migrate {id}"))
+        ),
     })
 }
 

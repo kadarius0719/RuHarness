@@ -403,8 +403,10 @@ fn a_tools_refusals_name_the_next_step() {
 }
 
 /// The cJSON cold run (2026-12-14): the first piece not yet verified holds
-/// the program's start, so the plan's next line says to translate it — never
-/// to write a test program `gen-driver` refuses — and so does `verify`.
+/// the program's start, so the plan's next line is about it — never to
+/// write a test program `gen-driver` refuses — and so is `verify`. With its
+/// judge off it cannot move: the line says so and how to turn it on, rather
+/// than name a translation that would be refused.
 #[test]
 fn the_next_step_for_the_piece_holding_the_start_is_to_translate_it() {
     let root = tmp("next-main");
@@ -428,17 +430,18 @@ fn the_next_step_for_the_piece_holding_the_start_is_to_translate_it() {
         .find(|l| l.starts_with("plan: next, "))
         .unwrap_or_else(|| panic!("no next line: {}", r.stdout));
     assert!(
-        line.starts_with(
-            "plan: next, translate the last piece, which holds the program's start (it is \
-             judged as the whole program, so it needs no test program): `harness migrate u-"
-        ) && line.contains(" --tool t-m"),
+        line.starts_with("plan: next, no piece can move now — u-")
+            && line.ends_with(
+                ": cannot move yet: it is judged as the whole program, and the whole-program \
+                 check is not configured for this target (add [oracle.whole_program] args = \
+                 [...] to migration/tools/t-m/harness.toml)"
+            ),
         "{line}"
     );
     assert!(!r.stdout.contains("gen-driver"), "{}", r.stdout);
     let unit = line
-        .split("harness migrate ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next())
+        .strip_prefix("plan: next, no piece can move now — ")
+        .and_then(|rest| rest.split(':').next())
         .unwrap();
     let r = harness(&[
         "verify",

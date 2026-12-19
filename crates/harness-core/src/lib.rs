@@ -27,6 +27,7 @@ pub mod ledger;
 pub mod observer;
 pub mod perf;
 pub mod plan;
+pub mod plan_run;
 pub mod planner;
 pub mod program;
 pub mod risk;

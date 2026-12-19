@@ -455,22 +455,19 @@ pub fn driver_state(
     streams: bool,
     validation: Option<&harness_core::driver::DriverValidation>,
 ) -> DriverState {
-    let complete = unit.oracle_kind() == Some("c-abi-differential")
-        && unit.oracle_param_str("driver").is_some()
-        && unit.oracle_param_str("rust_crate").is_some();
-    if !complete || driver.is_empty() || driver == UNREADABLE {
-        return DriverState::None;
-    }
-    let record = ledger.driver_validation_path(&unit.id);
-    let generated = ledger.unit_dir(&unit.id).join("driver-attempts").exists();
-    if !record.exists() && !generated {
-        return DriverState::Validated;
-    }
-    match validation {
-        Some(v) if v.is_fresh_green(unit_source, driver, dependencies, streams) => {
-            DriverState::Validated
-        }
-        _ => DriverState::Stale,
+    use harness_core::plan_run::TestProgramState;
+    match harness_core::plan_run::test_program_state(
+        ledger,
+        unit,
+        unit_source,
+        driver,
+        dependencies,
+        streams,
+        validation,
+    ) {
+        TestProgramState::None => DriverState::None,
+        TestProgramState::Ready => DriverState::Validated,
+        TestProgramState::OutOfDate => DriverState::Stale,
     }
 }
 
@@ -1002,7 +999,7 @@ pub fn no_plan(ledger_rel: &str) -> String {
 }
 
 /// The binding of inputs that could not be read: no record carries it.
-const UNREADABLE: &str = "blake3:unreadable";
+const UNREADABLE: &str = harness_core::plan_run::UNREADABLE_DIGEST;
 
 /// `(base id, sample number)`: `<base>` is sample 1, `<base>.r<N>` sample N.
 fn sample_key(id: &str) -> (&str, u32) {
