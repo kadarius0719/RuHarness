@@ -1348,6 +1348,44 @@ fn a_c_file_a_header_includes_is_warned_about_on_the_screen() {
     );
 }
 
+/// Under a program, "is included as text by" names only the program's own
+/// including files: a file outside it (zstd's `zstd-in.c`) is left
+/// unsaid, and a line whose includers are all outside is not printed.
+#[test]
+fn included_as_text_names_only_the_programs_own_includers() {
+    let tmp = Tmp::new("text-include-own");
+    tmp.write(
+        "main.c",
+        "int a(void);\nint b_extra(void);\nint main(void) { return a() + b_extra() - 3; }\n",
+    );
+    tmp.write(
+        "lib/a.c",
+        "#define INSIDE_A 1\n#include \"b.c\"\nint a(void) { return b(); }\n",
+    );
+    tmp.write(
+        "lib/b.c",
+        "static int b(void) { return 1; }\n\
+         #ifndef INSIDE_A\nint b_extra(void) { return b() + 1; }\n#endif\n",
+    );
+    tmp.write("single/combo-in.c", "#include \"../lib/a.c\"\n");
+    let run = harness(&["project", "map", "--target", tmp.arg()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "      lib/b.c is included as text by lib/a.c: it is compiled inside them, so it is \
+             no unit of its own\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        !run.stdout.contains("lib/a.c is included as text by"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("link check: linked"), "{}", run.stdout);
+}
+
 /// The program count names the fuzzers and drivers among the programs.
 #[test]
 fn the_program_count_names_fuzzers_and_drivers() {

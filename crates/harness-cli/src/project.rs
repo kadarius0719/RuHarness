@@ -1137,6 +1137,26 @@ fn incomplete_words(c: &ClosureRec) -> Vec<String> {
 }
 
 /// One program with its closure.
+/// A closure's files and every project file their includes reach (the
+/// headers it compiles with, and the `.c` files those pull in).
+fn program_text<'a>(c: &'a ClosureRec, file: &'a MapFile) -> BTreeSet<&'a str> {
+    let includes: BTreeMap<&str, &[String]> = file
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.includes.as_slice()))
+        .collect();
+    let mut seen: BTreeSet<&str> = c.files.iter().map(String::as_str).collect();
+    let mut todo: Vec<&str> = seen.iter().copied().collect();
+    while let Some(f) = todo.pop() {
+        for next in includes.get(f).copied().unwrap_or_default() {
+            if seen.insert(next.as_str()) {
+                todo.push(next.as_str());
+            }
+        }
+    }
+    seen
+}
+
 fn show_program(p: &ProgramRec, c: Option<&ClosureRec>, file: &MapFile) {
     let index = p
         .index
@@ -1168,12 +1188,24 @@ fn show_program(p: &ProgramRec, c: Option<&ClosureRec>, file: &MapFile) {
     let Some(c) = c else { return };
     out(format!("      files: {}", by_folder(&c.files)));
     let libs = projectmap::link::guess_libs(&c.outside, true, cfg!(target_vendor = "apple"));
+    // Said only of an including file that is this program's own (one of
+    // its files, or a header they include): a file outside it (zstd's
+    // build/single_file_libs/zstd-in.c) is no concern of this program.
+    let own = program_text(c, file);
     for t in &c.included_as_text {
+        let by: Vec<String> =
+            t.by.iter()
+                .filter(|b| own.contains(b.as_str()))
+                .cloned()
+                .collect();
+        if by.is_empty() {
+            continue;
+        }
         out(format!(
             "      {} is included as text by {}: it is compiled inside them, so it is no unit \
              of its own",
             safe_line(&t.file),
-            capped(&t.by)
+            capped(&by)
         ));
     }
     for t in &c.text_includers_left_out {

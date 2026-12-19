@@ -2640,7 +2640,9 @@ shipped one); what a `compile_commands.json` gave (other ones found, not read; t
 used by the map on one capped line; the files it does not list) and the build files; then
 `programs: N (F fuzzers, D drivers)` and per program (in path order) its index and id, path,
 kind and the kind guessed from its folder, the closure's files by folder, a `.c` in it another
-file includes as text, a file left out because it only includes the program's files as text
+file includes as text (named only by its includers that are the program's own: its files and
+the headers they include; a `.c` whose includers are all outside the program gets no line,
+the map file's `included_as_text` keeps them all), a file left out because it only includes the program's files as text
 ("<file> only includes 8 of this program's files as text: those files are kept, it is left
 out"), a file in a test, example or benchmark folder left out ("<file> defines fclose, fdopen,
 fopen and 2 more, which the system provides: the system's are used; the file is in a test
