@@ -30,7 +30,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   how many planted bugs its test program caught; a one-way real-inputs check reads "one
   way"; an accepted piece built once per check, several at a time; the view's tests in
   files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q11`): core 422, llm 348, oracle 665, cli 221, tui 924, mcp 99.
+- Tests on main (gate `q12`): core 427, llm 348, oracle 665, cli 221, tui 943, mcp 99.
 
 ## Next, in order
 
@@ -72,9 +72,9 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
   the TUI for power users). One screen, four states: begin (check this computer, read the
   C: no model), before you start (pieces, who writes, where to, time), running (a crab on a
   track from C to Rust, one cell per piece), the end (the score, what was not proved); `d`
-  is today's cockpit. The drawing is AT AN OPUS BUILDER (`src/start.rs`, new files only);
-  the wiring waits for the `harness run` builder's one rule. Asked twice, not answered, do
-  not build: may the cockpit call a model provider itself when the chat is off.
+  is today's cockpit (`DECISIONS.md`, last entry: the design). ON MAIN: the drawing
+  (`src/start.rs`). AT AN OPUS BUILDER: the wiring, part 1 (the screen over a tool, `d`
+  and `s`, the settings); part 2 after its screens are read (the begin chain, the docs).
 - **The assessment against Rust Anything and Rustify** (they asked, 2026-12-18; a Fable
   reader): `docs/reviews/2026-12-18-ours-against-rust-anything.md`; `DECISIONS.md`'s last
   entry says what it changes (a larger program, five things to borrow, the licence).
