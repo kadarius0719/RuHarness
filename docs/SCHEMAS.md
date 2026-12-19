@@ -2640,7 +2640,9 @@ shipped one); what a `compile_commands.json` gave (other ones found, not read; t
 used by the map on one capped line; the files it does not list) and the build files; then
 `programs: N (F fuzzers, D drivers)` and per program (in path order) its index and id, path,
 kind and the kind guessed from its folder, the closure's files by folder, a `.c` in it another
-file includes as text, the outside symbols (the compiler's and runtime's `__` names folded into
+file includes as text, a file left out because it only includes the program's files as text
+("<file> only includes 8 of this program's files as text: those files are kept, it is left
+out"), the outside symbols (the compiler's and runtime's `__` names folded into
 a count) and the guessed libraries, the link check (what was missing, defined twice, not
 checked, or did not compile for the link), "incomplete" and why, each duplicate set — settled
 by linking (the kept definer), held with its definers and their indexes (the choice is the
@@ -2755,6 +2757,7 @@ so the same project, configuration and toolchain give byte-identical files. Opti
               collisions: [{sym, definers: [path]}],
               strong_over_weak?: [{sym, weak: [path], strong: [path]}],
               included_as_text?: [{file, by: [path]}],
+              text_includers_left_out?: [{file, includes: [path]}],
               ambiguous_unsettled: [{header, candidates, used?}],
               linked?: "ok" | {missing: [sym], doubled: [sym], not_checked?: [sym],
                                not_compiled?: [path]},
@@ -2796,7 +2799,19 @@ so the same project, configuration and toolchain give byte-identical files. Opti
   one. **`strong_over_weak`**: a symbol the closure defines weakly (or as common) and strongly —
   a need met only weakly pulls in its single strong definer. **`included_as_text`**: the
   closure's `.c` files another file includes; such files are left out of
-  `between_program_duplicates`, which is drawn from the programs' closures only. A fuzzer's
+  `between_program_duplicates`, which is drawn from the programs' closures only.
+  **`text_includers_left_out`** (2026-12-19, no version bump): a file that defines some of the
+  closure's needs only because its includes reach the closure's own `.c` files as text
+  (directly, or through headers and further `.c` files) is no rival of them: before the link
+  trial it is dropped from every duplicate set it shares with a file it so reaches (a set left
+  with one definer is no set), and listed here with those files, which the closure keeps
+  (zstd's `build/single_file_libs/zstddeclib-in.c`). Its own text must define no function of
+  that name (the parser's names from every `#if` branch, read for a `.c` whose includes reach
+  another `.c`), and the file it reaches must not reach it back. When the closure holds such a
+  file for another reason (it alone defines something the program needs) the closure is made
+  again counting it as every definer is, so that file is the program's as before the rule. The
+  libraries and the files reached through a program that did not compile count every definer.
+  A fuzzer's
   closure holds its driver's needs too (not the driver file), and it is linked with the driver.
 - **Definers and sets** are sorted by their numbers (`d1.2` before `d1.10`, `d2` before `d10`).
 - **`not_in_compile_commands`**: walked `.c` files no entry lists; under `from =
@@ -2957,8 +2972,10 @@ accepted, so nothing is accepted: give only the flags the program is run with on
 most four, for example --run-with=-9, or --run-with=\"\" when it takes only the file", and
 "--run-with entry \"src/a.c\" is not allowed: only flags (^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$)
 are accepted; the harness appends the sample path itself, so nothing is accepted: …");
-a `--keep` that names no set of the program, or no definer of the set, or two definers for one
-set; the map's digests no longer matching the tree ("the project changed since the map was made (its
+a `--keep` that names no set of the program ("--keep d2=d2.2 names no duplicate set of <id>:
+the map holds no choice for it now, so there is nothing to keep; accept it again without
+--keep" when the program has none, as after a map that no longer holds the set; otherwise the
+program's sets are named), or no definer of the set, or two definers for one set; the map's digests no longer matching the tree ("the project changed since the map was made (its
 files, its configuration or the compiler): run `harness project map` again, read the screen,
 then accept"); a configuration that came with the project ("the configuration came with the
 project: state it with `harness project map --adopt`, or write your own

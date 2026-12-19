@@ -295,6 +295,13 @@ pub struct FileFacts {
     pub odd_names: usize,
     /// Identifier-shaped names withheld because of `outside_includes`.
     pub withheld_names: usize,
+    /// The functions its own text defines (the parser's names, from every
+    /// `#if` branch, never an included file's), sorted: read only for a
+    /// parsed `.c` whose includes reach another `.c` (a combining file, such
+    /// as zstd's `zstddeclib-in.c`), `None` for every other file. The
+    /// closures read it to tell a definition its own text holds from one
+    /// it has only because it includes another file's code as text.
+    pub own_functions: Option<Vec<String>>,
     /// The compiler's first error line, machine paths scrubbed: for the
     /// terminal once, never to be stored.
     pub message: Option<String>,
@@ -759,6 +766,47 @@ pub(crate) fn map_in(
         }
         parser.insert(facts.path.clone(), read);
     }
+    // The functions a combining file's own text defines, read again now:
+    // the only files the closures ask it of (none once a cap is hit: then
+    // no closure is computed).
+    let combining = combining_files(&files);
+    for facts in files.iter_mut() {
+        if !limits_hit.is_empty() || out_of_time {
+            break;
+        }
+        if !combining.contains(&facts.path) || !facts.parsed {
+            continue;
+        }
+        if Instant::now() >= deadline {
+            out_of_time = true;
+            break;
+        }
+        let Some(read) = std::fs::read(root.join(&facts.path))
+            .ok()
+            .and_then(|source| harness_scan::file_facts(&source).ok())
+        else {
+            continue;
+        };
+        let mut own: Vec<String> = read
+            .functions
+            .into_iter()
+            .filter(|n| objsyms::identifier_shaped(n) && n.len() <= MAX_NAME_BYTES)
+            .collect();
+        own.sort();
+        own.dedup();
+        name_bytes += own.iter().map(String::len).sum::<usize>();
+        if name_bytes > options.limits.max_name_bytes {
+            limits_hit.push(LimitHit {
+                limit: "symbols",
+                at: format!(
+                    "{} MiB of symbol names",
+                    options.limits.max_name_bytes as f64 / f64::from(1 << 20)
+                ),
+            });
+            break;
+        }
+        facts.own_functions = Some(own);
+    }
     if out_of_time {
         limits_hit.push(budget_hit());
     }
@@ -908,8 +956,39 @@ fn read_file(root: &Path, rel: &str, aliases: Vec<String>) -> FileFacts {
         needed: Vec::new(),
         odd_names: 0,
         withheld_names: 0,
+        own_functions: None,
         message: None,
     }
+}
+
+/// The `.c` files whose includes reach another `.c` (directly, or through
+/// headers and further `.c` files): found backwards from every included
+/// `.c`, so a project with none costs one pass.
+fn combining_files(files: &[FileFacts]) -> BTreeSet<String> {
+    let mut includers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for f in files {
+        for inc in &f.includes {
+            includers.entry(inc).or_default().push(&f.path);
+        }
+    }
+    let mut queue: Vec<&str> = files
+        .iter()
+        .filter(|f| f.kind == FileKind::C && includers.contains_key(f.path.as_str()))
+        .map(|f| f.path.as_str())
+        .collect();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    while let Some(at) = queue.pop() {
+        for &by in includers.get(at).into_iter().flatten() {
+            if seen.insert(by) {
+                queue.push(by);
+            }
+        }
+    }
+    files
+        .iter()
+        .filter(|f| f.kind == FileKind::C && seen.contains(f.path.as_str()))
+        .map(|f| f.path.clone())
+        .collect()
 }
 
 /// The hash the map records for a file of `bytes` bytes at `path`: blake3

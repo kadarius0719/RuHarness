@@ -854,22 +854,24 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
     for raw in &req.keeps {
         let (set, value) = parse_keep(raw)?;
         let Some(s) = stored_sets.iter().find(|s| s.set == set) else {
-            let named = if stored_sets.is_empty() {
-                format!("{id} has none")
-            } else {
-                format!(
-                    "{id}'s are {}",
-                    stored_sets
-                        .iter()
-                        .map(|s| s.set.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            };
+            if stored_sets.is_empty() {
+                // A pick from an older map (a set the map no longer
+                // holds): nothing is left to pick.
+                return Err(refuse(format!(
+                    "--keep {} names no duplicate set of {id}: the map holds no choice for it now, \
+                     so there is nothing to keep; accept it again without --keep",
+                    safe_line(raw)
+                )));
+            }
             return Err(refuse(format!(
-                "--keep {} names no duplicate set of {id} ({named}): pick only among the sets the \
-                 map shows for it",
-                safe_line(raw)
+                "--keep {} names no duplicate set of {id} ({id}'s are {}): pick only among the \
+                 sets the map shows for it",
+                safe_line(raw),
+                stored_sets
+                    .iter()
+                    .map(|s| s.set.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         };
         let path = s

@@ -318,6 +318,10 @@ pub struct ClosureRec {
     /// Its `.c` files another file includes as text.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub included_as_text: Vec<IncludedRec>,
+    /// Files left out because they only include some of its files as text:
+    /// each with those files, which are kept (2026-12-19).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub text_includers_left_out: Vec<TextOnlyRec>,
     /// Its files' ambiguous includes the configuration does not settle.
     pub ambiguous_unsettled: Vec<AmbiguousRec>,
     /// The link check: `"ok"` or what failed.
@@ -396,6 +400,16 @@ pub struct IncludedRec {
     pub file: String,
     /// The files including it.
     pub by: Vec<String>,
+}
+
+/// A file left out of a closure because it only includes some of the
+/// closure's files as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextOnlyRec {
+    /// The file left out.
+    pub file: String,
+    /// The closure's files it includes as text, kept.
+    pub includes: Vec<String>,
 }
 
 /// A definer.
@@ -1705,6 +1719,14 @@ fn closure_rec(
         collisions,
         strong_over_weak,
         included_as_text,
+        text_includers_left_out: c
+            .text_only
+            .iter()
+            .map(|t| TextOnlyRec {
+                file: t.file.clone(),
+                includes: sorted(t.includes.clone()),
+            })
+            .collect(),
         ambiguous_unsettled: unsettled,
         linked: c.linked.as_ref().map(|l| match l {
             Linked::Ok => LinkedRec::Ok("ok"),

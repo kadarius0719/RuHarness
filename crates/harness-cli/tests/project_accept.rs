@@ -372,6 +372,49 @@ fn a_header_the_compile_took_from_the_system_asks_nothing() {
     assert!(c.target.file_list().unwrap().configuration.flags.is_empty());
 }
 
+/// A combining file (zstd's `zstddeclib-in.c`) that only includes the
+/// program's library files as text holds no choice: the map says once that
+/// it is left out, the program links, and accept takes it with no --keep.
+/// A --keep from an older map, naming a set the map no longer holds, says
+/// there is nothing to keep.
+#[test]
+fn a_file_that_only_includes_others_as_text_is_no_choice() {
+    let tmp = Tmp::new("combining");
+    tmp.write(
+        "main.c",
+        "int f(void);\nint g(void);\nint main(void) { return f() + g() - 3; }\n",
+    );
+    tmp.write("lib/f.c", "int f(void) { return 1; }\n");
+    tmp.write("lib/g.c", "int g(void) { return 2; }\n");
+    tmp.write(
+        "single/combo-in.c",
+        "#include \"../lib/f.c\"\n#include \"../lib/g.c\"\n",
+    );
+    tmp.stated("");
+    let run = map(&tmp);
+    assert!(
+        run.stdout.contains(
+            "      single/combo-in.c only includes 2 of this program's files as text: those files \
+             are kept, it is left out\n"
+        ),
+        "{}",
+        run.all()
+    );
+    assert!(run.stdout.contains("link check: linked"), "{}", run.all());
+    assert!(!run.stdout.contains("duplicate set"), "{}", run.all());
+    refused(
+        &accept(&tmp, "t-main", &["--keep", "d1=d1.2"]),
+        "--keep d1=d1.2 names no duplicate set of t-main: the map holds no choice for it now, so \
+         there is nothing to keep; accept it again without --keep",
+    );
+    let run = accept(&tmp, "t-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    assert_eq!(
+        listed(&tmp.tool("t-main")),
+        ["lib/f.c", "lib/g.c", "main.c"]
+    );
+}
+
 /// A library: compiled, never linked; no program, its id as `name`.
 #[test]
 fn a_library_is_accepted_with_its_id_as_name() {
@@ -409,7 +452,8 @@ fn a_library_is_accepted_with_its_id_as_name() {
     // A pick has no place on a library.
     refused(
         &accept(&tmp, "l-crc", &["--keep", "d1=d1.1"]),
-        "--keep d1=d1.1 names no duplicate set of l-crc (l-crc has none)",
+        "--keep d1=d1.1 names no duplicate set of l-crc: the map holds no choice for it now, so \
+         there is nothing to keep; accept it again without --keep",
     );
     let run = harness(&["scan", "--target", tmp.arg(), "--tool", "l-crc"]);
     assert_eq!(run.code, 0, "{}", run.all());

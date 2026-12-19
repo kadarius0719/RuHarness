@@ -56,6 +56,7 @@ fn c(path: &str, defs: &[&str], needs: &[&str]) -> FileFacts {
         needed,
         odd_names: 0,
         withheld_names: 0,
+        own_functions: None,
         message: None,
     }
 }
@@ -1093,4 +1094,115 @@ fn two_runs_give_the_same_output_in_any_input_order() {
     files.reverse();
     let second = Run::new(files).linked().0;
     assert_eq!(first, second);
+}
+
+/// A combining file: `combo.c` holds no code of theirs in its own text (it
+/// defines `only_own` and the names in `own`) and includes `lib/f.c` and,
+/// through `all.h`, `lib/g.c` as text, so its object defines `f` and `g`
+/// too.
+fn combining(own: &[&str]) -> Vec<FileFacts> {
+    let mut combo = c("combo.c", &["f", "g", "only_own"], &[]);
+    combo.includes = vec!["all.h".into(), "lib/f.c".into()];
+    combo.own_functions = Some(own.iter().map(|s| s.to_string()).collect());
+    let mut all = c("all.h", &[], &[]);
+    all.kind = FileKind::H;
+    all.compiled = None;
+    all.includes = vec!["lib/g.c".into()];
+    vec![
+        c("main.c", &["main"], &["f", "g", "printf"]),
+        combo,
+        all,
+        c("lib/f.c", &["f"], &[]),
+        c("lib/g.c", &["g"], &[]),
+    ]
+}
+
+/// A file that has a definition only because it includes another
+/// definer's code as text is no rival of it: the program takes the
+/// included files, links, and says the combining file is left out.
+#[test]
+fn a_combining_file_is_no_rival_of_the_files_it_includes() {
+    let run = Run::new(combining(&["only_own"]));
+    let (a, _) = run.linked();
+    let main = closure(&a, "t-main");
+    assert_eq!(main.files, ["lib/f.c", "lib/g.c", "main.c"]);
+    assert!(main.duplicates.is_empty(), "{:?}", main.duplicates);
+    assert!(main.questions.is_empty());
+    assert!(!main.incomplete, "{:?}", main.incomplete_why);
+    assert_eq!(main.linked, Some(Linked::Ok));
+    assert_eq!(
+        main.text_only,
+        [TextOnly {
+            file: "combo.c".into(),
+            includes: vec!["lib/f.c".into(), "lib/g.c".into()],
+        }]
+    );
+    // Without a linker too.
+    assert_eq!(closure(&run.bare(), "t-main").files, main.files);
+    // The person's accept reads the same closure.
+    let chosen = chosen_closure(&run.input(), "main.c", &[]).expect("a main program");
+    assert_eq!(chosen.files, main.files);
+    assert!(chosen.open.is_empty(), "{:?}", chosen.open);
+
+    // Its own text unread (as before the rule): a rival, held as today.
+    let mut files = combining(&["only_own"]);
+    files[1].own_functions = None;
+    let (a, _) = Run::new(files).linked();
+    let main = closure(&a, "t-main");
+    assert_eq!(main.duplicates.len(), 2, "{:?}", main.duplicates);
+    assert!(main.text_only.is_empty());
+}
+
+/// Its own text defining the name: then the definition may be its own, so
+/// it stays a rival for that name (and only that one).
+#[test]
+fn a_combining_file_whose_own_text_defines_the_name_stays_a_rival() {
+    let (a, _) = Run::new(combining(&["f", "only_own"])).linked();
+    let main = closure(&a, "t-main");
+    assert_eq!(main.duplicates.len(), 1, "{:?}", main.duplicates);
+    assert_eq!(main.duplicates[0].symbols, ["f"]);
+    assert_eq!(
+        main.duplicates[0]
+            .definers
+            .iter()
+            .map(|d| d.path.as_str())
+            .collect::<Vec<_>>(),
+        ["combo.c", "lib/f.c"]
+    );
+}
+
+/// A combining file the program needs for another reason (it alone
+/// defines `only_own`) is the program's file as today: its included code
+/// meets the needs, and the included files do not join beside it.
+#[test]
+fn a_combining_file_the_program_needs_anyway_is_kept_as_today() {
+    let mut files = combining(&["only_own"]);
+    files[0] = c("main.c", &["main"], &["f", "g", "only_own"]);
+    let (a, _) = Run::new(files).linked();
+    let main = closure(&a, "t-main");
+    assert_eq!(main.files, ["combo.c", "main.c"]);
+    assert!(main.duplicates.is_empty(), "{:?}", main.duplicates);
+    assert!(main.collisions.is_empty(), "{:?}", main.collisions);
+    assert!(main.text_only.is_empty());
+    assert_eq!(main.linked, Some(Linked::Ok));
+}
+
+/// With a real alternative beside it, the set stays, less the combining
+/// file: the choice between the two others is still the person's.
+#[test]
+fn a_combining_file_leaves_a_real_choice_open() {
+    let mut files = combining(&["only_own"]);
+    files.push(c("alt/f.c", &["f"], &[]));
+    let (a, _) = Run::new(files).linked();
+    let main = closure(&a, "t-main");
+    assert_eq!(main.duplicates.len(), 1, "{:?}", main.duplicates);
+    assert_eq!(
+        main.duplicates[0]
+            .definers
+            .iter()
+            .map(|d| d.path.as_str())
+            .collect::<Vec<_>>(),
+        ["alt/f.c", "lib/f.c"]
+    );
+    assert_eq!(main.questions, ["d1"]);
 }

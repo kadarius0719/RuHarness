@@ -235,6 +235,19 @@ pub struct StrongOverWeak {
     pub strong: Vec<String>,
 }
 
+/// A file that defines some of a closure's needs only because its includes
+/// reach the closure's own files as text (a combining file such as zstd's
+/// `zstddeclib-in.c`): no rival of them, so it is left out and they are
+/// kept (§3.1 step 7, 2026-12-19).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextOnly {
+    /// The file left out.
+    pub file: String,
+    /// The closure's files whose code it includes as text and whose
+    /// definitions the closure takes instead, sorted.
+    pub includes: Vec<String>,
+}
+
 /// A symbol two or more of a closure's files define strongly.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Collision {
@@ -294,6 +307,9 @@ pub struct Closure {
     pub collisions: Vec<Collision>,
     /// Symbols its files define weakly and strongly, by symbol.
     pub strong_over_weak: Vec<StrongOverWeak>,
+    /// Files left out because they only include some of its files as text
+    /// (no rival of those files), by file.
+    pub text_only: Vec<TextOnly>,
     /// The link check (none when not checked).
     pub linked: Option<Linked>,
     /// Sets linking could not settle (held): questions for the person.
@@ -439,6 +455,10 @@ struct Core {
     pending: BTreeMap<SetKey, BTreeSet<String>>,
     outside: BTreeSet<String>,
     needs_from: BTreeSet<(String, usize)>,
+    /// Files that would be set aside as definers (a text-only definer) but
+    /// that the closure holds for another reason: for them the linker's
+    /// plain rules stand.
+    kept_as_definers: BTreeSet<usize>,
 }
 
 /// A choice: a set and the definer kept for it.
@@ -529,15 +549,40 @@ struct Project<'a> {
     definers: BTreeMap<&'a str, Vec<(usize, bool)>>,
     /// Program files defining a symbol, in path order.
     program_definers: BTreeMap<&'a str, Vec<usize>>,
+    /// For each compiled non-program `.c` whose own functions were read
+    /// (a combining file, [`FileFacts::own_functions`]): the `.c` files its
+    /// includes reach as text, directly or through headers and further
+    /// `.c` files.
+    text_reach: BTreeMap<usize, BTreeSet<usize>>,
 }
 
 impl<'a> Project<'a> {
     fn new(files: Vec<&'a FileFacts>, program: Vec<bool>) -> Project<'a> {
-        let by_path = files
+        let by_path: BTreeMap<&str, usize> = files
             .iter()
             .enumerate()
             .map(|(i, f)| (f.path.as_str(), i))
             .collect();
+        let mut text_reach = BTreeMap::new();
+        for (i, f) in files.iter().enumerate() {
+            if f.kind != FileKind::C || !compiled_ok(f) || program[i] || f.own_functions.is_none() {
+                continue;
+            }
+            let mut seen: BTreeSet<usize> = BTreeSet::from([i]);
+            let mut queue = vec![i];
+            while let Some(at) = queue.pop() {
+                for inc in &files[at].includes {
+                    if let Some(&t) = by_path.get(inc.as_str()) {
+                        if seen.insert(t) {
+                            queue.push(t);
+                        }
+                    }
+                }
+            }
+            seen.remove(&i);
+            seen.retain(|&t| files[t].kind == FileKind::C);
+            text_reach.insert(i, seen);
+        }
         let mut definers: BTreeMap<&str, Vec<(usize, bool)>> = BTreeMap::new();
         let mut program_definers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (i, f) in files.iter().enumerate() {
@@ -558,9 +603,77 @@ impl<'a> Project<'a> {
             program,
             definers,
             program_definers,
+            text_reach,
         }
     }
 
+    /// `d` defines `sym` only because its includes reach another of
+    /// `strong` as text (§3.1 step 7, 2026-12-19): its own text defines no
+    /// function `sym` (the parser reads every `#if` branch), and the file it
+    /// reaches does not reach it back. Such a file is no rival of the file
+    /// whose code it holds.
+    fn text_only(&self, d: usize, sym: &str, strong: &[usize]) -> bool {
+        let Some(reach) = self.text_reach.get(&d) else {
+            return false;
+        };
+        let own = self.files[d].own_functions.as_deref().unwrap_or_default();
+        if own.binary_search_by(|n| n.as_str().cmp(sym)).is_ok() {
+            return false;
+        }
+        strong.iter().any(|&e| {
+            e != d && reach.contains(&e) && !self.text_reach.get(&e).is_some_and(|r| r.contains(&d))
+        })
+    }
+
+    /// A file a closure may set aside as a definer: one whose includes
+    /// reach another `.c` as text.
+    fn may_set_aside(&self, f: usize) -> bool {
+        self.text_reach.contains_key(&f)
+    }
+
+    /// `sym`'s definers among compiled non-program files, as a closure
+    /// counts them: a text-only definer ([`Project::text_only`]) is left
+    /// out unless `kept` holds it (the closure holds that file for another
+    /// reason). `None` when no such file defines it.
+    fn definers_in(&self, sym: &str, kept: &BTreeSet<usize>) -> Option<Vec<(usize, bool)>> {
+        let defs = self.definers.get(sym)?;
+        let strong: Vec<usize> = defs.iter().filter(|d| d.1).map(|d| d.0).collect();
+        if strong.len() < 2 {
+            return Some(defs.clone());
+        }
+        let out: BTreeSet<usize> = strong
+            .iter()
+            .copied()
+            .filter(|&d| !kept.contains(&d) && self.text_only(d, sym, &strong))
+            .collect();
+        Some(
+            defs.iter()
+                .copied()
+                .filter(|(d, _)| !out.contains(d))
+                .collect(),
+        )
+    }
+
+    /// How `sym` resolves for a closure that holds `kept` for other reasons
+    /// ([`Project::definers_in`]).
+    fn resolve_in(&self, sym: &str, kept: &BTreeSet<usize>) -> Res {
+        let Some(defs) = self.definers_in(sym, kept) else {
+            return match self.program_definers.get(sym) {
+                Some(p) => Res::Programs(p.clone()),
+                None => Res::Outside,
+            };
+        };
+        let strong: Vec<usize> = defs.iter().filter(|d| d.1).map(|d| d.0).collect();
+        match strong.len() {
+            0 => Res::One(defs[0].0),
+            1 => Res::One(strong[0]),
+            _ => Res::Dup(strong),
+        }
+    }
+
+    /// The linker's plain resolution, every definer counted: what the
+    /// libraries and the files reached through a program that did not
+    /// compile read.
     fn resolve(&self, sym: &str) -> Res {
         let Some(defs) = self.definers.get(sym) else {
             return match self.program_definers.get(sym) {
@@ -577,9 +690,9 @@ impl<'a> Project<'a> {
     }
 
     /// The single strong definer (among non-program files) of `sym`, when
-    /// there is exactly one.
-    fn single_strong(&self, sym: &str) -> Option<usize> {
-        let defs = self.definers.get(sym)?;
+    /// there is exactly one, as a closure holding `kept` counts them.
+    fn single_strong(&self, sym: &str, kept: &BTreeSet<usize>) -> Option<usize> {
+        let defs = self.definers_in(sym, kept)?;
         let mut strong = defs.iter().filter(|d| d.1);
         match (strong.next(), strong.next()) {
             (Some(&(d, _)), None) => Some(d),
@@ -593,7 +706,36 @@ impl<'a> Project<'a> {
     /// defines only weakly (the strong one defines it), until a round adds
     /// nothing. A need met only by a program file other than the starts is
     /// recorded, never pulled in.
+    ///
+    /// A text-only definer is set aside ([`Project::definers_in`]); when
+    /// the closure holds such a file all the same (it alone defines
+    /// something the program needs), the closure is made again with that
+    /// file counted as every definer is, until no more such files turn up.
     fn closure(&self, starts: &BTreeSet<usize>, choices: &Choices) -> Core {
+        let mut kept: BTreeSet<usize> = BTreeSet::new();
+        loop {
+            let core = self.closure_keeping(starts, choices, &kept);
+            let more: Vec<usize> = core
+                .files
+                .iter()
+                .copied()
+                .filter(|&f| !kept.contains(&f) && self.may_set_aside(f))
+                .collect();
+            if more.is_empty() {
+                return core;
+            }
+            kept.extend(more);
+        }
+    }
+
+    /// [`Project::closure`] with `kept` counted as definers whatever
+    /// they hold.
+    fn closure_keeping(
+        &self,
+        starts: &BTreeSet<usize>,
+        choices: &Choices,
+        kept: &BTreeSet<usize>,
+    ) -> Core {
         let mut files: BTreeSet<usize> = starts.clone();
         loop {
             let defined = self.defined_in(&files);
@@ -604,7 +746,7 @@ impl<'a> Project<'a> {
                     if defined.contains(n.name.as_str()) {
                         continue;
                     }
-                    match self.resolve(&n.name) {
+                    match self.resolve_in(&n.name, kept) {
                         Res::One(d) => {
                             add.insert(d);
                         }
@@ -619,7 +761,7 @@ impl<'a> Project<'a> {
             }
             // Met only weakly: the single strong definer joins.
             for sym in defined.difference(&strongly) {
-                if let Some(d) = self.single_strong(sym) {
+                if let Some(d) = self.single_strong(sym, kept) {
                     add.insert(d);
                 }
             }
@@ -632,6 +774,7 @@ impl<'a> Project<'a> {
         let defined = self.defined_in(&files);
         let mut core = Core {
             files,
+            kept_as_definers: kept.clone(),
             ..Core::default()
         };
         for &f in &core.files {
@@ -639,7 +782,7 @@ impl<'a> Project<'a> {
                 if defined.contains(n.name.as_str()) {
                     continue;
                 }
-                match self.resolve(&n.name) {
+                match self.resolve_in(&n.name, kept) {
                     Res::Dup(key) => {
                         core.pending.entry(key).or_default().insert(n.name.clone());
                     }
@@ -675,6 +818,51 @@ impl<'a> Project<'a> {
                     .iter()
                     .filter(|d| strong(d))
                     .map(|d| d.name.as_str())
+            })
+            .collect()
+    }
+
+    /// The text-only definers `core` left out ([`Project::text_only`]),
+    /// each with the closure's files whose definitions it would have
+    /// rivalled.
+    fn text_only_left_out(&self, core: &Core) -> Vec<TextOnly> {
+        let mut out: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        let needs: BTreeSet<&str> = core
+            .files
+            .iter()
+            .flat_map(|&f| self.files[f].needed.iter().map(|n| n.name.as_str()))
+            .collect();
+        for sym in needs {
+            let Some(defs) = self.definers.get(sym) else {
+                continue;
+            };
+            let strong: Vec<usize> = defs.iter().filter(|d| d.1).map(|d| d.0).collect();
+            if strong.len() < 2 {
+                continue;
+            }
+            for &d in &strong {
+                if core.files.contains(&d)
+                    || core.kept_as_definers.contains(&d)
+                    || !self.text_only(d, sym, &strong)
+                {
+                    continue;
+                }
+                let reach = &self.text_reach[&d];
+                for &e in &strong {
+                    if e != d && reach.contains(&e) && core.files.contains(&e) {
+                        out.entry(d).or_default().insert(e);
+                    }
+                }
+            }
+        }
+        out.into_iter()
+            .filter(|(_, kept)| !kept.is_empty())
+            .map(|(d, kept)| TextOnly {
+                file: self.files[d].path.clone(),
+                includes: kept
+                    .into_iter()
+                    .map(|e| self.files[e].path.clone())
+                    .collect(),
             })
             .collect()
     }
@@ -1158,6 +1346,7 @@ pub fn analyze(input: &Input<'_>, mut linker: Option<&mut dyn Linker>) -> Result
             duplicates,
             collisions,
             strong_over_weak: project.strong_over_weak(&core.files),
+            text_only: project.text_only_left_out(core),
             linked: out.linked.clone(),
             questions,
         });

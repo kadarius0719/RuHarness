@@ -548,6 +548,60 @@ fn a_header_the_compile_took_from_the_system_is_no_question() {
     );
 }
 
+/// A combining file (zstd's `zstddeclib-in.c`): it holds no code of its
+/// own and includes library `.c` files as text, directly and through a
+/// header. Its own functions are read; it is no rival of those files, so
+/// the program links with them and no choice is held.
+#[test]
+fn a_combining_file_is_read_and_is_no_rival() {
+    let tmp = project(
+        "combining",
+        &[
+            (
+                "main.c",
+                "int f(void);\nint g(void);\nint main(void) { return f() + g(); }\n",
+            ),
+            ("lib/f.c", "int f(void) { return 1; }\n"),
+            ("lib/g.c", "int g(void) { return 2; }\n"),
+            ("single/all.h", "#include \"../lib/g.c\"\n"),
+            (
+                "single/combo-in.c",
+                "#define COMBINED 1\n#include \"../lib/f.c\"\n#include \"all.h\"\n",
+            ),
+        ],
+    );
+    let root = tmp.path();
+    stated(root);
+    write(
+        root,
+        config::CONFIG_FILE,
+        "[[configuration]]\nname = \"mine\"\nfrom = \"stated\"\nflags = []\n",
+    );
+    let mut map = map_default(root);
+    let combo = file(&map, "single/combo-in.c");
+    assert_eq!(combo.compiled, Some(Compiled::Ok), "{:?}", combo.message);
+    assert_eq!(combo.own_functions, Some(Vec::new()));
+    assert_eq!(file(&map, "lib/f.c").own_functions, None);
+    assert_eq!(file(&map, "main.c").own_functions, None);
+    let analysis = super::mapfile::analyze(&mut map).expect("analysis");
+    let rendered = super::mapfile::render(&map, analysis.as_ref()).expect("render");
+    let main = rendered
+        .closures
+        .iter()
+        .find(|c| c.program == "t-main")
+        .expect("t-main");
+    assert_eq!(main.files, ["lib/f.c", "lib/g.c", "main.c"]);
+    assert!(main.duplicates.is_empty(), "{:?}", main.duplicates);
+    assert_eq!(main.linked, Some(super::mapfile::LinkedRec::Ok("ok")));
+    assert_eq!(
+        main.text_includers_left_out,
+        [super::mapfile::TextOnlyRec {
+            file: "single/combo-in.c".into(),
+            includes: vec!["lib/f.c".into(), "lib/g.c".into()],
+        }]
+    );
+}
+
 #[test]
 fn an_optimisation_level_is_recorded_and_never_applied() {
     let tmp = project(

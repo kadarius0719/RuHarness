@@ -1176,6 +1176,21 @@ fn show_program(p: &ProgramRec, c: Option<&ClosureRec>, file: &MapFile) {
             capped(&t.by)
         ));
     }
+    for t in &c.text_includers_left_out {
+        out(format!(
+            "      {} only includes {} as text: {} kept, it is left out",
+            safe_line(&t.file),
+            match t.includes.as_slice() {
+                [one] => format!("this program's {}", safe_line(one)),
+                many => format!("{} of this program's files", many.len()),
+            },
+            if t.includes.len() == 1 {
+                "that file is"
+            } else {
+                "those files are"
+            }
+        ));
+    }
     out(format!(
         "      outside symbols: {}; guessed libraries: {}",
         outside_words(&c.outside),
