@@ -132,6 +132,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-15 — **A revision the judge passed breaks the library's own tests: what the judge cannot see about memory** — cJSON's own test suite run against the Rust: the first Rust passes all 107 public cases, both revisions that release memory crash; the offered revision no longer asks for memory to be released; the project's own tests and C's own allocator are the two things to build next.
 - 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it. On 2026-12-16 its section "The second library, and the module's second version": cmark's allocator piece green and what it lacked, the cJSON measurement (the larger process was one growing list), and the second version decided from both.
 - 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line), the cockpit's half of a newcomer's path, the judge's speed (trial changes several at a time, the all-C program kept, a test program checked once), the state read with one look-up, one rule for "has the C changed", two cards that say what was checked, what a made-up program of 150 pieces showed about scale, why a full check took two hours (a build folder of 787,000 stale files), and what was turned down
+- 2026-12-18 — **The start screen: one screen, one Start, the cockpit behind it** — asked for by the person after they pointed at Rustify; the four states, what Space does in each, where it plugs into the cockpit, what it must never do; what reading Rustify and Rust Anything's source showed.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7350,3 +7351,67 @@ in it. It now waits for both. A full check with four builders alongside took 48 
 **Revisit when** a real C program of a few hundred files has printed its times (a download:
 asked, not answered). The made-up programs say which costs grow; only a real one says
 which of them a person meets.
+
+## 2026-12-18 — The start screen: one screen, one Start, the cockpit behind it
+
+**Why.** The person pointed at Rustify (github.com/erkamyaman/rustify, a desktop app on Rust
+Anything): "I like the design for simplicity. I don't want to get rid of the TUI, because I
+think a power user would want to go through each step." Then: "build the start screen and
+the before you start card", and "make the start screen fun in the TUI too, something
+engaging like I am going into a game". It follows what they said on 2026-12-08: piece by
+piece key presses make a person give up; the whole program must run in one go.
+
+**What it is.** The cockpit opens on one full screen, and today's cockpit is the detail
+view behind it: `d` goes there, `s` comes back (a builder checks the key is free). The
+screen is the cockpit's own journey and its Next step, drawn as a title screen. It has no
+state of its own beyond "is it up" and "was the run started here": what it shows is read
+from the same state the list and the cards read, so the two views can never disagree.
+
+- **Begin** (a project not read yet): the tool's name in big letters, a track from C to
+  Rust with five stations (check this computer, read your C, move the pieces, real inputs,
+  write it out), the project's folder, and what Space does: two steps that ask no model
+  and leave the C as it is. Space runs the check-up, the map, the Accept of the one program
+  that builds as it is, its scan and its plan, each started the way the set-up chain
+  starts a scan today (no dialog: the screen said what Space does).
+- **One thing to decide**: when a step needs the person (several programs, how the project
+  is built, a file that did not compile), the screen says so in the cockpit's own Next
+  words. A choice it can show is shown in place; anything else opens the detail view on
+  the row where Space does it. The start screen never ends in a place with nothing to press.
+- **Before you start** (a plan, no run on): the program's name in big letters, how many
+  files and pieces, what a run would move and what it leaves and why (the one rule in
+  `harness_core::plan_run`, the same `harness run --list` prints), who writes the Rust and
+  whether that is ready, the folder the program will be written to, and time and cost from
+  this project's own pieces once any has been measured (never a made-up figure). Space
+  starts the plan run as "Run the plan?" with `y` does. The folder is on the screen, so
+  the consent to write there is given by the same Space.
+- **Running**: a crab (Rust's mascot, in plain ASCII) walks the track as pieces finish,
+  one cell per piece fills, and four lines say now, last, so far, to go. Esc stops after
+  the step in hand, as in the detail view.
+- **The end**: the score (pieces, real-input runs, time, cost, the folder) and what was
+  not proved; or the pieces that need the person, each with its reason, and Space opens
+  the first.
+
+**Rules.** Every word on it is plain; the fun is the big letters, the crab, the cells and
+a pulsing "press Space", and one setting turns all motion off. Colour stays a state.
+It is not a new `Mode`: the set-up chain, the plan run and the last run's report all wait
+for `Mode::Normal`, and dialogs (the chat's sign-in, a typed answer) must still open over
+it. An `App` made by a test opens on the detail view as before, so no existing test
+changes; the program itself opens on the start screen unless the settings file says the
+detail view. The drawing is a module of its own (`start.rs`) that takes a plain
+description and knows nothing of `App`.
+
+**Not in it yet.** "Who writes the Rust" is Claude Code's chat only: whether the cockpit
+may call a model provider itself was asked twice and is not answered. A verdict of the
+"is it worth it" kind is not given: for C the reason to move is memory safety, and no
+measured figure of ours says what that is worth to a given program.
+
+**What reading their source showed** (on the web only, never run): Rustify hands a whole
+program to the coding tool as one task, three attempts, 4,000 characters of feedback, and
+says of the result "Performance was not measured"; Rust Anything times one function with
+one loop per side and switches the Rust on at a tie; its profiler refuses C. Their one
+screen, their plain closing sentence and their "is it worth it" question are what was
+worth taking. An outside assessment of ours against theirs was asked of a Fable agent the
+same day (`docs/reviews/2026-12-18-ours-against-rust-anything.md`).
+
+**Revisit when** the first person other than the owner has used the start screen from a
+folder they brought: where they stopped is what the next version fixes.
