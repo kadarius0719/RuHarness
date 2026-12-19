@@ -2120,7 +2120,7 @@ Normally a model writes the driver. Here you answer the harness's question yours
 | Word | Plain meaning |
 |---|---|
 | **Hand-off** | The harness writes a question for a model into a file (`….request.json`) and stops. It goes on when an answer file (`….response.json`) appears next to it. You can write that answer yourself, as you do here. |
-| **Key** | The 8-character name of a question file, such as `aaa26e46`. It is computed from the question, so asking the same question again gives the same key. |
+| **Key** | The 8-character name of a question file, such as `b02a8407`. It is computed from the question, so asking the same question again gives the same key. |
 | **Shell variable** | A name you give to a piece of text in this Terminal window, such as `REQ`. Writing `$REQ` (or `"$REQ"`) later stands for that text. It is forgotten when the window closes. |
 | **Envelope** | The small JSON wrapper the harness expects around an answer: the reply text plus three bookkeeping fields. |
 | **Check** | One test the judge (or the driver's validation) runs. It ends in `PASS` or `FAIL`. |
@@ -2153,7 +2153,7 @@ harness gen-driver u-checksum --target targets/lzg --model guide-written
 error: awaiting response: /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/driver-traces/<key>.response.json
 ```
 
-`<key>` is 8 characters from 0–9 and a–f. On the author's Mac on 2026-10-09 it was `aaa26e46`; yours may differ.
+`<key>` is 8 characters from 0–9 and a–f. On the author's Mac on 2026-12-18 it was `b02a8407`; yours may differ.
 
 The whole screen, for reference:
 
@@ -2250,7 +2250,6 @@ jq -r .user "$REQ" | grep '^\['
 [UNIT]
 [ABI CONTRACT]
 [C SOURCE]
-[DRIVER CONTRACT]
 [TASK]
 ```
 
@@ -2399,7 +2398,7 @@ driver.c
 
 ### Step 3.9 — Run the same command again, so the harness reads your answer
 
-**Run.** Exactly the Step 3.1 command, including `--model guide-written`. The harness now builds and runs your driver many times, once for every planted bug. It is finished when the `%` prompt comes back: 12.5 seconds on the author's Mac.
+**Run.** Exactly the Step 3.1 command, including `--model guide-written`. The harness now builds and runs your driver many times, once for every planted bug. It is finished when the `%` prompt comes back: about 3 seconds on the author's Mac.
 
 ```bash
 harness gen-driver u-checksum --target targets/lzg --model guide-written
@@ -2409,11 +2408,15 @@ harness gen-driver u-checksum --target targets/lzg --model guide-written
 
 ```text
 gen-driver: checking the driver against the original C (it is built and run several times; this can take a minute) …
+gen-driver: took 2.8 s: mutation 1.6 s, sanitizers 0.3 s, determinism 0.3 s, the rest 0.5 s
 gen-driver: turn 1 generate -> green
 gen-driver: u-checksum attempt d-<12hex> via `external` (external) model `guide-written` -> GREEN
-gen-driver: checking it once more where it now lives …
+gen-driver: checked where it now lives: same file, same inputs, same output as the check just made
+gen-driver: took 0.3 s: driver-build 0.2 s, one run 0.1 s, set-up 0.0 s, the rest 0.0 s
 gen-driver: promoted migration/units/u-checksum/driver.c and recorded /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/driver-validation.json
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **Run.**
 
@@ -2469,7 +2472,7 @@ jq -r '.turns[] | "\(.kind) -> \(.result)"' targets/lzg/migration/units/u-checks
 jq -r '.checks[] | "\(.name): \(if .passed then "PASS" else "FAIL" end) - \(.detail)"' targets/lzg/migration/units/u-checksum/driver-validation.json
 ```
 
-**You should see** seven lines, each with `PASS`, in this order: `driver-build`, `driver-shape`, `symbols-called`, `determinism`, `opt-levels`, `sanitizers`, `mutation`. On the author's Mac on 2026-10-09 they read:
+**You should see** seven lines, each with `PASS`, in this order: `driver-build`, `driver-shape`, `symbols-called`, `determinism`, `opt-levels`, `sanitizers`, `mutation`. On the author's Mac on 2026-12-18 they read:
 
 ```text
 driver-build: PASS - compiles with -Wall -Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=format -Werror=return-type -Werror=uninitialized; links against 1 unit file(s)
@@ -2478,12 +2481,12 @@ symbols-called: PASS - calls all 1 unit symbol(s)
 determinism: PASS - 3 runs, 2936 bytes, byte-identical
 opt-levels: PASS - -O0 output identical to -O2 (2936 bytes)
 sanitizers: PASS - asan+ubsan clean
-mutation: PASS - killed 12/13 compiled (16 sampled of 16 sites, 3 TCE-equivalent discarded; needs ≥ 0.600)
+mutation: PASS - killed 15/17 compiled (20 sampled of 20 sites, 3 TCE-equivalent discarded; needs ≥ 0.600)
 ```
 
 Your numbers on the `mutation` line may differ with another compiler; what matters is `PASS`.
 
-**What it means.** This answers the part's question: yes. The driver builds, follows the rules, calls the function, prints the same 2936 bytes on every run and with or without the compiler's speed-ups, runs clean under the sanitizers, and noticed 12 of the 13 planted bugs (it needed 60%).
+**What it means.** This answers the part's question: yes. The driver builds, follows the rules, calls the function, prints the same 2936 bytes on every run and with or without the compiler's speed-ups, runs clean under the sanitizers, and noticed 15 of the 17 planted bugs (it needed 60%).
 
 **If you do not see that.** A `FAIL` cannot follow a GREEN in Step 3.9, so you are reading an old file: run Step 3.9 again, then this step.
 
@@ -2527,7 +2530,7 @@ git add targets/lzg
 git commit -m "lzg: validated driver for u-checksum"
 ```
 
-**You should see** a first line `[practice-lzg <hash>] lzg: validated driver for u-checksum` and then `8 files changed, <number> insertions(+)` (280 on the author's Mac), then seven `create mode` lines.
+**You should see** a first line `[practice-lzg <hash>] lzg: validated driver for u-checksum` and then `8 files changed, <number> insertions(+)` (293 on the author's Mac), then seven `create mode` lines.
 
 **What it means.** The driver, its validation record, the attempt, the question and answer files and the updated plan are saved in git.
 
@@ -2574,7 +2577,7 @@ git status --short
 - **Why these sizes.** The C adds bytes in groups of 8, so the sizes include 0 and the numbers around 8. The two running sums are 16-bit numbers that wrap around (go back to 0 after 65535), so the sizes include 64, 128, 256, 4096 and 65535–65537.
 - **Why no null pointer.** Passing a null pointer, even for size 0, would be undefined behaviour, and the sanitizer check would fail.
 - **Why `"internal.h"`.** The rules require the unit's own headers spelled exactly as `checksum.c` spells them.
-- **How to read the mutation line.** The harness finds the places ("sites") in `checksum.c` where it can plant a small bug: `<` becomes `<=`, a `1` becomes `2`, `<<` becomes `>>`. Some of those changes compile to exactly the same machine code as the original, so no test could tell them apart; they are thrown out as "TCE-equivalent" (TCE stands for Trivial Compiler Equivalence). For each remaining mutant the harness checks whether your driver's output changed (a "kill"). The **kill rate** is kills divided by mutants that compiled, and it must be at least 60% (`0.600`). One survivor is expected: changing `size / 8` to `size / 9` only moves some bytes from the grouped loop to the leftover loop, so the sum really does not change.
+- **How to read the mutation line.** The harness finds the places ("sites") in `checksum.c` where it can plant a small bug: `<` becomes `<=`, a `1` becomes `2`, `<<` becomes `>>`. Some of those changes compile to exactly the same machine code as the original, so no test could tell them apart; they are thrown out as "TCE-equivalent" (TCE stands for Trivial Compiler Equivalence). For each remaining mutant the harness checks whether your driver's output changed (a "kill"). The **kill rate** is kills divided by mutants that compiled, and it must be at least 60% (`0.600`). Two survivors are expected: changing `size / 8` to `size / 9`, or `sizediv8 * 8` to `sizediv8 * 0`, only moves some bytes from the grouped loop to the leftover loop, so the sum really does not change.
 - **The small-n rule.** When fewer than 10 counted mutants compile, a percentage means little, so the driver may miss at most one; the line then ends `needs ≥ <number> (small-n rule)`.
 - **Why the key stays the same.** The key is a fingerprint of the question, so re-running a command picks up where it stopped. A different `--model` name changes the question, so it gets a new key.
 - **Where the attempt is.** `migration/units/u-checksum/driver-attempts/d-<12hex>/attempt.json` records every turn of the attempt; `candidate/driver.c` is the driver as it was received.
@@ -3162,15 +3165,16 @@ jq -r .text "$RESP" | grep -c '^RUHARNESS_END_OF_OUTPUT$'
 harness migrate u-checksum --target targets/lzg --model my-claude-code --no-promote
 ```
 
-**You should see** one of two things. Either the finish (6 seconds on the author's Mac):
+**You should see** one of two things. Either the finish (about 2 seconds on the author's Mac):
 
 ```text
 migrate: turn 1 translate -> green (tokens in/out: ?/?)
+migrate: took 2.3 s: whole-program 0.9 s, differential-driver 0.5 s, symbol-set 0.3 s, the rest 0.6 s
 migrate: u-checksum attempt a-<12hex> via `external` (external) model `my-claude-code` -> GREEN
 migrate: green attempt recorded; not promoted (--no-promote)
 ```
 
-or a new `awaiting response:` line for a repair turn.
+or a new `awaiting response:` line for a repair turn. The seconds differ from one run and one computer to the next.
 
 **What it means.** GREEN: every check passed for this attempt. The token counts show `?` because hand-offs record no usage. A new `awaiting response:` means a check failed and the harness asks the model to repair it.
 
@@ -3207,7 +3211,9 @@ harness promote u-checksum "$ATT" --target targets/lzg
 **You should see.**
 
 ```text
+promote: the check again, with the Rust in its place: took 1.8 s: whole-program 0.6 s, differential-driver 0.5 s, sanitizers 0.3 s, the rest 0.4 s
 promote: u-checksum attempt a-<12hex> promoted and verified — status set to verified
+promote: removed the build folder of this piece's 1 try (sources and records stay)
 ```
 
 **What it means.** You did by hand what the cockpit's Accept does: the crate is in place, checked again there, and the unit is `verified`. This answers the appendix's question: yes. (A successful promote prints no `[PASS]` lines; you see them in Part 5. In the cockpit this attempt has no `asked in chat` tag.)
@@ -3257,7 +3263,7 @@ You first run the judge on the good Rust and read what it checks. Then you plant
 harness verify u-checksum --target targets/lzg
 ```
 
-**You should see** 8 `[PASS]` lines, and the last line ends in `GREEN — status set to verified`:
+**You should see** 8 `[PASS]` lines, then a line that ends in `GREEN — status set to verified`, then how long the checks took:
 
 ```text
 verify: [PASS] symbol-set — 1 exported symbol(s) match the unit's symbols exactly
@@ -3269,7 +3275,10 @@ verify: [PASS] whole-program:sample_rand.bin — 16400 bytes identical
 verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
 verify: u-checksum GREEN — status set to verified
+verify: took 1.7 s: whole-program 0.6 s, differential-driver 0.4 s, sanitizers 0.3 s, the rest 0.3 s
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **Run.**
 
@@ -3292,7 +3301,7 @@ echo "exit=$?"
 | `whole-program:sample_empty` | The same on an empty file: no output, and the 21-byte message `Input file is empty.` This run never calls the checksum. |
 | `sanitizers` | The C side of the driver, built with the memory checkers, runs clean. This proves the test itself never does anything illegal; it checks the C and the driver, not the Rust. |
 
-The cockpit shows the same checks in words (Part 9). Two more checks exist that you do not see here: `rust-build` appears only when the Rust fails to compile, and then it is the only check; `boundary` is an extra check a unit can switch on when its Rust and C exchange memory in more complicated ways.
+The cockpit shows the same checks in words (Part 9). Three more checks exist that you do not see here: `rust-build` appears only when the Rust fails to compile, and then it is the only check; `boundary` is an extra check a unit can switch on when its Rust and C exchange memory in more complicated ways; `sanitizers-rust` runs for a unit whose C takes memory from C's allocator or gives it back (Part 7 shows it).
 
 **If you do not see that.**
 
@@ -3316,7 +3325,7 @@ cat targets/lzg/migration/units/u-checksum/oracle-latest.md
 **You should see** a heading `# Oracle verdict — u-checksum`, then `Verdict: **GREEN**`, then `Inputs tested:` with four lines (`unit_source`, `rust_crate`, `driver`, `toolchain`), then `Checks:` with one line per check. On the author's Mac the `toolchain` line read:
 
 ```text
-- toolchain: rustc 1.94.1 (e408947bf 2026-03-25); Apple clang version 21.0.0 (clang-2100.1.1.101); sandbox: sandbox-exec; cflags: -ffp-contract=off; observable: stdout+stderr
+- toolchain: rustc 1.94.1 (e408947bf 2026-03-25); Apple clang version 21.0.0 (clang-2100.4.1.1); sandbox: sandbox-exec; cflags: -ffp-contract=off; observable: stdout+stderr
 ```
 
 **What it means.** The verdict records fingerprints (`blake3:…`) of exactly the C, the Rust and the driver that were tested, and the tool versions. If any of them changes, the harness knows the verdict is old.
@@ -3460,7 +3469,7 @@ grep -nE 'mut a|<< *1[56]' targets/lzg/migration/units/u-checksum/u_checksum_rs/
 harness verify u-checksum --target targets/lzg
 ```
 
-**You should see** RED. With **Bug A** these are the lines (all real output from 2026-10-09):
+**You should see** RED. With **Bug A** these are the lines (all real output from 2026-12-18):
 
 ```text
 verify: [PASS] symbol-set — 1 exported symbol(s) match the unit's symbols exactly
@@ -3472,6 +3481,7 @@ verify: [FAIL] whole-program:sample_rand.bin — outputs differ (lens 16400 vs 1
 verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
 verify: u-checksum RED — status demoted verified -> in-progress
+verify: took 1.8 s: whole-program 0.7 s, differential-driver 0.5 s, sanitizers 0.3 s, the rest 0.4 s
 ```
 
 With **Bug B** they are the same except the fourth line, which reads:
@@ -3591,7 +3601,7 @@ git checkout targets/lzg
 harness verify u-checksum --target targets/lzg
 ```
 
-**You should see** the same 8 `[PASS]` lines as in Step 5.1, ending with `verify: u-checksum GREEN — status set to verified`.
+**You should see** the same 8 `[PASS]` lines as in Step 5.1, then `verify: u-checksum GREEN — status set to verified` and the `verify: took` line.
 
 **What it means.** The judge confirms the restored Rust is GREEN again.
 
@@ -3802,7 +3812,7 @@ driver.c
 
 ### Step 6.7 — Run the same command again
 
-**Run.** A few seconds on the author's Mac (3 on 2026-10-09).
+**Run.** A few seconds on the author's Mac (under 2 on 2026-12-18).
 
 ```bash
 harness gen-driver u-version --target targets/lzg --model guide-written
@@ -3812,11 +3822,15 @@ harness gen-driver u-version --target targets/lzg --model guide-written
 
 ```text
 gen-driver: checking the driver against the original C (it is built and run several times; this can take a minute) …
+gen-driver: took 1.1 s: determinism 0.3 s, sanitizers 0.3 s, opt-levels 0.3 s, the rest 0.3 s
 gen-driver: turn 1 generate -> green
 gen-driver: u-version attempt d-<12hex> via `external` (external) model `guide-written` -> GREEN
-gen-driver: checking it once more where it now lives …
+gen-driver: checked where it now lives: same file, same inputs, same output as the check just made
+gen-driver: took 0.3 s: one run 0.1 s, driver-build 0.1 s, set-up 0.0 s, the rest 0.0 s
 gen-driver: promoted migration/units/u-version/driver.c and recorded /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-version/driver-validation.json
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **What it means.** The driver was tested against the original C and accepted.
 
@@ -3870,7 +3884,7 @@ git add targets/lzg
 git commit -m "lzg: validated driver for u-version"
 ```
 
-**You should see** `[practice-lzg <hash>] lzg: validated driver for u-version` and `7 files changed, <number> insertions(+)`.
+**You should see** `[practice-lzg <hash>] lzg: validated driver for u-version` and `8 files changed, <number> insertions(+)`.
 
 **What it means.** The driver and its records are saved.
 
@@ -4005,7 +4019,7 @@ ATT=$(ls -t targets/lzg/migration/units/u-version/attempts | head -n 1)
 harness promote u-version "$ATT" --target targets/lzg
 ```
 
-Step B.11 then prints `promote: u-version attempt a-<12hex> promoted and verified — status set to verified`.
+Step B.11 then prints, among its three lines, `promote: u-version attempt a-<12hex> promoted and verified — status set to verified`.
 
 ---
 
@@ -4029,7 +4043,10 @@ verify: [PASS] whole-program:sample_rand.bin — 16400 bytes identical
 verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
 verify: u-version GREEN — status set to verified
+verify: took 1.8 s: whole-program 0.6 s, differential-driver 0.5 s, sanitizers 0.3 s, the rest 0.3 s
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **What it means — the lesson.** All three whole-program checks passed, but **none of them ran your Rust**. They run `lzg -9 <file>`, and compressing a file never asks for the version; only `lzg -V` does. So far the only real evidence for `u-version` is `differential-driver`. That answers the part's question: no, not for `u-version`. Part 8 closes the gap with a run of `lzg -V`.
 
@@ -4343,7 +4360,7 @@ jq -n --rawfile d ~/lzg-practice/encode-driver.c '{text: ("driver.c\n```c\n" + $
 
 ### Step 7.6 — Run the same command again
 
-**Run.** About 20–30 seconds.
+**Run.** About 4 seconds on the author's Mac (2026-12-18).
 
 ```bash
 harness gen-driver u-encode --target targets/lzg --model guide-written
@@ -4353,11 +4370,15 @@ harness gen-driver u-encode --target targets/lzg --model guide-written
 
 ```text
 gen-driver: checking the driver against the original C (it is built and run several times; this can take a minute) …
+gen-driver: took 3.3 s: mutation 2.1 s, sanitizers 0.4 s, determinism 0.3 s, the rest 0.5 s
 gen-driver: turn 1 generate -> green
 gen-driver: u-encode attempt d-<12hex> via `external` (external) model `guide-written` -> GREEN
-gen-driver: checking it once more where it now lives …
+gen-driver: checked where it now lives: same file, same inputs, same output as the check just made
+gen-driver: took 0.4 s: one run 0.2 s, driver-build 0.2 s, set-up 0.0 s, the rest 0.0 s
 gen-driver: promoted migration/units/u-encode/driver.c and recorded /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-encode/driver-validation.json
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **Run.** Read the first check, and what the test program was built with.
 
@@ -4454,6 +4475,7 @@ jq -r .user "$REQ" | grep '^\['
 [ABI CONTRACT]
 [HAZARDS]
 [ORACLE]
+[MEMORY]
 [FUNCTIONS OF OTHER PIECES YOU MAY CALL]
 [C SOURCE]
 [TASK]
@@ -4510,9 +4532,12 @@ harness migrate u-encode --target targets/lzg --model my-claude-code --no-promot
 
 ```text
 migrate: turn 1 translate -> green (tokens in/out: ?/?)
+migrate: took 2.9 s: differential-driver 0.8 s, whole-program 0.7 s, sanitizers 0.4 s, the rest 1.1 s
 migrate: u-encode attempt a-<12hex> via `external` (external) model `my-claude-code` -> GREEN
 migrate: green attempt recorded; not promoted (--no-promote)
 ```
+
+The seconds differ from one run and one computer to the next.
 
 **Run.** The first box prints nothing.
 
@@ -4529,7 +4554,9 @@ harness promote u-encode "$ATT" --target targets/lzg
 **You should see.**
 
 ```text
+promote: the check again, with the Rust in its place: took 2.6 s: whole-program 0.7 s, differential-driver 0.5 s, sanitizers 0.4 s, the rest 1.0 s
 promote: u-encode attempt a-<12hex> promoted and verified — status set to verified
+promote: removed the build folder of this piece's 1 try (sources and records stay)
 ```
 
 **What it means.** The Rust passed every check against the C, with `u-checksum`'s Rust linked in, and is now `u-encode`'s Rust.
@@ -4563,10 +4590,12 @@ verify: [PASS] whole-program:sample_text.txt — 808 bytes identical
 verify: [PASS] whole-program:sample_rand.bin — 16400 bytes identical
 verify: [PASS] whole-program:sample_empty — 0 bytes identical (stderr: 21 bytes identical)
 verify: [PASS] sanitizers — asan+ubsan clean
+verify: [PASS] sanitizers-rust — asan+ubsan clean with the Rust linked
 verify: u-encode GREEN — status set to verified
+verify: took 2.4 s: whole-program 0.8 s, differential-driver 0.6 s, sanitizers 0.4 s, the rest 0.7 s
 ```
 
-**What it means.** Unlike `u-version`'s, these whole-program runs really run this Rust: compressing a file is `u-encode`'s job. The program they ran had three pieces of Rust in it: `u-encode`'s, and the accepted `u-checksum` and `u-version`.
+**What it means.** Unlike `u-version`'s, these whole-program runs really run this Rust: compressing a file is `u-encode`'s job. The program they ran had three pieces of Rust in it: `u-encode`'s, and the accepted `u-checksum` and `u-version`. The ninth check, `sanitizers-rust`, is new here: `encode.c` takes memory from C's allocator and gives it back, so the judge also runs the test program under the memory checkers with this Rust linked in.
 
 **If you do not see that.** A `[FAIL]` line: read it as in Step 5.2; if it names the whole program, run Step 7.10's promote again.
 
@@ -4723,7 +4752,7 @@ status: the program as it stands: 3 of 5 pieces in Rust (u-lzg holds main)
 harness verify u-encode --target targets/lzg
 ```
 
-**You should see** the nine lines of Step 7.11, ending `verify: u-encode GREEN — status set to verified`.
+**You should see** the lines of Step 7.11: nine `[PASS]` lines, then `verify: u-encode GREEN — status set to verified` and the `verify: took` line.
 
 **Run.**
 
@@ -4791,7 +4820,7 @@ Can a piece that calls another piece move? Yes, after the pieces it calls: `u-en
 
 - [ ] Step 7.6 ended GREEN, and the test program linked `1 C file(s) of the pieces it calls`.
 - [ ] Step 7.8 showed `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` with `_LZG_CalcChecksum`.
-- [ ] Step 7.11 printed 8 `[PASS]` lines; Step 7.12 showed `"kind": "rust"`.
+- [ ] Step 7.11 printed 9 `[PASS]` lines; Step 7.12 showed `"kind": "rust"`.
 - [ ] Step 7.14 printed `error: u-lzg moves last: this piece is still C: u-decode`.
 - [ ] Step 7.16 showed `u-encode`'s `verdict=green (out of date: a piece it is checked with changed)`.
 - [ ] Step 7.18 showed `2 of 5 pieces in Rust` on `practice-lzg`.
