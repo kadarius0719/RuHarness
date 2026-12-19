@@ -211,6 +211,8 @@ In the cockpit nothing is ever accepted automatically: not by the model, not by 
 
 The **cockpit** (the program `harness-tui`) is a full-screen view of the project inside Terminal. It does everything most people need from menus, shows the exact command behind every action on `c`, and runs the same `harness` commands underneath, so the cockpit and the command line read and write the same ledger and can be mixed.
 
+It opens on a **start screen**: where the program is on its way to Rust, and the one thing to do next, which **Space** does. Press `d` for the view of every step, drawn below (`s` goes back); `harness-tui --steps` opens there directly.
+
 ```text
 ┌ Files ────────────────┐┌ View ───────────────────────────┐┌ Chat ─────────────────────────┐
 │ Units, Features and   ││ What you selected, in detail:   ││ Ask for model work in plain   │
@@ -401,21 +403,27 @@ Each word in a sentence, with the section that explains it.
 
 ## 16. Appendix: reference
 
-**The commands** that `harness --help` lists. Every one takes `--target <folder>` (the target; it defaults to the folder you are in; `bench` takes `--suite <folder>` instead), and on a mapped project `--tool <id>` (the tool to open; `project map` takes none, it reads the whole project). `--adopt` trusts a ledger made elsewhere, once (section 3); `--json` prints machine-readable events.
+**The commands** that `harness --help` lists, in its order: the order of a migration, then the rest. Every one takes `--target <folder>` (the target; it defaults to the folder you are in; `bench` takes `--suite <folder>` instead), and on a mapped project `--tool <id>` (the tool to open; `project map` takes none, it reads the whole project). `--adopt` trusts a ledger made elsewhere, once (section 3); `--json` prints machine-readable events.
 
 | Command | What it does |
 |---|---|
+| `harness doctor` | Checks that this computer has what a migration needs, and gives the line to type for anything missing. |
+| `harness project map / accept / ask` | Maps a whole C project; accepts a program as a tool; asks a model for advice. |
 | `harness scan` · `plan` | Reads the C files and records what is in them; groups them into units in a safe order. |
-| `harness detect` · `observe` · `review` | Flags risky C patterns; asks a model to review each flag and writes the risk report; records a person's review of a flag. |
+| `harness run` | The whole plan from one command: for every unit that can move, its driver, then its Rust, one unit after another; then the check on real inputs and, with `--to <folder>`, the written-out program. `--list` shows what it would do and runs nothing. |
 | `harness gen-driver <unit>` | Asks a model for the unit's driver and tests it against the C before it may be used. |
 | `harness migrate <unit>` | Asks a model for the Rust, runs the judge, gives up to three repair turns, records the attempt; a GREEN one is accepted unless you add `--no-promote`. |
-| `harness verify <unit>` | Runs the judge on the unit's current Rust and records the verdict. `--made-elsewhere` instead of a unit: every piece whose verdict came with an adopted copy, one after another. |
 | `harness promote <unit> <attempt>` | Accepts a GREEN attempt: it becomes the unit's Rust. |
-| `harness override <unit> <folder>` | Records your own edit of the Rust as a human attempt, judged like any other; never accepted by itself. |
+| `harness verify <unit>` | Runs the judge on the unit's current Rust and records the verdict. `--made-elsewhere` instead of a unit: every piece whose verdict came with an adopted copy, one after another. |
+| `harness inputs check` | Runs the all-C program and the program with your Rust on many real inputs, and compares what the two print. |
+| `harness export` | Writes the finished Rust program into a folder of its own, which builds with `cargo build` and no C compiler. |
+| `harness build --to <folder>` | Builds both programs, the all-C one and the one with your Rust in it, for tests of your own. |
 | `harness state status` | Checks every record against the files: what is fresh, what is stale. |
 | `harness features init / save / map` | Starts or saves your features file; makes the feature map. |
-| `harness project map / accept / ask` | Maps a whole C project; accepts a program as a tool; asks a model for advice. |
-| `harness perf init / save / run / show` | Starts or saves your workloads file; measures speed; shows the results. |
+| `harness perf init / save / run / show` | Starts or saves your workloads file; measures speed; shows the results. `perf budget` and `perf accept` set how much slower than the C the Rust may be, and accept one unit as it is. |
+| `harness override <unit> <folder>` | Records your own edit of the Rust as a human attempt, judged like any other; never accepted by itself. |
+| `harness drop-try <unit>` | Sets aside an attempt that waits for an answer nobody will write. |
+| `harness detect` · `observe` · `review` | Flags risky C patterns; asks a model to review each flag and writes the risk report; records a person's review of a flag. |
 | `harness bench …` | The benchmark (section 14). |
 | `harness sync-runtime` | Refreshes the summary an AI assistant reads first (the project's `AGENTS.md`). |
 

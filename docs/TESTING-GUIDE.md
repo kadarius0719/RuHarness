@@ -5803,7 +5803,7 @@ Your numbers will not match anyone else's: they belong to your computer, on this
 harness perf --help
 ```
 
-**You should see** a first line `Time the Rust against the C on your own workloads (information only)`, and a list of commands: `run`, `init`, `save`, `show`.
+**You should see** a first line `Time the Rust against the C on your own workloads (information only)`, and a list of commands: `run`, `init`, `save`, `show`, `budget`, `accept` (and `help`).
 
 **What it means.** Your installed `harness` can measure speed.
 
