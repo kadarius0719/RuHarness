@@ -73,7 +73,8 @@ pub enum Now {
     Busy,
     /// Something must be put right before it can move: the words say what.
     NeedsAttention(String),
-    /// The judge's last check of it said no.
+    /// The judge said no at its last check: of its accepted Rust, or of
+    /// its newest try, made for today's C and test program.
     Failing,
     /// A try of `Step` waits for a hand-off answer.
     Waiting(Step),
@@ -181,7 +182,11 @@ impl Why {
             Why::MovesLast(still) => format!(
                 "it holds the program's start and moves last, but {} {} C",
                 named(still),
-                if still.len() == 1 { "stays" } else { "stay" }
+                if still.len() == 1 {
+                    "is still"
+                } else {
+                    "are still"
+                }
             ),
         }
     }
@@ -575,12 +580,22 @@ fn now_of(
             && !older_plan
             && !a.promoted
     });
+    // The judge said no to its newest try, made for today's C and test
+    // program: a run leaves it out (trying again asks for a new try, which
+    // is the person's call). A try made before either changed is old news.
+    // The cockpit's own reading does not say this: its run tries the piece
+    // again.
+    let said_no = newest_try(ledger, &records)
+        .is_some_and(|a| a.outcome == "red" && a.unit_source == unit_source && a.driver == driver);
     if let Some(start) = start {
         if let Some(a) = green {
             return Ok(Now::GreenWaits(a.id.clone()));
         }
         if !start.still_c.is_empty() || start.check_off.is_some() {
             return Ok(Now::MovesLast);
+        }
+        if said_no {
+            return Ok(Now::Failing);
         }
         return Ok(Now::Next(rust_step(!records.is_empty())));
     }
@@ -590,10 +605,31 @@ fn now_of(
     if let Some(a) = green {
         return Ok(Now::GreenWaits(a.id.clone()));
     }
+    if said_no && test_program == TestProgramState::Ready {
+        return Ok(Now::Failing);
+    }
     Ok(Now::Next(match test_program {
         TestProgramState::Ready => rust_step(!records.is_empty()),
         _ => test_step,
     }))
+}
+
+/// The newest of a unit's Rust tries, as
+/// [`status::newest_driver_attempt`] finds the newest test-program try:
+/// the one whose `attempt.json` was written last, ties broken by the
+/// larger id. Tries still waiting for an answer are not counted.
+fn newest_try<'a>(ledger: &Ledger, records: &'a [AttemptRecord]) -> Option<&'a AttemptRecord> {
+    records
+        .iter()
+        .filter(|r| r.outcome != "in-progress")
+        .max_by_key(|r| {
+            let written = std::fs::metadata(
+                attempts::attempt_dir(ledger, &r.unit, &r.id).join("attempt.json"),
+            )
+            .and_then(|m| m.modified())
+            .ok();
+            (written, r.id.clone())
+        })
 }
 
 #[cfg(test)]
@@ -768,7 +804,7 @@ mod tests {
         );
         assert_eq!(
             plan.left_out[1].why.words("u-main", None),
-            "it holds the program's start and moves last, but u-b stays C"
+            "it holds the program's start and moves last, but u-b is still C"
         );
 
         let off = "u-main cannot move yet: the whole-program check is not configured";

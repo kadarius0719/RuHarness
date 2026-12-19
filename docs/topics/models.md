@@ -42,7 +42,17 @@ Whichever provider answers, the model only ever writes two files for a unit, the
 
 ## Without Claude Code
 
-RuHarness maps, plans and judges a C program on its own. Writing the Rust needs a model, and there are three ways to reach one:
+RuHarness maps, plans and judges a C program on its own. Writing the Rust needs a model.
+
+**One command moves the whole plan:**
+
+```bash
+harness run --provider <name> --model <model>
+```
+
+It moves every piece that can move, one after another: for each, its test program when it needs one, then its Rust, judged, and accepted when the judge says yes. The piece holding the program's start goes last. A piece the judge says no to is not moved, and the run goes on to the next; at the end it names what each piece left behind needs. It stops, with exit code 1, when the model provider fails (a usage limit, a key refused, no network: the provider's own words are its last line), when another harness command holds the project, or when three pieces in a row were not moved (then run `harness doctor`). Run the same command again to go on from where it stopped. When every piece is in Rust, it goes on to the check on many real inputs, and with `--to <folder>` (and `--name <name>` when the file holding `main` is `main.c`) writes the program there, as `harness export` does. `harness run --list` says what it would do, and why it leaves any piece out, and runs nothing.
+
+There are three ways to reach a model:
 
 | Way | What you need | The two flags | What it costs you |
 |---|---|---|---|
@@ -50,7 +60,7 @@ RuHarness maps, plans and judges a C program on its own. Writing the Rust needs 
 | An API key | an Anthropic API key | `--provider anthropic --model <model>` | each call is billed to the key |
 | A providers file | a model server, such as Ollama on your own computer | `--provider <profile> --model <model>` | nothing for a local model, but small ones usually fail |
 
-The flags go on the commands that ask a model, `harness gen-driver` and `harness migrate`. `<model>` is the model's own name, as its server knows it.
+The flags go on the commands that ask a model: `harness run`, or one piece at a time, `harness gen-driver` and `harness migrate`. `<model>` is the model's own name, as its server knows it.
 
 **An API key needs no file.** Put the key in the **environment variable** (a setting your Terminal passes to the programs it starts) `ANTHROPIC_API_KEY`: `export ANTHROPIC_API_KEY=<your key>`. Then add `--provider anthropic --model <model>`. Keep the key out of the project's files.
 
@@ -78,7 +88,7 @@ Before a translation is sent, `harness migrate` guesses the size of the piece's 
 
 **Where do you stand?** Run `harness doctor`. Its line `who writes the Rust` lists every way it found: the chat, the key (never its value) and the providers file with its profiles. It contacts nothing.
 
-The hand-off (`--provider external`) always works too: you, or any program, write the answer file.
+The hand-off (`--provider external`) always works too: you, or any program, write the answer file. `harness run` then stops at each question, prints where the answer goes, and goes on when you run it again.
 
 ## Try it
 

@@ -33,6 +33,10 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// Longest prefix of a provider error body echoed in an error, in chars.
 const ERROR_BODY_MAX_CHARS: usize = 500;
 
+/// The words every error of the Anthropic adapter starts with
+/// ([`crate::providers::is_provider_failure`]).
+pub(crate) const ANTHROPIC_API: &str = "anthropic api";
+
 /// Pause before the single retry on 429/5xx.
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 
@@ -1221,6 +1225,34 @@ mod tests {
         let err = adapter.complete(&req()).unwrap_err().to_string();
         server.finish();
         assert_eq!(err, "anthropic api: http status 404");
+    }
+
+    /// A status the server refuses with, after the retry too, and no
+    /// server at all, are the provider's failures (`harness run` stops on
+    /// them); the context guard's refusal is about the request.
+    #[test]
+    fn the_providers_own_failures_are_told_apart() {
+        let server = serve(vec![
+            response(429, "Too Many Requests", "rate limited"),
+            response(429, "Too Many Requests", "rate limited"),
+        ]);
+        let adapter = adapter_for(&server.base_url, Some("k"));
+        let err = adapter.complete(&req()).unwrap_err();
+        server.finish();
+        assert!(crate::providers::is_provider_failure(&err), "{err}");
+        let server = serve_once(response(401, "Unauthorized", "invalid x-api-key"));
+        let adapter = adapter_for(&server.base_url, Some("k"));
+        let err = adapter.complete(&req()).unwrap_err();
+        server.finish();
+        assert!(crate::providers::is_provider_failure(&err), "{err}");
+        let gone = adapter_for("http://127.0.0.1:9", None);
+        let err = gone.complete(&req()).unwrap_err();
+        assert!(crate::providers::is_provider_failure(&err), "{err}");
+        let refused = Error::Invariant(format!(
+            "{}: the prompt is too long",
+            crate::providers::PROMPT_DOES_NOT_FIT
+        ));
+        assert!(!crate::providers::is_provider_failure(&refused));
     }
 
     #[test]

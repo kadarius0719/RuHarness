@@ -123,6 +123,7 @@ The screen and the command line use different words for the same things:
 | the test program | the driver: `harness gen-driver <UNIT>` asks a model for it |
 | the Rust | `harness migrate <UNIT>` asks a model for it, judges it, accepts it when green |
 | Accept | `harness promote <UNIT> <ATTEMPT>`, for a green try not accepted yet |
+| Run the plan | `harness run`: every piece that can move, one after another (`--list` says which, and runs nothing) |
 | Re-check | `harness verify <UNIT>` |
 | the check on real inputs | `harness inputs check` |
 | Write the Rust program | `harness export --to <folder>` |

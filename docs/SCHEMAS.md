@@ -1636,6 +1636,7 @@ bump the version. Every value is the ledger's own, verbatim.
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
 | `no-program-start` | `files` (the files the map says define `main`; empty when it does not say), `words` — `harness plan` and `state status`, once, when no piece holds the program's start (added 2026-12-14) |
 | `whole-program-trial` | `id`, `flags`, `by`, `tried`, `runs [{sample, ended, exit, stdout_bytes, stderr_first_line}]`, `on`, `changed`, … — `project accept`'s trial of how the program is run ("`harness project accept`"; added 2026-12-14) |
+| `run-piece`, `run-result`, `run-end` | `harness run`'s turns and its end ("The whole plan from one command: `harness run`"; added 2026-12-18) |
 | `error` | `kind` (`locked` / `stale` / `awaiting` / `interrupted` / `answer-unused` / `answer-refused` / `harness`), `message`, `holder` (locked only) |
 
 The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
@@ -4484,3 +4485,78 @@ harness knows the target is a program, one line (`plan: …`, after the executio
 **Events** (`--json`): every line as a `message`; `scan-missed` (`file`, `functions`) per file
 with a gap; `no-program-start` (`files`, `words`: the line after `plan: ` or `status: `). Added
 kinds: the stream stays v1.
+
+# The whole plan from one command: `harness run` (2026-12-18; additive)
+
+```
+harness run [--target … | --tool …] [--provider <name>] [--model <model>] [--allow-unsandboxed]
+            [--to <dir>] [--name <name>] [--list] [--json] [--adopt]
+```
+
+Moves every piece the plan can move now, one after another, by calling the commands that exist:
+for each, its test program when it needs one (`gen-driver`, with `--promote` when the one in
+place is out of date and `--retry` when a finished try of it exists), then its Rust (`migrate`,
+which judges it, checks it again in place and accepts it when green; `--retry` when a finished
+try exists). `--provider` and `--model` are given to every step, as the cockpit gives them; the
+tries are ordinary ones (no `--requester`). The run holds no lock and keeps no state of its own:
+each step takes the writer lock and lets it go, and running the same command again goes on from
+what the project's records say.
+
+**Which pieces, in which order** (`harness_core::plan_run`, the one rule: `harness plan`'s
+closing line and the cockpit's "Run the plan" read it too). In the plan's execution order, a run
+takes a piece that is still C, can move (`cannot_move` empty), is not set aside (`status =
+"blocked"`), does not stay C (no test program can check it), is not failing, and has no green
+try waiting for Accept. Unlike the cockpit's run it also takes a piece whose try waits for a
+hand-off answer. The piece holding `main` comes last, and only when every other piece still C is
+one the run takes and the whole-program check is configured; when its turn comes, it is read
+again, and left for later (`run-result` `left-for-later`) unless every other piece is in Rust.
+"Failing" is the judge's no at the last check: of accepted Rust at a re-check, or of the newest
+Rust try made for today's C and test program — a run leaves such a piece out (trying again is
+the person's call, with `migrate <UNIT> --retry`); the cockpit's run tries it again.
+
+Each piece left out is named with its reason, one line each (`run: left out: <UNIT> — <why>`):
+stays C; set aside; another harness command is working on it; cannot move (the plan's own
+sentence); needs attention first (the status line's words); the judge said no at its last check
+(with the `--retry` command); a try passed and waits (with the `promote <UNIT> <ATTEMPT>`
+command); the piece holding `main` while others are still C.
+
+**How a piece ends.** Moved: in Rust and accepted (`migrate` ended 0 and the plan says
+`verified` or `merged`). Not moved, and the run goes on, when a step ends 10 (the judge said
+no; the model answered it cannot do it — its reason quoted; a reply cut short or out of layout)
+or refuses (its first line). The run stops with exit 1 when a step waits for a hand-off answer
+(the step's own waiting lines, then `run: … waits for an answer — write it as the lines above
+say, then run the same command again: <the command>`), the project is locked, its records are
+stale, the run is interrupted, the model provider fails (`harness_llm::providers::
+is_provider_failure`: an error status after the retry — a rate or usage limit, a sign-in or key
+refused, the server down — or no answer at all; the provider's own words are the error line), or
+three pieces in a row were not moved (`run harness doctor`). Facts that no longer describe the
+C, or no plan, are refused before anything runs.
+
+**After the last piece.** When every piece is in Rust (at the end of a run, or at its start), the
+run goes on to `harness inputs check` with no flags (`inputs::cmd_check`; passed over, with a
+line saying so, when its report is up to date — `inputs_check::State::Fresh` — and agrees). A
+difference ends the run with the check's own lines, then `run: the check on many real inputs
+found a difference (the lines above say where): the program is not written`, and exit 10. When
+it agrees and `--to <dir>` was given or an earlier export is on record (`<ledger>/export.json`),
+the program is written by `export::cmd_export` with `--to` and `--name` as given (export's own
+lines, refusals and exit); without either, the run ends naming the command
+(`harness export --to <folder>`, with `--name` when given).
+
+**Exit.** 0 when every piece taken is in Rust and accepted (or nothing was taken), and the check
+and the export, when they ran, agreed; 10 at the end when a piece was not moved, or the check or
+the export found a difference; 1 when the run stopped; 2 for usage. `--list` prints what it
+would do and the pieces left out, runs nothing, and exits 0.
+
+**Lines.** Every line starts `run:`; the steps' own lines are printed between them, unchanged.
+The words are the cockpit's (piece, test program, the Rust, accepted). Durations are spoken
+(`12 s`, `4 min 12 s`, `1 h 12 min`).
+
+**Events** (`--json`), added kinds, the stream stays v1:
+
+| `k` | fields |
+|---|---|
+| `run-piece` | `unit`, `index` (1-based), `of`, `step` (`test-program` / `rust`: its first step) — a piece's turn begins |
+| `run-result` | `unit`, `result` (`moved` / `not-moved` / `left-for-later`), `why` (not when moved), `seconds` — a piece's turn ended |
+| `run-end` | `moved` and `not_moved` (unit ids), `left_out [{unit, why}]`, `stopped` (`waiting` / `locked` / `stale` / `provider` / `interrupted` / `not-moved-in-a-row`; absent at the end), `seconds` |
+
+A stop is followed by the usual `error` event of the step's typed error (`awaiting`, `locked`, …).

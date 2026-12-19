@@ -127,6 +127,18 @@ pub(crate) fn is_context_error(e: &Error) -> bool {
         if m.starts_with(PROMPT_DOES_NOT_FIT) || m.starts_with(PROMPT_TRUNCATED))
 }
 
+/// True when `e` is the model provider's own failure, whatever was asked:
+/// an error status from the server (a rate or usage limit, a sign-in or key
+/// refused, the server down) or no answer at all (the network, a timeout).
+/// Each adapter starts these words with its own name; a refusal about the
+/// request itself ([`is_context_error`]) is not one. `harness run` stops on
+/// it, with the provider's own words, rather than call the piece not moved.
+pub fn is_provider_failure(e: &Error) -> bool {
+    matches!(e, Error::Invariant(m)
+        if m.starts_with(crate::adapters::ANTHROPIC_API)
+            || m.starts_with(crate::openai_compat::API))
+}
+
 /// THE way a completion is requested — by the triage pass and the executor
 /// alike — so both get the same two context guards (docs/SCHEMAS.md
 /// "Provider profiles"):

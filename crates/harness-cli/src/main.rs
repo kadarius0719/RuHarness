@@ -22,6 +22,7 @@ mod promote;
 mod reply_size;
 mod report;
 mod revise;
+mod run;
 mod speed;
 
 use anyhow::{bail, Context, Result};
@@ -124,6 +125,7 @@ impl Cmd {
             | Cmd::Override { target, .. }
             | Cmd::Promote { target, .. }
             | Cmd::GenDriver { target, .. }
+            | Cmd::Run { target, .. }
             | Cmd::DropTry { target, .. }
             | Cmd::SyncRuntime { target, .. } => project(&target.target),
             Cmd::Features { cmd } => match cmd {
@@ -173,6 +175,7 @@ impl Cmd {
             | Cmd::Override { target, .. }
             | Cmd::Promote { target, .. }
             | Cmd::GenDriver { target, .. }
+            | Cmd::Run { target, .. }
             | Cmd::DropTry { target, .. }
             | Cmd::SyncRuntime { target, .. } => target,
             Cmd::Features { cmd } => match cmd {
@@ -481,6 +484,41 @@ enum Cmd {
     Bench {
         #[command(subcommand)]
         cmd: bench::BenchCmd,
+    },
+    /// Move every piece the plan can move now, one after another: for each,
+    /// its test program when it needs one (`gen-driver`), then its Rust
+    /// (`migrate`, which judges it and accepts it when green). A piece the
+    /// judge says no to is not moved and the run goes on; it stops when a
+    /// step waits for a hand-off answer, the project is locked or out of
+    /// date, the model provider fails, or three pieces in a row are not
+    /// moved. Once every piece is in Rust: the check on many real inputs,
+    /// then the program written when a folder is given (`--to`) or an
+    /// earlier export is on record. Run it again to go on from where it
+    /// stopped
+    Run {
+        #[command(flatten)]
+        target: TargetArg,
+        /// Provider profile override, given to each step
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model override, given to each step
+        #[arg(long)]
+        model: Option<String>,
+        /// Run target/model-derived code even though no sandbox is available
+        #[arg(long)]
+        allow_unsandboxed: bool,
+        /// Say which pieces it would move, in order, and which it leaves
+        /// out and why; run nothing
+        #[arg(long)]
+        list: bool,
+        /// Once every piece is in Rust and the check on many real inputs
+        /// agrees, write the program into this folder (as `harness export
+        /// --to`); without it, the folder of an earlier export, if any
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
+        /// The program's name for that (as `harness export --name`)
+        #[arg(long)]
+        name: Option<String>,
     },
     /// Generate a unit's differential driver through the configured LLM
     /// provider and self-validate it against the original C
@@ -1145,6 +1183,23 @@ fn run(cmd: Cmd) -> Result<u8> {
             target,
         } => drop_try::cmd_drop_try(unit, attempt, target),
         Cmd::Bench { cmd } => bench::run(cmd),
+        Cmd::Run {
+            target,
+            provider,
+            model,
+            allow_unsandboxed,
+            list,
+            to,
+            name,
+        } => run::cmd_run(run::RunArgs {
+            target,
+            provider,
+            model,
+            allow_unsandboxed,
+            list,
+            to,
+            name,
+        }),
         Cmd::GenDriver {
             unit,
             target,
@@ -1405,10 +1460,11 @@ fn cmd_plan(target: TargetArg) -> Result<u8> {
 }
 
 /// The next step after `plan`, by the plan run's one rule
-/// ([`harness_core::plan_run`]): the first piece a run takes, with the step
-/// it needs — never a piece a run leaves out (set aside, staying C, a green
-/// try waiting); when it takes none, the first piece left out and why.
-/// `None` when every piece is in Rust.
+/// ([`harness_core::plan_run`]): `harness run` for every piece a run takes,
+/// then the first of them alone, with the step it needs — never a piece a
+/// run leaves out (set aside, staying C, a green try waiting); when it
+/// takes none, the first piece left out and why. `None` when every piece
+/// is in Rust.
 fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan, facts: &Facts) -> Option<String> {
     use harness_core::plan_run::{self, Step};
     let pieces = plan_run::pieces_now(ctx, &Ledger::of(ctx), plan_doc, facts).ok()?;
@@ -1423,21 +1479,20 @@ fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan, facts: &Facts) -> Option
         ));
     };
     let id = &first.id;
-    // The piece holding the program's start has no test program to write:
-    // it is judged as the whole program (`gen-driver` refuses it).
-    Some(match first.step {
-        Step::Start { .. } => format!(
-            "translate the last piece, which holds the program's start (it is judged as the \
-             whole program, so it needs no test program): `{}`",
-            model_hint(ctx, &format!("migrate {id}"))
+    let all = model_hint(ctx, "run");
+    let alone = run::one_piece(ctx, id, &first.step);
+    Some(match (run.taken.len(), first.step) {
+        // The piece holding the program's start has no test program to
+        // write: it is judged as the whole program (`gen-driver` refuses it).
+        (1, Step::Start { .. }) => format!(
+            "move the last piece, which holds the program's start (it is judged as the whole \
+             program, so it needs no test program): `{all}`, or alone: `{alone}`"
         ),
-        Step::TestProgram { .. } => format!(
-            "make the first piece's test program: `{}`",
-            model_hint(ctx, &format!("gen-driver {id}"))
-        ),
-        Step::Rust { .. } => format!(
-            "translate the first piece not yet verified: `{}`",
-            model_hint(ctx, &format!("migrate {id}"))
+        (1, _) => format!("move {id}: `{all}`, or alone: `{alone}`"),
+        (n, step) => format!(
+            "move the {n} pieces that can move, one after another: `{all}`; or one at a time, \
+             starting with {id}'s {}: `{alone}`",
+            step.words().trim_start_matches("its ")
         ),
     })
 }

@@ -1912,10 +1912,10 @@ plan: unit u-encode: added (pending)
 plan: unit u-version: added (pending)
 plan: unit u-lzg: added (pending)
 plan: execution order: u-checksum -> u-decode -> u-encode -> u-version -> u-lzg
-plan: next, make the first piece's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
+plan: next, move the 5 pieces that can move, one after another: `harness run --target targets/lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
 ```
 
-The last line suggests the next step for the first unit; this guide does it in Part 3.
+The last line suggests the next step: every piece in one run (`harness run`), or the first piece alone; this guide does the first piece by hand in Part 3, to show each step.
 
 **Run.** Run the planner again, to see that the plan is stable.
 
@@ -1928,7 +1928,7 @@ harness plan --target targets/lzg
 ```text
 plan: no changes (5 units)
 plan: execution order: u-checksum -> u-decode -> u-encode -> u-version -> u-lzg
-plan: next, make the first piece's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
+plan: next, move the 5 pieces that can move, one after another: `harness run --target targets/lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --target targets/lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The harness wrote `migration/plan.toml`, with one unit for each `.c` file that defines at least one public function. The last line's "differential driver" is the test program of Part 3, whose output is compared between the C and the Rust. Every unit starts as `pending`. The order is a safe order, not a to-do list: Step 2.6 shows which units can actually move.
@@ -6660,7 +6660,7 @@ plan: unit u-encode: added (pending)
 plan: unit u-version: added (pending)
 plan: unit u-lzg: added (pending)
 plan: execution order: u-checksum -> u-encode -> u-version -> u-lzg
-plan: next, make the first piece's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
+plan: next, move the 4 pieces that can move, one after another: `harness run --tool t-lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The harness read the tool's C and cut it into four units, as Part 2 did for `targets/lzg`. There is no `u-decode`: the compressor does not use the decoder. This part takes `u-version`, the smallest unit, instead of the suggested `u-checksum`.
@@ -7157,7 +7157,7 @@ harness plan --tool t-lzg
 ```text
 plan: unit u-version: source changed (hash updated)
 plan: execution order: u-checksum -> u-encode -> u-version -> u-lzg
-plan: next, make the first piece's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
+plan: next, move the 4 pieces that can move, one after another: `harness run --tool t-lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The plan records `u-version`'s new fingerprint ("hash"): its C is now the C of today.

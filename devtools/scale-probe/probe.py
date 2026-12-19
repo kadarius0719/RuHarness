@@ -26,6 +26,13 @@ How to run it (from the repository's top folder)
     --no-main      do not migrate the piece holding `main` nor export
     --seed S       the generator's seed (default 1); same N and seed, same project
     --summary-only print the summary of an earlier run's results and stop
+    --with-run     move the pieces with `harness run` in place of the script's
+                   own loop: run it, answer every question it left waiting,
+                   run it again, until it ends; it goes on by itself to the
+                   check on many real inputs and the export (`--to`)
+
+    Both ways end by writing DIR/accepted.txt, the pieces in Rust and
+    accepted, one per line, so two runs can be compared.
 
     The adoption file (which folders this computer trusts) is kept inside DIR,
     never in the home folder. The sandbox stays on: the script never passes
@@ -727,6 +734,10 @@ def journey(args):
     if args.max_pieces is not None:
         pieces = pieces[:args.max_pieces]
 
+    if args.with_run:
+        with_run(runner, outdir, fn_of_unit, main_unit, roots, t0)
+        return
+
     for idx, uid in enumerate(pieces, start=1):
         f = fn_of_unit[uid]
         common = ["--tool", TOOL, "--provider", "external", "--model", MODEL]
@@ -771,6 +782,78 @@ def journey(args):
             fh.write(out + "\n--- stderr ---\n" + err)
         if code != 0:
             die(runner, step, code, out, err)
+    write_accepted(runner, outdir)
+    print("probe: the journey ended in %.0f s" % (time.monotonic() - t0), flush=True)
+
+
+def write_accepted(runner, outdir):
+    """DIR/accepted.txt: the pieces in Rust and accepted, as the plan says."""
+    plan = read_plan(runner.proj)
+    done = sorted(u["id"] for u in plan.get("unit", [])
+                  if u.get("status") in ("verified", "merged"))
+    with open(os.path.join(outdir, "accepted.txt"), "w") as fh:
+        fh.write("".join(u + "\n" for u in done))
+    runner.record({"step": "accepted", "count": len(done)})
+    print("probe: %d pieces in Rust and accepted (accepted.txt)" % len(done), flush=True)
+
+
+def answer_waiting(runner, fn_of_unit, main_unit, roots):
+    """Answer every request of the tool's pieces that has no answer yet;
+    how many were answered."""
+    base = os.path.join(runner.proj, "migration", "tools", TOOL, "units")
+    n = 0
+    for uid in sorted(os.listdir(base)):
+        for sub in ("driver-traces", "traces"):
+            d = os.path.join(base, uid, sub)
+            if not os.path.isdir(d):
+                continue
+            for name in sorted(os.listdir(d)):
+                if not name.endswith(".request.json"):
+                    continue
+                resp = os.path.join(d, name[:-len(".request.json")] + ".response.json")
+                if os.path.exists(resp):
+                    continue
+                if sub == "driver-traces":
+                    text = driver_reply(c_driver(fn_of_unit[uid]))
+                elif uid == main_unit:
+                    text = rust_reply(rust_main_logic(roots), rust_main_ffi(roots))
+                else:
+                    f = fn_of_unit[uid]
+                    text = rust_reply(rust_logic(f), rust_ffi(f))
+                with open(resp, "w") as fh:
+                    json.dump({"text": text, "input_tokens": 0, "output_tokens": 0,
+                               "stop_reason": "end_turn"}, fh)
+                n += 1
+    return n
+
+
+def with_run(runner, outdir, fn_of_unit, main_unit, roots, t0):
+    """Every piece, the check on many real inputs and the export by
+    `harness run`: run it; when it stops to wait, answer and run it again."""
+    cmd = ["run", "--tool", TOOL, "--provider", "external", "--model", MODEL,
+           "--name", "probe", "--to", os.path.join(outdir, "export")]
+    started = time.monotonic()
+    runs = 0
+    log = open(os.path.join(outdir, "run.out.txt"), "w")
+    while True:
+        runs += 1
+        code, out, err, secs = runner.run("run", cmd)
+        log.write("=== run %d: exit %s in %.1f s\n%s\n--- stderr ---\n%s\n" % (runs, code, secs, out, err))
+        log.flush()
+        if code == 1 and ": waits for an answer — " in out:
+            if answer_waiting(runner, fn_of_unit, main_unit, roots) == 0:
+                die(runner, "run (it waits, but no question is left to answer)", code, out, err)
+            if runs % 10 == 0:
+                print("probe: harness run, %d runs so far, %.0f s" % (runs, time.monotonic() - started),
+                      flush=True)
+            continue
+        if code != 0:
+            die(runner, "run", code, out, err)
+        break
+    took = time.monotonic() - started
+    runner.record({"step": "with-run", "runs": runs, "seconds": round(took, 3)})
+    print("probe: harness run ended after %d runs in %.0f s" % (runs, took), flush=True)
+    write_accepted(runner, outdir)
     print("probe: the journey ended in %.0f s" % (time.monotonic() - t0), flush=True)
 
 
@@ -891,7 +974,10 @@ def main():
     ap.add_argument("--max-pieces", type=int)
     ap.add_argument("--no-main", action="store_true")
     ap.add_argument("--summary-only", action="store_true")
+    ap.add_argument("--with-run", action="store_true")
     args = ap.parse_args()
+    if args.with_run and (args.max_pieces is not None or args.no_main):
+        ap.error("--with-run moves every piece: it takes neither --max-pieces nor --no-main")
     if not args.summary_only:
         if not args.harness:
             ap.error("--harness is needed")

@@ -29,8 +29,9 @@ use harness_core::traits::{CompletionRequest, CompletionResponse, ProviderAdapte
 use serde_json::Value;
 use std::time::Duration;
 
-/// Prefix of every error this adapter produces.
-const API: &str = "openai-compat api";
+/// Prefix of every error this adapter produces
+/// ([`crate::providers::is_provider_failure`]).
+pub(crate) const API: &str = "openai-compat api";
 
 /// Closed value set of the profile's `max_tokens_field` (docs/SCHEMAS.md);
 /// the first entry is the default. Only these names can ever become a

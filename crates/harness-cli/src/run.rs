@@ -1,0 +1,729 @@
+//! `harness run`: the whole plan from one command. Every piece a run takes
+//! ([`harness_core::plan_run`], the rule the cockpit's "Run the plan"
+//! follows) goes through its steps in turn, by calling the commands that
+//! exist: its test program (`harness gen-driver`, with the flags the
+//! cockpit gives it), then its Rust (`harness migrate`, which judges it,
+//! checks it again in place and accepts it when green). The run itself
+//! holds no lock and keeps no state: each step takes the ledger's lock and
+//! lets it go, and running the command again goes on from what the
+//! project's records say.
+
+use anyhow::{Context, Result};
+use harness_core::attempts::{self, AttemptRecord};
+use harness_core::ledger::Ledger;
+use harness_core::plan_run::{self, Step, Taken};
+use harness_core::{Error, Facts, Plan, TargetContext};
+use serde::Serialize;
+use std::time::{Duration, Instant};
+
+use crate::{gen_driver, out, report, TargetArg, EXIT_ORACLE_RED};
+
+/// How many pieces in a row may end not moved before the run stops: past
+/// that, the setup is the likelier cause than the pieces.
+const NOT_MOVED_IN_A_ROW: usize = 3;
+
+/// Arguments of `harness run`.
+pub struct RunArgs {
+    pub target: TargetArg,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub allow_unsandboxed: bool,
+    pub list: bool,
+    /// Where to write the program once every check agrees (`export --to`).
+    pub to: Option<std::path::PathBuf>,
+    /// The program's name for that (`export --name`).
+    pub name: Option<String>,
+}
+
+/// How one step ended.
+enum Ended {
+    /// It did what it is for.
+    Done,
+    /// The piece was not moved: why, in a sentence.
+    NotMoved(String),
+    /// The run stops here, for a reason that is not the piece's: what to
+    /// say, its kind for a script, and the step's own error.
+    Stop(String, &'static str, anyhow::Error),
+}
+
+/// `run-piece`: a piece's turn begins.
+#[derive(Serialize)]
+struct PieceEvent<'a> {
+    k: &'static str,
+    unit: &'a str,
+    index: usize,
+    of: usize,
+    /// `test-program` or `rust`: the first step it takes.
+    step: &'static str,
+}
+
+/// `run-result`: a piece's turn ended.
+#[derive(Serialize)]
+struct ResultEvent<'a> {
+    k: &'static str,
+    unit: &'a str,
+    /// `moved` (in Rust and accepted), `not-moved`, or `left-for-later`
+    /// (the piece holding `main` when another piece is still C).
+    result: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<&'a str>,
+    seconds: u64,
+}
+
+/// `run-end`: the run is over, at its end or stopped.
+#[derive(Serialize)]
+struct EndEvent<'a> {
+    k: &'static str,
+    moved: &'a [String],
+    not_moved: &'a [String],
+    left_out: Vec<LeftOutEvent>,
+    /// Why it stopped before its end: `waiting`, `locked`, `stale`,
+    /// `provider`, `interrupted`, `not-moved-in-a-row`; absent at its end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stopped: Option<&'static str>,
+    seconds: u64,
+}
+
+#[derive(Serialize)]
+struct LeftOutEvent {
+    unit: String,
+    why: String,
+}
+
+/// The step's kind for a `run-piece` event.
+fn step_kind(step: &Step) -> &'static str {
+    match step {
+        Step::TestProgram { .. } => "test-program",
+        Step::Rust { .. } | Step::Start { .. } => "rust",
+    }
+}
+
+/// A duration as a person says it: `12 s`, `4 min 12 s`, `1 h 12 min`.
+pub(crate) fn spoken(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min {} s", s / 60, s % 60),
+        _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// "1 piece", "3 pieces".
+fn pieces(n: usize) -> String {
+    format!("{n} piece{}", if n == 1 { "" } else { "s" })
+}
+
+/// The project as a run reads it: the target, its ledger, plan and facts,
+/// refused up front when the facts no longer describe the C (the steps
+/// would each refuse it).
+fn read(target: &TargetArg) -> Result<(TargetContext, Ledger, Plan, Facts)> {
+    let ctx = target.load()?;
+    let ledger = Ledger::of(&ctx);
+    let plan_path = ledger.plan_path();
+    if !plan_path.exists() {
+        anyhow::bail!(
+            "there is no plan yet: run `{}`, then `{}`",
+            crate::hint(&ctx, "scan"),
+            crate::hint(&ctx, "plan")
+        );
+    }
+    let plan = Plan::load(&plan_path)?;
+    plan.execution_order()
+        .context("plan.toml is structurally invalid; fix it first")?;
+    let facts = crate::load_facts(&ctx, &ledger)?;
+    let stale = crate::stale_fact_files(&ctx, &facts);
+    if stale > 0 {
+        return Err(crate::facts_stale(&ctx, stale).into());
+    }
+    Ok((ctx, ledger, plan, facts))
+}
+
+/// Who answers, as a step would resolve it (flag, then the stage's
+/// section, then `[llm]`): `external, model m`.
+fn who(ctx: &TargetContext, args: &RunArgs) -> String {
+    let llm = &ctx.config.llm;
+    let resolve = |stage: Option<&harness_core::config::MigrateSection>| {
+        let provider = args
+            .provider
+            .clone()
+            .or_else(|| stage.and_then(|s| s.provider.clone()))
+            .unwrap_or_else(|| llm.provider.clone());
+        let model = args
+            .model
+            .clone()
+            .or_else(|| stage.and_then(|s| s.model.clone()))
+            .unwrap_or_else(|| llm.model.clone());
+        format!(
+            "{}, model {}",
+            harness_core::text::safe_line(&provider),
+            harness_core::text::safe_line(&model)
+        )
+    };
+    let rust = resolve(llm.migrate.as_ref());
+    let tests = resolve(llm.driver.as_ref());
+    if rust == tests {
+        rust
+    } else {
+        format!("{rust} (test programs: {tests})")
+    }
+}
+
+/// This run's command line, as the person typed it (without `--json`):
+/// what they run again to go on.
+fn again() -> String {
+    let words: Vec<String> = report::args()
+        .iter()
+        .map(|a| report::shell_quote(a))
+        .collect();
+    format!("harness {}", words.join(" "))
+}
+
+/// The one-piece command for `step` of `id`, with the model flags the
+/// person fills in.
+pub(crate) fn one_piece(ctx: &TargetContext, id: &str, step: &Step) -> String {
+    match step {
+        Step::TestProgram { .. } => crate::model_hint(ctx, &format!("gen-driver {id}")),
+        Step::Rust { .. } | Step::Start { .. } => crate::model_hint(ctx, &format!("migrate {id}")),
+    }
+}
+
+/// The lines saying what the run leaves out, one per piece.
+fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String> {
+    left.iter()
+        .map(|l| {
+            format!(
+                "run: left out: {} — {}",
+                l.id,
+                l.why.words(&l.id, ctx.tool.as_deref())
+            )
+        })
+        .collect()
+}
+
+/// What a taken piece will go through, for `--list`.
+fn list_words(t: &Taken) -> String {
+    let what = match t.step {
+        Step::TestProgram { again: true, .. } => {
+            "a new test program (the one in place is out of date), then its Rust"
+        }
+        Step::TestProgram { .. } => "its test program, then its Rust",
+        Step::Rust { .. } => "its Rust",
+        Step::Start { .. } => "its Rust, judged as the whole program",
+    };
+    if t.waiting {
+        format!("{what} (a try waits for its answer)")
+    } else {
+        what.to_string()
+    }
+}
+
+/// `harness run`.
+pub fn cmd_run(args: RunArgs) -> Result<u8> {
+    let started = Instant::now();
+    let (ctx, ledger, plan, facts) = read(&args.target)?;
+    let tool = ctx.tool.as_deref();
+    let pieces_now = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
+    let rp = plan_run::plan_run(&pieces_now, true);
+    let n = rp.taken.len();
+    let left_events = || {
+        rp.left_out
+            .iter()
+            .map(|l| LeftOutEvent {
+                unit: l.id.clone(),
+                why: l.why.words(&l.id, tool),
+            })
+            .collect::<Vec<_>>()
+    };
+    if args.list {
+        if n == 0 {
+            out("run: nothing to move now".into());
+        } else {
+            out(format!(
+                "run: would move {}, one after another, with {}:",
+                pieces(n),
+                who(&ctx, &args)
+            ));
+            for (i, t) in rp.taken.iter().enumerate() {
+                out(format!("run:   {}. {} — {}", i + 1, t.id, list_words(t)));
+            }
+        }
+        for line in left_out_lines(&ctx, &rp.left_out) {
+            out(line);
+        }
+        if n == 0 && rp.left_out.is_empty() {
+            out("run: every piece is in Rust and accepted".into());
+        }
+        out("run: nothing was run (--list)".into());
+        return Ok(0);
+    }
+    crate::require_sandbox(args.allow_unsandboxed, "harness run")?;
+    if n == 0 {
+        if rp.left_out.is_empty() {
+            out("run: every piece is in Rust and accepted — nothing to move".into());
+            return finish(&ctx, &ledger, &args);
+        }
+        out("run: nothing to move now".into());
+        for line in left_out_lines(&ctx, &rp.left_out) {
+            out(line);
+        }
+        report::event(&EndEvent {
+            k: "run-end",
+            moved: &[],
+            not_moved: &[],
+            left_out: left_events(),
+            stopped: None,
+            seconds: started.elapsed().as_secs(),
+        });
+        return Ok(0);
+    }
+    out(format!(
+        "run: {} to move, one after another, with {}",
+        pieces(n),
+        who(&ctx, &args)
+    ));
+    out("run: Ctrl-C stops it; run the same command again to go on from there".into());
+    for line in left_out_lines(&ctx, &rp.left_out) {
+        out(line);
+    }
+
+    let mut moved: Vec<String> = Vec::new();
+    let mut not_moved: Vec<String> = Vec::new();
+    let mut in_a_row = 0usize;
+    let end = |moved: &[String], not_moved: &[String], stopped: Option<&'static str>| {
+        report::event(&EndEvent {
+            k: "run-end",
+            moved,
+            not_moved,
+            left_out: left_events(),
+            stopped,
+            seconds: started.elapsed().as_secs(),
+        });
+    };
+    for (i, t) in rp.taken.iter().enumerate() {
+        let at = format!("run: piece {} of {n}, {}", i + 1, t.id);
+        let piece_started = Instant::now();
+        // The piece holding `main` moves only once every other piece is in
+        // Rust: read again when its turn comes.
+        let step = if matches!(t.step, Step::Start { .. }) {
+            match start_step(&args.target, &t.id)? {
+                Ok(step) => step,
+                Err(why) => {
+                    out(format!("{at}: left for later — {why}"));
+                    report::event(&ResultEvent {
+                        k: "run-result",
+                        unit: &t.id,
+                        result: "left-for-later",
+                        why: Some(&why),
+                        seconds: piece_started.elapsed().as_secs(),
+                    });
+                    continue;
+                }
+            }
+        } else {
+            t.step
+        };
+        report::event(&PieceEvent {
+            k: "run-piece",
+            unit: &t.id,
+            index: i + 1,
+            of: n,
+            step: step_kind(&step),
+        });
+        let mut ended = Ended::Done;
+        if let Step::TestProgram { again, .. } = step {
+            out(format!("{at}: its test program"));
+            ended = test_program(&args, &ledger, &t.id, again);
+        }
+        if matches!(ended, Ended::Done) {
+            out(format!("{at}: its Rust"));
+            ended = rust(&args, &t.id);
+        }
+        let took = spoken(piece_started.elapsed());
+        match ended {
+            Ended::Done => {
+                in_a_row = 0;
+                moved.push(t.id.clone());
+                out(format!("{at}: in Rust and accepted ({took})"));
+                report::event(&ResultEvent {
+                    k: "run-result",
+                    unit: &t.id,
+                    result: "moved",
+                    why: None,
+                    seconds: piece_started.elapsed().as_secs(),
+                });
+            }
+            Ended::NotMoved(why) => {
+                in_a_row += 1;
+                not_moved.push(t.id.clone());
+                out(format!("{at}: not moved — {why} ({took})"));
+                report::event(&ResultEvent {
+                    k: "run-result",
+                    unit: &t.id,
+                    result: "not-moved",
+                    why: Some(&why),
+                    seconds: piece_started.elapsed().as_secs(),
+                });
+                if in_a_row == NOT_MOVED_IN_A_ROW {
+                    out(format!(
+                        "run: stopped after {NOT_MOVED_IN_A_ROW} pieces in a row were not moved"
+                    ));
+                    end(&moved, &not_moved, Some("not-moved-in-a-row"));
+                    anyhow::bail!(
+                        "when one piece after another is not moved, the setup is the likelier \
+                         cause: run `{}`",
+                        crate::hint(&ctx, "doctor")
+                    );
+                }
+            }
+            Ended::Stop(words, kind, e) => {
+                out(format!("{at}: {words}"));
+                end(&moved, &not_moved, Some(kind));
+                return Err(e);
+            }
+        }
+    }
+    let total = spoken(started.elapsed());
+    out(if not_moved.is_empty() && moved.len() == n {
+        format!("run: done in {total}: {} moved", pieces(n))
+    } else if not_moved.is_empty() {
+        format!(
+            "run: done in {total}: {} of {} moved",
+            moved.len(),
+            pieces(n)
+        )
+    } else {
+        format!(
+            "run: done in {total}: {} of {} moved; not moved: {}",
+            moved.len(),
+            pieces(n),
+            plan_run::named(&not_moved)
+        )
+    });
+    end(&moved, &not_moved, None);
+    // What comes next, from the records as the run leaves them.
+    let (ctx, ledger, plan, facts) = read(&args.target)?;
+    let after = plan_run::plan_run(&plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?, true);
+    if after.taken.is_empty() && after.left_out.is_empty() {
+        return finish(&ctx, &ledger, &args);
+    } else {
+        for id in &not_moved {
+            if let Some(line) = needs_line(&ctx, &after, id) {
+                out(line);
+            }
+        }
+    }
+    Ok(if not_moved.is_empty() {
+        0
+    } else {
+        EXIT_ORACLE_RED
+    })
+}
+
+/// Every piece is in Rust: the check on many real inputs (`harness inputs
+/// check`, as typed with no flags; passed over when its report is up to
+/// date and agrees), then, when a folder was given or an earlier export is
+/// on record, the program written by `harness export`; else the command
+/// that writes it. A difference ends it with the check's own lines and 10.
+fn finish(ctx: &TargetContext, ledger: &Ledger, args: &RunArgs) -> Result<u8> {
+    use harness_core::inputs_check as ic;
+    let report = ic::load(ledger);
+    let agrees_now = report.as_ref().is_some_and(|r| r.agrees())
+        && ic::state(report.as_ref(), &ic::pieces_now(ctx)) == ic::State::Fresh;
+    if agrees_now {
+        out("run: every piece is in Rust, and the check on many real inputs agrees already".into());
+    } else {
+        out("run: every piece is in Rust — now the check on many real inputs".into());
+        let code = crate::inputs::cmd_check(args.target.clone(), args.allow_unsandboxed, None)?;
+        if code != 0 {
+            out(
+                "run: the check on many real inputs found a difference (the lines above say \
+                 where): the program is not written"
+                    .into(),
+            );
+            return Ok(code);
+        }
+    }
+    if args.to.is_none() && harness_core::export::load_record(ledger).is_none() {
+        let name = args
+            .name
+            .as_deref()
+            .map(|n| format!(" --name {}", report::shell_quote(n)))
+            .unwrap_or_default();
+        out(format!(
+            "run: every check agrees — next, write the program: `{}`",
+            crate::hint(ctx, &format!("export --to <folder>{name}"))
+        ));
+        return Ok(0);
+    }
+    out("run: every check agrees — now the program is written".into());
+    crate::export::cmd_export(
+        args.target.clone(),
+        args.to.as_deref(),
+        args.name.as_deref(),
+        args.allow_unsandboxed,
+    )
+}
+
+/// What a piece not moved needs next, from the records as the run left
+/// them: its reason when a run leaves it out now, else the command that
+/// tries its step again.
+fn needs_line(ctx: &TargetContext, after: &plan_run::RunPlan, id: &str) -> Option<String> {
+    if let Some(l) = after.left_out.iter().find(|l| l.id == id) {
+        return Some(format!(
+            "run: {id}: {}",
+            l.why.words(id, ctx.tool.as_deref())
+        ));
+    }
+    let t = after.taken.iter().find(|t| t.id == id)?;
+    Some(format!(
+        "run: {id}: to try {} again: `{}{}`",
+        t.step.words(),
+        one_piece(ctx, id, &t.step),
+        if t.step.earlier_try() { " --retry" } else { "" }
+    ))
+}
+
+/// The step of the piece holding `main` now, or why it cannot move yet.
+fn start_step(target: &TargetArg, id: &str) -> Result<std::result::Result<Step, String>> {
+    let (ctx, ledger, plan, facts) = read(target)?;
+    let pieces = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
+    let Some(p) = pieces.iter().find(|p| p.id == id) else {
+        return Ok(Err("the plan no longer has it".into()));
+    };
+    // The rule, asked about this piece alone: every other piece is either
+    // in Rust by now or still C, and a piece still C keeps it out.
+    let alone = plan_run::plan_run(std::slice::from_ref(p), true);
+    Ok(if let Some(t) = alone.taken.first() {
+        Ok(t.step)
+    } else if let Some(l) = alone.left_out.first() {
+        Err(l.why.words(id, ctx.tool.as_deref()))
+    } else {
+        Err("it is in Rust already".into())
+    })
+}
+
+/// The step's error, sorted: a reason the run stops (with its words and
+/// kind), or the reason this piece was not moved.
+fn sort_error(e: anyhow::Error, again: &str) -> Ended {
+    let typed = e.downcast_ref::<Error>();
+    match typed {
+        Some(Error::Awaiting { .. }) => Ended::Stop(
+            format!(
+                "waits for an answer — write it as the lines above say, then run the same \
+                 command again: {again}"
+            ),
+            "waiting",
+            e,
+        ),
+        Some(Error::Locked { .. }) => Ended::Stop(
+            "stopped: another harness command is working on this project; run this one again \
+             when it is done"
+                .into(),
+            "locked",
+            e,
+        ),
+        Some(Error::Stale { .. }) => Ended::Stop(
+            "stopped: the project's records no longer describe its C (the line below says \
+             what to run first)"
+                .into(),
+            "stale",
+            e,
+        ),
+        Some(Error::Interrupted) => Ended::Stop("stopped".into(), "interrupted", e),
+        Some(err) if harness_llm::providers::is_provider_failure(err) => Ended::Stop(
+            "stopped: the model provider failed, not the piece (its own words are below); \
+             run the same command again once it answers"
+                .into(),
+            "provider",
+            e,
+        ),
+        _ => Ended::NotMoved(first_line(&format!("{e:#}"))),
+    }
+}
+
+/// The first line of `text`, made safe for a terminal.
+fn first_line(text: &str) -> String {
+    report::terminal_safe(text.lines().next().unwrap_or_default())
+}
+
+/// The newest of `records`: the one whose `attempt.json` was written last
+/// (its folder found by `dir`).
+fn newest(
+    records: &[AttemptRecord],
+    dir: impl Fn(&AttemptRecord) -> std::path::PathBuf,
+) -> Option<&AttemptRecord> {
+    records.iter().max_by_key(|r| {
+        let written = std::fs::metadata(dir(r).join("attempt.json"))
+            .and_then(|m| m.modified())
+            .ok();
+        (written, r.id.clone())
+    })
+}
+
+/// The model's own reason in a blocked try's last reply, cut short.
+fn blocked_reason(ledger: &Ledger, record: &AttemptRecord) -> Option<String> {
+    let key = &record.turns.last()?.request_key;
+    let dir = harness_core::waiting::traces_dir(ledger, record);
+    let (_, reply) = harness_core::traces::load_recorded(&dir, key).ok()?;
+    let words = harness_core::status::blocked_words(&reply.text)?;
+    let cut: String = words.chars().take(120).collect();
+    Some(if cut.len() < words.len() {
+        format!("{cut}…")
+    } else {
+        cut
+    })
+}
+
+/// Why a step that ended "no" (exit 10) did not move the piece, from its
+/// newest try's record.
+fn why_not(ledger: &Ledger, id: &str, test_program: bool) -> String {
+    let records = if test_program {
+        attempts::load_unit_driver_attempts(ledger, id)
+    } else {
+        attempts::load_unit_attempts(ledger, id)
+    }
+    .unwrap_or_default();
+    let last = newest(&records, |r| {
+        if test_program {
+            attempts::driver_attempt_dir(ledger, id, &r.id)
+        } else {
+            attempts::attempt_dir(ledger, id, &r.id)
+        }
+    });
+    let what = if test_program {
+        "its test program"
+    } else {
+        "its Rust"
+    };
+    let Some(r) = last else {
+        return format!("{what} could not be made");
+    };
+    match r.outcome.as_str() {
+        "blocked" => {
+            let said = blocked_reason(ledger, r)
+                .map(|w| format!(" — it said: \u{201c}{w}\u{201d}"))
+                .unwrap_or_default();
+            if test_program {
+                format!("the model answered that no test program can check it{said}")
+            } else {
+                format!("the model answered that it cannot translate it{said}")
+            }
+        }
+        "red" if test_program => {
+            "the test programs the model wrote did not pass the checks against the C".into()
+        }
+        "red" => "the judge said no: its Rust does not behave like the C".into(),
+        "truncated" => format!(
+            "the model's reply for {what} was cut short at the reply limit (the lines above \
+             say which setting to raise)"
+        ),
+        "format" => format!("the model's replies for {what} were not in the layout asked for"),
+        "green" if !test_program => {
+            "its Rust passed, but did not hold once put in place, so it was taken back".into()
+        }
+        other => format!("{what} ended {other}"),
+    }
+}
+
+/// The piece's test program: `harness gen-driver`, with `--promote` when
+/// the one in place is out of date (else the new one is recorded but not
+/// put in place) and `--retry` when a finished try exists (else a live
+/// provider refuses it, and the hand-off re-judges it).
+fn test_program(args: &RunArgs, ledger: &Ledger, id: &str, put_in_place: bool) -> Ended {
+    let retry = attempts::load_unit_driver_attempts(ledger, id)
+        .unwrap_or_default()
+        .iter()
+        .any(|a| a.outcome != "in-progress");
+    let ended = gen_driver::cmd_gen_driver(gen_driver::GenDriverArgs {
+        unit: id.to_string(),
+        target: args.target.clone(),
+        provider: args.provider.clone(),
+        model: args.model.clone(),
+        promote: put_in_place,
+        allow_unsandboxed: args.allow_unsandboxed,
+        retry,
+        attempt: None,
+        requester: None,
+        answer: None,
+        answer_key: None,
+        answer_bytes: None,
+    });
+    match ended {
+        Ok(0) => Ended::Done,
+        Ok(code) if code == EXIT_ORACLE_RED => Ended::NotMoved(why_not(ledger, id, true)),
+        Ok(code) => Ended::NotMoved(format!("its test program ended with status {code}")),
+        Err(e) => sort_error(e, &again()),
+    }
+}
+
+/// The piece's Rust: `harness migrate`, which judges it, checks it again in
+/// place and accepts it when green — with `--retry` when a finished try
+/// exists. Done only when the piece is then in Rust and accepted.
+fn rust(args: &RunArgs, id: &str) -> Ended {
+    let ledger = match args.target.load() {
+        Ok(ctx) => Ledger::of(&ctx),
+        Err(e) => return sort_error(e, &again()),
+    };
+    let retry = attempts::load_unit_attempts(&ledger, id)
+        .unwrap_or_default()
+        .iter()
+        .any(|a| a.outcome != "in-progress");
+    let ended = crate::cmd_migrate(crate::MigrateArgs {
+        unit: id.to_string(),
+        target: args.target.clone(),
+        provider: args.provider.clone(),
+        model: args.model.clone(),
+        promote: false,
+        no_promote: false,
+        allow_unsandboxed: args.allow_unsandboxed,
+        retry,
+        attempt: None,
+        steer: None,
+        from: None,
+        steer_speed: false,
+        steer_worth_knowing: false,
+        requester: None,
+        answer: None,
+        answer_key: None,
+        answer_bytes: None,
+    });
+    match ended {
+        Ok(0) => {
+            // Green: accepted, unless the project's settings keep a green
+            // try for the person's own Accept.
+            let accepted = Plan::load(&ledger.plan_path())
+                .ok()
+                .and_then(|p| p.unit(id).ok().map(|u| u.status))
+                .is_some_and(|s| {
+                    matches!(
+                        s,
+                        harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
+                    )
+                });
+            if accepted {
+                Ended::Done
+            } else {
+                Ended::NotMoved(
+                    "its Rust passed, but was not accepted: the project's settings keep a green \
+                     try for you to accept (the line above says how)"
+                        .into(),
+                )
+            }
+        }
+        Ok(code) if code == EXIT_ORACLE_RED => Ended::NotMoved(why_not(&ledger, id, false)),
+        Ok(code) => Ended::NotMoved(format!("its Rust ended with status {code}")),
+        Err(e) => sort_error(e, &again()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_are_spoken() {
+        assert_eq!(spoken(Duration::from_secs(12)), "12 s");
+        assert_eq!(spoken(Duration::from_secs(252)), "4 min 12 s");
+        assert_eq!(spoken(Duration::from_secs(4320)), "1 h 12 min");
+    }
+}

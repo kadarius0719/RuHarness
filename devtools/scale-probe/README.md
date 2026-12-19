@@ -34,6 +34,11 @@ What it leaves in the run's folder (`--out`):
 
 `--stages-only` stops after the plan (for N in the thousands), `--max-pieces K` after K pieces,
 `--no-main` before the piece holding `main`. `--summary-only` prints an earlier run's summary.
+`--with-run` moves the pieces with `harness run` in place of the script's own loop: the script
+runs it, answers every question it left waiting, and runs it again until it ends (it goes on by
+itself to the check on many real inputs and the export); `run.out.txt` holds what each run
+printed. Both ways end by writing `accepted.txt`, the pieces in Rust and accepted, so two runs
+can be compared.
 When a step fails, the script records the command, its exit status and last lines, reads the
 try's record once to say why, and stops.
 

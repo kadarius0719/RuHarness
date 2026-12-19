@@ -495,8 +495,11 @@ fn the_person_is_told_the_order_the_next_step_and_the_tool_read() {
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
         r.stdout
-            .contains("plan: next, make the first piece's test program: `harness gen-driver u-")
-            && r.stdout.contains(" --tool t-a")
+            .contains("plan: next, move u-a: `harness run --tool t-a --target ")
+            && r.stdout.contains(
+                " --provider <name> --model <model>`, or alone: `harness gen-driver u-a --tool \
+                 t-a --target "
+            )
             && r.stdout.contains(" --provider <name> --model <model>`"),
         "{}",
         r.stdout
