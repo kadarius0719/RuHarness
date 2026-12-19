@@ -30,7 +30,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   how many planted bugs its test program caught; a one-way real-inputs check reads "one
   way"; an accepted piece built once per check, several at a time; the view's tests in
   files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q9`): core 421, llm 348, oracle 662, cli 221, tui 921, mcp 99.
+- Tests on main (gate `q10`): core 421, llm 348, oracle 664, cli 221, tui 924, mcp 99.
 
 ## Next, in order
 
@@ -45,17 +45,17 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 3. **Tests remove the folders they make** (`DECISIONS.md`). Done for cli's and oracle's
    integration tests; AT AN OPUS BUILDER for the cockpit's tests and the other crates (a
    list per test thread in harness-core; no crate loosens `forbid(unsafe_code)` for it).
-4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). In gate `q10`: a
+4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
    program's C files compiled several at a time (a test program's check at piece 150: 50 s
-   to 35 s). AT AN OPUS BUILDER: what a project keeps on disk (150 pieces: 7.6 GB), the
-   plain waste fixed, the trade-offs brought back with prices; then the real-inputs check
-   and the export taking the kept all-C program. NOT STARTED: at 3,000 files `project map`
-   takes 550 s and `project accept` 837 s. A real program: a download (asked).
+   to 35 s). Disk, measured 2026-12-18: every piece's library carries Rust's standard
+   library (16.5 MB) and is kept twice, 5 GB real at 150 pieces. AT AN OPUS BUILDER: no
+   second copy for pieces written from now on (no accepted piece may go stale). NOT
+   STARTED: at 3,000 files `project map` takes 550 s and `project accept` 837 s.
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
-6. Small. In gate `q10`: the plan run's lines say "run one way only"; features stated after
-   a one-way check read "more ways" and Space checks again. AT AN OPUS BUILDER: a folder
-   project's new C file counted by one rule, on the command line as in the cockpit.
+6. Small, AT AN OPUS BUILDER: a folder project's new C file counted by one rule, on the
+   command line as in the cockpit. Mine, one line: two `driver_gen` tests in harness-llm
+   share the fixture name `pf-driver-files` and fail together when they meet.
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
