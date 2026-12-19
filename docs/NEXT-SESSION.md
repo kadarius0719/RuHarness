@@ -30,16 +30,16 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   how many planted bugs its test program caught; a one-way real-inputs check reads "one
   way"; an accepted piece built once per check, several at a time; the view's tests in
   files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q15`): core 428, llm 350, oracle 666, cli 228, tui 973, mcp 99.
+- Tests on main (gate `q16`): core 428, llm 352, oracle 666, cli 236, tui 979, mcp 99.
 
 ## Next, in order
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
-2. **`harness run` and `harness demo`** (`DECISIONS.md`, the last two entries). `run`: the
-   whole plan from one command, ON MAIN. `demo`: a first minute with no model (a wrong
+2. **`harness run` and `harness demo`**, ON MAIN (`DECISIONS.md`, the last two entries).
+   `run`: the whole plan from one command. `demo`: a first minute with no model (a wrong
    Rust caught, a right one accepted, a small program whole in Rust, one screen of
-   lines), IN GATE `q16`. The guide's Parts 2, 3, 5 to 7 and 12 were run for real on
+   lines). The guide's Parts 2, 3, 5 to 7 and 12 were run for real on
    2026-12-18 and made exact; its chat steps (Part 4, Steps 6.10-6.14, 7.9) were not.
    Left: the command line's per-step lines still say unit, attempt and oracle.
 3. **Tests remove the folders they make** (on main: `harness_core::test_folders`). Left:
@@ -55,9 +55,9 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    chosen by searching an error's words (`view.rs`).
 6. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, its own entry: the design,
    then what was built). ON MAIN: the cockpit opens on it, `--steps` opens on every
-   step. IN GATE `q16`: pieces checked on another computer are checked first, on Space
-   (the README's own example opened on a screen with nothing to press); its picture in
-   the README. Left: a cell of its own for "to check"; the topic pages not read again.
+   step; pieces checked on another computer are checked first, on Space (the README's
+   own example had opened on a screen with nothing to press); its picture in the
+   README. Left: a cell of its own for "to check".
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
