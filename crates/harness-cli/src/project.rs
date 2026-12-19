@@ -1191,6 +1191,24 @@ fn show_program(p: &ProgramRec, c: Option<&ClosureRec>, file: &MapFile) {
             }
         ));
     }
+    for s in &c.stand_ins_left_out {
+        let names: Vec<String> = s.names.iter().map(|n| safe_line(n)).collect();
+        let named = match names.len() {
+            0..=3 => and_list(&names),
+            n => format!("{} and {} more", names[..3].join(", "), n - 3),
+        };
+        let folder = match Group::of_path(&s.file) {
+            Group::Examples => "an example folder",
+            Group::Benchmarks => "a benchmark folder",
+            _ => "a test folder",
+        };
+        out(format!(
+            "      {} defines {named}, which the system provides: the system's {} used; the file \
+             is in {folder} and is left out",
+            safe_line(&s.file),
+            if names.len() == 1 { "is" } else { "are" }
+        ));
+    }
     out(format!(
         "      outside symbols: {}; guessed libraries: {}",
         outside_words(&c.outside),

@@ -84,6 +84,12 @@ pub struct MapFile {
     pub shared: Vec<SharedRec>,
     /// Groups of unreached `.c` files.
     pub libraries: Vec<LibraryRec>,
+    /// Names a file in a test, example or benchmark folder defines, that
+    /// some file needs, and that the system's libraries provide (a probe
+    /// link said so), sorted: such a file is not taken into a closure for
+    /// them (2026-12-19).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub system_provides: Vec<String>,
     /// Non-C files counted per folder and language.
     pub set_aside: Vec<SetAsideRec>,
     /// Folders the walk skipped.
@@ -318,6 +324,10 @@ pub struct ClosureRec {
     /// Its `.c` files another file includes as text.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub included_as_text: Vec<IncludedRec>,
+    /// Files in a test, example or benchmark folder left out because it
+    /// needs from them only names the system provides (2026-12-19).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stand_ins_left_out: Vec<StandInRec>,
     /// Files left out because they only include some of its files as text:
     /// each with those files, which are kept (2026-12-19).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -400,6 +410,16 @@ pub struct IncludedRec {
     pub file: String,
     /// The files including it.
     pub by: Vec<String>,
+}
+
+/// A file in a test, example or benchmark folder left out of a closure
+/// because the closure needs from it only names the system provides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StandInRec {
+    /// The file left out.
+    pub file: String,
+    /// The closure's needs it defines that the system provides.
+    pub names: Vec<String>,
 }
 
 /// A file left out of a closure because it only includes some of the
@@ -847,7 +867,7 @@ pub fn what_changed(map: &FolderMap, file: &MapFile, prev: Option<&Previous>) ->
                         .iter()
                         .map(|k| (k.definers.clone(), k.keep.clone()))
                         .collect();
-                    match closure::chosen_closure(&input, &p.path, &picks) {
+                    match closure::chosen_closure(&input, &p.path, &picks, &file.system_provides) {
                         None => {
                             closure_says.push(format!(
                                 "{} is no longer a main program",
@@ -1431,7 +1451,9 @@ pub fn render(map: &FolderMap, analysis: Option<&Analysis>) -> Result<MapFile, E
     let mut between = Vec::new();
     let mut shared = Vec::new();
     let mut libraries = Vec::new();
+    let mut system_provides = Vec::new();
     if let Some(a) = analysis {
+        system_provides = sorted(a.system_provides.clone());
         programs = a
             .programs
             .iter()
@@ -1581,6 +1603,7 @@ pub fn render(map: &FolderMap, analysis: Option<&Analysis>) -> Result<MapFile, E
         between_program_duplicates: between,
         shared,
         libraries,
+        system_provides,
         set_aside,
         skipped_folders: skipped,
         walk_issues,
@@ -1719,6 +1742,14 @@ fn closure_rec(
         collisions,
         strong_over_weak,
         included_as_text,
+        stand_ins_left_out: c
+            .stand_ins
+            .iter()
+            .map(|s| StandInRec {
+                file: s.file.clone(),
+                names: sorted(s.names.clone()),
+            })
+            .collect(),
         text_includers_left_out: c
             .text_only
             .iter()

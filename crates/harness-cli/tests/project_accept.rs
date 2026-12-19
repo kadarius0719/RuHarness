@@ -415,6 +415,45 @@ fn a_file_that_only_includes_others_as_text_is_no_choice() {
     );
 }
 
+/// A file in a test folder standing in for the system's I/O functions
+/// (zstd's `tests/cli-tests/common/parent-race.c`) is not taken into a
+/// program that needs from it only names the system provides: the map says
+/// so in one line, the program links, and accept leaves the file out.
+#[cfg(unix)]
+#[test]
+fn a_test_folder_stand_in_for_the_system_is_left_out() {
+    let tmp = Tmp::new("stand-in");
+    tmp.write(
+        "main.c",
+        "#include <signal.h>\n#include <stdio.h>\nint work(void);\n\
+         int main(void) {\n  FILE *f = fopen(\"/dev/null\", \"r\");\n  if (f) fclose(f);\n  \
+         if (fdopen(-1, \"r\")) return 2;\n  signal(SIGINT, SIG_DFL);\n  return work() - 1;\n}\n",
+    );
+    tmp.write("lib/work.c", "int work(void) { return 1; }\n");
+    tmp.write(
+        "tests/common/race.c",
+        "typedef struct F F;\n\
+         F *fopen(const char *p, const char *m) { (void)p; (void)m; return 0; }\n\
+         int fclose(F *f) { (void)f; return 0; }\n\
+         F *fdopen(int d, const char *m) { (void)d; (void)m; return 0; }\n\
+         void (*signal(int s, void (*h)(int)))(int) { (void)s; return h; }\n",
+    );
+    tmp.stated("");
+    let run = map(&tmp);
+    assert!(
+        run.stdout.contains(
+            "      tests/common/race.c defines fclose, fdopen, fopen and 1 more, which the system \
+             provides: the system's are used; the file is in a test folder and is left out\n"
+        ),
+        "{}",
+        run.all()
+    );
+    assert!(run.stdout.contains("link check: linked"), "{}", run.all());
+    let run = accept(&tmp, "t-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    assert_eq!(listed(&tmp.tool("t-main")), ["lib/work.c", "main.c"]);
+}
+
 /// A library: compiled, never linked; no program, its id as `name`.
 #[test]
 fn a_library_is_accepted_with_its_id_as_name() {

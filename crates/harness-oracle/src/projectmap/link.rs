@@ -431,6 +431,19 @@ impl Linker for CcLinker<'_> {
     fn stopped(&self) -> bool {
         self.ran_out
     }
+
+    /// The probes of a failed link ([`CcLinker::missing`]): a name proved
+    /// missing, or left undecided by the probe budget or the deadline, is
+    /// not provided.
+    fn system_provides(&mut self, syms: &[String]) -> Result<Vec<String>, Error> {
+        let libs = self.libraries(syms)?;
+        let (missing, not_checked) = self.missing(syms, &libs)?;
+        let not: BTreeSet<&String> = missing.iter().chain(&not_checked).collect();
+        let mut provided: Vec<String> = syms.iter().filter(|s| !not.contains(s)).cloned().collect();
+        provided.sort();
+        provided.dedup();
+        Ok(provided)
+    }
 }
 
 /// The analysis with its link checks: [`closure::analyze`] with a

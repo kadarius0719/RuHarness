@@ -1036,12 +1036,13 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
             .iter()
             .map(|p| (p.definers.clone(), p.keep.clone()))
             .collect();
-        let chosen = closure::chosen_closure(&input, &p.path, &pairs).ok_or_else(|| {
-            refuse(format!(
-                "{} no longer compiles as a main program: run `harness project map` again",
-                safe_line(&p.path)
-            ))
-        })?;
+        let chosen = closure::chosen_closure(&input, &p.path, &pairs, &analysis.system_provides)
+            .ok_or_else(|| {
+                refuse(format!(
+                    "{} no longer compiles as a main program: run `harness project map` again",
+                    safe_line(&p.path)
+                ))
+            })?;
         if let Some(open) = chosen.open.first() {
             let syms = open
                 .symbols

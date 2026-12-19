@@ -102,6 +102,14 @@ impl Linker for Fake {
             }
         })
     }
+
+    fn system_provides(&mut self, syms: &[String]) -> Result<Vec<String>, Error> {
+        Ok(syms
+            .iter()
+            .filter(|s| SYSTEM.contains(&s.as_str()))
+            .cloned()
+            .collect())
+    }
 }
 
 struct Run {
@@ -1140,7 +1148,7 @@ fn a_combining_file_is_no_rival_of_the_files_it_includes() {
     // Without a linker too.
     assert_eq!(closure(&run.bare(), "t-main").files, main.files);
     // The person's accept reads the same closure.
-    let chosen = chosen_closure(&run.input(), "main.c", &[]).expect("a main program");
+    let chosen = chosen_closure(&run.input(), "main.c", &[], &[]).expect("a main program");
     assert_eq!(chosen.files, main.files);
     assert!(chosen.open.is_empty(), "{:?}", chosen.open);
 
@@ -1205,4 +1213,72 @@ fn a_combining_file_leaves_a_real_choice_open() {
         ["alt/f.c", "lib/f.c"]
     );
     assert_eq!(main.questions, ["d1"]);
+}
+
+/// A file in a test folder that stands in for the system's `fopen` and
+/// `free` (zstd's `tests/cli-tests/common/parent-race.c`, meant to be
+/// preloaded) is not taken for them: the system's are used, the program
+/// links without it, and the closure says so.
+#[test]
+fn a_test_folder_file_is_not_taken_for_names_the_system_provides() {
+    let files = vec![
+        c("main.c", &["main"], &["fopen", "free", "work"]),
+        c("lib/work.c", &["work"], &["printf"]),
+        c("tests/common/race.c", &["fopen", "free", "race_hook"], &[]),
+    ];
+    let run = Run::new(files);
+    let (a, _) = run.linked();
+    assert_eq!(a.system_provides, ["fopen", "free"]);
+    let main = closure(&a, "t-main");
+    assert_eq!(main.files, ["lib/work.c", "main.c"]);
+    assert_eq!(main.linked, Some(Linked::Ok));
+    assert_eq!(
+        main.stand_ins,
+        [StandIn {
+            file: "tests/common/race.c".into(),
+            names: vec!["fopen".into(), "free".into()],
+        }]
+    );
+    assert!(main.outside.contains(&"fopen".to_string()));
+    // Accept reads the same closure from the recorded names.
+    let chosen =
+        chosen_closure(&run.input(), "main.c", &[], &a.system_provides).expect("a main program");
+    assert_eq!(chosen.files, main.files);
+    // Without the names (no linker): the file is taken, as before.
+    let bare = run.bare();
+    assert!(bare.system_provides.is_empty());
+    assert_eq!(
+        closure(&bare, "t-main").files,
+        ["lib/work.c", "main.c", "tests/common/race.c"]
+    );
+}
+
+/// The program needing from it a name the system does not provide takes
+/// it, as before (and its stand-in names with it).
+#[test]
+fn a_test_folder_file_needed_for_its_own_name_is_taken() {
+    let files = vec![
+        c("main.c", &["main"], &["fopen", "race_hook"]),
+        c("tests/common/race.c", &["fopen", "race_hook"], &[]),
+    ];
+    let (a, _) = Run::new(files).linked();
+    let main = closure(&a, "t-main");
+    assert_eq!(main.files, ["main.c", "tests/common/race.c"]);
+    assert!(main.stand_ins.is_empty());
+    assert_eq!(main.linked, Some(Linked::Ok));
+}
+
+/// Outside a test, example or benchmark folder nothing changes: the file
+/// defining `fopen` is the single definer and is taken.
+#[test]
+fn a_file_outside_test_folders_defining_a_system_name_is_taken() {
+    let files = vec![
+        c("main.c", &["main"], &["fopen"]),
+        c("compat/myio.c", &["fopen"], &[]),
+    ];
+    let (a, _) = Run::new(files).linked();
+    assert!(a.system_provides.is_empty());
+    let main = closure(&a, "t-main");
+    assert_eq!(main.files, ["compat/myio.c", "main.c"]);
+    assert!(main.stand_ins.is_empty());
 }

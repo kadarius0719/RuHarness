@@ -248,6 +248,19 @@ pub struct TextOnly {
     pub includes: Vec<String>,
 }
 
+/// A file in a test, example or benchmark folder that defines names the
+/// system's libraries provide (zstd's `tests/cli-tests/common/parent-race.c`,
+/// a stand-in for `fopen` and `stat` meant to be preloaded): a closure
+/// that needs from it only such names takes the system's and leaves it out
+/// (§3.1 step 7, 2026-12-19).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StandIn {
+    /// The file left out.
+    pub file: String,
+    /// The closure's needs it defines that the system provides, sorted.
+    pub names: Vec<String>,
+}
+
 /// A symbol two or more of a closure's files define strongly.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Collision {
@@ -310,6 +323,9 @@ pub struct Closure {
     /// Files left out because they only include some of its files as text
     /// (no rival of those files), by file.
     pub text_only: Vec<TextOnly>,
+    /// Files in a test, example or benchmark folder left out because the
+    /// closure needs from them only names the system provides, by file.
+    pub stand_ins: Vec<StandIn>,
     /// The link check (none when not checked).
     pub linked: Option<Linked>,
     /// Sets linking could not settle (held): questions for the person.
@@ -372,6 +388,11 @@ pub struct Analysis {
     pub libraries: Vec<Library>,
     /// Textual dependencies, by path.
     pub included_by: Vec<IncludedBy>,
+    /// The names a file in a test, example or benchmark folder defines, that
+    /// some file needs, and that the system's libraries provide (asked of
+    /// the linker), sorted: what [`chosen_closure`] reads to set the same
+    /// stand-ins aside.
+    pub system_provides: Vec<String>,
 }
 
 /// Links a set of files into one program (§3.5). The real one compiles and
@@ -389,6 +410,14 @@ pub trait Linker {
     /// to be trusted, and the analysis stops.
     fn stopped(&self) -> bool {
         false
+    }
+
+    /// Which of `syms` (sorted) the system's libraries provide, sorted: a
+    /// name it cannot decide counts as not provided. Without an answer
+    /// (the default) nothing is provided, so nothing is set aside as a
+    /// stand-in.
+    fn system_provides(&mut self, _syms: &[String]) -> Result<Vec<String>, Error> {
+        Ok(Vec::new())
     }
 }
 
@@ -554,6 +583,10 @@ struct Project<'a> {
     /// includes reach as text, directly or through headers and further
     /// `.c` files.
     text_reach: BTreeMap<usize, BTreeSet<usize>>,
+    /// For each compiled non-program `.c` in a test, example or benchmark
+    /// folder ([`KindGuess::of`]): the names it defines that the system's
+    /// libraries provide ([`Project::set_provided`]).
+    stand_in: BTreeMap<usize, BTreeSet<&'a str>>,
 }
 
 impl<'a> Project<'a> {
@@ -604,7 +637,66 @@ impl<'a> Project<'a> {
             definers,
             program_definers,
             text_reach,
+            stand_in: BTreeMap::new(),
         }
+    }
+
+    /// The compiled non-program `.c` files in a test, example or benchmark
+    /// folder: the files that may stand in for the system.
+    fn in_test_folders(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.files.len()).filter(|&i| {
+            let f = self.files[i];
+            f.kind == FileKind::C
+                && compiled_ok(f)
+                && !self.program[i]
+                && KindGuess::of(&f.path) != KindGuess::Tool
+        })
+    }
+
+    /// The names worth asking the system about: defined by a file in a
+    /// test, example or benchmark folder and needed by some compiled file,
+    /// sorted.
+    fn stand_in_candidates(&self) -> Vec<String> {
+        let needed: BTreeSet<&str> = self
+            .files
+            .iter()
+            .filter(|f| compiled_ok(f))
+            .flat_map(|f| f.needed.iter().map(|n| n.name.as_str()))
+            .collect();
+        let names: BTreeSet<&str> = self
+            .in_test_folders()
+            .flat_map(|i| self.files[i].defined.iter().map(|d| d.name.as_str()))
+            .filter(|n| needed.contains(n))
+            .collect();
+        names.into_iter().map(str::to_string).collect()
+    }
+
+    /// Record which names the system provides: each file in a test,
+    /// example or benchmark folder defining one may stand in for the
+    /// system ([`Project::definers_in`]).
+    fn set_provided(&mut self, provided: &[String]) {
+        let provided: BTreeSet<&str> = provided.iter().map(String::as_str).collect();
+        let mut stand_in = BTreeMap::new();
+        for i in self.in_test_folders() {
+            let names: BTreeSet<&'a str> = self.files[i]
+                .defined
+                .iter()
+                .map(|d| d.name.as_str())
+                .filter(|n| provided.contains(n))
+                .collect();
+            if !names.is_empty() {
+                stand_in.insert(i, names);
+            }
+        }
+        self.stand_in = stand_in;
+    }
+
+    /// `d` stands in for the system's `sym`: it lies in a test, example or
+    /// benchmark folder and the system provides `sym`.
+    fn stands_in(&self, d: usize, sym: &str) -> bool {
+        self.stand_in
+            .get(&d)
+            .is_some_and(|names| names.contains(sym))
     }
 
     /// `d` defines `sym` only because its includes reach another of
@@ -626,20 +718,29 @@ impl<'a> Project<'a> {
     }
 
     /// A file a closure may set aside as a definer: one whose includes
-    /// reach another `.c` as text.
+    /// reach another `.c` as text, or a stand-in for the system.
     fn may_set_aside(&self, f: usize) -> bool {
-        self.text_reach.contains_key(&f)
+        self.text_reach.contains_key(&f) || self.stand_in.contains_key(&f)
     }
 
     /// `sym`'s definers among compiled non-program files, as a closure
-    /// counts them: a text-only definer ([`Project::text_only`]) is left
-    /// out unless `kept` holds it (the closure holds that file for another
-    /// reason). `None` when no such file defines it.
+    /// counts them: a stand-in for the system's `sym`
+    /// ([`Project::stands_in`]) and a text-only definer
+    /// ([`Project::text_only`]) are left out unless `kept` holds them (the
+    /// closure holds that file for another reason). `None` when no such
+    /// file defines it; empty when every definer stands in for the
+    /// system's (the system's is used).
     fn definers_in(&self, sym: &str, kept: &BTreeSet<usize>) -> Option<Vec<(usize, bool)>> {
-        let defs = self.definers.get(sym)?;
+        let defs: Vec<(usize, bool)> = self
+            .definers
+            .get(sym)?
+            .iter()
+            .copied()
+            .filter(|&(d, _)| kept.contains(&d) || !self.stands_in(d, sym))
+            .collect();
         let strong: Vec<usize> = defs.iter().filter(|d| d.1).map(|d| d.0).collect();
         if strong.len() < 2 {
-            return Some(defs.clone());
+            return Some(defs);
         }
         let out: BTreeSet<usize> = strong
             .iter()
@@ -663,6 +764,10 @@ impl<'a> Project<'a> {
                 None => Res::Outside,
             };
         };
+        if defs.is_empty() {
+            // Only stand-ins define it: the system's is used.
+            return Res::Outside;
+        }
         let strong: Vec<usize> = defs.iter().filter(|d| d.1).map(|d| d.0).collect();
         match strong.len() {
             0 => Res::One(defs[0].0),
@@ -836,7 +941,13 @@ impl<'a> Project<'a> {
             let Some(defs) = self.definers.get(sym) else {
                 continue;
             };
-            let strong: Vec<usize> = defs.iter().filter(|d| d.1).map(|d| d.0).collect();
+            let strong: Vec<usize> = defs
+                .iter()
+                .filter(|&&(d, strong)| {
+                    strong && (core.kept_as_definers.contains(&d) || !self.stands_in(d, sym))
+                })
+                .map(|d| d.0)
+                .collect();
             if strong.len() < 2 {
                 continue;
             }
@@ -864,6 +975,24 @@ impl<'a> Project<'a> {
                     .map(|e| self.files[e].path.clone())
                     .collect(),
             })
+            .collect()
+    }
+
+    /// The stand-ins `core` left out ([`Project::stands_in`]), each with
+    /// the closure's outside names it defines (the system's are used).
+    fn stand_ins_left_out(&self, core: &Core) -> Vec<StandIn> {
+        self.stand_in
+            .iter()
+            .filter(|(d, _)| !core.files.contains(d) && !core.kept_as_definers.contains(d))
+            .map(|(&d, names)| StandIn {
+                file: self.files[d].path.clone(),
+                names: names
+                    .iter()
+                    .filter(|n| core.outside.contains(**n))
+                    .map(|n| n.to_string())
+                    .collect(),
+            })
+            .filter(|s| !s.names.is_empty())
             .collect()
     }
 
@@ -1108,13 +1237,27 @@ fn find_programs(project_files: &[&FileFacts]) -> BTreeMap<usize, (ProgramKind, 
 /// The analysis (see the module docs). `linker` settles duplicates and
 /// link-checks programs; without one nothing is linked and every duplicate
 /// stays pending. An `Err` comes only from the linker.
+///
+/// First the linker is asked which names that files in test, example or
+/// benchmark folders define the system provides: such a file is not taken
+/// into a closure for those names alone (the system's are used).
 pub fn analyze(input: &Input<'_>, mut linker: Option<&mut dyn Linker>) -> Result<Analysis, Error> {
     let mut files: Vec<&FileFacts> = input.files.iter().collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files.dedup_by(|a, b| a.path == b.path);
     let kinds = find_programs(&files);
     let is_program: Vec<bool> = (0..files.len()).map(|i| kinds.contains_key(&i)).collect();
-    let project = Project::new(files, is_program);
+    let mut project = Project::new(files, is_program);
+    let mut system_provides = Vec::new();
+    if let Some(l) = linker.as_deref_mut() {
+        let candidates = project.stand_in_candidates();
+        if !candidates.is_empty() {
+            system_provides = l.system_provides(&candidates)?;
+            system_provides.retain(|n| candidates.binary_search(n).is_ok());
+            project.set_provided(&system_provides);
+        }
+    }
+    let project = project;
     let files = &project.files;
     let path = |i: usize| files[i].path.clone();
 
@@ -1347,6 +1490,7 @@ pub fn analyze(input: &Input<'_>, mut linker: Option<&mut dyn Linker>) -> Result
             collisions,
             strong_over_weak: project.strong_over_weak(&core.files),
             text_only: project.text_only_left_out(core),
+            stand_ins: project.stand_ins_left_out(core),
             linked: out.linked.clone(),
             questions,
         });
@@ -1443,6 +1587,7 @@ pub fn analyze(input: &Input<'_>, mut linker: Option<&mut dyn Linker>) -> Result
         shared,
         libraries,
         included_by,
+        system_provides,
     })
 }
 
@@ -1553,17 +1698,22 @@ pub struct Chosen {
 /// `picks` applied — each `(definers' paths, kept path)` — or `None` when
 /// no compiled file there is a `main` program (a fuzzer, a driver, not a
 /// program). A pick naming a path the facts do not hold is ignored.
+/// `system_provides` is the analysis's own ([`Analysis::system_provides`]),
+/// so the same stand-ins are set aside.
 pub fn chosen_closure(
     input: &Input<'_>,
     program: &str,
     picks: &[(Vec<String>, String)],
+    system_provides: &[String],
 ) -> Option<Chosen> {
     let mut files: Vec<&FileFacts> = input.files.iter().collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files.dedup_by(|a, b| a.path == b.path);
     let kinds = find_programs(&files);
     let is_program: Vec<bool> = (0..files.len()).map(|i| kinds.contains_key(&i)).collect();
-    let project = Project::new(files, is_program);
+    let mut project = Project::new(files, is_program);
+    project.set_provided(system_provides);
+    let project = project;
     let start = *project.by_path.get(program)?;
     if kinds.get(&start).map(|k| k.0) != Some(ProgramKind::Main) {
         return None;

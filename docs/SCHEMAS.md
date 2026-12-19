@@ -2642,7 +2642,9 @@ used by the map on one capped line; the files it does not list) and the build fi
 kind and the kind guessed from its folder, the closure's files by folder, a `.c` in it another
 file includes as text, a file left out because it only includes the program's files as text
 ("<file> only includes 8 of this program's files as text: those files are kept, it is left
-out"), the outside symbols (the compiler's and runtime's `__` names folded into
+out"), a file in a test, example or benchmark folder left out ("<file> defines fclose, fdopen,
+fopen and 2 more, which the system provides: the system's are used; the file is in a test
+folder and is left out"), the outside symbols (the compiler's and runtime's `__` names folded into
 a count) and the guessed libraries, the link check (what was missing, defined twice, not
 checked, or did not compile for the link), "incomplete" and why, each duplicate set — settled
 by linking (the kept definer), held with its definers and their indexes (the choice is the
@@ -2757,6 +2759,7 @@ so the same project, configuration and toolchain give byte-identical files. Opti
               collisions: [{sym, definers: [path]}],
               strong_over_weak?: [{sym, weak: [path], strong: [path]}],
               included_as_text?: [{file, by: [path]}],
+              stand_ins_left_out?: [{file, names: [sym]}],
               text_includers_left_out?: [{file, includes: [path]}],
               ambiguous_unsettled: [{header, candidates, used?}],
               linked?: "ok" | {missing: [sym], doubled: [sym], not_checked?: [sym],
@@ -2765,6 +2768,7 @@ so the same project, configuration and toolchain give byte-identical files. Opti
   between_program_duplicates: [{sym, definers: [path]}],
   shared: [{file, programs: [id]}],
   libraries: [{id, files: [path], needs_from_outside: [path]}],
+  system_provides?: [sym],
   set_aside: [{folder, lang, count}], skipped_folders: [{path, count, at_least?}],
   walk_issues: [{path, why}],
   build_evidence: {compile_commands: present | absent | unreadable, compile_commands_path?,
@@ -2811,7 +2815,18 @@ so the same project, configuration and toolchain give byte-identical files. Opti
   file for another reason (it alone defines something the program needs) the closure is made
   again counting it as every definer is, so that file is the program's as before the rule. The
   libraries and the files reached through a program that did not compile count every definer.
-  A fuzzer's
+  **`system_provides`** and **`stand_ins_left_out`** (2026-12-19, no version bump): before the
+  closures, the names that compiled non-program `.c` files in a test, example or benchmark
+  folder (the first folder, as `kind_guess` reads it) define and some compiled file needs are
+  probed against the system's libraries (the same probe links as `linked`'s `missing`, at most
+  64; a name left undecided counts as not provided); those the system provides are
+  `system_provides`. Such a file is not taken into a closure for those names: the system's are
+  used, and the closure lists the file with the names it needed from it in
+  `stand_ins_left_out` (zstd's `tests/cli-tests/common/parent-race.c`, a stand-in for `fopen`
+  and `stat` meant to be preloaded). A closure that needs from it a name the system does not
+  provide takes it as before, made again counting it as every definer is. A file outside those
+  folders is unchanged: the single definer of `fopen` is taken. `project accept` and the "what
+  changed" check read the same names. A fuzzer's
   closure holds its driver's needs too (not the driver file), and it is linked with the driver.
 - **Definers and sets** are sorted by their numbers (`d1.2` before `d1.10`, `d2` before `d10`).
 - **`not_in_compile_commands`**: walked `.c` files no entry lists; under `from =
