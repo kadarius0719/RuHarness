@@ -2468,23 +2468,66 @@ pub fn build_crate_staticlib(target: &TargetContext, crate_dir: &Path) -> Result
     build_staticlib(&runner, profile.as_deref(), &crate_dir, &target_dir)
 }
 
-/// `cargo build --release --offline` of the staticlib crate at `crate_dir`
-/// into `target_dir` (from [`prepare_target_dir`]), under `profile`, never
-/// trusting cargo's timestamps ([`fresh_build::cargo_build`]); returns the
-/// single `lib*.a` produced.
+/// The static library of the crate at `crate_dir`, built into `target_dir`
+/// (from [`prepare_target_dir`]) under `profile`, never trusting cargo's
+/// timestamps ([`fresh_build::cargo_build`]); returns the single `lib*.a`
+/// produced. A manifest that names a static library itself (every piece
+/// written before 2026-12-18, `crate-type = ["staticlib", "rlib"]`) is
+/// built as it always was, `cargo build` ([`cargo_build_argv`]): the same
+/// library, nothing rebuilt. One that does not (a piece written since,
+/// `["rlib"]`) gets the library asked for on the command line
+/// ([`cargo_staticlib_argv`]); the program crate's build, which takes
+/// every piece as a dependency, then makes no static library of it.
 pub(crate) fn build_staticlib(
     runner: &Runner,
     profile: Option<&str>,
     crate_dir: &Path,
     target_dir: &Path,
 ) -> Result<PathBuf, Error> {
-    let argv = cargo_build_argv(crate_dir, target_dir)?;
+    let argv = if manifest_names_staticlib(crate_dir) {
+        cargo_build_argv(crate_dir, target_dir)?
+    } else {
+        cargo_staticlib_argv(crate_dir, target_dir)?
+    };
     fresh_build::cargo_build(runner, profile, crate_dir, target_dir, &argv)?;
     find_staticlib(&target_dir.join("release"))
 }
 
-/// The one cargo command every crate the judge builds is built with — a
-/// piece's staticlib and the program crate alike: `cargo build --release
+/// Whether the manifest in `crate_dir` lists `staticlib` among its
+/// library's `crate-type`. A manifest that cannot be read or parsed counts
+/// as naming one: it is then built as before, and cargo says what is wrong.
+fn manifest_names_staticlib(crate_dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(crate_dir.join("Cargo.toml")) else {
+        return true;
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return true;
+    };
+    table
+        .get("lib")
+        .and_then(|lib| lib.get("crate-type"))
+        .and_then(toml::Value::as_array)
+        .is_some_and(|types| types.iter().any(|t| t.as_str() == Some("staticlib")))
+}
+
+/// `cargo rustc --release --offline --manifest-path <crate>/Cargo.toml
+/// --target-dir <target_dir> --crate-type staticlib`: [`cargo_build_argv`]
+/// for a crate whose manifest names no static library.
+pub(crate) fn cargo_staticlib_argv(
+    crate_dir: &Path,
+    target_dir: &Path,
+) -> Result<Vec<String>, Error> {
+    let mut argv = cargo_build_argv(crate_dir, target_dir)?;
+    argv[1] = "rustc".to_string();
+    argv.push("--crate-type".to_string());
+    argv.push("staticlib".to_string());
+    Ok(argv)
+}
+
+/// The cargo command the judge builds a crate with — the program crate,
+/// and a piece whose manifest names its static library (else
+/// [`cargo_staticlib_argv`], the same with `rustc` and the library asked
+/// for): `cargo build --release
 /// --offline --manifest-path <crate>/Cargo.toml --target-dir <target_dir>`,
 /// run through [`fresh_build::cargo_build`], which never trusts cargo's
 /// timestamps (an older-dated changed file is still rebuilt).
@@ -3235,6 +3278,87 @@ mod tests {
         );
         assert_eq!(prep.link_args, vec!["-lm".to_string()]);
         assert_eq!(prep.base.timeout, Duration::from_secs(30));
+    }
+
+    /// A piece whose manifest names no static library (written since
+    /// 2026-12-18) gets one all the same, asked of cargo; one whose
+    /// manifest names it is built as it always was. A crate that takes the
+    /// new piece as a dependency builds no static library of it; the old
+    /// one, still one.
+    #[test]
+    fn a_piece_naming_no_static_library_gets_one_and_its_dependents_make_none() {
+        let bench = testutil::ToolBench::new("rlib-pieces");
+        let root = bench.root().canonicalize().expect("root");
+        let lib_rs = "#[no_mangle]\npub extern \"C\" fn piece_add(a: i32) -> i32 { a + 1 }\n";
+        let piece = |name: &str, types: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(dir.join("src")).expect("dirs");
+            std::fs::write(
+                dir.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                     [lib]\ncrate-type = [{types}]\n\n[profile.release]\npanic = \"abort\"\n\n\
+                     [workspace]\n"
+                ),
+            )
+            .expect("manifest");
+            std::fs::write(dir.join("src/lib.rs"), lib_rs).expect("lib.rs");
+            dir
+        };
+        let old = piece("old_rs", "\"staticlib\", \"rlib\"");
+        let new = piece("new_rs", "\"rlib\"");
+        assert!(manifest_names_staticlib(&old));
+        assert!(!manifest_names_staticlib(&new));
+        for dir in [&old, &new] {
+            let lib = bench.build(dir);
+            assert!(lib.ends_with(format!(
+                "target/release/lib{}.a",
+                dir.file_name().unwrap().to_string_lossy()
+            )));
+            let syms = bench
+                .runner()
+                .tool(&["nm".to_string(), lib.to_string_lossy().into_owned()])
+                .expect("nm");
+            assert!(
+                String::from_utf8_lossy(&syms).contains("_piece_add")
+                    || String::from_utf8_lossy(&syms).contains("piece_add"),
+                "exports the piece's function"
+            );
+        }
+        // A crate that depends on both, built as the program crate is.
+        let user = root.join("user_rs");
+        std::fs::create_dir_all(user.join("src")).expect("dirs");
+        std::fs::write(
+            user.join("Cargo.toml"),
+            "[package]\nname = \"user_rs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nold_rs = { path = \"../old_rs\" }\nnew_rs = { path = \"../new_rs\" }\n\n\
+             [profile.release]\npanic = \"abort\"\n\n[workspace]\n",
+        )
+        .expect("manifest");
+        std::fs::write(
+            user.join("src/main.rs"),
+            "fn main() { println!(\"{}\", old_rs::piece_add(1) + new_rs::piece_add(2)); }\n",
+        )
+        .expect("main.rs");
+        let target_dir = prepare_target_dir(&user).expect("target");
+        fresh_build::cargo_build(
+            bench.runner(),
+            bench.runner().tool_profile.as_deref(),
+            &user,
+            &target_dir,
+            &cargo_build_argv(&user, &target_dir).expect("argv"),
+        )
+        .expect("builds");
+        let deps: Vec<String> = std::fs::read_dir(target_dir.join("release/deps"))
+            .expect("deps")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".a"))
+            .collect();
+        assert!(deps.iter().any(|n| n.starts_with("libold_rs-")), "{deps:?}");
+        assert!(
+            !deps.iter().any(|n| n.starts_with("libnew_rs-")),
+            "{deps:?}"
+        );
     }
 
     /// A `build.rs` beside an exact harness manifest is refused by name

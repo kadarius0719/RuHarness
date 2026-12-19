@@ -567,7 +567,12 @@ shadowing forging green — all fixed below).
     never loads a target-local `.env`; the model string is only ever placed in the
     request body, never in a URL or header.
 - **Model output is untrusted code.** The harness owns the candidate's `Cargo.toml`
-  (no dependencies, no build script, `panic = "abort"`, empty `[workspace]`) and
+  (no dependencies, no build script, `panic = "abort"`, empty `[workspace]`, a Rust library
+  only, `crate-type = ["rlib"]`: the judge asks cargo for the static library C links, `cargo rustc
+  --crate-type staticlib`, so the program crate builds none of the pieces it takes; a piece
+  written before 2026-12-18 keeps its `["staticlib", "rlib"]` and is built with `cargo build` as
+  before, its crate never rewritten, so an older project keeps those extra copies until its
+  pieces are written again; a replay of an attempt recorded then is judged on that manifest) and
   `src/lib.rs`:
   ```rust
   #![deny(unsafe_code)]
@@ -1692,7 +1697,7 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   itself)"; and, for a piece with the memory grant, a `cmem.rs` of any content, never
   taken, and a `lib.rs` with or without its `mod cmem;` line — without it, the edit is
   judged as the crate it was made on was, without `src/cmem.rs`, and says so in one
-  line; with no `lib.rs` at all, the crate in use decides the same way); a `Cargo.toml` that differs from the harness-owned manifest; a symlink or non-regular file; a file over 1 MiB; a
+  line; with no `lib.rs` at all, the crate in use decides the same way); a `Cargo.toml` that differs from the harness-owned manifest (today's, or the one before 2026-12-18); a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan
@@ -3640,7 +3645,8 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
 - `kind` `c`: the C files linked (the callee's `replaces`, else its `.c` files); `digest` is
   their file-set hash with their include closure (as `unit_source`).
 - `kind` `rust`: the callee's staticlib, built as verify builds a unit's own (`cargo build
-  --release --offline` into its crate's `target/`, under the tool sandbox); `digest` is its
+  --release --offline`, or `cargo rustc … --crate-type staticlib` for a manifest that names no
+  static library, into its crate's `target/`, under the tool sandbox); `digest` is its
   crate's `rust_crate` digest — the sources, not the archive's bytes, so the record is the
   same on every machine and `state status` compares it without building anything. An
   accepted callee whose crate is refused or does not build is linked, and recorded, as `c`.

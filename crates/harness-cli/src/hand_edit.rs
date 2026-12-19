@@ -198,7 +198,7 @@ fn read_hand_edit(
     // copy is taken as the harness's and never used.
     if !program
         && manifest.exists()
-        && read_edit_file(&manifest)? != harness_llm::candidate_manifest(crate_name)
+        && !harness_llm::is_harness_manifest(&read_edit_file(&manifest)?, crate_name)
     {
         bail!(
             "Cargo.toml differs from the harness-owned manifest: a hand edit is exactly \

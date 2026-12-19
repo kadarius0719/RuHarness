@@ -297,13 +297,16 @@ fn sparse_program(root: &Path) -> std::path::PathBuf {
     );
     let built = std::process::Command::new("cargo")
         .args([
-            "build",
+            "rustc",
             "--release",
             "--offline",
             "--quiet",
             "--manifest-path",
         ])
         .arg(crate_dir.join("Cargo.toml"))
+        // The harness's manifest names a Rust library only: the static
+        // library is asked for, as the judge asks for it.
+        .args(["--crate-type", "staticlib"])
         .env_remove("RUSTFLAGS")
         .output()
         .expect("cargo runs");
