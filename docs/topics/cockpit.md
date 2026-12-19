@@ -17,6 +17,10 @@ the one thing to do next, and **Space** to do it. It shows one of four states:
 - **Running**: the run on, a cell per piece; `Esc` stops it after the step in hand.
 - **Done**: the program in Rust and written out; what is not proved says so.
 
+Pieces that came with the folder checked on another computer come first:
+**One thing first: check N pieces on this computer**. Space has the judge
+check them here (no model is asked), then the screen goes on to what is true.
+
 When a step needs you (which program, how the project is built, a header to
 add), the screen says that one thing and Space goes there. `d` shows every
 step (the detail view below); `s` comes back. Every step is still there by

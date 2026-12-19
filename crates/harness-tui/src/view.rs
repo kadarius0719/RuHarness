@@ -8180,6 +8180,9 @@ pub(crate) mod tests {
     /// The start screen before a plan: the begin chain, the one thing to
     /// decide, a tool's own Next step.
     mod start_chain;
+    /// The start screen when pieces were checked on another computer:
+    /// their check here first.
+    mod start_recheck;
     /// The start screen in the cockpit: its states, keys and motion
     /// (2026-12-18).
     mod start_screen;

@@ -27,6 +27,7 @@ use ratatui::Frame;
 use std::time::{Duration, Instant};
 
 pub mod chain;
+pub mod recheck;
 mod steps;
 
 /// How often the frame counts up while something on the screen moves.
@@ -44,6 +45,10 @@ const NEEDS_YOU_FIRST: usize = 3;
 
 /// The most pieces the Needs you screen lists before "and N more".
 const NEEDS_YOU_LISTED: usize = 6;
+
+/// The note when Space is pressed while a step runs.
+const STEP_BY_STEP_ON: &str =
+    "It is at work: Esc stops it after the step in hand, d shows every step";
 
 /// The title of the card `i` opens.
 pub const PIECES_TITLE: &str = "The pieces";
@@ -90,6 +95,9 @@ pub struct StartScreen {
     /// The begin chain Space started ([`chain`]), while it is on or where
     /// it stopped at a failed step.
     pub chain: Option<chain::Chain>,
+    /// The re-check of pieces checked elsewhere that Space started
+    /// ([`recheck`]), and how it ended.
+    pub recheck: Option<recheck::Rechecked>,
 }
 
 impl Default for StartScreen {
@@ -102,6 +110,7 @@ impl Default for StartScreen {
             note: None,
             moves: false,
             chain: None,
+            recheck: None,
         }
     }
 }
@@ -131,6 +140,10 @@ pub struct RunPeek {
 enum Screen {
     /// A plan run is on.
     Running,
+    /// Pieces checked on another computer: their check here comes first.
+    Recheck(Vec<String>),
+    /// That check is on.
+    Rechecking,
     /// The begin chain is on.
     Chain,
     /// The begin chain stopped at a step that failed.
@@ -310,6 +323,15 @@ impl App {
     pub fn start_close(&mut self) {
         self.start.up = false;
         self.start.note = None;
+        // How a re-check ended is said once; one still on is kept.
+        if self
+            .start
+            .recheck
+            .as_ref()
+            .is_some_and(|r| r.line.is_some())
+        {
+            self.start.recheck = None;
+        }
     }
 
     /// The screen's clock: the frame's, never before the last input's.
@@ -321,6 +343,7 @@ impl App {
     /// on.
     fn start_resting(&self, t: Instant) -> bool {
         self.plan_run.is_none()
+            && self.recheck_run.is_none()
             && !self.running
             && !self.start_chain_on()
             && t.saturating_duration_since(self.now.max(self.start.opened)) >= REST_AFTER
@@ -406,6 +429,11 @@ impl App {
                 Some(Action::Act(super::Act::Scan)) => Screen::Begin,
                 _ => Screen::Tool(next),
             };
+        }
+        // Pieces checked on another computer: their check here first, before
+        // what moves, what needs you, the Next step and the end.
+        if let Some(screen) = self.start_recheck_screen() {
+            return screen;
         }
         let recheck_due = self
             .files
@@ -519,10 +547,17 @@ impl App {
             Screen::HowBuilt(next) => self.start_how_built(&next),
             Screen::OneThing(next) => self.start_one_thing(&next),
             Screen::Tool(next) => self.start_tool(next.as_ref()),
+            Screen::Recheck(due) => self.start_recheck(&due),
+            Screen::Rechecking => self.start_rechecking(now),
         };
-        // A note of the screen's own (a refusal, where Esc stopped).
+        // A note of the screen's own (a refusal, where Esc stopped), else
+        // how the re-check this screen started ended.
         if out.note.is_none() {
-            out.note = self.start.note.clone();
+            out.note = self
+                .start
+                .note
+                .clone()
+                .or_else(|| self.start_recheck_line());
         }
         // A request of the chat's is answered in the chat pane: said here
         // with the way to it, as the status row says it outside the chat.
@@ -800,10 +835,12 @@ impl App {
                 self.start_reason(&first.id, &first.why)
             )));
         }
+        // A piece that only waits for its check on this computer is not
+        // the person's: that check is offered first, on its own screen.
         let needs: Vec<_> = plan
             .left_out
             .iter()
-            .filter(|l| left_kind(&l.why) == Left::NeedsYou)
+            .filter(|l| left_kind(&l.why) == Left::NeedsYou && !self.start_only_recheck(&l.id))
             .collect();
         for (i, l) in needs.iter().take(NEEDS_YOU_FIRST).enumerate() {
             rows.push(fact(
@@ -973,8 +1010,14 @@ impl App {
             };
             listed.push((l.id.as_str(), words, state));
         }
-        // The pieces that need the person first.
+        // The pieces that need the person first; before them, a piece that
+        // failed the re-check this screen started, with why.
         listed.sort_by_key(|(_, _, st)| *st != State::Attention);
+        let failed = self.start_recheck_failed();
+        for (id, words) in failed.iter().rev() {
+            listed.retain(|(l, _, _)| l != id);
+            listed.insert(0, (id.as_str(), words.clone(), State::Attention));
+        }
         let mut rows = vec![Row::Heading("Needs you".into())];
         for (id, words, state) in listed.iter().take(NEEDS_YOU_LISTED) {
             rows.push(fact(id, words.clone(), *state));
@@ -1150,23 +1193,61 @@ impl App {
         Command::None
     }
 
-    /// Space, or a click on the action: the action shown, if any.
+    /// Space, or a click on the action: the action shown, if any. Never
+    /// silent: when nothing happens, the note says why and the way out
+    /// (what the detail view would have said in its notice line, which is
+    /// not on this screen).
     pub(crate) fn start_space(&mut self) -> Command {
+        let before = self.notice.clone();
+        let command = self.start_space_inner();
+        let nothing = command == Command::None
+            && self.start.up
+            && matches!(self.mode, Mode::Normal)
+            && self.start.note.is_none();
+        if nothing && self.notice != before {
+            self.start.note = self.notice.as_ref().map(|n| n.text.clone());
+        }
+        command
+    }
+
+    /// [`App::start_space`]'s work, screen by screen.
+    fn start_space_inner(&mut self) -> Command {
         match self.start_screen() {
-            Screen::Running => Command::None,
+            Screen::Running | Screen::Rechecking => {
+                self.start.note = Some(STEP_BY_STEP_ON.into());
+                Command::None
+            }
+            Screen::Recheck(due) => self.start_recheck_run(&due),
             Screen::Before(_) => {
-                if self.chat_unavailable().is_some() {
+                if let Some(why) = self.chat_unavailable() {
+                    // The way out the "Who writes" row says, in one line.
+                    let way = if self.chat_on {
+                        why
+                    } else {
+                        crate::app::faster::CHAT_OFF_WAY.to_string()
+                    };
+                    let mut way = format!("{way}, or press d to go step by step");
+                    if let Some(c) = way.get_mut(..1) {
+                        c.make_ascii_uppercase();
+                    }
+                    self.start.note = Some(way);
                     return Command::None;
                 }
                 self.start_run()
             }
             Screen::NeedsYou(plan) => {
-                let first = plan
-                    .left_out
-                    .iter()
-                    .find(|l| left_kind(&l.why) == Left::NeedsYou)
-                    .or(plan.left_out.first())
-                    .map(|l| l.id.clone());
+                let failed = self
+                    .start_recheck_failed()
+                    .into_iter()
+                    .next()
+                    .map(|(id, _)| id);
+                let first = failed.or_else(|| {
+                    plan.left_out
+                        .iter()
+                        .find(|l| left_kind(&l.why) == Left::NeedsYou)
+                        .or(plan.left_out.first())
+                        .map(|l| l.id.clone())
+                });
                 self.start_close();
                 if let Some(id) = first {
                     self.focus = Focus::Files;
@@ -1176,6 +1257,10 @@ impl App {
             }
             Screen::End => {
                 let Some(next) = self.next_step().filter(|a| a.action.is_some()) else {
+                    self.start.note = Some(
+                        "Nothing is left to do: the program is in Rust and written — d shows every piece and its checks"
+                            .into(),
+                    );
                     return Command::None;
                 };
                 match self.space_step(&next) {
@@ -1186,7 +1271,10 @@ impl App {
                     }
                 }
             }
-            Screen::Chain => Command::None,
+            Screen::Chain => {
+                self.start.note = Some(STEP_BY_STEP_ON.into());
+                Command::None
+            }
             Screen::Stopped => {
                 self.open_log();
                 Command::None
@@ -1201,7 +1289,12 @@ impl App {
                 self.start_chain_begin(false, None);
                 Command::None
             }
-            Screen::Which(ids) => match ids.get(self.start.choice).cloned() {
+            // Never empty (the screen is shown only with a program to
+            // take); the choice is held inside the list.
+            Screen::Which(ids) => match ids
+                .get(self.start.choice.min(ids.len().saturating_sub(1)))
+                .cloned()
+            {
                 Some(id) => self.start_take(id),
                 None => Command::None,
             },
@@ -1220,7 +1313,11 @@ impl App {
             }
             Screen::Tool(next) => match next.filter(|n| n.has_step()) {
                 Some(_) => self.start_tool_space(),
-                None => Command::None,
+                None => {
+                    self.start.note =
+                        Some("Nothing here for Space to do — press d to go step by step".into());
+                    Command::None
+                }
             },
         }
     }

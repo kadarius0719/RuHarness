@@ -396,6 +396,8 @@ impl App {
             return;
         };
         let line = run.end_line(now);
+        // The start screen says how a re-check it started ended.
+        self.start_recheck_ended(&run, &line);
         let all = run.done.len() == run.pieces.len() && run.failed().is_empty();
         self.runlog.push(
             runlog::Kind::Cockpit,
