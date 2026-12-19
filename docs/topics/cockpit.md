@@ -28,6 +28,7 @@ hand, in the detail view, with its dialog.
 
 ## Where things are
 
+This is the detail view: `d` from the start screen, or `harness-tui --steps`.
 Press `?` to see this map on screen. The left pane lists your project; the
 pane beside it shows the row you are on (the chat, when it is on, can have a
 column of its own on the right).
@@ -43,8 +44,8 @@ column of its own on the right).
 | `Speed` | the C against the Rust on your workloads; your budget |
 | folders and files | the C source; a function beside its Rust |
 
-A project not mapped yet opens on the **project view** first: `Map
-the project`, each program the map found (`✓ links`, `⚠ needs a decision`,
+In the detail view (`d`), a project not mapped yet shows the **project view**
+first: `Map the project`, each program the map found (`✓ links`, `⚠ needs a decision`,
 `✗ did not compile`), and each tool you accepted. The project's tests,
 examples and benchmarks are folded into one row each (`▸ Tests (6)`, `Enter`
 or `→` opens it): you can leave them alone. On a program that can be
