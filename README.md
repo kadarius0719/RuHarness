@@ -64,12 +64,12 @@ harness doctor
 harness-tui --target targets/zopfli
 ```
 
-It first asks whether to trust the example's results that came with the download: type `y` and Enter. Then press **Space**. The cockpit always shows the next step, and Space takes it. `?` is help, `i` explains whatever is selected, `q` leaves.
+It first asks whether to trust the example's results that came with the download: type `y` and Enter. The cockpit opens on its start screen: where the program is on its way to Rust, what a run would move, and the one thing to do next. **Space** does it. With [Claude Code](https://claude.com/claude-code) signed in, Space moves every piece that can move, one after another, and writes the Rust program; without it, the screen says so and `d` shows every step, where Space takes one step at a time. `s` comes back to the start screen, `?` is help, `i` explains what is selected, `q` quits.
 
 <details>
 <summary><b>Rather type commands than use the cockpit?</b></summary>
 
-Everything the cockpit does is a `harness` command. [docs/FIRST-HOUR.md](docs/FIRST-HOUR.md) walks through them by hand: map a small real project, move one piece, then break it on purpose and watch the judge catch it.
+Everything the cockpit does is a `harness` command, and one of them, `harness run`, moves a whole plan by itself. [docs/FIRST-HOUR.md](docs/FIRST-HOUR.md) walks through them by hand: map a small real project, move one piece, then break it on purpose and watch the judge catch it.
 
 </details>
 
@@ -166,6 +166,7 @@ project, `--tool <id>`; `harness <command> --help` lists every option.
 | `doctor` | Checks this computer, before anything else and with no project: the C compiler, its memory checks (ASan/UBSan, the judge's flags), Rust under the pinned toolchain, a small C program calling a Rust staticlib built as the judge builds a piece, `nm`; exit 1 when one is missing, its line saying how to install it. Then, never failing: the sandbox, the chat's `claude`, and `harness-tui` and `harness-mcp`. It builds only its own few lines, in a temporary folder it removes, and changes nothing. Takes no `--target`. |
 | `scan` | Parses the C (tree-sitter) into `migration/facts.jsonl`: files with include edges, symbols with canonical ids and signatures, call refs. |
 | `plan` | Clusters files into units (cycles collapse into one), hashes each unit's include closure (`source_hash`), and reconciles `migration/plan.toml`: statuses, comments and unknown fields survive; order is re-derived from `depends_on`. |
+| `run [--list] [--to <dir>]` | The whole plan from one command: every piece that can move, one after another (its test program, then its Rust, judged and accepted when green), then the check on many real inputs and, with `--to`, the program written. A piece the judge says no to is not moved and the run goes on; it stops (exit 1) when a step waits for a hand-off answer, the model provider fails, or three pieces in a row are not moved. The same command again goes on from there; `--list` says what it would do and runs nothing. |
 | `gen-driver <unit>` | Asks a model for the unit's differential driver, then validates it against the original C only: strict build, `driver-shape`, every symbol called, three identical runs, `-O0` == `-O2`, ASan/UBSan, mutation adequacy (broken copies of the C must change its output; equivalent mutants discarded). Green: `units/<id>/driver.c` + `driver-validation.json`. |
 | `migrate <unit>` | Asks the provider for exactly `src/logic.rs` (safe Rust) and `src/ffi.rs` (the C-ABI shim) in a harness-owned crate whose `lib.rs` confines `unsafe` to the shim and to the modules the harness itself writes (`src/sys.rs` for a piece whose C opens files, `src/cmem.rs` for one whose C calls C's allocator); runs the oracle; up to three stateless repair turns. Each attempt is recorded under `units/<id>/attempts/<id>/` (turns, tokens, candidate, `prompt_digest`). Green is promoted (crash-safe two-rename) and re-verified in place. Refuses a unit whose driver is not freshly validated. |
 | `verify <unit>` | Refuses if the source changed since planning; else runs the oracle (symbol-set, capabilities, driver-shape, differential driver, whole program all-C vs mixed, sanitizers, features) and writes a content-bound verdict, `oracle-latest.json` (blake3 digests of all it tested). Red demotes `verified → in-progress` and keeps `oracle-last-green.json`. |
@@ -219,8 +220,9 @@ constructor.
 harness-tui --target targets/zopfli
 ```
 
-Files and units on the left, the selection on the right, a chat pane; `Enter` opens a menu of what
-can be done now, and `i` a card saying what the selected row is (the line under the panes says it
+It opens on the start screen (one screen, the next thing, Space; `d` shows every step and `s` comes
+back; `harness-tui --steps` opens on every step). There: files and units on the left, the selection
+on the right, a chat pane; `Enter` opens a menu of what can be done now, and `i` a card saying what the selected row is (the line under the panes says it
 in one sentence). On a ledger not yet adopted it first asks `Adopt this folder? Type y and Enter to
 adopt it.`, and then offers to re-check every finished piece here in one action. Keys, menus and symbols: [docs/TUTORIAL.md](docs/TUTORIAL.md); the walk: guide Parts 4 and 9.
 Flags (`harness-tui --help`): `--target DIR` (default `.`), `--tool ID`, `--harness PATH` (default

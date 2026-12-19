@@ -133,6 +133,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-15 — **The memory module is built: a piece whose C uses C's allocator may give memory back through it** — the person said build it; who gets `src/cmem.rs`, what the request says, what the judge adds (`sanitizers-rust`), and that accepted pieces stay as they are. Proved the same evening with the tool's own request on cJSON (green first turn; outside: its own tests, plain `free()`, threads, nothing kept, 1.27 times the C's time); two blemishes said plainly; the offer and the test program's part built after it. On 2026-12-16 its section "The second library, and the module's second version": cmark's allocator piece green and what it lacked, the cJSON measurement (the larger process was one growing list), and the second version decided from both.
 - 2026-12-16 — **The review of where we stand, and the first changes from it** — a Fable lead and seven Opus readers read the whole project; its order of work is the plan; what was decided and built the same day (the one-page kickoff, build folders freed at accept, seconds beside each check, the check-up saying who writes the Rust, what the request left out, test programs printing line by line), the cockpit's half of a newcomer's path, the judge's speed (trial changes several at a time, the all-C program kept, a test program checked once), the state read with one look-up, one rule for "has the C changed", two cards that say what was checked, what a made-up program of 150 pieces showed about scale, why a full check took two hours (a build folder of 787,000 stale files), and what was turned down
 - 2026-12-18 — **The start screen: one screen, one Start, the cockpit behind it** — asked for by the person after they pointed at Rustify; the four states, what Space does in each, where it plugs into the cockpit, what it must never do; what reading Rustify and Rust Anything's source showed.
+- 2026-12-18 — **`harness run`: the whole plan from one command** — the command line could only move one piece at a time; one rule (`harness_core::plan_run`) now says which pieces a run takes, read by `plan`, `harness run`, the cockpit's run and the start screen; what stops a run and what does not; where the command's run and the cockpit's differ on purpose
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7389,6 +7390,15 @@ while the cockpit, counting on its own, said "1 file not scanned yet". The scan'
 the folder moved into harness-core and the rule asks it; the cockpit keeps no count of
 its own. A test that had passed by accident (it looked for the wrong mark and matched
 two unrelated cells that shared a row) now checks the right one.
+*What the full check then caught:* the walk went wherever `harness.toml`'s `source_dir`
+pointed, and the cockpit reads a project's state through the rule before its own refusal
+of a `source_dir` outside the target. One cockpit test sets `source_dir = "/"` to see
+that refusal: it walked the disk, and was stopped by hand after seventeen minutes (the
+builder's own full run had sat through it, which is why its run took 48 minutes). The
+shared walk now walks nothing of a `source_dir` that resolves outside the target, by its
+spelling or by a link, and `harness scan` refuses it in the cockpit's words. *The lesson
+for a brief:* a function moved into the shared core loses the checks its one old caller
+made first; say which callers will reach it and what each has checked by then.
 
 **Revisit when** a real C program of a few hundred files has printed its times (a download:
 asked, not answered). The made-up programs say which costs grow; only a real one says
@@ -7483,3 +7493,90 @@ blank what differs instead of skipping an input; (4) the licence texts and Linux
 
 **Revisit when** the first person other than the owner has used the start screen from a
 folder they brought: where they stopped is what the next version fixes.
+
+**Built the same day** (`crates/harness-tui/src/start.rs` the drawing, `app/start_view.rs`
+and `app/start_view/` the states and the begin chain; 25 drawing tests on real fixtures).
+What differs from the design above, and why:
+- *Space on "Before you start" goes through the real path:* it builds the menu's "Run the
+  plan" item with the menu's guards, opens its dialog and closes it with Run, as `y`
+  does; a test compares the two runs. A guard's refusal is the screen's note.
+- *The begin screen says "leave your C as it is"*, not "change nothing of yours": the map
+  and the Accept compile, may run the program in the fence, and write under the
+  project's `migration/` folder.
+- *The begin chain* starts each step through the confirm's own gates, with no dialog;
+  the log says each was "allowed by Space on the start screen". It accepts a program
+  only when exactly one can be accepted with no decision; several are a choice in
+  place; how the project is built opens the existing one-line dialog over the screen.
+  A failed step stops it ("It stopped at: reading your C", Space opens the log); Esc
+  stops it after the step in hand; `d` does not stop it.
+- *A tool state the design did not name* (every piece in Rust but not written, pieces
+  due a re-check) shows "Next" with the cockpit's own Next step, and Space does what
+  Space does on the tool's row.
+- *The chat's request is the note* ("The chat asks: … — d shows it"), since the chat pane
+  is behind the screen.
+- *"Who writes" has no usage-limit state outside a run:* the cockpit keeps no current
+  flag for it. *The cells line has a fourth count*, "N stay C".
+- *Opening:* the program opens on the start screen; `--steps` or `open = "steps"` in the
+  settings file opens on every step; `--no-motion` or `motion = false` keeps it still.
+  A test's `App` opens on every step, so no existing test changed.
+*Not done:* the program choice says "t-lzg links" (the project view's words; a newcomer
+needs the file that holds `main` and "builds"); "(i says how)" in a Next step's words
+names a key of the other view; the README's pictures show the detail view only.
+
+## 2026-12-18 — `harness run`: the whole plan from one command
+
+**Why.** The cockpit could run a whole plan ("Run the plan"); the command line could only
+move one piece, with two commands a piece: 300 commands for 150 pieces, typed in the right
+order. The person's rules are "CLI first, runnable from the cockpit too" and "the whole
+program must run in one go" (piece by piece, a user gives up). A script, a nightly job or
+another agent could not run a plan without writing the cockpit's loop again; the scale
+probe had its own copy of it. The review of 2026-12-16 put this first among the changes
+that make the tool usable by somebody else.
+
+**What it is.** `harness run [--provider … --model …] [--list] [--to <dir>] [--name …]`.
+- *It calls the commands that exist:* for each piece its test program when it needs one
+  (`gen-driver`), then its Rust (`migrate`, which judges it, checks it again in place and
+  accepts it when green). It holds no lock and keeps no state of its own: each step takes
+  the lock and lets it go, and the same command typed again goes on from what the
+  project's records say. Ctrl-C is therefore safe at any point.
+- *One rule says which pieces a run takes, in which order, and why it leaves the others:*
+  `harness_core::plan_run`. `harness plan`'s closing line, `harness run`, the cockpit's
+  "Run the plan" and the start screen all read it. Before, the cockpit had the rule to
+  itself and `plan` had a second, simpler one, which named a command that would be
+  refused (the piece holding `main` while the whole-program check is off).
+- *A piece the judge says no to is not moved and the run goes on.* It stops, with exit 1,
+  for what is not a piece's fault: a step waits for a hand-off answer (the run prints
+  where the answer goes and the command to type again), another command holds the
+  project, the C changed since the scan, the model provider failed, or three pieces in a
+  row were not moved (then the set-up is the likelier cause: `harness doctor`).
+- *A provider's failure is told from a piece's failure* (`is_provider_failure`: a rate or
+  usage limit, a refused key, the server down, no answer). Without that, a night's run
+  with a dead key would have marked every piece "not moved".
+- *After the last piece:* the check on many real inputs, then the program written when a
+  folder was given (`--to`) or an earlier export is on record; else the command that
+  writes it. A difference ends it with exit 10 and nothing written.
+- *`--list` runs nothing:* the pieces in order with what each will go through, and each
+  piece left out with its reason and the way out.
+- *Exit:* 0 every piece taken is in Rust and accepted; 10 a piece was not moved or a check
+  found a difference; 1 stopped; 2 typed wrong.
+
+**Where the command's run and the cockpit's differ, on purpose.**
+- A piece whose try waits for a hand-off answer: the command takes it (it is how a
+  hand-off run goes on); the cockpit's run does not (the chat owns that try).
+- A piece whose newest Rust try the judge said no to, made for today's C and test
+  program: the command leaves it out and names `migrate <piece> --retry`, because with a
+  paying provider every re-run would otherwise buy a new try of every red piece. The
+  cockpit's run tries it again, as it always did: there the person watches and Esc stops.
+  *Revisit* if a user of both is surprised by it: one of the two should then change.
+
+**Measured** on the 30-piece made-up program, hand-off answers already written: the
+probe's own loop 465 s, `harness run` 523 s (62 runs of it, one per answer), the same 31
+pieces accepted, both through the real-inputs check and the written program. The
+machine's load was about 45 from other builders, so the 12 % is not a measurement of the
+command; reading the project's state again at each run costs 0.05 s.
+
+**Not in it.** Pieces moved several at a time (the judge builds one piece at a time
+against the rest; not measured whether it would be safe). A model called by the command
+itself for the hand-off ("any command as the writer": asked of the person, not answered).
+A time and cost summary per piece (the cockpit's run keeps one; the command prints each
+piece's time).

@@ -2648,8 +2648,10 @@ tput cols
 **Run.**
 
 ```bash
-harness-tui --target targets/lzg
+harness-tui --steps --target targets/lzg
 ```
+
+`--steps` opens the cockpit on every step, which is the view this guide walks. Without it the cockpit opens on its start screen (one screen, the next thing to do, **Space** to do it); `d` there shows this same view, and `s` goes back.
 
 **You should see** a full-screen view:
 
@@ -3883,7 +3885,7 @@ git commit -m "lzg: validated driver for u-version"
 **Run.**
 
 ```bash
-harness-tui --target targets/lzg
+harness-tui --steps --target targets/lzg
 ```
 
 **You should see** the cockpit as in Step 4.2, with `u-checksum` marked `✓`.
@@ -5292,7 +5294,7 @@ git status --short
 **Run.**
 
 ```bash
-harness-tui --target targets/lzg
+harness-tui --steps --target targets/lzg
 ```
 
 **You should see** the screen change to the cockpit: the Files list on the left, with `lzg` as its first row, and the View on the right.
@@ -6011,7 +6013,7 @@ harness perf show --target targets/lzg | grep -c 'out of date'
 **Run.**
 
 ```bash
-harness-tui --target targets/lzg
+harness-tui --steps --target targets/lzg
 ```
 
 **You should see** the cockpit, as in Step 9.1.
@@ -7209,7 +7211,7 @@ ls ~/lzg-cockpit/src
 **Run.**
 
 ```bash
-harness-tui --target ~/lzg-cockpit
+harness-tui --steps --target ~/lzg-cockpit
 ```
 
 **You should see** the full-screen cockpit of Parts 4 and 9, opened on its **Project view**. The left pane is titled `Project` and holds one row, `Map the project`. The right pane's title and first lines read (on a window of 100 columns or fewer the second line is `Step 1 of 8: Map`):
@@ -7410,7 +7412,7 @@ The cockpit walks a program through every step: scan, plan, the test program, th
 **Run.**
 
 ```bash
-harness-tui --target ~/lzg-cockpit --no-chat
+harness-tui --steps --target ~/lzg-cockpit --no-chat
 ```
 
 **You should see** the Project view open on `t-unlzg`, the tool you accepted in Step 12.28 (the project view opens on the tool that is furthest along).

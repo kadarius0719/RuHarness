@@ -128,7 +128,7 @@ While the chat answers a question of a try it asked for, the piece says so where
 These boxes assume the guided liblzg run, with `u-checksum` verified. Make the window wide, and press one key at a time.
 
 ```bash
-harness-tui --target targets/lzg
+harness-tui --steps --target targets/lzg
 ```
 
 Look for: Files on the left with `lzg` as its first row and a summary such as `✓2/4` at its right edge (2 of the 4 pieces that can move are in Rust; the View's title says it in words), then `Pieces (5)`, `Features` and `Speed`, and the folded source folder last; the View on the right starting with the steps line (`… Test program 2/4 ○ · Rust 2/4 · Accept Rust 2/4`: `u-checksum` and `u-version` are done, `u-decode` and `u-encode` can move next, `u-lzg` holds `main`; or `Step 6 of 8: Test program 2/4` on a narrower window), then `Next: 2 of the 4 that can move are in Rust — open u-decode: Enter`; and `Ready — ↑↓ to choose a row, Enter for what you can do` under the panes until you move; then that line says what the selected row is.

@@ -36,26 +36,31 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
-2. **`harness run`: the whole plan from one command.** The cockpit has "Run the plan"; the
-   command line had nothing, so a person without the chat types two commands per piece. AT
-   AN OPUS BUILDER (since 2026-12-17; the design goes to `DECISIONS.md` with the result):
-   one rule in harness-core for which pieces a run takes and each one's step, `plan`'s
-   closing line made from it, the run going on past a piece not moved, then the real-inputs
-   check and the export. Mine after it: the README; `harness --help` in the journey's order.
+2. **`harness run`: the whole plan from one command.** IN GATE `q14` (`DECISIONS.md`, last
+   entry: what stops a run, and where it differs from the cockpit's run on purpose). AT AN
+   OPUS BUILDER: `harness --help` in the order of a migration, one plain line a command.
+   BEING RUN FOR REAL: the testing guide's four quotes of `plan`'s closing line (their
+   piece counts were written from reading; the one at Step 12.20 looks wrong).
 3. **Tests remove the folders they make**: DONE, on main (`harness_core::test_folders`, a
    list per test thread; a failed test keeps its folders and names them). Left: three
    sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
    fails by time under load (a dialog's "· or click" appears after a second).
 4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
-   program's C files compiled several at a time. IN GATE `q13`: a piece written from now
+   program's C files compiled several at a time. IN GATE `q14`: a piece written from now
    on is not built a second time inside the program crate (30 pieces: 1,445 MB to 971;
    an accepted piece never goes stale). Each library still carries Rust's standard
    library, 16.5 MB a piece. NOT STARTED: at 3,000 files `project map` takes 550 s and
    `project accept` 837 s.
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
-6. Small, IN GATE `q13`: a folder project's new C file counted by one rule. Not done:
-   `plan`'s refusal for a new file says "changed on disk" ("not scanned yet" is exact).
+6. Small, IN GATE `q14`: a folder project's new C file counted by one rule, and a
+   `source_dir` outside the target never walked. With the `--help` builder: `plan`'s
+   refusal for a new file says "changed on disk" ("not scanned yet" is exact).
+7. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, the entry before last: the
+   design, then what was built). IN GATE `q14`, all of it: the cockpit opens on it,
+   `--steps` opens on every step. Left: the program choice says "t-lzg links" (say the
+   file that holds `main`, and "builds"); "(i says how)" names the other view's key; the
+   README's pictures show the detail view only; the topic pages were not read again.
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
@@ -67,14 +72,9 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
   leftovers (this checkout's `target/debug-old-2026-12-16`, 72 GB, `target/tmp`, 23 GB; the
   tests' `harness-*` and `ruharness-*` folders in the system's temporary folder, 47 GB)?
   May zstd (about 130 C files) be downloaded into `~/code/ruharness-test-downloads/`?
-- **THE START SCREEN, asked for 2026-12-18** ("build the start screen and the before you
-  start card", "fun … like I am going into a game"; they like Rustify's one screen and keep
-  the TUI for power users). One screen, four states: begin (check this computer, read the
-  C: no model), before you start (pieces, who writes, where to, time), running (a crab on a
-  track from C to Rust, one cell per piece), the end (the score, what was not proved); `d`
-  is today's cockpit (`DECISIONS.md`, last entry: the design). ON MAIN: the drawing
-  (`src/start.rs`). AT AN OPUS BUILDER: the wiring, part 1 (the screen over a tool, `d`
-  and `s`, the settings); part 2 after its screens are read (the begin chain, the docs).
+- **Told 2026-12-18, theirs to decide:** a builder's slip left one entry in their list of
+  trusted projects (`~/Library/Application Support/ruharness/adopted.toml`, the `[[root]]`
+  whose path ends `agent-a71e8126cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **The assessment against Rust Anything and Rustify** (they asked, 2026-12-18; a Fable
   reader): `docs/reviews/2026-12-18-ours-against-rust-anything.md`; `DECISIONS.md`'s last
   entry says what it changes (a larger program, five things to borrow, the licence).
