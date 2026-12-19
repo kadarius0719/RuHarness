@@ -5,7 +5,7 @@ that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same comm
 here goes; a day's diary belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 (2,634
 lines) is kept whole in `docs/history/`: not read at the start, searched by keyword.
 
-## Where things stand (2026-12-17)
+## Where things stand (2026-12-18)
 
 - **The journey runs end to end, in the cockpit and on the command line:** map, say how the
   project is built, accept a program, scan, plan, test program, Rust, judge, the piece holding
@@ -17,19 +17,20 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   version is on main since 2026-12-16, proved three ways (`DECISIONS.md`, 2026-12-15 entry).
 - **The review of 2026-12-16** (`docs/reviews/2026-12-16-where-we-stand.md`, asked for by the
   person) IS THE PLAN: its section "What I would do first"; the list below is what is left.
-- **Built from the review on 2026-12-16** (`DECISIONS.md`, last entry). ON MAIN: build
+- **Built from the review since 2026-12-16** (`DECISIONS.md`, last entry). ON MAIN: build
   folders freed at accept; seconds beside each check; `doctor` says who writes the Rust; the
   request's missing sentences, proved by a model on cmark and cJSON; test programs print
   line by line; a reply that cannot fit the limit is refused before it is sent; a test
   program is checked in full once; a program that builds as it is is accepted at once;
   every "Next" line has something to press; three pieces failing in a row run the check-up;
   a cut-short answer says what to raise; the trial changes several at a time; the all-C
-  program kept between checks; the state read with one look-up of the plan (2,000 made-up
-  pieces: the cockpit's reading from 10 minutes to 8 s); the briefing's "what the program
-  is today"; one rule for "has the C changed since the scan"; the red exit status, two
-  error kinds and the answer limit named once; a piece's card says how many planted bugs
-  its test program caught; a real-inputs check run one way only reads "one way".
-- Tests on main (gate `q8`): core 421, llm 348, oracle 662, cli 221, tui 921, mcp 99.
+  program kept between checks; the state read with one look-up (a mapped project of 3,000
+  files: minutes to seconds); one rule for "has the C changed since the scan"; shared
+  names for the red exit status, two error kinds and the answer limit; a piece's card says
+  how many planted bugs its test program caught; a one-way real-inputs check reads "one
+  way"; an accepted piece built once per check, several at a time; the view's tests in
+  files of their own (`view.rs`: 16,189 lines to 8,169).
+- Tests on main (gate `q9`): core 421, llm 348, oracle 662, cli 221, tui 921, mcp 99.
 
 ## Next, in order
 
@@ -37,25 +38,24 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
 2. **`harness run`: the whole plan from one command.** The cockpit has "Run the plan"; the
    command line had nothing, so a person without the chat types two commands per piece. AT
-   AN OPUS BUILDER (2026-12-17; the design goes to `DECISIONS.md` with the result): one rule
-   in harness-core for which pieces a run takes and each one's step, `plan`'s closing line
-   made from it, the run going on past a piece not moved, then the real-inputs check and the
-   export. Mine after it: the README; `harness --help` in the journey's order, plain words.
+   AN OPUS BUILDER (since 2026-12-17; the design goes to `DECISIONS.md` with the result):
+   one rule in harness-core for which pieces a run takes and each one's step, `plan`'s
+   closing line made from it, the run going on past a piece not moved, then the real-inputs
+   check and the export. Mine after it: the README; `harness --help` in the journey's order.
 3. **Tests remove the folders they make** (`DECISIONS.md`). Done for cli's and oracle's
    integration tests; AT AN OPUS BUILDER for the cockpit's tests and the other crates (a
    list per test thread in harness-core; no crate loosens `forbid(unsafe_code)` for it).
-4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). DONE 2026-12-17: an
-   accepted piece built once per check, several at a time (a check at piece 150: 30 s to
-   9 s); a mapped project's state read once (3,000 files: 185 s to 1 s). AT AN OPUS BUILDER:
-   where a test program's check spends its 51 s at piece 150. NOT STARTED: at 3,000 files
-   `project map` takes 550 s and `project accept` 837 s (accept maps a second time); a
-   piece's build folder is 16 to 50 MB. A real program: a download (asked).
+4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). In gate `q10`: a
+   program's C files compiled several at a time (a test program's check at piece 150: 50 s
+   to 35 s). AT AN OPUS BUILDER: what a project keeps on disk (150 pieces: 7.6 GB), the
+   plain waste fixed, the trade-offs brought back with prices; then the real-inputs check
+   and the export taking the kept all-C program. NOT STARTED: at 3,000 files `project map`
+   takes 550 s and `project accept` 837 s. A real program: a download (asked).
 5. **Structure** (review, section 6), left: typed messages for the three lines the cockpit
-   matches; advice chosen by searching an error's words (`view.rs`, now 8,169 lines).
-6. Small, AT AN OPUS BUILDER: the plan run's closing line lacks "one way only"; features
-   stated after a one-way check prompt no new check; a folder project's new C file is
-   counted by the cockpit, not the command line. Not started: the real-inputs check and the
-   export take the kept all-C program.
+   matches; advice chosen by searching an error's words (`view.rs`).
+6. Small. In gate `q10`: the plan run's lines say "run one way only"; features stated after
+   a one-way check read "more ways" and Space checks again. AT AN OPUS BUILDER: a folder
+   project's new C file counted by one rule, on the command line as in the cockpit.
 
 Left alone on purpose (the review says why): checking pieces side by side, splitting
 `migrate.rs` (8,100 of its 11,169 lines are tests), a general clean-up command, Linux.
@@ -96,7 +96,8 @@ Left alone on purpose (the review says why): checking pieces side by side, split
 3. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
    before it (values the caller allocated): not looked into.
 4. 2026-12-17. "Run the plan?" says no cost can be told in advance: it could name the
-   chat's model and what the pieces already done cost each (the chat reports both).
+   chat's model and what the pieces already done cost each. And: a planted bug that never
+   ends costs 20 s (its limit, 10 s, paid twice; the test program runs in 0.15 s).
 5. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted (by key words only);
    most useful to a stranger, not built: the card says how much `unsafe` the Rust holds.
 6. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
