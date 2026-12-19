@@ -47,15 +47,15 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
    fails by time under load (a dialog's "· or click" appears after a second).
 4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
-   program's C files compiled several at a time (a test program's check at piece 150: 50 s
-   to 35 s). Disk, measured 2026-12-18: every piece's library carries Rust's standard
-   library (16.5 MB) and is kept twice, 5 GB real at 150 pieces. AT AN OPUS BUILDER: no
-   second copy for pieces written from now on (no accepted piece may go stale). NOT
-   STARTED: at 3,000 files `project map` takes 550 s and `project accept` 837 s.
+   program's C files compiled several at a time. IN GATE `q13`: a piece written from now
+   on is not built a second time inside the program crate (30 pieces: 1,445 MB to 971;
+   an accepted piece never goes stale). Each library still carries Rust's standard
+   library, 16.5 MB a piece. NOT STARTED: at 3,000 files `project map` takes 550 s and
+   `project accept` 837 s.
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
-6. Small, AT AN OPUS BUILDER: a folder project's new C file counted by one rule, on the
-   command line as in the cockpit.
+6. Small, IN GATE `q13`: a folder project's new C file counted by one rule. Not done:
+   `plan`'s refusal for a new file says "changed on disk" ("not scanned yet" is exact).
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 

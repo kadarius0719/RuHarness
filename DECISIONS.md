@@ -7348,6 +7348,48 @@ it was: never "behind" on a guess.
 message and then an interrupt, waited for one line in the log and looked for the interrupt
 in it. It now waits for both. A full check with four builders alongside took 48 minutes.
 
+**Where a project's disk goes, and the second copy removed** (2026-12-18). Measured on
+the finished 150-piece and 30-piece made-up programs. Nearly all of it is one thing: a
+piece's static library carries Rust's standard library, 16.5 MB of which about 2 MB is
+not debug information, whatever the piece's size. Real bytes kept it twice: in the
+piece's own build folder (the copy beside it in `release/` is a clone that takes no
+disk, so `du` says 33 MB and the disk says 16.5), and once more in the build folder of
+the program crate, which takes every piece as a dependency and so built a static library
+of each that nothing reads. 150 pieces: 7.5 GB by `du`, about 5 GB real; everything else
+(tries, traces, records, the kept C program) is under 50 MB together.
+- *Removed:* a piece written from now on names no static library in its manifest
+  (`crate-type = ["rlib"]`), and the judge asks cargo for the one C links
+  (`cargo rustc --crate-type staticlib`); the program crate then builds none. A fresh
+  30-piece run: 971 MB by `du` against 1,445, the check of the piece holding `main` 5.6 s
+  against 7.3, every verdict green, the exported program's files the same bytes.
+- *No accepted piece goes stale:* a manifest that names the static library (every piece
+  written before) is built with `cargo build` exactly as before: the same library, the
+  same verdict, nothing rebuilt. An older project keeps its extra copies until its pieces
+  are written again. Building old manifests the new way was tried and dropped: cargo
+  gives the crate another build hash, the library's bytes differ, and every piece would
+  be rebuilt once with the old library left beside the new one.
+- *Also removed:* the symbol-set baseline's build once its list is written (16.5 MB per
+  project). *Tried, saves nothing:* one build folder shared by every piece (each piece is
+  its own cargo workspace, so the program crate compiled each again under another hash,
+  and cargo's lock on the folder would make the several-at-a-time builds take turns).
+  *Not built:* stripping debug information from each library (16.5 MB to 2.2 MB measured
+  on one; a new tool in the fence, and the library would no longer be cargo's own bytes);
+  deleting an accepted piece's build folder (a check at piece 150 then pays 8 s more).
+- *The real-inputs check, the export and `harness build` take the kept all-C program:*
+  its compiled parts are copied in and only the link runs, so the program is the same
+  bytes (the finished program records where its parts were, so copying the program
+  itself would have changed it). At piece 150: 21 s and 18 s against 27 and 23.
+- *What a wrong guess cost:* the brief said the bytes were "there twice by `du`" and that
+  one shared build folder "may be the big one". The first was a clone that costs nothing,
+  the second saves nothing; the real second copy was in a folder nobody had looked at.
+
+**A new C file in a project given as a folder** (2026-12-18): the rule for "has the C
+changed since the scan" said nothing of it, so the command line said the facts were fresh
+while the cockpit, counting on its own, said "1 file not scanned yet". The scan's walk of
+the folder moved into harness-core and the rule asks it; the cockpit keeps no count of
+its own. A test that had passed by accident (it looked for the wrong mark and matched
+two unrelated cells that shared a row) now checks the right one.
+
 **Revisit when** a real C program of a few hundred files has printed its times (a download:
 asked, not answered). The made-up programs say which costs grow; only a real one says
 which of them a person meets.
