@@ -106,6 +106,15 @@ here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` 
   step by a test. (history line 509, 565)
 - Editors: a native extension only when users ask; an "optimise" mode (Rust against faster
   Rust); a "learn" mode. (history line 719)
+- From reading Rustify and Rust Anything's source on the web, 2026-12-18 (never run; the
+  person likes Rustify's one screen): a verdict before any porting ("what moving this would
+  take", theirs is a speed ceiling, `1 / (1 - share of the run)`, against a target of 1.3x);
+  a check that the Rust does not carry the test's expected values as literals (theirs fails
+  at three); a run that stops when two checks in a row fail the same way; the closing words
+  "Performance was not measured. Matching outputs do not show it is faster." What they do
+  not do: their desktop app hands a whole program to the coding tool as one task (three
+  attempts, 4,000 characters of feedback) and measures no speed for it; their speed switch
+  for one function is one timing loop per side with no margin; their profiler refuses C.
 
 ## The project's own tests, tools and documents
 
