@@ -191,12 +191,20 @@ impl App {
             (Done, Here, 1.0)
         };
         let mut rows = Vec::new();
-        let doing = self.start_activity(now).or_else(|| {
-            self.run
-                .as_ref()
-                .filter(|_| self.running)
-                .map(|r| r.narrator.label.clone())
-        });
+        // The step in this screen's own words ("reading your C"), then what
+        // the step itself last said; its first "Starting…" says nothing new.
+        let doing = self
+            .run
+            .as_ref()
+            .filter(|_| self.running)
+            .map(|r| {
+                let words = super::chain::step_words(r.act).0;
+                match r.narrator.step() {
+                    "" | "Starting…" => words.to_string(),
+                    step => format!("{words}: {step}"),
+                }
+            })
+            .or_else(|| self.start_activity(now));
         let what = match (&doing, &self.setup) {
             (Some(d), _) => d.clone(),
             (None, Some(_)) => "opening what it found".to_string(),
