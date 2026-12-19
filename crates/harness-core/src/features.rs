@@ -4065,4 +4065,56 @@ args = ["-h"]
         assert_eq!(since.count(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A folder target whose `source_dir` resolves outside it is never
+    /// walked: the rule finds nothing there, and the walk says the folder
+    /// leaves the target. (For a few hours of 2026-12-18 the rule walked
+    /// wherever `source_dir` pointed, and the cockpit reads a project's
+    /// state through it before its own refusal: `source_dir = "/"` walked
+    /// the disk.) The folder outside is a small one made here, never the
+    /// temporary folder itself: a walk of it would find `stray.c`.
+    #[test]
+    fn a_source_dir_outside_the_target_is_never_walked() {
+        let top = std::env::temp_dir().join(format!(
+            "rh-outside-{}-{}",
+            std::process::id(),
+            hash::random_hex(4)
+        ));
+        std::fs::create_dir_all(top.join("inner/root/src")).unwrap();
+        crate::test_folders::register(&top);
+        let top = top.canonicalize().unwrap();
+        let root = top.join("inner/root");
+        std::fs::write(top.join("inner/stray.c"), "int stray(void) { return 0; }\n").unwrap();
+        std::fs::write(root.join("src/a.c"), "int a(void) { return 0; }\n").unwrap();
+        std::os::unix::fs::symlink(top.join("inner"), root.join("out")).unwrap();
+        let ctx_with = |source_dir: &str| {
+            std::fs::write(
+                root.join("harness.toml"),
+                format!(
+                    "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = {source_dir:?}\n"
+                ),
+            )
+            .unwrap();
+            crate::adopt::testing::adopt(&root);
+            crate::config::TargetContext::load(&root).expect("ctx")
+        };
+        let facts = crate::Facts::default();
+        for outside in ["..", "src/../..", "out"] {
+            let ctx = ctx_with(outside);
+            let crate::config::Form::Folder(folder) = &ctx.config.target.form else {
+                panic!("a folder target");
+            };
+            let walk = crate::sources::folder_walk(&ctx, folder);
+            assert!(walk.files.is_empty(), "{outside}: {walk:?}");
+            assert_eq!(walk.issues.len(), 1, "{outside}: {walk:?}");
+            assert_eq!(walk.issues[0].why, crate::walk::Why::LeavesRoot);
+            assert!(since_scan(&ctx, &facts).is_empty(), "{outside}");
+        }
+        // Inside it, the rule finds the file a scan would record.
+        for inside in ["src", "."] {
+            let since = since_scan(&ctx_with(inside), &facts);
+            assert_eq!(since.unrecorded, ["src/a.c"], "{inside}");
+        }
+        let _ = std::fs::remove_dir_all(&top);
+    }
 }

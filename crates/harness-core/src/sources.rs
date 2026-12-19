@@ -134,13 +134,41 @@ pub const C_EXTENSIONS: [&str; 2] = ["c", "h"];
 /// ([`pruned`]). The scan reads what it returns, and the one rule for "has
 /// the C changed since the scan" ([`crate::features::since_scan`]) asks it
 /// which files a scan would record: one walk for both.
+///
+/// A `source_dir` that resolves outside the target (`/`, `..`, a link out)
+/// is never walked: the walk returns no file and one issue, the folder
+/// itself as [`crate::walk::Why::LeavesRoot`]. The confined walk keeps
+/// what is under the folder it is given inside that folder; this keeps the
+/// folder inside the target, so no reading of a project's state can walk
+/// the person's disk on a `harness.toml`'s word.
 pub fn folder_walk(ctx: &TargetContext, folder: &FolderForm) -> crate::walk::Walk {
+    let dir = ctx.root.join(&folder.source_dir);
+    if !inside_target(&ctx.root, &dir) {
+        return crate::walk::Walk {
+            issues: vec![crate::walk::Issue {
+                path: dir,
+                why: crate::walk::Why::LeavesRoot,
+            }],
+            ..Default::default()
+        };
+    }
     crate::walk::confined_except(
-        &ctx.root.join(&folder.source_dir),
+        &dir,
         &C_EXTENSIONS,
         crate::walk::Limits::default(),
         &pruned(ctx),
     )
+}
+
+/// Whether `dir` resolves to `root` or to something under it. A `dir`
+/// that does not resolve (it is not there) is inside: there is nothing of
+/// it to walk, and the walk says it cannot be read.
+fn inside_target(root: &Path, dir: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else {
+        return true;
+    };
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    dir.starts_with(root)
 }
 
 /// `path` relative to `root`, its parts joined with `/`: the form a scan

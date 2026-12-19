@@ -313,6 +313,13 @@ fn read_folder(
             // The folder itself: there is nothing to scan.
             return Err(Error::io(&src_dir, std::io::Error::other(why.clone())));
         }
+        if issue.path == src_dir && issue.why == walk::Why::LeavesRoot {
+            // The folder itself lies outside the target: it is not walked.
+            return Err(Error::Invariant(format!(
+                "harness.toml's source_dir {:?} is not a directory inside the target",
+                folder.source_dir
+            )));
+        }
         notes.skipped.push((issue.path.clone(), issue.why.words()));
     }
     let source_rel = lexical_segments(&folder.source_dir).unwrap_or_default();
@@ -3854,6 +3861,37 @@ mod tests {
         let paths: Vec<&str> = facts.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["src/a.c"]);
         assert!(harness_core::features::program_digest_now(&ctx, &facts).starts_with("blake3:"));
+    }
+
+    /// A `source_dir` that resolves outside the target, by its spelling or
+    /// by a link out, is refused before anything of it is walked (the
+    /// folder outside is a small one made here; a walk would find
+    /// `stray.c`).
+    #[cfg(unix)]
+    #[test]
+    fn a_source_dir_outside_the_target_is_refused_unwalked() {
+        let top = tmp_root("outside-src");
+        let _guard = Lzg(top.clone());
+        let root = top.join("inner/root");
+        put(&top, "inner/stray.c", "int stray(void) { return 0; }\n");
+        put(&root, "src/a.c", "int a(void) { return 0; }\n");
+        std::os::unix::fs::symlink(top.join("inner"), root.join("out")).expect("link");
+        for outside in ["..", "src/../..", "out"] {
+            put(
+                &root,
+                "harness.toml",
+                &format!("schema_version = 1\n[target]\nname = \"t\"\nsource_dir = {outside:?}\n"),
+            );
+            let ctx = TargetContext::folder_form(
+                root.clone(),
+                harness_core::config::TargetConfig::load(&root).expect("config"),
+            );
+            let err = CFrontend.scan(&ctx).expect_err("refused").to_string();
+            assert!(
+                err.contains("is not a directory inside the target"),
+                "{outside}: {err}"
+            );
+        }
     }
 
     /// The readers review, finding 7: an include that lands under
