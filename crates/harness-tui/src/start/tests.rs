@@ -1,0 +1,575 @@
+//! The start screen drawn: the six states at 80 by 24 (and 100 by 32, 60
+//! by 20), the title for several names, the cells for many pieces, the
+//! motion's frames, and every size from 1 by 1 to 100 by 40. Set
+//! `RUHARNESS_SHOW_DRAWINGS=1` to print the drawings.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier};
+use unicode_width::UnicodeWidthStr;
+
+use super::*;
+use crate::theme::{Palette, Theme};
+
+mod samples;
+mod titles_and_cells;
+
+/// Print `screen` when asked to (reading the drawings by eye).
+fn show(what: &str, screen: &str) {
+    if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        eprintln!("===== {what} =====\n{screen}");
+    }
+}
+
+/// `start` drawn `w` by `h` in `palette`.
+fn render_in(start: &Start, w: u16, h: u16, palette: Palette) -> Buffer {
+    theme::set(palette);
+    let area = Rect::new(0, 0, w, h);
+    let mut buf = Buffer::empty(area);
+    draw(start, area, &mut buf);
+    theme::set(Palette::of(Theme::Terminal));
+    buf
+}
+
+/// `start` drawn `w` by `h` in the dark palette.
+fn render(start: &Start, w: u16, h: u16) -> Buffer {
+    render_in(start, w, h, Palette::of(Theme::Dark))
+}
+
+/// The buffer's rows, each trimmed at its end.
+fn text(buf: &Buffer) -> String {
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        let mut line = String::new();
+        for x in 0..buf.area.width {
+            line.push_str(buf[(x, y)].symbol());
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// The row that holds `needle`.
+fn row_with<'a>(screen: &'a str, needle: &str) -> &'a str {
+    screen
+        .lines()
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} in\n{screen}"))
+}
+
+/// The row's index that holds `needle`.
+fn y_of(screen: &str, needle: &str) -> u16 {
+    screen
+        .lines()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} in\n{screen}")) as u16
+}
+
+/// The column of `needle` in its row (in cells).
+fn x_of(screen: &str, needle: &str) -> u16 {
+    let row = row_with(screen, needle);
+    let at = row.find(needle).unwrap();
+    row[..at].width() as u16
+}
+
+/// The style of the cell at `x`, `y`.
+fn at(buf: &Buffer, x: u16, y: u16) -> (Color, Modifier) {
+    let c = &buf[(x, y)];
+    (c.fg, c.modifier)
+}
+
+/// Runs of one foreground on row `y`: (first column, colour, text).
+fn runs(buf: &Buffer, y: u16) -> Vec<(u16, Color, String)> {
+    let mut out: Vec<(u16, Color, String)> = Vec::new();
+    for x in 0..buf.area.width {
+        let c = &buf[(x, y)];
+        match out.last_mut() {
+            Some(r) if r.1 == c.fg => r.2.push_str(c.symbol()),
+            _ => out.push((x, c.fg, c.symbol().to_string())),
+        }
+    }
+    out
+}
+
+/// The marks a state colour may be on: the stations' dots and their rail,
+/// the cells and the bar, and the marks before a fact's value.
+const STATE_MARKS: [char; 7] = ['●', '✓', '✗', '⚠', '■', '▲', '█'];
+
+/// The colour rules of the cockpit (docs/COCKPIT-WRAPPER-DESIGN.md §9),
+/// as they apply to the start screen: nothing dims or blinks; every colour
+/// is a role's, with no background; a state colour is only on a state's
+/// mark (or the run that holds one: the rail between two done stations, a
+/// fact's value after its `✓`); at most one run in the accent, beside the
+/// title's shine (on the first two rows, in its frames).
+fn assert_colour_rules(name: &str, palette: Palette, buf: &Buffer, shine: bool) {
+    let theme = palette.theme.name();
+    let roles: Vec<Color> = Role::ALL.iter().filter_map(|r| palette.fg(*r)).collect();
+    let screen = text(buf);
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            let c = &buf[(x, y)];
+            assert!(
+                !c.modifier
+                    .intersects(Modifier::DIM | Modifier::SLOW_BLINK | Modifier::RAPID_BLINK),
+                "{name} ({theme}): dim or blinking at {x},{y}\n{screen}"
+            );
+            assert!(
+                (c.fg == Color::Reset || roles.contains(&c.fg)) && c.bg == Color::Reset,
+                "{name} ({theme}): a colour that is no role's at {x},{y}\n{screen}"
+            );
+        }
+    }
+    let states = [Role::Good, Role::Bad, Role::Attention].map(|r| palette.fg(r));
+    let accent = palette.fg(Role::Accent);
+    // The title: the first rows with words.
+    let first: Vec<u16> = (0..buf.area.height)
+        .filter(|y| !screen.lines().nth(usize::from(*y)).unwrap_or("").is_empty())
+        .take(2)
+        .collect();
+    let mut accents = Vec::new();
+    for y in 0..buf.area.height {
+        for (x, fg, t) in runs(buf, y) {
+            if t.trim().is_empty() {
+                continue;
+            }
+            if states.contains(&Some(fg)) && fg != Color::Reset {
+                assert!(
+                    t.contains(STATE_MARKS),
+                    "{name} ({theme}): row {y}: a state colour without a mark: {t:?}\n{screen}"
+                );
+            }
+            if Some(fg) == accent && !(shine && first.contains(&y)) {
+                accents.push((x, y, t));
+            }
+        }
+    }
+    assert!(
+        accents.len() <= 1,
+        "{name} ({theme}): more than one accent: {accents:?}\n{screen}"
+    );
+}
+
+/// Every sample in the dark and the light palette (and the terminal's and
+/// mono), at 80 by 24, 100 by 32 and 60 by 20: the colour rules, every
+/// row within the window, the keys on the last row; printed.
+#[test]
+fn every_sample_keeps_the_colour_rules_at_three_sizes() {
+    for (name, start) in samples::all() {
+        for (w, h) in [(80, 24), (100, 32), (60, 20)] {
+            let buf = render(&start, w, h);
+            let screen = text(&buf);
+            show(&format!("{name}, {w}x{h}"), &screen);
+            for line in screen.lines() {
+                assert!(line.width() <= usize::from(w), "{name}: {line:?}");
+            }
+            let last = screen.lines().last().unwrap();
+            let (k, d) = &start.keys[0];
+            assert!(
+                last.contains(&format!("{k}  {d}")),
+                "{name} {w}x{h}: the keys on the last row\n{screen}"
+            );
+            for theme in [Theme::Dark, Theme::Light, Theme::Terminal, Theme::Mono] {
+                let buf = render_in(&start, w, h, Palette::of(theme));
+                assert_colour_rules(&format!("{name} {w}x{h}"), Palette::of(theme), &buf, false);
+            }
+        }
+    }
+}
+
+/// a. The tool's own name in big letters, the crab still at the first
+/// station, the two steps in their columns, the action and the keys.
+#[test]
+fn a_begin() {
+    let start = samples::begin();
+    let buf = render(&start, 80, 24);
+    let screen = text(&buf);
+    let (top, bottom) = big("RUHARNESS").unwrap();
+    assert!(
+        screen.contains(&top) && screen.contains(&bottom),
+        "{screen}"
+    );
+    assert!(row_with(&screen, "your C program, moved to Rust piece by piece").len() < 80);
+    // The crab stands over the first station's dot.
+    let dot = x_of(&screen, "◉");
+    assert_eq!(x_of(&screen, "(V)(o,,o)(V)") + 6, dot, "{screen}");
+    assert_eq!(x_of(&screen, "C ◉━"), dot - 2);
+    assert_eq!(x_of(&screen, "check"), dot);
+    assert_eq!(x_of(&screen, "this computer"), dot);
+    assert!(row_with(&screen, "○ Rust").ends_with("○ Rust"));
+    assert!(screen.contains("Project       ~/code/cmark"), "{screen}");
+    assert!(screen.contains("  1  Check this computer   a C compiler, cargo, a sandbox"));
+    assert!(screen.contains("  2  Read your C           what it builds, cut into pieces"));
+    let action = row_with(&screen, "▶  press Space to begin");
+    assert_eq!(
+        action.trim(),
+        "▶  press Space to begin",
+        "centred, on its own"
+    );
+    let y = y_of(&screen, "▶  press");
+    let x = x_of(&screen, "▶  press");
+    assert_eq!(buf[(x, y)].fg, Theme::Dark.fg(Role::Accent).unwrap());
+    assert!(buf[(x, y)].modifier.contains(Modifier::BOLD));
+    assert!(screen
+        .lines()
+        .last()
+        .unwrap()
+        .contains("d  every step, by hand"));
+    // The here station bold, the ones ahead muted.
+    let ty = y_of(&screen, "◉━");
+    assert!(at(&buf, dot, ty).1.contains(Modifier::BOLD));
+    let ahead = x_of(&screen, "○");
+    assert_eq!(at(&buf, ahead, ty).0, Theme::Dark.fg(Role::Muted).unwrap());
+}
+
+/// b. The choice: the selected one reversed with `▸`, the others under
+/// it in the same column.
+#[test]
+fn b_one_thing_to_decide() {
+    let buf = render(&samples::decide(), 80, 24);
+    let screen = text(&buf);
+    let x = x_of(&screen, "▸ cmark         builds as it is");
+    assert_eq!(x_of(&screen, "  cmark-fuzz    builds as it is"), x);
+    assert_eq!(
+        x_of(&screen, "  api_test      needs your project's settings"),
+        x
+    );
+    let y = y_of(&screen, "▸ cmark");
+    assert!(buf[(x, y)].modifier.contains(Modifier::REVERSED));
+    assert!(
+        screen.contains("read ✓") || screen.contains("check ✓"),
+        "{screen}"
+    );
+    assert!(screen.contains("▶  press Space to take cmark"));
+}
+
+/// c. Before the start: the name in big letters, 19 cells to go with
+/// their words beside them, the facts in two columns, the one that is
+/// fine marked, the one not measured muted.
+#[test]
+fn c_before_you_start() {
+    let buf = render(&samples::before(), 80, 24);
+    let screen = text(&buf);
+    let (top, bottom) = big("cmark").unwrap();
+    assert!(screen.contains(&top) && screen.contains(&bottom));
+    assert!(screen.contains(&format!(
+        "{}   19 pieces, in the plan's order",
+        "□".repeat(19)
+    )));
+    assert!(screen.contains("0 of 19"));
+    let value = x_of(&screen, "41 files, cut into 19 pieces");
+    for v in [
+        "18 pieces, then the one that holds main, last",
+        "✓ Claude Code, signed in",
+        "~/cmark-rust (its own folder; your C stays as it is)",
+        "not measured yet: the first pieces will tell",
+        "A model is asked once or twice per piece.",
+    ] {
+        assert_eq!(x_of(&screen, v), value, "{v}\n{screen}");
+    }
+    let y = y_of(&screen, "✓ Claude Code");
+    assert_eq!(buf[(value, y)].fg, Theme::Dark.fg(Role::Good).unwrap());
+    let y = y_of(&screen, "not measured");
+    assert_eq!(buf[(value, y)].fg, Theme::Dark.fg(Role::Muted).unwrap());
+}
+
+/// The running screen's crab: its centre over the point 37 % of the way
+/// from the third station to the fourth.
+fn crab_centre(screen: &str) -> u16 {
+    let row = screen.lines().find(|l| l.contains(",,")).unwrap();
+    let at = row.find('(').unwrap();
+    row[..at].width() as u16 + 6
+}
+
+/// d. Running: the cells in their states with the words beside, the crab
+/// between the third and fourth stations, the done rail good, the note.
+#[test]
+fn d_running() {
+    let start = samples::running();
+    let buf = render(&start, 80, 24);
+    let screen = text(&buf);
+    let cells = "■■■■■■▲■▣□□□□□□□□□□   7 in Rust · 1 needs you · 11 to go";
+    assert!(screen.contains(cells), "{screen}");
+    let third = x_of(&screen, "◉");
+    assert_eq!(crab_centre(&screen), third + 5, "2.37: 5 of 14 columns on");
+    assert!(screen.contains("check ✓") && screen.contains("read ✓"));
+    assert!(screen.contains("7 of 19"));
+    assert!(screen.contains("Now           u-inlines: its Rust (3 min)"));
+    assert!(screen.contains("checking it against your C…"));
+    // The rail between the two done stations is good; past them, muted.
+    let ty = y_of(&screen, "◉");
+    let first = x_of(&screen, "C ●") + 2;
+    let good = Theme::Dark.fg(Role::Good).unwrap();
+    assert_eq!(at(&buf, first, ty).0, good);
+    assert_eq!(at(&buf, first + 1, ty).0, good);
+    assert_eq!(
+        at(&buf, third + 1, ty).0,
+        Theme::Dark.fg(Role::Muted).unwrap()
+    );
+    // The piece in hand is the accent (there is no action).
+    let (cx, cy) = (x_of(&screen, "▣"), y_of(&screen, "▣"));
+    assert_eq!(at(&buf, cx, cy).0, Theme::Dark.fg(Role::Accent).unwrap());
+    assert_eq!(at(&buf, cx - 1, cy).0, good);
+    assert_eq!(
+        at(&buf, cx - 2, cy).0,
+        Theme::Dark.fg(Role::Attention).unwrap()
+    );
+}
+
+/// e. Done: every station done, the crab glad at the last one, the facts
+/// that are fine marked.
+#[test]
+fn e_done() {
+    let buf = render(&samples::done(), 80, 24);
+    let screen = text(&buf);
+    assert!(screen.contains("is in Rust ✓"));
+    assert!(screen.contains("(V)(^,,^)(V)"));
+    let last = screen
+        .lines()
+        .find(|l| l.contains(" Rust") && l.contains('━'))
+        .unwrap();
+    assert_eq!(last.matches('●').count(), 5, "{screen}");
+    assert_eq!(crab_centre(&screen), x_of(&screen, "write"));
+    assert!(screen.contains(&format!("{}   19 of 19 pieces in Rust", "■".repeat(19))));
+    assert!(screen.contains("✓ 19 of 19, each checked against your C"));
+    assert!(screen.contains("✓ 831 runs agree with the C"));
+    assert!(screen.contains("moved ✓") && screen.contains("written"));
+    assert!(!screen.contains('▶'), "no action at the end");
+}
+
+/// f. Needs you: the move station in the attention colour, the cell that
+/// needs the person, the reason marked.
+#[test]
+fn f_needs_you() {
+    let buf = render(&samples::needs_you(), 80, 24);
+    let screen = text(&buf);
+    assert!(screen.contains(&format!(
+        "{}▲□   17 in Rust · 1 needs you · 1 waits",
+        "■".repeat(17)
+    )));
+    assert!(screen.contains("⚠ the model answered that it cannot translate it"));
+    assert!(screen.contains("▶  press Space to open u-html"));
+    let ty = screen.lines().position(|l| l.contains("C ●")).unwrap() as u16;
+    let row = screen.lines().nth(usize::from(ty)).unwrap();
+    let third = row
+        .match_indices('●')
+        .nth(2)
+        .map(|(i, _)| row[..i].width())
+        .unwrap() as u16;
+    assert_eq!(
+        at(&buf, third, ty).0,
+        Theme::Dark.fg(Role::Attention).unwrap()
+    );
+}
+
+/// The paused crab sleeps; the long note wraps under the cells, centred,
+/// within the window.
+#[test]
+fn a_paused_crab_sleeps() {
+    let start = samples::paused();
+    for w in [80, 100, 60] {
+        let screen = text(&render(&start, w, 24));
+        if w >= FULL_WIDTH {
+            assert!(screen.contains("(V)(-,,-)(V)"), "{screen}");
+        }
+        let words: String = screen
+            .lines()
+            .skip_while(|l| !l.contains("Paused:"))
+            .take_while(|l| !l.trim().is_empty())
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            words.ends_with("13:00 · Esc ends it"),
+            "{w}: {words:?}\n{screen}"
+        );
+    }
+    show("d. Paused, 80x24", &text(&render(&start, 80, 24)));
+}
+
+/// The motion: frame 1 has the shine on the title in the accent and the
+/// claws closed; frame 6 the shine further on; frame 0 and 13 none; the
+/// action and the piece in hand bold on even frames only; with no motion
+/// every frame draws as frame 0.
+#[test]
+fn the_frames_of_the_running_screen() {
+    let start = samples::running();
+    let frame = |f: u32, motion: bool| {
+        render(
+            &Start {
+                frame: f,
+                motion,
+                ..start.clone()
+            },
+            80,
+            24,
+        )
+    };
+    let accent = Theme::Dark.fg(Role::Accent).unwrap();
+    let title = y_of(&text(&frame(0, true)), "█▀▀");
+    let shine = |buf: &Buffer| -> Vec<u16> {
+        (title..title + 2)
+            .flat_map(|y| (0..80).map(move |x| (x, y)))
+            .filter(|(x, y)| buf[(*x, *y)].fg == accent)
+            .map(|(x, _)| x)
+            .collect()
+    };
+    let (f0, f1, f6, f13) = (
+        frame(0, true),
+        frame(1, true),
+        frame(6, true),
+        frame(13, true),
+    );
+    for (n, b) in [(0, &f0), (1, &f1), (6, &f6)] {
+        show(&format!("d. Running, frame {n}"), &text(b));
+        assert_colour_rules(&format!("frame {n}"), Palette::of(Theme::Dark), b, true);
+    }
+    assert!(shine(&f0).is_empty() && shine(&f13).is_empty());
+    let (s1, s6) = (shine(&f1), shine(&f6));
+    assert!(!s1.is_empty() && !s6.is_empty());
+    assert!(s1.iter().max() < s6.iter().min(), "{s1:?} then {s6:?}");
+    assert!(
+        s6.len() <= 6,
+        "two or three columns on each of the two rows"
+    );
+    assert!(text(&f1).contains("(v)(o,,o)(v)"));
+    assert!(text(&f0).contains("(V)(o,,o)(V)"));
+    let screen = text(&f0);
+    let (cx, cy) = (x_of(&screen, "▣"), y_of(&screen, "▣"));
+    assert!(at(&f0, cx, cy).1.contains(Modifier::BOLD));
+    assert!(!at(&f1, cx, cy).1.contains(Modifier::BOLD));
+    assert_eq!(at(&f1, cx, cy).0, accent);
+    for f in 0..40 {
+        assert_eq!(frame(f, false), f0, "frame {f} without motion");
+    }
+    // The action pulses the same way.
+    let a = samples::begin();
+    let screen = text(&render(&a, 80, 24));
+    let (x, y) = (x_of(&screen, "▶"), y_of(&screen, "▶"));
+    let odd = render(
+        &Start {
+            frame: 3,
+            ..a.clone()
+        },
+        80,
+        24,
+    );
+    assert!(!odd[(x, y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(odd[(x, y)].fg, accent);
+}
+
+/// With an action on screen, the piece in hand gives up the accent: one
+/// accent on the screen.
+#[test]
+fn one_accent_when_there_is_an_action_and_a_piece_in_hand() {
+    let start = Start {
+        action: Some("press Space to go on".into()),
+        ..samples::running()
+    };
+    let buf = render(&start, 80, 24);
+    let screen = text(&buf);
+    let (cx, cy) = (x_of(&screen, "▣"), y_of(&screen, "▣"));
+    assert_eq!(at(&buf, cx, cy).0, Color::Reset);
+    assert!(at(&buf, cx, cy).1.contains(Modifier::BOLD));
+    assert_colour_rules("action and hand", Palette::of(Theme::Dark), &buf, false);
+}
+
+/// Narrower than 64 or shorter than 22: the compact form, with no big
+/// letters and no crab; the station in words.
+#[test]
+fn the_compact_form() {
+    let buf = render(&samples::running(), 60, 20);
+    let screen = text(&buf);
+    assert!(screen.contains("cmark to Rust"));
+    assert!(screen.contains("Step 3 of 5: move, 7 of 19"));
+    assert!(!screen.contains('█') && !screen.contains(",,"));
+    assert!(screen.contains("■■■■■■▲■▣□"), "{screen}");
+    let begin = text(&render(&samples::begin(), 60, 20));
+    assert!(
+        begin.contains("Step 1 of 5: check this computer"),
+        "{begin}"
+    );
+    let end = text(&render(&samples::done(), 60, 20));
+    assert!(end.contains("All 5 steps done"), "{end}");
+    // Full height but too narrow, full width but too short.
+    assert!(!text(&render(&samples::running(), 63, 30)).contains(",,"));
+    assert!(!text(&render(&samples::running(), 100, 21)).contains(",,"));
+    assert!(text(&render(&samples::running(), 64, 22)).contains(",,"));
+}
+
+/// When rows run out the empty lines go first, then the note; the action
+/// and the keys stay.
+#[test]
+fn short_windows_drop_the_gaps_then_the_note() {
+    let start = Start {
+        action: Some("press Space to go on".into()),
+        ..samples::paused()
+    };
+    let rows = |h: u16| text(&render(&start, 60, h));
+    let tall = rows(20);
+    assert!(tall.contains("Paused:"));
+    // 11 rows: the title, the step, the cells, four facts, the action,
+    // the note (two lines), the keys; the gaps gone.
+    let short = rows(11);
+    assert!(!short.lines().any(str::is_empty), "{short}");
+    assert!(
+        short.contains("Paused:") && short.contains("So far"),
+        "{short}"
+    );
+    let shorter = rows(9);
+    assert!(!shorter.contains("Paused:"), "the note went\n{shorter}");
+    assert!(shorter.contains("To go") && shorter.contains("▶  press Space"));
+    assert!(shorter.lines().last().unwrap().contains("Esc  stop"));
+    // Shorter still: the body's last rows go, the action stays.
+    let shortest = rows(8);
+    assert!(
+        !shortest.contains("To go") && shortest.contains("▶  press Space"),
+        "{shortest}"
+    );
+}
+
+/// A value too long for the window is cut at a word with `…`, never
+/// wrapped into the label column.
+#[test]
+fn a_long_value_is_cut_at_a_word() {
+    let screen = text(&render(&samples::before(), 64, 24));
+    let row = row_with(&screen, "~/cmark-rust");
+    assert!(row.ends_with('…'), "{row:?}");
+    assert!(!row.ends_with(" …"));
+    assert!(row.width() <= 64);
+    let next = screen
+        .lines()
+        .skip_while(|l| !l.contains("~/cmark-rust"))
+        .nth(1)
+        .unwrap();
+    assert!(next.trim_start().starts_with("Time, cost"), "{next:?}");
+}
+
+/// Every sample at every size from 1 by 1 to 100 by 40, drawn into an
+/// area inside a larger buffer: no panic, nothing outside the area.
+#[test]
+fn every_size_draws_inside_its_area() {
+    for (name, start) in samples::all() {
+        for f in [0, 1] {
+            let start = Start {
+                frame: f,
+                ..start.clone()
+            };
+            for w in 1..=100u16 {
+                for h in 1..=40u16 {
+                    let outer = Rect::new(0, 0, w + 4, h + 4);
+                    let mut buf = Buffer::filled(outer, ratatui::buffer::Cell::new("#"));
+                    let area = Rect::new(2, 2, w, h);
+                    draw(&start, area, &mut buf);
+                    for y in 0..outer.height {
+                        for x in 0..outer.width {
+                            if !area.contains((x, y).into()) {
+                                assert_eq!(buf[(x, y)].symbol(), "#", "{name} {w}x{h} at {x},{y}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

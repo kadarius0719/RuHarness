@@ -64,6 +64,8 @@ pub mod project;
 #[cfg(feature = "tui")]
 pub mod runlog;
 #[cfg(feature = "tui")]
+pub mod start;
+#[cfg(feature = "tui")]
 pub mod termguard;
 #[cfg(feature = "tui")]
 pub mod theme;
