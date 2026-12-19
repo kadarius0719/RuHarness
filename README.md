@@ -58,7 +58,15 @@ cargo install --locked --path crates/harness-cli && cargo install --locked --pat
 harness doctor
 ```
 
-`harness doctor` looks at your computer and says, line by line, what is there and what is missing, with the line to type for anything missing. When it ends with `this computer is ready to migrate a C program`, open the cockpit on the example that comes with the download:
+`harness doctor` looks at your computer and says, line by line, what is there and what is missing, with the line to type for anything missing. When it ends with `this computer is ready to migrate a C program`, see the judge at work, in half a minute, with no model and no account:
+
+```bash
+harness demo
+```
+
+It writes a small made-up C program into a new folder, `harness-demo`, and moves it to Rust with the tool's own steps. The Rust was written beforehand, and the first answer is wrong on purpose: the judge says no, with the line where the C and the Rust differ, then passes the right one. It ends with a Rust program in `harness-demo-rust`.
+
+Then open the cockpit on the example that comes with the download:
 
 ```bash
 harness-tui --target targets/zopfli
@@ -168,6 +176,7 @@ project, `--tool <id>`; `harness <command> --help` lists every option.
 | Command | What it does |
 |---|---|
 | `doctor` | Checks this computer, before anything else and with no project: the C compiler, its memory checks (ASan/UBSan, the judge's flags), Rust under the pinned toolchain, a small C program calling a Rust staticlib built as the judge builds a piece, `nm`; exit 1 when one is missing, its line saying how to install it. Then, never failing: the sandbox, the chat's `claude`, and `harness-tui` and `harness-mcp`. It builds only its own few lines, in a temporary folder it removes, and changes nothing. Takes no `--target`. |
+| `demo [--to <dir>]` | A first minute with no model and no project of yours: a small made-up C program is written into a new folder and moved to Rust by the tool's own steps, with answers written beforehand; the first one is wrong on purpose, so the judge's no and the repair after it are seen. Records name who answered (`demo`, `written-beforehand`); no other command can use that writer. |
 | `scan` | Parses the C (tree-sitter) into `migration/facts.jsonl`: files with include edges, symbols with canonical ids and signatures, call refs. |
 | `plan` | Clusters files into units (cycles collapse into one), hashes each unit's include closure (`source_hash`), and reconciles `migration/plan.toml`: statuses, comments and unknown fields survive; order is re-derived from `depends_on`. |
 | `run [--list] [--to <dir>]` | The whole plan from one command: every piece that can move, one after another (its test program, then its Rust, judged and accepted when green), then the check on many real inputs and, with `--to`, the program written. A piece the judge says no to is not moved and the run goes on; it stops (exit 1) when a step waits for a hand-off answer, the model provider fails, or three pieces in a row are not moved. The same command again goes on from there; `--list` says what it would do and runs nothing. |
