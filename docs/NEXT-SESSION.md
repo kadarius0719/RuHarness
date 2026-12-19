@@ -68,16 +68,17 @@ Left alone on purpose (the review says why): pieces checked side by side, splitt
   72 GB, and `target/tmp`, 23 GB; the tests' folders in the system's temporary folder, 47 GB,
   named `harness-*` and `ruharness-*`)? DO NONE OF IT BEFORE THEY ANSWER.
 - **Asked 2026-12-16, not answered:** may zstd be downloaded for the scaling run (about 130
-  C files, builds with plain `make`, the same kind of program as lz4 and zopfli), into
-  `~/code/ruharness-test-downloads/` only? Or another program of their choosing.
-- **Asked 2026-12-16, not answered:** should the cockpit's own "Migrate" and "Make the test
-  program" call a model provider directly when the chat is off? Today a person with only an
-  API key is sent to a terminal (the review's first point). Do not build it before they say.
-- **Not asked yet:** "Find risky patterns" writes a file nothing later reads (review, section
-  5): take it off the menu, or put its findings on the piece's card? Should "Run the plan?"
-  name the chat's model and its likely cost, and offer a cheaper one (a cmark run spent
-  $81.77 unannounced)? Does the README's animation play on GitHub (never checked)? The PHP
-  trial's image (1.53 GB) and downloads are still on the machine: theirs to remove.
+  C files, plain `make`), into `~/code/ruharness-test-downloads/` only? And: should the
+  cockpit's own "Migrate" and "Make the test program" call a model provider when the chat
+  is off (today a person with only an API key is sent to a terminal)? Do not build it yet.
+- **Proposed to them 2026-12-18** (they pointed at github.com/erkamyaman/rustify: "I like
+  the design for simplicity", keep the TUI for power users; read on the web only, never
+  run): the cockpit opens on ONE start screen (project, program, who writes the Rust, where
+  to write; a numbered "what Start does"; one Start; a strip of steps that lights up; the
+  result with what was not proved); today's cockpit is the detail view behind it. To build
+  on `harness run`'s events once that lands, unless they say otherwise.
+- **Not asked yet:** "Find risky patterns" off the menu or on the piece's card? The README's
+  animation on GitHub (never checked). The PHP trial's image (1.53 GB): theirs to remove.
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
   never while a run is live): pull and reinstall; the Speed measurement with the hard input;
   "Make it faster" on `u-scanners`; wrong-use scenarios proposed through the chat (so the
@@ -139,8 +140,7 @@ Left alone on purpose (the review says why): pieces checked side by side, splitt
   `RUHARNESS_ADOPTED=<its trust file>` on each command): `cjson-mem` and `cjson-mem2` (trust
   `cjson-mem-adopted.toml`, `cjson-mem2-adopted.toml`), `cmark-speed`
   (`cmark-speed-adopted.toml`), `cjson-memproof/` (the outside measurements: `scripts/all.sh`,
-  `results/summary.txt`, rounds 1 to 8), `mem-bin4/` (the three programs built from 6c27c04f).
-  Programs built from downloaded projects run inside `sandbox-exec`.
+  `results/summary.txt`), `mem-bin4/`. Programs built from downloads run in `sandbox-exec`.
 - **Hand-offs:** `--provider external --model claude-opus-5-5`; the tool writes
   `<key>.request.json` and waits for `<key>.response.json`; an Opus subagent answers "from the
   request alone" (effort high). What a brief adds beyond the request is recorded with the result.
