@@ -169,14 +169,9 @@ impl App {
                     c.failed = Some(Failed {
                         at,
                         station,
-                        // The detail view's key to its output is not
-                        // this screen's: Space opens the log here.
-                        words: self
-                            .last
-                            .as_deref()
-                            .map(|l| l.strip_suffix("; c for details").unwrap_or(l))
-                            .unwrap_or_default()
-                            .to_string(),
+                        // Without the detail view's keys: Space opens
+                        // the log here.
+                        words: super::steps::screen_words(self.last.as_deref().unwrap_or_default()),
                     });
                     self.setup = None;
                     self.start.chain = Some(c);

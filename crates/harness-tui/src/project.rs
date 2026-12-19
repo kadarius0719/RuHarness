@@ -147,6 +147,9 @@ pub struct Offered {
     /// What failed, in one line, when it did not compile or link: the
     /// map's first error ("src/a.c:3: a syntax error"); empty otherwise.
     pub problem: String,
+    /// How many C files the map lists for it (a program's closure, a
+    /// library's files); `None` when it lists none.
+    pub files: Option<usize>,
 }
 
 impl Offered {
@@ -668,6 +671,10 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
             .find(|c| c["program"].as_str() == Some(id.as_str()));
         let mut held = Vec::new();
         let mut problem = String::new();
+        let files = closure
+            .as_ref()
+            .map(|c| list(&c["files"]).len())
+            .filter(|n| *n > 0);
         let mut state = match kind.as_str() {
             "fuzz" => State::Fuzzer,
             "driver" => State::Driver,
@@ -750,6 +757,7 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
             held,
             index,
             problem,
+            files,
         });
     }
     for l in list(&v["libraries"]) {
@@ -771,6 +779,7 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
             held: Vec::new(),
             index: String::new(),
             problem: compile_problem(&files),
+            files: Some(files.len()).filter(|n| *n > 0),
         });
     }
     let c = &v["configuration"];
@@ -1399,6 +1408,7 @@ pub(crate) mod tests {
                     .collect(),
                 index: "p1".into(),
                 problem: String::new(),
+                files: None,
             }],
             ..MapView::default()
         };

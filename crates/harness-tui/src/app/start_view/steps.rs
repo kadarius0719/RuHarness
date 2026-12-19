@@ -27,10 +27,50 @@ fn waiting_keys() -> Vec<(String, String)> {
     keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")])
 }
 
-/// The Next step's words without the `Next: ` the View puts before them.
+/// The Next step's words without the `Next: ` the View puts before them,
+/// as the start screen says them ([`screen_words`]).
 fn words(next: &Advice) -> String {
     let line = next.line();
-    line.strip_prefix("Next: ").unwrap_or(&line).to_string()
+    screen_words(line.strip_prefix("Next: ").unwrap_or(&line))
+}
+
+/// The cockpit's words as the start screen says them: without what only
+/// names a key of the detail view — a parenthesis such as `(i says how)`
+/// or `(c shows the changes afterwards)`, and a closing `; c for details`
+/// — since those keys are not this screen's (Space leads to the row, where
+/// they work).
+pub(super) fn screen_words(text: &str) -> String {
+    let mut out = text
+        .strip_suffix("; c for details")
+        .unwrap_or(text)
+        .to_string();
+    let mut from = 0;
+    while let Some(at) = out[from..].find(" (").map(|i| i + from) {
+        let inner = &out[at + 2..];
+        let mut chars = inner.chars();
+        let key = chars.next().filter(char::is_ascii_alphabetic);
+        let names_a_key = key.is_some() && matches!(chars.next(), Some(' ') | Some(')'));
+        match inner.find(')') {
+            Some(end) if names_a_key => out.replace_range(at..at + 2 + end + 1, ""),
+            _ => from = at + 2,
+        }
+    }
+    out
+}
+
+/// `text` in at most `max` columns, cut in its middle with `…`: a path
+/// keeps its first folders and its file.
+fn cut_middle(text: &str, max: usize) -> String {
+    let n = text.chars().count();
+    if n <= max {
+        return text.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let head = keep / 2;
+    let tail = keep - head;
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(n - tail).collect();
+    format!("{start}…{end}")
 }
 
 /// A screen before the plan: the tool's own name, the begin's line under
@@ -234,20 +274,75 @@ impl App {
         )
     }
 
-    /// Several programs: which one to move, each in the project view's
-    /// words, the arrows moving the choice.
+    /// Several programs: which one to move, each with the file that holds
+    /// its `main`, how many C files it has and its state in plain words,
+    /// the arrows moving the choice.
     pub(super) fn start_which(&self, ids: &[String]) -> Start {
-        let w = ids.iter().map(|i| i.chars().count()).max().unwrap_or(0);
         let chosen = self.start.choice.min(ids.len().saturating_sub(1));
+        let map = self.project_map();
+        // Each: its id, its `main`'s file, its file count (what the map
+        // records of them; a library has no `main`), its state.
+        let mut parts: Vec<[String; 4]> = ids
+            .iter()
+            .map(|id| {
+                let o = map.and_then(|m| m.get(id));
+                let main = o
+                    .filter(|o| o.kind != "library")
+                    .map(|o| o.path.clone())
+                    .unwrap_or_default();
+                let files = match o.and_then(|o| o.files) {
+                    Some(1) => "1 file".to_string(),
+                    Some(n) => format!("{n} files"),
+                    None => String::new(),
+                };
+                // "links" is the map's word: on this screen, "builds".
+                let state = match o.map(|o| o.state) {
+                    Some(MapState::Linked) => "builds".to_string(),
+                    _ => self.node_label(&Selection::Program(id.clone())).1,
+                };
+                [id.clone(), main, files, state]
+            })
+            .collect();
+        let widest = |k: usize| {
+            parts
+                .iter()
+                .map(|p| p[k].chars().count())
+                .max()
+                .unwrap_or(0)
+        };
+        let (id_w, files_w, state_w) = (widest(0), widest(2), widest(3));
+        // The body's room at this window's width, less the marker, the id,
+        // the file count, the state and the gaps: the rest is the path's,
+        // which is cut in its middle (never the id or the state).
+        let w = usize::from(self.start_width());
+        let room = w - w.saturating_sub(usize::from(crate::start::FULL_WIDTH)) / 2;
+        let path_room = room
+            .saturating_sub(2 + id_w + 2 + 3 + files_w + 2 + state_w + 1)
+            .max(8);
+        for p in &mut parts {
+            p[1] = cut_middle(&p[1], path_room);
+        }
+        let mids: Vec<String> = parts
+            .iter()
+            .map(|p| match (p[1].is_empty(), p[2].is_empty()) {
+                (false, false) => format!("{} · {}", p[1], p[2]),
+                (true, _) => p[2].clone(),
+                (false, true) => p[1].clone(),
+            })
+            .collect();
+        let mid_w = mids.iter().map(|m| m.chars().count()).max().unwrap_or(0);
         let mut rows = vec![Row::Heading("One thing to decide: which program?".into())];
-        for (i, id) in ids.iter().enumerate() {
-            let (_, said) = self.node_label(&Selection::Program(id.clone()));
+        for (i, (p, mid)) in parts.iter().zip(&mids).enumerate() {
+            let (id, state) = (&p[0], &p[3]);
             rows.push(Row::Choice {
-                text: format!("{id:<w$}  {said}"),
+                text: format!("{id:<id_w$}  {mid:<mid_w$}  {state}"),
                 selected: i == chosen,
             });
         }
-        rows.push(Row::Text("↑↓ to choose".into()));
+        // The others stay in the project view, each to be accepted later.
+        rows.push(Row::Text(
+            "↑↓ to choose · the others can follow later, from every step (d)".into(),
+        ));
         let action = ids
             .get(chosen)
             .map(|id| format!("press Space to take {id}"));
@@ -363,5 +458,44 @@ impl App {
             || self.recheck_run.is_some();
         self.start.up = opened;
         command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cut_middle, screen_words};
+
+    /// A parenthesis that names a detail view's key goes, with `; c for
+    /// details`; any other parenthesis stays.
+    #[test]
+    fn the_detail_views_keys_are_not_said_here() {
+        assert_eq!(
+            screen_words(
+                "Add a.h to the project — its own build makes it (i says how), then Map \
+                 the project again"
+            ),
+            "Add a.h to the project — its own build makes it, then Map the project again"
+        );
+        assert_eq!(
+            screen_words("Every piece is done; 2 stay in C (i on each says why)"),
+            "Every piece is done; 2 stay in C"
+        );
+        assert_eq!(
+            screen_words("Map the project — failed (exit 1) (0 s); c for details"),
+            "Map the project — failed (exit 1) (0 s)"
+        );
+        assert_eq!(
+            screen_words("Written to ~/x-rust (its own folder)"),
+            "Written to ~/x-rust (its own folder)"
+        );
+    }
+
+    /// A path too long is cut in its middle, its file kept.
+    #[test]
+    fn a_long_path_is_cut_in_its_middle() {
+        assert_eq!(cut_middle("src/a.c", 10), "src/a.c");
+        let cut = cut_middle("src/very/deep/folders/of/tools/lzg.c", 15);
+        assert_eq!(cut.chars().count(), 15);
+        assert!(cut.starts_with("src/") && cut.ends_with("lzg.c") && cut.contains('…'));
     }
 }

@@ -258,20 +258,51 @@ fn a_failing_map_stops_it_with_the_way_to_the_log() {
     assert!(app.start.chain.is_none());
 }
 
-/// Several programs: "which program?", each with the project view's
-/// words; the arrows move the choice and the action names it; Space takes
-/// it and its Accept starts with no dialog.
+/// Several programs: "which program?", each with where its `main` is, how
+/// many C files it has and its state in plain words (a long path cut in
+/// its middle, never the id or the state); the arrows move the choice and
+/// the action names it; Space takes it and its Accept starts with no
+/// dialog.
 #[test]
 fn several_programs_are_a_choice() {
     let (_tmp, root) = project("start-which");
     stated(&root, true);
+    // t-lzg's main in src/tools with 6 files; t-unlzg's deep in folders.
+    let file = root.join("migration/map/project-map.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let long = "src/contrib/tools/decompress/command-line/unlzg.c";
+    v["programs"][0]["path"] = serde_json::json!("src/tools/lzg.c");
+    v["programs"][1]["path"] = serde_json::json!(long);
+    v["closures"][0]["files"] = serde_json::json!([
+        "src/tools/lzg.c",
+        "src/encode.c",
+        "src/decode.c",
+        "src/checksum.c",
+        "src/version.c",
+        "src/internal.c"
+    ]);
+    v["closures"][1]["files"] = serde_json::json!([long, "src/decode.c", "src/checksum.c"]);
+    write_map(&root, &serde_json::to_string_pretty(&v).unwrap());
     let mut app = up(cockpit(&root));
     let s = screen(&mut app, "which program");
     assert!(s.contains("One thing to decide: which program?"), "{s}");
-    assert!(s.contains("t-lzg") && s.contains("t-unlzg"), "{s}");
+    assert!(s.contains("▸ t-lzg    src/tools/lzg.c · 6 files"), "{s}");
+    assert!(s.contains("builds"), "{s}");
+    assert!(!s.contains("links"), "the map's word: {s}");
+    let row = s.lines().find(|l| l.contains("t-unlzg")).unwrap();
+    assert!(
+        row.contains("…") && row.contains("unlzg.c · 3 files"),
+        "{s}"
+    );
+    assert!(row.trim_end().ends_with("builds"), "{s}");
+    assert!(row.chars().count() <= 80, "{s}");
+    assert!(!s.contains(long), "cut in its middle: {s}");
+    assert!(
+        s.contains("↑↓ to choose · the others can follow later, from every step (d)"),
+        "{s}"
+    );
     assert!(s.contains("press Space to take t-lzg"), "{s}");
-    let (_, said) = app.node_label(&Selection::Program("t-unlzg".into()));
-    assert!(s.contains(&format!("t-unlzg  {said}")), "{s}");
     press(&mut app, KeyCode::Down);
     let s = screen(&mut app, "which program, ↓");
     assert!(s.contains("press Space to take t-unlzg"), "{s}");
@@ -338,6 +369,13 @@ fn one_thing_needs_you_leads_to_its_row() {
     let s = screen(&mut app, "one thing needs you");
     assert!(s.contains("One thing needs you"), "{s}");
     assert!(s.contains("Add cmark_export.h"), "{s}");
+    // `i` is the detail view's key, not this screen's.
+    assert!(!s.contains("i says how"), "{s}");
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("its own build makes them, then Map the project again"),
+        "{s}"
+    );
     assert!(s.contains("press Space to see it"), "{s}");
     press(&mut app, KeyCode::Char(' '));
     assert!(!app.start.up);
