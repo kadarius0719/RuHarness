@@ -799,7 +799,9 @@ pub(crate) fn baseline_table(ctx: &SymbolCtx<'_>, panic_abort: bool) -> Result<B
     // The cache is all a later check reads: the build (a staticlib of the
     // standard library, 16 MB) goes. It would serve only a rebuild after
     // the cache file itself was lost; a new toolchain builds anew anyway.
-    std::fs::remove_dir_all(&target_dir).map_err(|e| Error::io(&target_dir, e))?;
+    // Best effort: the list is written, so a folder that cannot be removed
+    // (or is gone already) never fails the check.
+    let _ = std::fs::remove_dir_all(&target_dir);
     Ok(baseline)
 }
 
