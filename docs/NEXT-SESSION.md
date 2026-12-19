@@ -30,13 +30,13 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   how many planted bugs its test program caught; a one-way real-inputs check reads "one
   way"; an accepted piece built once per check, several at a time; the view's tests in
   files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q12`): core 427, llm 348, oracle 665, cli 221, tui 943, mcp 99.
+- Tests on main (gate `q14`): core 428, llm 350, oracle 666, cli 226, tui 971, mcp 99.
 
 ## Next, in order
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
-2. **`harness run`: the whole plan from one command.** IN GATE `q14` (`DECISIONS.md`, last
+2. **`harness run`: the whole plan from one command.** ON MAIN (`DECISIONS.md`, last
    entry: what stops a run, and where it differs from the cockpit's run on purpose). AT AN
    OPUS BUILDER: `harness --help` in the order of a migration, one plain line a command.
    The guide's Steps 2.1-2.4 and 12.2-12.21 were run for real that day and made exact;
@@ -46,18 +46,18 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
    fails by time under load (a dialog's "· or click" appears after a second).
 4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
-   program's C files compiled several at a time. IN GATE `q14`: a piece written from now
+   program's C files compiled several at a time; a piece written from now
    on is not built a second time inside the program crate (30 pieces: 1,445 MB to 971;
    an accepted piece never goes stale). Each library still carries Rust's standard
    library, 16.5 MB a piece. NOT STARTED: at 3,000 files `project map` takes 550 s and
    `project accept` 837 s.
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
-6. Small, IN GATE `q14`: a folder project's new C file counted by one rule, and a
+6. Small, ON MAIN: a folder project's new C file counted by one rule, and a
    `source_dir` outside the target never walked. With the `--help` builder: `plan`'s
    refusal for a new file says "changed on disk" ("not scanned yet" is exact).
 7. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, the entry before last: the
-   design, then what was built). IN GATE `q14`, all of it: the cockpit opens on it,
+   design, then what was built). ON MAIN, all of it: the cockpit opens on it,
    `--steps` opens on every step. Left: the program choice says "t-lzg links" (say the
    file that holds `main`, and "builds"); "(i says how)" names the other view's key; the
    README's pictures show the detail view only; the topic pages were not read again.
