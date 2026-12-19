@@ -548,6 +548,43 @@ const EMPTY_TEST_PROGRAM: &str = "int main(void) { return 0; }\n";
 /// The folder of [`test_link`]'s build, under `migration/build/<unit>/`.
 const TEST_LINK_DIR: &str = "test-link";
 
+/// The folder [`directive_pass`] is given, under `migration/build/<unit>/`
+/// (the pass writes nothing there: its output is read from the compiler).
+const DIRECTIVE_PASS_DIR: &str = "as-built";
+
+/// The compiler's directive pass over each of `unit`'s C files: `cc -E
+/// -fdirectives-only -C` with the flags and folders the file is compiled
+/// with, run in the sandbox like every other compile. Each output is the
+/// file as the build reads it — every header it includes, directives
+/// resolved, macros not expanded, comments kept, with line markers naming
+/// the files — which a request too large to read uses to show its headers
+/// as this build compiles them (`harness_llm::slim`). `Ok(None)` when the
+/// compiler refuses it (an older compiler, a file that does not compile).
+pub fn directive_pass(target: &TargetContext, unit: &Unit) -> Result<Option<Vec<Vec<u8>>>, Error> {
+    let prep = Prep::new(target, unit, DIRECTIVE_PASS_DIR, None)?;
+    let cflags: Vec<String> = ["-E", "-fdirectives-only", "-C"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let mut outputs = Vec::with_capacity(prep.unit_c.len());
+    for (_, c) in &prep.unit_c {
+        let args = prep.base.file_args(c)?;
+        let argv = crate::cc_argv(&CcInvocation {
+            args: &args,
+            cflags: &cflags,
+            quiet: true,
+            out: Path::new("-"),
+            inputs: std::slice::from_ref(c),
+            libs: &[],
+        })?;
+        match prep.runner.tool_outcome(&argv)? {
+            Ok(stdout) => outputs.push(stdout),
+            Err(_) => return Ok(None),
+        }
+    }
+    Ok(Some(outputs))
+}
+
 /// How many missing names a refusal lists before "and N more".
 const TEST_LINK_NAMES: usize = 3;
 

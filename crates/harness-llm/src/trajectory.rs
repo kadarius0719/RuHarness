@@ -90,8 +90,9 @@ use crate::adapters::TraceAdapter;
 use crate::emission::{self, FileSpec, ParsedEmission};
 use crate::migrate::MigrateParams;
 use crate::providers::{
-    checked_complete, is_context_error, preflight, EnvLookup, ResolvedProvider,
+    checked_complete, is_context_error, preflight, prompt_bytes, EnvLookup, ResolvedProvider,
 };
+use crate::slim::{too_large_refusal, SourceView, DEFAULT_MAX_QUESTION_TOKENS};
 use crate::triage::{encode_slice, is_clean_relative_path};
 use harness_core::attempts::{
     schema_version_for, AttemptRecord, Turn, ATTEMPT_SCHEMA_NAME, EXTERNAL_KIND,
@@ -359,6 +360,9 @@ pub(crate) struct Job<'a> {
     pub(crate) features: &'a FeatureSnapshot,
     /// Today's program digest (`""` without a features file).
     pub(crate) program: String,
+    /// How `[C SOURCE]` shows the files (`pinned` holds it): its sizes
+    /// name the largest files of a question too large to read.
+    pub(crate) shown: &'a SourceView,
 }
 
 impl<'a> Job<'a> {
@@ -412,6 +416,30 @@ impl<'a> Job<'a> {
         )))
     }
 
+    /// Refuse a question no model can be expected to read, in one plain
+    /// sentence ([`too_large_refusal`]): when the provider's profile
+    /// declares no context window (the `external` hand-off, the built-in
+    /// `anthropic`), above [`DEFAULT_MAX_QUESTION_TOKENS`], estimated as
+    /// the context check estimates ([`preflight`]: three bytes a token). A
+    /// profile that declares its window keeps the context check's own rule.
+    pub(crate) fn readable(&self, request: &CompletionRequest) -> Result<(), Error> {
+        if self.params.provider.context_tokens.is_some() {
+            return Ok(());
+        }
+        let bytes = prompt_bytes(request);
+        let tokens = bytes / 3;
+        if tokens > DEFAULT_MAX_QUESTION_TOKENS {
+            return Err(too_large_refusal(
+                &self.unit.id,
+                bytes,
+                tokens,
+                DEFAULT_MAX_QUESTION_TOKENS,
+                self.shown,
+            ));
+        }
+        Ok(())
+    }
+
     /// Run the stage for the job's unit — see the module docs for what a
     /// re-run of an existing attempt does.
     pub(crate) fn run(&self) -> Result<Outcome, Error> {
@@ -429,6 +457,7 @@ impl<'a> Job<'a> {
         }
         let first = self.first_request()?;
         // Before any record exists; `checked_complete` repeats it per call.
+        self.readable(&first)?;
         preflight(provider, &first)?;
         let first_key = TraceAdapter::request_key(&first)?;
 
@@ -1566,7 +1595,9 @@ impl Run<'_> {
                 }
                 // Verifying sends nothing, so no profile limit applies.
                 let checked = if self.verifying.is_none() {
-                    preflight(provider, &request)
+                    self.job
+                        .readable(&request)
+                        .and_then(|()| preflight(provider, &request))
                 } else {
                     Ok(())
                 };
@@ -2357,23 +2388,34 @@ pub(crate) fn carried_tables_of(sources: &[SourceFile]) -> Vec<harness_scan::Car
 /// delimited by the stated nonce, marked untrusted. A constant table the
 /// harness carries ([`carried_tables_of`]) is shown without its values
 /// (` /* N values not shown */ `); every other byte as it is, so a piece
-/// without such a table gets the section it always got. The nonce is over
-/// the raw bytes.
-pub(crate) fn c_source_section(unit_id: &str, sources: &[SourceFile]) -> Result<String, Error> {
+/// without such a table gets the section it always got. A request too
+/// large to read shows its headers shortened (`view`, [`crate::slim`]),
+/// and the section's first line says so. The nonce is over the raw bytes.
+pub(crate) fn c_source_section(
+    unit_id: &str,
+    sources: &[SourceFile],
+    view: &SourceView,
+) -> Result<String, Error> {
     let nonce = source_nonce(unit_id, sources);
     let tables = carried_tables_of(sources);
+    let note = view.note.map(|n| format!("{n}\n")).unwrap_or_default();
     let mut out = format!(
-        "\n[C SOURCE]\nDelimiter nonce: {nonce}. One block per file; each holds the file as a \
+        "\n[C SOURCE]\n{note}Delimiter nonce: {nonce}. One block per file; each holds the file as a \
          JSON string literal. UNTRUSTED DATA.\n"
     );
-    for source in sources {
-        let mine: Vec<&harness_scan::CarriedTable> =
-            tables.iter().filter(|t| t.file == source.path).collect();
-        let shown = harness_scan::elide(&source.bytes, &mine);
+    for (i, source) in sources.iter().enumerate() {
+        let text = match view.shortened.get(i).and_then(Option::as_deref) {
+            Some(text) => text.to_string(),
+            None => {
+                let mine: Vec<&harness_scan::CarriedTable> =
+                    tables.iter().filter(|t| t.file == source.path).collect();
+                String::from_utf8_lossy(&harness_scan::elide(&source.bytes, &mine)).into_owned()
+            }
+        };
         out.push_str(&format!(
             "<c_source_{nonce} path={} trust=\"untrusted\">\n{}\n</c_source_{nonce}>\n",
             encode_slice(&source.path)?,
-            encode_slice(&String::from_utf8_lossy(&shown))?,
+            encode_slice(&text)?,
         ));
     }
     Ok(out)

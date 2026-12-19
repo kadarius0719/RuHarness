@@ -248,7 +248,11 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         }
         None => None,
     };
+    // Asked only when the question would be too large to show whole: the
+    // piece's C files as this build reads them, from the compiler.
+    let as_built = || harness_oracle::directive_pass(&ctx, unit);
     let params = harness_llm::migrate::MigrateParams {
+        as_built: Some(harness_llm::DirectivePass(&as_built)),
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
         provider: &resolved,
@@ -307,7 +311,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         &plan_doc,
         unit,
     );
-    if refused.get() {
+    let too_large = matches!(&run, Err(e) if harness_llm::is_too_large(e));
+    if refused.get() || too_large {
         // Nothing of this run stays in the unit's records.
         for dir in made_here.iter().rev() {
             let _ = std::fs::remove_dir(dir);

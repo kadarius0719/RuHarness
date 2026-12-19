@@ -409,7 +409,17 @@ pub fn run_driver_generation_checked(
     } else {
         harness_core::grants::memory_calls(facts, unit)
     };
-    let pinned = pinned_sections(plan, unit, &unit_source, &sources, grant, &memory_calls)?;
+    // A question too large to read shows its headers shortened.
+    let shown = crate::slim::view(&root, unit, &sources, params.as_built)?;
+    let pinned = pinned_sections(
+        plan,
+        unit,
+        &unit_source,
+        &sources,
+        &shown,
+        grant,
+        &memory_calls,
+    )?;
     // What the test program is linked with, recorded with the attempt: an
     // answer that none can be written holds only for this link.
     let linked = harness_core::deps::transitive(plan, unit)?
@@ -437,6 +447,7 @@ pub fn run_driver_generation_checked(
         // The driver stage runs no oracle: no features.
         features: &crate::trajectory::NO_FEATURES,
         program: String::new(),
+        shown: &shown,
     }
     .run()?;
     Ok(DriverOutcome {
@@ -498,6 +509,7 @@ fn pinned_sections(
     unit: &Unit,
     unit_source: &str,
     sources: &[SourceFile],
+    shown: &crate::slim::SourceView,
     grant: DriverGrant,
     memory_calls: &[&str],
 ) -> Result<String, Error> {
@@ -509,7 +521,7 @@ fn pinned_sections(
         DRIVER_VARIABLES,
         &crate::trajectory::source_nonce(&unit.id, sources),
     )?);
-    out.push_str(&c_source_section(&unit.id, sources)?);
+    out.push_str(&c_source_section(&unit.id, sources, shown)?);
     match grant {
         DriverGrant::Plain => {}
         DriverGrant::Files => out.push_str(&format!("\n[DRIVER FILES]\n{DRIVER_FILES}\n")),
@@ -1080,6 +1092,7 @@ return 0;\n}\n";
         attempt: Option<&str>,
     ) -> Result<DriverOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,
@@ -1232,6 +1245,7 @@ return 0;\n}\n";
         let (provider, seen) = scripted("anthropic", false, replies);
         let judge = FakeJudge::with(validations);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -1368,6 +1382,7 @@ return 0;\n}\n";
         let (provider, seen) = scripted("anthropic", false, replies);
         let judge = FakeJudge::with(validations);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -1581,6 +1596,7 @@ return 0;\n}\n";
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let judge = FakeJudge::with(vec![green()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -2206,6 +2222,73 @@ return 0;\n}\n";
         );
     }
 
+    /// The zstd run of 2026-12-19: a question too large to read is
+    /// refused before anything is written, in one plain sentence; one
+    /// whose headers lose enough of their comments is asked, shortened.
+    #[test]
+    fn a_question_too_large_to_read_is_refused_and_a_large_one_shortened() {
+        let fx = fixture("too-large");
+        let external = || {
+            resolved(
+                Box::new(TraceAdapter::new(&fx.traces, true)),
+                "external",
+                false,
+            )
+        };
+        // About 900 KB of code a model would have to read: no comment to
+        // leave out, and no compiler pass to ask.
+        let code: String = (0..20_000)
+            .map(|i| format!("extern int header_value_{i:06};\n"))
+            .collect();
+        std::fs::write(
+            fx.target.root.join("src/unit.h"),
+            format!("{H_SOURCE}{code}"),
+        )
+        .unwrap();
+        let err = run_with(&fx, &external(), &FakeJudge::default(), 1).unwrap_err();
+        assert!(crate::slim::is_too_large(&err), "{err}");
+        let words = err.to_string();
+        assert!(
+            words.starts_with(&format!("`{UNIT}` is too large to ask a model about: ")),
+            "{words}"
+        );
+        assert!(
+            words.contains("its largest files are src/unit.h ("),
+            "{words}"
+        );
+        assert!(!fx.driver_attempts_dir().exists(), "nothing was written");
+        assert!(!fx.traces.exists() || std::fs::read_dir(&fx.traces).unwrap().count() == 0);
+
+        // The same lines with a comment each: past the threshold, the
+        // comments go, and the question is asked.
+        let commented: String = (0..20_000)
+            .map(|i| {
+                format!("/* the value {i:06}, explained at length here */\nextern int v{i};\n")
+            })
+            .collect();
+        std::fs::write(
+            fx.target.root.join("src/unit.h"),
+            format!("{H_SOURCE}{commented}"),
+        )
+        .unwrap();
+        let err = run_with(&fx, &external(), &FakeJudge::default(), 1).unwrap_err();
+        assert!(err.to_string().starts_with("awaiting response: "), "{err}");
+        let pending: Vec<PathBuf> = std::fs::read_dir(&fx.traces)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        let request: CompletionRequest =
+            serde_json::from_str(&std::fs::read_to_string(&pending[0]).unwrap()).unwrap();
+        let source = section(&request.user, "C SOURCE");
+        assert!(
+            source.starts_with("Most header comments are left out: "),
+            "{}",
+            &source[..200]
+        );
+        assert!(!source.contains("explained at length"));
+        assert!(source.contains("extern int v19999;"));
+    }
+
     #[test]
     fn external_handoff_resumes_and_replay_verifies_without_writing() {
         let fx = fixture("external");
@@ -2300,6 +2383,7 @@ return 0;\n}\n";
         before_asking: &dyn Fn() -> Result<(), Error>,
     ) -> Result<DriverOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,
@@ -2520,6 +2604,7 @@ return 0;\n}\n";
         let plan = plan("");
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -2556,6 +2641,7 @@ return 0;\n}\n";
         facts.files[0].includes = vec!["src/unit.h".into(), "heldout/1.json".into()];
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -2625,6 +2711,7 @@ return 0;\n}\n";
         let text = format!("{}{END_SENTINEL}\n", emission::render_files(logic, ffi));
         let (provider, _) = scripted("external", false, vec![reply(text)]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,

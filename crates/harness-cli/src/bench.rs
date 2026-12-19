@@ -1400,7 +1400,12 @@ fn replay_all(suite_dir: &Path) -> Result<Vec<String>> {
                         None => traces.clone(),
                     };
                     let resolved = harness_llm::providers::resolve("replay", &traces)?;
+                    // As the run that recorded it: a question too large
+                    // to show whole shows its headers as this build
+                    // compiles them.
+                    let as_built = || harness_oracle::directive_pass(&ctx, unit);
                     let params = harness_llm::MigrateParams {
+                        as_built: Some(harness_llm::DirectivePass(&as_built)),
                         requester: rec.requester.as_deref(),
                         answer_key: None,
                         provider: &resolved,

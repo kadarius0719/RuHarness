@@ -3101,6 +3101,16 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     if requester.is_some() {
         components.push(attempts::CHAT_TRACES);
     }
+    // The folders this run makes for the traces, deepest last: a question
+    // refused as too large to read removes them again (left empty).
+    let made_here: Vec<std::path::PathBuf> = ledger_components(&ctx, &components)
+        .iter()
+        .scan(ctx.root.clone(), |dir, part| {
+            dir.push(part);
+            Some(dir.clone())
+        })
+        .filter(|dir| std::fs::symlink_metadata(dir).is_err())
+        .collect();
     let traces = if answer.is_some() || provider_name == "replay" {
         existing_ledger_dir(&ctx, &components).map_err(|e| {
             if answer.is_some() {
@@ -3143,7 +3153,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let hazards = confirmed_hazards(&ledger, &plan_doc, &facts, &unit_id)?;
 
     let oracle = oracle_for(unit);
+    // Asked only when the question would be too large to show whole: the
+    // piece's C files as this build reads them, from the compiler.
+    let as_built = || harness_oracle::directive_pass(&ctx, unit);
     let params = harness_llm::migrate::MigrateParams {
+        as_built: Some(harness_llm::DirectivePass(&as_built)),
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
         provider: &resolved,
@@ -3182,6 +3196,12 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         }
         e => e,
     });
+    if matches!(&run, Err(e) if harness_llm::is_too_large(e)) {
+        // Refused before anything was asked: nothing of this run stays.
+        for dir in made_here.iter().rev() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
     // An answer the run never asked for is refused after the fact — the
     // one refusal that cannot come first — and only when the run ended
     // awaiting another request or finished; any other error keeps its own

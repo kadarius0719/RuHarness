@@ -779,6 +779,46 @@ shadowing forging green — all fixed below).
   plants no mutant inside a carried table. A hand edit may hold a `tables.rs` equal to
   today's text (any other is refused) and either `lib.rs`. A piece without a carried
   table gets byte for byte the requests and crate files it got before.
+- **A request too large to read** (2026-12-19, the zstd run: 8 of its 20 questions were
+  626 to 859 KB, mostly headers the piece's build does not compile, and comments). The
+  `[C SOURCE]` of both stages (test program and Rust, every turn) is built by
+  `harness_llm::slim`. When its files hold at most `SLIM_ABOVE_BYTES` (200,000) bytes of
+  their own text, nothing changes, byte for byte, and nothing is compiled. Above it, the
+  files that are not the piece's own (`files` of its plan entry), its headers, are
+  shortened in two steps, the second only when the first left the files above the
+  threshold:
+  1. *What this build compiles.* The compiler's directive pass over each of the piece's C
+     files (`harness_oracle::directive_pass`: `cc -E -fdirectives-only -C` with the file's
+     own flags and folders, in the sandbox, under `migration/build/<unit>/as-built/`) prints
+     each file as the build reads it, with line markers. An `#if` branch nothing was
+     printed from (inside branches something was) becomes one line `/* (N lines this build
+     does not compile) */` (`1 line` for one); a header the build never reads becomes one
+     such line; a stretch of nothing but blank lines, `#include`s and the `#if` lines around
+     them is left as it is (an `#include` of a header already read prints nothing, compiled
+     or not); the `#if`, `#else` and `#endif` lines of compiled branches stay. With several C files a branch stays when any of them
+     compiles it. When the compiler refuses the pass, or its output does not name the
+     piece's own C files, this step is skipped.
+  2. *Comments.* Comments in headers are left out (a line that held only comments goes;
+     runs of blank lines become one), except those directly above (ending on the line
+     before, each starting its own line) or on the lines of a declaration of one of the
+     piece's own functions (its `symbols`).
+
+  The section's first line then says what was done, in one sentence ("The headers are
+  shown as this build compiles them: …"). The piece's own files, and a header holding a
+  table the harness carries, are never shortened. `unit_source` and the delimiter nonce
+  stay over the raw bytes; the shortened text is a pure function of the files and the
+  compiler's output, so a repair turn and a later run show the same section.
+  **Still too large**: when the provider's profile declares no `context_tokens`
+  (`external`, the built-in `anthropic`, `replay`), a request estimated at more than
+  `DEFAULT_MAX_QUESTION_TOKENS` (180,000) tokens, at three bytes a token as the context
+  preflight estimates, is refused before anything is written (a repair turn's request
+  closes its attempt, as the preflight does), in one sentence: "`<unit>` is too large to
+  ask a model about: its question is about N tokens (N KB), more than the 180,000 a model
+  can be asked to read; its largest files are … — split its C into smaller files and plan
+  again, or write its Rust by hand (`harness override`)." (`harness_llm::is_too_large`).
+  `gen-driver` and `migrate` then remove the trace folders they made; `harness run` says
+  the piece was not moved, with that sentence. A profile that declares its window keeps
+  the preflight below.
 - **Symbol-set check** (oracle check `symbol-set`, applies to every verification):
   the candidate staticlib's defined external symbols that are not Rust-mangled, minus
   a baseline captured from an empty harness-owned crate built with the same
@@ -863,7 +903,9 @@ Built-ins needing no file: `external`, `replay`, `anthropic` (api.anthropic.com,
 `context_tokens` is set: preflight refuses (harness error, no attempt record) if
 `prompt_bytes/3 + max_tokens > context_tokens`; after each call, reported
 `input_tokens < prompt_bytes/6` is a harness error "prompt truncated by server" —
-never recorded as a model outcome.
+never recorded as a model outcome. When it is not set, a migrate or test-program request
+estimated above 180,000 tokens (`prompt_bytes/3`) is refused in plain words ("A request too
+large to read", under Trust boundaries).
 
 `CompletionResponse.stop_reason` stays the raw provider string (trace format
 unchanged from M2); the normalized kind is derived: `end_turn|stop` → EndTurn,

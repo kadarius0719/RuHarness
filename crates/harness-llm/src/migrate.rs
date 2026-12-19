@@ -1009,6 +1009,12 @@ pub struct MigrateParams<'a> {
     /// attempt it resumes must exist, be in progress and labelled, and wait
     /// on this key with no response yet (docs/CHAT-PANE-DESIGN.md §4.3).
     pub answer_key: Option<&'a str>,
+    /// The compiler's directive pass over the piece's own C files, asked
+    /// only for a request whose `[C SOURCE]` is too large to show whole
+    /// ([`crate::slim`]): its headers are then shown as this build compiles
+    /// them. `None`: never asked; such a request's headers lose their
+    /// comments only.
+    pub as_built: Option<crate::slim::DirectivePass<'a>>,
 }
 
 /// The seed and note of a steer attempt.
@@ -1205,6 +1211,8 @@ pub fn run_migration(
         Vec::new()
     };
     let memory_grant = !memory_calls.is_empty();
+    // A question too large to read shows its headers shortened.
+    let shown = crate::slim::view(&root, unit, &sources, params.as_built)?;
     let pinned = pinned_sections(
         unit,
         &unit_source,
@@ -1223,6 +1231,7 @@ pub fn run_migration(
             tables: &tables,
             threads: &harness_core::grants::class_calls(facts, unit, "thread"),
             program: program.as_ref().map(|p| p.root.as_str()),
+            shown: &shown,
         },
         target.tool.as_deref(),
     )?;
@@ -1263,6 +1272,7 @@ pub fn run_migration(
         first_turn: &first_turn,
         features: &features,
         program,
+        shown: &shown,
     }
     .run()?;
     Ok(MigrationOutcome {
@@ -2586,6 +2596,8 @@ struct OtherCode<'a> {
     /// `[PROGRAM]` instead of `[ORACLE]`, `[STDOUT]`, `[FILES]` and
     /// `[STREAMS]`. `None` for every other piece.
     program: Option<&'a str>,
+    /// How `[C SOURCE]` shows the files ([`crate::slim`]).
+    shown: &'a crate::slim::SourceView,
 }
 
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
@@ -2621,6 +2633,7 @@ fn pinned_sections(
         tables,
         threads,
         program,
+        shown,
     } = other;
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -2712,7 +2725,7 @@ fn pinned_sections(
             &crate::trajectory::source_nonce(&unit.id, sources),
         )?);
     }
-    out.push_str(&c_source_section(&unit.id, sources)?);
+    out.push_str(&c_source_section(&unit.id, sources, shown)?);
     Ok(out)
 }
 
@@ -3608,6 +3621,7 @@ int add(int a, int b) { return a + b; }\n";
         attempt: Option<&str>,
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,
@@ -5337,6 +5351,7 @@ int add(int a, int b) { return a + b; }\n";
         retry: bool,
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: Some(attempts::REQUESTER_CHAT),
             answer_key,
             provider,
@@ -5630,6 +5645,7 @@ int add(int a, int b) { return a + b; }\n";
         // Without the label: refused.
         let (p, _) = with_answer(&key);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: Some(&key),
             provider: &p,
@@ -5738,6 +5754,7 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(done.record.outcome, "green");
         // A requester outside the closed set: refused first.
         let params = MigrateParams {
+            as_built: None,
             requester: Some("robot"),
             answer_key: None,
             provider: &external,
@@ -6108,6 +6125,7 @@ int add(int a, int b) { return a + b; }\n";
         attempt: Option<&str>,
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,
@@ -6843,6 +6861,7 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Vec<CompletionRequest> {
         let (provider, seen) = scripted("anthropic", false, replies);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -7318,6 +7337,7 @@ int add(int a, int b) { return a + b; }\n";
         plan.units[0].variable_interface = vec!["int counter".into()];
         let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -7377,6 +7397,7 @@ int add(int a, int b) { return a + b; }\n";
         ];
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -7614,6 +7635,7 @@ int add(int a, int b) { return a + b; }\n";
             let plan = plan_with_oracle(oracle_table);
             let (provider, seen) = scripted("anthropic", false, vec![good()]);
             let params = MigrateParams {
+                as_built: None,
                 requester: None,
                 answer_key: None,
                 provider: &provider,
@@ -7657,6 +7679,7 @@ int add(int a, int b) { return a + b; }\n";
         caller.symbols.push("main".into());
         let (provider, _) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8111,6 +8134,7 @@ int add(int a, int b) { return a + b; }\n";
         let fx = fixture("plan-membership");
         let (provider, _) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8174,6 +8198,7 @@ int add(int a, int b) { return a + b; }\n";
         facts.files[0].includes = vec![format!("../{secret_name}")];
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8337,6 +8362,7 @@ int add(int a, int b) { return a + b; }\n";
     fn translate_user_under(fx: &Fx, facts: &Facts, ffi: &str) -> (String, FakeOracle) {
         let (provider, seen) = scripted("anthropic", false, vec![reply(emit(LOGIC, ffi))]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8417,6 +8443,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let run = |facts: &Facts| {
             let params = MigrateParams {
+                as_built: None,
                 requester: None,
                 answer_key: None,
                 provider: &provider,
@@ -8523,6 +8550,7 @@ int add(int a, int b) { return a + b; }\n";
         steer: Option<SteerArgs>,
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,
@@ -9176,6 +9204,7 @@ int add(int a, int b) { return a + b; }\n";
     ) {
         let (provider, seen) = scripted("anthropic", false, replies);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -9234,6 +9263,7 @@ int add(int a, int b) { return a + b; }\n";
                      sys::stdout_write(b\"x\");\n    a.wrapping_add(b)\n}\n";
         let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
+                as_built: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -9729,6 +9759,7 @@ int add(int a, int b) { return a + b; }\n";
         steer: SteerArgs,
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,
@@ -10048,6 +10079,7 @@ int add(int a, int b) { return a + b; }\n";
         let facts = memory_facts(&fx);
         let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
+                as_built: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -10151,6 +10183,7 @@ int add(int a, int b) { return a + b; }\n";
         let memory = memory_facts(&fx);
         let run = |facts: &Facts, provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
+                as_built: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -10348,6 +10381,7 @@ int add(int a, int b) { return a + b; }\n";
         let facts = memory_facts(&fx);
         let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
+                as_built: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -10878,6 +10912,7 @@ int add(int a, int b) { return a + b; }\n";
         let ffi = ffi_declaring(FREAD_DECL);
         let (provider, _) = handoff(&fx, vec![reply(emit(LOGIC, &ffi))]);
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -11139,6 +11174,7 @@ let _ = out.flush();\n    \
         max_repairs: u32,
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
+            as_built: None,
             requester: None,
             answer_key: None,
             provider,

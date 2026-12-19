@@ -51,6 +51,7 @@ mod openai_compat;
 pub mod progress;
 pub mod projectask;
 pub mod providers;
+pub mod slim;
 mod trajectory;
 pub mod triage;
 
@@ -66,6 +67,7 @@ pub use migrate::{
 };
 pub use progress::Progress;
 pub use providers::{checked_complete, ProviderProfile, ResolvedProvider};
+pub use slim::{is_too_large, DirectivePass};
 pub use triage::{run_triage, TriageOutcome};
 
 /// `text` reduced to printable ASCII and cut to `max_bytes` — how
