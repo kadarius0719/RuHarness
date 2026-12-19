@@ -1246,7 +1246,8 @@ fn the_chats_control_keys() {
     // A turn running: Esc and Ctrl-C stop it.
     assert!(a.chat.turn);
     a.on_key(KeyEvent::from(KeyCode::Esc), Instant::now());
-    let lines = sent(&log, 1);
+    // Two lines by now: the message, then the interrupt.
+    let lines = sent(&log, 2);
     assert!(lines.iter().any(|v| v["request"]["subtype"] == "interrupt"));
     // Idle: Esc says Tab leaves; a draft is cleared by Ctrl-C; then Ctrl-C
     // asks to quit (a conversation exists: the live chat).
