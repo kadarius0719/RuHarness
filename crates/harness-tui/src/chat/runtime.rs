@@ -350,6 +350,9 @@ pub fn create_dir(temp: &Path) -> std::io::Result<PathBuf> {
     };
     let dir = base.join(name);
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    // The cockpit's own tests: a chat's folder goes when the test passes.
+    #[cfg(test)]
+    crate::testutil::register(&dir);
     Ok(dir)
 }
 

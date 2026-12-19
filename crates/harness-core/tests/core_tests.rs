@@ -607,6 +607,7 @@ fn execution_order_rejects_missing_and_cycles() {
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ruharness-test-{tag}-{}", std::process::id()));
+    harness_core::test_folders::register(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

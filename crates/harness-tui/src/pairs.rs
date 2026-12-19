@@ -438,6 +438,7 @@ mod tests {
     fn crate_with(tag: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("harness-tui-pairs-{tag}-{}", std::process::id()));
+        crate::testutil::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         for (rel, text) in files {
             let path = dir.join(rel);

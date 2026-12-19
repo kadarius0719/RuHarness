@@ -183,6 +183,7 @@ mod tests {
             std::process::id(),
             harness_core::hash::random_hex(4)
         ));
+        crate::testutil::register(&dir);
         let m = dir.join("migration");
         std::fs::create_dir_all(m.join("build/x")).unwrap();
         std::fs::write(m.join("plan.toml"), "schema_version = 1\n").unwrap();

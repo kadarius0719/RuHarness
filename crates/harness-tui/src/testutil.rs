@@ -35,6 +35,14 @@ pub(crate) fn copy(src: &Path, dst: &Path) {
 pub fn scratch_target(rel: &str, tag: &str) -> PathBuf {
     let dst = std::env::temp_dir().join(format!("harness-tui-{tag}-{:010}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dst);
+    let dst = register(dst);
+    // What a run makes beside the project: the Rust program's folder, and
+    // the folder both programs are built in.
+    for beside in ["-rust", "-programs"] {
+        let mut name = dst.file_name().unwrap().to_os_string();
+        name.push(beside);
+        register(dst.with_file_name(name));
+    }
     copy(&repo().join(rel), &dst);
     // Adopted for this test process (docs/PROJECT-MAP-DESIGN.md §3.7).
     harness_core::adopt::testing::adopt(&dst);
@@ -148,7 +156,8 @@ pub fn file_list_tool(tag: &str) -> TmpDir {
     dir
 }
 
-/// A scratch directory removed on drop — also when a test fails.
+/// A scratch directory removed on drop when its test passes, kept (and
+/// named on stderr) when it fails; see [`register`].
 pub struct TmpDir(pub PathBuf);
 
 impl TmpDir {
@@ -157,14 +166,23 @@ impl TmpDir {
         let dir = std::env::temp_dir().join(format!("harness-tui-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        TmpDir(dir.canonicalize().unwrap())
+        TmpDir(register(dir.canonicalize().unwrap()))
     }
 }
 
 impl Drop for TmpDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        harness_core::test_folders::remove_unless_failed(&self.0);
     }
+}
+
+/// Every folder a test makes in the system's temporary folder (or `/tmp`)
+/// is listed here, under the thread that made it, and removed when that
+/// thread (the test) ends, unless the test failed: then it is kept and
+/// named on stderr. `RUHARNESS_KEEP_TEST_FOLDERS=1` keeps every folder.
+/// The rules live in `harness_core::test_folders`. Returns `path`.
+pub fn register(path: impl Into<PathBuf>) -> PathBuf {
+    harness_core::test_folders::register(path)
 }
 
 /// A test's child that does not end by itself while the test runs (a loop,

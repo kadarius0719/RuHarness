@@ -324,6 +324,7 @@ mod tests {
     #[test]
     fn a_read_runs_the_preflight_first() {
         let dir = std::env::temp_dir().join(format!("harness-tui-read-pf-{}", std::process::id()));
+        crate::testutil::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         let case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib");
@@ -357,6 +358,7 @@ mod tests {
     #[test]
     fn a_source_dir_outside_the_target_is_refused() {
         let dir = std::env::temp_dir().join(format!("harness-tui-srcdir-{}", std::process::id()));
+        crate::testutil::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         let case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib");

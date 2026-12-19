@@ -77,7 +77,13 @@ pub fn private_dir(base: &Path, prefix: &str) -> std::io::Result<PathBuf> {
     for n in 0..1000u32 {
         let dir = base.join(format!("{prefix}-{}-{n}", std::process::id()));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => return Ok(dir),
+            Ok(()) => {
+                // The cockpit's own tests: their drafts and edits go when
+                // the test passes (a real unsaved draft stays on purpose).
+                #[cfg(test)]
+                crate::testutil::register(&dir);
+                return Ok(dir);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
@@ -194,6 +200,7 @@ mod tests {
             "harness-tui-handedit-{name}-{}",
             std::process::id()
         ));
+        crate::testutil::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

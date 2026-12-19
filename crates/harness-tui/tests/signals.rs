@@ -181,7 +181,7 @@ struct TmpDir(PathBuf);
 
 impl Drop for TmpDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        harness_core::test_folders::remove_unless_failed(&self.0);
     }
 }
 
@@ -203,6 +203,7 @@ fn decode(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
 fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     let harness_path = harness_bin();
     let tmp = std::env::temp_dir().join(format!("harness-tui-signals-{}", std::process::id()));
+    harness_core::test_folders::register(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let _cleanup = TmpDir(tmp.clone());
     let target_dir = tmp.join("zopfli");
@@ -562,6 +563,7 @@ fn squeezed(screen: &Mutex<String>) -> String {
 #[test]
 fn a_terminated_edit_is_never_lost() {
     let tmp = std::env::temp_dir().join(format!("harness-tui-editsig-{}", std::process::id()));
+    harness_core::test_folders::register(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let _cleanup = TmpDir(tmp.clone());
     let target = tmp.join("case");
@@ -676,6 +678,7 @@ struct Case(PathBuf);
 impl Case {
     fn new(tag: &str) -> Case {
         let dir = std::env::temp_dir().join(format!("harness-tui-{tag}-{}", std::process::id()));
+        harness_core::test_folders::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         copy_dir(
             &repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib"),
@@ -691,7 +694,7 @@ impl Case {
 
 impl Drop for Case {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        harness_core::test_folders::remove_unless_failed(&self.0);
     }
 }
 
@@ -1215,6 +1218,7 @@ fn every_fatal_signal_restores_the_terminal() {
 #[test]
 fn the_keyboard_maps_the_features_end_to_end() {
     let dir = std::env::temp_dir().join(format!("harness-tui-e2e-map-{}", std::process::id()));
+    harness_core::test_folders::register(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     copy_dir(&repo().join("targets/zopfli"), &dir.join("zopfli"));
     let _cleanup = TmpDir(dir.clone());

@@ -98,7 +98,7 @@ impl Drop for Cleanup {
                 .stderr(Stdio::null())
                 .status();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
+        harness_core::test_folders::remove_unless_failed(&self.dir);
     }
 }
 
@@ -276,6 +276,7 @@ impl Run {
         scalefactors: bool,
     ) -> Run {
         let tmp = std::env::temp_dir().join(format!("hc-{tag}-{}", std::process::id()));
+        harness_core::test_folders::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let tmp = tmp.canonicalize().unwrap();
@@ -691,6 +692,7 @@ fn a_panic_ends_the_chats_group() {
 #[test]
 fn the_editors_term_ends_the_chat_too() {
     let tmp_editor = std::env::temp_dir().join(format!("hc-editor-{}.sh", std::process::id()));
+    harness_core::test_folders::register(&tmp_editor);
     executable(&tmp_editor, "#!/bin/sh\necho EDITOR-RUNS\nsleep 60\n");
     let mut r = Run::start_on(
         "editor",

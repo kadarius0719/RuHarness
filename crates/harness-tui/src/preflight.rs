@@ -448,6 +448,7 @@ mod tests {
         fn new(tag: &str) -> TmpDir {
             let dir =
                 std::env::temp_dir().join(format!("harness-tui-pf-{tag}-{}", std::process::id()));
+            crate::testutil::register(&dir);
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             TmpDir(dir)
@@ -456,7 +457,7 @@ mod tests {
 
     impl Drop for TmpDir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            harness_core::test_folders::remove_unless_failed(&self.0);
         }
     }
 

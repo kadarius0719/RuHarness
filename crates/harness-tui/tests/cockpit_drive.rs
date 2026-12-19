@@ -14,6 +14,7 @@ fn the_driver_passes_the_adoption_file_through() {
         std::process::id(),
         harness_core::hash::random_hex(4)
     ));
+    harness_core::test_folders::register(&work);
     std::fs::create_dir_all(&work).unwrap();
     let adopted = work.join("scratch-adopted.toml");
     // The driven program prints its environment: what the cockpit would get.

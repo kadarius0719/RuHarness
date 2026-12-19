@@ -401,6 +401,7 @@ mod tests {
             std::process::id(),
             harness_core::hash::random_hex(4)
         ));
+        harness_core::test_folders::register(&dir);
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
         for (file, text) in files {
@@ -601,6 +602,7 @@ mod tests {
             std::process::id(),
             harness_core::hash::random_hex(4)
         ));
+        harness_core::test_folders::register(&root);
         let ledger = Ledger::new(root.clone());
         let plan = Plan::parse(
             Path::new("plan.toml"),

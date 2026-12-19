@@ -1559,6 +1559,7 @@ mod tests {
             let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
             let dst = std::env::temp_dir()
                 .join(format!("harness-tui-files-{tag}-{}", std::process::id()));
+            crate::testutil::register(&dst);
             let _ = std::fs::remove_dir_all(&dst);
             copy(&repo.join(rel), &dst);
             Copy(dst.canonicalize().unwrap())
@@ -1632,7 +1633,7 @@ mod tests {
 
     impl Drop for Copy {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            harness_core::test_folders::remove_unless_failed(&self.0);
         }
     }
 

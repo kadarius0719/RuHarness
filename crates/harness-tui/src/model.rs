@@ -1315,6 +1315,7 @@ mod tests {
     fn a_ledger_made_elsewhere_is_refused_by_the_read_model() {
         let tmp =
             std::env::temp_dir().join(format!("harness-tui-elsewhere-{}", std::process::id()));
+        crate::testutil::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         copy(&repo().join("targets/zopfli"), &tmp);
         harness_core::adopt::testing::adoption_file();
@@ -1344,6 +1345,7 @@ mod tests {
     #[test]
     fn a_c_file_edited_after_the_scan_is_never_sliced() {
         let tmp = std::env::temp_dir().join(format!("harness-tui-stale-{}", std::process::id()));
+        crate::testutil::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         copy(&repo().join("targets/zopfli"), &tmp);
         harness_core::adopt::testing::adopt(&tmp);
@@ -1388,6 +1390,7 @@ mod tests {
     #[test]
     fn a_deleted_source_binds_nothing_and_the_ledger_still_reads() {
         let tmp = std::env::temp_dir().join(format!("harness-tui-deleted-{}", std::process::id()));
+        crate::testutil::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         copy(
             &repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib"),
@@ -1414,6 +1417,7 @@ mod tests {
     fn an_unreadable_source_still_fails_the_read() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = std::env::temp_dir().join(format!("harness-tui-eacces-{}", std::process::id()));
+        crate::testutil::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         copy(
             &repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib"),
@@ -1444,6 +1448,7 @@ mod tests {
             std::process::id(),
             harness_core::hash::random_hex(4)
         ));
+        crate::testutil::register(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let tmp = tmp.canonicalize().unwrap();
         std::fs::write(tmp.join("a.c"), "int a(void) { return 1; }\n").unwrap();

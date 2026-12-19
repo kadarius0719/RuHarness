@@ -299,6 +299,7 @@ mod tests {
     #[test]
     fn inputs_are_hashed_once_and_never_while_measuring() {
         let tmp = std::env::temp_dir().join(format!("harness-tui-perfread-{}", std::process::id()));
+        crate::testutil::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).expect("tmp");
         let root = tmp.canonicalize().expect("root");
@@ -355,6 +356,7 @@ mod tests {
     fn scratch(tag: &str, inputs: &[(&str, &str)]) -> (std::path::PathBuf, std::path::PathBuf) {
         let tmp =
             std::env::temp_dir().join(format!("harness-tui-perfread-{tag}-{}", std::process::id()));
+        crate::testutil::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join("root/migration/perf")).unwrap();
         std::fs::create_dir_all(tmp.join("outside")).unwrap();

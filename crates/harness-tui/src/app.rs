@@ -10423,6 +10423,7 @@ pub(crate) mod tests {
     #[test]
     fn the_diff_is_complete_and_bounded() {
         let base = std::env::temp_dir().join(format!("harness-tui-diff-{}", std::process::id()));
+        crate::testutil::register(&base);
         let _ = std::fs::remove_dir_all(&base);
         let (old, new) = (base.join("old"), base.join("new"));
         for d in [&old, &new] {

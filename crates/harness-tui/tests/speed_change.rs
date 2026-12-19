@@ -115,6 +115,7 @@ fn hand_edit(root: &Path, note: &str) -> String {
         .and_then(|u| u.crate_dir.clone())
         .unwrap();
     let session = harness_tui::handedit::prepare(&crate_dir, &std::env::temp_dir()).unwrap();
+    harness_core::test_folders::register(&session.tmp);
     let mut logic = std::fs::read_to_string(&session.files[0]).unwrap();
     logic.push_str(&format!("\n// {note}\n"));
     std::fs::write(&session.files[0], logic).unwrap();
@@ -164,6 +165,7 @@ fn words(root: &Path) -> String {
 #[test]
 fn each_act_the_next_step_names_changes_the_crate_perf_measures() {
     let tmp = std::env::temp_dir().join(format!("harness-tui-speed-change-{}", std::process::id()));
+    harness_core::test_folders::register(&tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     copy_dir(&repo().join(CASE), &tmp);
     let root = tmp.canonicalize().unwrap();

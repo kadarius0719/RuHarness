@@ -1074,14 +1074,20 @@ pub mod testing {
     /// (children the test starts inherit it); its path.
     pub fn adoption_file() -> &'static Path {
         FILE.get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!(
-                "ruharness-adopted-test-{}-{}",
+            // One folder per test process, all under one parent: a process
+            // cannot remove its own when it exits (no safe exit hook, and
+            // the crates forbid unsafe code), so the next process removes
+            // those older than a day.
+            let parent = std::env::temp_dir().join(TEST_PARENT);
+            let dir = parent.join(format!(
+                "{}-{}",
                 std::process::id(),
                 crate::hash::random_hex(4)
             ));
             // A test utility: a temp folder that cannot be made is a broken
             // test machine, and the test must stop there.
             std::fs::create_dir_all(&dir).expect("make the test adoption folder");
+            remove_old_siblings(&parent, &dir);
             let file = dir.join("adopted.toml");
             std::env::set_var(ADOPTED_ENV, &file);
             // RuHarness's committed fixtures, adopted as they stand for this
@@ -1102,6 +1108,43 @@ pub mod testing {
             }
             file
         })
+    }
+
+    /// The folder in the temporary folder that holds every test process's
+    /// adoption folder, `<pid>-<hex>`.
+    pub const TEST_PARENT: &str = "ruharness-adopted-test";
+
+    /// Remove the other test processes' adoption folders under `parent`
+    /// older than one day (their modification time): only real folders
+    /// (never a link) named `<pid>-<hex>`, never `own`; errors ignored.
+    fn remove_old_siblings(parent: &Path, own: &Path) {
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let shaped = name
+                .to_str()
+                .and_then(|n| n.split_once('-'))
+                .is_some_and(|(pid, hex)| {
+                    !pid.is_empty()
+                        && pid.bytes().all(|b| b.is_ascii_digit())
+                        && !hex.is_empty()
+                        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                });
+            let old = std::fs::symlink_metadata(&path).is_ok_and(|m| {
+                m.file_type().is_dir()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > day)
+            });
+            if shaped && old && path != own {
+                crate::test_folders::remove(&path);
+            }
+        }
     }
 
     /// List `root` with the token it holds (or a new one, made only when no
@@ -1159,6 +1202,7 @@ mod tests {
             std::process::id(),
             crate::hash::random_hex(4)
         ));
+        crate::test_folders::register(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
     }

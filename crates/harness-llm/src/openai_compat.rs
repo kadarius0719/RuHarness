@@ -1014,6 +1014,7 @@ mod tests {
             "harness-llm-openai-compat-resolve-{}",
             std::process::id()
         ));
+        harness_core::test_folders::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("providers.toml");

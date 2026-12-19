@@ -2523,7 +2523,7 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (_tmp, l) = test_launcher("perf-cancel");
+        let (tmp, l) = test_launcher("perf-cancel");
         let spin = program(
             &dir,
             "spincancel",
@@ -2570,6 +2570,8 @@ mod tests {
             "the program is dead"
         );
         println!("cancel-ok");
+        // `exit` runs no drop: the launcher's folder goes here.
+        drop(tmp);
         std::process::exit(0);
     }
 

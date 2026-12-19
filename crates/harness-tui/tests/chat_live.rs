@@ -65,7 +65,7 @@ struct Live {
 impl Drop for Live {
     fn drop(&mut self) {
         let _ = self.script.kill();
-        let _ = std::fs::remove_dir_all(&self.tmp);
+        harness_core::test_folders::remove_unless_failed(&self.tmp);
     }
 }
 
@@ -160,6 +160,7 @@ fn rendered(bytes: &str, rows: usize, cols: usize) -> Vec<String> {
 impl Live {
     fn start(tag: &str, extra_args: &str) -> Live {
         let tmp = std::env::temp_dir().join(format!("hl-{tag}-{}", std::process::id()));
+        harness_core::test_folders::register(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let tmp = tmp.canonicalize().unwrap();

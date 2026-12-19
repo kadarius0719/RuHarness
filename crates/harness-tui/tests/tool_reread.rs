@@ -22,7 +22,7 @@ struct TmpDir(PathBuf);
 
 impl Drop for TmpDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        harness_core::test_folders::remove_unless_failed(&self.0);
     }
 }
 
@@ -42,6 +42,7 @@ fn project() -> TmpDir {
         std::process::id(),
         harness_core::hash::random_hex(4)
     ));
+    harness_core::test_folders::register(&dir);
     let put = |rel: &str, text: &str| {
         let path = dir.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

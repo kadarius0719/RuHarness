@@ -656,6 +656,7 @@ max_tokens_field = "max_tokens"
             "harness-llm-providers-{name}-{}",
             std::process::id()
         ));
+        harness_core::test_folders::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

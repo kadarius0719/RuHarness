@@ -344,6 +344,7 @@ mod tests {
             std::process::id(),
             harness_core::hash::random_hex(4)
         ));
+        harness_core::test_folders::register(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // A listed file must exist when harness.toml loads.
         for file in ["src/tools/lzg.c", "src/lib/lib.c"] {

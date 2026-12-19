@@ -728,6 +728,7 @@ int bump(int n) {
     fn temp_root(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("harness-llm-triage-{name}-{}", std::process::id()));
+        harness_core::test_folders::register(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         dir

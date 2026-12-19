@@ -1439,6 +1439,7 @@ mod tests {
         let _serial = guard(&SERIAL);
         let base =
             std::env::temp_dir().join(format!("harness-tui-unchanged-{}", std::process::id()));
+        harness_core::test_folders::register(&base);
         let _ = std::fs::remove_dir_all(&base);
         let crate_dir = base.join("crate");
         std::fs::create_dir_all(crate_dir.join("src")).unwrap();
@@ -1490,6 +1491,7 @@ mod tests {
     fn a_changed_edit_is_kept_before_the_terminal_is_taken_back() {
         let _serial = guard(&SERIAL);
         let base = std::env::temp_dir().join(format!("harness-tui-finish-{}", std::process::id()));
+        harness_core::test_folders::register(&base);
         let _ = std::fs::remove_dir_all(&base);
         let crate_dir = base.join("crate");
         std::fs::create_dir_all(crate_dir.join("src")).unwrap();

@@ -1114,6 +1114,7 @@ mod tests {
             std::process::id(),
             crate::hash::random_hex(4)
         ));
+        crate::test_folders::register(&dir);
         std::fs::create_dir_all(&dir).expect("tmp");
         dir.canonicalize().expect("canonical")
     }

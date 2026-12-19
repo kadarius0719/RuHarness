@@ -33,6 +33,8 @@ pub mod risk;
 pub mod runtime_view;
 pub mod sources;
 pub mod status;
+#[doc(hidden)]
+pub mod test_folders;
 pub mod text;
 pub mod timings;
 pub mod traces;

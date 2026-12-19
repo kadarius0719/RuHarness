@@ -12,7 +12,9 @@ use std::time::Duration;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// A unique directory under the system temp dir, removed on drop.
+/// A unique directory under the system temp dir, removed on drop when its
+/// test passes, kept (and named on stderr) when it fails
+/// (`harness_core::test_folders`; `RUHARNESS_KEEP_TEST_FOLDERS=1` keeps it).
 pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
@@ -24,7 +26,9 @@ impl TempDir {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
-        TempDir(dir.canonicalize().expect("canonical temp dir"))
+        TempDir(harness_core::test_folders::register(
+            dir.canonicalize().expect("canonical temp dir"),
+        ))
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -34,7 +38,7 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        harness_core::test_folders::remove_unless_failed(&self.0);
     }
 }
 
