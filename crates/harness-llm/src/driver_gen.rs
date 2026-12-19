@@ -1440,8 +1440,9 @@ return 0;\n}\n";
         assert_eq!(prompt_digest(&plain[0]), PINNED_GENERATE_DIGEST);
         assert!(!plain[0].user.contains("DRIVER STREAMS"));
         // A file unit that also reads a stream: [DRIVER FILES] alone, its
-        // request what a file unit's was (the committed fixture).
-        let fx = fixture("pf-driver-files");
+        // request what a file unit's was (the committed fixture). Its own
+        // folder: the test above uses `pf-driver-files` at the same time.
+        let fx = fixture("pf-driver-files-streams");
         let mut facts = file_facts(&fx);
         facts.refs.push(harness_core::facts::RefRecord {
             from: "add".into(),
