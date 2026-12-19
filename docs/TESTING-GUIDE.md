@@ -7159,7 +7159,7 @@ harness plan --tool t-lzg
 ```text
 plan: unit u-version: source changed (hash updated)
 plan: execution order: u-checksum -> u-encode -> u-version -> u-lzg
-plan: next, move the 4 pieces that can move, one after another: `harness run --tool t-lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
+plan: next, move the 3 pieces that can move, one after another: `harness run --tool t-lzg --provider <name> --model <model>`; or one at a time, starting with u-checksum's test program: `harness gen-driver u-checksum --tool t-lzg --provider <name> --model <model>`
 ```
 
 **What it means.** The plan records `u-version`'s new fingerprint ("hash"): its C is now the C of today.
