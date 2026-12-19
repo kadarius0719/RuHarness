@@ -32,6 +32,7 @@ pub mod revision;
 pub mod rust_program_acts;
 pub mod setup;
 pub mod speed_acts;
+pub mod start_view;
 pub mod typed_ask;
 
 pub use project_view::{
@@ -1400,6 +1401,8 @@ pub struct App {
     /// last frame, so the cached widest row stands. False everywhere else —
     /// every other frame measures the rows again.
     pub labels_steady: bool,
+    /// The start screen ([`start_view`]): down in an `App` made here.
+    pub start: start_view::StartScreen,
 }
 
 fn os(s: impl Into<OsString>) -> OsString {
@@ -1806,6 +1809,7 @@ impl App {
             rows_gen: 0,
             rows_need: None,
             labels_steady: false,
+            start: start_view::StartScreen::default(),
         };
         app.plan_report_load();
         app.rebuild_rows();
@@ -5777,6 +5781,10 @@ impl App {
     /// own step, in the same press — at most [`SPACE_HOPS`] rows away, then
     /// it stops on the row reached. Nothing runs without its dialog.
     pub fn space(&mut self) -> Command {
+        // On the start screen (a click on its action): its action.
+        if self.start.up {
+            return self.start_space();
+        }
         if self.plan_run.is_some() {
             self.notice = notice(plan_run::PLAN_RUNNING);
             return Command::None;
@@ -7642,6 +7650,10 @@ impl App {
                 return Command::None;
             }
         }
+        // The start screen's own keys while nothing is open over it.
+        if self.start.up {
+            return self.start_key(key, ctrl_c, plain);
+        }
         if self.focus == Focus::Chat && self.chat_on {
             return self.chat_key(key, now);
         }
@@ -7695,6 +7707,7 @@ impl App {
                 }
             }
             KeyCode::Char('L') => self.open_log(),
+            KeyCode::Char('s') if matches!(self.mode, Mode::Normal) => self.start_open(self.now),
             KeyCode::Char('g') => return Command::Reload,
             KeyCode::Char('t') => match self.try_again.clone() {
                 Some(p) if !self.running => self.ask(p),

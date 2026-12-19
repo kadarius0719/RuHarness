@@ -35,7 +35,7 @@ impl App {
     /// holds the program, else the proposals) when the run holds the
     /// program's start; [`Consent::NoName`] when one of them cannot be
     /// proposed; else nothing.
-    pub(super) fn plan_run_consent(&self, pieces: &[String]) -> Consent {
+    pub(crate) fn plan_run_consent(&self, pieces: &[String]) -> Consent {
         let holds_start = pieces.iter().any(|id| {
             self.snapshot
                 .unit(id)
@@ -411,5 +411,45 @@ impl App {
     fn plan_run_said(&mut self, words: String, tone: runlog::Tone) {
         self.runlog
             .push(runlog::Kind::Cockpit, None, words, None, tone);
+    }
+
+    /// What the start screen reads of the run in hand that only the run's
+    /// own module can see ([`crate::app::start_view`]): paused, the end's
+    /// step in hand, the last re-check, the Accept in hand, when the
+    /// piece's message went, and its step in the cockpit's words.
+    pub(crate) fn plan_run_peek(&self) -> Option<crate::app::start_view::RunPeek> {
+        let run = self.plan_run.as_ref()?;
+        Some(crate::app::start_view::RunPeek {
+            paused: run.pause.is_some() && run.accepting.is_none(),
+            finishing: run
+                .finishing
+                .as_ref()
+                .map(|f| (f.step.act(), f.step.words())),
+            rechecking: run.recheck.is_some(),
+            accepting: run.accepting.is_some(),
+            sent_at: run.sent_at.filter(|_| run.sent),
+            step: run.piece().map(|id| self.plan_run_step_words(id)),
+        })
+    }
+
+    /// Pause the run in hand at the usage limit, going on at `at` (the
+    /// start screen's tests: the pause's own path needs a chat).
+    #[cfg(test)]
+    pub(crate) fn plan_run_pause_for_test(&mut self, at: &str) {
+        let now = self.now;
+        if let Some(run) = self.plan_run.as_mut() {
+            run.pause = Some(super::Pause {
+                until: now + std::time::Duration::from_secs(3600),
+                until_wall: std::time::SystemTime::now(),
+                at: Some(at.into()),
+                left: "1 h".into(),
+            });
+        }
+    }
+
+    /// A run's time in words (`45 s`, `16 min`, `3 h 20 min`), as its end
+    /// line says it.
+    pub(crate) fn plan_run_time_words(secs: f64) -> String {
+        run_time_words(secs)
     }
 }

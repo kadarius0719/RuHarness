@@ -212,7 +212,8 @@ impl Live {
             std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let inner = format!(
-            "stty rows 45 cols 150; exec '{}' --target '{}' --harness '{}' --harness-mcp '{}' \
+            "stty rows 45 cols 150; exec '{}' --steps --target '{}' --harness '{}' \
+             --harness-mcp '{}' \
              --chat-runtime '{}' {extra_args}",
             tui.display(),
             target.display(),

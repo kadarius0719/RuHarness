@@ -465,6 +465,11 @@ pub struct FileSettings {
     /// width, fixed (docs/COCKPIT-WRAPPER-DESIGN.md §9.4); the view keeps it
     /// within 24 and half the screen.
     pub files_width: Option<u16>,
+    /// `open = "steps"` (true) or `"start"` (false), a top-level key: what
+    /// the cockpit opens on, every step or the start screen.
+    pub open_steps: Option<bool>,
+    /// `motion = false`, a top-level key: the start screen does not move.
+    pub motion: Option<bool>,
     /// What was refused, in words.
     pub refused: Vec<String>,
 }
@@ -575,9 +580,23 @@ pub fn parse_settings(text: &str, name: &str) -> FileSettings {
                      width follows its rows"
                 )),
             },
+            ("open", v) => match v.as_str() {
+                Some("steps") => out.open_steps = Some(true),
+                Some("start") => out.open_steps = Some(false),
+                _ => out.refused.push(format!(
+                    "{name}: open = {v} is not what the cockpit can open on (\"start\" or \
+                     \"steps\"); it opens on the start screen"
+                )),
+            },
+            ("motion", v) => match v.as_bool() {
+                Some(b) => out.motion = Some(b),
+                None => out.refused.push(format!(
+                    "{name}: motion = {v} is not true or false; the start screen moves"
+                )),
+            },
             _ => out.refused.push(format!(
-                "{name}: [{key}] is not a section (only [theme], [colors] and files_width are); \
-                 it is ignored"
+                "{name}: [{key}] is not a section (only [theme], [colors], files_width, open and \
+                 motion are); it is ignored"
             )),
         }
     }

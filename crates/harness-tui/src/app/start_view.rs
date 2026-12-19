@@ -1,0 +1,1167 @@
+//! The start screen in the cockpit (DECISIONS 2026-12-18, "The start
+//! screen: one screen, one Start, the cockpit behind it"): what it shows,
+//! read from the same state the list and the cards read
+//! ([`App::start_model`]); its keys; its motion; and its drawing over the
+//! whole terminal ([`draw`]), every dialog, menu and card still opening over
+//! it. It is not a [`Mode`]: it is a small state of its own
+//! ([`StartScreen`]) with [`Mode::Normal`] underneath, so the set-up chain,
+//! the plan run and the last run's report, which wait for `Mode::Normal`,
+//! go on while it is up.
+//!
+//! An `App` opens on the detail view ([`StartScreen::default`] is down);
+//! the program opens on the start screen unless the settings file says
+//! `open = "steps"` or `--steps` is given.
+
+use super::plan_run::{totals_words, Consent};
+use super::{App, Command, Focus, Mode, Purpose};
+use crate::dialog::Choice;
+use crate::files::UnitState;
+use crate::menu::{self, Action};
+use crate::start::{self, Cell, Mood, Row, Start, State, Station, StationState};
+use crate::tree::Selection;
+use harness_core::plan_run::{RunPlan, Step, Why};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::Rect;
+use ratatui::Frame;
+use std::time::{Duration, Instant};
+
+/// How often the frame counts up while something on the screen moves.
+pub const FRAME_EVERY: Duration = Duration::from_millis(150);
+
+/// How long without a key press, and with no run on, before the motion
+/// rests (the screen stays as at a lit frame).
+pub const REST_AFTER: Duration = Duration::from_secs(60);
+
+/// The frame the screen rests at: the title lit, the action bold.
+pub const REST_FRAME: u32 = start::SHINE_FRAMES + start::SHINE_FRAMES % 2;
+
+/// The most pieces "Needs you first" names before "and N more".
+const NEEDS_YOU_FIRST: usize = 3;
+
+/// The most pieces the Needs you screen lists before "and N more".
+const NEEDS_YOU_LISTED: usize = 6;
+
+/// The title of the card `i` opens.
+pub const PIECES_TITLE: &str = "The pieces";
+
+/// The line under the begin screen's title.
+const BEGIN_UNDER: &str = "your C program, moved to Rust piece by piece";
+
+/// The start screen's own state: everything it shows is read from the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartScreen {
+    /// It is up (drawn over the whole terminal).
+    pub up: bool,
+    /// When it opened: the frame counts from here.
+    pub opened: Instant,
+    /// Motion is on (`motion = false` in the settings file, or
+    /// `--no-motion`, turn it off).
+    pub motion: bool,
+    /// The choice highlighted, when the screen shows choices.
+    pub choice: usize,
+    /// What a guard said when Space did not start the run: the note, until
+    /// the next key.
+    pub refused: Option<String>,
+    /// The last frame drawn has something that moves (an action, a piece
+    /// in hand, the crab walking).
+    pub moves: bool,
+}
+
+impl Default for StartScreen {
+    fn default() -> StartScreen {
+        StartScreen {
+            up: false,
+            opened: Instant::now(),
+            motion: true,
+            choice: 0,
+            refused: None,
+            moves: false,
+        }
+    }
+}
+
+/// What the start screen reads of the plan run in hand that only the run's
+/// own module can see (filled by [`App::plan_run_peek`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunPeek {
+    /// It waits for the usage limit's reset.
+    pub paused: bool,
+    /// The end's step in hand: its act and its words.
+    pub finishing: Option<(super::Act, &'static str)>,
+    /// The last re-check is in hand.
+    pub rechecking: bool,
+    /// The run's own Accept is in hand.
+    pub accepting: bool,
+    /// When the current piece's message went.
+    pub sent_at: Option<Instant>,
+    /// The current piece's step in the cockpit's words.
+    pub step: Option<&'static str>,
+}
+
+/// Which screen the state calls for.
+#[derive(Debug, Clone, PartialEq)]
+enum Screen {
+    /// A plan run is on.
+    Running,
+    /// The program is finished and written.
+    End,
+    /// A plan, and a run would take at least one piece.
+    Before(RunPlan),
+    /// Pieces left, and a run would take none.
+    NeedsYou(RunPlan),
+    /// Anything else.
+    Begin,
+}
+
+/// What a piece left out of a run is, for the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    /// The person must act first.
+    NeedsYou,
+    /// It waits on other pieces (the program's start).
+    Waits,
+    /// It stays C for this run.
+    StaysC,
+}
+
+fn left_kind(why: &Why) -> Left {
+    match why {
+        Why::Failing | Why::GreenWaits(_) | Why::NeedsAttention(_) | Why::Waiting => Left::NeedsYou,
+        Why::MovesLast(_) => Left::Waits,
+        Why::StaysC | Why::SetAside | Why::Busy | Why::CannotMove(_) => Left::StaysC,
+    }
+}
+
+fn s(t: &str) -> String {
+    t.to_string()
+}
+
+fn fact(label: &str, value: impl Into<String>, state: State) -> Row {
+    Row::Fact {
+        label: s(label),
+        value: value.into(),
+        state,
+    }
+}
+
+fn keys(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, d)| (s(k), s(d))).collect()
+}
+
+/// `n piece`/`n pieces`.
+fn pieces(n: usize) -> String {
+    if n == 1 {
+        "1 piece".into()
+    } else {
+        format!("{n} pieces")
+    }
+}
+
+/// The five stations, each in `states`, the third's second label `count`.
+fn stations(states: [StationState; 5], count: Option<String>) -> [Station; 5] {
+    let labels = [
+        ("check", "this computer"),
+        ("read", "your C"),
+        ("move", "the pieces"),
+        ("real", "inputs"),
+        ("write", "it out"),
+    ];
+    let mut i = 0;
+    let mut out = states.map(|state| {
+        let (a, b) = labels[i];
+        i += 1;
+        Station {
+            label: [s(a), s(b)],
+            state,
+        }
+    });
+    if let Some(c) = count {
+        out[2].label[1] = c;
+    }
+    out
+}
+
+/// The cells' counts: in Rust, needing the person, to go (in hand
+/// included), staying C.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// In Rust and accepted.
+    pub done: usize,
+    /// Needing the person.
+    pub needs: usize,
+    /// Still to move (the piece in hand included).
+    pub to_go: usize,
+    /// Staying C.
+    pub stay: usize,
+}
+
+impl Counts {
+    fn of(cells: &[Cell]) -> Counts {
+        let mut c = Counts::default();
+        for cell in cells {
+            match cell {
+                Cell::Done => c.done += 1,
+                Cell::NeedsYou => c.needs += 1,
+                Cell::ToGo | Cell::InHand => c.to_go += 1,
+                Cell::StaysC => c.stay += 1,
+            }
+        }
+        c
+    }
+
+    /// `7 in Rust · 1 needs you · 11 to go`: a part that is zero is left
+    /// out.
+    pub fn line(&self) -> String {
+        let mut parts = Vec::new();
+        if self.done > 0 {
+            parts.push(format!("{} in Rust", self.done));
+        }
+        match self.needs {
+            0 => {}
+            1 => parts.push("1 needs you".into()),
+            n => parts.push(format!("{n} need you")),
+        }
+        if self.to_go > 0 {
+            parts.push(format!("{} to go", self.to_go));
+        }
+        match self.stay {
+            0 => {}
+            1 => parts.push("1 stays C".into()),
+            n => parts.push(format!("{n} stay C")),
+        }
+        parts.join(" · ")
+    }
+}
+
+/// A duration in the run's words, rounded to the minute: `about 1 h 10
+/// min`.
+fn about(secs: f64) -> String {
+    App::plan_run_time_words(secs)
+}
+
+impl App {
+    /// Open the start screen at `now` (the frame counts from here).
+    pub fn start_open(&mut self, now: Instant) {
+        self.start.up = true;
+        self.start.opened = now;
+        self.start.choice = 0;
+        self.start.refused = None;
+        self.start.moves = false;
+        // The keys are the screen's: never the chat's typing.
+        if self.focus == Focus::Chat {
+            self.focus = Focus::Files;
+        }
+    }
+
+    /// Show the detail view (today's cockpit).
+    pub fn start_close(&mut self) {
+        self.start.up = false;
+        self.start.refused = None;
+    }
+
+    /// The screen's clock: the frame's, never before the last input's.
+    fn start_clock(&self) -> Instant {
+        self.frame_now.map_or(self.now, |f| f.max(self.now))
+    }
+
+    /// The motion rests at `t`: a minute without a key press, and no run
+    /// on.
+    fn start_resting(&self, t: Instant) -> bool {
+        self.plan_run.is_none()
+            && t.saturating_duration_since(self.now.max(self.start.opened)) >= REST_AFTER
+    }
+
+    /// The animation's frame at `t`: counted every [`FRAME_EVERY`] from
+    /// the opening; [`REST_FRAME`] once resting; 0 with motion off.
+    pub fn start_frame(&self, t: Instant) -> u32 {
+        if !self.start.motion {
+            return 0;
+        }
+        if self.start_resting(t) {
+            return REST_FRAME;
+        }
+        let ms = t.saturating_duration_since(self.start.opened).as_millis();
+        u32::try_from(ms / FRAME_EVERY.as_millis()).unwrap_or(u32::MAX)
+    }
+
+    /// Something on the screen moves at `t`: it is up, motion is on and
+    /// not resting, and the title still lights up or the last frame had
+    /// something that moves.
+    pub fn start_moving(&self, t: Instant) -> bool {
+        self.start.up
+            && self.start.motion
+            && !self.start_resting(t)
+            && (self.start_frame(t) < start::SHINE_FRAMES || self.start.moves)
+    }
+
+    /// What the pacer compares for the start screen at `t`: the frame while
+    /// something moves, and the minutes of the piece in hand while a run is
+    /// on (its "Now" row counts them).
+    pub fn start_face(&self, t: Instant) -> (Option<u32>, Option<u64>) {
+        if !self.start.up {
+            return (None, None);
+        }
+        let frame = self.start_moving(t).then(|| self.start_frame(t));
+        let minutes = self
+            .plan_run_peek()
+            .and_then(|p| p.sent_at)
+            .map(|at| t.saturating_duration_since(at).as_secs() / 60);
+        (frame, minutes)
+    }
+
+    /// What a run would do now, by the one rule
+    /// ([`harness_core::plan_run::plan_run`]), as [`App::plan_run_pieces`]
+    /// reads it.
+    pub(crate) fn start_run_plan(&self) -> RunPlan {
+        let pieces: Vec<harness_core::plan_run::Piece> = self
+            .snapshot
+            .execution_order()
+            .into_iter()
+            .filter_map(|i| {
+                let u = self.snapshot.units.get(i)?;
+                let s = &self.files.units.get(i)?.state;
+                Some(crate::files::run_piece(u, s))
+            })
+            .collect();
+        harness_core::plan_run::plan_run(&pieces, false)
+    }
+
+    /// Which screen the state calls for.
+    fn start_screen(&self) -> Screen {
+        if self.plan_run.is_some() {
+            return Screen::Running;
+        }
+        if self.in_project_view() || self.snapshot.units.is_empty() {
+            return Screen::Begin;
+        }
+        if self.snapshot.rust_program.still_there().is_some()
+            && matches!(
+                self.rust_program_row(),
+                crate::rust_program::Row::Written | crate::rust_program::Row::Changed
+            )
+        {
+            return Screen::End;
+        }
+        let plan = self.start_run_plan();
+        if !plan.taken.is_empty() {
+            return Screen::Before(plan);
+        }
+        if self.files.units.iter().any(|i| !i.state.in_rust()) {
+            return Screen::NeedsYou(plan);
+        }
+        Screen::Begin
+    }
+
+    /// A piece's state, by its id.
+    fn start_state_of(&self, id: &str) -> Option<&UnitState> {
+        let i = self.snapshot.units.iter().position(|u| u.unit.id == id)?;
+        self.files.units.get(i).map(|i| &i.state)
+    }
+
+    /// Why a run leaves `id` out, in plain words, without the command
+    /// [`Why::words`] appends.
+    pub(crate) fn start_reason(&self, id: &str, why: &Why) -> String {
+        match why {
+            Why::Failing => "the judge said no at its last check".into(),
+            Why::GreenWaits(_) => "a try passed and waits for your Accept".into(),
+            Why::Waiting => "a try waits for your answer".into(),
+            Why::NeedsAttention(_) => match self.start_state_of(id) {
+                Some(UnitState::Attention(cause)) => format!("needs attention: {}", cause.short()),
+                _ => why.words(id, None),
+            },
+            other => other.words(id, None),
+        }
+    }
+
+    /// The cells, one per piece in the plan's order, by what each is now
+    /// and what `plan` would do with it.
+    fn start_cells(&self, plan: &RunPlan) -> Vec<Cell> {
+        let run = self.plan_run.as_ref();
+        self.snapshot
+            .execution_order()
+            .into_iter()
+            .filter_map(|i| {
+                let id = self.snapshot.units.get(i)?.unit.id.as_str();
+                let state = &self.files.units.get(i)?.state;
+                if state.in_rust() {
+                    return Some(Cell::Done);
+                }
+                if let Some(run) = run {
+                    if run.piece() == Some(id) {
+                        return Some(Cell::InHand);
+                    }
+                    if run.not_moved.iter().any(|(p, _)| p == id) {
+                        return Some(Cell::NeedsYou);
+                    }
+                }
+                if matches!(state, UnitState::Failing | UnitState::Attention(_)) {
+                    return Some(Cell::NeedsYou);
+                }
+                Some(match plan.left_out.iter().find(|l| l.id == id) {
+                    Some(l) => match left_kind(&l.why) {
+                        Left::NeedsYou => Cell::NeedsYou,
+                        Left::StaysC => Cell::StaysC,
+                        Left::Waits => Cell::ToGo,
+                    },
+                    None => Cell::ToGo,
+                })
+            })
+            .collect()
+    }
+
+    /// The program's name for the title: the name it is (or will be)
+    /// written as, else the tool's, else the project folder's.
+    fn start_name(&self) -> Option<String> {
+        self.write_defaults()
+            .name
+            .or_else(|| self.config.tool.clone())
+            .or_else(|| {
+                self.config
+                    .target
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+    }
+
+    /// What the start screen shows at `now`: a pure reading of the app's
+    /// state (the run, the plan, the pieces, the chat, the records).
+    pub fn start_model(&self, now: Instant) -> Start {
+        let frame = self.start_frame(now);
+        let mut out = match self.start_screen() {
+            Screen::Running => self.start_running(now),
+            Screen::End => self.start_end(),
+            Screen::Before(plan) => self.start_before(&plan),
+            Screen::NeedsYou(plan) => self.start_needs_you(&plan),
+            Screen::Begin => self.start_begin(),
+        };
+        // A request of the chat's is answered in the chat pane: said here
+        // with the way to it, as the status row says it outside the chat.
+        if let Some(r) = self.asks.shown() {
+            out.note = Some(format!("The chat asks: {} — d shows it", r.words));
+        }
+        out.frame = frame;
+        out.motion = self.start.motion;
+        out
+    }
+
+    /// "N of M": the pieces in Rust and accepted, of all the plan's.
+    fn start_count(&self) -> (usize, usize) {
+        let done = self
+            .files
+            .units
+            .iter()
+            .filter(|i| i.state.in_rust())
+            .count();
+        (done, self.files.units.len())
+    }
+
+    /// a. A plan run is on.
+    fn start_running(&self, now: Instant) -> Start {
+        let peek = self.plan_run_peek().unwrap_or_default();
+        let plan = self.start_run_plan();
+        let cells = self.start_cells(&plan);
+        let (done, all) = self.start_count();
+        let count = Some(format!("{done} of {all}"));
+        use StationState::{Ahead, Done, Here};
+        let (states, at) = match peek.finishing {
+            Some((super::Act::WriteProgram, _)) => ([Done, Done, Done, Done, Here], 4.0),
+            Some(_) => ([Done, Done, Done, Here, Ahead], 3.0),
+            None => {
+                let (ended, n) = self
+                    .plan_run
+                    .as_ref()
+                    .map_or((0, 1), |r| (r.at, r.pieces.len().max(1)));
+                (
+                    [Done, Done, Here, Ahead, Ahead],
+                    2.0 + ended as f32 / n as f32,
+                )
+            }
+        };
+        let mut rows = Vec::new();
+        if let Some(run) = self.plan_run.as_ref() {
+            // Now: the piece and its step, and the time in it.
+            let now_words = match (peek.finishing, run.piece()) {
+                (Some((_, words)), _) => s(words),
+                _ if peek.rechecking => "the last re-check".into(),
+                (None, Some(id)) if peek.accepting => format!("{id}: accepting it"),
+                (None, Some(id)) => {
+                    let step = peek.step.unwrap_or("its test program");
+                    match peek.sent_at {
+                        Some(at) => format!(
+                            "{id}: {step} ({})",
+                            about(now.saturating_duration_since(at).as_secs_f64())
+                        ),
+                        None => format!("{id}: {step}"),
+                    }
+                }
+                (None, None) => String::new(),
+            };
+            if !now_words.is_empty() {
+                rows.push(fact("Now", now_words, State::Plain));
+            }
+            // Last: the piece that ended last, and how.
+            if let Some(id) = run.at.checked_sub(1).and_then(|i| run.pieces.get(i)) {
+                let how = if run.accepted.contains(id) {
+                    format!("{id} is in Rust and accepted")
+                } else if let Some((_, why)) = run.not_moved.iter().rev().find(|(p, _)| p == id) {
+                    format!("{id} was not moved: {why}")
+                } else if run.green.contains(id) {
+                    format!("{id} went green and waits for your Accept")
+                } else {
+                    format!("{id} is left for later: it moves last")
+                };
+                rows.push(fact("Last", how, State::Plain));
+            }
+            if let Some(t) = totals_words(&run.spent) {
+                rows.push(fact("So far", t, State::Plain));
+            }
+            // To go: once two pieces have ended, the mean time of those
+            // ended, times the pieces left.
+            let ended = &run.pieces[..run.at.min(run.pieces.len())];
+            let secs: Vec<f64> = ended
+                .iter()
+                .filter_map(|id| {
+                    run.spent
+                        .iter()
+                        .rev()
+                        .find(|(p, _)| p == id)
+                        .map(|(_, s)| s.secs)
+                })
+                .collect();
+            let left = run.pieces.len().saturating_sub(run.at);
+            if ended.len() >= 2 && !secs.is_empty() && left > 0 && peek.finishing.is_none() {
+                let mean = secs.iter().sum::<f64>() / secs.len() as f64;
+                rows.push(fact(
+                    "To go",
+                    format!("about {} at this pace", about(mean * left as f64)),
+                    State::Plain,
+                ));
+            }
+        }
+        // The note: the pause line, else what the activity line says.
+        let note = if peek.paused {
+            self.plan_run_line_fit(start::FULL_WIDTH as usize)
+        } else {
+            self.start_activity(now)
+        };
+        let counts = Counts::of(&cells);
+        Start {
+            name: self.start_name(),
+            under: "to Rust".into(),
+            stations: stations(states, count),
+            at,
+            mood: if peek.paused {
+                Mood::Asleep
+            } else {
+                Mood::Walking
+            },
+            cells,
+            cells_line: counts.line(),
+            rows,
+            action: None,
+            note,
+            keys: keys(&[
+                ("Esc", "stop after this step"),
+                ("d", "watch every step"),
+                ("q", "quit"),
+            ]),
+            frame: 0,
+            motion: true,
+        }
+    }
+
+    /// What the activity line says now: the running command, else the
+    /// chat's heartbeat, else why a command waits on the chat.
+    fn start_activity(&self, now: Instant) -> Option<String> {
+        if self.running {
+            if let Some(run) = &self.run {
+                return Some(format!("{}: {}", run.narrator.label, run.narrator.step()));
+            }
+        }
+        crate::view::chat_heartbeat(self).or_else(|| self.chat_waits_why(now).map(str::to_string))
+    }
+
+    /// b. No run on, and the program is finished and written.
+    fn start_end(&self) -> Start {
+        let plan = self.start_run_plan();
+        let cells = self.start_cells(&plan);
+        let (done, all) = self.start_count();
+        let mut st = stations([StationState::Done; 5], Some(format!("{done} of {all}")));
+        st[2].label[0] = "moved".into();
+        st[4].label = ["written".into(), String::new()];
+        let mut rows = vec![
+            Row::Heading("Done".into()),
+            fact(
+                "Pieces",
+                format!("{done} of {all}, each checked against your C"),
+                State::Good,
+            ),
+        ];
+        if let Some(words) = self.inputs_done_words() {
+            rows.push(fact("Real inputs", words, State::Good));
+        }
+        if let Some(t) = self
+            .plan_report
+            .as_ref()
+            .and_then(|r| totals_words(&r.spent()))
+        {
+            rows.push(fact("Took", t, State::Plain));
+        }
+        if let Some(r) = self.snapshot.rust_program.still_there() {
+            rows.push(fact(
+                "Written to",
+                format!(
+                    "{}: build it there with {}",
+                    self.shown_path(std::path::Path::new(&r.to), usize::MAX),
+                    crate::rust_program::BUILD_THERE
+                ),
+                State::Plain,
+            ));
+        }
+        // What a passed check does not show, in the words the real-inputs
+        // card and the written program's README use.
+        rows.push(fact(
+            "Not proved",
+            "whether the C itself is right",
+            State::Dim,
+        ));
+        rows.push(Row::More("and no person has reviewed the Rust".into()));
+        // An action only when the cockpit's own Next step has one (writing
+        // it again after a change), in its words.
+        let action = self
+            .next_step()
+            .filter(|a| a.action.is_some())
+            .map(|a| format!("{}{}", a.line(), crate::next::SPACE_SUFFIX));
+        Start {
+            name: self.start_name(),
+            under: "is in Rust ✓".into(),
+            stations: st,
+            at: 4.0,
+            mood: Mood::Glad,
+            cells,
+            cells_line: format!("{done} of {all} pieces in Rust"),
+            rows,
+            action,
+            note: None,
+            keys: keys(&[
+                ("d", "every piece and its checks"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]),
+            frame: 0,
+            motion: true,
+        }
+    }
+
+    /// c. No run on, a plan, and a run would take at least one piece.
+    fn start_before(&self, plan: &RunPlan) -> Start {
+        let cells = self.start_cells(plan);
+        let (done, all) = self.start_count();
+        let files: std::collections::BTreeSet<&str> = self
+            .snapshot
+            .units
+            .iter()
+            .flat_map(|u| u.unit.files.iter().map(String::as_str))
+            .collect();
+        let mut rows = vec![
+            Row::Heading(
+                if done > 0 {
+                    "Go on"
+                } else {
+                    "Before you start"
+                }
+                .into(),
+            ),
+            fact(
+                "Your C",
+                format!(
+                    "{} file{}, cut into {}",
+                    files.len(),
+                    if files.len() == 1 { "" } else { "s" },
+                    pieces(all)
+                ),
+                State::Plain,
+            ),
+        ];
+        // Moves: how many the run takes, the one holding main named last.
+        let start_taken = plan
+            .taken
+            .iter()
+            .any(|t| matches!(t.step, Step::Start { .. }));
+        let others = plan.taken.len() - usize::from(start_taken);
+        let moves = match (others, start_taken) {
+            (0, true) => "the one that holds main".to_string(),
+            (n, true) => format!("{}, then the one that holds main, last", pieces(n)),
+            (n, false) => pieces(n),
+        };
+        rows.push(fact("Moves", moves, State::Plain));
+        let stays: Vec<_> = plan
+            .left_out
+            .iter()
+            .filter(|l| left_kind(&l.why) != Left::NeedsYou)
+            .collect();
+        if let Some(first) = stays.first() {
+            rows.push(fact("Stays as C", pieces(stays.len()), State::Plain));
+            rows.push(Row::More(format!(
+                "{}: {}",
+                first.id,
+                self.start_reason(&first.id, &first.why)
+            )));
+        }
+        let needs: Vec<_> = plan
+            .left_out
+            .iter()
+            .filter(|l| left_kind(&l.why) == Left::NeedsYou)
+            .collect();
+        for (i, l) in needs.iter().take(NEEDS_YOU_FIRST).enumerate() {
+            rows.push(fact(
+                if i == 0 { "Needs you first" } else { "" },
+                format!("{}: {}", l.id, self.start_reason(&l.id, &l.why)),
+                State::Attention,
+            ));
+        }
+        if needs.len() > NEEDS_YOU_FIRST {
+            rows.push(Row::More(format!(
+                "and {} more: i shows them",
+                needs.len() - NEEDS_YOU_FIRST
+            )));
+        }
+        // Who writes: Claude Code's chat, ready or why not.
+        let cannot = self.chat_unavailable();
+        match &cannot {
+            None => rows.push(fact(
+                "Who writes",
+                format!("Claude Code, signed in with {}", self.chat.sign_in),
+                State::Good,
+            )),
+            Some(_) if !self.chat_on => {
+                // The cockpit's own words, its way out on the line under.
+                let words = crate::app::faster::CHAT_OFF_WAY;
+                let (what, way) = words.split_once(" — ").unwrap_or((words, ""));
+                rows.push(fact("Who writes", what, State::Attention));
+                if !way.is_empty() {
+                    rows.push(Row::More(way.into()));
+                }
+            }
+            Some(why) => {
+                let what = self
+                    .chat
+                    .problem
+                    .as_ref()
+                    .map_or_else(|| why.clone(), |p| p.title().to_string());
+                rows.push(fact("Who writes", what, State::Attention));
+            }
+        }
+        // Written to: only when the run would write it.
+        let taken: Vec<String> = plan.taken.iter().map(|t| t.id.clone()).collect();
+        if let Consent::Named { folder, .. } = self.plan_run_consent(&taken) {
+            rows.push(fact(
+                "Written to",
+                format!(
+                    "{} (its own folder; your C stays as it is)",
+                    self.shown_path(&folder, usize::MAX)
+                ),
+                State::Plain,
+            ));
+        }
+        let measured = self.start_measured();
+        let not_yet = matches!(
+            measured,
+            Row::Fact {
+                state: State::Dim,
+                ..
+            }
+        );
+        rows.push(measured);
+        if not_yet {
+            rows.push(Row::More(
+                "A model is asked once or twice per piece.".into(),
+            ));
+        }
+        let action = cannot.is_none().then(|| {
+            if done > 0 {
+                "press Space to go on".to_string()
+            } else {
+                "press Space to start".to_string()
+            }
+        });
+        Start {
+            name: self.start_name(),
+            under: "to Rust".into(),
+            stations: stations(
+                [
+                    StationState::Done,
+                    StationState::Done,
+                    StationState::Here,
+                    StationState::Ahead,
+                    StationState::Ahead,
+                ],
+                Some(format!("{done} of {all}")),
+            ),
+            at: 2.0 + done as f32 / all.max(1) as f32,
+            mood: Mood::Still,
+            cells_line: if cells.iter().all(|c| *c == Cell::ToGo) {
+                format!("{}, in the plan's order", pieces(cells.len()))
+            } else {
+                Counts::of(&cells).line()
+            },
+            cells,
+            rows,
+            action,
+            note: self.start.refused.clone(),
+            keys: keys(&[
+                ("i", "the pieces"),
+                ("d", "every step, by hand"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]),
+            frame: 0,
+            motion: true,
+        }
+    }
+
+    /// "Time, cost": from this tool's last plan run record when it holds
+    /// pieces that were accepted, else not measured yet.
+    fn start_measured(&self) -> Row {
+        let accepted: Vec<&super::plan_report::Piece> = self
+            .plan_report
+            .as_ref()
+            .map(|r| {
+                r.pieces
+                    .iter()
+                    .filter(|p| {
+                        p.outcome == super::plan_report::Outcome::Accepted
+                            && p.secs.is_some_and(f64::is_finite)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if accepted.is_empty() {
+            return fact(
+                "Time, cost",
+                "not measured yet: the first pieces will tell",
+                State::Dim,
+            );
+        }
+        let n = accepted.len() as f64;
+        let secs = accepted.iter().filter_map(|p| p.secs).sum::<f64>() / n;
+        let usd: Vec<f64> = accepted
+            .iter()
+            .filter_map(|p| p.usd.filter(|d| d.is_finite()))
+            .collect();
+        let cost = if usd.is_empty() {
+            String::new()
+        } else {
+            format!(" and ${:.2}", usd.iter().sum::<f64>() / usd.len() as f64)
+        };
+        fact(
+            "Time, cost",
+            format!(
+                "about {}{cost} a piece so far ({} measured)",
+                about(secs),
+                accepted.len()
+            ),
+            State::Plain,
+        )
+    }
+
+    /// d. No run on, pieces left, and a run would take none.
+    fn start_needs_you(&self, plan: &RunPlan) -> Start {
+        let cells = self.start_cells(plan);
+        let (done, all) = self.start_count();
+        let mut listed: Vec<(&str, String, State)> = Vec::new();
+        for l in &plan.left_out {
+            let (words, state) = match (left_kind(&l.why), &l.why) {
+                (Left::NeedsYou, why) => (self.start_reason(&l.id, why), State::Attention),
+                (Left::Waits, Why::MovesLast(still)) => (
+                    format!("waits for {}", harness_core::plan_run::named(still)),
+                    State::Dim,
+                ),
+                (_, why) => (self.start_reason(&l.id, why), State::Dim),
+            };
+            listed.push((l.id.as_str(), words, state));
+        }
+        // The pieces that need the person first.
+        listed.sort_by_key(|(_, _, st)| *st != State::Attention);
+        let mut rows = vec![Row::Heading("Needs you".into())];
+        for (id, words, state) in listed.iter().take(NEEDS_YOU_LISTED) {
+            rows.push(fact(id, words.clone(), *state));
+        }
+        if listed.len() > NEEDS_YOU_LISTED {
+            rows.push(Row::More(format!(
+                "and {} more: i shows them",
+                listed.len() - NEEDS_YOU_LISTED
+            )));
+        }
+        let first = listed.first().map(|(id, _, _)| id.to_string());
+        Start {
+            name: self.start_name(),
+            under: format!("{done} of {all} in Rust"),
+            stations: stations(
+                [
+                    StationState::Done,
+                    StationState::Done,
+                    StationState::Trouble,
+                    StationState::Ahead,
+                    StationState::Ahead,
+                ],
+                Some(format!("{done} of {all}")),
+            ),
+            at: 2.0 + done as f32 / all.max(1) as f32,
+            mood: Mood::Still,
+            cells_line: Counts::of(&cells).line(),
+            cells,
+            rows,
+            action: first.map(|id| format!("press Space to open {id}")),
+            note: None,
+            keys: keys(&[
+                ("i", "the pieces"),
+                ("d", "every step, by hand"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]),
+            frame: 0,
+            motion: true,
+        }
+    }
+
+    /// e. Anything else: the begin screen, Space shows every step.
+    fn start_begin(&self) -> Start {
+        let mut rows = vec![fact(
+            "Project",
+            self.shown_path(&self.config.target, usize::MAX),
+            State::Plain,
+        )];
+        rows.push(Row::Gap);
+        if self.in_project_view() || self.snapshot.units.is_empty() {
+            rows.extend([
+                Row::Text("First, two steps that ask no model and change nothing of yours:".into()),
+                Row::Step {
+                    n: 1,
+                    name: "Check this computer".into(),
+                    what: "a C compiler, cargo, a sandbox".into(),
+                },
+                Row::Step {
+                    n: 2,
+                    name: "Read your C".into(),
+                    what: "what it builds, cut into pieces".into(),
+                },
+                Row::Text("Then you see what moving it takes, and you decide.".into()),
+            ]);
+        } else if let Some(next) = self.next_step() {
+            // A tool the screens above do not cover yet: its Next step, in
+            // the cockpit's own words.
+            rows.push(Row::Text(next.line()));
+        }
+        Start {
+            name: None,
+            under: BEGIN_UNDER.into(),
+            stations: stations(
+                [
+                    StationState::Here,
+                    StationState::Ahead,
+                    StationState::Ahead,
+                    StationState::Ahead,
+                    StationState::Ahead,
+                ],
+                None,
+            ),
+            at: 0.0,
+            mood: Mood::Still,
+            cells: Vec::new(),
+            cells_line: String::new(),
+            rows,
+            action: Some("press Space to see every step".into()),
+            note: None,
+            keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
+            frame: 0,
+            motion: true,
+        }
+    }
+
+    /// The card `i` opens: every piece, in the plan's order, with what a run
+    /// would do with it and, for a piece it leaves, why.
+    pub(crate) fn start_pieces_card(&self) -> Vec<String> {
+        if self.snapshot.units.is_empty() {
+            return vec!["It is not cut into pieces yet.".into()];
+        }
+        let plan = self.start_run_plan();
+        let mut lines = vec!["What a run would do with each piece, in the plan's order:".into()];
+        for i in self.snapshot.execution_order() {
+            let (Some(u), Some(info)) = (self.snapshot.units.get(i), self.files.units.get(i))
+            else {
+                continue;
+            };
+            let id = u.unit.id.as_str();
+            let what = if info.state.in_rust() {
+                "in Rust and accepted".to_string()
+            } else if let Some(t) = plan.taken.iter().find(|t| t.id == id) {
+                match t.step {
+                    Step::TestProgram { .. } => {
+                        "a run makes its test program, then its Rust".into()
+                    }
+                    Step::Rust { .. } => "a run makes its Rust".into(),
+                    Step::Start { .. } => {
+                        "a run makes its Rust, last: it holds the program's start".into()
+                    }
+                }
+            } else if let Some(l) = plan.left_out.iter().find(|l| l.id == id) {
+                format!("left as it is: {}", self.start_reason(id, &l.why))
+            } else {
+                info.state.word()
+            };
+            lines.push(format!("{id} — {what}"));
+        }
+        lines
+    }
+
+    /// A key while the start screen is up and nothing is open over it.
+    pub(crate) fn start_key(&mut self, key: KeyEvent, ctrl_c: bool, plain: bool) -> Command {
+        self.start.refused = None;
+        if ctrl_c {
+            return self.quit();
+        }
+        if !plain {
+            return Command::None;
+        }
+        match key.code {
+            KeyCode::Char(' ') => return self.start_space(),
+            KeyCode::Char('d') => self.start_close(),
+            KeyCode::Char('q') | KeyCode::Char('Q') => return self.quit(),
+            KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help { scroll: 0 },
+            KeyCode::Char('L') => self.open_log(),
+            KeyCode::Char('i') => {
+                self.mode = Mode::Explain {
+                    title: PIECES_TITLE.into(),
+                    lines: self.start_pieces_card(),
+                    scroll: 0,
+                    back: None,
+                }
+            }
+            // Esc as in the detail view: a run stops after the step in hand.
+            KeyCode::Esc if self.plan_run.is_some() || self.recheck_run.is_some() => {
+                return self.normal_key(key, false, true);
+            }
+            KeyCode::Up | KeyCode::Down => {
+                let n = self
+                    .start_model(self.start_clock())
+                    .rows
+                    .iter()
+                    .filter(|r| matches!(r, Row::Choice { .. }))
+                    .count();
+                if n > 0 {
+                    self.start.choice = if key.code == KeyCode::Up {
+                        self.start.choice.saturating_sub(1)
+                    } else {
+                        (self.start.choice + 1).min(n - 1)
+                    };
+                }
+            }
+            _ => {}
+        }
+        Command::None
+    }
+
+    /// Space, or a click on the action: the action shown, if any.
+    pub(crate) fn start_space(&mut self) -> Command {
+        match self.start_screen() {
+            Screen::Running => Command::None,
+            Screen::Before(_) => {
+                if self.chat_unavailable().is_some() {
+                    return Command::None;
+                }
+                self.start_run()
+            }
+            Screen::NeedsYou(plan) => {
+                let first = plan
+                    .left_out
+                    .iter()
+                    .find(|l| left_kind(&l.why) == Left::NeedsYou)
+                    .or(plan.left_out.first())
+                    .map(|l| l.id.clone());
+                self.start_close();
+                if let Some(id) = first {
+                    self.focus = Focus::Files;
+                    self.jump(Selection::Unit(id));
+                }
+                Command::None
+            }
+            Screen::End => {
+                let Some(next) = self.next_step().filter(|a| a.action.is_some()) else {
+                    return Command::None;
+                };
+                match self.space_step(&next) {
+                    super::SpaceStep::Item(it) => self.choose(&it),
+                    _ => {
+                        self.start_close();
+                        self.space()
+                    }
+                }
+            }
+            Screen::Begin => {
+                self.start_close();
+                Command::None
+            }
+        }
+    }
+
+    /// Start the plan run exactly as `y` in "Run the plan?" does: the tool
+    /// row's item with its guards, its dialog's own guards, then the
+    /// dialog closed with Run — so the same checks run, the run accepts
+    /// each green piece, and the folder it may write to is the one its
+    /// dialog's words name (here on the screen). A guard's refusal is the
+    /// note, and nothing starts.
+    fn start_run(&mut self) -> Command {
+        let before = self.notice.clone();
+        let mut it = menu::item(super::plan_run::ITEM, Action::RunPlan, None);
+        it.model = true;
+        it.greyed = self
+            .chat_unavailable()
+            .or_else(|| self.busy())
+            .or_else(|| self.question_open_refusal());
+        if let Some(why) = it.greyed {
+            // The guard's own words, as the menu would grey the item.
+            self.start.refused = Some(why);
+            return Command::None;
+        }
+        let mut command = self.choose(&it);
+        if matches!(&self.mode, Mode::Dialog(c) if matches!(c.purpose, Purpose::RunPlan(_))) {
+            if let Mode::Dialog(confirm) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                command = self.close_dialog(*confirm, Choice::Run);
+            }
+        }
+        if self.plan_run.is_none() && self.notice != before {
+            self.start.refused = self.notice.as_ref().map(|n| n.text.clone());
+        }
+        command
+    }
+}
+
+/// Draw the start screen over the whole of `area` (no panes, no bars) and
+/// record its one clickable region: the action's line, which does what
+/// Space does.
+pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.start_clock();
+    let model = app.start_model(t);
+    app.start.moves = model.action.is_some()
+        || model.cells.contains(&Cell::InHand)
+        || model.mood == Mood::Walking;
+    let buf = frame.buffer_mut();
+    start::draw(&model, area, buf);
+    if model.action.is_none() {
+        return;
+    }
+    // The action's line: the row whose first mark is the action's `▶`.
+    for y in area.top()..area.bottom() {
+        let Some(x) = (area.left()..area.right()).find(|x| buf[(*x, y)].symbol() == "▶") else {
+            continue;
+        };
+        let end = (x..area.right())
+            .rev()
+            .find(|x| !buf[(*x, y)].symbol().trim().is_empty())
+            .unwrap_or(x);
+        app.hits
+            .push((Rect::new(x, y, end - x + 1, 1), super::Hit::Next));
+        break;
+    }
+}

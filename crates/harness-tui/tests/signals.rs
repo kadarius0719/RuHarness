@@ -269,7 +269,8 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     // The cockpit under a pty, sized so it draws.
     let tui = env!("CARGO_BIN_EXE_harness-tui");
     let inner = format!(
-        "stty rows 48 cols 160; exec '{tui}' --target '{t}' --harness '{}' --allow-unsandboxed",
+        "stty rows 48 cols 160; exec '{tui}' --steps --target '{t}' --harness '{}' \
+         --allow-unsandboxed",
         harness_path.display()
     );
     let mut script = if cfg!(target_os = "macos") {
@@ -497,9 +498,9 @@ fn cockpit_then(
 ) {
     let tui = env!("CARGO_BIN_EXE_harness-tui");
     let inner = match stty_out {
-        None => format!("stty rows 40 cols 140; exec '{tui}' {args}"),
+        None => format!("stty rows 40 cols 140; exec '{tui}' --steps {args}"),
         Some(out) => format!(
-            "stty rows 40 cols 140; '{tui}' {args}; stty -a > '{}'",
+            "stty rows 40 cols 140; '{tui}' --steps {args}; stty -a > '{}'",
             out.display()
         ),
     };

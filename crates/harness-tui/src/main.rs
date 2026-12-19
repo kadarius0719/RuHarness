@@ -51,7 +51,7 @@ static GUARD: TermGuard = TermGuard::new();
 
 const USAGE: &str = "\
 usage: harness-tui [--target DIR] [--tool ID] [--harness PATH] [--provider NAME]... [--allow-unsandboxed]
-                   [--layout split|stacked] [--no-mouse] [--theme NAME]
+                   [--layout split|stacked] [--no-mouse] [--theme NAME] [--steps] [--no-motion]
                    [--no-chat] [--chat-runtime PATH] [--harness-mcp PATH] [--chat-model NAME]
 
 The review cockpit over a target's migration ledger. Every write is a spawned
@@ -91,6 +91,11 @@ The review cockpit over a target's migration ledger. Every write is a spawned
                         roles: text muted heading accent section status
                         notice label good bad attention selected disabled
                         border
+  --steps               open on every step (the detail view), not on the start
+                        screen; also open = \"steps\" in the settings file (s
+                        shows the start screen, d there comes back)
+  --no-motion           nothing on the start screen moves; also motion = false
+                        in the settings file
   --no-chat             no chat pane
   --chat-runtime PATH   the Claude Code binary the chat runs (default: `claude`
                         on PATH)
@@ -112,6 +117,8 @@ struct Args {
     chat_runtime: Option<PathBuf>,
     harness_mcp: Option<PathBuf>,
     chat_model: Option<String>,
+    steps: bool,
+    no_motion: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -128,6 +135,8 @@ fn parse_args() -> Result<Args, String> {
         chat_runtime: None,
         harness_mcp: None,
         chat_model: None,
+        steps: false,
+        no_motion: false,
     };
     let mut it = std::env::args_os().skip(1);
     while let Some(arg) = it.next() {
@@ -160,6 +169,8 @@ fn parse_args() -> Result<Args, String> {
                 args.theme = Some(name);
             }
             "--no-chat" => args.chat = false,
+            "--steps" => args.steps = true,
+            "--no-motion" => args.no_motion = true,
             "--chat-runtime" => args.chat_runtime = Some(PathBuf::from(value("--chat-runtime")?)),
             "--harness-mcp" => args.harness_mcp = Some(PathBuf::from(value("--harness-mcp")?)),
             "--chat-model" => {
@@ -1302,6 +1313,12 @@ fn main() -> ExitCode {
     app.palette = palette;
     app.theme_chosen = chosen;
     app.files_width = settings.files_width;
+    // The start screen first, unless --steps or the settings file says
+    // every step (harness_tui::app::start_view).
+    app.start.motion = !args.no_motion && settings.motion != Some(false);
+    if !args.steps && settings.open_steps != Some(true) {
+        app.start_open(Instant::now());
+    }
     for why in &settings.refused {
         app.say(why);
     }

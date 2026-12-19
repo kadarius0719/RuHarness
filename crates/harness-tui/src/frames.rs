@@ -56,6 +56,9 @@ pub struct Face {
     dialog: Option<DialogFace>,
     /// The chat's request shown, past its settle (its buttons usable).
     request_settled: bool,
+    /// The start screen: its frame while something on it moves, and the
+    /// minutes of the run's piece in hand (`App::start_face`).
+    start: (Option<u32>, Option<u64>),
 }
 
 /// The frame-due decision: the last frame's [`Face`] and whether a change
@@ -178,6 +181,7 @@ impl App {
             log,
             dialog,
             request_settled: self.asks.shown().is_some() && self.asks.settled(now),
+            start: self.start_face(t),
         }
     }
 
@@ -193,7 +197,8 @@ impl App {
             && !self.loading
             && self.load_request.is_none()
             && !matches!(self.mode, Mode::Dialog(_))
-            && self.asks.waiting.is_none();
+            && self.asks.waiting.is_none()
+            && !self.start_moving(self.frame_now.unwrap_or(self.now).max(self.now));
         if quiet {
             IDLE_WAIT
         } else {

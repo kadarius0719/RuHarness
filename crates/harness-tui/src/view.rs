@@ -5180,7 +5180,7 @@ fn last_fresh(app: &App) -> bool {
 /// reply has been thinking and when Claude Code was last heard from; a
 /// reply that ended without the command being asked again; a chat that
 /// ended, with the way out.
-fn chat_heartbeat(app: &App) -> Option<String> {
+pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
     let w = chat_wait(app)?;
     let turn = &w.turn;
     let piece = w
@@ -6039,6 +6039,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
     ("i", "what the selected row is, on a card (in a dialog: what the act does); also What is this? in every menu"),
     ("c", "the activity details: the command, every event, its exit"),
     ("L", "the log of this session, and its file (r: the raw lines)"),
+    ("s", "the start screen: the whole journey on one screen (d there comes back here)"),
     ("g", "re-read the project"),
     ("t", "try again, after a refusal"),
     ("q", "quit (a dialog while a command runs)"),
@@ -7909,6 +7910,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.hits.clear();
     let area = frame.area();
     app.layout.frame = area;
+    // The start screen over the whole terminal, any box over it as over
+    // the panes (crate::app::start_view).
+    if app.start.up {
+        crate::app::start_view::draw(frame, app, area);
+        if !matches!(app.mode, Mode::Normal) {
+            backdrop(frame, area);
+        }
+        draw_overlay(frame, app, area);
+        return;
+    }
     let [main, act1, act2, hint] = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -8166,6 +8177,9 @@ pub(crate) mod tests {
     mod speed_rerun;
     /// The Speed view: its groups, workloads and menus.
     mod speed_view;
+    /// The start screen in the cockpit: its states, keys and motion
+    /// (2026-12-18).
+    mod start_screen;
     /// The helpers the test files share.
     mod support;
     /// How strong a piece's test program is, on its card.

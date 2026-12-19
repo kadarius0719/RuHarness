@@ -219,6 +219,76 @@ fn a_ledger_made_elsewhere_is_refused_in_the_cockpits_words_away_from_a_terminal
     );
 }
 
+/// Without `--steps` the binary opens on the start screen, and `d` shows
+/// every step; `--no-motion` is taken.
+#[test]
+fn without_steps_the_binary_opens_on_the_start_screen() {
+    harness_core::adopt::testing::adoption_file();
+    let dir = project();
+    let t = dir.0.to_str().unwrap();
+    let tui = env!("CARGO_BIN_EXE_harness-tui");
+    let inner = format!(
+        "stty rows {ROWS} cols {COLS}; exec '{tui}' --no-motion --no-chat --target '{t}' --tool \
+         t-a"
+    );
+    let mut script = Command::new("script");
+    if cfg!(target_os = "macos") {
+        script.args(["-q", "/dev/null", "/bin/sh", "-c", &inner]);
+    } else {
+        script.args(["-q", "-c", &format!("/bin/sh -c \"{inner}\""), "/dev/null"]);
+    }
+    let mut child = script
+        .env("TERM", "xterm-256color")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("script(1)");
+    let mut keys = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let reaper = Reaper(child);
+    let screen = Arc::new(Mutex::new(String::new()));
+    {
+        let screen = screen.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = stdout.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                screen
+                    .lock()
+                    .unwrap()
+                    .push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+    }
+    let wait = |what: &str, done: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let shown = on_screen(&screen.lock().unwrap());
+            if done(&shown) {
+                return shown;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}; the screen:\n{shown}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let first = wait("the start screen", &|s| {
+        s.contains("pressSpacetoseeeverystep")
+    });
+    assert!(!first.contains("Files"), "{first}");
+    keys.write_all(b"d").unwrap();
+    keys.flush().unwrap();
+    wait("every step", &|s| s.contains("Files"));
+    keys.write_all(b"q").unwrap();
+    let _ = keys.flush();
+    drop(reaper);
+}
+
 #[test]
 fn the_binarys_background_reread_opens_the_tool_it_was_started_on() {
     // Every child inherits the test process's own adoption file.
@@ -233,7 +303,8 @@ fn the_binarys_background_reread_opens_the_tool_it_was_started_on() {
     let t = dir.0.to_str().unwrap();
     let tui = env!("CARGO_BIN_EXE_harness-tui");
     let inner = format!(
-        "stty rows {ROWS} cols {COLS}; exec '{tui}' --target '{t}' --tool t-a --harness '{}'",
+        "stty rows {ROWS} cols {COLS}; exec '{tui}' --steps --target '{t}' --tool t-a --harness \
+         '{}'",
         harness.display()
     );
     let mut script = if cfg!(target_os = "macos") {

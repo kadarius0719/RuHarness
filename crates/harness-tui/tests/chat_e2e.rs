@@ -323,14 +323,19 @@ impl Run {
         );
         let mcp = PathBuf::from(env!("CARGO_BIN_EXE_harness-tui")).with_file_name("harness-mcp");
         let tui = env!("CARGO_BIN_EXE_harness-tui");
-        let inner =
-            format!(
-            "stty rows 40 cols 140; exec '{tui}' --target '{}' --harness '{}' --chat-runtime '{}' \
+        let inner = format!(
+            "stty rows 40 cols 140; exec '{tui}' --steps --target '{}' --harness '{}' \
+             --chat-runtime '{}' \
              --harness-mcp '{}'",
             target.display(),
             harness.display(),
             claude.display(),
-            if mcp.is_file() { mcp } else { PathBuf::from("/usr/bin/false") }.display(),
+            if mcp.is_file() {
+                mcp
+            } else {
+                PathBuf::from("/usr/bin/false")
+            }
+            .display(),
         );
         let mut cmd = Command::new("script");
         if cfg!(target_os = "macos") {
