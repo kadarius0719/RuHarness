@@ -57,8 +57,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    a one-way check read "more ways" and Space checks again. AT AN OPUS BUILDER: a folder
    project's new C file counted by one rule, on the command line as in the cockpit.
 
-Left alone on purpose (the review says why): pieces checked side by side, splitting
-`migrate.rs` (mostly tests), a general clean-up command, Linux.
+Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
 ## Waiting on the person
 
@@ -68,22 +67,23 @@ Left alone on purpose (the review says why): pieces checked side by side, splitt
   72 GB, and `target/tmp`, 23 GB; the tests' folders in the system's temporary folder, 47 GB,
   named `harness-*` and `ruharness-*`)? DO NONE OF IT BEFORE THEY ANSWER.
 - **Asked 2026-12-16, not answered:** may zstd be downloaded for the scaling run (about 130
-  C files, plain `make`), into `~/code/ruharness-test-downloads/` only? And: should the
-  cockpit's own "Migrate" and "Make the test program" call a model provider when the chat
-  is off (today a person with only an API key is sent to a terminal)? Do not build it yet.
-- **Proposed to them 2026-12-18** (they pointed at github.com/erkamyaman/rustify: "I like
-  the design for simplicity", keep the TUI for power users; read on the web only, never
-  run): the cockpit opens on ONE start screen (project, program, who writes the Rust, where
-  to write; a numbered "what Start does"; one Start; a strip of steps that lights up; the
-  result with what was not proved); today's cockpit is the detail view behind it. To build
-  on `harness run`'s events once that lands, unless they say otherwise.
+  C files, plain `make`), into `~/code/ruharness-test-downloads/` only?
+- **THE START SCREEN, asked for 2026-12-18** ("build the start screen and the before you
+  start card", "fun … like I am going into a game"; they like Rustify's one screen and keep
+  the TUI for power users). One screen, four states: begin (check this computer, read the
+  C: no model), before you start (pieces, who writes, where to, time), running (a crab on a
+  track from C to Rust, one cell per piece), the end (the score, what was not proved); `d`
+  is today's cockpit. The drawing is AT AN OPUS BUILDER (`src/start.rs`, new files only);
+  the wiring waits for the `harness run` builder's one rule. Asked twice, not answered, do
+  not build: may the cockpit call a model provider itself when the chat is off.
+- **Asked 2026-12-18, at a Fable agent at their word:** an honest assessment against Rust
+  Anything and Rustify, `docs/reviews/2026-12-18-ours-against-rust-anything.md` when done.
 - **Not asked yet:** "Find risky patterns" off the menu or on the piece's card? The README's
   animation on GitHub (never checked). The PHP trial's image (1.53 GB): theirs to remove.
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
-  never while a run is live): pull and reinstall; the Speed measurement with the hard input;
-  "Make it faster" on `u-scanners`; wrong-use scenarios proposed through the chat (so the
-  error messages are judged); then `u-main`, real inputs, write the program. The exact
-  commands: the history file, "THE STEPS TO GIVE THEM" and "THE PERSON'S OWN LAST STEPS".
+  never while a run is live): pull and reinstall; Speed with the hard input; "Make it
+  faster" on `u-scanners`; wrong-use scenarios through the chat; then `u-main`, real inputs,
+  write the program. The commands: the history file, "THE PERSON'S OWN LAST STEPS".
 
 ## Open items (dated; at most 20)
 
