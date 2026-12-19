@@ -44,26 +44,55 @@ pub(crate) const EXIT_ORACLE_RED: u8 = harness_core::error::EXIT_RED;
 #[command(
     name = "harness",
     version,
-    about = "Incremental, verifiable migration to Rust"
+    about = "Move a C program to Rust piece by piece, each piece checked against the C",
+    after_help = AFTER_HELP
 )]
 struct Cli {
-    /// Machine-readable events on stdout (newline-delimited JSON,
-    /// `ruharness-events`); human logs stay on stderr
+    /// Machine-readable events on stdout, one JSON object a line; the words for people go to stderr
     #[arg(long, global = true)]
     json: bool,
-    /// Trust the migration results already in this folder (made on another
-    /// computer, or shipped in a download) from now on, on this computer:
-    /// the harness will build and run the code they hold — drivers, Rust
-    /// crates, features and workloads — in the sandbox. Deletes their build
-    /// folders (the project's and each tool's), writes a fresh token and
-    /// records the time; `state status` and the cockpit mark each verdict
-    /// that came with them "made elsewhere" until `harness verify` runs it
-    /// here. Needed once per checkout (a copy or another worktree of the
-    /// project is asked again)
+    /// Trust the migration results already in this folder (made on another computer, or downloaded)
     #[arg(long, global = true)]
     adopt: bool,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// `--json`'s long help, on every command's `--help` (see [`cli_command`]).
+const JSON_LONG_HELP: &str = "\
+Machine-readable events on stdout, one JSON object a line; the words for people go to stderr
+
+Machine-readable events on stdout (newline-delimited JSON, `ruharness-events`); human logs stay on \
+stderr";
+
+/// `--adopt`'s long help, on every command's `--help` (see [`cli_command`]).
+const ADOPT_LONG_HELP: &str = "\
+Trust the migration results already in this folder (made on another computer, or downloaded)
+
+Trust the migration results already in this folder (made on another computer, or shipped in a \
+download) from now on, on this computer: the harness will build and run the code they hold — \
+drivers, Rust crates, features and workloads — in the sandbox. Deletes their build folders (the \
+project's and each tool's), writes a fresh token and records the time; `state status` and the \
+cockpit mark each verdict that came with them \"made elsewhere\" until `harness verify` runs it \
+here. Needed once per checkout (a copy or another worktree of the project is asked again)";
+
+/// The command line as `main` reads it: [`Cli`]'s, with the long help of
+/// `--json` and `--adopt` on every command but the top one. An option with a
+/// long help turns clap's `--help` into its long layout, an option a page;
+/// so `harness --help` stays one line an entry, and `harness <command>
+/// --help` still says it all (a command's own copy of a global option is
+/// kept: clap does not propagate over it).
+fn cli_command() -> clap::Command {
+    let top = <Cli as clap::CommandFactory>::command();
+    let long = |id: &str, text: &'static str| {
+        top.get_arguments()
+            .find(|a| a.get_id() == id)
+            .expect("a global option of Cli")
+            .clone()
+            .long_help(text)
+    };
+    let (json, adopt) = (long("json", JSON_LONG_HELP), long("adopt", ADOPT_LONG_HELP));
+    top.mut_subcommands(|sc| sc.arg(json.clone()).arg(adopt.clone()))
 }
 
 /// `--target` and `--tool`, on every subcommand that opens a target
@@ -244,139 +273,112 @@ fn open_ledger(
 enum Cmd {
     /// Check that this computer has what a migration needs
     Doctor,
-    /// Scan the target and regenerate migration/facts.jsonl
-    Scan {
-        #[command(flatten)]
-        target: TargetArg,
-    },
-    /// Reconcile migration/plan.toml against the facts
-    Plan {
-        #[command(flatten)]
-        target: TargetArg,
-    },
-    /// Run a unit's oracle and record the verdict
-    Verify {
-        /// Unit id from plan.toml (or --behind, for every piece not yet
-        /// checked on the program as it stands, or --made-elsewhere, for
-        /// every piece last checked on another computer)
-        unit: Option<String>,
-        /// Verify, in plan order, every piece in Rust whose check is not
-        /// yet made on the program as it stands (your features not yet
-        /// checked on it, or a piece it is checked with changed since);
-        /// stop at the first that is not green
-        #[arg(long)]
-        behind: bool,
-        /// Verify, in plan order, every piece whose last check was made on
-        /// another computer (it came with the folder, before you adopted
-        /// it); a piece that fails does not stop the others
-        #[arg(long)]
-        made_elsewhere: bool,
-        #[command(flatten)]
-        target: TargetArg,
-        /// Run target/model-derived code even though no sandbox is available
-        #[arg(long)]
-        allow_unsandboxed: bool,
-    },
-    /// Ledger state queries
-    State {
-        #[command(subcommand)]
-        cmd: StateCmd,
-    },
-    /// The person's features: scenarios checked on every verify, and the map
-    /// of which functions each runs (docs/FEATURES-DESIGN.md)
-    Features {
-        #[command(subcommand)]
-        cmd: FeaturesCmd,
-    },
-    /// Many real inputs: the C program and the program with its Rust pieces
-    /// run on the project's own files in every way it is run, and compared
-    /// (docs/topics/judge.md "Many real inputs")
-    Inputs {
-        #[command(subcommand)]
-        cmd: InputsCmd,
-    },
-    /// Once every piece and the program's start are in Rust: write the
-    /// program as a cargo workspace of its own into a folder outside the
-    /// project (its pieces, a README, the project's licence files), after
-    /// building it there and comparing it with the C program on the judge's
-    /// samples (docs/SCHEMAS.md "harness export")
-    Export {
-        /// The folder to write: new, empty, or holding an earlier export;
-        /// without it, the folder of the last export
-        #[arg(long, value_name = "DIR")]
-        to: Option<PathBuf>,
-        /// The program's name (a cargo package and binary name); without
-        /// it, the last export's name, else the name of the file that holds
-        /// main, unless that is main.c
-        #[arg(long)]
-        name: Option<String>,
-        #[command(flatten)]
-        target: TargetArg,
-        /// Build and run target-derived code even though no sandbox is
-        /// available
-        #[arg(long)]
-        allow_unsandboxed: bool,
-    },
-    /// Build two programs into a folder of yours, so you can run your
-    /// project's own tests on the Rust: the all-C program (c/<name>) and the
-    /// program as it stands (as-it-stands/<name>: C where pieces are still C,
-    /// Rust where they have moved), with each Rust piece as a static library
-    /// in as-it-stands/lib/, in the order to link them
-    /// (docs/topics/own-tests.md). It compiles and links only: it runs
-    /// nothing. The second program holds Rust a model wrote and the judge
-    /// checked
-    Build {
-        /// The folder to write: new, empty, or written by an earlier
-        /// `harness build` (what that wrote is replaced, nothing else);
-        /// outside the project
-        #[arg(long, value_name = "DIR")]
-        to: PathBuf,
-        #[command(flatten)]
-        target: TargetArg,
-        /// Build target- and model-derived code even though no sandbox is
-        /// available
-        #[arg(long)]
-        allow_unsandboxed: bool,
-    },
-    /// A whole C project: which files make up its programs
-    /// (docs/PROJECT-MAP-DESIGN.md)
+    /// Read a whole C project: find its programs and the files of each
+    ///
+    /// Which files make up each program: docs/PROJECT-MAP-DESIGN.md
     #[command(after_help = PROJECT_ORDER)]
     Project {
         #[command(subcommand)]
         cmd: ProjectCmd,
     },
-    /// The C against the Rust in use, on the person's workloads: CPU time,
-    /// instructions, memory (docs/PERF-DESIGN.md) — information only
-    Perf {
-        #[command(subcommand)]
-        cmd: PerfCmd,
-    },
-    /// Run the hazard detectors and regenerate observer findings
-    Detect {
+    /// Read a program's C: its files, its functions, and what calls what
+    ///
+    /// Scan the target and regenerate migration/facts.jsonl
+    Scan {
         #[command(flatten)]
         target: TargetArg,
     },
-    /// Triage findings (LLM pass) and render observations.md
-    Observe {
+    /// Cut the C into pieces and put them in a safe order to move
+    ///
+    /// Reconcile migration/plan.toml against the facts
+    Plan {
         #[command(flatten)]
         target: TargetArg,
     },
-    /// Record a human review of a triaged finding
-    Review {
-        /// Finding id (f-...)
-        finding: String,
-        /// Uphold the model's dismissal
-        #[arg(long, conflicts_with = "reinstate")]
-        uphold_dismiss: bool,
-        /// Reinstate a dismissed finding
+    /// Move every piece that can move, one after another: the whole plan in one command
+    ///
+    /// For each piece the plan can move now, in turn: its test program when
+    /// it needs one (`gen-driver`), then its Rust (`migrate`, which judges it and accepts it when green). A piece the
+    /// judge says no to is not moved and the run goes on; it stops when a
+    /// step waits for a hand-off answer, the project is locked or out of
+    /// date, the model provider fails, or three pieces in a row are not
+    /// moved. Once every piece is in Rust: the check on many real inputs,
+    /// then the program written when a folder is given (`--to`) or an
+    /// earlier export is on record. Run it again to go on from where it
+    /// stopped
+    Run {
+        #[command(flatten)]
+        target: TargetArg,
+        /// Provider profile override, given to each step
         #[arg(long)]
-        reinstate: bool,
-        /// Optional note
-        #[arg(long, default_value = "")]
-        note: String,
+        provider: Option<String>,
+        /// Model override, given to each step
+        #[arg(long)]
+        model: Option<String>,
+        /// Run target/model-derived code even though no sandbox is available
+        #[arg(long)]
+        allow_unsandboxed: bool,
+        /// Say which pieces it would move, in order, and which it leaves
+        /// out and why; run nothing
+        #[arg(long)]
+        list: bool,
+        /// Once every piece is in Rust and the check on many real inputs
+        /// agrees, write the program into this folder (as `harness export
+        /// --to`); without it, the folder of an earlier export, if any
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
+        /// The program's name for that (as `harness export --name`)
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// One piece: ask a model for its test program, checked against the C
+    ///
+    /// Generate a unit's differential driver through the configured LLM
+    /// provider and self-validate it against the original C
+    GenDriver {
+        /// Unit id from plan.toml
+        unit: String,
         #[command(flatten)]
         target: TargetArg,
+        /// Provider profile override (built-in or user-level profile name)
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model override
+        #[arg(long)]
+        model: Option<String>,
+        /// Replace the unit's existing GENERATED driver with a new green one
+        #[arg(long)]
+        promote: bool,
+        /// Run target/model-derived code even though no sandbox is available
+        #[arg(long)]
+        allow_unsandboxed: bool,
+        /// Record a NEW sample when this live attempt already finished
+        #[arg(long)]
+        retry: bool,
+        /// Pin the recorded attempt a `--provider replay` run verifies
+        #[arg(long)]
+        attempt: Option<String>,
+        /// Who asked for the attempt, when not the pipeline: `chat` (the
+        /// cockpit's chat). Recorded, mixed into the attempt id; its
+        /// hand-offs live in the unit's `driver-traces/chat/`
+        #[arg(long, value_parser = ["chat"])]
+        requester: Option<String>,
+        /// A file (or `-`: stdin) holding the answer to the pending hand-off
+        /// named by --answer-key (`external`, --requester=chat only): filed
+        /// as its response when the resumed attempt asks for exactly that
+        /// request
+        #[arg(long, requires_all = ["answer_key", "requester"])]
+        answer: Option<PathBuf>,
+        /// The trace key (8 hex) of the hand-off --answer answers
+        #[arg(long, requires = "answer")]
+        answer_key: Option<String>,
+        /// The answer's length in bytes (required with --answer=-): a read
+        /// cut short — its writer gone midway — is refused, never filed
+        #[arg(long, requires = "answer")]
+        answer_bytes: Option<u64>,
     },
+    /// One piece: ask a model for its Rust; the judge checks it against the C
+    ///
     /// Translate a unit through the configured LLM provider and verify it
     Migrate {
         /// Unit id from plan.toml
@@ -446,23 +448,8 @@ enum Cmd {
         #[arg(long, requires = "answer")]
         answer_bytes: Option<u64>,
     },
-    /// Record a hand edit (exactly src/logic.rs and src/ffi.rs of DIR) as a
-    /// labelled human attempt, judged by the oracle like a model reply; never
-    /// promotes (`harness promote` does, explicitly)
-    Override {
-        /// Unit id from plan.toml
-        unit: String,
-        /// The directory holding src/logic.rs and src/ffi.rs
-        dir: PathBuf,
-        /// A short note recorded with the attempt
-        #[arg(long)]
-        note: Option<String>,
-        #[command(flatten)]
-        target: TargetArg,
-        /// Run target/model-derived code even though no sandbox is available
-        #[arg(long)]
-        allow_unsandboxed: bool,
-    },
+    /// Accept a try that passed: put its Rust in place and check it there
+    ///
     /// Promote a recorded green migrate attempt into the unit's crate and
     /// verify it in place (the explicit act a review's Accept is)
     Promote {
@@ -480,90 +467,131 @@ enum Cmd {
         #[arg(long)]
         allow_unsandboxed: bool,
     },
-    /// Benchmark suites: vendor, verify, score, regression-check
-    Bench {
-        #[command(subcommand)]
-        cmd: bench::BenchCmd,
-    },
-    /// Move every piece the plan can move now, one after another: for each,
-    /// its test program when it needs one (`gen-driver`), then its Rust
-    /// (`migrate`, which judges it and accepts it when green). A piece the
-    /// judge says no to is not moved and the run goes on; it stops when a
-    /// step waits for a hand-off answer, the project is locked or out of
-    /// date, the model provider fails, or three pieces in a row are not
-    /// moved. Once every piece is in Rust: the check on many real inputs,
-    /// then the program written when a folder is given (`--to`) or an
-    /// earlier export is on record. Run it again to go on from where it
-    /// stopped
-    Run {
+    /// Check a piece again: the judge runs and its answer is recorded
+    ///
+    /// Run a unit's oracle and record the verdict
+    Verify {
+        /// Unit id from plan.toml (or --behind, for every piece not yet
+        /// checked on the program as it stands, or --made-elsewhere, for
+        /// every piece last checked on another computer)
+        unit: Option<String>,
+        /// Verify, in plan order, every piece in Rust whose check is not
+        /// yet made on the program as it stands (your features not yet
+        /// checked on it, or a piece it is checked with changed since);
+        /// stop at the first that is not green
+        #[arg(long)]
+        behind: bool,
+        /// Verify, in plan order, every piece whose last check was made on
+        /// another computer (it came with the folder, before you adopted
+        /// it); a piece that fails does not stop the others
+        #[arg(long)]
+        made_elsewhere: bool,
         #[command(flatten)]
         target: TargetArg,
-        /// Provider profile override, given to each step
-        #[arg(long)]
-        provider: Option<String>,
-        /// Model override, given to each step
-        #[arg(long)]
-        model: Option<String>,
         /// Run target/model-derived code even though no sandbox is available
         #[arg(long)]
         allow_unsandboxed: bool,
-        /// Say which pieces it would move, in order, and which it leaves
-        /// out and why; run nothing
-        #[arg(long)]
-        list: bool,
-        /// Once every piece is in Rust and the check on many real inputs
-        /// agrees, write the program into this folder (as `harness export
-        /// --to`); without it, the folder of an earlier export, if any
+    },
+    /// Run the C program and the Rust program on many real inputs and compare
+    ///
+    /// Many real inputs: the C program and the program with its Rust pieces
+    /// run on the project's own files in every way it is run, and compared
+    /// (docs/topics/judge.md "Many real inputs")
+    Inputs {
+        #[command(subcommand)]
+        cmd: InputsCmd,
+    },
+    /// Write the finished Rust program into a folder of its own
+    ///
+    /// Once every piece and the program's start are in Rust: write the
+    /// program as a cargo workspace of its own into a folder outside the
+    /// project (its pieces, a README, the project's licence files), after
+    /// building it there and comparing it with the C program on the judge's
+    /// samples (docs/SCHEMAS.md "harness export")
+    Export {
+        /// The folder to write: new, empty, or holding an earlier export;
+        /// without it, the folder of the last export
         #[arg(long, value_name = "DIR")]
         to: Option<PathBuf>,
-        /// The program's name for that (as `harness export --name`)
+        /// The program's name (a cargo package and binary name); without
+        /// it, the last export's name, else the name of the file that holds
+        /// main, unless that is main.c
         #[arg(long)]
         name: Option<String>,
-    },
-    /// Generate a unit's differential driver through the configured LLM
-    /// provider and self-validate it against the original C
-    GenDriver {
-        /// Unit id from plan.toml
-        unit: String,
         #[command(flatten)]
         target: TargetArg,
-        /// Provider profile override (built-in or user-level profile name)
+        /// Build and run target-derived code even though no sandbox is
+        /// available
         #[arg(long)]
-        provider: Option<String>,
-        /// Model override
+        allow_unsandboxed: bool,
+    },
+    /// Build the all-C program and the one with your Rust in it, to run your own tests on both
+    ///
+    /// Build two programs into a folder of yours, so you can run your
+    /// project's own tests on the Rust: the all-C program (c/<name>) and the
+    /// program as it stands (as-it-stands/<name>: C where pieces are still C,
+    /// Rust where they have moved), with each Rust piece as a static library
+    /// in as-it-stands/lib/, in the order to link them
+    /// (docs/topics/own-tests.md). It compiles and links only: it runs
+    /// nothing. The second program holds Rust a model wrote and the judge
+    /// checked
+    Build {
+        /// The folder to write: new, empty, or written by an earlier
+        /// `harness build` (what that wrote is replaced, nothing else);
+        /// outside the project
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+        #[command(flatten)]
+        target: TargetArg,
+        /// Build target- and model-derived code even though no sandbox is
+        /// available
         #[arg(long)]
-        model: Option<String>,
-        /// Replace the unit's existing GENERATED driver with a new green one
+        allow_unsandboxed: bool,
+    },
+    /// Where the project stands: what is done and what is out of date
+    ///
+    /// Ledger state queries
+    State {
+        #[command(subcommand)]
+        cmd: StateCmd,
+    },
+    /// Name the runs of your program that must keep working; every check runs them
+    ///
+    /// The person's features: scenarios checked on every verify, and the map
+    /// of which functions each runs (docs/FEATURES-DESIGN.md)
+    Features {
+        #[command(subcommand)]
+        cmd: FeaturesCmd,
+    },
+    /// Time the Rust against the C on your own workloads (information only)
+    ///
+    /// The C against the Rust in use, on the person's workloads: CPU time,
+    /// instructions, memory (docs/PERF-DESIGN.md) — information only
+    Perf {
+        #[command(subcommand)]
+        cmd: PerfCmd,
+    },
+    /// Hand in Rust you wrote or edited yourself; the judge checks it like a model's
+    ///
+    /// Record a hand edit (exactly src/logic.rs and src/ffi.rs of DIR) as a
+    /// labelled human attempt, judged by the oracle like a model reply; never
+    /// promotes (`harness promote` does, explicitly)
+    Override {
+        /// Unit id from plan.toml
+        unit: String,
+        /// The directory holding src/logic.rs and src/ffi.rs
+        dir: PathBuf,
+        /// A short note recorded with the attempt
         #[arg(long)]
-        promote: bool,
+        note: Option<String>,
+        #[command(flatten)]
+        target: TargetArg,
         /// Run target/model-derived code even though no sandbox is available
         #[arg(long)]
         allow_unsandboxed: bool,
-        /// Record a NEW sample when this live attempt already finished
-        #[arg(long)]
-        retry: bool,
-        /// Pin the recorded attempt a `--provider replay` run verifies
-        #[arg(long)]
-        attempt: Option<String>,
-        /// Who asked for the attempt, when not the pipeline: `chat` (the
-        /// cockpit's chat). Recorded, mixed into the attempt id; its
-        /// hand-offs live in the unit's `driver-traces/chat/`
-        #[arg(long, value_parser = ["chat"])]
-        requester: Option<String>,
-        /// A file (or `-`: stdin) holding the answer to the pending hand-off
-        /// named by --answer-key (`external`, --requester=chat only): filed
-        /// as its response when the resumed attempt asks for exactly that
-        /// request
-        #[arg(long, requires_all = ["answer_key", "requester"])]
-        answer: Option<PathBuf>,
-        /// The trace key (8 hex) of the hand-off --answer answers
-        #[arg(long, requires = "answer")]
-        answer_key: Option<String>,
-        /// The answer's length in bytes (required with --answer=-): a read
-        /// cut short — its writer gone midway — is refused, never filed
-        #[arg(long, requires = "answer")]
-        answer_bytes: Option<u64>,
     },
+    /// Set aside a try that waits for an answer nobody will write
+    ///
     /// Set aside a unit's tries waiting on a hand-off nobody answers (both
     /// stages): each record and its unanswered request move to
     /// migration/units/<UNIT>/dropped/, nothing is deleted, and the piece no
@@ -578,6 +606,47 @@ enum Cmd {
         #[command(flatten)]
         target: TargetArg,
     },
+    /// Find risky C patterns: macros, function pointers, unions and the like
+    ///
+    /// Run the hazard detectors and regenerate observer findings
+    Detect {
+        #[command(flatten)]
+        target: TargetArg,
+    },
+    /// Ask a model to sort those findings, piece by piece
+    ///
+    /// Triage findings (LLM pass) and render observations.md
+    Observe {
+        #[command(flatten)]
+        target: TargetArg,
+    },
+    /// Record your own decision on a sorted finding
+    ///
+    /// Record a human review of a triaged finding
+    Review {
+        /// Finding id (f-...)
+        finding: String,
+        /// Uphold the model's dismissal
+        #[arg(long, conflicts_with = "reinstate")]
+        uphold_dismiss: bool,
+        /// Reinstate a dismissed finding
+        #[arg(long)]
+        reinstate: bool,
+        /// Optional note
+        #[arg(long, default_value = "")]
+        note: String,
+        #[command(flatten)]
+        target: TargetArg,
+    },
+    /// The benchmark of the harness itself (for its developers)
+    ///
+    /// Benchmark suites: vendor, verify, score, regression-check
+    Bench {
+        #[command(subcommand)]
+        cmd: bench::BenchCmd,
+    },
+    /// Refresh the generated block of the project's AGENTS.md
+    ///
     /// Refresh the generated runtime view (AGENTS.md managed block)
     SyncRuntime {
         #[command(flatten)]
@@ -636,6 +705,13 @@ enum InputsCmd {
         max_inputs: Option<usize>,
     },
 }
+
+/// The paragraph under the command list of `harness --help`: the order, where
+/// to read more, and the exit statuses (README "Something went wrong").
+const AFTER_HELP: &str = "\
+A migration goes in the order above, from doctor to export. \"harness <command> --help\" says more
+about each. Exit status: 0 done, 10 the judge said no, 1 stopped or refused (the message says why),
+2 typed wrong.";
 
 /// The order of the project commands, shown under `harness project --help`
 /// (README "Start from your own C project" says the same at length).
@@ -907,7 +983,9 @@ fn install_signal_handler() {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let matches = cli_command().get_matches();
+    let cli =
+        <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if let Some(why) = verify_usage(&cli.cmd) {
         // A usage error, as clap's own are: said, exit 2, nothing run.
         <Cli as clap::CommandFactory>::command()
@@ -1361,7 +1439,12 @@ fn facts_stale(ctx: &TargetContext, stale: usize) -> Error {
     Error::Stale {
         subject: "facts.jsonl".into(),
         hint: format!(
-            "{stale} file(s) changed on disk; run `{}` first",
+            "{}; run `{}` first",
+            if stale == 1 {
+                "1 file changed or was added since the scan".to_string()
+            } else {
+                format!("{stale} files changed or were added since the scan")
+            },
             hint(ctx, "scan")
         ),
     }
