@@ -4573,7 +4573,10 @@ purpose, so its try holds two turns (a no, then the repair turn's yes). Only `ha
 reaches that provider: `providers::resolve` refuses the name `demo` (from `--provider`, a
 `harness.toml` or anywhere else), and a profiles file may not define `[providers.demo]`. Its own
 lines start `demo:`; the judge's no is read from the repair turn's recorded question (its
-`[EVIDENCE]`), the planted bugs from `driver-validation.json`. Exit 0 when every step ended as
+`[EVIDENCE]`), the planted bugs from `driver-validation.json`. On a terminal the steps' own lines
+are held back (`report::hold`), except each piece's result line from the run (`report::shown`),
+and printed only for a step that fails, under `demo: what the step printed:`; `--all` shows
+every line as it comes. Exit 0 when every step ended as
 expected; else 1, the step named, the folder kept. `--json`: its lines are `message` events; no
 kinds added.
 

@@ -17,7 +17,7 @@
 //! from the records the steps wrote, never made up.
 
 use crate::demo_program as program;
-use crate::{out, TargetArg};
+use crate::{report, TargetArg};
 use anyhow::{anyhow, Context, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
@@ -44,7 +44,25 @@ pub(crate) fn running() -> bool {
 
 /// An empty line between the demo's steps, for a person's eyes only.
 fn gap() {
-    crate::report::human_line(String::new());
+    if report::mode() == report::Mode::Human {
+        report::shown(String::new());
+    }
+}
+
+/// One of the demo's own lines: always shown, even while the steps' own
+/// lines are held back.
+fn tell(text: String) {
+    report::shown(format!("demo: {text}"));
+}
+
+/// A line under the step it belongs to.
+fn tell_under(text: String) {
+    tell(format!("  {text}"));
+}
+
+/// A folder as the person typed it, quoted for the shell only when needed.
+fn typed(path: &Path) -> String {
+    report::shell_quote(&path.to_string_lossy())
 }
 
 /// Which step asks the question.
@@ -94,7 +112,7 @@ struct Failed {
 }
 
 /// `harness demo`.
-pub(crate) fn cmd_demo(to: Option<PathBuf>) -> Result<u8> {
+pub(crate) fn cmd_demo(to: Option<PathBuf>, all: bool) -> Result<u8> {
     let started = Instant::now();
     let dir = to.unwrap_or_else(|| PathBuf::from(DEFAULT_DIR));
     let rust_dir = rust_folder(&dir)?;
@@ -116,12 +134,13 @@ pub(crate) fn cmd_demo(to: Option<PathBuf>) -> Result<u8> {
     }
     std::fs::create_dir(&dir).with_context(|| format!("making the folder {}", dir.display()))?;
     let _ = RUNNING.set(());
-    out(
-        "demo: no model is asked here. The test programs and the Rust below were written \
-         beforehand;"
-            .into(),
-    );
-    out("demo: the judge does not know that, and checks them as it checks a model's.".into());
+    // The story fits one screen: the steps' own lines are held back (a
+    // person's terminal only), and printed only for a step that fails.
+    if !all {
+        report::hold();
+    }
+    tell("no model is asked here. The test programs and the Rust were written beforehand;".into());
+    tell("the judge does not know that, and checks them as it checks a model's.".into());
     // What the demo writes there is its own: trusted for this process, and
     // recorded as made on this computer when it ends (as any first command
     // in a new folder).
@@ -135,39 +154,62 @@ pub(crate) fn cmd_demo(to: Option<PathBuf>) -> Result<u8> {
     crate::record_made_here(&dir);
     match went {
         Ok(()) => {
+            report::take_held();
             gap();
-            out(format!(
-                "demo: done in {}. The Rust program is in {}: `cargo build --release` there \
-                 builds it.",
-                crate::run::spoken(started.elapsed()),
-                rust_dir.display()
-            ));
-            out(
-                "demo: what you saw: a wrong answer caught, a right one accepted, the program \
-                 whole at every step."
-                    .into(),
-            );
-            out(
-                "demo: next, your own C program: `cd` to its folder and run `harness-tui`, or \
-                 read docs/FIRST-HOUR.md"
-                    .into(),
-            );
+            for line in done_lines(&crate::run::spoken(started.elapsed()), &typed(&dir), all) {
+                tell(line);
+            }
             Ok(0)
         }
         Err(Failed { step, error }) => {
             gap();
-            out(format!(
-                "demo: step {step} of {STEPS} did not end as the demo expects (its error is \
-                 below)"
-            ));
-            out("demo: run `harness doctor`: it checks this computer".into());
-            out(format!(
-                "demo: the folder is left as it is, for you to look at: {}",
-                dir.display()
-            ));
+            for line in failure_lines(step, report::take_held(), &typed(&dir)) {
+                report::shown(line);
+            }
             Err(error)
         }
     }
+}
+
+/// The demo's closing lines, after `done in <took>`; the way to every
+/// line only when they were not all shown.
+fn done_lines(took: &str, dir: &str, all: bool) -> Vec<String> {
+    let mut lines = vec![format!(
+        "done in {took}. What you saw: a wrong answer caught, a right one accepted, the \
+         program whole at every step."
+    )];
+    if !all {
+        lines.push(
+            "every line the steps printed: `harness demo --all --to <another folder>`".into(),
+        );
+    }
+    lines.push(format!(
+        "this one in the cockpit: `harness-tui --target {dir}`"
+    ));
+    lines.push(
+        "next, your own C program: `cd` to its folder and run `harness-tui`, or read \
+         docs/FIRST-HOUR.md"
+            .into(),
+    );
+    lines
+}
+
+/// What is said when step `step` failed: the lines it printed (held back
+/// until now), then which step, the check-up, and the folder kept.
+fn failure_lines(step: usize, held: Vec<String>, dir: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !held.is_empty() {
+        lines.push("demo: what the step printed:".to_string());
+        lines.extend(held);
+    }
+    lines.push(format!(
+        "demo: step {step} of {STEPS} did not end as the demo expects (its error is below)"
+    ));
+    lines.push("demo: run `harness doctor`: it checks this computer".into());
+    lines.push(format!(
+        "demo: the folder is left as it is, for you to look at: {dir}"
+    ));
+    lines
 }
 
 /// `<dir>-rust`, beside `dir`: where the program is written.
@@ -197,9 +239,12 @@ fn ok(what: &str, ended: Result<u8>) -> Result<()> {
 /// The five steps, each said first.
 fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result<(), Failed> {
     let at = |step: usize| move |error: anyhow::Error| Failed { step, error };
+    // A step begins: what the last one printed (it ended as expected) is
+    // not needed any more.
     let say = |step: usize, words: String| {
+        report::take_held();
         gap();
-        out(format!("demo: step {step} of {STEPS}: {words}"));
+        tell(format!("step {step} of {STEPS}: {words}"));
     };
     let demo = || Some(DEMO_PROFILE.to_string());
     let model = || Some(DEMO_MODEL.to_string());
@@ -210,7 +255,7 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
         format!(
             "a small C program (4 C files and their headers) is written to {}, read, and cut \
              into pieces",
-            dir.display()
+            typed(dir)
         ),
     );
     (|| {
@@ -222,7 +267,9 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
             std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
         }
         ok("harness scan", crate::cmd_scan(target.clone()))?;
-        ok("harness plan", crate::cmd_plan(target.clone()))
+        ok("harness plan", crate::cmd_plan(target.clone()))?;
+        tell_under(pieces_line(target)?);
+        Ok(())
     })()
     .map_err(at(1))?;
 
@@ -248,7 +295,7 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
                 answer_bytes: None,
             }),
         )?;
-        out(format!("demo: {}", planted_line(target, first)?));
+        tell_under(planted_line(target, first)?);
         Ok(())
     })()
     .map_err(at(2))?;
@@ -286,14 +333,14 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
         let ledger = Ledger::of(&target.load()?);
         let record = only_try(&ledger, first)?;
         let said = judge_said_no(&ledger, &record)?;
-        out(format!("demo: turn 1, the judge said no: {said}"));
-        out(
-            "demo: turn 2: the judge's words went back to the writer, and its second answer \
-             passed every check"
+        tell_under(format!("turn 1, the judge said no: {said}"));
+        tell_under(
+            "turn 2: the judge's words went back to the writer, and its second answer passed \
+             every check"
                 .into(),
         );
         accepted(target, &[first])?;
-        out(format!("demo: {first} is in Rust and accepted"));
+        tell_under(format!("{first} is in Rust and accepted"));
         Ok(())
     })()
     .map_err(at(3))?;
@@ -329,6 +376,7 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
             "harness inputs check",
             crate::inputs::cmd_check(target.clone(), false, None),
         )?;
+        tell_under(inputs_line(target)?);
         ok(
             "harness export",
             crate::export::cmd_export(target.clone(), Some(rust_dir), Some(program::NAME), false),
@@ -337,6 +385,10 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
         if !manifest.is_file() {
             anyhow::bail!("the export wrote no {}", manifest.display());
         }
+        tell_under(format!(
+            "written to {}: `cargo build --release` there builds it",
+            typed(rust_dir)
+        ));
         Ok(())
     })()
     .map_err(at(5))
@@ -352,9 +404,54 @@ fn planted_line(target: &TargetArg, unit: &str) -> Result<String> {
         .mutation
         .ok_or_else(|| anyhow!("{unit}'s test program has no record of planted bugs"))?;
     Ok(format!(
-        "its test program caught {} of the {} bugs the judge planted in the C (one small change \
-         each): it can tell a right Rust from a wrong one",
+        "it caught {} of the {} bugs the judge planted in the C (one small change each): it can \
+         tell a right Rust from a wrong one",
         m.killed, m.compiled
+    ))
+}
+
+/// "4 pieces, in the order they move: …", from the plan.
+fn pieces_line(target: &TargetArg) -> Result<String> {
+    let ctx = target.load()?;
+    let plan = harness_core::Plan::load(&Ledger::of(&ctx).plan_path())?;
+    let named: Vec<String> = plan
+        .execution_order()?
+        .iter()
+        .map(|u| {
+            if u.holds_main() {
+                format!("{} (it holds main)", u.id)
+            } else {
+                u.id.clone()
+            }
+        })
+        .collect();
+    Ok(format!(
+        "{} pieces, in the order they move: {}",
+        named.len(),
+        in_words(&named)
+    ))
+}
+
+/// "a, b, then c".
+fn in_words(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{}, then {last}", rest.join(", ")),
+    }
+}
+
+/// "N runs on real inputs: …", from the record the check wrote.
+fn inputs_line(target: &TargetArg) -> Result<String> {
+    let ledger = Ledger::of(&target.load()?);
+    let report = harness_core::inputs_check::load(&ledger)
+        .ok_or_else(|| anyhow!("the check on real inputs left no record"))?;
+    if !report.agrees() {
+        anyhow::bail!("the check on real inputs found a difference");
+    }
+    Ok(format!(
+        "{} runs on real inputs: the Rust program and the C program agree on every one",
+        report.counts.runs
     ))
 }
 
@@ -476,6 +573,52 @@ fn accepted(target: &TargetArg, units: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A step that fails shows what it printed, held back until then,
+    /// before the demo says which step it was.
+    #[test]
+    fn a_failed_step_shows_the_lines_it_printed() {
+        let held = vec!["scan: 7 files".to_string(), "plan: refused".to_string()];
+        assert_eq!(
+            failure_lines(1, held, "./harness-demo"),
+            [
+                "demo: what the step printed:",
+                "scan: 7 files",
+                "plan: refused",
+                "demo: step 1 of 5 did not end as the demo expects (its error is below)",
+                "demo: run `harness doctor`: it checks this computer",
+                "demo: the folder is left as it is, for you to look at: ./harness-demo",
+            ]
+        );
+        // With --all the lines were shown as they came: nothing to repeat.
+        assert_eq!(
+            failure_lines(2, Vec::new(), "x")[0],
+            "demo: step 2 of 5 did not end as the demo expects (its error is below)"
+        );
+    }
+
+    #[test]
+    fn the_closing_lines_point_to_every_line_unless_all_were_shown() {
+        let short = done_lines("23 s", "./harness-demo", false);
+        assert_eq!(short.len(), 4);
+        assert!(short[1].contains("harness demo --all"));
+        assert_eq!(
+            short[2],
+            "this one in the cockpit: `harness-tui --target ./harness-demo`"
+        );
+        let all = done_lines("23 s", "./harness-demo", true);
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().all(|l| !l.contains("--all")));
+        assert_eq!(typed(Path::new("my demo")), "'my demo'");
+        assert_eq!(typed(Path::new("./harness-demo")), "./harness-demo");
+    }
+
+    #[test]
+    fn pieces_are_named_in_order() {
+        let ids: Vec<String> = ["a", "b", "c (it holds main)"].map(String::from).to_vec();
+        assert_eq!(in_words(&ids), "a, b, then c (it holds main)");
+        assert_eq!(in_words(&ids[..1]), "a");
+    }
 
     #[test]
     fn the_judges_words_are_read_from_the_evidence() {

@@ -35,21 +35,20 @@ fn harness(scratch: &Path, dir: &Path, args: &[&str]) -> Run {
     }
 }
 
-/// The `demo:` lines of `stdout`, the ones that vary cut to what does not.
-fn demo_lines(stdout: &str) -> Vec<String> {
+/// Every line of `stdout`, the ones that vary cut to what does not.
+fn story(stdout: &str) -> Vec<String> {
     stdout
         .lines()
-        .filter(|l| l.starts_with("demo:"))
         .map(|l| {
-            for fixed in [
-                "demo: its test program caught ",
-                "demo: turn 1, the judge said no: ",
-            ] {
+            for fixed in ["demo:   it caught ", "demo:   turn 1, the judge said no: "] {
                 if l.starts_with(fixed) {
                     return format!("{fixed}…");
                 }
             }
-            match (l.find("done in "), l.find(". The Rust")) {
+            if l.starts_with("run: ") && l.ends_with(" s)") {
+                return format!("{}…)", &l[..l.rfind(" (").unwrap() + 2]);
+            }
+            match (l.find("done in "), l.find(". What")) {
                 (Some(from), Some(to)) => format!("{}…{}", &l[..from + "done in ".len()], &l[to..]),
                 _ => l.to_string(),
             }
@@ -98,52 +97,72 @@ fn the_demo_shows_a_no_then_a_yes_and_ends_with_the_program_in_rust() {
     let root = scratch.path();
     let r = harness(root, root, &["demo"]);
     assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    // The whole story on one screen: the demo's lines and each piece's
+    // result; the steps' own lines held back.
     assert_eq!(
-        demo_lines(&r.stdout),
+        story(&r.stdout),
         [
-            "demo: no model is asked here. The test programs and the Rust below were written \
+            "demo: no model is asked here. The test programs and the Rust were written \
              beforehand;",
             "demo: the judge does not know that, and checks them as it checks a model's.",
+            "",
             "demo: step 1 of 5: a small C program (4 C files and their headers) is written to \
              ./harness-demo, read, and cut into pieces",
+            "demo:   4 pieces, in the order they move: u-mix, u-fold, u-twist, then u-main (it \
+             holds main)",
+            "",
             "demo: step 2 of 5: the first piece, u-mix: its test program, checked against the C",
-            "demo: its test program caught …",
+            "demo:   it caught …",
+            "",
             "demo: step 3 of 5: u-mix in Rust. The first answer is WRONG on purpose (it adds 8 \
              where the C adds 7); the second is right",
-            "demo: turn 1, the judge said no: …",
-            "demo: turn 2: the judge's words went back to the writer, and its second answer \
+            "demo:   turn 1, the judge said no: …",
+            "demo:   turn 2: the judge's words went back to the writer, and its second answer \
              passed every check",
-            "demo: u-mix is in Rust and accepted",
+            "demo:   u-mix is in Rust and accepted",
+            "",
             "demo: step 4 of 5: the other pieces, then the one that holds main, with `harness \
              run`",
+            "run: piece 1 of 3, u-fold: in Rust and accepted (…)",
+            "run: piece 2 of 3, u-twist: in Rust and accepted (…)",
+            "run: piece 3 of 3, u-main: in Rust and accepted (…)",
+            "",
             "demo: step 5 of 5: the whole program, C against Rust, on real inputs; then written \
              out",
-            "demo: done in …. The Rust program is in ./harness-demo-rust: `cargo build \
-             --release` there builds it.",
-            "demo: what you saw: a wrong answer caught, a right one accepted, the program whole \
-             at every step.",
+            "demo:   11 runs on real inputs: the Rust program and the C program agree on every \
+             one",
+            "demo:   written to ./harness-demo-rust: `cargo build --release` there builds it",
+            "",
+            "demo: done in …. What you saw: a wrong answer caught, a right one accepted, the \
+             program whole at every step.",
+            "demo: every line the steps printed: `harness demo --all --to <another folder>`",
+            "demo: this one in the cockpit: `harness-tui --target ./harness-demo`",
             "demo: next, your own C program: `cd` to its folder and run `harness-tui`, or read \
              docs/FIRST-HOUR.md",
         ],
         "{}",
         r.stdout
     );
-    // The steps' own lines come between the demo's.
-    for own in [
-        "plan: execution order: u-mix -> u-fold -> u-twist -> u-main",
-        "migrate: turn 2 repair -> green",
-        "run: done in ",
-        "inputs check: wrote migration/inputs-check.json",
-        "export: wrote ",
+    for held in [
+        "scan:",
+        "plan:",
+        "gen-driver:",
+        "migrate:",
+        "inputs check:",
+        "export:",
     ] {
-        assert!(r.stdout.contains(own), "{own}: {}", r.stdout);
+        assert!(
+            !r.stdout.lines().any(|l| l.starts_with(held)),
+            "{held}: {}",
+            r.stdout
+        );
     }
     // The "no" names a failed check in the cockpit's words, and the input
     // with both outputs, as the judge recorded them.
     let no = r
         .stdout
         .lines()
-        .find(|l| l.starts_with("demo: turn 1, the judge said no: "))
+        .find(|l| l.starts_with("demo:   turn 1, the judge said no: "))
         .unwrap();
     assert!(no.contains("\u{201c}same outputs as C\u{201d}"), "{no}");
     assert!(no.contains("case mix(-300) ret=-9293"), "{no}");
@@ -151,7 +170,7 @@ fn the_demo_shows_a_no_then_a_yes_and_ends_with_the_program_in_rust() {
     let caught = r
         .stdout
         .lines()
-        .find(|l| l.starts_with("demo: its test program caught "))
+        .find(|l| l.starts_with("demo:   it caught "))
         .unwrap();
     assert!(
         caught.contains(" bugs the judge planted in the C"),
@@ -211,7 +230,45 @@ fn the_demo_shows_a_no_then_a_yes_and_ends_with_the_program_in_rust() {
     assert!(rust.join("Cargo.toml").is_file());
     assert!(rust.join(".ruharness-export").is_file());
 
-    // Again into the same folder: refused with the way out, nothing changed.
+    // No other command reaches the demo's provider by name.
+    let migrate = harness(
+        root,
+        &demo,
+        &["migrate", "u-mix", "--provider", "demo", "--model", "m"],
+    );
+    assert_eq!(migrate.code, 1, "{}{}", migrate.stdout, migrate.stderr);
+    assert!(
+        migrate
+            .stderr
+            .contains("the provider `demo` answers only inside `harness demo`"),
+        "{}",
+        migrate.stderr
+    );
+}
+
+/// `--all` shows the steps' own lines as they come; a second demo into the
+/// same folder is then refused with the way out, and changes nothing.
+#[test]
+fn every_line_with_all_and_a_second_run_is_refused() {
+    let scratch = TempDir::new("demo-all");
+    let root = scratch.path();
+    let r = harness(root, root, &["demo", "--all"]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    for own in [
+        "gen-driver: ",
+        "migrate: turn 2 repair -> green",
+        "export: wrote ",
+    ] {
+        assert!(r.stdout.contains(own), "{own}: {}", r.stdout);
+    }
+    assert!(
+        !r.stdout.contains("demo: every line the steps printed"),
+        "{}",
+        r.stdout
+    );
+
+    let demo = root.join("harness-demo");
+    let rust = root.join("harness-demo-rust");
     let before = (snapshot(&demo), snapshot(&rust));
     let again = harness(root, root, &["demo"]);
     assert_eq!(again.code, 1, "{}{}", again.stdout, again.stderr);
@@ -228,23 +285,8 @@ fn the_demo_shows_a_no_then_a_yes_and_ends_with_the_program_in_rust() {
         "{}",
         again.stderr
     );
-    assert!(!again.stdout.contains("demo: step"), "{}", again.stdout);
+    assert!(again.stdout.is_empty(), "{}", again.stdout);
     assert_eq!((snapshot(&demo), snapshot(&rust)), before);
-
-    // No other command reaches the demo's provider by name.
-    let migrate = harness(
-        root,
-        &demo,
-        &["migrate", "u-mix", "--provider", "demo", "--model", "m"],
-    );
-    assert_eq!(migrate.code, 1, "{}{}", migrate.stdout, migrate.stderr);
-    assert!(
-        migrate
-            .stderr
-            .contains("the provider `demo` answers only inside `harness demo`"),
-        "{}",
-        migrate.stderr
-    );
 }
 
 /// The program written into a folder that exists beside the demo's is

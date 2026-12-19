@@ -290,12 +290,18 @@ enum Cmd {
     /// first Rust of the first piece is wrong on purpose, so the judge's
     /// "no" and the repair after it are seen. Refused when either folder
     /// is there already: the demo never writes into, or deletes, a folder
-    /// that exists
+    /// that exists. It says what happens in a screenful of its own lines;
+    /// the steps' own lines are shown with --all (or, for a step that
+    /// fails, then)
     Demo {
         /// The new folder to write the made-up program into (it must not
         /// exist); the Rust program goes beside it, its name ending `-rust`
         #[arg(long, value_name = "DIR")]
         to: Option<PathBuf>,
+        /// Show every line the steps print, as they come, not only the
+        /// demo's own and each piece's result
+        #[arg(long)]
+        all: bool,
     },
     /// Read a whole C project: find its programs and the files of each
     ///
@@ -1106,7 +1112,7 @@ pub(crate) fn record_made_here(root: &Path) {
 fn run(cmd: Cmd) -> Result<u8> {
     match cmd {
         Cmd::Doctor => doctor::cmd_doctor(),
-        Cmd::Demo { to } => demo::cmd_demo(to),
+        Cmd::Demo { to, all } => demo::cmd_demo(to, all),
         Cmd::Scan { target } => cmd_scan(target),
         Cmd::Plan { target } => cmd_plan(target),
         Cmd::Verify {

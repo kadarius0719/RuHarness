@@ -318,7 +318,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             match start_step(&args.target, &t.id)? {
                 Ok(step) => step,
                 Err(why) => {
-                    out(format!("{at}: left for later — {why}"));
+                    report::shown(format!("{at}: left for later — {why}"));
                     report::event(&ResultEvent {
                         k: "run-result",
                         unit: &t.id,
@@ -353,7 +353,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             Ended::Done => {
                 in_a_row = 0;
                 moved.push(t.id.clone());
-                out(format!("{at}: in Rust and accepted ({took})"));
+                report::shown(format!("{at}: in Rust and accepted ({took})"));
                 report::event(&ResultEvent {
                     k: "run-result",
                     unit: &t.id,
@@ -365,7 +365,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             Ended::NotMoved(why) => {
                 in_a_row += 1;
                 not_moved.push(t.id.clone());
-                out(format!("{at}: not moved — {why} ({took})"));
+                report::shown(format!("{at}: not moved — {why} ({took})"));
                 report::event(&ResultEvent {
                     k: "run-result",
                     unit: &t.id,
@@ -386,7 +386,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 }
             }
             Ended::Stop(words, kind, e) => {
-                out(format!("{at}: {words}"));
+                report::shown(format!("{at}: {words}"));
                 end(&moved, &not_moved, Some(kind));
                 return Err(e);
             }

@@ -90,11 +90,45 @@ pub fn terminal_safe(text: &str) -> String {
         .collect()
 }
 
-/// A human line: printed with [`terminal_safe`], or wrapped in a `message`
-/// event.
+/// The human lines held back instead of printed, in order, while
+/// [`hold`] is in force (`harness demo` without `--all`); `None`: none are.
+static HELD: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+/// From now on, hold the human lines [`line`] and [`human_line`] would
+/// print, in order, until [`take_held`] hands them out; [`shown`] lines are
+/// printed still. Human output only: under `--json` nothing is held.
+/// `harness demo` alone turns it on, to keep its story on one screen.
+pub fn hold() {
+    if mode() == Mode::Human {
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    }
+}
+
+/// The lines held back since the last call, in order (none when nothing
+/// is held).
+pub fn take_held() -> Vec<String> {
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .map(std::mem::take)
+        .unwrap_or_default()
+}
+
+/// Print a human line, or hold it back while [`hold`] is in force.
+fn write_human(text: &str) {
+    let safe = terminal_safe(text);
+    if let Some(held) = HELD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        held.push(safe);
+        return;
+    }
+    write_line(&safe);
+}
+
+/// A human line: printed with [`terminal_safe`] (or held back, see
+/// [`hold`]), or wrapped in a `message` event.
 pub fn line(text: String) {
     match mode() {
-        Mode::Human => write_line(&terminal_safe(&text)),
+        Mode::Human => write_human(&text),
         Mode::Json => event(&Message {
             k: "message",
             text: &text,
@@ -102,12 +136,21 @@ pub fn line(text: String) {
     }
 }
 
-/// A line for a person at a terminal only: printed as [`line`] prints, and
-/// nothing at all under `--json`, so the cockpit and the chat's server,
-/// which always read `--json`, never see it.
+/// [`line`], never held back: a line the person sees even while the
+/// demo holds the steps' own lines (the demo's, a run's result per piece).
+pub fn shown(text: String) {
+    match mode() {
+        Mode::Human => write_line(&terminal_safe(&text)),
+        Mode::Json => line(text),
+    }
+}
+
+/// A line for a person at a terminal only: printed as [`line`] prints (or
+/// held back, see [`hold`]), and nothing at all under `--json`, so the
+/// cockpit and the chat's server, which always read `--json`, never see it.
 pub fn human_line(text: String) {
     if mode() == Mode::Human {
-        write_line(&terminal_safe(&text));
+        write_human(&text);
     }
 }
 
