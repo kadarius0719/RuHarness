@@ -2833,7 +2833,11 @@ so the same project, configuration and toolchain give byte-identical files. Opti
   `configuration.source` is written `guessed`.
 - **`ambiguous_unsettled`**: the closure's files' ambiguous includes that the configuration
   neither names in `system_headers` nor reaches through one of its `-I`, `-iquote` or
-  `-isystem` folders.
+  `-isystem` folders, less those a compile took from the system (2026-12-19): a `.c`'s
+  record whose candidates hold `system` and whose `used` is `system` asks nothing (the map
+  added no folder to reach that name), and a `.h`'s record (no compile of its own) is settled
+  the same way when every `.c` of the asked files whose records name the header took the
+  system's, and at least one does. The file's own `ambiguous_includes` keep the record.
 - **`included_by`**: the files whose own includes reach this one directly.
 - **Past a cap** (`limits_hit` not empty) the file holds the file facts and no programs,
   closures, shared files or libraries, and `project map` exits 1 naming the limit. A map whose
@@ -2967,7 +2971,7 @@ for a library, a file that did not compile, or an incomplete library ("the libra
 incomplete (<file> did not compile and may define <symbols>): make those files compile or
 readable, map again, then accept" — a symbol its files need that no compiled file defines may
 be defined in a file that did not compile, as for a program); an ambiguous include the configuration does not
-settle; under `from = "compile_commands"`, a file no entry lists; files whose flags differ;
+settle (one a compile took from the system is settled: `ambiguous_unsettled` above); under `from = "compile_commands"`, a file no entry lists; files whose flags differ;
 the link failing ("<id> does not link with these files (missing …; defined twice …): pick
 another definer with --keep, or fix the program, map again, then accept"); a run name outside
 1–64 letters, digits, `.`, `_`, `-` (not starting with `.` or `-`); a `harness.toml` already

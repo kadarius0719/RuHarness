@@ -1271,12 +1271,36 @@ fn settled(map: &FolderMap, flags: &[String], a: &super::Ambiguous) -> bool {
     })
 }
 
+/// A `.c`'s ambiguous include the system holds, and that its compile took
+/// from the system (its dependency list says so): no question. The map
+/// added no folder to reach that name (an include is ambiguous only when it
+/// would), so the system's header was the one the compiler found.
+fn the_system_s(a: &super::Ambiguous) -> bool {
+    a.used.as_deref() == Some("system") && a.candidates.iter().any(|c| c == "system")
+}
+
 /// The ambiguous includes of `files` (and their headers') the configuration
 /// does not settle, sorted: each file read with its own flags (a `.h` with
-/// the configuration's).
+/// the configuration's). A `.c`'s include its compile took from the system
+/// is settled ([`the_system_s`]). A `.h` has no compile of its own: its
+/// include is settled the same way when the `.c` files of `files` that
+/// reach it (their records name the header) all took the system's, and at
+/// least one does; with none, nothing of `files` compiled it, and it stays
+/// a question.
 pub fn unsettled_ambiguous(map: &FolderMap, files: &[String]) -> Vec<AmbiguousRec> {
     let by_path: BTreeMap<&str, &super::FileFacts> =
         map.files.iter().map(|f| (f.path.as_str(), f)).collect();
+    // Per header name: whether every `.c` of `files` naming it took the
+    // system's.
+    let mut c_took_system: BTreeMap<&str, bool> = BTreeMap::new();
+    for p in files {
+        if let Some(f) = by_path.get(p.as_str()).filter(|f| f.kind == FileKind::C) {
+            for a in &f.ambiguous {
+                let all = c_took_system.entry(a.header.as_str()).or_insert(true);
+                *all = *all && the_system_s(a);
+            }
+        }
+    }
     let mut unsettled: BTreeSet<AmbiguousRec> = BTreeSet::new();
     for p in files {
         if let Some(f) = by_path.get(p.as_str()) {
@@ -1285,7 +1309,18 @@ pub fn unsettled_ambiguous(map: &FolderMap, files: &[String]) -> Vec<AmbiguousRe
             } else {
                 &map.configuration.flags
             };
-            for a in f.ambiguous.iter().filter(|a| !settled(map, flags, a)) {
+            let by_system = |a: &super::Ambiguous| match f.kind {
+                FileKind::C => the_system_s(a),
+                FileKind::H => {
+                    a.candidates.iter().any(|c| c == "system")
+                        && c_took_system.get(a.header.as_str()) == Some(&true)
+                }
+            };
+            for a in f
+                .ambiguous
+                .iter()
+                .filter(|a| !by_system(a) && !settled(map, flags, a))
+            {
                 unsettled.insert(AmbiguousRec {
                     header: a.header.clone(),
                     candidates: a.candidates.clone(),

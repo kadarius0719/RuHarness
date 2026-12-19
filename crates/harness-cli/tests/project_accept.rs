@@ -341,6 +341,37 @@ fn a_system_header_folder_becomes_an_idirafter_flag() {
     assert_eq!(run.code, 0, "{}", run.all());
 }
 
+/// A header the system holds, and that the compile took from the system,
+/// is no question (zstd's `errno.h` beside a test folder's
+/// `linux/errno.h`): nothing to settle under the program, and accept goes
+/// on with no `system_headers` written. The fact stays in the map's
+/// project-wide lines.
+#[cfg(unix)]
+#[test]
+fn a_header_the_compile_took_from_the_system_asks_nothing() {
+    let tmp = Tmp::new("took-system");
+    tmp.write(
+        "main.c",
+        "#include <errno.h>\nint main(void) { return errno == 12345; }\n",
+    );
+    tmp.write("contrib/test/include/linux/errno.h", "#define EPROJECT 1\n");
+    tmp.stated("");
+    let run = map(&tmp);
+    assert!(!run.stdout.contains("settle it"), "{}", run.all());
+    assert!(
+        run.stdout.contains(
+            "ambiguous include errno.h: contrib/test/include/linux/errno.h, system; the compile \
+             used system"
+        ),
+        "{}",
+        run.all()
+    );
+    let run = accept(&tmp, "t-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    let c = config(&tmp.tool("t-main"));
+    assert!(c.target.file_list().unwrap().configuration.flags.is_empty());
+}
+
 /// A library: compiled, never linked; no program, its id as `name`.
 #[test]
 fn a_library_is_accepted_with_its_id_as_name() {

@@ -439,8 +439,15 @@ fn an_idirafter_flag_compiles_after_the_system_and_settles_its_include() {
         .position(|x| x == "-idirafter")
         .expect("-idirafter as two arguments");
     assert_eq!(argv[at + 1], compat);
-    // The folder the person named settles the ambiguous include.
+    // The folder the person named settles the ambiguous include, also
+    // without the compile's word that the system's was used (which settles
+    // it on its own).
     let mut map = map;
+    for f in &mut map.files {
+        for a in &mut f.ambiguous {
+            a.used = None;
+        }
+    }
     let analysis = super::mapfile::analyze(&mut map).expect("analysis");
     let rendered = super::mapfile::render(&map, analysis.as_ref()).expect("render");
     let closure = rendered
@@ -452,6 +459,92 @@ fn an_idirafter_flag_compiles_after_the_system_and_settles_its_include() {
         closure.ambiguous_unsettled.is_empty(),
         "the -idirafter folder settles the include: {:?}",
         closure.ambiguous_unsettled
+    );
+}
+
+/// A header the system holds, that a compile took from the system, is no
+/// question: the map added no folder to reach it. The fact stays in the
+/// file's record; a compile that took the project's copy (a folder it
+/// needs for another header holds the name) is still a question, and a
+/// header's own record is settled only by the compiles of the asked files
+/// that reach it.
+#[cfg(unix)]
+#[test]
+fn a_header_the_compile_took_from_the_system_is_no_question() {
+    let tmp = project(
+        "took-system",
+        &[
+            ("main.c", "#include \"main.h\"\nint main(void) { return (int)getpid(); }\n"),
+            ("main.h", "#include <unistd.h>\n"),
+            (
+                "other.c",
+                "#include <other.h>\n#include <unistd.h>\nint shim(void) { return OTHER + PROJECT_UNISTD; }\n",
+            ),
+            ("prog.c", "int shim(void);\nint main(void) { return shim(); }\n"),
+            ("compat/unistd.h", "#define PROJECT_UNISTD 1\n"),
+            ("compat/other.h", "#define OTHER 1\n"),
+        ],
+    );
+    let root = tmp.path();
+    write(
+        root,
+        config::CONFIG_FILE,
+        "[[configuration]]\nname = \"mine\"\nfrom = \"stated\"\nflags = []\n",
+    );
+    stated(root);
+    let mut map = map_default(root);
+    assert_eq!(
+        file(&map, "main.c").ambiguous[0].used.as_deref(),
+        Some("system")
+    );
+    assert_eq!(
+        file(&map, "other.c").ambiguous[0].used.as_deref(),
+        Some("compat/unistd.h")
+    );
+    let analysis = super::mapfile::analyze(&mut map).expect("analysis");
+    let rendered = super::mapfile::render(&map, analysis.as_ref()).expect("render");
+    let closure = |id: &str| {
+        rendered
+            .closures
+            .iter()
+            .find(|c| c.program == id)
+            .unwrap_or_else(|| panic!("{id}: {:?}", rendered.closures))
+    };
+    assert!(
+        closure("t-main").ambiguous_unsettled.is_empty(),
+        "{:?}",
+        closure("t-main").ambiguous_unsettled
+    );
+    assert_eq!(
+        closure("t-prog").ambiguous_unsettled,
+        [super::mapfile::AmbiguousRec {
+            header: "unistd.h".into(),
+            candidates: vec!["compat/unistd.h".into(), "system".into()],
+            used: Some("compat/unistd.h".into()),
+        }]
+    );
+    // The fact stays in the file's record.
+    let main = rendered
+        .files
+        .iter()
+        .find(|f| f.path == "main.c")
+        .expect("main.c");
+    assert_eq!(main.ambiguous_includes.len(), 1);
+    assert_eq!(main.ambiguous_includes[0].used.as_deref(), Some("system"));
+    // A header's own record: settled by the asked `.c` files reaching it.
+    let unsettled = |files: &[&str]| {
+        let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+        super::mapfile::unsettled_ambiguous(&map, &files)
+    };
+    assert!(unsettled(&["main.c", "main.h"]).is_empty());
+    assert_eq!(unsettled(&["main.h"]).len(), 1, "no compile of these files");
+    assert_eq!(
+        unsettled(&["main.c", "other.c", "main.h"])
+            .iter()
+            .map(|a| a.used.as_deref())
+            .collect::<Vec<_>>(),
+        [None, Some("compat/unistd.h")],
+        "other.c took the project's copy, so the header's record stays too"
     );
 }
 
