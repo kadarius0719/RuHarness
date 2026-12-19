@@ -37,10 +37,11 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
 2. **`harness run`: the whole plan from one command.** ON MAIN (`DECISIONS.md`, last
-   entry: what stops a run, and where it differs from the cockpit's run on purpose). AT AN
-   OPUS BUILDER: `harness --help` in the order of a migration, one plain line a command.
+   entry: what stops a run, and where it differs from the cockpit's run on purpose). IN
+   GATE `q15`: `harness --help` in the order of a migration, one plain line a command.
    The guide's Steps 2.1-2.4 and 12.2-12.21 were run for real that day and made exact;
-   three boxes not run (near lines 2414, 3817, 4358) still show an old `gen-driver` line.
+   three boxes not run (near lines 2414, 3817, 4358) still show an old `gen-driver` line,
+   and `docs/TUTORIAL.md`'s table of commands (near line 404) has the old order.
 3. **Tests remove the folders they make**: DONE, on main (`harness_core::test_folders`, a
    list per test thread; a failed test keeps its folders and names them). Left: three
    sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
@@ -54,13 +55,12 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
 6. Small, ON MAIN: a folder project's new C file counted by one rule, and a
-   `source_dir` outside the target never walked. With the `--help` builder: `plan`'s
-   refusal for a new file says "changed on disk" ("not scanned yet" is exact).
+   `source_dir` outside the target never walked.
 7. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, the entry before last: the
    design, then what was built). ON MAIN, all of it: the cockpit opens on it,
-   `--steps` opens on every step. Left: the program choice says "t-lzg links" (say the
-   file that holds `main`, and "builds"); "(i says how)" names the other view's key; the
-   README's pictures show the detail view only; the topic pages were not read again.
+   `--steps` opens on every step. IN GATE `q15`: the program choice names the file that
+   holds `main`. Left: the README's pictures show the detail view only; the topic pages
+   were not read again for it.
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 

@@ -7661,7 +7661,7 @@ In Part 12 the paths and the flag differ from Parts 1–11: where a row says `ta
 | `error: io error at /Users/<you>/code/RuHarness/targets/lzg/harness.toml: No such file or directory …` | The folder exists but `harness.toml` is missing. | Redo Step 1.12, which writes `harness.toml`. |
 | `error: parse error in …/harness.toml: …` | There is a typo in `harness.toml`. | Write it again with the `cat >` box of Step 1.12 (it overwrites). |
 | ``oracle kind `c-abi-differential` needs `nm` on the [oracle] allowlist in harness.toml (required: cc, cargo, rustc, nm)`` | `nm` is missing from `allowlist`. | Write `harness.toml` again with the box of Step 1.12, which has all four. |
-| ``error: facts.jsonl is stale: <number> files changed or were added since the scan; run `harness scan` first`` | A C file changed or was added after the scan. | `harness scan --target targets/lzg` (Part 12: `harness scan --tool t-lzg`), then `harness plan` the same way. |
+| ``error: facts.jsonl is stale: <number> files have changed since the scan (edited, added or removed); run `harness scan` first`` | A C file was edited, added or removed after the scan. | `harness scan --target targets/lzg` (Part 12: `harness scan --tool t-lzg`), then `harness plan` the same way. |
 | ``unit `u-…` is stale: source changed since planning …`` | The unit's C changed after planning. | `git checkout targets/lzg/src` if you did not mean to change the C; otherwise scan and plan as in the row above. |
 | `features: features need a program with one main()` | An extra file with `main` was copied into `src/lzg`. | Remove that file (only `lzg.c` may have `main`), then scan and plan again. |
 

@@ -7519,9 +7519,11 @@ What differs from the design above, and why:
 - *Opening:* the program opens on the start screen; `--steps` or `open = "steps"` in the
   settings file opens on every step; `--no-motion` or `motion = false` keeps it still.
   A test's `App` opens on every step, so no existing test changed.
-*Not done:* the program choice says "t-lzg links" (the project view's words; a newcomer
-needs the file that holds `main` and "builds"); "(i says how)" in a Next step's words
-names a key of the other view; the README's pictures show the detail view only.
+- *The program choice says what a newcomer can read:* the file that holds each program's
+  `main`, how many C files it has, and "builds" (the project view says "t-lzg links").
+  Words that name a key of the other view ("(i says how)", "; c for details") are left
+  off this screen, in one place.
+*Not done:* the README's pictures show the detail view only.
 
 ## 2026-12-18 — `harness run`: the whole plan from one command
 
@@ -7580,3 +7582,16 @@ against the rest; not measured whether it would be safe). A model called by the 
 itself for the hand-off ("any command as the writer": asked of the person, not answered).
 A time and cost summary per piece (the cockpit's run keeps one; the command prints each
 piece's time).
+
+**With it: `harness --help` in the order of a migration** (the same day). It listed the
+commands in the order they were written, in the harness's own words ("Reconcile
+migration/plan.toml against the facts", "Ledger state queries", lines that named design
+documents and ran off the window). Now: one plain line a command, from `doctor` to
+`export`, then the rest; a closing paragraph with the four exit statuses; no line wider
+than 100 columns; a test holds the order against the binary's own list, so a command
+added later cannot be forgotten. Each command's own `--help` keeps every word it had,
+after the new line. *Found on the way:* in clap, one option with a long help turns the
+whole page to the long layout, so the two global options' long texts are added to each
+command below the top (`cli_command`), not written on the top struct. The refusal for
+stale facts now says "3 files have changed since the scan (edited, added or removed)":
+since the folder rule, an added file counts, and a removed one always did.

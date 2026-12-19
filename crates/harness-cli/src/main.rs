@@ -48,10 +48,10 @@ pub(crate) const EXIT_ORACLE_RED: u8 = harness_core::error::EXIT_RED;
     after_help = AFTER_HELP
 )]
 struct Cli {
-    /// Machine-readable events on stdout, one JSON object a line; the words for people go to stderr
+    /// Machine-readable events on stdout, one JSON object a line
     #[arg(long, global = true)]
     json: bool,
-    /// Trust the migration results already in this folder (made on another computer, or downloaded)
+    /// Trust the results already in this folder (made on another computer, or downloaded)
     #[arg(long, global = true)]
     adopt: bool,
     #[command(subcommand)]
@@ -525,7 +525,7 @@ enum Cmd {
         #[arg(long)]
         allow_unsandboxed: bool,
     },
-    /// Build the all-C program and the one with your Rust in it, to run your own tests on both
+    /// Build the all-C program and the one with your Rust in it, for your own tests
     ///
     /// Build two programs into a folder of yours, so you can run your
     /// project's own tests on the Rust: the all-C program (c/<name>) and the
@@ -1441,9 +1441,9 @@ fn facts_stale(ctx: &TargetContext, stale: usize) -> Error {
         hint: format!(
             "{}; run `{}` first",
             if stale == 1 {
-                "1 file changed or was added since the scan".to_string()
+                "1 file has changed since the scan (edited, added or removed)".to_string()
             } else {
-                format!("{stale} files changed or were added since the scan")
+                format!("{stale} files have changed since the scan (edited, added or removed)")
             },
             hint(ctx, "scan")
         ),

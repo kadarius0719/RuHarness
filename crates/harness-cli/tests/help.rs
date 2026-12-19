@@ -34,10 +34,8 @@ const ORDER: &[&str] = &[
 /// Words a newcomer cannot know, kept out of the command list.
 const INTERNAL: &[&str] = &["docs/", "ledger", "oracle", "facts.jsonl", "plan.toml"];
 
-/// The widest line of the list. `build`'s line, as decided, is 103 wide: the
-/// one line let past it, until its words are shortened.
+/// The widest line of the page: it fits a window of 100 columns.
 const WIDTH: usize = 100;
-const WIDER: &[&str] = &["build"];
 
 fn help(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_harness"))
@@ -74,11 +72,10 @@ fn the_command_list_is_in_the_order_of_a_migration_one_plain_line_each() {
     // Every command the binary has, in exactly this order: the list is
     // clap's own, so a command missing from ORDER shows up here.
     assert_eq!(names, ORDER, "{text}");
-    for (line, name) in lines.iter().zip(&names) {
-        assert!(
-            line.chars().count() <= WIDTH || WIDER.contains(name),
-            "wider than {WIDTH}: {line}"
-        );
+    for line in text.lines() {
+        assert!(line.chars().count() <= WIDTH, "wider than {WIDTH}: {line}");
+    }
+    for line in &lines {
         for word in INTERNAL {
             assert!(!line.contains(word), "{word:?} in: {line}");
         }
