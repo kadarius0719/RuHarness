@@ -5,14 +5,14 @@
 //!
 //! [`draw`] draws a [`Start`], a plain description the caller fills from its
 //! own state; it knows nothing of the app. The caller counts
-//! [`Start::frame`] up on a timer for the motion (the title's shine in
-//! frames 1 to 12, the crab's claws, the pulse of the action and of the
-//! piece in hand).
+//! [`Start::frame`] up on a timer for the motion (the title lighting up
+//! from left to right in frames 0 to 12, the crab's claws, the pulse of the
+//! action and of the piece in hand).
 //!
 //! Colour is a state only, and there is one accent on the screen: the
-//! action when there is one, else the piece in hand (the title's shine
-//! passes over the title once, in frames 1 to 12). Nothing dims or blinks:
-//! the "dim" lines are drawn in the muted role.
+//! action when there is one, else the piece in hand. The title's reveal
+//! uses no colour: bold left of its front, muted right of it. Nothing dims
+//! or blinks: the "dim" lines are drawn in the muted role.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -33,7 +33,8 @@ pub const FULL_WIDTH: u16 = 64;
 /// The shortest window that has the big letters and the crab; shorter,
 /// the compact form.
 pub const FULL_HEIGHT: u16 = 22;
-/// The frames the title's shine takes to cross it, from frame 1.
+/// The frames the title takes to light up, from frame 0 (all muted) to
+/// this one (all bold, and so from then on).
 pub const SHINE_FRAMES: u32 = 12;
 /// Pieces drawn one cell each, on one row; more, rows of this many.
 pub const CELLS_PER_ROW: usize = 60;
@@ -209,8 +210,8 @@ struct Seg {
 struct Line {
     segs: Vec<Seg>,
     keep: u8,
-    /// The title's columns, where the shine passes.
-    shine: Option<(u16, u16)>,
+    /// The title's columns, where the reveal passes.
+    reveal: Option<(u16, u16)>,
 }
 
 impl Line {
@@ -338,6 +339,8 @@ pub fn draw(start: &Start, area: Rect, buf: &mut Buffer) {
         return;
     }
     let f = if start.motion { start.frame } else { 0 };
+    // How far the title has lit up: `None` once it is whole.
+    let lit = (start.motion && start.frame < SHINE_FRAMES).then_some(start.frame);
     let (w, h) = (area.width, area.height);
     let mut lines = if w >= FULL_WIDTH && h >= FULL_HEIGHT {
         full(start, w, f)
@@ -353,10 +356,10 @@ pub fn draw(start: &Start, area: Rect, buf: &mut Buffer) {
     fit(&mut lines, usize::from(slots));
     let top = (slots - lines.len() as u16) / 2;
     for (i, line) in lines.iter().enumerate() {
-        put(buf, area, top + i as u16, line, f);
+        put(buf, area, top + i as u16, line, lit);
     }
     if let Some(keys) = keys {
-        put(buf, area, h - 1, &keys, f);
+        put(buf, area, h - 1, &keys, None);
     }
 }
 
@@ -377,9 +380,11 @@ fn fit(lines: &mut Vec<Line>, slots: usize) {
     }
 }
 
-/// `line` on row `y` of `area`, cut at the area's right edge; the title's
-/// shine on it in frames 1 to [`SHINE_FRAMES`].
-fn put(buf: &mut Buffer, area: Rect, y: u16, line: &Line, f: u32) {
+/// `line` on row `y` of `area`, cut at the area's right edge. On the
+/// title while it lights up (`lit`: the frame, below [`SHINE_FRAMES`]),
+/// the columns from the front on are muted, not bold: the front moves from
+/// the title's left edge in frame 0 to its right edge.
+fn put(buf: &mut Buffer, area: Rect, y: u16, line: &Line, lit: Option<u32>) {
     for seg in &line.segs {
         if seg.x >= area.width {
             continue;
@@ -387,16 +392,12 @@ fn put(buf: &mut Buffer, area: Rect, y: u16, line: &Line, f: u32) {
         let room = usize::from(area.width - seg.x);
         buf.set_stringn(area.x + seg.x, area.y + y, &seg.text, room, seg.style);
     }
-    if let (Some((x, tw)), 1..=SHINE_FRAMES) = (line.shine, f) {
-        // Three columns wide, from the title's left edge in frame 1 to its
-        // right edge in the last.
-        let band =
-            i64::from(x) - 2 + (i64::from(f) - 1) * i64::from(tw) / i64::from(SHINE_FRAMES - 1);
-        for c in band..band + 3 {
-            if c >= i64::from(x) && c < i64::from(x) + i64::from(tw) && c < i64::from(area.width) {
-                let c = c as u16;
-                buf[(area.x + c, area.y + y)].set_style(style(Role::Accent));
-            }
+    if let (Some((x, tw)), Some(f)) = (line.reveal, lit) {
+        let front = u32::from(x) + u32::from(tw) * f / SHINE_FRAMES;
+        let end = (u32::from(x) + u32::from(tw)).min(u32::from(area.width));
+        let dark = style(Role::Muted).remove_modifier(Modifier::BOLD);
+        for c in front..end {
+            buf[(area.x + c as u16, area.y + y)].set_style(dark);
         }
     }
 }
@@ -500,7 +501,7 @@ fn title(s: &Start, w: u16) -> Vec<Line> {
             let (x, tw) = (centre(&top, w), width(&top));
             for row in [top, bottom] {
                 let mut line = Line::new(keep::MUST).at(x, row, heading);
-                line.shine = Some((x, tw));
+                line.reveal = Some((x, tw));
                 out.push(line);
             }
         }
@@ -508,7 +509,7 @@ fn title(s: &Start, w: u16) -> Vec<Line> {
             let text = cut(name, w);
             let (x, tw) = (centre(&text, w), width(&text));
             let mut line = Line::new(keep::MUST).at(x, text, heading);
-            line.shine = Some((x, tw));
+            line.reveal = Some((x, tw));
             out.push(line);
         }
     }

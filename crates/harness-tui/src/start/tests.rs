@@ -100,9 +100,8 @@ const STATE_MARKS: [char; 7] = ['●', '✓', '✗', '⚠', '■', '▲', '█']
 /// as they apply to the start screen: nothing dims or blinks; every colour
 /// is a role's, with no background; a state colour is only on a state's
 /// mark (or the run that holds one: the rail between two done stations, a
-/// fact's value after its `✓`); at most one run in the accent, beside the
-/// title's shine (on the first two rows, in its frames).
-fn assert_colour_rules(name: &str, palette: Palette, buf: &Buffer, shine: bool) {
+/// fact's value after its `✓`); at most one run in the accent.
+fn assert_colour_rules(name: &str, palette: Palette, buf: &Buffer) {
     let theme = palette.theme.name();
     let roles: Vec<Color> = Role::ALL.iter().filter_map(|r| palette.fg(*r)).collect();
     let screen = text(buf);
@@ -122,11 +121,6 @@ fn assert_colour_rules(name: &str, palette: Palette, buf: &Buffer, shine: bool) 
     }
     let states = [Role::Good, Role::Bad, Role::Attention].map(|r| palette.fg(r));
     let accent = palette.fg(Role::Accent);
-    // The title: the first rows with words.
-    let first: Vec<u16> = (0..buf.area.height)
-        .filter(|y| !screen.lines().nth(usize::from(*y)).unwrap_or("").is_empty())
-        .take(2)
-        .collect();
     let mut accents = Vec::new();
     for y in 0..buf.area.height {
         for (x, fg, t) in runs(buf, y) {
@@ -139,7 +133,7 @@ fn assert_colour_rules(name: &str, palette: Palette, buf: &Buffer, shine: bool) 
                     "{name} ({theme}): row {y}: a state colour without a mark: {t:?}\n{screen}"
                 );
             }
-            if Some(fg) == accent && !(shine && first.contains(&y)) {
+            if Some(fg) == accent {
                 accents.push((x, y, t));
             }
         }
@@ -171,7 +165,7 @@ fn every_sample_keeps_the_colour_rules_at_three_sizes() {
             );
             for theme in [Theme::Dark, Theme::Light, Theme::Terminal, Theme::Mono] {
                 let buf = render_in(&start, w, h, Palette::of(theme));
-                assert_colour_rules(&format!("{name} {w}x{h}"), Palette::of(theme), &buf, false);
+                assert_colour_rules(&format!("{name} {w}x{h}"), Palette::of(theme), &buf);
             }
         }
     }
@@ -329,11 +323,11 @@ fn e_done() {
         .find(|l| l.contains(" Rust") && l.contains('━'))
         .unwrap();
     assert_eq!(last.matches('●').count(), 5, "{screen}");
-    assert_eq!(crab_centre(&screen), x_of(&screen, "write"));
+    assert_eq!(crab_centre(&screen), x_of(&screen, "written ✓"));
     assert!(screen.contains(&format!("{}   19 of 19 pieces in Rust", "■".repeat(19))));
     assert!(screen.contains("✓ 19 of 19, each checked against your C"));
     assert!(screen.contains("✓ 831 runs agree with the C"));
-    assert!(screen.contains("moved ✓") && screen.contains("written"));
+    assert!(screen.contains("moved ✓") && screen.contains("written ✓"));
     assert!(!screen.contains('▶'), "no action at the end");
 }
 
@@ -387,10 +381,21 @@ fn a_paused_crab_sleeps() {
     show("d. Paused, 80x24", &text(&render(&start, 80, 24)));
 }
 
-/// The motion: frame 1 has the shine on the title in the accent and the
-/// claws closed; frame 6 the shine further on; frame 0 and 13 none; the
-/// action and the piece in hand bold on even frames only; with no motion
-/// every frame draws as frame 0.
+/// The title's marks (its non-blank columns) on row `y`: (bold, not bold).
+fn bold_columns(buf: &Buffer, y: u16) -> (Vec<u16>, Vec<u16>) {
+    let row = text(buf).lines().nth(usize::from(y)).unwrap().to_string();
+    let first = (row.width() - row.trim_start().width()) as u16;
+    let last = row.width() as u16;
+    (first..last)
+        .filter(|x| buf[(*x, y)].symbol() != " ")
+        .partition(|x| buf[(*x, y)].modifier.contains(Modifier::BOLD))
+}
+
+/// The motion: the title lights up from left to right with no colour
+/// (frame 0 all muted, bold creeping in from the left, whole from
+/// [`SHINE_FRAMES`] on); the claws close on odd frames; the action and
+/// the piece in hand bold on even frames only; with no motion every frame
+/// draws as a resting one.
 #[test]
 fn the_frames_of_the_running_screen() {
     let start = samples::running();
@@ -406,41 +411,42 @@ fn the_frames_of_the_running_screen() {
         )
     };
     let accent = Theme::Dark.fg(Role::Accent).unwrap();
-    let title = y_of(&text(&frame(0, true)), "█▀▀");
-    let shine = |buf: &Buffer| -> Vec<u16> {
-        (title..title + 2)
-            .flat_map(|y| (0..80).map(move |x| (x, y)))
-            .filter(|(x, y)| buf[(*x, *y)].fg == accent)
-            .map(|(x, _)| x)
-            .collect()
-    };
-    let (f0, f1, f6, f13) = (
-        frame(0, true),
-        frame(1, true),
-        frame(6, true),
-        frame(13, true),
-    );
-    for (n, b) in [(0, &f0), (1, &f1), (6, &f6)] {
+    let muted = Theme::Dark.fg(Role::Muted).unwrap();
+    let rest = frame(SHINE_FRAMES, true);
+    let title = y_of(&text(&rest), "█▀▀");
+    let (f0, f1, f6) = (frame(0, true), frame(1, true), frame(6, true));
+    for (n, b) in [(0, &f0), (1, &f1), (6, &f6), (SHINE_FRAMES, &rest)] {
         show(&format!("d. Running, frame {n}"), &text(b));
-        assert_colour_rules(&format!("frame {n}"), Palette::of(Theme::Dark), b, true);
+        assert_colour_rules(&format!("frame {n}"), Palette::of(Theme::Dark), b);
+        let row = |b: &Buffer| text(b).lines().nth(usize::from(title)).map(str::to_string);
+        assert_eq!(row(b), row(&rest), "the same letters at every frame");
     }
-    assert!(shine(&f0).is_empty() && shine(&f13).is_empty());
-    let (s1, s6) = (shine(&f1), shine(&f6));
-    assert!(!s1.is_empty() && !s6.is_empty());
-    assert!(s1.iter().max() < s6.iter().min(), "{s1:?} then {s6:?}");
-    assert!(
-        s6.len() <= 6,
-        "two or three columns on each of the two rows"
-    );
+    for y in [title, title + 1] {
+        let (lit, dark) = bold_columns(&f0, y);
+        assert!(lit.is_empty() && !dark.is_empty(), "frame 0: all muted");
+        assert!(dark.iter().all(|x| f0[(*x, y)].fg == muted));
+        let (lit1, _) = bold_columns(&f1, y);
+        let (lit6, dark6) = bold_columns(&f6, y);
+        assert!(lit1.len() < lit6.len() && !dark6.is_empty());
+        assert!(lit6.iter().max() < dark6.iter().min(), "lit on the left");
+        let (lit, dark) = bold_columns(&rest, y);
+        assert!(dark.is_empty() && !lit.is_empty(), "lit whole at rest");
+        assert!(lit.iter().all(|x| rest[(*x, y)].fg == Color::Reset));
+        assert_eq!(bold_columns(&frame(40, true), y), (lit, dark));
+    }
     assert!(text(&f1).contains("(v)(o,,o)(v)"));
-    assert!(text(&f0).contains("(V)(o,,o)(V)"));
-    let screen = text(&f0);
+    assert!(text(&rest).contains("(V)(o,,o)(V)"));
+    let screen = text(&rest);
     let (cx, cy) = (x_of(&screen, "▣"), y_of(&screen, "▣"));
-    assert!(at(&f0, cx, cy).1.contains(Modifier::BOLD));
+    assert!(at(&rest, cx, cy).1.contains(Modifier::BOLD));
     assert!(!at(&f1, cx, cy).1.contains(Modifier::BOLD));
     assert_eq!(at(&f1, cx, cy).0, accent);
     for f in 0..40 {
-        assert_eq!(frame(f, false), f0, "frame {f} without motion");
+        assert_eq!(
+            frame(f, false),
+            rest,
+            "frame {f} without motion: resting, lit"
+        );
     }
     // The action pulses the same way.
     let a = samples::begin();
@@ -448,7 +454,7 @@ fn the_frames_of_the_running_screen() {
     let (x, y) = (x_of(&screen, "▶"), y_of(&screen, "▶"));
     let odd = render(
         &Start {
-            frame: 3,
+            frame: 13,
             ..a.clone()
         },
         80,
@@ -456,6 +462,48 @@ fn the_frames_of_the_running_screen() {
     );
     assert!(!odd[(x, y)].modifier.contains(Modifier::BOLD));
     assert_eq!(odd[(x, y)].fg, accent);
+}
+
+/// Sample c's title at frames 0, 6 and 12: which columns are bold.
+#[test]
+fn the_title_lights_up_from_left_to_right() {
+    let c = samples::before();
+    let rest = render(&c, 80, 24);
+    let title = y_of(&text(&rest), "█▀▀");
+    let mut out = String::new();
+    for f in [0, 6, SHINE_FRAMES] {
+        let buf = render(
+            &Start {
+                frame: f,
+                ..c.clone()
+            },
+            80,
+            24,
+        );
+        for y in [title, title + 1] {
+            let (lit, dark) = bold_columns(&buf, y);
+            let span = |v: &[u16]| match (v.first(), v.last()) {
+                (Some(a), Some(b)) => format!("{a}-{b}"),
+                _ => "none".to_string(),
+            };
+            out.push_str(&format!(
+                "frame {f}, row {}: bold {}, muted {}\n",
+                y - title + 1,
+                span(&lit),
+                span(&dark)
+            ));
+        }
+    }
+    show("c. the title lighting up (columns of its marks)", &out);
+    assert!(out.contains("frame 0, row 1: bold none"), "{out}");
+    assert!(
+        out.contains("frame 12, row 1: bold 29-49, muted none"),
+        "{out}"
+    );
+    assert!(
+        out.contains("frame 6, row 1: bold 29-37, muted 39-49"),
+        "{out}"
+    );
 }
 
 /// With an action on screen, the piece in hand gives up the accent: one
@@ -471,7 +519,7 @@ fn one_accent_when_there_is_an_action_and_a_piece_in_hand() {
     let (cx, cy) = (x_of(&screen, "▣"), y_of(&screen, "▣"));
     assert_eq!(at(&buf, cx, cy).0, Color::Reset);
     assert!(at(&buf, cx, cy).1.contains(Modifier::BOLD));
-    assert_colour_rules("action and hand", Palette::of(Theme::Dark), &buf, false);
+    assert_colour_rules("action and hand", Palette::of(Theme::Dark), &buf);
 }
 
 /// Narrower than 64 or shorter than 22: the compact form, with no big

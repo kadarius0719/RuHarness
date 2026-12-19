@@ -1,7 +1,7 @@
 //! The six states the start screen will have, with the words the screen
 //! will say, and the extra cases the tests draw.
 
-use crate::start::{Cell, Mood, Row, Start, State, Station, StationState};
+use crate::start::{Cell, Mood, Row, Start, State, Station, StationState, SHINE_FRAMES};
 
 fn s(t: &str) -> String {
     t.to_string()
@@ -45,7 +45,7 @@ fn stations(states: [StationState; 5]) -> [Station; 5] {
 
 use StationState::{Ahead, Done, Here, Trouble};
 
-/// a. Begin.
+/// a. Begin. Every sample rests: its title lit (frame [`SHINE_FRAMES`]).
 pub(super) fn begin() -> Start {
     Start {
         name: None,
@@ -76,7 +76,7 @@ pub(super) fn begin() -> Start {
         action: Some(s("press Space to begin")),
         note: None,
         keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
-        frame: 0,
+        frame: SHINE_FRAMES,
         motion: true,
     }
 }
@@ -153,7 +153,7 @@ pub(super) fn before() -> Start {
             ("?", "help"),
             ("q", "quit"),
         ]),
-        frame: 0,
+        frame: SHINE_FRAMES,
         motion: true,
     }
 }
@@ -186,7 +186,7 @@ pub(super) fn running() -> Start {
             ("d", "watch every step"),
             ("q", "quit"),
         ]),
-        frame: 0,
+        frame: SHINE_FRAMES,
         motion: true,
     }
 }
@@ -198,7 +198,7 @@ pub(super) fn done() -> Start {
     st[2].label[0] = s("moved");
     st[3].state = Done;
     st[4].state = Done;
-    st[4].label[1] = s("written");
+    st[4].label = [s("written"), String::new()];
     Start {
         name: Some(s("cmark")),
         under: s("is in Rust ✓"),
@@ -234,7 +234,7 @@ pub(super) fn done() -> Start {
             ("?", "help"),
             ("q", "quit"),
         ]),
-        frame: 0,
+        frame: SHINE_FRAMES,
         motion: true,
     }
 }
@@ -291,9 +291,14 @@ pub(super) fn many(n: usize) -> Start {
         .collect::<Vec<_>>();
     let count = |c: Cell| cells.iter().filter(|x| **x == c).count();
     let line = format!(
-        "{} in Rust · {} needs you · {} to go",
+        "{} in Rust · {} {} you · {} to go",
         count(Cell::Done),
         count(Cell::NeedsYou),
+        if count(Cell::NeedsYou) == 1 {
+            "needs"
+        } else {
+            "need"
+        },
         n - count(Cell::Done) - count(Cell::NeedsYou)
     );
     Start {
