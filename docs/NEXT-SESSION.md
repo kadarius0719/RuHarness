@@ -30,7 +30,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   how many planted bugs its test program caught; a one-way real-inputs check reads "one
   way"; an accepted piece built once per check, several at a time; the view's tests in
   files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q10`): core 421, llm 348, oracle 664, cli 221, tui 924, mcp 99.
+- Tests on main (gate `q11`): core 422, llm 348, oracle 665, cli 221, tui 924, mcp 99.
 
 ## Next, in order
 
@@ -42,9 +42,10 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    one rule in harness-core for which pieces a run takes and each one's step, `plan`'s
    closing line made from it, the run going on past a piece not moved, then the real-inputs
    check and the export. Mine after it: the README; `harness --help` in the journey's order.
-3. **Tests remove the folders they make** (`DECISIONS.md`). Done for cli's and oracle's
-   integration tests; AT AN OPUS BUILDER for the cockpit's tests and the other crates (a
-   list per test thread in harness-core; no crate loosens `forbid(unsafe_code)` for it).
+3. **Tests remove the folders they make**: DONE, on main (`harness_core::test_folders`, a
+   list per test thread; a failed test keeps its folders and names them). Left: three
+   sites in `view.rs`/`view/tests/` that remove by hand; `three_screens_in_four_themes`
+   fails by time under load (a dialog's "· or click" appears after a second).
 4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
    program's C files compiled several at a time (a test program's check at piece 150: 50 s
    to 35 s). Disk, measured 2026-12-18: every piece's library carries Rust's standard
@@ -54,8 +55,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`).
 6. Small, AT AN OPUS BUILDER: a folder project's new C file counted by one rule, on the
-   command line as in the cockpit. Mine, one line: two `driver_gen` tests in harness-llm
-   share the fixture name `pf-driver-files` and fail together when they meet.
+   command line as in the cockpit.
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
