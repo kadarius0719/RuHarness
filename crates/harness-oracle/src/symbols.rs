@@ -796,6 +796,10 @@ pub(crate) fn baseline_table(ctx: &SymbolCtx<'_>, panic_abort: bool) -> Result<B
         &dir.join(crate::unit_crate::BASELINE_CACHE),
         text.as_bytes(),
     )?;
+    // The cache is all a later check reads: the build (a staticlib of the
+    // standard library, 16 MB) goes. It would serve only a rebuild after
+    // the cache file itself was lost; a new toolchain builds anew anyway.
+    std::fs::remove_dir_all(&target_dir).map_err(|e| Error::io(&target_dir, e))?;
     Ok(baseline)
 }
 
@@ -1487,6 +1491,9 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
         assert!(text.starts_with(&format!("{CACHE_HEADER}\n{}\n", ctx.rustc_version)));
         // The availability marker is persisted for the next reader.
         assert!(text.lines().any(|l| l == "A 1" || l == "A 0"), "{text}");
+        // Only the cache is kept: the baseline's build is gone.
+        let target = cache.with_file_name("target");
+        assert!(!target.exists(), "{} kept", target.display());
 
         // Proof of a cache read: a marker appended to the file shows up.
         std::fs::write(&cache, format!("{text}S cache_marker_symbol\n")).expect("edit cache");
@@ -1499,6 +1506,10 @@ katajainen_rs-d4e5.katajainen_rs.cgu.1.rcgu.o:\n\
         let third = baseline_table(&ctx, false).expect("rebuild");
         assert_eq!(third, first);
         assert!(!third.symbols.defines("cache_marker_symbol"));
+        assert!(!target.exists(), "the rebuild's build is gone too");
+        // Without its cache file the baseline is built again, the same.
+        std::fs::remove_file(&cache).expect("rm cache");
+        assert_eq!(baseline_table(&ctx, false).expect("rebuilt"), first);
     }
 
     #[test]
