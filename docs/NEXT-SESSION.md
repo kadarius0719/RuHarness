@@ -51,14 +51,14 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    plain waste fixed, the trade-offs brought back with prices; then the real-inputs check
    and the export taking the kept all-C program. NOT STARTED: at 3,000 files `project map`
    takes 550 s and `project accept` 837 s. A real program: a download (asked).
-5. **Structure** (review, section 6), left: typed messages for the three lines the cockpit
-   matches; advice chosen by searching an error's words (`view.rs`).
+5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
+   chosen by searching an error's words (`view.rs`).
 6. Small. In gate `q10`: the plan run's lines say "run one way only"; features stated after
    a one-way check read "more ways" and Space checks again. AT AN OPUS BUILDER: a folder
    project's new C file counted by one rule, on the command line as in the cockpit.
 
-Left alone on purpose (the review says why): checking pieces side by side, splitting
-`migrate.rs` (8,100 of its 11,169 lines are tests), a general clean-up command, Linux.
+Left alone on purpose (the review says why): pieces checked side by side, splitting
+`migrate.rs` (mostly tests), a general clean-up command, Linux.
 
 ## Waiting on the person
 
@@ -95,9 +95,8 @@ Left alone on purpose (the review says why): checking pieces side by side, split
    result may be ignored.
 3. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
    before it (values the caller allocated): not looked into.
-4. 2026-12-17. "Run the plan?" says no cost can be told in advance: it could name the
-   chat's model and what the pieces already done cost each. And: a planted bug that never
-   ends costs 20 s (its limit, 10 s, paid twice; the test program runs in 0.15 s).
+4. 2026-12-17. "Run the plan?" could name the chat's model and what the pieces done cost
+   each. A planted bug that never ends costs 20 s (a 10 s limit paid twice): `DECISIONS.md`.
 5. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted (by key words only);
    most useful to a stranger, not built: the card says how much `unsafe` the Rust holds.
 6. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
