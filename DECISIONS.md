@@ -7413,5 +7413,31 @@ screen, their plain closing sentence and their "is it worth it" question are wha
 worth taking. An outside assessment of ours against theirs was asked of a Fable agent the
 same day (`docs/reviews/2026-12-18-ours-against-rust-anything.md`).
 
+**The outside assessment came back the same day**
+(`docs/reviews/2026-12-18-ours-against-rust-anything.md`, a Fable reader who was not told
+what the session thinks). Its verdict: not the same wheel. Rust Anything is wide (twelve
+languages, centred on JavaScript and Python) and far ahead on everything that makes a tool
+reach people: 17,454 stars 33 days after it was made, an install line, a licence, three
+operating systems, a page per idea. For C it takes only functions that pass numbers, text
+and byte buffers, and refuses any other pointer in these words: "ownership must be
+designed". Ours does the part they leave out (whole C files with pointers, memory and
+files, the program kept linked at every step, a test program that is itself tested), for a
+narrow reader, with no known users, no licence text and no proof beyond 33 files. Checked
+by the session in their source and the repository's own figures: the star, fork and
+creation figures of both, the C module's first comment and its refusal of pointers. One
+sentence of it is too strong: "nobody but the owner may lawfully use ours" (the README and
+`Cargo.toml` name MIT OR Apache-2.0; what is missing is the two licence texts).
+
+What it changes in the order of work: (1) the next proof is a C program of a hundred files
+or more, with one status page that says what was run and what never was (a download:
+asked, still not answered); (2) no new surface in the cockpit beyond the start screen,
+which the person asked for and which adds no new act; (3) five things worth borrowing:
+a writer that is any command reading the request on standard input (it answers "who
+writes the Rust" without the cockpit calling a provider), a first five minutes with no
+model that shows the judge passing a right Rust and catching a wrong one, the answer
+before the work (the before-you-start card, with "leave this in C" when that is the
+answer), inputs at the last check that no request ever showed, and running the C twice to
+blank what differs instead of skipping an input; (4) the licence texts and Linux.
+
 **Revisit when** the first person other than the owner has used the start screen from a
 folder they brought: where they stopped is what the next version fixes.

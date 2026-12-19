@@ -61,13 +61,12 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
 
 ## Waiting on the person
 
-- **Asked 2026-12-16, not answered:** add the two licence texts `Cargo.toml` names (MIT and
-  Apache-2.0)? Say "macOS only, for now" in the README? May I delete a builder's build folder
-  once its work is merged, and the leftovers (this checkout's `target/debug-old-2026-12-16`,
-  72 GB, and `target/tmp`, 23 GB; the tests' folders in the system's temporary folder, 47 GB,
-  named `harness-*` and `ruharness-*`)? DO NONE OF IT BEFORE THEY ANSWER.
-- **Asked 2026-12-16, not answered:** may zstd be downloaded for the scaling run (about 130
-  C files, plain `make`), into `~/code/ruharness-test-downloads/` only?
+- **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
+  texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
+  "macOS only, for now" in the README? Delete a builder's build folder once merged, and the
+  leftovers (this checkout's `target/debug-old-2026-12-16`, 72 GB, `target/tmp`, 23 GB; the
+  tests' `harness-*` and `ruharness-*` folders in the system's temporary folder, 47 GB)?
+  May zstd (about 130 C files) be downloaded into `~/code/ruharness-test-downloads/`?
 - **THE START SCREEN, asked for 2026-12-18** ("build the start screen and the before you
   start card", "fun … like I am going into a game"; they like Rustify's one screen and keep
   the TUI for power users). One screen, four states: begin (check this computer, read the
@@ -76,10 +75,11 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
   is today's cockpit. The drawing is AT AN OPUS BUILDER (`src/start.rs`, new files only);
   the wiring waits for the `harness run` builder's one rule. Asked twice, not answered, do
   not build: may the cockpit call a model provider itself when the chat is off.
-- **Asked 2026-12-18, at a Fable agent at their word:** an honest assessment against Rust
-  Anything and Rustify, `docs/reviews/2026-12-18-ours-against-rust-anything.md` when done.
-- **Not asked yet:** "Find risky patterns" off the menu or on the piece's card? The README's
-  animation on GitHub (never checked). The PHP trial's image (1.53 GB): theirs to remove.
+- **The assessment against Rust Anything and Rustify** (they asked, 2026-12-18; a Fable
+  reader): `docs/reviews/2026-12-18-ours-against-rust-anything.md`; `DECISIONS.md`'s last
+  entry says what it changes (a larger program, five things to borrow, the licence).
+- **Not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub
+  (never checked). The PHP trial's image (1.53 GB): theirs to remove.
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
   never while a run is live): pull and reinstall; Speed with the hard input; "Make it
   faster" on `u-scanners`; wrong-use scenarios through the chat; then `u-main`, real inputs,
