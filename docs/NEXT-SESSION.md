@@ -30,15 +30,17 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   how many planted bugs its test program caught; a one-way real-inputs check reads "one
   way"; an accepted piece built once per check, several at a time; the view's tests in
   files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q14`): core 428, llm 350, oracle 666, cli 226, tui 971, mcp 99.
+- Tests on main (gate `q15`): core 428, llm 350, oracle 666, cli 228, tui 973, mcp 99.
 
 ## Next, in order
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
 2. **`harness run`: the whole plan from one command.** ON MAIN (`DECISIONS.md`, last
-   entry: what stops a run, and where it differs from the cockpit's run on purpose). IN
-   GATE `q15`: `harness --help` in the order of a migration, one plain line a command.
+   entry: what stops a run, and where it differs from the cockpit's run on purpose), with
+   `harness --help` in the order of a migration. AT AN OPUS BUILDER: `harness demo`, a
+   first minute with no model (a wrong Rust caught, a right one accepted, a small program
+   whole in Rust); mine after it: the README's five-minute path, the decisions entry.
    The guide's Steps 2.1-2.4 and 12.2-12.21 were run for real that day and made exact;
    three boxes not run (near lines 2414, 3817, 4358) still show an old `gen-driver` line,
    and `docs/TUTORIAL.md`'s table of commands (near line 404) has the old order.
@@ -58,9 +60,8 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
    `source_dir` outside the target never walked.
 7. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, the entry before last: the
    design, then what was built). ON MAIN, all of it: the cockpit opens on it,
-   `--steps` opens on every step. IN GATE `q15`: the program choice names the file that
-   holds `main`. Left: the README's pictures show the detail view only; the topic pages
-   were not read again for it.
+   `--steps` opens on every step. Left: the README's pictures show the detail view
+   only; the topic pages were not read again for it.
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
