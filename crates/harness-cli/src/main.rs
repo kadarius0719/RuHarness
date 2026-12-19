@@ -1381,6 +1381,9 @@ fn scan_against_map(ctx: &TargetContext, facts: &Facts) {
     let Ok(Some(built)) = planner::built_symbols(&ctx.root) else {
         return;
     };
+    // A function a header defines and the build compiles into one C file
+    // is that file's (planner::header_functions).
+    let placed = planner::header_functions(facts, &built.functions);
     for file in &facts.files {
         let Some(made) = built.functions.get(&file.path) else {
             continue;
@@ -1390,6 +1393,12 @@ fn scan_against_map(ctx: &TargetContext, facts: &Facts) {
             .iter()
             .filter(|s| s.kind == "function" && s.file == file.path && s.visibility == "public")
             .map(|s| s.name.clone())
+            .chain(
+                placed
+                    .iter()
+                    .filter(|p| p.file == file.path)
+                    .map(|p| p.name.clone()),
+            )
             .collect();
         let missing = planner::not_scanned(&scanned, made);
         if missing.is_empty() {
@@ -1635,27 +1644,36 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     if stale > 0 {
         return Err(facts_stale(ctx, stale).into());
     }
-    let mut computed = planner::compute_units_in(ctx, &facts)?;
     // The compiler has the last word on a unit's functions when it clearly
     // agrees with the scan: the project map (under the project root, which
     // `ctx.root` is for a mapped tool too) says what each file's object
     // defines. No map: plan from the scan alone, silently.
     // It is the authority on the names of a unit's exported variables too,
-    // and on what a unit's objects need that other units define.
-    match planner::built_symbols(&ctx.root) {
-        Ok(Some(built)) => {
-            planner::keep_built(&mut computed, &built.functions);
-            planner::keep_built_variables(&mut computed, &built.variables, &facts);
-            planner::keep_needed(&mut computed, &built);
-        }
-        Ok(None) => {}
+    // on what a unit's objects need that other units define, and on which C
+    // file compiles the functions a header defines.
+    let built = match planner::built_symbols(&ctx.root) {
+        Ok(built) => built,
         Err(why) => {
             let _ = writeln!(
                 std::io::stderr(),
                 "harness: {}; planning from the scan alone",
                 report::terminal_safe(&why)
             );
+            None
         }
+    };
+    let mut computed = match &built {
+        Some(built) => {
+            let placed = planner::header_functions(&facts, &built.functions);
+            let planning = planner::placing_header_functions(&facts, &placed);
+            planner::compute_units_in(ctx, &planning)?
+        }
+        None => planner::compute_units_in(ctx, &facts)?,
+    };
+    if let Some(built) = &built {
+        planner::keep_built(&mut computed, &built.functions);
+        planner::keep_built_variables(&mut computed, &built.variables, &facts);
+        planner::keep_needed(&mut computed, built);
     }
     let plan_path = ledger.plan_path();
     let existing_text = if plan_path.exists() {

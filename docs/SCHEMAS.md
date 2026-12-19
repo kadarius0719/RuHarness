@@ -87,6 +87,17 @@ Records (sorted by the per-kind keys, kinds in this order: `file`, `symbol`, `re
   name (libc/externals).
 - Known gap (recorded): calls through function pointers are invisible to the C
   frontend (M2 detector material).
+- Two C shapes read since 2026-12-19 (the zstd run; the record kinds and fields are
+  unchanged, and every committed target's facts come out byte for byte as before): a
+  definition the parser never closed — its body holds an `#if` and an `#else` that each open
+  a brace, so a parser reading both never ends it and leaves the head in a parse error — is a
+  `function` record when its head is whole (its return type, a name that is no keyword, a
+  parameter list) and its body closes when only the first branch of every `#if` group is
+  read; `span` runs to that closing brace, and the probe never puts a note in it. A macro
+  call written at file scope on the line above a head (`HUF_DGEN(fn)`, then `size_t f(…)`)
+  is no part of the head: `signature` and `span` start at the head's own first word when a
+  line break follows the call and that word is a type or storage keyword or a `…_t` name
+  (a macro that is the return type, `CJSON_PUBLIC(int) f(…)`, stays in it).
 - `symbol.kind`: `function`, or `global` (2026-12-08, the cmark run: `buffer.c`'s
   `cmark_strbuf__initbuf`, used by seven other files through a header macro). A `global`
   record is a file-scope variable DEFINITION with external linkage in a `.c` file:
@@ -181,6 +192,21 @@ replaces = ["src/zopfli/katajainen.c"]
   linker, a compiled object or the names a model writes its `extern` and `#[no_mangle]`
   from asks `Unit::link_name` / `Unit::link_symbols` ("Renamed functions" under "What the
   Rust may call").
+- **Functions a header defines and the build compiles into one C file (2026-12-19).** zstd's
+  `xxhash.c` is three lines: it defines `XXH_IMPLEMENTATION` and includes `xxhash.h`, where
+  the definitions are (and `-DXXH_NAMESPACE=ZSTD_` renames them `ZSTD_XXH32`…). The scan
+  records them under the header, which no compile builds on its own, so no piece held them.
+  With a project map, before the units are cut, `planner::header_functions` gives such a
+  function to the C file whose object defines it: a public function the scan found in a header
+  of the file's include closure, when the object defines its name, or, for the names the
+  file's own functions and those do not explain, when exactly one prefix puts it there and the
+  whole object is then explained as `harness scan`'s check reads it ("What the scan missed").
+  A header function two C files would take is nobody's. The plan then reads the facts with
+  each such function (and the calls it makes) under that C file
+  (`planner::placing_header_functions`): the file is cut into a piece holding them, with their
+  header signatures as `interface` and the rename in `link_names` as above, and the pieces
+  calling them depend on it. `facts.jsonl` itself is not changed: the definition stays the
+  header's record.
 - **Exported variables (2026-12-08).** `symbols` and `interface` are functions only. A
   unit's `variables` / `variable_interface` are written and reconciled with them: the
   scan's `global` records in the unit's files; with a project map whose record holds
@@ -4496,7 +4522,9 @@ refuses anything, writes anything or changes an exit code.
 **`harness scan`.** When the project map (`migration/map/project-map.json`) holds a scanned
 file — compiled `"ok"`, its size unchanged since (`harness_core::planner::built_symbols`, the
 plan's own read) — the external functions its object defines are compared with the external
-functions the scan found in it. Each name the compiler made and the scan did not find is a
+functions the scan found in it and those a header defines that the plan gives it ("Functions a
+header defines and the build compiles into one C file", 2026-12-19). Each name the compiler
+made and the scan did not find is a
 gap (`harness_core::planner::not_scanned`), unless one prefix the build puts in front of the
 scanned names explains them all, as the plan reads such a rename. One line per file with a gap,
 in the facts' file order, after the summary line:

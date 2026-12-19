@@ -72,7 +72,7 @@ In the cockpit, the start screen does the map for you: on a folder with no `harn
 
 ## When the scan and the compiler disagree
 
-The map compiles every file, so it knows which functions each one really defines: `harness scan` says `scan: test.c: the compiler made 1 function the scan did not find: main — code in it will not get a piece` when the scanner could not read how a function is written (usually a macro around its name), and `plan` and `state status` say `no piece holds the program's start` when that function is the program's `main`. These are gaps in how the harness reads C, not mistakes in your code: the other pieces can still move, but report the line with the function's first lines (or write that head plainly, without the macro) so the program can be finished.
+The map compiles every file, so it knows which functions each one really defines: `harness scan` says `scan: test.c: the compiler made 1 function the scan did not find: main — code in it will not get a piece` when the scanner could not read how a function is written (usually a macro around its name), and `plan` and `state status` say `no piece holds the program's start` when that function is the program's `main`. These are gaps in how the harness reads C, not mistakes in your code: the other pieces can still move, but report the line with the function's first lines (or write that head plainly, without the macro) so the program can be finished. A function written in a header that one C file compiles (zstd's `xxhash.c` is only `#define XXH_IMPLEMENTATION` and `#include "xxhash.h"`) belongs to that file's piece, under the name the build gives it (`ZSTD_XXH64` when `-DXXH_NAMESPACE=ZSTD_` renames `XXH64`).
 
 ## Try it
 

@@ -305,6 +305,162 @@ pub fn not_scanned(scanned: &[String], built: &BTreeSet<String>) -> Vec<String> 
     missing
 }
 
+/// A function written in a header that the build compiles into one C file
+/// ([`header_functions`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HeaderFunction {
+    /// The C file whose object defines it.
+    pub file: String,
+    /// The header the scan found its definition in.
+    pub header: String,
+    /// Its name in the source (the scan's).
+    pub name: String,
+    /// Its name in the build: the source name, or one prefix and it.
+    pub built: String,
+}
+
+/// The functions written in headers that the build compiles into a C file
+/// of its own (zstd's xxhash.c, the run of 2026-12-19: three lines that
+/// define `XXH_IMPLEMENTATION` and include xxhash.h, whose public functions
+/// the build names `ZSTD_XXH32`… under `-DXXH_NAMESPACE=ZSTD_`). The scan
+/// records them under the header, which no compile builds on its own, so no
+/// piece held them and the pieces calling them could never be tested.
+///
+/// For each compiled C file `F` (`built`, as [`keep_built`] takes it), with
+/// `D` the functions its object defines and `own` the public functions the
+/// scan found in `F`: a public function the scan found in a header of `F`'s
+/// include closure is `F`'s when `D` holds its name, or, for the names `D`
+/// holds that neither `own` nor those explain, when exactly one prefix `P`
+/// puts it in `D` as `P` + its name and the whole of `D` is then explained
+/// as [`not_scanned`] reads it (one prefix for the file, as
+/// [`prefix_rename`]). A header function more than one C file would take is
+/// nobody's: two objects defining one name is a build this cannot tell
+/// apart. Sorted by file, then name; empty with no map.
+pub fn header_functions(
+    facts: &Facts,
+    built: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<HeaderFunction> {
+    let mut found: Vec<HeaderFunction> = Vec::new();
+    for file in facts.files.iter().filter(|f| !is_header(&f.path)) {
+        let Some(defined) = built.get(&file.path) else {
+            continue;
+        };
+        let own: Vec<String> = facts
+            .symbols
+            .iter()
+            .filter(|s| s.is_function() && s.visibility == "public" && s.file == file.path)
+            .map(|s| s.name.clone())
+            .collect();
+        let missing = not_scanned(&own, defined);
+        if missing.is_empty() {
+            continue;
+        }
+        // Each public header function of the closure, by name: the first
+        // header (in the closure's order) that defines it.
+        let headers: BTreeSet<String> = facts
+            .include_closure(std::slice::from_ref(&file.path))
+            .into_iter()
+            .filter(|h| is_header(h))
+            .collect();
+        let mut in_headers: BTreeMap<&str, &str> = BTreeMap::new();
+        for s in &facts.symbols {
+            if s.is_function()
+                && s.visibility == "public"
+                && headers.contains(&s.file)
+                && !own.contains(&s.name)
+            {
+                in_headers.entry(s.name.as_str()).or_insert(s.file.as_str());
+            }
+        }
+        let direct: BTreeSet<&str> = in_headers
+            .keys()
+            .copied()
+            .filter(|h| defined.contains(*h))
+            .collect();
+        let mut taken: BTreeMap<&str, String> =
+            direct.iter().map(|h| (*h, h.to_string())).collect();
+        let rest: Vec<&String> = missing
+            .iter()
+            .filter(|m| !direct.contains(m.as_str()))
+            .collect();
+        if !rest.is_empty() {
+            let prefixes: BTreeSet<&str> = rest
+                .iter()
+                .flat_map(|m| {
+                    in_headers
+                        .keys()
+                        .filter_map(move |h| m.strip_suffix(*h).filter(|p| !p.is_empty()))
+                })
+                .collect();
+            let fits: Vec<BTreeMap<&str, String>> = prefixes
+                .into_iter()
+                .filter_map(|p| {
+                    let renamed: BTreeMap<&str, String> = in_headers
+                        .keys()
+                        .filter(|h| !direct.contains(*h))
+                        .map(|h| (*h, format!("{p}{h}")))
+                        .filter(|(_, b)| defined.contains(b))
+                        .collect();
+                    let names: Vec<String> = own
+                        .iter()
+                        .cloned()
+                        .chain(direct.iter().map(|h| h.to_string()))
+                        .chain(renamed.keys().map(|h| h.to_string()))
+                        .collect();
+                    not_scanned(&names, defined).is_empty().then_some(renamed)
+                })
+                .collect();
+            if let [renamed] = fits.as_slice() {
+                taken.extend(renamed.iter().map(|(h, b)| (*h, b.clone())));
+            }
+        }
+        found.extend(taken.into_iter().map(|(name, built)| HeaderFunction {
+            file: file.path.clone(),
+            header: in_headers[name].to_string(),
+            name: name.to_string(),
+            built,
+        }));
+    }
+    // A header function two C files would take is nobody's.
+    let mut takers: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for f in &found {
+        *takers
+            .entry((f.header.clone(), f.name.clone()))
+            .or_insert(0) += 1;
+    }
+    found.retain(|f| takers[&(f.header.clone(), f.name.clone())] == 1);
+    found.sort();
+    found
+}
+
+/// `facts` as the planner reads them once [`header_functions`] has placed
+/// the header functions the build compiles into C files: each one's symbol
+/// record, and the calls it makes, under the C file whose object defines
+/// it, so the file is cut into a piece holding them and the pieces calling
+/// them depend on it. Only for planning: `facts.jsonl` keeps the source's
+/// own record (the definition is in the header).
+pub fn placing_header_functions(facts: &Facts, placed: &[HeaderFunction]) -> Facts {
+    let mut out = facts.clone();
+    if placed.is_empty() {
+        return out;
+    }
+    let to: BTreeMap<(&str, &str), &str> = placed
+        .iter()
+        .map(|p| ((p.header.as_str(), p.name.as_str()), p.file.as_str()))
+        .collect();
+    for s in &mut out.symbols {
+        if let Some(file) = to.get(&(s.file.as_str(), s.name.as_str())) {
+            s.file = file.to_string();
+        }
+    }
+    for r in &mut out.refs {
+        if let Some(file) = to.get(&(r.file.as_str(), r.from.as_str())) {
+            r.file = file.to_string();
+        }
+    }
+    out
+}
+
 /// The rename a build flag makes certain (lz4's `-DXXH_NAMESPACE=LZ4_`
 /// puts `LZ4_` in front of every xxhash function): source name to built
 /// name, for the renamed functions only, when exactly one prefix `P`
@@ -1517,5 +1673,156 @@ mod tests {
         )
         .is_empty());
         assert_eq!(not_scanned(&names(&[]), &set(&["b", "a"])), ["a", "b"]);
+    }
+
+    /// The facts of a header-implemented library (zstd's xxhash, the run of
+    /// 2026-12-19): `impl.c` only includes `hash.h`, where the scan found
+    /// the public `hash_once` and `hash_more` (and `hash_wide`, under an
+    /// `#if` the build leaves out); `user.c` calls `hash_more`.
+    fn header_library() -> Facts {
+        let file = |path: &str, includes: &[&str]| crate::facts::FileRecord {
+            path: path.into(),
+            hash: String::new(),
+            includes: includes.iter().map(|s| s.to_string()).collect(),
+        };
+        let call = |from: &str, file: &str, to: &str| crate::facts::RefRecord {
+            from: from.into(),
+            file: file.into(),
+            to: to.into(),
+            refkind: "call".into(),
+            resolved: true,
+        };
+        Facts {
+            frontend: "test".into(),
+            files: vec![
+                file("hash.h", &[]),
+                file("impl.c", &["hash.h"]),
+                file("user.c", &["hash.h"]),
+            ],
+            symbols: vec![
+                record(
+                    "hash_once",
+                    "function",
+                    "hash.h",
+                    "unsigned hash_once(unsigned x)",
+                ),
+                record(
+                    "hash_more",
+                    "function",
+                    "hash.h",
+                    "unsigned hash_more(unsigned x)",
+                ),
+                record(
+                    "hash_wide",
+                    "function",
+                    "hash.h",
+                    "unsigned hash_wide(unsigned x)",
+                ),
+                record("user", "function", "user.c", "int user(int x)"),
+            ],
+            refs: vec![
+                call("hash_more", "hash.h", "hash_once"),
+                call("user", "user.c", "hash_more"),
+            ],
+        }
+    }
+
+    /// A header's functions that the build compiles into one C file, under
+    /// a name a `-D` flag and a macro put a prefix on (`-DNS=my_`): that
+    /// file's, under the built name; the file gets a piece holding them,
+    /// the piece calling them depends on it, and the scan's cross-check has
+    /// nothing left to say. The facts themselves are not changed.
+    #[test]
+    fn a_header_function_the_build_compiles_into_a_c_file_is_that_files() {
+        let facts = header_library();
+        let made = built(&[
+            ("impl.c", &["my_hash_more", "my_hash_once"]),
+            ("user.c", &["user"]),
+        ]);
+        let placed = header_functions(&facts, &made);
+        let got: Vec<(&str, &str, &str, &str)> = placed
+            .iter()
+            .map(|p| {
+                (
+                    p.file.as_str(),
+                    p.header.as_str(),
+                    p.name.as_str(),
+                    p.built.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("impl.c", "hash.h", "hash_more", "my_hash_more"),
+                ("impl.c", "hash.h", "hash_once", "my_hash_once"),
+            ]
+        );
+        let planning = placing_header_functions(&facts, &placed);
+        assert_eq!(
+            facts,
+            header_library(),
+            "the facts themselves are untouched"
+        );
+        let mut units = compute_units(&planning).unwrap();
+        keep_built(&mut units, &made);
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-impl", "u-user"]);
+        assert_eq!(units[0].files, ["impl.c"]);
+        assert_eq!(units[0].symbols, ["hash_once", "hash_more"]);
+        assert_eq!(
+            units[0].interface,
+            [
+                "unsigned hash_once(unsigned x)",
+                "unsigned hash_more(unsigned x)"
+            ]
+        );
+        assert_eq!(
+            units[0].link_names,
+            names(&[("hash_more", "my_hash_more"), ("hash_once", "my_hash_once")])
+        );
+        assert!(units[0].build_only.is_empty() && units[0].not_built.is_empty());
+        assert_eq!(units[1].depends_on, ["u-impl"]);
+        // The scan's cross-check reads the file's own names and the placed.
+        let scanned: Vec<String> = placed.iter().map(|p| p.name.clone()).collect();
+        assert!(not_scanned(&scanned, &made["impl.c"]).is_empty());
+
+        // Built under their own names: the same, with no rename.
+        let plain = built(&[
+            ("impl.c", &["hash_more", "hash_once"]),
+            ("user.c", &["user"]),
+        ]);
+        let placed = header_functions(&facts, &plain);
+        assert_eq!(placed.len(), 2);
+        assert!(placed
+            .iter()
+            .all(|p| p.name == p.built && p.file == "impl.c"));
+    }
+
+    /// Nothing is placed that the build does not clearly say: a header
+    /// function two C files define, a name no single prefix explains, a
+    /// header the file does not include, a file the map lacks.
+    #[test]
+    fn a_header_function_is_placed_only_where_the_build_is_clear() {
+        let facts = header_library();
+        // Two objects define it: nobody's.
+        let both = built(&[
+            ("impl.c", &["hash_once"]),
+            ("user.c", &["user", "hash_once"]),
+        ]);
+        assert!(header_functions(&facts, &both).is_empty());
+        // Names no single prefix explains: nothing renamed is placed.
+        let odd = built(&[
+            ("impl.c", &["my_hash_once", "other_hash_more"]),
+            ("user.c", &["user"]),
+        ]);
+        assert!(header_functions(&facts, &odd).is_empty());
+        // A header the file does not include.
+        let mut apart = header_library();
+        apart.files[1].includes.clear();
+        let made = built(&[("impl.c", &["my_hash_once"]), ("user.c", &["user"])]);
+        assert!(header_functions(&apart, &made).is_empty());
+        // No word on the file.
+        assert!(header_functions(&facts, &built(&[("user.c", &["user"])])).is_empty());
     }
 }
