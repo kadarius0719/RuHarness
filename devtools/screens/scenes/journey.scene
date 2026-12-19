@@ -1,41 +1,37 @@
 # The journey on cJSON, in the cockpit, from a project it has never seen to
-# a Rust program written out. Frames 1-5 are a fresh copy of the untouched
-# clone (--project new=DIR); frames 6-8 the copy that went the whole way
+# a Rust program written out. Frames 1-4 are a fresh copy of the untouched
+# clone (--project new=DIR); frames 5-7 the copy that went the whole way
 # (--project done=DIR): moving a piece needs a model, and this picture maker
 # never starts a chat.
 picture    journey.svg
 title      "harness-tui · cjson"
-label      "The cockpit, step by step: a C project opened for the first time; mapped, its one program found and its tests set aside; how it is built asked in one line; the program accepted and cut into pieces; then every piece in Rust and checked, with what is worth knowing about it; the whole program compared with the C on 229 real inputs; and written out as a Rust program."
+label      "The cockpit, step by step: a C project opened for the first time; mapped, its one program found and its tests set aside; the program accepted and cut into pieces; then every piece in Rust and checked, with what is worth knowing about it; the whole program compared with the C on 229 real inputs; and written out as a Rust program."
 size       100 30
 hold       2.8
 hold-last  5
 
 # --- A project never seen.
 copy       new cjson
-start
+start      --steps
 wait       "Step 1 of 8: Map"
 snap       "1 · Open a C project it has never seen"
 
 key        Space
 wait       "Run  y"
 key        y
-wait       "Step 2 of 8" --timeout 300
-snap       "2 · Map it: its program found, the tests set aside" --hint Space
-
-key        Space
-wait       "How is this project built?"
-snap       "3 · Say how it is built: for cJSON, nothing to add" --hint Space
-key        Enter                # maps again with no settings
+# cJSON builds as it is, so the cockpit does not ask how it is built: it
+# goes from the map straight to accepting the program.
 wait       "Step 3 of 8" --timeout 300
+snap       "2 · Map it: its program found, the tests set aside" --hint y
 
 # The project's own program is selected and the Next step: Space accepts
 # it; the cockpit then opens it, scans and plans it by itself.
 key        Space
 wait       "Accept  y"
-snap       "4 · Accept its program: it is tried once, then read and planned" --hint Space
+snap       "3 · Accept its program: it is tried once, then read and planned" --hint Space
 key        y
 wait       "Pieces (2)" --timeout 300
-snap       "5 · Planned by itself: the C cut into pieces, the program's start last" --hint y
+snap       "4 · Planned by itself: the C cut into pieces, the program's start last" --hint y
 stop
 
 # --- The same project after the whole journey (--project done=DIR: both
@@ -43,7 +39,7 @@ stop
 # From here every step is the cockpit's own Next line: Space, then y.
 home                            # paths the cockpit shows as ~/… stay neutral
 copy       done cjson
-start
+start      --steps
 wait       "Adopt this folder?"
 type       y
 key        Enter
@@ -60,7 +56,7 @@ wait       "Check the whole program on real inputs" --timeout 120
 key        Up 20                # to the top row, wherever the cursor was left
 key        Down 3               # back row, tool, Pieces, then the library's piece
 wait       "79 exported functions"
-snap       "6 · Every piece in Rust and checked; a passed piece still says what is worth knowing" --hint Space
+snap       "5 · Every piece in Rust and checked; a passed piece still says what is worth knowing" --hint Space
 
 key        Space
 wait       "Cancel  Esc"
@@ -69,8 +65,12 @@ wait       "Write the Rust program to a folder" --timeout 900
 key        Up 20
 key        Down 7               # … the two pieces, Features, Speed, then Inputs
 wait       "Real inputs"
-snap       "7 · 229 real inputs: C and Rust agree, and it says what that shows" --hint Space
+snap       "6 · 229 real inputs: C and Rust agree, and it says what that shows" --hint Space
 
+# On the Inputs row, Space is that row's own extra (more ways to run the
+# program); writing the program out is the Program row's Next.
+key        Down
+wait       "Program"
 key        Space
 wait       "Write it  y"
 key        f                    # the folder: ~/cjson-rust, in the cockpit's own home
@@ -84,4 +84,4 @@ wait       "Done ✓" --timeout 900
 key        Up 20
 key        Down 8               # the Program row, under Inputs
 wait       "The Rust program"
-snap       "8 · Done: written out as a Rust program that builds with cargo alone" --hint y
+snap       "7 · Done: written out as a Rust program that builds with cargo alone" --hint y

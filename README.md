@@ -31,7 +31,7 @@ flowchart LR
     H --> I([A Rust program<br/>cargo build])
 ```
 
-<img src="docs/img/journey.svg" alt="An animation of the cockpit, eight screens in turn: cJSON opened for the first time; mapped, its one program found and the tests set aside; asked how it is built, with nothing to add; its program accepted; the plan cutting it into two pieces, the program's start last; both pieces in Rust and checked, with a line on what is worth knowing; the whole program compared with the C on 229 real inputs, all agreeing, with a note that the program does not read its input, so they show one behaviour; and the Rust program written out to a folder of its own." width="100%">
+<img src="docs/img/journey.svg" alt="An animation of the cockpit, seven screens in turn: cJSON opened for the first time; mapped, its one program found and the tests set aside; its program accepted; the plan cutting it into two pieces, the program's start last; both pieces in Rust and checked, with a line on what is worth knowing; the whole program compared with the C on 229 real inputs, all agreeing, with a note that the program does not read its input, so they show one behaviour; and the Rust program written out to a folder of its own." width="100%">
 
 | | |
 |---|---|
@@ -65,6 +65,10 @@ harness-tui --target targets/zopfli
 ```
 
 It first asks whether to trust the example's results that came with the download: type `y` and Enter. The cockpit opens on its start screen: where the program is on its way to Rust, what a run would move, and the one thing to do next. **Space** does it. With [Claude Code](https://claude.com/claude-code) signed in, Space moves every piece that can move, one after another, and writes the Rust program; without it, the screen says so and `d` shows every step, where Space takes one step at a time. `s` comes back to the start screen, `?` is help, `i` explains what is selected, `q` quits.
+
+<img src="docs/img/start.svg" alt="An animation of the cockpit's start screen in a terminal, on cJSON, three screens in turn. First: the name RUHARNESS in block letters, a small crab on a track of five stations from C to Rust (check this computer, read your C, move the pieces, real inputs, write it out), the two steps that ask no model, and 'press Space to begin'. Second: the first station ticked and the crab at the second, reading the C. Third: the project's name in block letters, two stations ticked, and the card 'Before you start': 2 files cut into 2 pieces, what would move, who writes the Rust, where the Rust program would be written, and that time and cost are not measured yet." width="100%">
+
+<p align="center"><i>A real screen, on a project the tool had never seen: one key checks the computer and reads the C, then it stops and says what moving it would take. This picture was taken with the chat switched off, so "Who writes" carries a warning; with Claude Code signed in it names it.</i></p>
 
 <details>
 <summary><b>Rather type commands than use the cockpit?</b></summary>

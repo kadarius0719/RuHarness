@@ -15,7 +15,7 @@ hold     2.5
 hold-last 6
 home
 copy     cmark cmark
-start
+start    --steps
 wait     "Adopt this folder?" --timeout 60
 type     y
 key      Enter

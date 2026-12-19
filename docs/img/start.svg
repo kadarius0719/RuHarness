@@ -1,0 +1,255 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 638" width="864" height="638" role="img" aria-label="The cockpit's start screen in a terminal, on cJSON, three screens in turn. First: the name RUHARNESS in block letters, a small crab on a track of five stations (check this computer, read your C, move the pieces, real inputs, write it out), the two steps that ask no model, and 'press Space to begin'. Second: the first station ticked, the crab at the second, and what it is doing now. Third: the project's name in block letters, two stations ticked, and the card 'Before you start': 2 files cut into 2 pieces, what would move, who writes the Rust (here the chat is switched off), where the Rust program would be written, and that time and cost are not measured yet." xml:space="preserve">
+<style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;font-size:14px;white-space:pre}.s{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif}.fr{opacity:0;animation-duration:12.4s;animation-iteration-count:infinite;animation-timing-function:steps(1,end)}#fr0{opacity:1}@media (prefers-reduced-motion:reduce){.fr{animation:none}}#fr0{animation-name:k0}@keyframes k0{0%{opacity:1}25.81%{opacity:0}100%{opacity:0}}#fr1{animation-name:k1}@keyframes k1{0%{opacity:0}25.81%{opacity:1}51.61%{opacity:0}100%{opacity:0}}#fr2{animation-name:k2}@keyframes k2{0%{opacity:0}51.61%{opacity:1}100%{opacity:1}}.c0{fill:#d0d0d0}.c1{fill:#bcbcbc}.c2{fill:#a8a8a8}.c3{fill:#5fd7ff}.c4{fill:#87d787}.c5{fill:#ffaf00}.b{font-weight:700}.i{font-style:italic}.d{opacity:.6}</style>
+<rect x="0.5" y="0.5" width="863" height="637" rx="10" fill="#2d2d2d" stroke="#4a4a4a"/>
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<circle cx="18" cy="15.0" r="6" fill="#ff5f57"/>
+<circle cx="38" cy="15.0" r="6" fill="#febc2e"/>
+<circle cx="58" cy="15.0" r="6" fill="#28c840"/>
+<text x="432" y="19.5" text-anchor="middle" class="s" font-size="13" fill="#a8a8a8">harness-tui · cjson</text>
+<g id="fr0" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<path d="M188.4 249H297.6M306 249H415.2M423.6 249H532.8M541.2 249H650.4" stroke="#bcbcbc" stroke-width="2.4" stroke-linecap="square" fill="none"/>
+<rect x="289.2" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="297.6" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="306" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="322.8" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="339.6" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="356.4" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="373.2" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="390" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="398.4" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="406.8" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="423.6" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="432" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="440.4" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="457.2" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="465.6" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="482.4" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="499.2" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="507.6" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="516" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="532.8" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="541.2" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="558" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="566.4" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="289.2" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="297.6" y="168" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="306" y="177" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="322.8" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="331.2" y="177" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="339.6" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="356.4" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="364.8" y="168" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="373.2" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="390" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="398.4" y="168" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="406.8" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="423.6" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="432" y="168" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="440.4" y="177" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="457.2" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="474" y="168" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="482.4" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="499.2" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="507.6" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="516" y="177" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="532.8" y="177" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="541.2" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="558" y="177" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="566.4" y="168" width="8.4" height="18" fill="#d0d0d0"/>
+<text x="247.2" y="199.32" textLength="369.6" lengthAdjust="spacingAndGlyphs" class="c0">your C program, moved to Rust piece by piece</text>
+<text x="129.6" y="235.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c0">(V)(o,,o)(V)</text>
+<text x="163.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0">C</text>
+<text x="180" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">◉</text>
+<text x="297.6" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="415.2" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="532.8" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="650.4" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="667.2" y="253.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c0">Rust</text>
+<text x="180" y="271.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0 b">check</text>
+<text x="297.6" y="271.32" textLength="394.8" lengthAdjust="spacingAndGlyphs" class="c1">read          move          real          write</text>
+<text x="180" y="289.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c0 b">this computer</text>
+<text x="297.6" y="289.32" textLength="403.2" lengthAdjust="spacingAndGlyphs" class="c1">your C        the pieces    inputs        it out</text>
+<text x="163.2" y="325.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c2">Project</text>
+<text x="280.8" y="325.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c0">~/cjson</text>
+<text x="163.2" y="361.32" textLength="512.4" lengthAdjust="spacingAndGlyphs" class="c0">First, two steps that ask no model and leave your C as it is:</text>
+<text x="180" y="379.32" textLength="184.8" lengthAdjust="spacingAndGlyphs" class="c0">1  Check this computer</text>
+<text x="390" y="379.32" textLength="252" lengthAdjust="spacingAndGlyphs" class="c1">a C compiler, cargo, a sandbox</text>
+<text x="180" y="397.32" textLength="117.6" lengthAdjust="spacingAndGlyphs" class="c0">2  Read your C</text>
+<text x="390" y="397.32" textLength="260.4" lengthAdjust="spacingAndGlyphs" class="c1">what it builds, cut into pieces</text>
+<text x="163.2" y="415.32" textLength="420" lengthAdjust="spacingAndGlyphs" class="c0">Then you see what moving it takes, and you decide.</text>
+<text x="331.2" y="451.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c3 b">▶</text>
+<text x="356.4" y="451.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c3 b">press Space to begin</text>
+<text x="230.4" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">d</text>
+<text x="255.6" y="577.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c1">every step, by hand</text>
+<text x="465.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">?</text>
+<text x="490.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c1">help</text>
+<text x="574.8" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">q</text>
+<text x="600" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c1">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">1 · Open your C project: one screen, one key</text>
+<circle cx="821" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+</g>
+<g id="fr1" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<path d="M188.4 303H297.6M306 303H415.2M423.6 303H532.8M541.2 303H650.4" stroke="#bcbcbc" stroke-width="2.4" stroke-linecap="square" fill="none"/>
+<rect x="289.2" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="297.6" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="306" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="322.8" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="339.6" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="356.4" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="373.2" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="390" y="213" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="398.4" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="406.8" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="423.6" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="432" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="440.4" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="457.2" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="465.6" y="213" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="482.4" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="499.2" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="507.6" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="516" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="532.8" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="541.2" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="558" y="204" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="566.4" y="204" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="289.2" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="297.6" y="222" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="306" y="231" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="322.8" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="331.2" y="231" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="339.6" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="356.4" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="364.8" y="222" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="373.2" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="390" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="398.4" y="222" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="406.8" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="423.6" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="432" y="222" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="440.4" y="231" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="457.2" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="474" y="222" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="482.4" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="499.2" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="507.6" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="516" y="231" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="532.8" y="231" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="541.2" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="558" y="231" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="566.4" y="222" width="8.4" height="18" fill="#d0d0d0"/>
+<text x="247.2" y="253.32" textLength="369.6" lengthAdjust="spacingAndGlyphs" class="c0">your C program, moved to Rust piece by piece</text>
+<text x="247.2" y="289.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c0">(V)(o,,o)(V)</text>
+<text x="163.2" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0">C</text>
+<text x="180" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">●</text>
+<text x="297.6" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">◉</text>
+<text x="415.2" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="532.8" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="650.4" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="667.2" y="307.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c0">Rust</text>
+<text x="180" y="325.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0">check</text>
+<text x="230.4" y="325.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">✓</text>
+<text x="297.6" y="325.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c0 b">read</text>
+<text x="415.2" y="325.32" textLength="277.2" lengthAdjust="spacingAndGlyphs" class="c1">move          real          write</text>
+<text x="180" y="343.32" textLength="109.2" lengthAdjust="spacingAndGlyphs" class="c0">this computer</text>
+<text x="297.6" y="343.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c0 b">your C</text>
+<text x="415.2" y="343.32" textLength="285.6" lengthAdjust="spacingAndGlyphs" class="c1">the pieces    inputs        it out</text>
+<text x="163.2" y="379.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c2">Now</text>
+<text x="280.8" y="379.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c0">Map the project: Starting…</text>
+<text x="163.2" y="577.32" textLength="25.2" lengthAdjust="spacingAndGlyphs" class="c0 b">Esc</text>
+<text x="205.2" y="577.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">stop after this step</text>
+<text x="423.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">d</text>
+<text x="448.8" y="577.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c1">watch every step</text>
+<text x="633.6" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">q</text>
+<text x="658.8" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c1">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">2 · It checks this computer and reads your C: no model, your C left as it is</text>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5fd7ff"/>
+<circle cx="845" cy="616" r="3.5" fill="#5a5a5a"/>
+<rect x="751" y="605" width="51" height="22" rx="5" fill="#1e1e1e" stroke="#6a6a6a"/>
+<text x="776.5" y="620.5" text-anchor="middle" font-size="12.5" fill="#d0d0d0">Space</text>
+<text x="743" y="620.5" text-anchor="end" class="s" font-size="12.5" fill="#9a9a9a">key</text>
+</g>
+<g id="fr2" class="fr">
+<rect x="1" y="30" width="862" height="564" fill="#1e1e1e"/>
+<path d="M188.4 231H297.6" stroke="#87d787" stroke-width="2.4" stroke-linecap="square" fill="none"/>
+<path d="M306 231H415.2M423.6 231H532.8M541.2 231H650.4" stroke="#bcbcbc" stroke-width="2.4" stroke-linecap="square" fill="none"/>
+<rect x="348" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="356.4" y="132" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="364.8" y="132" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="398.4" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="415.2" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="423.6" y="132" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="440.4" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="448.8" y="132" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="457.2" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="474" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="482.4" y="141" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="499.2" y="132" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="348" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="356.4" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="364.8" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="381.6" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="390" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="398.4" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="415.2" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="423.6" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="440.4" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="448.8" y="159" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="457.2" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="474" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<rect x="490.8" y="150" width="8.4" height="9" fill="#d0d0d0"/>
+<rect x="499.2" y="150" width="8.4" height="18" fill="#d0d0d0"/>
+<text x="398.4" y="181.32" textLength="58.8" lengthAdjust="spacingAndGlyphs" class="c0">to Rust</text>
+<text x="364.8" y="217.32" textLength="100.8" lengthAdjust="spacingAndGlyphs" class="c0">(V)(o,,o)(V)</text>
+<text x="163.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0">C</text>
+<text x="180" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">●</text>
+<text x="297.6" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">●</text>
+<text x="415.2" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">◉</text>
+<text x="532.8" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="650.4" y="235.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">○</text>
+<text x="667.2" y="235.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c0">Rust</text>
+<text x="180" y="253.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c0">check</text>
+<text x="230.4" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">✓</text>
+<text x="297.6" y="253.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c0">read</text>
+<text x="339.6" y="253.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c4">✓</text>
+<text x="415.2" y="253.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c0 b">move</text>
+<text x="532.8" y="253.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c1">real          write</text>
+<text x="180" y="271.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c0">this computer your C</text>
+<text x="415.2" y="271.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c0 b">0 of 2</text>
+<text x="532.8" y="271.32" textLength="168" lengthAdjust="spacingAndGlyphs" class="c1">inputs        it out</text>
+<text x="180" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">□</text>
+<text x="188.4" y="307.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c1">□</text>
+<text x="222" y="307.32" textLength="243.6" lengthAdjust="spacingAndGlyphs" class="c0">2 pieces, in the plan's order</text>
+<text x="163.2" y="343.32" textLength="134.4" lengthAdjust="spacingAndGlyphs" class="c0 b">Before you start</text>
+<text x="163.2" y="361.32" textLength="50.4" lengthAdjust="spacingAndGlyphs" class="c2">Your C</text>
+<text x="280.8" y="361.32" textLength="218.4" lengthAdjust="spacingAndGlyphs" class="c0">2 files, cut into 2 pieces</text>
+<text x="163.2" y="379.32" textLength="42" lengthAdjust="spacingAndGlyphs" class="c2">Moves</text>
+<text x="280.8" y="379.32" textLength="361.2" lengthAdjust="spacingAndGlyphs" class="c0">1 piece, then the one that holds main, last</text>
+<text x="163.2" y="397.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">Who writes</text>
+<text x="280.8" y="397.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c5">⚠</text>
+<text x="297.6" y="397.32" textLength="126" lengthAdjust="spacingAndGlyphs" class="c5">the chat is off</text>
+<text x="280.8" y="415.32" textLength="546" lengthAdjust="spacingAndGlyphs" class="c0">to use it, quit (q) and start the cockpit again without --no-chat</text>
+<text x="163.2" y="433.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">Written to</text>
+<text x="280.8" y="433.32" textLength="436.8" lengthAdjust="spacingAndGlyphs" class="c0">~/cjson-rust (its own folder; your C stays as it is)</text>
+<text x="163.2" y="451.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c2">Time, cost</text>
+<text x="280.8" y="451.32" textLength="369.6" lengthAdjust="spacingAndGlyphs" class="c1">not measured yet: the first pieces will tell</text>
+<text x="280.8" y="469.32" textLength="344.4" lengthAdjust="spacingAndGlyphs" class="c0">A model is asked once or twice per piece.</text>
+<text x="146.4" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">i</text>
+<text x="171.6" y="577.32" textLength="84" lengthAdjust="spacingAndGlyphs" class="c1">the pieces</text>
+<text x="306" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">d</text>
+<text x="331.2" y="577.32" textLength="159.6" lengthAdjust="spacingAndGlyphs" class="c1">every step, by hand</text>
+<text x="541.2" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">?</text>
+<text x="566.4" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c1">help</text>
+<text x="650.4" y="577.32" textLength="8.4" lengthAdjust="spacingAndGlyphs" class="c0 b">q</text>
+<text x="675.6" y="577.32" textLength="33.6" lengthAdjust="spacingAndGlyphs" class="c1">quit</text>
+<text x="16" y="621" class="s" font-size="15" font-weight="600" fill="#e8e8e8" style="white-space:pre">3 · Before anything moves: what it would take. You decide</text>
+<circle cx="821" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="833" cy="616" r="3.5" fill="#5a5a5a"/>
+<circle cx="845" cy="616" r="3.5" fill="#5fd7ff"/>
+</g>
+</svg>

@@ -1,0 +1,26 @@
+# The start screen, the cockpit's first screen, on cJSON as cloned and never
+# opened by the tool (--project new=DIR). One key: Space checks this
+# computer, reads the C and cuts it into pieces, with no model and nothing
+# written outside the project's migration/ folder, then stops on "Before you
+# start". The picture maker never starts a chat, so "Who writes" says the
+# chat is off; with Claude Code signed in that line names it.
+picture    start.svg
+title      "harness-tui · cjson"
+label      "The cockpit's start screen in a terminal, on cJSON, three screens in turn. First: the name RUHARNESS in block letters, a small crab on a track of five stations (check this computer, read your C, move the pieces, real inputs, write it out), the two steps that ask no model, and 'press Space to begin'. Second: the first station ticked, the crab at the second, and what it is doing now. Third: the project's name in block letters, two stations ticked, and the card 'Before you start': 2 files cut into 2 pieces, what would move, who writes the Rust (here the chat is switched off), where the Rust program would be written, and that time and cost are not measured yet."
+size       100 30
+hold       3.2
+hold-last  6
+
+home                            # paths the cockpit shows as ~/… stay neutral
+copy       new cjson
+# Nothing moves on the screen, so a frame is taken when the screen changes.
+start      --no-motion
+wait       "press Space to begin"
+snap       "1 · Open your C project: one screen, one key"
+
+key        Space
+wait       "check ✓" --gone "read ✓" --timeout 60
+snap       "2 · It checks this computer and reads your C: no model, your C left as it is" --hint Space
+
+wait       "Before you start" --timeout 600
+snap       "3 · Before anything moves: what it would take. You decide"

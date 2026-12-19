@@ -30,6 +30,9 @@ python3 -I devtools/screens/make.py \
   (`frames/`), and each snapshot as text.
 - `--out` (default `docs/img`), `--only journey cockpit` to make some.
 
+About half a minute for the start screen (`start`: the cockpit's first screen on `--project new=`,
+from "press Space to begin" to "Before you start"; it runs with `--no-motion`, so a frame is taken
+when the screen changes). The other two cockpit scenes open with `--steps`, the step-by-step view.
 About three minutes for the journey: mapping cJSON compiles it twice, and the judge re-checks the
 finished copy. About three minutes for the cockpit: the judge re-checks cmark's 18 pieces one by one
 (5 to 10 s each here; allow up to 15 minutes on a slower computer).
@@ -57,7 +60,7 @@ Copy a file in `scenes/` and change it. One step per line; `#` starts a comment.
 | `home` | gives the cockpit a home folder of its own, so a path it shows as `~/…` is neutral |
 | `editor saves-unchanged` | a stand-in `vi` that saves the suggested file as it is |
 | `copy NAME FOLDER` | a fresh copy of `--project NAME=…`, named FOLDER (the name the cockpit shows) |
-| `start [ARGS]` | opens the cockpit on it: `--no-chat --theme dark`, never a chat |
+| `start [ARGS]` | opens the cockpit on it: `--no-chat --theme dark`, never a chat; `--steps` for the step-by-step view |
 | `wait "TEXT"… [--gone "TEXT"] [--timeout S]` | until the text is on screen, then until it settles |
 | `key NAME [N]`, `type "TEXT"` | `Space`, `Enter`, `Down`, `Esc`, `Backspace`, … or one letter |
 | `snap ["CAPTION"] [--hint KEY]` | keeps the screen: one snap makes a still, several an animation |
