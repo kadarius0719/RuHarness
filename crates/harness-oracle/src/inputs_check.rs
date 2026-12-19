@@ -188,7 +188,7 @@ pub(crate) fn build_two(
     let link_args = extra_link_args(target)?;
     let base = Base::resolve(target, dir_name, &REQUIRED_TOOLS)?;
     let root = base.root.clone();
-    let (_, build) = base.build_dirs(dir_name)?;
+    let (build_root, build) = base.build_dirs(dir_name)?;
     let plan = deps::accepted_except(target, &root, &facts, dir_name, None)?;
     // The piece holding `main`, once accepted: the program as it stands is
     // then the one cargo builds from its crate (its files written and the
@@ -244,7 +244,17 @@ pub(crate) fn build_two(
     let name = features::program_name(&target.config);
     progress.message("building the C program…");
     let c_bin = fresh_dir_for(&build, "c", dir_name)?.join(&name);
-    crate::perf::build::whole_cc_into(&base, &link_args, &runner, &c_bin, &c_files)
+    // The kept C program's objects when they are current (`kept_c`): only
+    // the link runs.
+    let all = crate::kept_c::AllC {
+        base: &base,
+        link_args: &link_args,
+        runner: &runner,
+        build_root: &build_root,
+        c_files: &c_files,
+        keep: host.is_some(),
+    };
+    crate::kept_c::link_c(&all, &c_bin)
         .map_err(|e| Error::Invariant(format!("the C program does not build: {e}")))?;
     let c_digest = harness_core::hash::file_hash(&c_bin)?;
     progress.message("building the Rust of every piece in Rust…");

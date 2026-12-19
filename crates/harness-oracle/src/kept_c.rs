@@ -25,8 +25,9 @@
 //!
 //! Who can write the folder: no child process of the harness. The objects
 //! are compiled where the all-C build always compiled them (the piece's own
-//! build folder, `whole_c.obj/`), the program linked where it always was
-//! (`whole_c`); the harness itself then moves the folder into place. Kept
+//! build folder, `whole_c.obj/`; the real-inputs check's and the export's,
+//! [`link_c`]), the program linked where it always was (`whole_c`); the
+//! harness itself then moves the folder into place. Kept
 //! only where every run of the model's code is confined (the sandbox): a
 //! confined run writes only its own fresh temporary folder, and no tool
 //! profile lists this one. Without the sandbox nothing is kept and every
@@ -129,6 +130,58 @@ pub(crate) fn whole_c(
     watch.part(PART_BUILT);
     remove_entry(&dir)?;
     build_and_keep(all, out, &key, &root, &dir)
+}
+
+/// The all-C program linked at `out` exactly as
+/// [`crate::perf::build::whole_cc_into`] links it (a failure is an `Err`),
+/// for a check that runs the C program but not the whole-program check
+/// (the real-inputs check, the export): when the kept folder is complete
+/// for this build, every object is taken from it and only the link runs —
+/// the objects copied into `<out>.obj/` under the names a build there
+/// gives them, so the program is the one a build there links. Otherwise
+/// it is built, and kept where `all.keep`, as [`whole_c`] does. `true`
+/// when the kept objects were taken.
+pub(crate) fn link_c(all: &AllC<'_>, out: &Path) -> Result<bool, Error> {
+    let key = match all.keep {
+        true => fingerprint(all)?,
+        false => None,
+    };
+    let Some(key) = key else {
+        build(all, out, AfterLink::Remove)?;
+        return Ok(false);
+    };
+    let root = kept_root(all.build_root)?;
+    let dir = root.join(folder_name(&key));
+    match read_kept(&dir, &key, all.c_files)? {
+        Some(kept) => {
+            let compile = Compile {
+                runner: all.runner,
+                cflags: &[],
+                strict: true,
+            };
+            let how = How {
+                prebuilt: &|c| kept.object_of(c),
+                workers: crate::pool::build_workers(),
+                objects_after: AfterLink::Remove,
+            };
+            build::build_program_with(
+                &compile,
+                all.base,
+                all.link_args,
+                out,
+                all.c_files,
+                &|c| all.base.file_args(c),
+                &how,
+            )?
+            .map_err(Error::Invariant)?;
+            Ok(true)
+        }
+        None => {
+            remove_entry(&dir)?;
+            build_and_keep(all, out, &key, &root, &dir)?;
+            Ok(false)
+        }
+    }
 }
 
 /// The folder's name: the fingerprint's first 32 hex digits.

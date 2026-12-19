@@ -269,6 +269,53 @@ fn without_keeping_nothing_is_kept() {
     assert!(!bench.build_root().join("u/whole_c.obj").exists());
 }
 
+/// The real-inputs check and the export link the all-C program from the
+/// kept objects when they are current: the program is, byte for byte, the
+/// one a build at the same place links; without a kept folder it is built
+/// and kept; without keeping, built and nothing kept.
+#[test]
+fn a_check_that_only_runs_the_c_links_the_kept_objects() {
+    let bench = ToolBench::new("kept-link-only");
+    let root = lay_out(&bench);
+    let target = harness_core::TargetContext::load(&root).expect("target");
+    let base = Base::resolve(&target, "kept", &["cc"]).expect("base");
+    let c_files = crate::program_c_files_in(&base, "kept").expect("c files");
+    let build_root = bench.build_root().canonicalize().expect("build root");
+    let other = build_root.join("other");
+    std::fs::create_dir_all(&other).expect("dir");
+    let out = other.join("tool");
+    let all = |keep: bool| AllC {
+        base: &base,
+        link_args: &[],
+        runner: bench.runner(),
+        build_root: &build_root,
+        c_files: &c_files,
+        keep,
+    };
+    // As the old code built it, at the same place.
+    whole_cc_into(&base, &[], bench.runner(), &out, &c_files).expect("builds");
+    let built = std::fs::read(&out).expect("program");
+    std::fs::remove_file(&out).expect("removed");
+    // Nothing kept: built and kept.
+    assert!(!link_c(&all(true), &out).expect("builds"), "built");
+    assert_eq!(std::fs::read(&out).expect("program"), built);
+    let dir = the_folder(&bench);
+    let marker = std::fs::read(dir.join(MARKER)).expect("marker");
+    // Kept: only the link runs, the same program, the folder unchanged.
+    std::fs::remove_file(&out).expect("removed");
+    assert!(link_c(&all(true), &out).expect("links"), "taken");
+    assert_eq!(std::fs::read(&out).expect("program"), built);
+    assert_eq!(std::fs::read(dir.join(MARKER)).expect("marker"), marker);
+    assert!(!other.join("tool.obj").exists(), "no objects left behind");
+    // A whole-program check then takes what it kept.
+    assert!(run(&bench, true).kept.is_some());
+    // Without keeping: built, the kept folder neither taken nor touched.
+    std::fs::remove_file(&out).expect("removed");
+    assert!(!link_c(&all(false), &out).expect("builds"));
+    assert_eq!(std::fs::read(&out).expect("program"), built);
+    assert_eq!(folders(&bench).len(), 1);
+}
+
 #[test]
 fn a_link_in_place_of_the_kept_folders_is_removed_never_followed() {
     let bench = ToolBench::new("kept-link");

@@ -257,7 +257,7 @@ fn export_inner(
 
     // 6. The export, assembled in the scratch folder.
     let base = Base::resolve(target, EXPORT_BUILD_DIR, &EXPORT_TOOLS)?;
-    let (_, build) = base.build_dirs(EXPORT_BUILD_DIR)?;
+    let (build_root, build) = base.build_dirs(EXPORT_BUILD_DIR)?;
     empty(&build)?;
     let tree = build.join(TREE_DIR);
     let assembled = match assemble(&Assembly {
@@ -345,7 +345,17 @@ fn export_inner(
     }
     let link_args = extra_link_args(target)?;
     let c = build.join("whole_c");
-    crate::perf::build::whole_cc_into(&base, &link_args, &runner, &c, &c_files)
+    // The kept C program's objects when they are current (`kept_c`): only
+    // the link runs.
+    let all = crate::kept_c::AllC {
+        base: &base,
+        link_args: &link_args,
+        runner: &runner,
+        build_root: &build_root,
+        c_files: &c_files,
+        keep: host.is_some(),
+    };
+    crate::kept_c::link_c(&all, &c)
         .map_err(|e| Error::Invariant(format!("the C program does not build: {e}")))?;
     let c_digest = harness_core::hash::file_hash(&c)?;
     let mixed = build.join("whole_mixed");
