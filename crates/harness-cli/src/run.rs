@@ -288,7 +288,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         pieces(n),
         who(&ctx, &args)
     ));
-    out("run: Ctrl-C stops it; run the same command again to go on from there".into());
+    // Inside `harness demo` the same command again would be refused.
+    if args.then_finish {
+        out("run: Ctrl-C stops it; run the same command again to go on from there".into());
+    }
     for line in left_out_lines(&ctx, &rp.left_out) {
         out(line);
     }

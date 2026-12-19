@@ -1357,10 +1357,12 @@ fn cmd_scan(target: TargetArg) -> Result<u8> {
         ledger.facts_path().display()
     ));
     scan_against_map(&ctx, &facts);
-    out(format!(
-        "scan: next, cut the code into units: `{}`",
-        hint(&ctx, "plan")
-    ));
+    if !demo::running() {
+        out(format!(
+            "scan: next, cut the code into units: `{}`",
+            hint(&ctx, "plan")
+        ));
+    }
     Ok(0)
 }
 
@@ -1571,7 +1573,7 @@ fn cmd_plan(target: TargetArg) -> Result<u8> {
     // The plan was just made from these facts: they load.
     if let Ok(facts) = Facts::load(&ledger.facts_path()) {
         say_start_gap(&ctx, &facts, &plan_doc, "plan");
-        if let Some(next) = plan_next_step(&ctx, &plan_doc, &facts) {
+        if let Some(next) = plan_next_step(&ctx, &plan_doc, &facts).filter(|_| !demo::running()) {
             out(format!("plan: next, {next}"));
         }
     }

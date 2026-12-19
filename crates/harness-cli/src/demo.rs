@@ -36,6 +36,17 @@ const STEPS: usize = 5;
 /// out the demo's provider.
 static RUNNING: OnceLock<()> = OnceLock::new();
 
+/// `harness demo` is what this process runs. Its steps leave out the lines
+/// that tell a person what to type next: the demo does it itself.
+pub(crate) fn running() -> bool {
+    RUNNING.get().is_some()
+}
+
+/// An empty line between the demo's steps, for a person's eyes only.
+fn gap() {
+    crate::report::human_line(String::new());
+}
+
 /// Which step asks the question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Asks {
@@ -124,6 +135,7 @@ pub(crate) fn cmd_demo(to: Option<PathBuf>) -> Result<u8> {
     crate::record_made_here(&dir);
     match went {
         Ok(()) => {
+            gap();
             out(format!(
                 "demo: done in {}. The Rust program is in {}: `cargo build --release` there \
                  builds it.",
@@ -143,6 +155,7 @@ pub(crate) fn cmd_demo(to: Option<PathBuf>) -> Result<u8> {
             Ok(0)
         }
         Err(Failed { step, error }) => {
+            gap();
             out(format!(
                 "demo: step {step} of {STEPS} did not end as the demo expects (its error is \
                  below)"
@@ -184,7 +197,10 @@ fn ok(what: &str, ended: Result<u8>) -> Result<()> {
 /// The five steps, each said first.
 fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result<(), Failed> {
     let at = |step: usize| move |error: anyhow::Error| Failed { step, error };
-    let say = |step: usize, words: String| out(format!("demo: step {step} of {STEPS}: {words}"));
+    let say = |step: usize, words: String| {
+        gap();
+        out(format!("demo: step {step} of {STEPS}: {words}"));
+    };
     let demo = || Some(DEMO_PROFILE.to_string());
     let model = || Some(DEMO_MODEL.to_string());
     let first = program::WRONG_FIRST;
