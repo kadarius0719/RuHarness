@@ -39,8 +39,7 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
 2. **`harness run`: the whole plan from one command.** ON MAIN (`DECISIONS.md`, last
    entry: what stops a run, and where it differs from the cockpit's run on purpose), with
    `harness --help` in the order of a migration. AT AN OPUS BUILDER: `harness demo`, a
-   first minute with no model (a wrong Rust caught, a right one accepted, a small program
-   whole in Rust); mine after it: the README's five-minute path, the decisions entry.
+   first minute with no model; mine after it: the README's five minutes, the decisions.
    The guide's Steps 2.1-2.4 and 12.2-12.21 were run for real that day and made exact;
    three boxes not run (near lines 2414, 3817, 4358) still show an old `gen-driver` line,
    and `docs/TUTORIAL.md`'s table of commands (near line 404) has the old order.
