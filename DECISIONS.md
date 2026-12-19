@@ -7248,10 +7248,34 @@ time** (2026-12-17; `deps::Built`, `deps::inputs_with`, `harness-oracle/src/pool
   this change it costs one warm check (about 9 s at piece 150, was 27).
 - *A test that failed once under load, fixed:* the pool's test assumed a second worker
   thread starts before the first job fails. Its two jobs now wait for each other.
-- *Still to do, at the same builder:* where a test program's check spends its time at 150
-  pieces (51 s; the planted-bug step alone 26 s though it already compiles the callees
-  once), lists of C files compiled several at a time, and the speed measurement's own
-  one-after-another builds.
+- **A program's C files are compiled several at a time** (the second step, the same day).
+  *Where a test program's check spent its 50 s at piece 150:* the C of the 148 pieces it
+  calls was compiled one file after another four times over (the -O2 build 6 s, the -O0
+  build 6 s, the sanitizer build 8 s, the planted-bug step's objects 5 s), and one planted
+  bug that never ends cost 20 s. The compiles now go on the same pool in every build of a
+  program from several C files (the test program's three builds, the judge's C side and
+  whole program, the kept all-C program, the planted-bug step's objects). Each compile
+  keeps its exact arguments; a failure is the first broken file's in file order, with its
+  own words. *Pools never nest:* a job on a pool of several workers builds one file at a
+  time, so the judge never runs more processes than one pool's workers. *Proved the same:*
+  the test program's stored record with one worker and with four, byte for byte; the stored
+  verdict at piece 150 under the old and the new program.
+
+| At piece 150 of the made-up program | Before | After |
+|---|---|---|
+| the check of a test program | 48.5 and 52.4 s | 34.3 and 36.2 s |
+| the same at piece 100 | 20.5 s | 10.0 s |
+| each of its three builds | 6 to 8 s | 3 s |
+
+- *Not changed, on purpose:* **a planted bug that never ends costs 20 s.** Its limit is
+  10 s and it is paid twice (in the pool, then alone, so that a slow machine is not taken
+  for a catch), while the test program itself runs in 0.15 s. A limit tied to the test
+  program's own time would save most of it, but it decides what counts as a catch, and only
+  a made-up program has shown the cost: an open item, with these numbers. The jump from
+  piece 100 to piece 150 was this one planted bug, not growth with the number of pieces.
+  The speed measurement's builds stay one after another (they run just before timed runs).
+- *What a wrong guess cost:* I had told the builder the callees' C was compiled once per
+  planted bug; the code compiles it once per step. Measuring first found the real cause.
 
 **The state of a project accepted from the map is read in seconds, not minutes**
 (2026-12-17; `deps::Lookup`, `Resolver::closure_from`, `configuration_entry_with`,
@@ -7306,6 +7330,22 @@ when the thread ends; and the other crates. *Decided on the way:* no crate loose
 `#![forbid(unsafe_code)]` for this (a hook at the process's exit would need an unsafe
 call), so the one folder a test process shares, its adoption file's, is removed by a later
 run once it is a day old. What is already on disk is the person's to delete (asked).
+
+**The one-way check, finished** (2026-12-18; the two things the cards' entry above left).
+The plan run's line on the check, its end line, its card and the finished program's line
+now add ", run one way only" from the same words the Inputs row's status line uses, so no
+line says more than the row. And when the features on disk describe a way the last check
+did not run (as after stating features following a one-way check), the row reads "Inputs —
+more ways" in the colour of a row that wants a look, the Next line reads "Checked one way;
+your features now describe 5 ways — check the real inputs again", and Space runs the check
+again. *No new field:* the stored result already records each way it ran; they are
+compared with the ways a check would run today, and whenever that cannot be told (the
+features do not read, an old result does not say its whole-program way) the row stays as
+it was: never "behind" on a guess.
+
+**A test that failed once under load, fixed** (2026-12-18): `the_chats_control_keys` sent a
+message and then an interrupt, waited for one line in the log and looked for the interrupt
+in it. It now waits for both. A full check with four builders alongside took 48 minutes.
 
 **Revisit when** a real C program of a few hundred files has printed its times (a download:
 asked, not answered). The made-up programs say which costs grow; only a real one says
