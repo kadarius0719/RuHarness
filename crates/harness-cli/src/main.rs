@@ -728,10 +728,12 @@ enum FeaturesCmd {
 #[derive(Subcommand)]
 enum InputsCmd {
     /// Build the all-C program and the program as it stands, run both on
-    /// the built-in samples, your files in migration/inputs/ and every
-    /// project file up to 1 MiB (at most 2,000), in every way the program is
-    /// run, and compare them (writes migration/inputs-check.json; changes no
-    /// piece and no verdict)
+    /// the built-in samples, your own files and every project file up to
+    /// 1 MiB (at most 2,000), in every way the program is run, and compare
+    /// them (writes inputs-check.json beside the plan; changes no piece and
+    /// no verdict). Your own files go in the inputs/ folder beside the plan:
+    /// migration/inputs/, or migration/tools/<name>/inputs/ for one program
+    /// of a mapped project; the run says which folder it looked in
     Check {
         #[command(flatten)]
         target: TargetArg,

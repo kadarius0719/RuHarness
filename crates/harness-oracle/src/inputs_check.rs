@@ -422,6 +422,7 @@ fn check_inner(
     // 4. The runs.
     let jobs = report.shapes.len() * gathered.inputs.len();
     report.counts.runs = jobs as u64;
+    progress.message(&ic::own_words(&root, &base.ledger, gathered.own));
     progress.message(&format!(
         "running {} in {} ({} runs, {} at a time)…",
         plural(gathered.inputs.len(), "input", "inputs"),

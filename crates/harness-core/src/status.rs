@@ -906,6 +906,25 @@ pub fn needs_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport) -> bool 
         || (report.only_callees_changed() && crate::deps::accepted_crate(ledger, unit).is_some())
 }
 
+/// Whether [`program_line`] counts `unit` among the program's pieces: not a
+/// blocked one, nor one that stays C for lack of a test program
+/// (`no_test`).
+fn counts_as_piece(unit: &Unit, no_test: bool) -> bool {
+    unit.status != UnitStatus::Blocked && !no_test
+}
+
+/// How many pieces [`program_line`] counts under `plan` (its "of M"), worked
+/// out from the ledger alone: what `harness inputs check` records beside
+/// its runs, so its line and the status line name the same number (zstd,
+/// 2026-12-19: one said 30 and the other 31, a blocked piece apart).
+pub fn counted_pieces(ledger: &Ledger, plan: &Plan) -> usize {
+    let lookup = crate::deps::Lookup::new(plan);
+    plan.units
+        .iter()
+        .filter(|u| counts_as_piece(u, no_test_possible_lookup(ledger, &lookup, u)))
+        .count()
+}
+
 /// The line under the units (the live proof's third gap): how much of the
 /// program as it stands is Rust — "the program as it stands: 3 of 4 pieces
 /// in Rust (u-lzg holds main)". A piece is in Rust when its Rust is
@@ -922,7 +941,7 @@ pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String 
     let pieces: Vec<&Unit> = plan
         .units
         .iter()
-        .filter(|u| u.status != UnitStatus::Blocked && !no_test.contains(&u.id))
+        .filter(|u| counts_as_piece(u, no_test.contains(&u.id)))
         .collect();
     let rust = pieces
         .iter()
@@ -1530,6 +1549,10 @@ mod tests {
             program_line(&ledger, &plan, &[]),
             "the program as it stands: 1 of 3 pieces in Rust (u-main holds main)"
         );
+        // What the real-inputs check records beside its runs is the same
+        // number: the blocked piece is not one of the program's pieces.
+        assert_eq!(counted_pieces(&ledger, &plan), 3);
+        assert_eq!(plan.units.len(), 4);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -97,6 +97,9 @@ impl FoundInput {
 pub struct Gathered {
     /// The inputs to run, in order, at most the cap.
     pub inputs: Vec<FoundInput>,
+    /// How many of `inputs` are the person's own files, taken from the
+    /// inputs folder beside the plan ([`own_folder`]).
+    pub own: usize,
     /// Every input found that is not too large (samples included).
     pub found: usize,
     /// Found but past the cap: not run.
@@ -135,6 +138,7 @@ pub fn gather(root: &Path, ledger_dir: &Path, cap: usize) -> Gathered {
     if is_real_dir {
         let walk = crate::walk::confined(&inputs_dir, crate::walk::ALL_FILES, limits);
         out.count_stopped |= walk.truncated;
+        let before = all.len();
         take(
             root,
             walk.files,
@@ -142,6 +146,7 @@ pub fn gather(root: &Path, ledger_dir: &Path, cap: usize) -> Gathered {
             &mut all,
             &mut out.too_large,
         );
+        out.own = all.len() - before;
     }
     let walk = crate::walk::confined_except(
         root,
@@ -160,8 +165,32 @@ pub fn gather(root: &Path, ledger_dir: &Path, cap: usize) -> Gathered {
     out.found = all.len();
     out.left_out = all.len().saturating_sub(cap);
     all.truncate(cap);
+    // The person's own files come right after the samples: a cap that cuts
+    // into them cuts the count too.
+    out.own = out.own.min(all.len().saturating_sub(Sample::ALL.len()));
     out.inputs = all;
     out
+}
+
+/// The folder a person puts their own inputs in, as shown to them: the
+/// inputs folder beside the plan, from the project's top, with a closing
+/// `/` (`migration/inputs/`; for one program of a mapped project
+/// `migration/tools/<name>/inputs/`).
+pub fn own_folder(root: &Path, ledger_dir: &Path) -> String {
+    let dir = ledger_dir.join(INPUTS_DIR);
+    format!("{}/", dir.strip_prefix(root).unwrap_or(&dir).display())
+}
+
+/// The line that says where the person's own files were looked for and how
+/// many were taken (zstd, 2026-12-19: 38 files put in `migration/inputs/`
+/// of a mapped project were never run, and nothing said so).
+pub fn own_words(root: &Path, ledger_dir: &Path, own: usize) -> String {
+    let folder = own_folder(root, ledger_dir);
+    match own {
+        0 => format!("no file of your own (put some in {folder} to run them too)"),
+        1 => format!("1 file of your own, from {folder}"),
+        n => format!("{} files of your own, from {folder}", thousands(n as u64)),
+    }
 }
 
 /// Push each of `files` (a walk's, in its order) at most `cap` bytes long
@@ -596,10 +625,15 @@ pub fn pieces_now(ctx: &crate::config::TargetContext) -> Vec<(String, String)> {
         .collect()
 }
 
-/// How many pieces the plan holds; `None` when it cannot be read.
+/// How many pieces the plan holds, counted as `harness state status` counts
+/// them in "the program as it stands: N of M pieces in Rust"
+/// ([`crate::status::counted_pieces`]: not the blocked ones, nor those that
+/// stay C for lack of a test program), so the two lines say the same
+/// number; `None` when the plan cannot be read.
 pub fn plan_pieces(ctx: &crate::config::TargetContext) -> Option<usize> {
-    let plan = crate::Plan::load(&Ledger::of(ctx).plan_path()).ok()?;
-    Some(plan.units.len())
+    let ledger = Ledger::of(ctx);
+    let plan = crate::Plan::load(&ledger.plan_path()).ok()?;
+    Some(crate::status::counted_pieces(&ledger, &plan))
 }
 
 /// The report's state against the pieces in Rust now (`pieces_now`:
@@ -1031,6 +1065,12 @@ mod tests {
             ]
         );
         assert_eq!((g.found, g.left_out, g.too_large), (8, 0, 0));
+        // One of them is the person's own, and the words name its folder.
+        assert_eq!(g.own, 1);
+        assert_eq!(
+            own_words(root, &root.join("migration"), g.own),
+            "1 file of your own, from migration/inputs/"
+        );
         // A dotted file's run name is made plain; the others keep theirs.
         let names: Vec<&str> = g.inputs.iter().map(|i| i.run_name.as_str()).collect();
         assert_eq!(names[4], "f.dotfile");
@@ -1044,8 +1084,22 @@ mod tests {
         let root = &t.0;
         let ledger = root.join("migration/tools/t-x");
         t.file("migration/tools/t-x/inputs/deep/er/one", 1);
+        // A file in the project-wide folder is not this program's: the
+        // words name the folder that is (zstd, 2026-12-19).
+        t.file("migration/inputs/elsewhere", 1);
         let g = gather(root, &ledger, MAX_INPUTS);
         assert_eq!(shown(&g)[3], "migration/tools/t-x/inputs/deep/er/one");
+        assert_eq!(g.own, 1);
+        assert_eq!(
+            own_words(root, &ledger, 0),
+            "no file of your own (put some in migration/tools/t-x/inputs/ to run them too)"
+        );
+        assert_eq!(
+            own_words(root, &ledger, 1_200),
+            "1,200 files of your own, from migration/tools/t-x/inputs/"
+        );
+        // A cap that cuts into the person's files cuts the count too.
+        assert_eq!(gather(root, &ledger, 3).own, 0);
         assert_eq!(g.inputs.len(), 4);
         // No inputs folder: none, and none is made.
         let t2 = Tmp::new("none");
