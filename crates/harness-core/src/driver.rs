@@ -37,8 +37,10 @@ pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+fi
 /// bugs are drawn until enough of them change the compiled code
 /// ([`draw_order`]) and planted in `#if` code too, and a quoted include may
 /// climb with `..` to one of the piece's own headers, as its C spells it
-/// (both 2026-12-19).
-pub const DRIVER_RULES: u32 = 4;
+/// (both 2026-12-19); 5: a function the first draw left with two or more
+/// counted planted bugs and none caught is drawn on, in its own places,
+/// before it is said to be untested ([`FUNCTION_DRAW_BUDGET`], 2026-12-19).
+pub const DRIVER_RULES: u32 = 5;
 /// How many planted bugs one validation may build, as a multiple of the
 /// policy's `max_mutants` (24 by default, so 96): the draw goes on past the
 /// first `max_mutants` while too few of them changed the compiled code

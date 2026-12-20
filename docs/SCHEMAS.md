@@ -1431,7 +1431,9 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   (`harness_core::driver::DRIVER_RULES`, raised whenever a change to those rules could turn a
   refusal into an acceptance: 1 before the field existed; 2 since a table entry is changed by
   flipping every bit; 3 since a unit handed a stream may make one in memory, 2026-12-10; 4
-  since a quoted include may climb with `..` to one of the piece's own headers, 2026-12-19),
+  since a quoted include may climb with `..` to one of the piece's own headers, 2026-12-19;
+  5 since a function the main draw of planted bugs left uncaught is drawn on in its own
+  places, 2026-12-19),
   recorded when the record is first written (a resumed attempt keeps
   it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
   Not an input of the id. A `blocked` answer given after a refused turn binds only under
