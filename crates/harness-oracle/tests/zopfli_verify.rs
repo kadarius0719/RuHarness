@@ -185,5 +185,8 @@ fn u001_driver_self_validates_against_the_original_c() {
     );
     assert!(v.green, "{}", summary.join("\n"));
     let stats = v.mutation.as_ref().expect("mutation ran");
-    assert_eq!(stats.sampled, 24, "{stats:?}");
+    // Drawn until 24 changed the compiled code (2026-12-19): more than 24
+    // tried when some were thrown out or did not build.
+    assert_eq!(stats.compiled, 24, "{stats:?}");
+    assert!(stats.sampled >= 24, "{stats:?}");
 }
