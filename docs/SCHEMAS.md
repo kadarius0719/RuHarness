@@ -807,8 +807,11 @@ shadowing forging green — all fixed below).
      closing brace of its body (`typedef struct { … } NAME_t;`), never inside the body;
      parameters and initial values are not its name; `extern "C" {` is not an item. Its
      comments are those directly above it (ending on the line before, each starting its
-     own line) and every one on its lines, the inside of its body included. The comments
-     of the piece's own functions' declarations (level 3) are kept too.
+     own line) and every one on its lines, the inside of its body included. The names grow
+     by reach, until nothing is added: a type named in the fields of a kept struct or union,
+     or as the target of a kept typedef (a name followed by a name or `*` there, keywords
+     aside), is kept too, in any header (a function's parameters reach nothing). The
+     comments of the piece's own functions' declarations (level 3) are kept too.
   3. *Comments on the piece's own functions only*, when the first request with level 2
      would be refused as too large to read (below): only those directly above or on the
      lines of a declaration of one of its `symbols` stay. Decided once from the first

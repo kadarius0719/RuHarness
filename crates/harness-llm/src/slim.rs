@@ -20,7 +20,9 @@
 //! 2. **Comments on what the piece names.** Comments in headers are left
 //!    out, except those that belong to a top-level item named in the
 //!    piece's own files ([`kept_named`]: a declaration, a definition, a
-//!    type, a `#define`), and those of the piece's own functions.
+//!    type, a `#define`), or reached from one ([`reach`]: a type named in
+//!    the fields of a kept struct or union, or as the target of a kept
+//!    typedef, and so on), and those of the piece's own functions.
 //! 3. **Comments on the piece's own functions only** ([`kept_comments`]):
 //!    used only when the question with level 2 would still be refused as
 //!    too large to read (the trajectory's choice, `Job::run`).
@@ -273,10 +275,15 @@ pub(crate) fn view(
         .iter()
         .map(|&i| (i, kept_comments(&texts[&i], &lexed[&i], &own)))
         .collect();
+    let all_items: BTreeMap<usize, Vec<Item<'_>>> = headers
+        .iter()
+        .map(|&i| (i, items(&texts[&i], &lexed[&i], ranges(i))))
+        .collect();
+    let names = reach(names, &all_items);
     let named_kept: BTreeMap<usize, BTreeSet<usize>> = headers
         .iter()
         .map(|&i| {
-            let mut kept = kept_named(&texts[&i], &lexed[&i], ranges(i), &names);
+            let mut kept = kept_named(&texts[&i], &lexed[&i], &all_items[&i], &names);
             kept.extend(own_kept[&i].iter().copied());
             (i, kept)
         })
@@ -936,24 +943,47 @@ fn declared<'t>(text: &'t str, tokens: &[Token]) -> Vec<&'t str> {
     out
 }
 
-/// The comments of a header that stay at level 2: those of every top-level
-/// item that declares one of `names` (the names the piece's own files
-/// use). An item is a `#define` (its continued lines included), or code up
-/// to its `;` at the top level, or a function's closing brace; its name is
-/// looked for in its head, or after the closing brace of its body
-/// (`typedef struct { … } NAME_t;`), never inside the body. Its comments
-/// are those directly above it and every one on its lines, the inside of
-/// its body included. Code in a `hidden` stretch is not read, and an
-/// `extern "C" {` (and its closing brace) is not an item.
-fn kept_named(
-    text: &str,
-    lexed: &Lexed,
-    hidden: &[(usize, usize)],
-    names: &BTreeSet<String>,
-) -> BTreeSet<usize> {
+/// One top-level item of a header ([`items`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Item<'t> {
+    /// Its first and last lines (0-based).
+    first: usize,
+    last: usize,
+    /// The names it declares: looked for in its head, or after the closing
+    /// brace of its body (`typedef struct { … } NAME_t;`), never inside it.
+    declares: Vec<&'t str>,
+    /// The types it reaches: those named in the fields of a struct or
+    /// union, or as the target of a typedef ([`type_names`]). Empty for
+    /// anything else.
+    reaches: Vec<&'t str>,
+}
+
+/// The names of `tokens` in a type's place: followed by a name or `*`
+/// (`T field;`, `T *p`, `T const* p`), keywords aside.
+fn type_names<'t>(text: &'t str, tokens: &[Token]) -> Vec<&'t str> {
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|&(k, t)| {
+            t.kind == TokenKind::Name
+                && matches!(
+                    tokens.get(k + 1).map(|n| n.kind),
+                    Some(TokenKind::Name | TokenKind::Punct(b'*'))
+                )
+        })
+        .map(|(_, t)| &text[t.at..t.end])
+        .filter(|w| !NOT_NAMES.contains(w))
+        .collect()
+}
+
+/// The top-level items of a header, in order of their kind and place. An
+/// item is a `#define` (its continued lines included), or code up to its
+/// `;` at the top level, or a function up to its closing brace. Code in a
+/// `hidden` stretch is not read, and an `extern "C" {` (and its closing
+/// brace) is not an item.
+fn items<'t>(text: &'t str, lexed: &Lexed, hidden: &[(usize, usize)]) -> Vec<Item<'t>> {
     let is_hidden = |line: usize| hidden.iter().any(|&(s, e)| (s..e).contains(&line));
-    // Each item that declares one of `names`: its first and last lines.
-    let mut items: Vec<(usize, usize)> = Vec::new();
+    let mut items: Vec<Item<'t>> = Vec::new();
     for d in lexed.directives.iter().filter(|d| d.kind == Kind::Other) {
         if is_hidden(d.first) {
             continue;
@@ -972,9 +1002,12 @@ fn kept_named(
             .iter()
             .find(|&&(s, _, in_directive)| in_directive && s >= start && s < end);
         if let Some(&(s, e, _)) = name {
-            if names.contains(&text[s..e]) {
-                items.push((d.first, d.last));
-            }
+            items.push(Item {
+                first: d.first,
+                last: d.last,
+                declares: vec![&text[s..e]],
+                reaches: Vec::new(),
+            });
         }
     }
     // The code items.
@@ -982,15 +1015,36 @@ fn kept_named(
     let mut depth = 0usize;
     let mut body: Option<usize> = None;
     let mut tail: Option<usize> = None;
+    let word = |t: &Token| &text[t.at..t.end];
     let mut finish = |item: &mut Vec<Token>, body: Option<usize>, tail: Option<usize>| {
         let head = &item[..body.unwrap_or(item.len())];
+        let inside = match (body, tail) {
+            (Some(b), Some(t)) => &item[b..t],
+            _ => &[][..],
+        };
         let after = tail.map_or(&[][..], |t| &item[t..]);
-        let named = declared(text, head)
-            .into_iter()
-            .chain(declared(text, after))
-            .any(|n| names.contains(n));
-        if let (true, Some(first), Some(last)) = (named, item.first(), item.last()) {
-            items.push((lexed.line_of(first.at), lexed.line_of(last.end - 1)));
+        let named = |w: &str| {
+            head.iter()
+                .any(|t| t.kind == TokenKind::Name && word(t) == w)
+        };
+        let mut reaches = Vec::new();
+        if named("typedef") {
+            reaches.extend(type_names(text, head));
+            reaches.extend(type_names(text, after));
+        }
+        if named("struct") || named("union") {
+            reaches.extend(type_names(text, inside));
+        }
+        if let (Some(first), Some(last)) = (item.first(), item.last()) {
+            items.push(Item {
+                first: lexed.line_of(first.at),
+                last: lexed.line_of(last.end - 1),
+                declares: declared(text, head)
+                    .into_iter()
+                    .chain(declared(text, after))
+                    .collect(),
+                reaches,
+            });
         }
         item.clear();
     };
@@ -1004,7 +1058,7 @@ fn kept_named(
                     let extern_c = matches!(
                         item.as_slice(),
                         [e, s] if e.kind == TokenKind::Name
-                            && &text[e.at..e.end] == "extern"
+                            && word(e) == "extern"
                             && s.kind == TokenKind::Str
                     );
                     if extern_c {
@@ -1048,15 +1102,55 @@ fn kept_named(
             _ => item.push(t),
         }
     }
+    items
+}
+
+/// `names` grown by the types the items that declare one of them reach,
+/// and so on until nothing is added ([`Item::reaches`]): a type named in
+/// a field of a kept struct is kept too, and the types its own fields
+/// name. A set, so the order of the headers does not matter.
+fn reach(mut names: BTreeSet<String>, items: &BTreeMap<usize, Vec<Item<'_>>>) -> BTreeSet<String> {
+    loop {
+        let mut added = BTreeSet::new();
+        for item in items.values().flatten() {
+            if item.declares.iter().any(|d| names.contains(*d)) {
+                added.extend(
+                    item.reaches
+                        .iter()
+                        .filter(|r| !names.contains(**r))
+                        .map(|r| r.to_string()),
+                );
+            }
+        }
+        if added.is_empty() {
+            return names;
+        }
+        names.extend(added);
+    }
+}
+
+/// The comments of a header that stay at level 2: those of every item
+/// that declares one of `names` (the names the piece's own files use,
+/// grown by [`reach`]): directly above it, and every one on its lines,
+/// the inside of its body included.
+fn kept_named(
+    text: &str,
+    lexed: &Lexed,
+    items: &[Item<'_>],
+    names: &BTreeSet<String>,
+) -> BTreeSet<usize> {
     let mut kept = BTreeSet::new();
     let by_end_line = comments_by_end_line(lexed);
-    for &(first, last) in &items {
+    for item in items
+        .iter()
+        .filter(|i| i.declares.iter().any(|d| names.contains(*d)))
+    {
         for (n, &(cs, _)) in lexed.comments.iter().enumerate() {
-            if (first..=last).contains(&lexed.line_of(cs)) {
+            if (item.first..=item.last).contains(&lexed.line_of(cs)) {
                 kept.insert(n);
             }
         }
-        keep_above(text, lexed, &by_end_line, first, &mut kept);
+        keep_above(text, lexed, &by_end_line, item.first, &mut kept);
     }
     kept
 }

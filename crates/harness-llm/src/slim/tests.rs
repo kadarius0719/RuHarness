@@ -506,6 +506,57 @@ fn level_two_keeps_every_comment_inside_a_body_named_in_its_head_or_after_it() {
 }
 
 #[test]
+fn level_two_keeps_the_types_a_kept_struct_reaches_and_no_others() {
+    let root = tmp("reach");
+    // The piece names Outer_t, whose field is an Inner_t, a typedef of
+    // struct Inner_s, whose field points to an Inner2_t in another header:
+    // three steps away, all kept. Lonely_t is reached by nobody (a
+    // function's parameter is not a field) and its comments go.
+    let deep = "/* about Inner2 */\n\
+                typedef struct { int deep; /* deepest field */ } Inner2_t;\n\
+                /* nobody reaches this */\n\
+                typedef struct { int x; /* x's note */ } Lonely_t;\n";
+    let a = "/* about Outer */\n\
+             typedef struct {\n\
+             \x20   Inner_t inner;  /* the inner one */\n\
+             \x20   int count;      /* how many */\n\
+             } Outer_t;\n\
+             /* about Inner */\n\
+             struct Inner_s { Inner2_t *next; /* to the deeper one */ };\n\
+             typedef struct Inner_s Inner_t;   /* the alias */\n\
+             /* a function taking Lonely_t */\n\
+             int use_lonely(Lonely_t *l);\n";
+    let own = "#include \"a.h\"\nint f(Outer_t *o) { return use_lonely(0) + o->count; }\n";
+    let srcs = sources(
+        &root,
+        &[
+            ("a.c", own),
+            ("b.h", deep),
+            ("a.h", &format!("{a}{}", filler(OVER))),
+        ],
+    );
+    let u = unit(&["a.c"], &[]);
+    let v = view(&root, &u, &srcs, None).unwrap();
+    assert_eq!(
+        v.main.shortened[1].as_deref(),
+        Some(
+            "/* about Inner2 */\n\
+             typedef struct { int deep; /* deepest field */ } Inner2_t;\n\
+             typedef struct { int x; } Lonely_t;\n"
+        )
+    );
+    let shown = v.main.shortened[2].as_deref().unwrap();
+    assert!(shown.starts_with(a), "{}", &shown[..a.len() + 40]);
+    // The same whatever the order the headers come in.
+    let mut swapped = srcs;
+    swapped.swap(1, 2);
+    let w = view(&root, &u, &swapped, None).unwrap();
+    assert_eq!(w.main.shortened[2], v.main.shortened[1]);
+    assert_eq!(w.main.shortened[1], v.main.shortened[2]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_strict_level_differs_only_when_it_shows_less() {
     let root = tmp("strict");
     // The piece's own function `f` is declared in the header, and the
