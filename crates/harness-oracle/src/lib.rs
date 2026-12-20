@@ -1339,8 +1339,12 @@ impl CAbiDifferential {
         let rs_run = confined.run_driver(&build.join("drv_rs"))?;
         watch.part("compare");
         // A candidate with the memory module is run once more under the
-        // sanitizers (step 7b).
-        let san_rust = sanitizers_rust::holds_cmem(&crate_dir);
+        // sanitizers (step 7b): how these plain runs ended tells whether
+        // the C itself prints differently there.
+        let san_plain = sanitizers_rust::holds_cmem(&crate_dir).then(|| sanitizers_rust::Plain {
+            c: sanitizers_rust::End::of(&c_run),
+            rust: sanitizers_rust::End::of(&rs_run),
+        });
         match (c_run, rs_run) {
             (Ok(c), Ok(rs)) => {
                 write_file(&build.join("drv_c.out"), &c.out.stdout)?;
@@ -1406,7 +1410,7 @@ impl CAbiDifferential {
         // Rust side with step 7's flags, run as step 5 runs it, and held to
         // step 7's C-linked build run the same way (the C can print
         // differently under the sanitizers: `sanitizers_rust`'s docs).
-        if san_rust {
+        if let Some(plain) = &san_plain {
             let san_rs_bin = build.join("drv_rs_san");
             watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
             watch.part("build");
@@ -1428,7 +1432,7 @@ impl CAbiDifferential {
                     };
                     watch.part("run the Rust side");
                     let (run, _) = confined.run_driver_with(&san_rs_bin, &[], &extras)?;
-                    checks.push(sanitizers_rust::check(reference.as_ref(), run));
+                    checks.push(sanitizers_rust::check(plain, reference.as_ref(), run));
                 }
                 Err(e) => checks.push(Check {
                     name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),

@@ -1258,7 +1258,16 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   memory checker on, the test program printed differently linked with the Rust than
   linked with the C: ` and the differential's words), or the reference did not build
   (`the test program linked with the C did not build with the memory checker on, so the
-  run linked with the Rust has nothing to be held to`). A report fails it with the fault in plain words first — `a block was given
+  run linked with the Rust has nothing to be held to`). When the C-linked test program
+  itself prints (or ends) differently under the checker than in `differential-driver`'s
+  plain run, a red detail says so after its own words: `; the C itself prints differently
+  with the memory checker on (stdout at line 1: the plain run printed "…", the checked run
+  "…"), so part of this may come from how the C is built, not from the Rust`. And when
+  the Rust-linked runs print the same with the checker as without, as the plain C does,
+  the difference goes away with the piece's C: it comes from the piece's own C, which no
+  Rust can match, and the detail is instead `the test program prints something that
+  depends on how the C is built: …`, ending that the test program is what must change.
+  That case is red too; nothing is excused. A report fails it with the fault in plain words first — `a block was given
   back twice`, `memory was used after it was given back`, `a block was given back that
   C's allocator never handed out`, `memory was read or written outside its block`, else
   `the memory checker stopped the run` — then ` (` and the report's first lines (no

@@ -399,6 +399,80 @@ fn a_size_the_c_grows_under_the_checker_is_not_laid_at_the_rust() {
 }
 
 #[test]
+fn a_red_check_says_the_c_prints_differently_under_the_checker() {
+    // The same size from the header, and a Rust that gives a block back
+    // twice: red for the Rust's fault, the C's own difference said after it.
+    let unit_h = format!("{PADDED_H}{UNIT_H}");
+    let driver = driver_printing_the_work_area();
+    let ffi = FFI_RS.replace(RELEASE_ONCE, &format!("{RELEASE_ONCE}    {RELEASE_ONCE}"));
+    let verdict = verify_with_files(
+        "cmem-padded-double-free",
+        &ffi,
+        &[
+            ("src/mem/unit.h", &unit_h),
+            ("migration/units/u-mem/driver.c", &driver),
+        ],
+    );
+    let san = check(&verdict, "sanitizers-rust");
+    assert!(!san.passed, "{}", describe(&verdict));
+    assert!(
+        san.detail.starts_with("a block was given back twice ("),
+        "{}",
+        san.detail
+    );
+    assert!(
+        san.detail.ends_with(
+            "; the C itself prints differently with the memory checker on (stdout at line 1: \
+             the plain run printed \"work area 16\", the checked run \"work area 80\"), so part \
+             of this may come from how the C is built, not from the Rust"
+        ),
+        "{}",
+        san.detail
+    );
+}
+
+#[test]
+fn a_difference_the_pieces_own_c_makes_under_the_checker_is_the_test_programs() {
+    // The piece's own C adds guard bytes to what it reports when it is
+    // checked; the Rust cannot know it is checked, and prints the plain
+    // figure both ways.
+    let unit_c = UNIT_C
+        .replace(
+            "#include \"unit.h\"\n",
+            &format!(
+                "#include \"unit.h\"\n{}",
+                PADDED_H.replace("UNIT_GUARD", "OWN_GUARD")
+            ),
+        )
+        .replace("return p[0];", "return p[0] + OWN_GUARD;");
+    assert!(unit_c.contains("p[0] + OWN_GUARD"));
+    let verdict = verify_with_files("cmem-own-guard", FFI_RS, &[("src/mem/unit.c", &unit_c)]);
+    assert!(!verdict.green, "{}", describe(&verdict));
+    assert!(
+        check(&verdict, "differential-driver").passed,
+        "{}",
+        describe(&verdict)
+    );
+    let san = check(&verdict, "sanitizers-rust");
+    assert!(!san.passed, "{}", describe(&verdict));
+    assert!(
+        san.detail.starts_with(
+            "the test program prints something that depends on how the C is built: linked \
+             with the C it prints differently with the memory checker on than without it \
+             (stdout at line 2, after \"hello\": the plain run printed \"peek 104\", the checked \
+             run \"peek 168\"), while linked with the Rust it prints the same either way"
+        ),
+        "{}",
+        san.detail
+    );
+    assert!(
+        san.detail.contains("the test program is what must change"),
+        "{}",
+        san.detail
+    );
+}
+
+#[test]
 fn a_release_the_plain_run_does_not_notice_is_caught() {
     // The test program reads the string after the peek and never gives it
     // back itself: the Rust's early release is a read of freed memory only.

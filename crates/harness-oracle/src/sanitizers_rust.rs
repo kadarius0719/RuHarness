@@ -26,6 +26,7 @@
 //! sides plain.
 
 use crate::confine::DriverRun;
+use crate::diff_lines;
 use crate::exec::{stderr_excerpt, RunFailure, RunOutput};
 use harness_core::verdict::{Check, CMEM_PATH, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS};
 use std::path::Path;
@@ -113,52 +114,106 @@ impl End {
             _ => false,
         }
     }
+
+    /// The same end and, when both are clean, the same bytes on both
+    /// streams.
+    fn same_run(&self, other: &End) -> bool {
+        match (self, other) {
+            (End::Clean(a), End::Clean(b)) => a == b,
+            _ => self.same_as(other),
+        }
+    }
+}
+
+/// How the plain runs of `differential-driver` ended: the test program
+/// linked with the C, and linked with the Rust.
+#[derive(Debug, Clone)]
+pub(crate) struct Plain {
+    /// Linked with the C.
+    pub c: End,
+    /// Linked with the Rust.
+    pub rust: End,
 }
 
 /// The `sanitizers-rust` check from the sanitized run `san` of the test
 /// program linked with the Rust, against the reference: the same test
 /// program linked with the C, run under the same sanitizers (`None` when it
-/// did not build).
+/// did not build). `plain` is how the plain runs ended.
+///
+/// The C can print differently under the sanitizers than plainly. When it
+/// does, a red check says so after its own words, so a difference is not
+/// laid at the Rust's door without that being known. And when the Rust-
+/// linked runs print the same with the checker as without, as the plain C
+/// does, while the C alone prints otherwise when checked, the difference
+/// goes away with the piece's C: it comes from the piece's own C, which no
+/// Rust can match, so the check is red with words that say the test program
+/// is what must change ([`build_dependent`]). Nothing is excused: that case
+/// is red too.
 pub(crate) fn check(
+    plain: &Plain,
     reference: Option<&Result<DriverRun, RunFailure>>,
     san: Result<DriverRun, RunFailure>,
 ) -> Check {
-    let failed = |detail: String| Check {
+    let Some(words) = red_words(reference, &san) else {
+        return Check {
+            name: SANITIZERS_RUST_CHECK.into(),
+            passed: true,
+            detail: PASS_DETAIL.into(),
+        };
+    };
+    let c_checked = reference.map(End::of);
+    let c_words = c_checked
+        .as_ref()
+        .and_then(|checked| c_build_words(&plain.c, checked));
+    let detail = match c_words {
+        None => words,
+        Some(c_words) if plain.rust.same_run(&plain.c) && End::of(&san).same_run(&plain.rust) => {
+            build_dependent(&c_words)
+        }
+        Some(c_words) => format!(
+            "{words}; the C itself prints differently with the memory checker on ({c_words}), \
+             so part of this may come from how the C is built, not from the Rust"
+        ),
+    };
+    Check {
         name: SANITIZERS_RUST_CHECK.into(),
         passed: false,
         detail,
-    };
-    let stderr: &[u8] = match &san {
+    }
+}
+
+/// The words of a red check, before anything is said of the C: a
+/// sanitizer's report, no reference, or a run that ends or prints otherwise
+/// than the reference; `None` when it passes.
+fn red_words(
+    reference: Option<&Result<DriverRun, RunFailure>>,
+    san: &Result<DriverRun, RunFailure>,
+) -> Option<String> {
+    let stderr: &[u8] = match san {
         Ok(run) => &run.out.stderr,
         Err(RunFailure::Exited { stderr, .. }) => stderr,
         Err(_) => &[],
     };
     if let Some(words) = report_words(stderr) {
-        return failed(words);
+        return Some(words);
     }
     let Some(reference) = reference else {
-        return failed(NO_REFERENCE.into());
+        return Some(NO_REFERENCE.into());
     };
     let c_end = End::of(reference);
-    if let Err(RunFailure::TimedOut { .. }) = &san {
+    if let Err(e @ RunFailure::TimedOut { .. }) = san {
         if c_end != End::TimedOut {
-            return failed(format!(
-                "the run with the memory checker on {}",
-                san.as_ref()
-                    .err()
-                    .map(ToString::to_string)
-                    .unwrap_or_default()
-            ));
+            return Some(format!("the run with the memory checker on {e}"));
         }
     }
-    let san_end = End::of(&san);
+    let san_end = End::of(san);
     if !san_end.same_as(&c_end) {
-        return failed(format!(
+        return Some(format!(
             "with the memory checker on, the test program linked with the Rust {}, where \
              linked with the C it {}{}",
             san_end.words(),
             c_end.words(),
-            match &san {
+            match san {
                 Err(e @ (RunFailure::Exited { .. } | RunFailure::Failed(_))) => format!(": {e}"),
                 _ => String::new(),
             }
@@ -167,18 +222,59 @@ pub(crate) fn check(
     if let (End::Clean(c_out), End::Clean(rust_out)) = (&c_end, &san_end) {
         let streams = crate::run_diff_check(SANITIZERS_RUST_CHECK, c_out, rust_out);
         if !streams.passed {
-            return failed(format!(
+            return Some(format!(
                 "with the memory checker on, the test program printed differently linked with \
                  the Rust than linked with the C: {}",
                 streams.detail
             ));
         }
     }
-    Check {
-        name: SANITIZERS_RUST_CHECK.into(),
-        passed: true,
-        detail: PASS_DETAIL.into(),
+    None
+}
+
+/// The two runs of the test program linked with the C, as a difference
+/// between them is said.
+const C_RUNS: diff_lines::Sides<'static> = diff_lines::Sides {
+    a: "the plain run",
+    b: "the checked run",
+};
+
+/// Where the test program linked with the C differs between its plain run
+/// and its run under the sanitizers (`checked`), in words (each differing
+/// stream with its lines, or how the two ended); `None` when it does not.
+fn c_build_words(plain: &End, checked: &End) -> Option<String> {
+    if let (End::Clean(p), End::Clean(c)) = (plain, checked) {
+        let parts: Vec<String> = [
+            ("stdout", &p.stdout, &c.stdout),
+            ("stderr", &p.stderr, &c.stderr),
+        ]
+        .into_iter()
+        .filter(|(_, a, b)| a != b)
+        .map(|(stream, a, b)| format!("{stream} {}", diff_lines::words(a, b, C_RUNS)))
+        .collect();
+        return (!parts.is_empty()).then(|| parts.join("; "));
     }
+    (!plain.same_as(checked)).then(|| {
+        format!(
+            "the checked run {}, where the plain run {}",
+            checked.words(),
+            plain.words()
+        )
+    })
+}
+
+/// The detail when the difference comes from the piece's own C: the
+/// test program prints something that depends on how the C is built.
+fn build_dependent(c_words: &str) -> String {
+    format!(
+        "the test program prints something that depends on how the C is built: linked with \
+         the C it prints differently with the memory checker on than without it ({c_words}), \
+         while linked with the Rust it prints the same either way, as the plain C does. The \
+         difference goes away when this piece's C is replaced, so it comes from the piece's \
+         own C, and no Rust can match it: the test program is what must change, so that it \
+         does not print what the C works out differently when it is checked (a size, an \
+         address, a count of bytes it keeps)"
+    )
 }
 
 /// The detail when the reference did not build.
@@ -274,20 +370,147 @@ freed by thread T0 here:\n\
     #0 0x1000 in free+0x98\n\
 SUMMARY: AddressSanitizer: double-free\n";
 
+    /// [`super::check`] where both plain runs ended as the reference did:
+    /// the C prints the same with the memory checker as without.
+    fn check(
+        reference: Option<&Result<DriverRun, RunFailure>>,
+        san: Result<DriverRun, RunFailure>,
+    ) -> Check {
+        let end = reference.map_or(End::Failed, End::of);
+        super::check(
+            &Plain {
+                c: end.clone(),
+                rust: end,
+            },
+            reference,
+            san,
+        )
+    }
+
+    /// Plain runs that both printed `out` on stdout.
+    fn plain(out: &str) -> Plain {
+        Plain {
+            c: End::of(&clean(out, "")),
+            rust: End::of(&clean(out, "")),
+        }
+    }
+
     #[test]
     fn a_clean_run_matching_the_c_under_the_checker_passes() {
         let c = check(Some(&clean("hi\n", "")), clean("hi\n", ""));
         assert!(c.passed, "{c:?}");
         assert_eq!(c.name, "sanitizers-rust");
         assert_eq!(c.detail, PASS_DETAIL);
-        // The C prints a size the memory checker grows: the Rust-linked run
-        // under the checker prints the same, and that is like with like.
-        let c = check(Some(&clean("size 48\n", "")), clean("size 48\n", ""));
+        // The C prints a size the memory checker grows (another piece's,
+        // still in C): the Rust-linked run under the checker prints the
+        // same, and that is like with like.
+        let c = super::check(
+            &plain("size 32\n"),
+            Some(&clean("size 48\n", "")),
+            clean("size 48\n", ""),
+        );
         assert!(c.passed, "{c:?}");
-        // Held to the C under the checker, a Rust that prints the plain
-        // size there is red.
-        let c = check(Some(&clean("size 48\n", "")), clean("size 32\n", ""));
-        assert!(!c.passed, "{c:?}");
+    }
+
+    #[test]
+    fn a_red_check_says_when_the_c_itself_prints_differently_under_the_checker() {
+        // The Rust prints something else again: red, and the C's own
+        // difference is said after the check's words.
+        let c = super::check(
+            &plain("n 1\nsize 32\n"),
+            Some(&clean("n 1\nsize 48\n", "")),
+            clean("n 1\nsize 40\n", ""),
+        );
+        assert!(!c.passed);
+        assert_eq!(
+            c.detail,
+            "with the memory checker on, the test program printed differently linked with the \
+             Rust than linked with the C: outputs differ (lens 12 vs 12, first diff at byte 10) at \
+             line 2, after \"n 1\": the C side printed \"size 48\", the Rust side \"size 40\"; \
+             the C itself prints differently with the memory checker on (stdout at line 2, \
+             after \"n 1\": the plain run printed \"size 32\", the checked run \"size 48\"), so \
+             part of this may come from how the C is built, not from the Rust"
+        );
+        // A sanitizer's report keeps its plain words first.
+        let c = super::check(
+            &plain("size 32\n"),
+            Some(&clean("size 48\n", "")),
+            exited(Some(1), 0, DOUBLE_FREE),
+        );
+        assert!(c.detail.starts_with("a block was given back twice ("));
+        assert!(c.detail.ends_with(
+            "; the C itself prints differently with the memory checker on (stdout at line 1: \
+             the plain run printed \"size 32\", the checked run \"size 48\"), so part of this may \
+             come from how the C is built, not from the Rust"
+        ));
+        // How the C ended can differ too.
+        let c = super::check(
+            &plain("size 32\n"),
+            Some(&exited(Some(1), 0, "")),
+            clean("size 32\n", "x\n"),
+        );
+        assert!(
+            c.detail.ends_with(
+                "; the C itself prints differently with the memory checker on (the checked run \
+                 exited 1, where the plain run exited 0), so part of this may come from how the \
+                 C is built, not from the Rust"
+            ),
+            "{}",
+            c.detail
+        );
+        // A C that prints the same either way adds nothing.
+        let c = check(Some(&clean("size 32\n", "")), clean("size 40\n", ""));
+        assert!(!c.detail.contains("the C itself"), "{}", c.detail);
+    }
+
+    #[test]
+    fn a_difference_only_the_pieces_own_c_makes_is_the_test_programs_to_fix() {
+        // Plainly both print 32; checked, the C prints 48 and the Rust 32:
+        // the difference goes with the piece's C.
+        let c = super::check(
+            &plain("size 32\n"),
+            Some(&clean("size 48\n", "")),
+            clean("size 32\n", ""),
+        );
+        assert!(!c.passed, "never excused");
+        assert_eq!(
+            c.detail,
+            "the test program prints something that depends on how the C is built: linked with \
+             the C it prints differently with the memory checker on than without it (stdout at \
+             line 1: the plain run printed \"size 32\", the checked run \"size 48\"), while \
+             linked with the Rust it prints the same either way, as the plain C does. The \
+             difference goes away when this piece's C is replaced, so it comes from the piece's \
+             own C, and no Rust can match it: the test program is what must change, so that it \
+             does not print what the C works out differently when it is checked (a size, an \
+             address, a count of bytes it keeps)"
+        );
+        // Not when the plain Rust already differs from the plain C: that is
+        // the Rust's to explain, with the C's difference said beside it.
+        let c = super::check(
+            &Plain {
+                c: End::of(&clean("size 32\n", "")),
+                rust: End::of(&clean("size 33\n", "")),
+            },
+            Some(&clean("size 48\n", "")),
+            clean("size 33\n", ""),
+        );
+        assert!(
+            c.detail.starts_with("with the memory checker on,"),
+            "{}",
+            c.detail
+        );
+        assert!(c.detail.contains("; the C itself prints"), "{}", c.detail);
+        // Nor when the Rust prints differently checked than plainly.
+        let c = super::check(
+            &plain("size 32\n"),
+            Some(&clean("size 48\n", "")),
+            clean("size 40\n", ""),
+        );
+        assert!(
+            c.detail.starts_with("with the memory checker on,"),
+            "{}",
+            c.detail
+        );
     }
 
     #[test]
