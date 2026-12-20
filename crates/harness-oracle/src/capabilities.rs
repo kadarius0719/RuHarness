@@ -196,27 +196,253 @@ fn std_class(normalized: &str) -> Option<&'static str> {
     None
 }
 
-/// Whether a name is std's own thread start, under its platform layer
-/// (`std::sys::thread::…`, `std::sys::pal::…::thread::…`), which
-/// [`std_class`] puts in no class: what a candidate's crate calls when it
-/// starts a thread, beside `std::thread`'s own names.
-fn is_std_thread_start(normalized: &str) -> bool {
-    match normalized.strip_prefix("_ZN3std3sys") {
-        Some(rest) => rest.starts_with("6thread") || rest.contains("6thread6Thread3new"),
-        None => normalized.starts_with("_R") && normalized.contains("_3std3sys6thread"),
+/// Whether a name is exactly std's `std::env::_var_os`, legacy mangled
+/// (`_ZN3std3env7_var_os17h<16 hex>E`) or v0 (`_RNvNtCs<crate>_3std3env7__var_os`):
+/// the one environment read the thread rule ([`thread_rule_breach`]) can
+/// excuse. No other name of the `env` class is ever excused.
+fn is_std_var_os(normalized: &str) -> bool {
+    if let Some(rest) = normalized.strip_prefix("_ZN3std3env7_var_os") {
+        return rest.len() == 20
+            && rest.starts_with("17h")
+            && rest.ends_with('E')
+            && rest[3..19].bytes().all(|b| b.is_ascii_hexdigit());
     }
+    normalized
+        .strip_prefix("_RNvNtCs")
+        .and_then(|rest| rest.strip_suffix("_3std3env7__var_os"))
+        .is_some_and(|krate| krate.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-/// The words a red capabilities check leads with when a piece allowed to
-/// start threads reads the environment through std and starts a thread:
-/// `std::thread::spawn`, and a `Builder` without a
-/// stack size, read `RUST_MIN_STACK` inside the standard library, in the
-/// candidate's own object, where the check cannot tell it from the piece's
-/// own read. The mangled names follow, for the record.
-pub(crate) const THREAD_ENV_HINT: &str = "it starts a thread with std::thread::spawn (or a \
-    Builder without a stack size), which reads an environment variable inside the standard \
-    library: start each thread with std::thread::Builder::new().stack_size(…).spawn(…) instead \
-    (2 MiB when the C sets no size); ";
+/// What the passing detail adds when the thread rule excused std's read.
+const THREAD_RULE_EXCUSED: &str =
+    "; std's read of RUST_MIN_STACK when a thread starts is excused: every thread start has a \
+     stack size";
+
+/// The thread rule (2026-12-19). Starting a thread through std
+/// (`Builder::spawn`, `spawn_scoped`, `spawn_unchecked`) reads
+/// `RUST_MIN_STACK` with `std::env::var_os` unless the builder has a stack
+/// size; whether that read stays in the candidate's own object depends on the
+/// optimizer (std's generic `spawn_unchecked_` inlined into its caller or
+/// not), so the symbol alone cannot tell std's dead read from a live one. The
+/// proof comes from the candidate's text instead: for a piece allowed to start
+/// threads, `std::env::_var_os` (that name only) is excused when its two
+/// files, `src/logic.rs` and `src/ffi.rs` (every byte, comments and strings
+/// included), hold
+/// 1. not the letters `env` anywhere, not even inside a longer word: no path
+///    to `std::env`, and no foreign function declared under std's mangled
+///    name (`_ZN3std3env7_var_os…`);
+/// 2. no identifier `link_name`, `asm`, `global_asm` or `naked_asm`: the
+///    ways to reach a symbol by a name written with escapes in a string, so
+///    a foreign function is bound by its own identifier, which (1) sees;
+/// 3. no identifier `include`, `include_str` or `include_bytes`, and every
+///    `mod` opens a module written in place (`mod name {`): no code comes
+///    from another file, so a `path` attribute has nothing to act on,
+///    whatever made it (`macro_rules!` cannot make an identifier either);
+/// 4. no identifier `stack_size` other than a method call (`.stack_size(`),
+///    so no `stack_size` of the candidate's own hands back a builder without
+///    a size;
+/// 5. no identifier beginning with `spawn` other than a method call standing
+///    right after `.stack_size(…)`, the round brackets balanced, white space
+///    between the tokens and no comment or quote inside.
+///
+/// With all five, every thread start has a size, so std's read is code that
+/// never runs. `None` = excused; otherwise the first breach, in plain words
+/// with the way out. A file that cannot be read fails closed.
+pub(crate) fn thread_rule_breach(src: &Path) -> Option<String> {
+    let mut files: Vec<(&str, String)> = Vec::new();
+    for rel in ["logic.rs", "ffi.rs"] {
+        match std::fs::read_to_string(src.join(rel)) {
+            Ok(text) => files.push((rel, text)),
+            Err(_) => {
+                return Some(format!(
+                    "src/{rel} could not be read, so whether every thread start has a stack size \
+                     is not known"
+                ))
+            }
+        }
+    }
+    let checks: [fn(&str, &str) -> Option<String>; 5] = [
+        |rel, text| {
+            text.find("env").map(|at| {
+                format!(
+                    "line {} of src/{rel} holds the letters `env`: a piece that starts threads may \
+                     not write them anywhere in its Rust, not in a name, a comment or a string",
+                    line_of(text, at)
+                )
+            })
+        },
+        |rel, text| {
+            idents(text)
+                .find(|&(_, id)| matches!(id, "link_name" | "asm" | "global_asm" | "naked_asm"))
+                .map(|(at, id)| {
+                    format!(
+                        "line {} of src/{rel} uses `{id}`: a piece that starts threads may not \
+                         reach a function by a name written in a string",
+                        line_of(text, at)
+                    )
+                })
+        },
+        |rel, text| {
+            idents(text)
+                .find(|&(at, id)| {
+                    matches!(id, "include" | "include_str" | "include_bytes")
+                        || (id == "mod" && !opens_inline_module(text, at))
+                })
+                .map(|(at, id)| {
+                    let what = if id == "mod" {
+                        "a module kept in another file (`mod name;`)".to_string()
+                    } else {
+                        format!("`{id}!`")
+                    };
+                    format!(
+                        "line {} of src/{rel} uses {what}: a piece that starts threads keeps all \
+                         its Rust in its two files",
+                        line_of(text, at)
+                    )
+                })
+        },
+        |rel, text| {
+            idents(text)
+                .find(|&(at, id)| id == "stack_size" && !is_method_call(text, at, id))
+                .map(|(at, _)| {
+                    format!(
+                        "line {} of src/{rel} uses the name `stack_size` other than as the call \
+                         `.stack_size(N)` on a thread builder: name nothing of your own \
+                         `stack_size`",
+                        line_of(text, at)
+                    )
+                })
+        },
+        |rel, text| {
+            idents(text)
+                .find(|&(at, id)| id.starts_with("spawn") && !is_sized_spawn(text, at, id))
+                .map(|(at, _)| {
+                    format!(
+                        "line {} of src/{rel} starts a thread another way than \
+                         `.stack_size(N).spawn(…)` written as one chain: start every thread with \
+                         std::thread::Builder::new().stack_size(N).spawn(…), and name nothing of \
+                         your own beginning with `spawn`",
+                        line_of(text, at)
+                    )
+                })
+        },
+    ];
+    checks
+        .iter()
+        .find_map(|check| files.iter().find_map(|(rel, text)| check(rel, text)))
+}
+
+/// The identifiers of `text` with their byte offsets: maximal runs of ASCII
+/// letters, digits and `_` that do not start with a digit. Any other byte
+/// (a non-ASCII letter too) ends a run, so the rule errs towards refusing.
+fn idents(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let b = text.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < b.len() {
+            if word(b[i]) {
+                let start = i;
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                if !b[start].is_ascii_digit() {
+                    return Some((start, &text[start..i]));
+                }
+            } else {
+                i += 1;
+            }
+        }
+        None
+    })
+}
+
+/// The 1-based line of byte offset `at`.
+fn line_of(text: &str, at: usize) -> usize {
+    text[..at].bytes().filter(|&b| b == b'\n').count() + 1
+}
+
+/// The offset of the last byte before `at` that is not white space.
+fn back(text: &str, at: usize) -> Option<usize> {
+    text[..at].bytes().rposition(|b| !b.is_ascii_whitespace())
+}
+
+/// The offset of the first byte from `at` on that is not white space.
+fn ahead(text: &str, at: usize) -> Option<usize> {
+    text[at..]
+        .bytes()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|p| at + p)
+}
+
+/// Whether the identifier `id` at `at` is a method call: `.` before it and
+/// `(` after it, white space between.
+fn is_method_call(text: &str, at: usize, id: &str) -> bool {
+    let b = text.as_bytes();
+    back(text, at).is_some_and(|p| b[p] == b'.')
+        && ahead(text, at + id.len()).is_some_and(|p| b[p] == b'(')
+}
+
+/// Whether the `mod` at `at` opens a module written in place: `mod`, a
+/// name, `{`, white space between.
+fn opens_inline_module(text: &str, at: usize) -> bool {
+    let b = text.as_bytes();
+    let Some(name) = ahead(text, at + "mod".len()) else {
+        return false;
+    };
+    let Some((start, id)) = idents(&text[name..]).next() else {
+        return false;
+    };
+    start == 0 && ahead(text, name + id.len()).is_some_and(|p| b[p] == b'{')
+}
+
+/// Whether the identifier `id` (a `spawn…`) at `at` is a method call that
+/// stands right after `.stack_size(…)`: `.stack_size(` … `)` `.` `id` `(`,
+/// white space between the tokens, the round brackets balanced, and no
+/// comment or quote between `stack_size` and `id`.
+fn is_sized_spawn(text: &str, at: usize, id: &str) -> bool {
+    let b = text.as_bytes();
+    if !is_method_call(text, at, id) {
+        return false;
+    }
+    let Some(dot) = back(text, at) else {
+        return false;
+    };
+    let Some(close) = back(text, dot).filter(|&p| b[p] == b')') else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let mut open = None;
+    for p in (0..=close).rev() {
+        match b[p] {
+            b')' => depth += 1,
+            b'(' => {
+                depth -= 1;
+                if depth == 0 {
+                    open = Some(p);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(open) = open else {
+        return false;
+    };
+    let stretch = &text[open..at];
+    if ["\"", "'", "//", "/*"].iter().any(|s| stretch.contains(s)) {
+        return false;
+    }
+    let Some(end) = back(text, open) else {
+        return false;
+    };
+    let Some(start) = (end + 1).checked_sub("stack_size".len()) else {
+        return false;
+    };
+    &text[start..=end] == "stack_size"
+        && (start == 0 || !(b[start - 1].is_ascii_alphanumeric() || b[start - 1] == b'_'))
+        && is_method_call(text, start, "stack_size")
+}
 
 /// The modules of std's platform layer (`std::sys::…`, legacy-mangled path
 /// component) that belong to a capability class: what an inlined generic of
@@ -416,8 +642,7 @@ pub(crate) fn capabilities_check(
     let mut offending: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut foreign_calls: BTreeSet<String> = BTreeSet::new();
     let mut foreign_variables: BTreeSet<String> = BTreeSet::new();
-    let mut starts_threads = false;
-    let mut std_env_read = false;
+    let mut var_os: Option<String> = None;
     for (member, raw) in &pairs {
         if !member.starts_with(&own_prefix) {
             continue;
@@ -436,17 +661,15 @@ pub(crate) fn capabilities_check(
             offending.insert(name.to_string(), "boundary-runtime");
             continue;
         }
-        let std = std_class(name);
-        let class = std
+        let class = std_class(name)
             .or_else(|| libc_class(name))
             .or_else(|| is_mach_trap(name).then_some("signal"));
-        if class == Some("thread") || is_std_thread_start(name) {
-            starts_threads = true;
-        }
         if let Some(class) = class {
             if !allowed.contains(class) {
                 offending.insert(name.to_string(), class);
-                std_env_read |= std == Some("env");
+                if is_std_var_os(name) {
+                    var_os = Some(name.to_string());
+                }
             }
         }
     }
@@ -457,6 +680,20 @@ pub(crate) fn capabilities_check(
             asm.push(format!("src/{rel} uses `{m}`"));
         }
     })?;
+
+    // The thread rule: std's own read of RUST_MIN_STACK, excused for a piece
+    // allowed to start threads whose text proves every start is sized.
+    let mut excused = false;
+    let mut thread_breach: Option<String> = None;
+    if let (Some(name), true) = (&var_os, allowed.contains("thread")) {
+        match thread_rule_breach(&crate_dir.join("src")) {
+            None => {
+                offending.remove(name);
+                excused = true;
+            }
+            Some(breach) => thread_breach = Some(breach),
+        }
+    }
 
     let mut problems: Vec<String> = Vec::new();
     if own_members.is_empty() {
@@ -475,11 +712,9 @@ pub(crate) fn capabilities_check(
         if total > DETAIL_LIMIT {
             listed.push(format!("+{} more", total - DETAIL_LIMIT));
         }
-        let lead = if starts_threads && std_env_read && allowed.contains("thread") {
-            THREAD_ENV_HINT
-        } else {
-            ""
-        };
+        let lead = thread_breach
+            .map(|breach| format!("{breach}; "))
+            .unwrap_or_default();
         problems.push(format!(
             "{lead}the candidate references capabilities its C unit does not use: {}",
             listed.join(", ")
@@ -519,7 +754,10 @@ pub(crate) fn capabilities_check(
         Check {
             name: CHECK_NAME.into(),
             passed: true,
-            detail: format!("no capability beyond the C unit's (allowed: {allowed_note}); no asm"),
+            detail: format!(
+                "no capability beyond the C unit's (allowed: {allowed_note}); no asm{}",
+                if excused { THREAD_RULE_EXCUSED } else { "" }
+            ),
         }
     } else {
         Check {
@@ -838,70 +1076,318 @@ mod tests {
         assert!(check.passed, "{}", check.detail);
     }
 
-    /// Real toolchain: a piece allowed to start threads that starts one with
-    /// `std::thread::spawn` is red for the environment read std makes inside
-    /// it, and the detail says so in words before the mangled names; the
-    /// same thread started with a stack size is green. Without the thread
-    /// grant, the words are not said (starting threads is the fault).
+    /// A piece's Rust that starts its threads from one helper called from
+    /// two places (what zstd's pool does): std's generic thread start is not
+    /// inlined into the helper, so its read of RUST_MIN_STACK stays in the
+    /// candidate's object although the builder has a stack size (found on
+    /// zstd's `u-pool`, 2026-12-19). `{START}` is the helper's thread start,
+    /// `{EXTRA}` a line more in `add`.
+    const TWO_STARTS: &str = "use std::sync::Mutex;\nuse std::thread::JoinHandle;\n\n\
+        static SEEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());\n\n\
+        #[inline(never)]\nfn work(x: i32) {\n    for i in 0..x {\n        \
+        SEEN.lock().unwrap_or_else(|p| p.into_inner()).push(i);\n    }\n}\n\n\
+        fn start(x: i32) -> Option<JoinHandle<()>> {\n    {START}\n}\n\n\
+        pub fn add(a: i32, b: i32) -> i32 {\n    {EXTRA}\n    let mut started = Vec::new();\n    \
+        for i in 0..(a & 3) {\n        if let Some(h) = start(i) {\n            started.push(h);\n        \
+        }\n    }\n    let last = start(b & 7);\n    for h in started {\n        let _ = h.join();\n    }\n    \
+        if let Some(h) = last {\n        let _ = h.join();\n    }\n    a.wrapping_add(b)\n}\n";
+
+    const SIZED: &str =
+        "std::thread::Builder::new()\n        .stack_size(2 * 1024 * 1024)\n        \
+                         .spawn(move || work(x))\n        .ok()";
+
+    fn two_starts(start: &str, extra: &str) -> String {
+        TWO_STARTS
+            .replace("{START}", start)
+            .replace("{EXTRA}", extra)
+    }
+
+    /// Real toolchain, the thread rule: the candidate that keeps std's read
+    /// although every start is sized is green for a piece allowed to start
+    /// threads (and says the read was excused); the same with a variable
+    /// named `env`, with `std::thread::spawn`, or calling
+    /// `std::env::var_os` itself is red and says why; a sized one that also
+    /// reaches the environment another way (`_NSGetEnviron`, no `env` in
+    /// its text) is red for that name; without the thread grant nothing is
+    /// excused and no rule is said.
     #[test]
     fn a_thread_started_without_a_stack_size_is_red_and_says_why() {
         let bench = ToolBench::new("caps-thread");
         let threads: BTreeSet<&'static str> = ["thread"].into_iter().collect();
-        let plain = candidate(
-            &bench,
-            "spawn_rs",
-            "pub fn add(a: i32, b: i32) -> i32 {\n    \
-             std::thread::spawn(move || a.wrapping_add(b)).join().unwrap_or(0)\n}\n",
-            FFI,
-        );
-        let lib = bench.build(&plain);
-        let check = capabilities_check(
-            bench.runner(),
-            &lib,
-            &plain,
-            &threads,
-            &ProgramFns::default(),
-        )
-        .expect("runs");
-        assert!(!check.passed, "{}", check.detail);
-        assert!(
-            check.detail.starts_with(THREAD_ENV_HINT),
-            "{}",
-            check.detail
-        );
-        assert!(check.detail.contains("_ZN3std3env"), "{}", check.detail);
-        assert!(check.detail.contains("(env)"), "{}", check.detail);
-        let check = capabilities_check(
-            bench.runner(),
-            &lib,
-            &plain,
-            &BTreeSet::new(),
-            &ProgramFns::default(),
-        )
-        .expect("runs");
-        assert!(!check.passed, "{}", check.detail);
-        assert!(!check.detail.contains(THREAD_ENV_HINT), "{}", check.detail);
-        assert!(check.detail.contains("(thread)"), "{}", check.detail);
+        let check = |name: &str, logic: &str, ffi: &str, allowed: &BTreeSet<&'static str>| {
+            let dir = candidate(&bench, name, logic, ffi);
+            let lib = bench.build(&dir);
+            capabilities_check(bench.runner(), &lib, &dir, allowed, &ProgramFns::default())
+                .expect("runs")
+        };
 
-        let sized = candidate(
-            &bench,
-            "sized_rs",
-            "pub fn add(a: i32, b: i32) -> i32 {\n    \
-             std::thread::Builder::new()\n        .stack_size(2 * 1024 * 1024)\n        \
-             .spawn(move || a.wrapping_add(b))\n        .map(|h| h.join().unwrap_or(0))\n        \
-             .unwrap_or(0)\n}\n",
-            FFI,
+        let sized = check("sized_rs", &two_starts(SIZED, ""), FFI, &threads);
+        assert!(sized.passed, "{}", sized.detail);
+        assert!(
+            sized.detail.ends_with(THREAD_RULE_EXCUSED),
+            "{}",
+            sized.detail
         );
-        let lib = bench.build(&sized);
-        let check = capabilities_check(
-            bench.runner(),
-            &lib,
-            &sized,
+
+        let named = check(
+            "named_rs",
+            &two_starts(SIZED, "let env = a ^ b;\n    let a = a ^ env ^ b;"),
+            FFI,
             &threads,
-            &ProgramFns::default(),
-        )
-        .expect("runs");
-        assert!(check.passed, "{}", check.detail);
+        );
+        assert!(!named.passed, "{}", named.detail);
+        assert!(
+            named.detail.starts_with(
+                "line 21 of src/logic.rs holds the letters `env`: a piece that starts threads \
+                 may not write them anywhere in its Rust, not in a name, a comment or a string; \
+                 the candidate references capabilities its C unit does not use: "
+            ),
+            "{}",
+            named.detail
+        );
+        assert!(
+            named.detail.contains("_ZN3std3env7_var_os"),
+            "{}",
+            named.detail
+        );
+
+        let plain = check(
+            "plain_rs",
+            &two_starts("Some(std::thread::spawn(move || work(x)))", ""),
+            FFI,
+            &threads,
+        );
+        assert!(!plain.passed, "{}", plain.detail);
+        assert!(
+            plain.detail.starts_with(
+                "line 14 of src/logic.rs starts a thread another way than \
+                 `.stack_size(N).spawn(…)` written as one chain: start every thread with \
+                 std::thread::Builder::new().stack_size(N).spawn(…), and name nothing of your \
+                 own beginning with `spawn`; the candidate references capabilities"
+            ),
+            "{}",
+            plain.detail
+        );
+        assert!(plain.detail.contains("(env)"), "{}", plain.detail);
+
+        let reads = check(
+            "reads_rs",
+            &two_starts(
+                SIZED,
+                "let a = a ^ (std::env::var_os(\"X\").is_some() as i32);",
+            ),
+            FFI,
+            &threads,
+        );
+        assert!(!reads.passed, "{}", reads.detail);
+        assert!(
+            reads
+                .detail
+                .starts_with("line 21 of src/logic.rs holds the letters `env`"),
+            "{}",
+            reads.detail
+        );
+
+        let other = check(
+            "other_rs",
+            &two_starts(SIZED, ""),
+            "use core::ffi::c_char;\n\
+             extern \"C\" {\n    fn _NSGetEnviron() -> *mut *mut *mut c_char;\n}\n\
+             #[no_mangle]\npub extern \"C\" fn unit_add(a: i32, b: i32) -> i32 {\n    \
+             let seen = unsafe { _NSGetEnviron() }.is_null() as i32;\n    \
+             crate::logic::add(a, b).wrapping_add(seen)\n}\n",
+            &threads,
+        );
+        assert!(!other.passed, "{}", other.detail);
+        assert!(
+            other.detail.contains("_NSGetEnviron (env)"),
+            "{}",
+            other.detail
+        );
+        assert!(!other.detail.contains("_var_os"), "{}", other.detail);
+
+        let ungranted = check(
+            "ungranted_rs",
+            &two_starts(SIZED, ""),
+            FFI,
+            &BTreeSet::new(),
+        );
+        assert!(!ungranted.passed, "{}", ungranted.detail);
+        assert!(
+            ungranted
+                .detail
+                .starts_with("the candidate references capabilities its C unit does not use: "),
+            "{}",
+            ungranted.detail
+        );
+        assert!(ungranted.detail.contains("_var_os"), "{}", ungranted.detail);
+        assert!(
+            ungranted.detail.contains("(thread)"),
+            "{}",
+            ungranted.detail
+        );
+    }
+
+    /// The thread rule on the text alone, one breach at a time: the sized
+    /// chain passes (white space between its tokens, nested brackets); the
+    /// letters `env` anywhere, a name for a symbol written in a string
+    /// (`link_name`, `asm!`, `global_asm!`), code from another file
+    /// (`include!`, `mod name;`), a `stack_size` or a `spawn…` of the
+    /// piece's own, `spawn_unchecked` without a size, a comment inside the
+    /// chain: each refused with its line; a missing file fails closed.
+    #[test]
+    fn the_thread_rule_reads_every_byte_of_the_two_files() {
+        let tmp = TempDir::new("caps-thread-rule");
+        let src = tmp.path().join("src");
+        std::fs::create_dir_all(&src).expect("src");
+        let ffi_ok = "#[no_mangle]\npub extern \"C\" fn f() {}\n";
+        let breach = |logic: &str, ffi: &str| {
+            std::fs::write(src.join("logic.rs"), logic).expect("logic");
+            std::fs::write(src.join("ffi.rs"), ffi).expect("ffi");
+            thread_rule_breach(&src)
+        };
+        let ok = "pub fn go() -> bool {\n    std::thread::Builder::new()\n        \
+                  .stack_size((1 << 20) * (2 + 0))\n        .spawn(|| ())\n        .is_ok()\n}\n\
+                  mod inner {\n    pub fn s() -> usize { 1 }\n}\n\
+                  macro_rules! twice { ($e:expr) => { $e + $e } }\n\
+                  pub fn t() -> usize { twice!(inner::s()) }\n\
+                  pub fn u() -> bool {\n    std::thread::scope(|s| {\n        \
+                  std::thread::Builder::new().stack_size(4096).spawn_scoped(s, || ()).is_ok()\n    \
+                  })\n}\n";
+        assert_eq!(breach(ok, ffi_ok), None);
+        let starts = |logic: &str, ffi: &str| breach(logic, ffi).unwrap_or_default();
+
+        // 1. The letters `env`, wherever they are.
+        for (text, line) in [
+            ("use std::env;\n", 1),
+            ("// the environment\n", 1),
+            ("\n\nconst S: &str = \"HOME_env\";\n", 3),
+            ("fn r#env() {}\n", 1),
+        ] {
+            assert!(
+                starts(&format!("{ok}{text}"), ffi_ok).starts_with(&format!(
+                    "line {} of src/logic.rs holds the letters `env`",
+                    ok.lines().count() + line
+                )),
+                "{text}"
+            );
+        }
+        let mangled = "extern \"Rust\" {\n    fn _ZN3std3env7_var_os17h2d2f9b79b0e6ab7cE();\n}\n";
+        assert!(
+            starts(ok, mangled).starts_with("line 2 of src/ffi.rs holds the letters `env`"),
+            "{mangled}"
+        );
+        // 2. A symbol named in a string, escapes and all.
+        let escaped = "extern \"Rust\" {\n    \
+                       #[link_name = \"_ZN3std3\\x65nv7_var_os17h2d2f9b79b0e6ab7cE\"]\n    \
+                       fn read();\n}\n";
+        assert_eq!(
+            breach(ok, escaped).as_deref(),
+            Some(
+                "line 2 of src/ffi.rs uses `link_name`: a piece that starts threads may not reach \
+                 a function by a name written in a string"
+            )
+        );
+        for (text, id) in [
+            ("core::arch::global_asm!(\".globl x\");\n", "global_asm"),
+            ("fn f() { unsafe { core::arch::asm!(\"bl x\") } }\n", "asm"),
+        ] {
+            assert!(
+                starts(ok, text).starts_with(&format!("line 1 of src/ffi.rs uses `{id}`")),
+                "{text}"
+            );
+        }
+        // 3. Code from another file.
+        for (text, what) in [
+            ("include!(\"other.rs\");\n", "`include!`"),
+            (
+                "const B: &[u8] = include_bytes!(\"x\");\n",
+                "`include_bytes!`",
+            ),
+            (
+                "mod other;\n",
+                "a module kept in another file (`mod name;`)",
+            ),
+            (
+                "#[path = \"/elsewhere.rs\"]\nmod other;\n",
+                "a module kept in another file",
+            ),
+        ] {
+            assert!(
+                starts(ok, &format!("{ffi_ok}{text}")).contains(&format!("src/ffi.rs uses {what}")),
+                "{text}"
+            );
+        }
+        // 4. A `stack_size` of the piece's own hands back an unsized builder.
+        let own = "struct X;\nimpl X {\n    fn stack_size(self, _: usize) -> std::thread::Builder \
+                   {\n        std::thread::Builder::new()\n    }\n}\n\
+                   pub fn go() -> bool {\n    X.stack_size(1).spawn(|| ()).is_ok()\n}\n";
+        assert!(
+            starts(own, ffi_ok).starts_with(
+                "line 3 of src/logic.rs uses the name `stack_size` other than as the call \
+                 `.stack_size(N)` on a thread builder: name nothing of your own `stack_size`"
+            ),
+            "{own}"
+        );
+        // 5. Every `spawn…` is the sized chain's method.
+        for (text, line) in [
+            ("pub fn go() { let _ = std::thread::spawn(|| ()); }\n", 1),
+            ("pub fn go() {\n    std::thread::scope(|s| { s.spawn(|| ()); });\n}\n", 2),
+            ("use std::thread::spawn as s;\n", 1),
+            ("fn spawn_all() {}\n", 1),
+            (
+                "pub fn go() {\n    let b = std::thread::Builder::new().stack_size(9);\n    \
+                 let _ = b.spawn(|| ());\n}\n",
+                3,
+            ),
+            (
+                "pub fn go() {\n    let _ = std::thread::Builder::new().stack_size(9) // x\n        \
+                 .spawn(|| ());\n}\n",
+                3,
+            ),
+            (
+                "pub fn go() {\n    let _ = std::thread::Builder::new().stack_size(9).name(\
+                 String::new()).spawn(|| ());\n}\n",
+                2,
+            ),
+        ] {
+            assert!(
+                starts(text, ffi_ok).starts_with(&format!(
+                    "line {line} of src/logic.rs starts a thread another way than \
+                     `.stack_size(N).spawn(…)` written as one chain"
+                )),
+                "{text}: {:?}",
+                breach(text, ffi_ok)
+            );
+        }
+        let unchecked = "pub fn go() {\n    \
+                         let _ = unsafe { std::thread::Builder::new().spawn_unchecked(|| ()) };\n}\n";
+        assert!(
+            starts(ok, unchecked).starts_with("line 2 of src/ffi.rs starts a thread another way"),
+            "{unchecked}"
+        );
+        // A file that cannot be read fails closed.
+        std::fs::remove_file(src.join("ffi.rs")).expect("rm");
+        assert!(
+            thread_rule_breach(&src).is_some_and(|b| b.starts_with("src/ffi.rs could not be read"))
+        );
+    }
+
+    /// Only std's `std::env::_var_os` can be excused, in either mangling.
+    #[test]
+    fn only_std_var_os_is_the_excusable_name() {
+        assert!(is_std_var_os("_ZN3std3env7_var_os17h2d2f9b79b0e6ab7cE"));
+        assert!(is_std_var_os("_RNvNtCs1Y7DaGC1cwg_3std3env7__var_os"));
+        for other in [
+            "_ZN3std3env4_var17h2d2f9b79b0e6ab7cE",
+            "_ZN3std3env7_var_os17h2d2f9b79b0e6ab7cEx",
+            "_ZN3std3env7_var_os17hzzzzzzzzzzzzzzzzE",
+            "_ZN3std3env11set_var_os17h2d2f9b79b0e6ab7cE",
+            "_RNvNtCs1Y7DaGC1cwg_3std3env4vars",
+            "_ZN3std3sys3env6getenv17h2d2f9b79b0e6ab7cE",
+        ] {
+            assert!(!is_std_var_os(other), "{other}");
+        }
     }
 
     /// `std::process::abort` is in no class, in either mangling (names as

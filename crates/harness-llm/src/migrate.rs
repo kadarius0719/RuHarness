@@ -760,14 +760,20 @@ fn asked_with_rust_allocator_rule(user: &str) -> bool {
 /// byte for byte what it was. `std::thread::spawn`, and a `Builder` without
 /// a stack size, read the environment (`RUST_MIN_STACK`) inside the
 /// standard library, in the candidate's own object, where the capabilities
-/// check cannot tell it from the piece's own read and refuses it; 2 MiB is
-/// what plain spawn would have used.
+/// check cannot tell it from the piece's own read; it excuses that read only
+/// when the piece's two files prove every thread start is sized (the thread
+/// rule of harness-oracle's `capabilities`), and the paragraph lists what
+/// that rule refuses. 2 MiB is what plain spawn would have used.
 const THREADS_PARAGRAPH: &str = "\
 Start each thread with std::thread::Builder::new().stack_size(N).spawn(…) (or .spawn_scoped(…) \
-for a scoped thread), with N the stack size the C sets, or 2 * 1024 * 1024 (2 MiB) when it sets \
-none. Never use std::thread::spawn, thread::scope's spawn, or a Builder without a stack size: \
-they read an environment variable inside the standard library, and the harness refuses a \
-candidate that reads the environment when its C does not.";
+for a scoped thread), written as one chain, with N the stack size the C sets, or \
+2 * 1024 * 1024 (2 MiB) when it sets none. Never use std::thread::spawn, thread::scope's spawn, \
+or a Builder without a stack size: they read an environment variable inside the standard \
+library, which the harness refuses. It excuses std's read only when src/logic.rs and src/ffi.rs \
+show that every thread start has a size, so in those two files: no other thread start, and \
+nothing of your own named stack_size or beginning with spawn; the three letters `env` nowhere, \
+not in a name, a comment or a string (no word such as \"environment\"); no link_name, asm! or \
+global_asm!; no include!, and every mod written in place (`mod name { … }`).";
 
 /// The `[THREADS]` section of a unit whose C starts threads: the calls found
 /// (in the harness's order) and how its Rust starts them.
@@ -7956,8 +7962,14 @@ int add(int a, int b) { return a + b; }\n";
         );
         assert!(
             THREADS_PARAGRAPH.contains("std::thread::Builder::new().stack_size(N).spawn(…)")
+                && THREADS_PARAGRAPH.contains("written as one chain")
                 && THREADS_PARAGRAPH.contains("2 MiB")
-                && THREADS_PARAGRAPH.contains("Never use std::thread::spawn"),
+                && THREADS_PARAGRAPH.contains("Never use std::thread::spawn")
+                && THREADS_PARAGRAPH
+                    .contains("nothing of your own named stack_size or beginning with spawn")
+                && THREADS_PARAGRAPH.contains("the three letters `env` nowhere")
+                && THREADS_PARAGRAPH.contains("no link_name, asm! or global_asm!")
+                && THREADS_PARAGRAPH.contains("every mod written in place"),
             "{THREADS_PARAGRAPH}"
         );
         let plain = user_fixture("threads-none", "");

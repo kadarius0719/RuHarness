@@ -1191,17 +1191,35 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   exempt (`thread_local!`), and *since 2026-12-16* so is exactly `std::process::abort`, for
   every piece: it ends the process, which any Rust already does by panicking under
   `panic = "abort"`; whether it aborts where the C does is the differential check's
-  business. No candidate member found → fails closed. `std::thread::spawn` (and a
-  `Builder` without a stack size) reads `RUST_MIN_STACK` inside std, and that read
-  (`std::env::_var_os`) lands in the candidate's own member, where it cannot be told from
-  the piece's own read: it stays refused. *Since 2026-12-19* a piece granted `thread` is
-  told so before it writes (the request's `[THREADS]` section: the calls that start
-  threads, and to start each with `std::thread::Builder::new().stack_size(N).spawn(…)`,
-  N the C's size or 2 MiB, what plain spawn would use), and when the check fails with a
-  std environment read while the piece starts a thread (a `thread`-class name, or std's
-  `std::sys::…thread` start), the detail leads with the same in words ("it starts a thread
-  with std::thread::spawn … instead (2 MiB when the C sets no size); "), the mangled
-  names after it.
+  business. No candidate member found → fails closed. Starting a thread through std reads
+  `RUST_MIN_STACK` (`std::env::_var_os`) unless the builder has a stack size, and whether
+  that read stays in the candidate's own member depends on the optimizer: a sized
+  `Builder::new().stack_size(N).spawn(…)` in one helper called from two places keeps it
+  (std's generic thread start is not inlined, so the size is not seen; zstd's `u-pool`,
+  2026-12-19). **The thread rule** (*since 2026-12-19*, `capabilities::thread_rule_breach`):
+  for a piece granted `thread`, that one name (legacy `_ZN3std3env7_var_os17h…E` or v0
+  `…_3std3env7__var_os`, no other name of the `env` class) is excused when `src/logic.rs`
+  and `src/ffi.rs`, every byte, comments and strings included, hold: (1) not the three
+  letters `env` anywhere, not even inside a longer word; (2) no identifier `link_name`,
+  `asm`, `global_asm`, `naked_asm` (a symbol named in a string, escapes and all); (3) no
+  identifier `include`, `include_str`, `include_bytes`, and every `mod` opens a module
+  written in place (`mod name {`), so no code comes from another file and a `path`
+  attribute has nothing to act on; (4) every identifier `stack_size` a method call
+  (`.stack_size(`); (5) every identifier beginning with `spawn` a method call standing right
+  after `.stack_size(…)` (balanced round brackets, white space between the tokens, no
+  comment or quote inside). Then every thread start has a size and std's read never runs;
+  the passing detail ends `; std's read of RUST_MIN_STACK when a thread starts is excused:
+  every thread start has a stack size`. A file that cannot be read fails closed. When the
+  read is in the object and a condition fails, the detail leads with that condition, its
+  file and line, and the way out (`line 21 of src/logic.rs holds the letters `env`: a piece
+  that starts threads may not write them anywhere in its Rust, not in a name, a comment or
+  a string; `, `line N of src/ffi.rs starts a thread another way than
+  `.stack_size(N).spawn(…)` written as one chain: start every thread with
+  std::thread::Builder::new().stack_size(N).spawn(…), and name nothing of your own
+  beginning with `spawn`; `, …), the mangled names after it. Without the `thread` grant
+  nothing is excused. A piece granted `thread` is told all this before it writes (the
+  request's `[THREADS]` section: the calls that start threads, the sized chain with N the
+  C's size or 2 MiB, what plain spawn would use, and what the two files may not hold).
 - **`driver-shape`** (the driver is target-owned or model-written): compiled alone,
   its object defines exactly `main`; its undefined symbols ⊆ unit symbols ∪ the unit's
   exported variables (2026-12-08: the test program may use them as the program's own code
