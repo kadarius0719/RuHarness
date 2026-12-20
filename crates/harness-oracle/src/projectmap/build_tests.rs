@@ -548,6 +548,108 @@ fn a_header_the_compile_took_from_the_system_is_no_question() {
     );
 }
 
+/// An include no compile reached is no question (2026-12-19: zstd's
+/// `debug.c` has an `#include <limits.h>` in an `#if` branch its build
+/// never takes, and the map asked which `limits.h` was meant): a `.c`
+/// whose compile succeeded and read no file of that name settles it, and a
+/// header's record is settled when every asked `.c` reaching it does. The
+/// fact stays in the file's record. A compile that failed settles nothing,
+/// and neither does one that took the project's copy.
+#[cfg(unix)]
+#[test]
+fn an_include_no_compile_reached_is_no_question() {
+    let never = "#ifdef NEVER_DEFINED\n#include <limits.h>\n#endif\n";
+    let tmp = project(
+        "unreached",
+        &[
+            (
+                "main.c",
+                &format!("{never}#include \"main.h\"\nint main(void) {{ return 0; }}\n"),
+            ),
+            ("main.h", never),
+            (
+                "broken.c",
+                &format!("{never}int main(void) {{ return }}\n"),
+            ),
+            (
+                "took.c",
+                "#include <other.h>\n#include <limits.h>\nint took(void) { return OTHER + PROJECT_LIMITS; }\n",
+            ),
+            ("compat/limits.h", "#define PROJECT_LIMITS 1\n"),
+            ("compat/other.h", "#define OTHER 1\n"),
+        ],
+    );
+    let root = tmp.path();
+    write(
+        root,
+        config::CONFIG_FILE,
+        "[[configuration]]\nname = \"mine\"\nfrom = \"stated\"\nflags = []\n",
+    );
+    stated(root);
+    let mut map = map_default(root);
+    let main = file(&map, "main.c");
+    assert_eq!(main.compiled, Some(Compiled::Ok), "{:?}", main.message);
+    assert_eq!(main.ambiguous.len(), 1);
+    assert_eq!(main.ambiguous[0].header, "limits.h");
+    assert_eq!(main.ambiguous[0].used, None);
+    assert!(main.ambiguous[0].unreached, "{:?}", main.ambiguous);
+    let broken = file(&map, "broken.c");
+    assert!(matches!(broken.compiled, Some(Compiled::Failed { .. })));
+    assert!(
+        !broken.ambiguous[0].unreached,
+        "a failed compile says nothing"
+    );
+    let took = file(&map, "took.c");
+    assert_eq!(took.ambiguous[0].used.as_deref(), Some("compat/limits.h"));
+    assert!(!took.ambiguous[0].unreached);
+    let unsettled = |files: &[&str]| {
+        let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+        super::mapfile::unsettled_ambiguous(&map, &files)
+    };
+    assert!(unsettled(&["main.c"]).is_empty());
+    assert!(unsettled(&["main.c", "main.h"]).is_empty());
+    assert_eq!(unsettled(&["main.h"]).len(), 1, "no compile of these files");
+    assert_eq!(unsettled(&["broken.c"]).len(), 1, "it did not compile");
+    assert_eq!(
+        unsettled(&["main.c", "broken.c", "main.h"]).len(),
+        1,
+        "broken.c reaches main.h's record too, and settles nothing"
+    );
+    assert_eq!(
+        unsettled(&["main.c", "took.c"])
+            .iter()
+            .map(|a| a.used.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("compat/limits.h")]
+    );
+    // The program asks nothing; the fact stays in the file's record.
+    let analysis = super::mapfile::analyze(&mut map).expect("analysis");
+    let rendered = super::mapfile::render(&map, analysis.as_ref()).expect("render");
+    let closure = rendered
+        .closures
+        .iter()
+        .find(|c| c.program == "t-main")
+        .unwrap_or_else(|| panic!("{:?}", rendered.closures));
+    assert!(
+        closure.ambiguous_unsettled.is_empty(),
+        "{:?}",
+        closure.ambiguous_unsettled
+    );
+    let record = rendered
+        .files
+        .iter()
+        .find(|f| f.path == "main.c")
+        .expect("main.c");
+    assert_eq!(
+        record.ambiguous_includes,
+        [super::mapfile::AmbiguousRec {
+            header: "limits.h".into(),
+            candidates: vec!["compat/limits.h".into(), "system".into()],
+            used: None,
+        }]
+    );
+}
+
 /// A combining file (zstd's `zstddeclib-in.c`): it holds no code of its
 /// own and includes library `.c` files as text, directly and through a
 /// header. Its own functions are read; it is no rival of those files, so

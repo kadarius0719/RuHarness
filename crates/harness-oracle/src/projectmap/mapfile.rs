@@ -1314,25 +1314,34 @@ fn the_system_s(a: &super::Ambiguous) -> bool {
     a.used.as_deref() == Some("system") && a.candidates.iter().any(|c| c == "system")
 }
 
+/// A `.c`'s ambiguous include its compile settles: it took the system's
+/// ([`the_system_s`]), or it never reached the include — the compile
+/// succeeded and read no file of that name ([`super::Ambiguous::unreached`],
+/// 2026-12-19: zstd's `debug.c` has an `#include <limits.h>` in an `#if`
+/// branch its build never takes). A compile that failed or stopped early
+/// settles nothing.
+fn settled_by_compile(a: &super::Ambiguous) -> bool {
+    the_system_s(a) || a.unreached
+}
+
 /// The ambiguous includes of `files` (and their headers') the configuration
 /// does not settle, sorted: each file read with its own flags (a `.h` with
-/// the configuration's). A `.c`'s include its compile took from the system
-/// is settled ([`the_system_s`]). A `.h` has no compile of its own: its
-/// include is settled the same way when the `.c` files of `files` that
-/// reach it (their records name the header) all took the system's, and at
-/// least one does; with none, nothing of `files` compiled it, and it stays
-/// a question.
+/// the configuration's). A `.c`'s include its compile took from the system,
+/// or never reached, is settled ([`settled_by_compile`]); the fact stays in
+/// the file's record. A `.h` has no compile of its own: its include is
+/// settled the same way when the `.c` files of `files` that reach it (their
+/// records name the header) all settle it, and at least one does; with
+/// none, nothing of `files` compiled it, and it stays a question.
 pub fn unsettled_ambiguous(map: &FolderMap, files: &[String]) -> Vec<AmbiguousRec> {
     let by_path: BTreeMap<&str, &super::FileFacts> =
         map.files.iter().map(|f| (f.path.as_str(), f)).collect();
-    // Per header name: whether every `.c` of `files` naming it took the
-    // system's.
-    let mut c_took_system: BTreeMap<&str, bool> = BTreeMap::new();
+    // Per header name: whether every `.c` of `files` naming it settles it.
+    let mut c_settled: BTreeMap<&str, bool> = BTreeMap::new();
     for p in files {
         if let Some(f) = by_path.get(p.as_str()).filter(|f| f.kind == FileKind::C) {
             for a in &f.ambiguous {
-                let all = c_took_system.entry(a.header.as_str()).or_insert(true);
-                *all = *all && the_system_s(a);
+                let all = c_settled.entry(a.header.as_str()).or_insert(true);
+                *all = *all && settled_by_compile(a);
             }
         }
     }
@@ -1344,17 +1353,16 @@ pub fn unsettled_ambiguous(map: &FolderMap, files: &[String]) -> Vec<AmbiguousRe
             } else {
                 &map.configuration.flags
             };
-            let by_system = |a: &super::Ambiguous| match f.kind {
-                FileKind::C => the_system_s(a),
-                FileKind::H => {
-                    a.candidates.iter().any(|c| c == "system")
-                        && c_took_system.get(a.header.as_str()) == Some(&true)
-                }
+            // A `.c` that took the system's names it only when the system
+            // holds the name, so the header's record holds `system` too.
+            let by_compile = |a: &super::Ambiguous| match f.kind {
+                FileKind::C => settled_by_compile(a),
+                FileKind::H => c_settled.get(a.header.as_str()) == Some(&true),
             };
             for a in f
                 .ambiguous
                 .iter()
-                .filter(|a| !by_system(a) && !settled(map, flags, a))
+                .filter(|a| !by_compile(a) && !settled(map, flags, a))
             {
                 unsettled.insert(AmbiguousRec {
                     header: a.header.clone(),

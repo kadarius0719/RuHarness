@@ -146,6 +146,7 @@ fn two_folders_holding_config_h_make_an_ambiguous_include_with_the_one_used() {
             header: "config.h".into(),
             candidates: vec!["a/config.h".into(), "b/config.h".into()],
             used: Some("a/config.h".into()),
+            unreached: false,
         }]
     );
     assert_eq!(main.compiled, Some(Compiled::Ok), "{:?}", main.message);
@@ -179,6 +180,7 @@ fn a_project_unistd_h_is_ambiguous_and_the_used_one_recorded() {
             header: "unistd.h".into(),
             candidates: candidates.clone(),
             used: Some("compat/unistd.h".into()),
+            unreached: false,
         }]
     );
     assert_eq!(a.compiled, Some(Compiled::Ok), "{:?}", a.message);
@@ -190,6 +192,7 @@ fn a_project_unistd_h_is_ambiguous_and_the_used_one_recorded() {
             header: "unistd.h".into(),
             candidates,
             used: Some("system".into()),
+            unreached: false,
         }]
     );
     assert_eq!(b.compiled, Some(Compiled::Ok), "{:?}", b.message);

@@ -232,8 +232,13 @@ pub struct Ambiguous {
     pub candidates: Vec<String>,
     /// The candidate the compile actually read (from its dependency list),
     /// `system` for the system's; `None` when it read none of them (a `.h`,
-    /// or a compile that stopped first).
+    /// a compile that stopped first, or an include its compile never
+    /// reached).
     pub used: Option<String>,
+    /// A `.c`'s compile succeeded, its dependency list was read, and it
+    /// holds no file of this name: the include was never reached (it sits
+    /// in an `#if` branch the build does not take). Held in memory only.
+    pub unreached: bool,
 }
 
 /// An external symbol a file's object defines.
@@ -1303,6 +1308,7 @@ impl<'a> Resolver<'a> {
                     header: inc.name.clone(),
                     candidates,
                     used: None,
+                    unreached: false,
                 })
             }
         }
@@ -1597,8 +1603,22 @@ pub(crate) fn compile_object(
 }
 
 /// Step 5 for one `.c`: compile under its [`FileFacts::flags`], read the
-/// dependency list and the object, delete both.
+/// dependency list and the object, delete both. Only a compile that
+/// succeeded says an ambiguous include was never reached
+/// ([`Ambiguous::unreached`]): one that failed or stopped early may have
+/// stopped before it.
 fn compile(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<(), Error> {
+    compile_and_read(ctx, facts)?;
+    if facts.compiled != Some(Compiled::Ok) {
+        for a in &mut facts.ambiguous {
+            a.unreached = false;
+        }
+    }
+    Ok(())
+}
+
+/// [`compile`]'s compile and reads.
+fn compile_and_read(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<(), Error> {
     let other = |detail: &'static str| Compiled::Failed {
         reason: Reason::Other,
         header: None,
@@ -1710,8 +1730,9 @@ fn read_dependencies(ctx: &CompileCtx<'_>, facts: &mut FileFacts, listed: &str) 
         .replace('#', "\\#")
         .replace('$', "$$");
     let listed = listed.replacen(&format!(" {own}"), " ", 1);
-    let read: Vec<PathBuf> = dependency_paths(&listed)
-        .into_iter()
+    let raw = dependency_paths(&listed);
+    let read: Vec<PathBuf> = raw
+        .iter()
         .map(|p| {
             let p = PathBuf::from(p);
             p.canonicalize().unwrap_or(p)
@@ -1750,6 +1771,13 @@ fn read_dependencies(ctx: &CompileCtx<'_>, facts: &mut FileFacts, listed: &str) 
                 }
             })
             .cloned();
+        // No file of that name was read at all (as listed, or where a link
+        // leads): the compile never reached the include. [`compile`] keeps
+        // this only for a compile that succeeded.
+        let name = Path::new(&amb.header);
+        amb.unreached = amb.used.is_none()
+            && !raw.iter().any(|p| Path::new(p).ends_with(name))
+            && !read.iter().any(|p| p.ends_with(name));
     }
 }
 
