@@ -902,3 +902,46 @@ fn a_file_that_names_its_own_path_still_has_bugs_thrown_out() {
         "{m:?}"
     );
 }
+
+/// zstd's pool.c (the run of 2026-12-19): the whole piece inside `#ifdef
+/// … #else … #endif`, so no bug was planted and its test program was
+/// accepted unmeasured. Bugs are planted in both branches now: those in
+/// the branch this build compiles count (10 here), those in the one it
+/// drops compile to the original's code, are drawn last and thrown out.
+#[test]
+fn bugs_are_planted_in_if_code_and_a_dropped_branch_is_thrown_out() {
+    let tmp = TempDir::new("dv-if-code");
+    let (target, unit) = score_target(tmp.path());
+    write(
+        &tmp.path().join("src/score/unit.c"),
+        "#include \"unit.h\"\n\
+         #ifdef UNIT_FAST\n\
+         int unit_score(int x, int y) { return x - y; }\n\
+         int unit_twice(int x) { return x << 1; }\n\
+         #else\n\
+         int unit_score(int x, int y) { return x * 3 + y; }\n\
+         int unit_twice(int x) { return x * 2 + 1; }\n\
+         #endif\n",
+    );
+    let path = tmp.path().join(CANDIDATE);
+    write(&path, GOOD_DRIVER);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = v.mutation.as_ref().expect("mutation ran");
+    eprintln!("{}\n{m:?}", describe(&v));
+    assert_eq!(
+        (m.sites, m.sampled, m.compiled, m.equivalent),
+        (14, 14, 10, 4),
+        "{m:?}"
+    );
+    assert!(v.green, "{}", describe(&v));
+    assert!(m.survivors.iter().all(|s| s.line >= 6), "{m:?}");
+    // The first ten built are the compiled branch's: the dropped branch's
+    // four come last.
+    let dv = tmp.path().join("migration/build/u-score/dv");
+    for i in 0..14 {
+        let copy = std::fs::read_to_string(dv.join(format!("mut-{i}/unit.c"))).unwrap();
+        let changed_dropped =
+            !copy.contains("return x - y; }") || !copy.contains("return x << 1; }");
+        assert_eq!(changed_dropped, i >= 10, "mut-{i}:\n{copy}");
+    }
+}

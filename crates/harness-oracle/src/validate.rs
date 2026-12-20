@@ -562,27 +562,93 @@ const DIRECTIVE_PASS_DIR: &str = "as-built";
 /// compiler refuses it (an older compiler, a file that does not compile).
 pub fn directive_pass(target: &TargetContext, unit: &Unit) -> Result<Option<Vec<Vec<u8>>>, Error> {
     let prep = Prep::new(target, unit, DIRECTIVE_PASS_DIR, None)?;
+    let mut outputs = Vec::with_capacity(prep.unit_c.len());
+    for (_, c) in &prep.unit_c {
+        match directive_pass_of(&prep.base, &prep.runner, c)? {
+            Some(stdout) => outputs.push(stdout),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(outputs))
+}
+
+/// [`directive_pass`] of one C file `c` (canonical): `None` when the
+/// compiler refuses it.
+fn directive_pass_of(base: &Base, runner: &Runner, c: &Path) -> Result<Option<Vec<u8>>, Error> {
     let cflags: Vec<String> = ["-E", "-fdirectives-only", "-C"]
         .iter()
         .map(|s| (*s).to_string())
         .collect();
-    let mut outputs = Vec::with_capacity(prep.unit_c.len());
-    for (_, c) in &prep.unit_c {
-        let args = prep.base.file_args(c)?;
-        let argv = crate::cc_argv(&CcInvocation {
-            args: &args,
-            cflags: &cflags,
-            quiet: true,
-            out: Path::new("-"),
-            inputs: std::slice::from_ref(c),
-            libs: &[],
-        })?;
-        match prep.runner.tool_outcome(&argv)? {
-            Ok(stdout) => outputs.push(stdout),
-            Err(_) => return Ok(None),
+    let args = base.file_args(c)?;
+    let inputs = [c.to_path_buf()];
+    let argv = crate::cc_argv(&CcInvocation {
+        args: &args,
+        cflags: &cflags,
+        quiet: true,
+        out: Path::new("-"),
+        inputs: &inputs,
+        libs: &[],
+    })?;
+    Ok(runner.tool_outcome(&argv)?.ok())
+}
+
+/// The lines of `file` (as the compiler was handed it) that this build
+/// compiles, read from its directive pass `output`
+/// ([`directive_pass_of`]): after a line marker `# <n> "<file>"` the next
+/// line printed is line n of that file; a line of a branch the build drops
+/// is printed empty, or jumped over by the next marker. `None` when no
+/// line of `file` was read (a marker spelled otherwise, an empty file):
+/// then nothing is known and nothing is put last.
+fn compiled_lines(output: &[u8], file: &Path) -> Option<std::collections::BTreeSet<u32>> {
+    let want = file.to_str()?;
+    let text = String::from_utf8_lossy(output);
+    let mut at: Option<u32> = None;
+    let mut lines = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if let Some((n, name)) = line_marker(line) {
+            at = (name == want).then_some(n);
+            continue;
+        }
+        if let Some(n) = at.as_mut() {
+            if !line.trim().is_empty() {
+                lines.insert(*n);
+            }
+            *n = n.saturating_add(1);
         }
     }
-    Ok(Some(outputs))
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// A line marker of the compiler's output, `# <n> "<file>" [flags]` (or
+/// `#line <n> "<file>"`): its line number and file.
+fn line_marker(line: &str) -> Option<(u32, &str)> {
+    let rest = line
+        .strip_prefix("# ")
+        .or_else(|| line.strip_prefix("#line "))?;
+    let (n, rest) = rest.split_once(' ')?;
+    let n: u32 = n.parse().ok()?;
+    let name = rest.strip_prefix('"')?;
+    Some((n, &name[..name.find('"')?]))
+}
+
+/// `all` in the order planted bugs are drawn ([`draw_order`], at most
+/// `limit`): first those on lines this build compiles, then those on lines
+/// it drops (`dropped(file, line)`), which can only compile to the
+/// original's code — drawn only when the first run out before enough
+/// count. The compare still judges every one.
+fn compiled_first(
+    all: &[harness_core::driver::Mutant],
+    symbols: &[String],
+    max: usize,
+    limit: usize,
+    dropped: impl Fn(&str, u32) -> bool,
+) -> Vec<harness_core::driver::Mutant> {
+    let (last, first): (Vec<_>, Vec<_>) =
+        all.iter().cloned().partition(|m| dropped(&m.file, m.line));
+    let mut order = draw_order(&first, symbols, max, limit);
+    let rest = limit.saturating_sub(order.len());
+    order.extend(draw_order(&last, symbols, max, rest));
+    order
 }
 
 /// How many missing names a refusal lists before "and N more".
@@ -1194,11 +1260,23 @@ impl Ctx<'_> {
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         // The order they are drawn in: the first `max` are the sample there
         // always was; more are drawn while too few change the compiled code.
-        let order = draw_order(
+        // Bugs are planted in `#if` code too: the compiler's directive pass
+        // says which lines this build drops, and those come last (they can
+        // only compile to the original's code).
+        let mut kept = std::collections::BTreeMap::new();
+        for (rel, path) in self.unit_c {
+            if let Some(lines) = directive_pass_of(self.base, self.runner, path)?
+                .and_then(|out| compiled_lines(&out, path))
+            {
+                kept.insert(rel.as_str(), lines);
+            }
+        }
+        let order = compiled_first(
             &all,
             &self.unit.symbols,
             max,
             max.saturating_mul(DRAW_BUDGET_FACTOR),
+            |file, line| kept.get(file).is_some_and(|l| !l.contains(&line)),
         );
         let at_once = order.len().min(max);
 
@@ -2034,6 +2112,67 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
                 bin
             ),
             Trial::TimedOut(bin.to_path_buf())
+        );
+    }
+
+    /// The compiler's directive pass, as clang prints it: a branch the
+    /// build drops is printed empty (a long one is jumped over by a
+    /// marker); a header's lines belong to the header.
+    #[test]
+    fn the_lines_a_build_compiles_are_read_from_its_directive_pass() {
+        let out = "# 1 \"/r/k.c\"\n# 1 \"<built-in>\" 1\n# 1 \"<built-in>\" 3\n\
+                   # 1 \"/r/k.c\" 2\n# 1 \"/r/h.h\" 1\nint h(void);\n# 2 \"/r/k.c\" 2\n\
+                   #define X 1\n\n\n\n\n\n\nint live(int a) {\n  return a - 1;\n}\n\
+                   # 40 \"/r/k.c\"\nint g(int y) {\n  return y * 2;\n}\n";
+        let got = compiled_lines(out.as_bytes(), Path::new("/r/k.c")).unwrap();
+        assert_eq!(
+            got.into_iter().collect::<Vec<_>>(),
+            [2, 9, 10, 11, 40, 41, 42]
+        );
+        assert_eq!(
+            compiled_lines(out.as_bytes(), Path::new("/r/other.c")),
+            None
+        );
+        assert_eq!(
+            compiled_lines(b"# 1 \"/r/k.c\"\n\n\n", Path::new("/r/k.c")),
+            None
+        );
+        assert_eq!(line_marker("# 12 \"a b.c\" 2"), Some((12, "a b.c")));
+        assert_eq!(line_marker("#line 3 \"x.c\""), Some((3, "x.c")));
+        assert_eq!(line_marker("# define X 1"), None);
+        assert_eq!(line_marker("#define X 1"), None);
+    }
+
+    /// Bugs on lines the build drops are drawn last; the rest keep the
+    /// draw's own order, so a file without `#if` code draws as before.
+    #[test]
+    fn bugs_in_a_dropped_branch_are_drawn_last() {
+        let m = |line: u32, start: usize| harness_core::driver::Mutant {
+            file: "src/a.c".into(),
+            start,
+            end: start + 1,
+            replacement: "-".into(),
+            operator: "arith".into(),
+            line,
+            function: "f".into(),
+        };
+        let all: Vec<_> = (0..30)
+            .map(|i| m(if i % 3 == 0 { 7 } else { 1 }, i))
+            .collect();
+        let symbols = ["f".to_string()];
+        let order = compiled_first(&all, &symbols, 24, 96, |_, line| line == 7);
+        assert_eq!(order.len(), 30);
+        assert!(order[..20].iter().all(|m| m.line == 1), "{order:?}");
+        assert!(order[20..].iter().all(|m| m.line == 7), "{order:?}");
+        // Nothing dropped: the draw as it is.
+        assert_eq!(
+            compiled_first(&all, &symbols, 24, 96, |_, _| false),
+            draw_order(&all, &symbols, 24, 96)
+        );
+        // The budget holds for both together.
+        assert_eq!(
+            compiled_first(&all, &symbols, 24, 25, |_, line| line == 7).len(),
+            25
         );
     }
 

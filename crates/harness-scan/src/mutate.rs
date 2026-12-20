@@ -27,11 +27,16 @@
 //! - every class applies inside function bodies, and such sites carry the
 //!   enclosing function's (raw) name; at file scope only `table-element`
 //!   applies;
-//! - nothing inside a preprocessor construct is mutated — directive lines
-//!   AND the bodies of `#if`/`#ifdef` blocks, since without preprocessing it
-//!   is unknowable whether a conditional branch is compiled at all (a
-//!   mutant in a dead branch would be an unkillable, unfair survivor);
-//! - nothing inside a tree-sitter `ERROR` node is mutated.
+//! - the code of every branch of an `#if`/`#ifdef`/`#elif`/`#else` group is
+//!   mutated (since 2026-12-19), never a directive line, a group's
+//!   condition or name, or a `#define`: a mutant in a branch this build
+//!   drops compiles to the very same code as the original and is thrown out
+//!   by the oracle's compare (Trivial Compiler Equivalence), which stays
+//!   the judge of "made no difference" (zstd's pool.c, zstd_lazy.c: whole
+//!   pieces inside `#if` groups, their test programs never measured
+//!   before);
+//! - nothing inside a tree-sitter `ERROR` node is mutated (a function whose
+//!   head is split across branches parses as one).
 //!
 //! Integer literals: the unsigned digit part is incremented, keeping any
 //! sign token tree-sitter folded into the literal, the `0x`/`0X` prefix, the
@@ -46,22 +51,6 @@ use harness_core::error::Error;
 /// verbatim in each [`Mutant::file`]), sorted by start offset (ties by end,
 /// operator, replacement). `Err` only when tree-sitter cannot parse at all.
 pub fn mutants(rel_path: &str, source: &[u8]) -> Result<Vec<Mutant>, Error> {
-    sites_of(rel_path, source, false)
-}
-
-/// How many sites [`mutants`] leaves out because they sit in a branch of an
-/// `#if` group (every branch counted, the conditions never): what a planted
-/// bug could reach if the harness knew which branch the build compiles.
-/// zstd's pool.c (the run of 2026-12-19) is all inside `#ifdef
-/// ZSTD_MULTITHREAD … #else … #endif`: no site of [`mutants`], many here.
-pub fn conditional_sites(rel_path: &str, source: &[u8]) -> Result<usize, Error> {
-    let all = sites_of(rel_path, source, true)?.len();
-    Ok(all.saturating_sub(sites_of(rel_path, source, false)?.len()))
-}
-
-/// The sites of `source`, entering the branches of `#if` groups when
-/// `conditionals` (never their conditions, never another directive).
-fn sites_of(rel_path: &str, source: &[u8], conditionals: bool) -> Result<Vec<Mutant>, Error> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_c::LANGUAGE.into())
@@ -74,7 +63,6 @@ fn sites_of(rel_path: &str, source: &[u8], conditionals: bool) -> Result<Vec<Mut
         src: source,
         line_starts: line_starts(source),
         out: Vec::new(),
-        conditionals,
     };
     sites.visit(tree.root_node(), None);
     let mut out = sites.out;
@@ -108,9 +96,32 @@ struct Sites<'a> {
     src: &'a [u8],
     line_starts: Vec<usize>,
     out: Vec<Mutant>,
-    /// Whether the branches of `#if` groups are entered
-    /// ([`conditional_sites`] only; [`mutants`] never does).
-    conditionals: bool,
+}
+
+/// The code of an `#if`-group node's branch (`preproc_if`, `preproc_ifdef`,
+/// `preproc_elif`, `preproc_elifdef`, `preproc_else`): its named children
+/// but the condition and the name; a nested `#elif`/`#else` is one of them.
+/// Empty for any other preprocessor node (a directive, a `#define`).
+fn branch_code(node: tree_sitter::Node) -> Vec<tree_sitter::Node> {
+    let group = matches!(
+        node.kind(),
+        "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_elifdef" | "preproc_else"
+    );
+    let mut code = Vec::new();
+    let mut cursor = node.walk();
+    if group && cursor.goto_first_child() {
+        loop {
+            let field = cursor.field_name();
+            let child = cursor.node();
+            if child.is_named() && !matches!(field, Some("condition" | "name")) {
+                code.push(child);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    code
 }
 
 impl Sites<'_> {
@@ -151,33 +162,10 @@ impl Sites<'_> {
             return;
         }
         if kind.starts_with("preproc_") {
-            let group = matches!(
-                kind,
-                "preproc_if"
-                    | "preproc_ifdef"
-                    | "preproc_elif"
-                    | "preproc_elifdef"
-                    | "preproc_else"
-            );
-            if self.conditionals && group {
-                // The branch's code, never its condition or name.
-                let mut cursor = node.walk();
-                let mut code = Vec::new();
-                if cursor.goto_first_child() {
-                    loop {
-                        let field = cursor.field_name();
-                        let child = cursor.node();
-                        if child.is_named() && !matches!(field, Some("condition" | "name")) {
-                            code.push(child);
-                        }
-                        if !cursor.goto_next_sibling() {
-                            break;
-                        }
-                    }
-                }
-                for child in code {
-                    self.visit(child, function);
-                }
+            // A branch's code, never its condition or name, never another
+            // directive.
+            for child in branch_code(node) {
+                self.visit(child, function);
             }
             return;
         }
@@ -353,11 +341,13 @@ impl Sites<'_> {
 
     fn table_literals(&mut self, node: tree_sitter::Node) {
         let kind = node.kind();
-        if kind.starts_with("preproc_")
-            || node.is_error()
-            || node.is_missing()
-            || kind.ends_with("_designator")
-        {
+        if node.is_error() || node.is_missing() || kind.ends_with("_designator") {
+            return;
+        }
+        if kind.starts_with("preproc_") {
+            for child in branch_code(node) {
+                self.table_literals(child);
+            }
             return;
         }
         if kind == "number_literal" {
@@ -776,10 +766,38 @@ mod tests {
     }
 
     #[test]
-    fn sites_carry_function_and_line_and_skip_preprocessor_code() {
+    fn sites_carry_function_and_line_and_skip_directives() {
         let src = "#define TWICE(x) ((x) + (x))\n#if 1 + 1\nint dead(int a) { return a + 1; }\n#endif\n\
                    static int helper(int a)\n{\n  return a - 1;\n}\nint api(int a) {\n#ifdef FAST\n  a = a * 2;\n#endif\n  return helper(a) + 2;\n}\n";
         let found = describe(src);
+        let branch = |op: &str, line: u32, f: &str, from: &str, to: &str| {
+            (
+                op.to_string(),
+                line,
+                f.to_string(),
+                from.to_string(),
+                to.to_string(),
+            )
+        };
+        // The code inside the `#if` and `#ifdef` branches (lines 3 and 11),
+        // never the `#define` or the condition `1 + 1`.
+        assert_eq!(
+            found[..3],
+            [
+                branch("arith", 3, "dead", "+", "-"),
+                branch("literal", 3, "dead", "1", "2"),
+                branch("literal-zero", 3, "dead", "1", "0"),
+            ]
+        );
+        assert_eq!(
+            found[6..9],
+            [
+                branch("arith", 11, "api", "*", "/"),
+                branch("literal", 11, "api", "2", "3"),
+                branch("literal-zero", 11, "api", "2", "0"),
+            ]
+        );
+        let found: Vec<_> = found[3..6].iter().chain(&found[9..]).cloned().collect();
         assert_eq!(
             found,
             vec![
@@ -853,21 +871,54 @@ mod tests {
     }
 
     /// zstd's pool.c (the run of 2026-12-19): every function inside `#ifdef
-    /// … #else … #endif`. No site, as ever; the sites left out are counted
-    /// in every branch, never in a condition or another directive.
+    /// … #else … #endif`, so no bug was planted and its test program was
+    /// never measured. Every branch's code is planted now, never a
+    /// condition, a name or a `#define`; which branch the build compiles is
+    /// the compare's to find (a bug in a dropped one compiles to the same
+    /// code).
     #[test]
-    fn sites_inside_conditional_branches_are_counted_not_planted() {
+    fn sites_inside_conditional_branches_are_planted() {
         let src = "#define LIMIT (1 + 2)\n#ifdef THREADS\nint f(int x) { return x + 1; }\n\
                    #elif LEVEL > 3\nint f(int x) { return x - 1; }\n#else\nint f(int x) { return x; }\n\
-                   #endif\nint g(int y) { return y * 2; }\n";
-        let planted = mutants("src/pool.c", src.as_bytes()).unwrap();
-        // Only g's body: `*` and the literal 2 (twice: +1 and zero).
-        assert!(planted.iter().all(|m| m.function == "g"), "{planted:?}");
-        assert_eq!(planted.len(), 3, "{planted:?}");
-        // `+`, `1` (two), `-`, `1` (two): the first two branches; the
-        // condition `LEVEL > 3` and the `#define` never.
-        assert_eq!(conditional_sites("src/pool.c", src.as_bytes()).unwrap(), 6);
-        let plain = "int g(int y) { return y * 2; }\n";
-        assert_eq!(conditional_sites("src/g.c", plain.as_bytes()).unwrap(), 0);
+                   #endif\nint g(int y) { return y * 2; }\n\
+                   #if 0\nstatic const int t[] = {7};\n#endif\n";
+        let found: Vec<(String, u32, String, String)> = describe(src)
+            .into_iter()
+            .map(|d| (d.0, d.1, d.2, d.3))
+            .collect();
+        let want: Vec<(&str, u32, &str, &str)> = vec![
+            ("arith", 3, "f", "+"),
+            ("literal", 3, "f", "1"),
+            ("literal-zero", 3, "f", "1"),
+            ("arith", 5, "f", "-"),
+            ("literal", 5, "f", "1"),
+            ("literal-zero", 5, "f", "1"),
+            ("literal", 9, "g", "2"),
+            ("literal-zero", 9, "g", "2"),
+            ("arith", 9, "g", "*"),
+            ("table-element", 11, "", "7"),
+        ];
+        let mut want: Vec<(String, u32, String, String)> = want
+            .into_iter()
+            .map(|(o, l, f, t)| (o.to_string(), l, f.to_string(), t.to_string()))
+            .collect();
+        let mut got = found.clone();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want, "{found:?}");
+    }
+
+    /// A function whose head is split across the branches of an `#if`
+    /// parses as an error and gets no site; a `#define` inside a branch is
+    /// a directive and gets none either.
+    #[test]
+    fn a_split_head_and_a_define_in_a_branch_get_no_site() {
+        let src = "#ifdef WIDE\nlong f(long a) {\n#else\nint f(int a) {\n#endif\n  return a;\n}\n\
+                   #ifdef X\n#define Y (3 + 4)\n#endif\nint g(int b) { return b; }\n";
+        let found = describe(src);
+        assert!(
+            found.iter().all(|d| d.3 != "+" && d.3 != "3" && d.3 != "4"),
+            "{found:?}"
+        );
     }
 }

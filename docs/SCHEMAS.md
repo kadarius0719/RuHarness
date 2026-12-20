@@ -1455,7 +1455,8 @@ byte-identical stdout AND stderr, exit 0, stdout 1 B–256 KiB), `opt-levels` (-
 differs from the pinned run, or it fails/times out).
 
 **Mutation adequacy.** Sites: every operator site in function bodies of the unit's
-`.c` files (outside preprocessor conditionals) — `arith relational logical bitwise
+`.c` files (inside the branches of `#if` groups too, since 2026-12-19; never a directive,
+a group's condition or a `#define`) — `arith relational logical bitwise
 shift literal literal-zero not-delete cast-delete signedness string-literal` — plus
 `table-element`: an integer literal that is an entry of an initializer list, at file
 scope or in a function's own table, with every bit of its value flipped (`0` → `255`,
@@ -1481,13 +1482,15 @@ all equivalent → passes, `not measured: …`. Sites but nothing compiles → h
 The check's detail, in words: `caught 4 of 6 planted bugs — 181 places a bug could go,
 96 tried: 88 compiled to the same code as the original (thrown out), 2 did not build, 6
 counted; the rule asks at least 5 (all but one, as fewer than 10 counted)`.
-A promotion whose record has 0 sites is said in one line after the `promoted` line
-(2026-12-19, zstd's pool.c and error_private.c, whose code is all inside `#if` groups):
-`gen-driver: no bug could be planted in <unit>'s C, so this test program's strength was not
-measured`, followed, when the unit's `.c` files hold sites inside `#if` branches (every branch
-counted, never a condition: `harness_scan::conditional_sites`), by `: its code sits inside #if
-blocks (<n> places a bug could go), and the harness does not yet plant bugs there`. The
-record itself is unchanged (`mutation.sites` 0, the check's `n/a`).
+Bugs in `#if` code: a bug in a branch this build drops compiles to the original's code and
+is thrown out by the compare, which stays the judge. To spend fewer builds on them, the
+compiler's directive pass (`cc -E -fdirectives-only -C`, as `directive_pass`) says which
+lines of each `.c` file this build compiles; bugs on the other lines are drawn after all
+the rest (`compiled_first`), and only when those ran out before `max_mutants` counted.
+After the `promoted` line, one line says the test program's strength: `gen-driver: planted
+bugs: <the check's detail>`, or, when the record has 0 sites, `gen-driver: no bug could be
+planted in <unit>'s C, so this test program's strength was not measured`. After a refusal,
+the same `planted bugs:` line follows the list of failed checks.
 
 **Promotion.** Green → `units/<id>/driver.c` is written, RE-VALIDATED IN PLACE, and
 only then `driver-validation.json` is stored (red → rolled back). When the written bytes

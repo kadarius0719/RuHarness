@@ -485,53 +485,26 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         dest_rel,
         validation_path.display()
     ));
-    match unmeasured_line(&ctx, unit, &validation_path) {
-        Some(line) => out(line),
-        None => {
-            if let Some(line) = DriverValidation::load(&validation_path)
-                .ok()
-                .as_ref()
-                .and_then(planted_line)
-            {
-                out(line);
-            }
-        }
+    if let Some(line) = DriverValidation::load(&validation_path)
+        .ok()
+        .and_then(|v| strength_line(&unit_id, &v))
+    {
+        out(line);
     }
     attempt_event(true, "promoted: the unit's test program");
     Ok(0)
 }
 
-/// The line `gen-driver` says when the test program it promoted faced no
-/// planted bug (its record's `mutation.sites` is 0: the mutation check
-/// passed as "n/a"), so its strength was never measured — zstd's pool.c
-/// and error_private.c, the run of 2026-12-19, promoted in silence before.
-/// With why when the harness can tell: the piece's code sits inside `#if`
-/// branches, where no bug is planted (harness_scan::conditional_sites).
-/// `None` when bugs were planted, or the record cannot be read.
-fn unmeasured_line(
-    ctx: &TargetContext,
-    unit: &harness_core::plan::Unit,
-    validation_path: &Path,
-) -> Option<String> {
-    let validation = DriverValidation::load(validation_path).ok()?;
-    let sites = validation.mutation.as_ref()?.sites;
-    if sites != 0 {
-        return None;
+/// What `gen-driver` says of a promoted test program's strength: when it
+/// faced no planted bug (its record's `mutation.sites` is 0), that its
+/// strength was never measured — zstd's error_private.c, the run of
+/// 2026-12-19, promoted in silence before ([`unmeasured_words`]);
+/// otherwise the planted-bug check's own words ([`planted_line`]).
+fn strength_line(unit: &str, validation: &DriverValidation) -> Option<String> {
+    match validation.mutation.as_ref() {
+        Some(m) if m.sites == 0 => Some(unmeasured_words(unit)),
+        _ => planted_line(validation),
     }
-    let inside: usize = unit
-        .files
-        .iter()
-        .filter(|f| !harness_core::planner::is_header(f))
-        .filter_map(|f| {
-            let bytes = harness_core::ledger::read_regular(
-                &ctx.root.join(f),
-                harness_core::sources::MAX_SOURCE_BYTES,
-            )
-            .ok()?;
-            harness_scan::conditional_sites(f, &bytes).ok()
-        })
-        .sum();
-    unmeasured_words(&unit.id, sites, inside)
 }
 
 /// The line that says how the test program of `validation` did against the
@@ -547,24 +520,13 @@ fn planted_line(validation: &DriverValidation) -> Option<String> {
     ))
 }
 
-/// [`unmeasured_line`]'s words for a piece whose test program faced
-/// `sites` planted bugs, with `inside` sites left out in `#if` branches.
-fn unmeasured_words(unit: &str, sites: u32, inside: usize) -> Option<String> {
-    if sites != 0 {
-        return None;
-    }
-    let why = match inside {
-        0 => String::new(),
-        n => format!(
-            ": its code sits inside #if blocks ({n} place{} a bug could go), and the harness \
-             does not yet plant bugs there",
-            if n == 1 { "" } else { "s" }
-        ),
-    };
-    Some(format!(
+/// [`strength_line`]'s words for a piece whose C has no place a bug could
+/// be planted.
+fn unmeasured_words(unit: &str) -> String {
+    format!(
         "gen-driver: no bug could be planted in {unit}'s C, so this test program's strength was \
-         not measured{why}"
-    ))
+         not measured"
+    )
 }
 
 /// Where a validation's time went, beside its record and never in it:
@@ -732,29 +694,39 @@ mod tests {
         );
     }
 
-    /// A test program that faced no planted bug is said, in one line, with
-    /// why when the piece's code sits inside `#if` branches (zstd's pool.c
-    /// and error_private.c, the run of 2026-12-19); nothing is said when
-    /// bugs were planted.
+    /// A promoted test program that faced no planted bug is said, in one
+    /// line (zstd's error_private.c, the run of 2026-12-19); one that did,
+    /// in the check's words. Bugs are planted in `#if` code now, so no
+    /// line blames `#if` blocks any more.
     #[test]
     fn a_test_program_no_bug_was_planted_for_is_said() {
-        assert_eq!(unmeasured_words("u-x", 12, 40), None);
+        let with = |sites: u32, detail: &str| {
+            let mut v = record(&[("mutation", true, detail)]);
+            v.mutation = Some(harness_core::driver::MutationStats {
+                sites,
+                sampled: 0,
+                compiled: 0,
+                equivalent: 0,
+                killed: 0,
+                survivors: Vec::new(),
+            });
+            v
+        };
         assert_eq!(
-            unmeasured_words("u-pool", 0, 0).as_deref(),
+            strength_line(
+                "u-err",
+                &with(0, "not measured: its C has no place a bug could be planted")
+            )
+            .as_deref(),
             Some(
-                "gen-driver: no bug could be planted in u-pool's C, so this test program's \
+                "gen-driver: no bug could be planted in u-err's C, so this test program's \
                  strength was not measured"
             )
         );
         assert_eq!(
-            unmeasured_words("u-pool", 0, 1).as_deref(),
-            Some(
-                "gen-driver: no bug could be planted in u-pool's C, so this test program's \
-                 strength was not measured: its code sits inside #if blocks (1 place a bug \
-                 could go), and the harness does not yet plant bugs there"
-            )
+            strength_line("u-pool", &with(40, "caught 20 of 24 planted bugs — …")).as_deref(),
+            Some("gen-driver: planted bugs: caught 20 of 24 planted bugs — …")
         );
-        assert!(unmeasured_words("u-pool", 0, 7)
-            .is_some_and(|l| l.contains("(7 places a bug could go)")));
+        assert_eq!(strength_line("u-x", &record(&[])), None);
     }
 }

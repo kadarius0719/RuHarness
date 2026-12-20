@@ -35,7 +35,7 @@ pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+fi
 /// existed; 2: a table entry is changed by flipping every bit (2026-12-09);
 /// 3: a unit handed a stream may make one in memory (2026-12-10); 4: planted
 /// bugs are drawn until enough of them change the compiled code
-/// ([`draw_order`], 2026-12-19).
+/// ([`draw_order`]), and planted in `#if` code too (2026-12-19).
 pub const DRIVER_RULES: u32 = 4;
 /// How many planted bugs one validation may build, as a multiple of the
 /// policy's `max_mutants` (24 by default, so 96): the draw goes on past the
