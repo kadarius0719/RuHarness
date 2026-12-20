@@ -4,7 +4,7 @@ By the end of this page you will know how RuHarness finds the programs in a C pr
 
 ## Programs
 
-A C project you download has no `harness.toml` (the file saying what to translate). `harness project map`, run inside the project's folder, makes one possible. It compiles every `.c` file in the **sandbox** (locked-down build space), never changing the project's own files, reads which functions each file offers and needs, and follows the needs from each `main()` (where a program starts).
+A C project you download has no `harness.toml` (the file saying what to translate). `harness project map`, run inside the project's folder, makes one possible. It compiles every `.c` file in the **sandbox** (locked-down build space), never changing the project's own files, reads which functions each file offers and needs, and follows the needs from each `main()` (where a program starts). It compiles several files at once, as many as the computer has cores and at most eight; the map it writes is the same whatever the number.
 
 A **program** is a `.c` file with its own `main()`, plus every file it needs. The map names it `t-` plus that file's name: liblzg holds `t-lzg` (compress), `t-unlzg` (decompress) and `t-benchmark`. For each, it lists the files and a **link check**: "linked" means every function the program calls is defined exactly once. A **shared file**, such as liblzg's `checksum.c`, is one several programs need. The map writes `migration/map/project-map.json`; it is always called the project map, and is a different thing from the feature map.
 

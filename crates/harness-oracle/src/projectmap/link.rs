@@ -9,7 +9,9 @@
 //! are linked into one program with the outside libraries guessed from the
 //! outside symbols (on Apple with `-Wl,-ignore_auto_link`, so an object's
 //! own `.linker_option` cannot choose a library). Nothing built is ever
-//! run. Every compile, link and probe stops at the map's deadline.
+//! run. Every compile, link and probe stops at the map's deadline. A link's
+//! files not compiled yet are compiled [`LinkSetup::workers`] at a time;
+//! the links and probes run one after another.
 //!
 //! The result comes from the symbol facts and the linker's exit status,
 //! never from its text (which can carry project text): when a link fails,
@@ -143,6 +145,9 @@ pub struct LinkSetup<'a> {
     pub system_headers: &'a [String],
     /// When the map's time budget runs out.
     pub deadline: Instant,
+    /// How many of a link's files are compiled at once (at least one): the
+    /// map's own number ([`super::FolderMap::workers`]).
+    pub workers: usize,
 }
 
 /// The real linker: `cc` under the map's runner, every object and program
@@ -209,44 +214,43 @@ impl<'a> CcLinker<'a> {
         self.ran_out
     }
 
-    /// `facts`' object, compiled once with the map's own argv: `None` when
-    /// the compile failed, or made an object over [`MAX_OBJECT_BYTES`].
-    fn object(&mut self, facts: &FileFacts) -> Result<Option<PathBuf>, Error> {
-        if let Some(o) = self.objects.get(&facts.path) {
-            return Ok(o.clone());
+    /// The objects of `files` not made yet, each compiled once with the
+    /// map's own argv ([`compile_in`]), [`LinkSetup::workers`] at a time and
+    /// handed out in `files`' order: an object is `None` when its compile
+    /// failed or made an object over [`MAX_OBJECT_BYTES`]. A file handed out
+    /// at or past the deadline is not compiled (nor recorded) and the
+    /// deadline is recorded as passed, as when they are compiled one after
+    /// another.
+    fn make_objects(&mut self, files: &[&FileFacts]) -> Result<(), Error> {
+        let mut todo: Vec<&FileFacts> = Vec::new();
+        for f in files {
+            if !self.objects.contains_key(&f.path) && !todo.iter().any(|t| t.path == f.path) {
+                todo.push(f);
+            }
         }
-        if self.out_of_time() {
-            return Ok(None);
+        if todo.is_empty() || self.out_of_time() {
+            return Ok(());
         }
-        self.made += 1;
-        let dir = self.fresh.0.join(format!("o{}", self.made));
-        std::fs::create_dir(&dir).map_err(|e| Error::io(&dir, e))?;
-        let object = dir.join("object.o");
-        let deps = dir.join("object.d");
-        let argv = compile_argv(
-            &self.root,
-            &self.setup.walked,
-            self.setup.system_headers,
-            facts,
-            &facts.flags,
-            &object,
-            &deps,
-        )?;
-        let out = self.runner.tool_run(&argv);
-        let _ = std::fs::remove_file(&deps);
-        let made = match out {
-            Ok(out) => matches!(out.end, ChildEnd::Exited(s) if s.success()),
-            Err(_) => false,
-        };
-        let small = std::fs::metadata(&object).is_ok_and(|m| m.len() <= MAX_OBJECT_BYTES);
-        let o = if made && small {
-            Some(object)
-        } else {
-            let _ = std::fs::remove_file(&object);
-            None
-        };
-        self.objects.insert(facts.path.clone(), o.clone());
-        Ok(o)
+        let first = self.made;
+        self.made += todo.len();
+        let (root, runner, setup, fresh) = (&self.root, &self.runner, &self.setup, &self.fresh.0);
+        let made = crate::pool::in_order(todo.len(), setup.workers.max(1), &|j| {
+            if Instant::now() >= setup.deadline {
+                return Ok(Ok(None));
+            }
+            let dir = fresh.join(format!("o{}", first + j + 1));
+            compile_in(root, runner, setup, todo[j], &dir).map(|o| Ok(Some(o)))
+        })?
+        .map_err(Error::Invariant)?;
+        for (f, made) in todo.iter().zip(made) {
+            match made {
+                Some(o) => {
+                    self.objects.insert(f.path.clone(), o);
+                }
+                None => self.ran_out = true,
+            }
+        }
+        Ok(())
     }
 
     /// Link `objects` with `extra` arguments; true when the linker exited 0.
@@ -389,13 +393,51 @@ impl CcLinker<'_> {
     }
 }
 
+/// `facts`' object compiled with the map's own argv into `dir` (made now):
+/// `None` when the compile failed, or made an object over
+/// [`MAX_OBJECT_BYTES`].
+fn compile_in(
+    root: &Path,
+    runner: &Runner,
+    setup: &LinkSetup<'_>,
+    facts: &FileFacts,
+    dir: &Path,
+) -> Result<Option<PathBuf>, Error> {
+    std::fs::create_dir(dir).map_err(|e| Error::io(dir, e))?;
+    let object = dir.join("object.o");
+    let deps = dir.join("object.d");
+    let argv = compile_argv(
+        root,
+        &setup.walked,
+        setup.system_headers,
+        facts,
+        &facts.flags,
+        &object,
+        &deps,
+    )?;
+    let out = runner.tool_run(&argv);
+    let _ = std::fs::remove_file(&deps);
+    let made = match out {
+        Ok(out) => matches!(out.end, ChildEnd::Exited(s) if s.success()),
+        Err(_) => false,
+    };
+    let small = std::fs::metadata(&object).is_ok_and(|m| m.len() <= MAX_OBJECT_BYTES);
+    Ok(if made && small {
+        Some(object)
+    } else {
+        let _ = std::fs::remove_file(&object);
+        None
+    })
+}
+
 impl Linker for CcLinker<'_> {
     fn link(&mut self, files: &[&FileFacts], unresolved: &[String]) -> Result<Linked, Error> {
         let libs = self.libraries(unresolved)?;
+        self.make_objects(files)?;
         let mut objects = Vec::new();
         let mut not_compiled = Vec::new();
         for f in files {
-            match self.object(f)? {
+            match self.objects.get(&f.path).cloned().flatten() {
                 Some(o) => objects.push(o),
                 None => not_compiled.push(f.path.clone()),
             }

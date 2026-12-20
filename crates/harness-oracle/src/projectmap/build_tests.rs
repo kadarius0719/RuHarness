@@ -1162,3 +1162,129 @@ fn compile_commands_entries_and_flags_are_capped() {
     let map = map_default(root);
     assert_eq!(map.evidence.ignored_entries, evidence::MAX_ENTRIES + 4);
 }
+
+/// The map compiles several files at once (2026-12-19), and is the same,
+/// byte for byte, whatever the number: one worker and several over a
+/// project of a dozen files (programs, a library, a file that does not
+/// compile, one whose header is missing, an ambiguous include) give the
+/// same file facts, the same link checks and the same map file; a symbol
+/// cap stops at the same file.
+#[cfg(unix)]
+#[test]
+fn the_map_is_the_same_whatever_the_number_of_workers() {
+    let tmp = project(
+        "workers",
+        &[
+            (
+                "main.c",
+                "#include \"lib/a.h\"\nint main(void) { return a1() + b1(); }\n",
+            ),
+            (
+                "tool.c",
+                "#include <limits.h>\nint c1(void);\nint main(void) { return c1() > INT_MAX; }\n",
+            ),
+            ("lib/a.h", "int a1(void);\nint b1(void);\n"),
+            ("lib/a.c", "#include \"a.h\"\nint a1(void) { return 1; }\n"),
+            (
+                "lib/b.c",
+                "#include \"a.h\"\nint b1(void) { return a1() + 1; }\n",
+            ),
+            ("lib/c.c", "int c1(void) { return 3; }\n"),
+            ("lib/d.c", "int d1(void) { return 4; }\nint d2 = 5;\n"),
+            ("lib/e.c", "extern int d2;\nint e1(void) { return d2; }\n"),
+            ("other/f.c", "int f1(void) { return 6; }\n"),
+            (
+                "other/g.c",
+                "static int g0(void) { return 7; }\nint g1(void) { return g0(); }\n",
+            ),
+            ("broken.c", "int broken(void) { return }\n"),
+            (
+                "needs.c",
+                "#include \"nowhere.h\"\nint needs(void) { return 0; }\n",
+            ),
+            ("compat/limits.h", "#define PROJECT_LIMITS 1\n"),
+        ],
+    );
+    let root = tmp.path();
+    write(
+        root,
+        config::CONFIG_FILE,
+        "[[configuration]]\nname = \"mine\"\nfrom = \"stated\"\nflags = []\n",
+    );
+    stated(root);
+    let with = |workers: usize| {
+        let mut map = map_with(
+            root,
+            &MapOptions {
+                workers: Some(workers),
+                ..MapOptions::default()
+            },
+        )
+        .expect("the map runs");
+        assert_eq!(map.workers, workers);
+        let analysis = super::mapfile::analyze(&mut map).expect("analysis");
+        let rendered = super::mapfile::render(&map, analysis.as_ref()).expect("render");
+        (map, super::mapfile::to_bytes(&rendered))
+    };
+    let (one, one_bytes) = with(1);
+    assert!(matches!(
+        file(&one, "broken.c").compiled,
+        Some(Compiled::Failed {
+            reason: Reason::Syntax,
+            ..
+        })
+    ));
+    assert!(matches!(
+        file(&one, "needs.c").compiled,
+        Some(Compiled::Failed {
+            reason: Reason::MissingHeader,
+            ..
+        })
+    ));
+    assert_eq!(file(&one, "lib/c.c").compiled, Some(Compiled::Ok));
+    assert_eq!(file(&one, "tool.c").ambiguous.len(), 1);
+    for workers in [2, 4, 8] {
+        let (several, bytes) = with(workers);
+        assert_eq!(several.files, one.files, "{workers} workers");
+        assert_eq!(several.parser, one.parser, "{workers} workers");
+        assert!(
+            bytes == one_bytes,
+            "{workers} workers: the map file differs:\n{}\n---\n{}",
+            String::from_utf8_lossy(&one_bytes),
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    // A cap stops at the same file whatever the number.
+    let capped = |workers: usize| {
+        map_with(
+            root,
+            &MapOptions {
+                workers: Some(workers),
+                limits: Limits {
+                    max_symbol_names: 4,
+                    ..Limits::default()
+                },
+                ..MapOptions::default()
+            },
+        )
+        .expect("the map runs")
+    };
+    let one = capped(1);
+    assert_eq!(one.limits_hit.len(), 1);
+    assert_eq!(one.limits_hit[0].limit, "symbols");
+    let reached: Vec<&str> = one
+        .files
+        .iter()
+        .filter(|f| f.compiled.is_some())
+        .map(|f| f.path.as_str())
+        .collect();
+    assert!(
+        !reached.is_empty() && reached.len() < 10,
+        "the cap stops part of the way: {reached:?}"
+    );
+    for workers in [2, 4, 8] {
+        let several = capped(workers);
+        assert_eq!(several.files, one.files, "{workers} workers");
+        assert_eq!(several.limits_hit, one.limits_hit, "{workers} workers");
+    }
+}

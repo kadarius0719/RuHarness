@@ -34,6 +34,7 @@ fn analyse(root: &Path) -> Analysis {
         walked: map.files.iter().map(|f| f.path.as_str()).collect(),
         system_headers: &map.configuration.system_headers,
         deadline: map.deadline,
+        workers: map.workers,
     };
     let mut linker = CcLinker::new_in(root, setup, parent.path()).expect("a linker");
     closure::analyze(&input, Some(&mut linker)).expect("the analysis runs")
@@ -247,6 +248,7 @@ fn analyse_keeping<'a>(
         walked: map.files.iter().map(|f| f.path.as_str()).collect(),
         system_headers: &map.configuration.system_headers,
         deadline: map.deadline,
+        workers: map.workers,
     };
     let mut linker = CcLinker::new_in(&map.root, setup, parent).expect("a linker");
     let a = closure::analyze(&input, Some(&mut linker)).expect("the analysis runs");

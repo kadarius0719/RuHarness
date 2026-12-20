@@ -623,6 +623,7 @@ pub fn analyze(map: &mut FolderMap) -> Result<Option<Analysis>, Error> {
         walked: map.files.iter().map(|f| f.path.as_str()).collect(),
         system_headers: &map.configuration.system_headers,
         deadline: map.deadline,
+        workers: map.workers,
     };
     let analysis = super::link::analyze_linked(&map.root, &input, setup)?;
     if analysis.is_none() {

@@ -1530,3 +1530,77 @@ fn the_tests_and_examples_are_one_line_each_unless_all() {
         .collect();
     assert_eq!(programs, ["t-cli", "t-demo", "t-test_core"]);
 }
+
+/// A signal during a project map, while its compiles run several at once,
+/// ends the harness by the signal and leaves no scratch folder: the process
+/// dies by it, so no folder's drop runs; the signal's cleanup removes it.
+#[cfg(unix)]
+#[test]
+fn a_signal_during_a_project_map_leaves_no_scratch_folder() {
+    use std::os::unix::process::ExitStatusExt;
+    let tmp = Tmp::new("signal");
+    copy_dir(
+        &repo().join("targets/zopfli"),
+        &tmp.0.join("t"),
+        &["harness.toml", "migration"],
+    );
+    let own_tmp = tmp.0.join("tmp");
+    std::fs::create_dir_all(&own_tmp).unwrap();
+    let scratch = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with("ruharness-map-"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let target = tmp.0.join("t");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harness"))
+        // Linux has no sandbox: the map runs unconfined there.
+        .args([
+            "project",
+            "map",
+            "--allow-unsandboxed",
+            "--target",
+            target.to_str().unwrap(),
+        ])
+        .env(
+            harness_core::adopt::ADOPTED_ENV,
+            harness_core::adopt::testing::adoption_file(),
+        )
+        .env("TMPDIR", &own_tmp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn harness");
+    let pid = child.id();
+    let mut seen = false;
+    for _ in 0..6000 {
+        if !scratch(&own_tmp).is_empty() {
+            seen = true;
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(seen, "the map made no scratch folder under its TMPDIR");
+    assert!(Command::new("/bin/kill")
+        .args(["-INT", &pid.to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let status = child.wait().unwrap();
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+    assert!(
+        scratch(&own_tmp).is_empty(),
+        "left behind: {:?}",
+        scratch(&own_tmp)
+    );
+}

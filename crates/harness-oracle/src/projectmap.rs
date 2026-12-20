@@ -103,6 +103,18 @@ impl Default for Limits {
     }
 }
 
+/// The most compiles a map (and its link checks) runs at once: the
+/// computer's available parallelism, never more than this.
+pub const MAX_MAP_WORKERS: usize = 8;
+
+/// How many compiles a map runs at once unless told otherwise: the
+/// computer's available parallelism, at most [`MAX_MAP_WORKERS`].
+pub fn map_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, MAX_MAP_WORKERS)
+}
+
 /// How to map.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapOptions {
@@ -110,6 +122,9 @@ pub struct MapOptions {
     pub configuration: Option<String>,
     /// The caps.
     pub limits: Limits,
+    /// How many compiles run at once (at least one); `None`:
+    /// [`map_workers`]. The map is the same whatever the number.
+    pub workers: Option<usize>,
 }
 
 /// The non-C sources, assembly and prebuilt files of one folder, by
@@ -389,6 +404,9 @@ pub struct FolderMap {
     pub deadline: Instant,
     /// The time budget the deadline was set from.
     pub budget: Duration,
+    /// How many compiles ran at once ([`MapOptions::workers`]): the link
+    /// checks run as many.
+    pub workers: usize,
 }
 
 impl FolderMap {
@@ -689,41 +707,28 @@ pub(crate) fn map_in(
         scrubber: &scrubber,
         system_headers: &configuration.system_headers,
     };
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    // Every kept name's bytes, repeats counted: each file holds its own.
-    let mut name_bytes = 0usize;
-    let mut stopped = out_of_time;
-    for facts in files.iter_mut() {
-        if stopped || facts.kind != FileKind::C || facts.too_large {
-            continue;
-        }
-        if Instant::now() >= deadline {
-            out_of_time = true;
-            break;
-        }
-        compile(&ctx, facts)?;
-        names.extend(facts.defined.iter().map(|d| d.name.clone()));
-        names.extend(facts.needed.iter().map(|n| n.name.clone()));
-        name_bytes += facts.defined.iter().map(|d| d.name.len()).sum::<usize>()
-            + facts.needed.iter().map(|n| n.name.len()).sum::<usize>();
-        if names.len() > options.limits.max_symbol_names {
-            limits_hit.push(LimitHit {
-                limit: "symbols",
-                at: format!("{} distinct symbol names", options.limits.max_symbol_names),
-            });
-            stopped = true;
-        } else if name_bytes > options.limits.max_name_bytes {
-            limits_hit.push(LimitHit {
-                limit: "symbols",
-                at: format!(
-                    "{} MiB of symbol names",
-                    options.limits.max_name_bytes as f64 / f64::from(1 << 20)
-                ),
-            });
-            stopped = true;
-        }
-    }
+    let workers = options.workers.unwrap_or_else(map_workers).max(1);
+    let compiled = compile_all(
+        &ctx,
+        &files,
+        out_of_time,
+        deadline,
+        workers,
+        &options.limits,
+    );
     drop(fresh);
+    let Compiles {
+        done,
+        mut name_bytes,
+        capped,
+        late,
+    } = compiled?;
+    for (i, facts) in done {
+        files[i] = facts;
+    }
+    out_of_time = out_of_time || late;
+    let stopped = capped.is_some();
+    limits_hit.extend(capped);
 
     // The parser's names of each parsed `.c` that did not compile, read
     // again now: the only files the closure analysis asks them of.
@@ -827,6 +832,134 @@ pub(crate) fn map_in(
         generated,
         deadline,
         budget: options.limits.budget,
+        workers,
+    })
+}
+
+/// What step 5's compiles gave ([`compile_all`]).
+struct Compiles {
+    /// Each compiled file's facts by its place in the map's files, in that
+    /// order: the files before the first that was not compiled.
+    done: Vec<(usize, FileFacts)>,
+    /// The bytes of every kept name, repeats counted (each file holds its
+    /// own).
+    name_bytes: usize,
+    /// The symbol cap the compiles reached: no file after the one that
+    /// reached it is compiled.
+    capped: Option<LimitHit>,
+    /// The deadline came before every file was compiled.
+    late: bool,
+}
+
+/// Step 5: compile every `.c` of `files` that is not too large (none when
+/// `out_of_time`), `workers` at a time, each on a copy of its facts. The
+/// files are handed out in their order and taken back in it, so the result
+/// is the one compiling them one after another gives, whatever `workers`
+/// is: a file is kept only when every file before it was; the symbol caps
+/// are counted in that order and stop the hand-out at the file that reaches
+/// one (that file kept); a file handed out at or past `deadline` is not
+/// compiled, and no file after it is kept. An error (a flag the compile
+/// refuses, an interrupt) is the first in the files' order, an interrupt
+/// before any other.
+fn compile_all(
+    ctx: &CompileCtx<'_>,
+    files: &[FileFacts],
+    out_of_time: bool,
+    deadline: Instant,
+    workers: usize,
+    limits: &Limits,
+) -> Result<Compiles, Error> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    /// One file's turn.
+    enum Turn {
+        Compiled(Result<Box<FileFacts>, Error>),
+        /// Handed out at or past the deadline.
+        Late,
+        /// Handed out after a cap was reached.
+        Skipped,
+    }
+    let order: Vec<usize> = if out_of_time {
+        Vec::new()
+    } else {
+        (0..files.len())
+            .filter(|&i| files[i].kind == FileKind::C && !files[i].too_large)
+            .collect()
+    };
+    let cap_reached = AtomicBool::new(false);
+    let mut turns: Vec<Option<Turn>> = (0..order.len()).map(|_| None).collect();
+    let mut next = 0usize;
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut name_bytes = 0usize;
+    let mut capped: Option<LimitHit> = None;
+    crate::pool::run(
+        order.len(),
+        workers,
+        &|j| {
+            if cap_reached.load(Ordering::SeqCst) {
+                return Turn::Skipped;
+            }
+            if Instant::now() >= deadline {
+                return Turn::Late;
+            }
+            let mut facts = files[order[j]].clone();
+            Turn::Compiled(compile(ctx, &mut facts).map(|()| Box::new(facts)))
+        },
+        &|turn| !matches!(turn, Turn::Compiled(Ok(_))) || cap_reached.load(Ordering::SeqCst),
+        crate::pool::StopAt::Worker,
+        |j, turn| {
+            turns[j] = Some(turn);
+            // The caps, counted in the files' order as each next file
+            // comes back.
+            while capped.is_none() {
+                let Some(Some(Turn::Compiled(Ok(facts)))) = turns.get(next) else {
+                    break;
+                };
+                next += 1;
+                names.extend(facts.defined.iter().map(|d| d.name.clone()));
+                names.extend(facts.needed.iter().map(|n| n.name.clone()));
+                name_bytes += facts.defined.iter().map(|d| d.name.len()).sum::<usize>()
+                    + facts.needed.iter().map(|n| n.name.len()).sum::<usize>();
+                if names.len() > limits.max_symbol_names {
+                    capped = Some(LimitHit {
+                        limit: "symbols",
+                        at: format!("{} distinct symbol names", limits.max_symbol_names),
+                    });
+                } else if name_bytes > limits.max_name_bytes {
+                    capped = Some(LimitHit {
+                        limit: "symbols",
+                        at: format!(
+                            "{} MiB of symbol names",
+                            limits.max_name_bytes as f64 / f64::from(1 << 20)
+                        ),
+                    });
+                }
+                if capped.is_some() {
+                    cap_reached.store(true, Ordering::SeqCst);
+                }
+            }
+        },
+    );
+    // An interrupt first, then the first error in the files' order.
+    if turns
+        .iter()
+        .any(|t| matches!(t, Some(Turn::Compiled(Err(Error::Interrupted)))))
+    {
+        return Err(Error::Interrupted);
+    }
+    let late = capped.is_none() && matches!(turns.get(next), Some(Some(Turn::Late)));
+    let mut done = Vec::with_capacity(next);
+    for (j, turn) in turns.into_iter().enumerate() {
+        match turn {
+            Some(Turn::Compiled(Ok(facts))) if j < next => done.push((order[j], *facts)),
+            Some(Turn::Compiled(Err(e))) if j == next && capped.is_none() => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(Compiles {
+        done,
+        name_bytes,
+        capped,
+        late,
     })
 }
 
@@ -1216,7 +1349,9 @@ impl<'a> Resolver<'a> {
 }
 
 /// The map's fresh folder: made private, removed with everything in it when
-/// dropped (on every way out of the run).
+/// dropped (on every way out of the run), and by the signal's cleanup when
+/// a signal ends the harness, which runs no drop
+/// ([`crate::remove_live_scratch_dirs`]).
 struct Fresh(PathBuf);
 
 impl Fresh {
@@ -1226,18 +1361,26 @@ impl Fresh {
             std::process::id(),
             harness_core::hash::random_hex(6)
         ));
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir).map_err(|e| Error::io(&dir, e))?;
-        let canonical = dir.canonicalize().map_err(|e| Error::io(&dir, e))?;
-        Ok(Fresh(canonical))
+        crate::featuremap::make_live_dir(|| {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&dir).map_err(|e| Error::io(&dir, e))?;
+            match dir.canonicalize() {
+                Ok(canonical) => Ok(canonical),
+                Err(e) => {
+                    let _ = std::fs::remove_dir(&dir);
+                    Err(Error::io(&dir, e))
+                }
+            }
+        })
+        .map(Fresh)
     }
 }
 
 impl Drop for Fresh {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        crate::featuremap::drop_live_dir(&self.0);
     }
 }
 
