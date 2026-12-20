@@ -368,10 +368,14 @@ impl Setup {
         // recorded too, after the observable entry. Every other unit's
         // record is unchanged.
         let grant = harness_core::grants::driver_grant(&prep.facts, unit);
+        // How its planted bugs are measured (drawn on, `#if` code
+        // included): what tells a record made before 2026-12-19, which
+        // stays good, from one made after.
         let mut toolchain = vec![
             cc_version,
             format!("sandbox: {}", sandbox::sandbox_mode()),
             crate::CFLAGS_TOOLCHAIN_ENTRY.to_string(),
+            harness_core::driver::PLANTED_IN_IF_CODE_TOOLCHAIN_ENTRY.to_string(),
             if grant == DriverGrant::Files {
                 crate::OBSERVABLE_FILES_TOOLCHAIN_ENTRY
             } else {

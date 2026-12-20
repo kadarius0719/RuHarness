@@ -58,6 +58,17 @@ pub const DRAW_BUDGET_FACTOR: usize = 4;
 /// ([`DriverValidation::is_fresh_green`]). No other validation carries it.
 pub const STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY: &str = "driver streams: made in memory";
 
+/// The `inputs.toolchain` entry, before the `observable:` one, of a
+/// validation whose planted bugs were drawn until enough changed the
+/// compiled code ([`draw_order`]) and planted in `#if` code too, from
+/// 2026-12-19 on. A validation without it was measured the old way (24
+/// drawn, nothing planted in `#if` code): it stays as good as it was —
+/// freshness never reads it ([`DriverValidation::is_fresh_green`]) — and
+/// is shown as what it is ([`DriverValidation::measured_the_old_way`]);
+/// `harness gen-driver <unit> --measure-again` measures it again when the
+/// user asks.
+pub const PLANTED_IN_IF_CODE_TOOLCHAIN_ENTRY: &str = "planted bugs: drawn on, #if code included";
+
 /// One mutation of the unit's C source: replace bytes `start..end` of `file`
 /// with `replacement`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -528,6 +539,20 @@ impl DriverValidation {
             .any(|t| t == OBSERVABLE_FILES_TOOLCHAIN_ENTRY)
     }
 
+    /// Whether this validation's planted bugs were measured the old way,
+    /// before 2026-12-19: the planted-bug check ran, and the record lacks
+    /// [`PLANTED_IN_IF_CODE_TOOLCHAIN_ENTRY`] (24 drawn whatever was
+    /// thrown out, nothing planted in `#if` code). False when the check
+    /// never ran.
+    pub fn measured_the_old_way(&self) -> bool {
+        self.mutation.is_some()
+            && !self
+                .inputs
+                .toolchain
+                .iter()
+                .any(|t| t == PLANTED_IN_IF_CODE_TOOLCHAIN_ENTRY)
+    }
+
     /// Whether this validation was made under the stream allowance
     /// ([`STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY`] recorded): its test program
     /// made the unit's streams in memory. False for every validation made
@@ -612,6 +637,57 @@ mod tests {
         // The digests still bind.
         assert!(!new.is_fresh_green("s2", "d", Some(&[]), true));
         assert!(!new.is_fresh_green("s", "d", None, true));
+    }
+
+    /// A record measured before 2026-12-19 says so, and stays exactly as
+    /// fresh as it was: the entry never binds.
+    #[test]
+    fn a_record_measured_the_old_way_says_so_and_stays_fresh() {
+        let stats = MutationStats {
+            sites: 6,
+            sampled: 24,
+            compiled: 6,
+            equivalent: 18,
+            killed: 5,
+            survivors: Vec::new(),
+        };
+        let record = |toolchain: &[&str], mutation: Option<MutationStats>| {
+            DriverValidation::new(
+                "u",
+                DriverValidationInputs {
+                    unit_source: "s".into(),
+                    driver: "d".into(),
+                    toolchain: toolchain.iter().map(|t| (*t).to_string()).collect(),
+                    dependencies: Vec::new(),
+                },
+                POLICY,
+                vec![Check {
+                    name: "mutation".into(),
+                    passed: true,
+                    detail: String::new(),
+                }],
+                mutation,
+            )
+        };
+        let old = record(&["cc 1", "observable: stdout+stderr"], Some(stats.clone()));
+        let new = record(
+            &[
+                "cc 1",
+                PLANTED_IN_IF_CODE_TOOLCHAIN_ENTRY,
+                "observable: stdout+stderr",
+            ],
+            Some(stats),
+        );
+        assert!(old.measured_the_old_way());
+        assert!(!new.measured_the_old_way());
+        assert!(!record(&["cc 1"], None).measured_the_old_way());
+        for streams in [false, true] {
+            assert_eq!(
+                old.is_fresh_green("s", "d", Some(&[]), streams),
+                new.is_fresh_green("s", "d", Some(&[]), streams)
+            );
+        }
+        assert!(old.is_fresh_green("s", "d", Some(&[]), false));
     }
 
     fn m(function: &str, start: usize, op: &str) -> Mutant {

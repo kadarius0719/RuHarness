@@ -153,6 +153,8 @@ fn a_good_driver_is_green_with_mutation_stats() {
         .toolchain
         .iter()
         .any(|t| t == "observable: stdout+stderr"));
+    // Measured the way of 2026-12-19: drawn on, `#if` code included.
+    assert!(!v.measured_the_old_way(), "{:?}", v.inputs.toolchain);
     assert!(v
         .inputs
         .toolchain

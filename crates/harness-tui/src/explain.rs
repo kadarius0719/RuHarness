@@ -1163,6 +1163,9 @@ fn unit(app: &App, id: &str) -> Explained {
         // the test program in place only (the read model's rule).
         if let Some(line) = u.test_program_strength.as_ref().and_then(strength_words) {
             card.push(line);
+            if u.test_program_measured_the_old_way {
+                card.push(old_measure_words(&u.unit.id));
+            }
         }
     }
     // Its speed against the budget, in harness-core's words; a raised one
@@ -1268,6 +1271,18 @@ pub(crate) fn strength_words(m: &harness_core::driver::MutationStats) -> Option<
         line.push('.');
     }
     Some(line)
+}
+
+/// The card's sentence under the strength of a test program measured
+/// before 2026-12-19: what that count is, that it still counts, and how to
+/// measure it again (no model asked).
+pub(crate) fn old_measure_words(id: &str) -> String {
+    format!(
+        "That was counted before bugs were also planted inside #if blocks and drawn until 24 \
+         changed the machine code; it still counts. `harness gen-driver {} --measure-again`, \
+         run in a terminal, measures it again.",
+        harness_core::text::safe_line(id)
+    )
 }
 
 /// A piece slower than the C, not accepted, that asks nothing because the

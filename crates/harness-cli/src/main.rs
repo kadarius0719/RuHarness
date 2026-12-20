@@ -406,6 +406,14 @@ enum Cmd {
         /// cut short — its writer gone midway — is refused, never filed
         #[arg(long, requires = "answer")]
         answer_bytes: Option<u64>,
+        /// Check the piece's promoted test program once more under today's
+        /// rules and record it when it passes; no model is asked (a record
+        /// measured before planted bugs were drawn on and planted in #if
+        /// code stays good until this is run)
+        #[arg(long, conflicts_with_all = [
+            "provider", "model", "promote", "retry", "attempt", "requester", "answer"
+        ])]
+        measure_again: bool,
     },
     /// One piece: ask a model for its Rust; the judge checks it against the C
     ///
@@ -1323,6 +1331,13 @@ fn run(cmd: Cmd) -> Result<u8> {
         Cmd::GenDriver {
             unit,
             target,
+            allow_unsandboxed,
+            measure_again: true,
+            ..
+        } => gen_driver::cmd_measure_again(&unit, &target, allow_unsandboxed),
+        Cmd::GenDriver {
+            unit,
+            target,
             provider,
             model,
             promote,
@@ -1333,6 +1348,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             answer,
             answer_key,
             answer_bytes,
+            measure_again: false,
         } => gen_driver::cmd_gen_driver(gen_driver::GenDriverArgs {
             unit,
             target,
@@ -3604,6 +3620,7 @@ mod tests {
             answer,
             answer_key,
             answer_bytes,
+            measure_again,
         } = cli.cmd
         else {
             panic!("{hint}: not gen-driver");
@@ -3622,6 +3639,49 @@ mod tests {
         );
         assert_eq!(target.tool.as_deref(), Some("l-x"), "{hint}");
         assert!(promote && allow_unsandboxed && retry, "{hint}");
+        assert!(!measure_again, "{hint}");
         assert_eq!(attempt.as_deref(), Some("d-0123456789ab"));
+    }
+
+    /// `--measure-again` takes the piece and where it lives, never a model
+    /// or an attempt's flags.
+    #[test]
+    fn measure_again_asks_no_model() {
+        let cli = Cli::try_parse_from([
+            "harness",
+            "gen-driver",
+            "u-lib",
+            "--target",
+            "t",
+            "--tool",
+            "l-x",
+            "--measure-again",
+        ])
+        .unwrap();
+        let Cmd::GenDriver {
+            unit,
+            measure_again,
+            target,
+            ..
+        } = cli.cmd
+        else {
+            panic!("not gen-driver");
+        };
+        assert!(measure_again);
+        assert_eq!(unit, "u-lib");
+        assert_eq!(target.tool.as_deref(), Some("l-x"));
+        for flag in [
+            "--provider=external",
+            "--model=m",
+            "--promote",
+            "--retry",
+            "--attempt=d-0123456789ab",
+        ] {
+            assert!(
+                Cli::try_parse_from(["harness", "gen-driver", "u-lib", "--measure-again", flag])
+                    .is_err(),
+                "{flag}"
+            );
+        }
     }
 }

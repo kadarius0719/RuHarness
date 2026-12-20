@@ -250,6 +250,11 @@ pub struct UnitView {
     /// without such a record (none, out of date, a test program written by
     /// hand) or when the record has no counts.
     pub test_program_strength: Option<harness_core::driver::MutationStats>,
+    /// Whether those counts were measured the old way, before 2026-12-19
+    /// ([`harness_core::driver::DriverValidation::measured_the_old_way`]:
+    /// 24 bugs drawn whatever was thrown out, none planted in `#if` code).
+    /// Such a record stays good; the card says what it is.
+    pub test_program_measured_the_old_way: bool,
     /// Why it stays C: its C uses what the rules cannot grant
     /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
     /// `harness migrate` refuses it with). `None` = it can move.
@@ -1166,13 +1171,12 @@ fn unit_view(
     // Its planted-bug counts only when the record is that of the test
     // program in place: green and bound to today's C, test program and
     // linked pieces (never an older or a merely recorded one).
-    let test_program_strength = validation
-        .as_ref()
-        .filter(|v| {
-            driver_now == DriverState::Validated
-                && v.is_fresh_green(&unit_source, &driver, dependencies.as_deref(), streams)
-        })
-        .and_then(|v| v.mutation.clone());
+    let in_place = validation.as_ref().filter(|v| {
+        driver_now == DriverState::Validated
+            && v.is_fresh_green(&unit_source, &driver, dependencies.as_deref(), streams)
+    });
+    let test_program_strength = in_place.and_then(|v| v.mutation.clone());
+    let test_program_measured_the_old_way = in_place.is_some_and(|v| v.measured_the_old_way());
     Ok(UnitView {
         unit: unit.clone(),
         report,
@@ -1183,6 +1187,7 @@ fn unit_view(
         crate_digest,
         driver: driver_now,
         test_program_strength,
+        test_program_measured_the_old_way,
         callees: Vec::new(),
         stale_callees: Vec::new(),
         driver_attempts,

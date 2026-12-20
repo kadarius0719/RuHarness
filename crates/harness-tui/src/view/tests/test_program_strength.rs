@@ -272,3 +272,41 @@ fn an_old_or_out_of_date_record_says_nothing() {
         None
     );
 }
+
+/// A record measured before 2026-12-19 (24 bugs drawn whatever was thrown
+/// out, none planted in `#if` code) is read as it is: its count still
+/// counts, the card says what it is and how to measure it again. A record
+/// measured today's way says nothing more.
+#[test]
+fn a_count_made_the_old_way_is_said_as_such() {
+    let mut app = app("strength-old-way");
+    let u = app.snapshot.unit(PIECE).unwrap();
+    assert_eq!(u.driver, crate::model::DriverState::Validated);
+    assert!(u.test_program_strength.is_some());
+    assert!(u.test_program_measured_the_old_way);
+    let old = crate::explain::old_measure_words(PIECE);
+    assert_eq!(
+        old,
+        "That was counted before bugs were also planted inside #if blocks and drawn until 24 \
+         changed the machine code; it still counts. `harness gen-driver u-lib \
+         --measure-again`, run in a terminal, measures it again."
+    );
+    let screen = card_at_80(&mut app);
+    show("card, counted the old way", &screen);
+    let all = words(&screen);
+    let at_count = all.find("Its test program caught all 23").unwrap();
+    let at_old = all.find(&old).unwrap_or_else(|| panic!("{all}"));
+    assert!(at_count < at_old, "{all}");
+    let mut new = record_changed(&app, |v| {
+        v.inputs.toolchain.insert(
+            0,
+            harness_core::driver::PLANTED_IN_IF_CODE_TOOLCHAIN_ENTRY.to_string(),
+        )
+    });
+    let u = new.snapshot.unit(PIECE).unwrap();
+    assert!(u.test_program_strength.is_some());
+    assert!(!u.test_program_measured_the_old_way);
+    let all = words(&card_at_80(&mut new));
+    assert!(all.contains("Its test program caught all 23"), "{all}");
+    assert!(!all.contains("#if"), "{all}");
+}

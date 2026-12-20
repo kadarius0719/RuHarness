@@ -1443,11 +1443,17 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
 
 ```json
 {"schema":"ruharness-driver-validation","schema_version":1,"unit":"u-lib","green":true,
- "inputs":{"unit_source":"blake3:…","driver":"blake3:…","toolchain":["rustc …","Apple clang …","sandbox: sandbox-exec","cflags: -ffp-contract=off","observable: stdout+stderr"]},
+ "inputs":{"unit_source":"blake3:…","driver":"blake3:…","toolchain":["rustc …","Apple clang …","sandbox: sandbox-exec","cflags: -ffp-contract=off","planted bugs: drawn on, #if code included","observable: stdout+stderr"]},
  "policy":{"max_mutants":24,"min_kill_permille":600},
  "checks":[{"name":"driver-build","passed":true,"detail":"…"}, …],
  "mutation":{"sites":36,"sampled":24,"compiled":22,"equivalent":2,"killed":20,"survivors":[{"file":"…","line":5,"function":"rev16","operator":"literal"}]}}
 ```
+`planted bugs: drawn on, #if code included` (2026-12-19, before the `observable:` entry):
+the record's planted bugs were drawn until enough changed the compiled code and planted in
+`#if` code too. A record without it was measured the old way; it stays exactly as fresh as
+it was (freshness never reads the toolchain), the cockpit's card says what its count is
+(`DriverValidation::measured_the_old_way`), and `harness gen-driver <UNIT>
+--measure-again` measures it again when the user asks.
 Checks, in order, stopping at the first failure: `driver-build` (strict `-Werror=`
 set on the driver's own TU), `driver-shape`, `symbols-called`, `determinism` (3 runs,
 byte-identical stdout AND stderr, exit 0, stdout 1 B–256 KiB), `opt-levels` (-O0 ==
@@ -1582,6 +1588,17 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   `attempt` event (`promotion` "promoted: the unit's test program" when the driver was
   promoted, "not promoted: not green" when red), and a red run's last message names the failed
   checks: "gen-driver: the test program did not pass: <check>, …".
+- `harness gen-driver <UNIT> --measure-again [--target] [--tool] [--allow-unsandboxed]`
+  (2026-12-19) — the piece's promoted, recorded test program checked once more where it
+  lives under today's rules; no model is asked (refused together with `--provider`,
+  `--model`, `--promote`, `--retry`, `--attempt`, `--requester`, `--answer`). Green: the
+  new record replaces the old ("gen-driver: measured <unit>'s test program again and
+  recorded <path>", then the planted-bug line) — exit 0. Not green: the earlier record is
+  kept byte for byte and still counts ("gen-driver: its earlier record is kept and still
+  counts; `harness gen-driver <unit> --promote … ` asks for a stronger test program") —
+  exit 10. No recorded test program of the harness's: refused, with the command that asks
+  for one. This is how a record measured before 2026-12-19 is measured again, piece by
+  piece, when the user asks: such a record never reads out of date for it.
 - `harness migrate` on a unit with no usable `[unit.oracle]` is refused (before any model call,
   exit 1) in words naming the missing stage, without an "invalid plan:" prefix (the plan is
   fine; fix pass 2026-10-20): "error: <unit> has no test program yet: make one first (`harness

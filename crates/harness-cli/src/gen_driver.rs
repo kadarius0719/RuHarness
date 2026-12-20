@@ -495,6 +495,95 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     Ok(0)
 }
 
+/// `harness gen-driver <UNIT> --measure-again`: the piece's promoted test
+/// program checked once more where it lives, under today's rules (its
+/// planted bugs drawn on, `#if` code included), and no model asked. A
+/// record made before those rules stays good; this is how a user measures
+/// one again, piece by piece, when they ask. Green: the new record replaces
+/// the old. Not green: the old record is kept, and still counts; what the
+/// check found is said, and the way to a stronger test program.
+pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: bool) -> Result<u8> {
+    require_sandbox(allow_unsandboxed, "harness gen-driver --measure-again")?;
+    let ctx = target.load()?;
+    let ledger = Ledger::of(&ctx);
+    let _lock = lock_ledger(&ledger, &format!("gen-driver {unit_id} --measure-again"))?;
+    let plan_doc = Plan::load(&ledger.plan_path())?;
+    let unit = plan_doc.unit(unit_id)?;
+    let facts = crate::load_facts(&ctx, &ledger)?;
+    let closure = facts.include_closure(&unit.files);
+    if hash::file_set_hash_on_disk(&ctx.root, &closure)? != unit.source_hash {
+        return Err(harness_core::Error::Stale {
+            subject: format!("unit `{unit_id}`"),
+            hint: format!(
+                "source changed since planning; run `{}`, then `{}`",
+                crate::hint(&ctx, "scan"),
+                crate::hint(&ctx, "plan")
+            ),
+        }
+        .into());
+    }
+    let dest = ledger.driver_path(unit_id);
+    let validation_path = ledger.driver_validation_path(unit_id);
+    if !dest.exists() || !validation_path.exists() {
+        bail!(no_test_program_to_measure(
+            unit_id,
+            &crate::model_hint(&ctx, &format!("gen-driver {unit_id}"))
+        ));
+    }
+    out(checking_line().to_string());
+    let (v, times) = harness_oracle::validate_driver_timed(&ctx, unit, &dest)?;
+    tell_times(&ledger, unit_id, &times);
+    if v.green {
+        v.store(&validation_path)?;
+        out(format!(
+            "gen-driver: measured {unit_id}'s test program again and recorded {}",
+            validation_path.display()
+        ));
+        if let Some(line) = strength_line(unit_id, &v) {
+            out(line);
+        }
+        return Ok(0);
+    }
+    let failed: Vec<&str> = v
+        .checks
+        .iter()
+        .filter(|c| !c.passed)
+        .map(|c| c.name.as_str())
+        .collect();
+    out(format!(
+        "gen-driver: the test program did not pass: {}",
+        failed.join(", ")
+    ));
+    if let Some(line) = planted_line(&v) {
+        out(line);
+    }
+    out(kept_record_line(&crate::model_hint(
+        &ctx,
+        &format!("gen-driver {unit_id} --promote"),
+    )));
+    Ok(EXIT_ORACLE_RED)
+}
+
+/// The refusal of `--measure-again` for a piece with no promoted test
+/// program of the harness's, with the way out (`ask`, the command that
+/// asks for one).
+fn no_test_program_to_measure(unit: &str, ask: &str) -> String {
+    format!(
+        "`{unit}` has no test program the harness wrote and recorded, so there is nothing to \
+         measure again; `{ask}` asks for one"
+    )
+}
+
+/// What `--measure-again` says when today's check does not pass: the
+/// record made before stays, and how to get a stronger test program
+/// (`ask`, the command that asks for one in its place).
+fn kept_record_line(ask: &str) -> String {
+    format!(
+        "gen-driver: its earlier record is kept and still counts; `{ask}` asks for a stronger \
+         test program"
+    )
+}
+
 /// What `gen-driver` says of a promoted test program's strength: when it
 /// faced no planted bug (its record's `mutation.sites` is 0), that its
 /// strength was never measured — zstd's error_private.c, the run of
