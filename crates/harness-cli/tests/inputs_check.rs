@@ -75,8 +75,10 @@ fn every_run_is_identical_and_the_report_is_written() {
     let last = run.stdout.lines().last().unwrap_or("");
     assert_eq!(
         last,
-        "inputs check: 20 runs (4 inputs, 5 ways): the Rust program and the C program agree on \
-         every one",
+        // One of zopfli's 11 pieces is in Rust: the program as it stands
+        // is compared (2026-12-19).
+        "inputs check: 20 runs (4 inputs, 5 ways): the program as it stands (1 of 11 pieces in \
+         Rust) and the all-C program agree on every one",
         "{}",
         run.stdout
     );
