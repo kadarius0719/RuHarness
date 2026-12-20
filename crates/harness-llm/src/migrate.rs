@@ -456,13 +456,14 @@ well-defined interpretation is required (what the C code does on the inputs for 
 defined), never a reproduction of the undefined behavior.
 
 STRUCTURE
-- You write exactly two files. src/logic.rs is 100% safe Rust and exposes the unit's \
-functionality as `pub fn`s over slices, integers and owned values. src/ffi.rs holds only \
-`#[no_mangle] pub unsafe extern \"C\" fn` wrappers, one per exported symbol, each doing nothing \
-but pointer-to-slice/reference conversion and ONE call into `crate::logic`. A C function that \
-is static in the unit and handed out by address (a callback, an entry in a table of functions) \
-becomes a private unsafe extern \"C\" fn in src/ffi.rs, without #[no_mangle]: it is not an \
-exported symbol, and it too does only the conversion and ONE call into crate::logic.
+- You write exactly two files. src/logic.rs is 100% safe Rust and holds the unit's logic, \
+exposed as `pub fn`s over slices, integers and owned values. src/ffi.rs holds the \
+`#[no_mangle] pub unsafe extern \"C\" fn` wrappers, one per exported symbol. Keep each wrapper \
+thin: it converts pointers to slices and references, calls into `crate::logic` for the work, \
+and converts the result back; logic of its own belongs in src/logic.rs, the one file the \
+compiler holds to safe Rust. A C function that is static in the unit and handed out by address \
+(a callback, an entry in a table of functions) becomes a private unsafe extern \"C\" fn in \
+src/ffi.rs, without #[no_mangle]: it is not an exported symbol, and it is kept thin the same way.
 - The harness owns Cargo.toml and src/lib.rs (which declares `mod logic;` with unsafe code \
 forbidden, and `mod ffi;`). Never emit them. Edition 2021. No dependencies: only `core` and \
 `std` exist.
@@ -471,8 +472,10 @@ extra or missing exported symbol fails the oracle.
 
 PROHIBITED (a reply using any of these is rejected before it is built)
 - the word `unsafe` anywhere in src/logic.rs, comments included;
-- foreign `extern { ... }` / `extern \"C\" { ... }` blocks, i.e. declaring or calling C \
-functions — the `extern \"C\" fn` definitions in src/ffi.rs are the only FFI;
+- foreign `extern { ... }` / `extern \"C\" { ... }` blocks (declaring C functions or variables), \
+with one exception: where a section of this request names C functions or variables your Rust \
+may declare, src/ffi.rs may declare exactly those in such blocks and nothing else; with no such \
+section, no block at all, and never one in src/logic.rs;
 - the attributes #[link...], #[path...], #[export_name...], #[link_section...], #[used], \
 #![feature(...)], and allow(unsafe_code) in any form;
 - the macros include!, include_str!, include_bytes!, env!, option_env!, asm!, global_asm!, \
@@ -569,8 +572,8 @@ The differential driver prints through C stdio too, and the oracle compares stdo
 byte, so everything this unit writes to stdout must reach the SAME C stdio stream, in the same \
 order relative to the driver's own output. Rust's std::io, print! and println! write through a \
 separate Rust-side stdout buffer, so their output would interleave differently with the \
-driver's: never use them. Instead — the ONE exception to the ban on foreign extern blocks — \
-src/ffi.rs may contain one `extern \"C\" { ... }` block that declares only C stdio output \
+driver's: never use them. Instead, \
+src/ffi.rs may contain an `extern \"C\" { ... }` block that declares only C stdio output \
 functions (printf, puts, putchar, fputs, fputc, putc, fwrite, fprintf, vprintf) and wraps each \
 one it uses in a small safe `pub fn` (for example `pub fn put_byte(b: u8)` calling `putchar`), \
 which src/logic.rs calls. The simplest faithful way is to compute the exact bytes in safe Rust \
@@ -685,7 +688,7 @@ it, or into_text where the C stores it in a struct as a string. C's realloc is \
 Block::resize, which works only on a block from C's own allocator.
 - Where the C passes a pointer its caller hands in straight to realloc, without knowing the \
 block's size (a wrapper such as xrealloc), its wrapper in src/ffi.rs calls \
-cmem::resize_raw(p, len) itself, beside its one call into crate::logic. A pointer handed in to \
+cmem::resize_raw(p, len) itself, beside its call into crate::logic. A pointer handed in to \
 be freed is still listed in a cmem::Released of one block, which takes no memory. Where the C \
 stores C's own malloc or free in a table of functions, the table holds cmem::C_MALLOC or \
 cmem::C_FREE.
@@ -699,7 +702,7 @@ each time, so keep it out of loops over many items.
 string in it, a pointer the caller passes in to be freed). Each pub fn that would release \
 such memory returns (value, cmem::Released), listing those blocks in the order the C frees \
 them, and its wrapper in src/ffi.rs returns cmem::finish(logic::f(...)). For this unit that \
-lifts two rules: a wrapper may call cmem::finish around its one call into crate::logic, call \
+lifts two rules: a wrapper may call cmem::finish around its call into crate::logic, call \
 cmem::resize_raw beside it, and convert a C string with CText::from_raw, and a pub fn of \
 src/logic.rs may return such a pair. The one exception: \
 where the C frees a string field and then allocates again within the same call, use \
@@ -790,8 +793,8 @@ fn threads_section(thread_calls: &[&str]) -> String {
 /// byte what it was.
 const STREAMS_PARAGRAPH: &str = "\
 Keep the stream an opaque pointer (`*mut c_void`) and never look into it. Rust's std::io and \
-std::fs cannot read a C stream. As an exception to the ban on foreign extern blocks, src/ffi.rs \
-may declare in its one `extern \"C\" { ... }` block the C stream-reading functions (fread, \
+std::fs cannot read a C stream. src/ffi.rs \
+may declare in an `extern \"C\" { ... }` block the C stream-reading functions (fread, \
 fgetc, getc, fgets, ungetc, feof, ferror, clearerr), each with its C prototype mapped to Rust \
 types (for example `fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) \
 -> usize;`), and nothing else of the C library. src/logic.rs may not contain `unsafe`, so call \
@@ -878,14 +881,14 @@ const PROGRAM_PARAGRAPH: &str = "\
 This unit holds the program's `main`. Your two files are the program's start: this crate is a \
 program, not a library, and every other unit of the program is already Rust and is linked with \
 it. For this unit only, what follows replaces what the system prompt says of the crate's root, \
-of std::fs and std::process, and of src/ffi.rs doing ONE call into crate::logic per function.
+of std::fs and std::process, and of src/ffi.rs keeping its wrappers thin.
 - src/ffi.rs defines the program's `main`, shaped as C's, with exactly this signature (c_int and \
 c_char are std::ffi's):
 #[no_mangle]
 pub unsafe extern \"C\" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int
 It reads the arguments from argc and argv, and may call crate::logic, the functions of other \
 units and Rust's standard library as often as the C does. The functions of other units it \
-calls are declared in one `extern \"C\" { ... }` block in src/ffi.rs, exactly as their C \
+calls are declared in an `extern \"C\" { ... }` block in src/ffi.rs, exactly as their C \
 declarations are given under [FUNCTIONS OF OTHER PIECES YOU MAY CALL]; no C library function \
 is declared: what the C asks of its library, the Rust asks of std. src/logic.rs holds the \
 safe logic, as for any unit. The unit's other exported functions under [ABI CONTRACT] (a main.c \
@@ -2432,10 +2435,9 @@ const CALLEES_PARAGRAPH: &str = "\
 This unit's C calls functions that other pieces of the program define. Every build and run \
 links those pieces in as the program stands (each one's accepted Rust, else its C), so your \
 Rust calls them exactly as the C does: never re-implement them, and never define a function \
-with one of their names (your library must export exactly the [ABI CONTRACT] symbols). This is \
-another exception to the ban on foreign extern blocks: src/ffi.rs may contain one \
-`extern \"C\" { ... }` block that declares these functions exactly as prototyped (the same \
-names, the C types mapped to their Rust equivalents) and nothing else. src/logic.rs may not \
+with one of their names (your library must export exactly the [ABI CONTRACT] symbols). \
+src/ffi.rs may declare these functions in an `extern \"C\" { ... }` block exactly as \
+prototyped (the same names, the C types mapped to their Rust equivalents), and nothing else. src/logic.rs may not \
 contain `unsafe`, so call them only from src/ffi.rs, or hand src/logic.rs a small safe wrapper \
 as a function value (for example an argument of type `fn(&[u8]) -> u32`) that it calls.";
 
@@ -8469,7 +8471,10 @@ int add(int a, int b) { return a + b; }\n";
             "{stdout}"
         );
         assert!(stdout.contains("std::io, print! and println!"), "{stdout}");
-        assert!(stdout.contains("ONE exception"), "{stdout}");
+        assert!(
+            stdout.contains("src/ffi.rs may contain an `extern \"C\" { ... }` block"),
+            "{stdout}"
+        );
         // Pinned between [ORACLE] and [C SOURCE].
         let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
         assert!(at("ORACLE") < at("STDOUT") && at("STDOUT") < at("C SOURCE"));
@@ -8572,7 +8577,9 @@ int add(int a, int b) { return a + b; }\n";
             "Do not fix bugs",
             "well-defined interpretation is required",
             "src/logic.rs is 100% safe Rust",
-            "ONE call into `crate::logic`",
+            "calls into `crate::logic` for the work",
+            "src/ffi.rs may declare exactly those in such blocks and nothing else; with no such \
+             section, no block at all, and never one in src/logic.rs",
             "The harness owns Cargo.toml and src/lib.rs",
             "Edition 2021",
             "No dependencies",
@@ -8599,6 +8606,30 @@ int add(int a, int b) { return a + b; }\n";
                 SYSTEM_PROMPT.contains(needle),
                 "system prompt lacks {needle:?}"
             );
+        }
+        // The zstd run (2026-12-19): the system part said foreign blocks
+        // were banned outright and wrappers made ONE call, while sections
+        // allowed blocks ("the ONE exception", "another exception") and
+        // nothing counts the calls. The rule is said once, as checked; no
+        // section contradicts it.
+        for (name, text) in [
+            ("system", SYSTEM_PROMPT),
+            ("stdout", STDOUT_PARAGRAPH),
+            ("streams", STREAMS_PARAGRAPH),
+            ("callees", CALLEES_PARAGRAPH),
+            ("program", PROGRAM_PARAGRAPH),
+            ("memory", MEMORY_PARAGRAPH),
+        ] {
+            for stale in [
+                "ONE call",
+                "one call into",
+                "the only FFI",
+                "ONE exception to the ban on foreign",
+                "another exception to the ban",
+                "its one `extern",
+            ] {
+                assert!(!text.contains(stale), "{name} says {stale:?}");
+            }
         }
         // The example layout in the prompt is itself a valid emission.
         let example = &SYSTEM_PROMPT[SYSTEM_PROMPT.find("\nsrc/logic.rs\n```rust").unwrap()..];
@@ -11622,10 +11653,10 @@ let _ = out.flush();\n    \
     #[test]
     fn a_private_callback_in_ffi_passes_the_screen() {
         assert!(SYSTEM_PROMPT.contains(
-            "ONE call into `crate::logic`. A C function that is static in the unit and handed out \
-             by address (a callback, an entry in a table of functions) becomes a private unsafe \
-             extern \"C\" fn in src/ffi.rs, without #[no_mangle]: it is not an exported symbol, \
-             and it too does only the conversion and ONE call into crate::logic.\n"
+            "A C function that is static in the unit and handed out by address \
+             (a callback, an entry in a table of functions) becomes a private unsafe extern \"C\" fn in \
+             src/ffi.rs, without #[no_mangle]: it is not an exported symbol, and it is kept thin the \
+             same way.\n"
         ));
         let logic = format!(
             "{LOGIC}pub fn by_value(a: i32, b: i32) -> i32 {{\n    \

@@ -694,7 +694,7 @@ shadowing forging green — all fixed below).
   `[STDOUT]`/`[FILES]`, before `[STREAMS]`: the calls found, the module's public items
   (`harness_llm::cmem_items`, read from its text), who releases what, and the rules of the
   frozen system prompt it lifts for this unit (a wrapper may call `cmem::finish` around
-  its one call into `crate::logic` and convert a C string with `CText::from_raw`; a `pub
+  its call into `crate::logic` and convert a C string with `CText::from_raw`; a `pub
   fn` of `logic.rs` may return `(value, cmem::Released)`). A reply holding a
   `src/cmem.rs` or `src/lib.rs` block, or a `mod cmem` of its own, is refused by the
   screen. **Attempts recorded before the grant stay as they are**: an attempt's shape is
@@ -723,7 +723,7 @@ shadowing forging green — all fixed below).
   of 510 addresses, each dropped once `finish` has given its blocks back, so a long list
   never doubles one buffer (cJSON: a document of 200,000 items listed 1.4 million blocks).
   `[MEMORY]` gains three rule lines (a wrapper that hands its caller's pointer straight to
-  `realloc` calls `cmem::resize_raw` beside its one call into `crate::logic`, and a table of
+  `realloc` calls `cmem::resize_raw` beside its call into `crate::logic`, and a table of
   C's own functions holds `cmem::C_MALLOC` / `cmem::C_FREE`; reading C strings without a
   copy; C's allocator only through `cmem`, never `std::alloc`, `core::alloc` or
   `alloc::alloc`), and the lifted rules now let a wrapper call `cmem::resize_raw` too
