@@ -64,8 +64,9 @@ const MAX_DRIVER_OUTPUT: usize = 256 * 1024;
 
 /// Wall-clock limit for one mutant's run.
 const MUTANT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Slowest allowed run of the original driver: a third of [`MUTANT_TIMEOUT`].
-const MAX_DRIVER_RUN: Duration = Duration::from_secs(3);
+/// Slowest allowed run of the original driver: a third of [`MUTANT_TIMEOUT`]
+/// (the number the test program's contract states too).
+const MAX_DRIVER_RUN: Duration = Duration::from_secs(harness_core::driver::MAX_DRIVER_RUN_SECS);
 
 /// Sets, for one run, how many trial changes are built and run at a time
 /// (`RUHARNESS_TRIAL_JOBS=<n>`; 1 runs them one after another, as they

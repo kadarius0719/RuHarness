@@ -1518,7 +1518,9 @@ it was (freshness never reads the toolchain), the cockpit's card says what its c
 --measure-again` measures it again when the user asks.
 Checks, in order, stopping at the first failure: `driver-build` (strict `-Werror=`
 set on the driver's own TU), `driver-shape`, `symbols-called`, `determinism` (3 runs,
-byte-identical stdout AND stderr, exit 0, stdout 1 B–256 KiB), `opt-levels` (-O0 ==
+byte-identical stdout AND stderr, exit 0, stdout 1 B–256 KiB, each run within
+`harness_core::driver::MAX_DRIVER_RUN_SECS` = 3 s, a third of the 10 s a mutant's run is
+given; since 2026-12-19 the contract states the limit, read from that constant), `opt-levels` (-O0 ==
 -O2, both streams), `sanitizers`, `mutation` (a mutant is killed when EITHER stream
 differs from the pinned run, or it fails/times out).
 

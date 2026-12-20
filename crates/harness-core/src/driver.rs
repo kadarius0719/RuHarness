@@ -50,6 +50,21 @@ pub const DRIVER_RULES: u32 = 4;
 /// (two in three) as making no difference: at that rate 72 builds give 24
 /// that count, inside the budget.
 pub const DRAW_BUDGET_FACTOR: usize = 4;
+
+/// [`MAX_DRIVER_RUN_SECS`] as a literal, so a request's fixed text states
+/// the same number (`concat!`) without a second copy of it.
+#[macro_export]
+macro_rules! max_driver_run_secs {
+    () => {
+        3
+    };
+}
+
+/// The slowest one run of a test program may be, in seconds: the check
+/// refuses a slower one. Every planted bug repeats the run under a limit
+/// several times longer, and running into that limit counts as the bug
+/// being caught — true only of a program that finishes far inside it.
+pub const MAX_DRIVER_RUN_SECS: u64 = max_driver_run_secs!();
 /// The `inputs.toolchain` entry, after the `observable:` one, of a
 /// validation made under the stream allowance
 /// ([`crate::grants::DriverGrant::Streams`]: the unit reads a stream it is

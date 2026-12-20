@@ -54,7 +54,7 @@ const MAX_SURVIVORS: usize = 10;
 /// literal).
 macro_rules! driver_contract {
     () => {
-        "\
+        concat!("\
 - driver.c is one complete C program: `int main(void)` that prints everything to stdout and \
 returns 0.
 - #include only the unit's own headers — spelled exactly as the unit's .c files spell them in \
@@ -93,6 +93,9 @@ behavior: pass only valid pointers and correctly sized buffers, and free what th
 says the caller frees. The driver is also run under AddressSanitizer and \
 UndefinedBehaviorSanitizer and must be clean.
 - The total output is at most 256 KiB.
+- One run of the driver may take at most ", harness_core::max_driver_run_secs!(), " seconds, \
+because it is run again for every mutated copy of the unit and a copy that runs too long \
+counts as caught, which is sound only when the driver itself finishes quickly.
 HOW THE DRIVER IS JUDGED
 The harness compiles the driver with the ORIGINAL C unit (implicit declarations, int \
 conversions, incompatible pointer types, format strings, return types and uninitialized \
@@ -101,7 +104,7 @@ follows the shape rules above and calls every [ABI CONTRACT] symbol, that its ou
 identical across repeated runs and between -O0 and -O2 builds, that it is sanitizer-clean, and \
 that it detects deliberately mutated copies of the unit (mutation testing: operators swapped, \
 constants changed). A mutant whose output equals the original's survives; too many survivors \
-fail the driver, and surviving mutants are reported back to you by line and function."
+fail the driver, and surviving mutants are reported back to you by line and function.")
     };
 }
 
@@ -1668,12 +1671,13 @@ return 0;\n}\n";
     }
 
     /// The prompt digest of `driver-generate.txt`'s request, as the plain unit asks it
-    /// since the contract names the standard streams it may name (2026-12-19;
+    /// since the contract states the limit on one run (2026-12-19; the same day,
+    /// with the standard streams named: `blake3:87b6c0cf…`;
     /// the build and the machine stated, the same day: `blake3:35e9bb9b…`; from
     /// 2026-12-16, when the contract was sent once: `blake3:562e61b8…`; before,
     /// from 3e125c3: `blake3:c2c5890e…`).
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:87b6c0cf20687faff8dd615381b9701c3432a8a2e74d4034cf506eb42aea8b59";
+        "blake3:fbdab49df907363fab8734b66b7eb1b1eb7a475a9da05d6040b66013afa9d399";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]
@@ -1998,6 +2002,14 @@ return 0;\n}\n";
             );
         }
         assert!(DRIVER_SYSTEM_PROMPT.contains(DRIVER_CONTRACT));
+        // The limit on one run, as the check reads it (2026-12-19: the zstd
+        // run's test programs were refused for a limit no request stated).
+        assert!(DRIVER_CONTRACT.contains(&format!(
+            "\n- One run of the driver may take at most {} seconds, because it is run again for \
+             every mutated copy of the unit",
+            harness_core::driver::MAX_DRIVER_RUN_SECS
+        )));
+        assert_eq!(harness_core::driver::MAX_DRIVER_RUN_SECS, 3);
         // The example layout in the prompt is itself a valid emission.
         let example =
             &DRIVER_SYSTEM_PROMPT[DRIVER_SYSTEM_PROMPT.find("\ndriver.c\n```c").unwrap()..];
