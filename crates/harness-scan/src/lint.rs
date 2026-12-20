@@ -70,11 +70,46 @@ const BANNED_IDENTIFIERS: [(&str, &str); 4] = [
 /// Lint a driver's source. Returns human-readable violations, sorted by line
 /// and deduplicated — empty means clean. `unit_symbols` are the unit's ABI
 /// symbols; `allowed_quoted_includes` the paths and/or basenames of the
-/// unit's own headers.
+/// unit's own headers. No quoted include holding `..` is accepted: see
+/// [`lint_driver_with`].
 pub fn lint_driver(
     source: &[u8],
     unit_symbols: &[String],
     allowed_quoted_includes: &[String],
+) -> Vec<String> {
+    lint_driver_with(
+        source,
+        unit_symbols,
+        &QuotedIncludes {
+            names: allowed_quoted_includes,
+            folders: &[],
+            headers: &[],
+        },
+    )
+}
+
+/// What a driver's quoted `#include`s may name.
+pub struct QuotedIncludes<'a> {
+    /// The spellings accepted without `..`: paths and/or basenames of the
+    /// unit's own headers (a clean path whose basename is listed is
+    /// accepted too).
+    pub names: &'a [String],
+    /// The project-relative folders the driver's quoted includes are
+    /// searched in (`.` or empty for the project's root).
+    pub folders: &'a [String],
+    /// The unit's own headers, project-relative and clean.
+    pub headers: &'a [String],
+}
+
+/// [`lint_driver`], where a quoted include holding `..` is accepted when,
+/// taken from one of `includes.folders` and normalised without ever
+/// leaving the project, it is exactly one of `includes.headers` (as the
+/// piece's own C writes `"../common/x.h"`). A refused quoted include whose
+/// file name is one header's alone names the spelling that is accepted.
+pub fn lint_driver_with(
+    source: &[u8],
+    unit_symbols: &[String],
+    includes: &QuotedIncludes,
 ) -> Vec<String> {
     let mut parser = tree_sitter::Parser::new();
     if parser
@@ -89,7 +124,9 @@ pub fn lint_driver(
     let mut lint = Lint {
         src: source,
         symbols: unit_symbols.iter().map(String::as_str).collect(),
-        includes: allowed_quoted_includes.iter().map(String::as_str).collect(),
+        includes: includes.names.iter().map(String::as_str).collect(),
+        folders: includes.folders.iter().map(String::as_str).collect(),
+        headers: includes.headers.iter().map(String::as_str).collect(),
         found: BTreeSet::new(),
     };
     lint.visit(tree.root_node());
@@ -104,6 +141,8 @@ struct Lint<'a> {
     src: &'a [u8],
     symbols: BTreeSet<&'a str>,
     includes: BTreeSet<&'a str>,
+    folders: Vec<&'a str>,
+    headers: BTreeSet<&'a str>,
     /// `(line, message)`, ordered and deduplicated.
     found: BTreeSet<(u32, String)>,
 }
@@ -215,13 +254,26 @@ impl Lint<'_> {
             "string_literal" => {
                 let x = raw.trim_matches('"');
                 let basename = x.rsplit('/').next().unwrap_or(x);
-                let clean = !x.starts_with('/') && !x.split('/').any(|s| s == "..");
-                let listed = self.includes.contains(x) || self.includes.contains(basename);
-                if !(clean && listed) {
-                    self.flag(
-                        node,
-                        format!("`#include \"{x}\"` is not one of the unit's own headers"),
-                    );
+                let climbs = x.split('/').any(|s| s == "..");
+                let accepted = if x.starts_with('/') {
+                    false
+                } else if climbs {
+                    self.folders.iter().any(|folder| {
+                        normalised(folder, x).is_some_and(|p| self.headers.contains(p.as_str()))
+                    })
+                } else {
+                    self.includes.contains(x) || self.includes.contains(basename)
+                };
+                if !accepted {
+                    let mut msg =
+                        format!("`#include \"{x}\"` is not one of the unit's own headers");
+                    if let Some((spelling, header)) = self.spelling_of(basename) {
+                        msg.push_str(&format!(
+                            "; the unit's header {header} is included as \
+                             `#include \"{spelling}\"`"
+                        ));
+                    }
+                    self.flag(node, msg);
                 }
             }
             "system_lib_string" => {
@@ -238,6 +290,36 @@ impl Lint<'_> {
             }
             _ => self.flag(node, "a computed `#include` is not allowed"),
         }
+    }
+
+    /// The accepted spelling of the one header named `basename`, with that
+    /// header: its shortest path below one of the folders (the name alone
+    /// when its own folder is searched). `None` when no header or several
+    /// have that name, or none lies below a folder.
+    fn spelling_of(&self, basename: &str) -> Option<(String, &str)> {
+        let mut named = self
+            .headers
+            .iter()
+            .filter(|h| h.rsplit('/').next() == Some(basename));
+        let header = *named.next()?;
+        if named.next().is_some() {
+            return None;
+        }
+        let spelling = self
+            .folders
+            .iter()
+            .filter_map(|folder| {
+                let folder = folder.trim_matches('/');
+                if folder.is_empty() || folder == "." {
+                    Some(header)
+                } else {
+                    header.strip_prefix(folder)?.strip_prefix('/')
+                }
+            })
+            .min_by_key(|rel| (rel.len(), *rel))?;
+        self.includes
+            .contains(spelling)
+            .then(|| (spelling.to_string(), header))
     }
 
     fn identifier(&mut self, node: tree_sitter::Node) {
@@ -579,6 +661,23 @@ fn c_tokens(text: &str) -> Vec<Token> {
     out
 }
 
+/// `include` (a quoted include's path) taken from the project-relative
+/// `folder` with every `.` and `..` resolved; `None` when it climbs above
+/// the project's root.
+fn normalised(folder: &str, include: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in folder.split('/').chain(include.split('/')) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            seg => parts.push(seg),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,6 +797,79 @@ mod tests {
         assert_flags("#include HDR", "computed `#include`");
         // A path whose basename is listed is fine.
         assert!(lint(&with("#include \"sub/unit.h\"")).is_empty());
+    }
+
+    /// zstd (2026-12-19): the piece's C writes `"../common/x.h"`, and a test
+    /// program that copies it was refused. A path holding `..` is accepted
+    /// when, from one of the searched folders and normalised without
+    /// leaving the project, it is exactly one of the unit's headers; a path
+    /// leaving the project, or landing on any other file, is still refused,
+    /// with the accepted spelling named when one header has that name.
+    #[test]
+    fn a_climbing_include_of_the_units_own_header() {
+        let names = s(&[
+            "x.h",
+            "common/x.h",
+            "lib/common/x.h",
+            "zstd.h",
+            "lib/zstd.h",
+        ]);
+        let folders = s(&["lib/compress", "lib/common", "lib"]);
+        let headers = s(&["lib/common/x.h", "lib/zstd.h"]);
+        let lint = |line: &str| {
+            lint_driver_with(
+                with(line).as_bytes(),
+                &s(&["unit_f"]),
+                &QuotedIncludes {
+                    names: &names,
+                    folders: &folders,
+                    headers: &headers,
+                },
+            )
+        };
+        for ok in [
+            "#include \"../common/x.h\"",
+            "#include \"../zstd.h\"",
+            "#include \"./../common/../common/x.h\"",
+            "#include \"../lib/common/x.h\"",
+            "#include \"../../lib/zstd.h\"",
+            "#include \"x.h\"",
+        ] {
+            let found: Vec<String> = lint(ok)
+                .into_iter()
+                .filter(|v| !v.contains("unit.h"))
+                .collect();
+            assert!(found.is_empty(), "{ok}: {found:?}");
+        }
+        assert_eq!(
+            lint("#include \"../../outside.h\""),
+            [
+                "line 2: `#include \"unit.h\"` is not one of the unit's own headers",
+                "line 3: `#include \"../../outside.h\"` is not one of the unit's own headers",
+            ]
+        );
+        // Climbing above the root from every folder: refused though the rest
+        // names a header (from `lib/compress`, `../../lib/zstd.h` is fine).
+        assert!(lint("#include \"../../../lib/zstd.h\"")
+            .iter()
+            .any(|v| v.contains("`#include \"../../../lib/zstd.h\"` is not one")));
+        // A real file that is not the unit's header: refused, the spelling of
+        // the header of that name suggested.
+        assert!(lint("#include \"../decompress/x.h\"").contains(
+            &"line 3: `#include \"../decompress/x.h\"` is not one of the unit's own headers; \
+              the unit's header lib/common/x.h is included as `#include \"x.h\"`"
+                .to_string()
+        ));
+        // Without the folders and headers (the plain lint): refused as before.
+        assert!(lint_driver(
+            with("#include \"../common/x.h\"").as_bytes(),
+            &s(&["unit_f"]),
+            &names
+        )
+        .iter()
+        .any(|v| v.ends_with("`#include \"../common/x.h\"` is not one of the unit's own headers")));
+        assert_eq!(normalised("lib/a", "../../.."), None);
+        assert_eq!(normalised(".", "a/./b/../c.h").as_deref(), Some("a/c.h"));
     }
 
     #[test]

@@ -1251,11 +1251,8 @@ impl CAbiDifferential {
             Ok(_) => {
                 let syms = shape::object_symbols(&shape_obj)?;
                 let source = std::fs::read(&driver).map_err(|e| Error::io(&driver, e))?;
-                let lint = harness_scan::lint_driver(
-                    &source,
-                    &driver_lint_names(unit),
-                    &unit_header_names(target, &facts, unit),
-                );
+                let lint =
+                    driver_includes(target, &facts, unit).lint(&source, &driver_lint_names(unit));
                 shape::shape_check(
                     // The test program may use the unit's exported
                     // variables as the program's own code does.
@@ -2301,14 +2298,45 @@ pub(crate) fn driver_lint_names(unit: &Unit) -> Vec<String> {
     names
 }
 
-/// The quoted-include names a driver may use for the unit's own headers:
-/// every header of the unit's include closure ([`include_rule::closure`])
-/// as its repo-relative path, its basename, and its path relative to each
-/// folder the driver is compiled with — `source_dir` and each include dir
-/// for the folder form; for a file list, the configuration's `-iquote`,
-/// `-I` and `-isystem` folders and the driver's folders
-/// ([`driver_folders`]).
-pub(crate) fn unit_header_names(target: &TargetContext, facts: &Facts, unit: &Unit) -> Vec<String> {
+/// What a driver's quoted includes may name, for the lint
+/// ([`harness_scan::lint_driver_with`]).
+pub(crate) struct DriverIncludes {
+    /// The quoted-include names a driver may use for the unit's own
+    /// headers: every header of the unit's include closure
+    /// ([`include_rule::closure`]) as its repo-relative path, its basename,
+    /// and its path relative to each folder the driver is compiled with —
+    /// `source_dir` and each include dir for the folder form; for a file
+    /// list, the configuration's `-iquote`, `-I` and `-isystem` folders and
+    /// the driver's folders ([`driver_folders`]).
+    pub(crate) names: Vec<String>,
+    /// Those folders, without a folder whose path on disk passes through a
+    /// link (from such a folder `..` would not climb where it reads).
+    pub(crate) folders: Vec<String>,
+    /// The unit's own headers: the `.h` files of its include closure.
+    pub(crate) headers: Vec<String>,
+}
+
+impl DriverIncludes {
+    /// The driver lint of `source` under these includes.
+    pub(crate) fn lint(&self, source: &[u8], names: &[String]) -> Vec<String> {
+        harness_scan::lint_driver_with(
+            source,
+            names,
+            &harness_scan::QuotedIncludes {
+                names: &self.names,
+                folders: &self.folders,
+                headers: &self.headers,
+            },
+        )
+    }
+}
+
+/// [`DriverIncludes`] of `unit`.
+pub(crate) fn driver_includes(
+    target: &TargetContext,
+    facts: &Facts,
+    unit: &Unit,
+) -> DriverIncludes {
     let clean = |p: &str| {
         p.split('/')
             .filter(|s| !s.is_empty() && *s != ".")
@@ -2328,6 +2356,7 @@ pub(crate) fn unit_header_names(target: &TargetContext, facts: &Facts, unit: &Un
             .collect(),
     };
     let mut names = std::collections::BTreeSet::new();
+    let mut headers = std::collections::BTreeSet::new();
     for header in include_rule::closure(target, facts, &unit.files)
         .into_iter()
         .filter(|p| p.ends_with(".h"))
@@ -2340,9 +2369,26 @@ pub(crate) fn unit_header_names(target: &TargetContext, facts: &Facts, unit: &Un
                 names.insert(rel.to_string());
             }
         }
+        headers.insert(clean(&header));
         names.insert(header);
     }
-    names.into_iter().collect()
+    // A folder is kept only when it is where its path says: no link on the
+    // way, so `..` from it climbs to its parent in the project.
+    let root = target.root.canonicalize().ok();
+    let mut folders: Vec<String> = Vec::new();
+    for dir in search {
+        let real = root.as_ref().is_some_and(|root| {
+            target.root.join(&dir).canonicalize().ok() == Some(root.join(&dir))
+        });
+        if real && !folders.contains(&dir) {
+            folders.push(dir);
+        }
+    }
+    DriverIncludes {
+        names: names.into_iter().collect(),
+        folders,
+        headers: headers.into_iter().collect(),
+    }
 }
 
 /// One C compiler invocation. EVERY compile the oracle runs goes through
@@ -3082,7 +3128,7 @@ mod tests {
     }
 
     #[test]
-    fn unit_header_names_cover_paths_basenames_and_search_relative_forms() {
+    fn driver_include_names_cover_paths_basenames_and_search_relative_forms() {
         let mut target = context_with_oracle("");
         target.config.target.form =
             harness_core::config::Form::Folder(harness_core::config::FolderForm {
@@ -3110,7 +3156,7 @@ mod tests {
         )
         .expect("unit");
         assert_eq!(
-            unit_header_names(&target, &facts, &unit),
+            driver_includes(&target, &facts, &unit).names,
             vec![
                 "api.h".to_string(),
                 "include/sub/api.h".to_string(),
@@ -3814,7 +3860,7 @@ mod tests {
         )
         .expect("unit");
         assert_eq!(driver_folders(&target, &facts, &unit), ["lib", "include"]);
-        let names = unit_header_names(&target, &facts, &unit);
+        let names = driver_includes(&target, &facts, &unit).names;
         for name in ["lzg.h", "internal.h", "include/lzg.h", "lib/internal.h"] {
             assert!(names.contains(&name.to_string()), "{name}: {names:?}");
         }

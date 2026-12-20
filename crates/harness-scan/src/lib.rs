@@ -43,7 +43,7 @@ pub mod tables;
 pub use interface::{
     is_c_identifier, parse_interface, InterfaceParam, InterfaceSig, MAX_INTERFACE_LINE,
 };
-pub use lint::{lint_driver, DRIVER_SYSTEM_INCLUDES};
+pub use lint::{lint_driver, lint_driver_with, QuotedIncludes, DRIVER_SYSTEM_INCLUDES};
 pub use mutate::mutants;
 pub use probe::{probe_source, PlacedNote, ProbeOptions, Probed};
 pub use tables::{carried_tables, elide, tables_rs, CarriedTable, CARRIED_TABLE_MIN_VALUES};

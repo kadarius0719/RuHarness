@@ -8,7 +8,7 @@
 //! `include_dirs`, `-isystem`; angle-bracket — the same without the own
 //! folder and the `-iquote` folders; each `-include` file first; the
 //! `-idirafter` folders after the system. The oracle's readers
-//! (`unit_headers`, `driver_folders`, `unit_header_names`, the features
+//! (`unit_headers`, `driver_folders`, `driver_includes`, the features
 //! mirror) and `compute_inputs`' `unit_source` take the unit's closure
 //! from harness-core ([`unit_closure`], the 2026-10-08 triage, decision
 //! 11), the one the planner and `state status` hash too.
@@ -189,7 +189,7 @@ mod tests {
         for dir in ["app", "d", "q", "i", "s", "f"] {
             assert!(folders.contains(&dir.to_string()), "{dir}: {folders:?}");
         }
-        let names = crate::unit_header_names(&target, &facts, &unit);
+        let names = crate::driver_includes(&target, &facts, &unit).names;
         for name in ["same.h", "q/same.h", "sysq.h", "forced.h", "f/fneighbor.h"] {
             assert!(names.contains(&name.to_string()), "{name}: {names:?}");
         }
@@ -272,8 +272,110 @@ mod tests {
         .expect("unit");
         let folders = crate::driver_folders(&target, &harness_core::Facts::default(), &unit);
         assert!(!folders.contains(&"c".to_string()), "{folders:?}");
-        let names = crate::unit_header_names(&target, &harness_core::Facts::default(), &unit);
+        let names = crate::driver_includes(&target, &harness_core::Facts::default(), &unit).names;
         assert!(names.contains(&"after.h".to_string()), "{names:?}");
+    }
+
+    /// zstd (2026-12-19): the piece's C writes `"../common/x.h"`, and a test
+    /// program spelling it the same was refused. The compiler, compiling the
+    /// test program as the check does, reads the piece's own header through
+    /// that spelling, and the lint accepts it; `../../outside.h` and a `..`
+    /// path to a project file that is not the piece's header are still
+    /// refused, the second with the spelling that is accepted.
+    #[test]
+    fn a_test_program_may_climb_to_the_pieces_own_header() {
+        let tmp = TempDir::new("include-rule-climb");
+        let root = tmp.path().to_path_buf();
+        put(
+            &root,
+            "lib/compress/zc.c",
+            "#include \"../common/x.h\"\nint zc(void) { return X; }\n",
+        );
+        put(&root, "lib/common/x.h", "#define X 7\nint zc(void);\n");
+        put(&root, "lib/decompress/y.h", "/* not the piece's */\n");
+        put(&root, "outside.h", "/* not the piece's */\n");
+        // A folder reached through a link: `..` from it would not climb
+        // where it reads, so it is no folder of the rule.
+        std::os::unix::fs::symlink("lib/compress", root.join("alias")).expect("link");
+        let target = tool(
+            &root,
+            "{ path = \"lib/compress/zc.c\", include_dirs = [] }",
+            "\"-Ilib\"",
+        );
+        let unit: harness_core::Unit = toml::from_str(
+            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"lib/compress/zc.c\"]\n\
+             symbols = [\"zc\"]\n",
+        )
+        .expect("unit");
+        let facts = harness_core::Facts::default();
+        let base = Base::resolve(&target, "u", &["cc"]).expect("base");
+        let args = base.unit_args(&target, &facts, &unit).expect("args");
+        let includes = crate::driver_includes(&target, &facts, &unit);
+        assert_eq!(includes.headers, ["lib/common/x.h"]);
+        assert!(
+            includes.folders.contains(&"lib/compress".to_string()),
+            "{:?}",
+            includes.folders
+        );
+        // The same file listed through the link (`alias/` is
+        // `lib/compress/`): `alias/../common/x.h` would read
+        // `lib/common/x.h` while it spells `common/x.h`.
+        let linked = tool(&root, "{ path = \"alias/zc.c\", include_dirs = [] }", "");
+        let through: harness_core::Unit = toml::from_str(
+            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"alias/zc.c\"]\nsymbols = [\"zc\"]\n",
+        )
+        .expect("unit");
+        let folders = crate::driver_includes(&linked, &facts, &through).folders;
+        assert!(!folders.contains(&"alias".to_string()), "{folders:?}");
+        let lint = |include: &str| {
+            let driver = root.join("migration/tools/t-x/units/u/driver.c");
+            let text = format!("#include \"{include}\"\nint main(void) {{ return zc(); }}\n");
+            put(&root, "migration/tools/t-x/units/u/driver.c", &text);
+            // The compiler names a file as it was reached
+            // (`lib/compress/../common/x.h`): its `..`s resolved here.
+            let read: BTreeSet<String> = read_by_cc(&root, &args, &driver)
+                .into_iter()
+                .map(|p| {
+                    let mut parts: Vec<&str> = Vec::new();
+                    for seg in p.split('/') {
+                        if seg == ".." {
+                            parts.pop();
+                        } else {
+                            parts.push(seg);
+                        }
+                    }
+                    parts.join("/")
+                })
+                .collect();
+            (read, includes.lint(text.as_bytes(), &unit.symbols))
+        };
+        let (read, found) = lint("../common/x.h");
+        assert!(read.contains("lib/common/x.h"), "{read:?}");
+        assert_eq!(found, Vec::<String>::new());
+        let (read, found) = lint("../../outside.h");
+        assert!(read.contains("outside.h"), "{read:?}");
+        assert_eq!(
+            found,
+            ["line 1: `#include \"../../outside.h\"` is not one of the unit's own headers"]
+        );
+        let (read, found) = lint("../decompress/y.h");
+        assert!(read.contains("lib/decompress/y.h"), "{read:?}");
+        assert_eq!(
+            found,
+            ["line 1: `#include \"../decompress/y.h\"` is not one of the unit's own headers"]
+        );
+        // A name the piece's header has, in the wrong folder (no such file:
+        // the lint alone).
+        assert_eq!(
+            includes.lint(
+                b"#include \"../decompress/x.h\"\nint main(void) { return zc(); }\n",
+                &unit.symbols
+            ),
+            [
+                "line 1: `#include \"../decompress/x.h\"` is not one of the unit's own headers; \
+                 the unit's header lib/common/x.h is included as `#include \"x.h\"`"
+            ]
+        );
     }
 
     /// The forms the 2026-10-08 check found unread — `#import`,

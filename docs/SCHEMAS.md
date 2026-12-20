@@ -1250,7 +1250,11 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   libm, ctype, errno, compiler-emitted fortify/stack-protector names — fortify only
   as `__<allowed>_chk`); no weak references; plus a tree-sitter source lint (no asm,
   attributes, pragmas, `__` identifiers, function-like macros, `##`, digraphs,
-  `#include` beyond the unit's headers and a fixed system set, unit symbols only as
+  `#include` beyond the unit's headers and a fixed system set (a quoted one holding `..` only
+  when, taken from a folder the driver searches and resolved without leaving the project, it
+  is exactly one of the unit's headers, as its C spells `"../common/x.h"`; a folder reached
+  through a link is not used for this, 2026-12-19; a refusal names the accepted spelling when
+  one header has that file name), unit symbols only as
   callees or prototypes, no `%p`, no `uintptr_t`/`intptr_t`). A unit with the file grant
   may also leave `fopen fclose fread fseek ftell rewind fgetc getc fgets feof ferror
   clearerr remove rename` undefined. A unit with the stream allowance (2026-12-10: its C
@@ -1421,7 +1425,8 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   attempt, the version of the rules its test programs were checked by
   (`harness_core::driver::DRIVER_RULES`, raised whenever a change to those rules could turn a
   refusal into an acceptance: 1 before the field existed; 2 since a table entry is changed by
-  flipping every bit; 3 since a unit handed a stream may make one in memory, 2026-12-10),
+  flipping every bit; 3 since a unit handed a stream may make one in memory, 2026-12-10; 4
+  since a quoted include may climb with `..` to one of the piece's own headers, 2026-12-19),
   recorded when the record is first written (a resumed attempt keeps
   it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
   Not an input of the id. A `blocked` answer given after a refused turn binds only under

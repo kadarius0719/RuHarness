@@ -1198,11 +1198,8 @@ impl Ctx<'_> {
         watch.check("driver-shape");
         let syms = shape::object_symbols(&obj)?;
         let source = std::fs::read(self.driver).map_err(|e| Error::io(self.driver, e))?;
-        let lint = harness_scan::lint_driver(
-            &source,
-            &crate::driver_lint_names(self.unit),
-            &crate::unit_header_names(self.target, self.facts, self.unit),
-        );
+        let lint = crate::driver_includes(self.target, self.facts, self.unit)
+            .lint(&source, &crate::driver_lint_names(self.unit));
         // The object names the unit's functions as the link does: under
         // the built names when the build renames them.
         let link_symbols = self.unit.link_symbols();
