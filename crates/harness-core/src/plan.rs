@@ -783,11 +783,12 @@ fn needs_change_words(id: &str, key: &str, now: &[String]) -> String {
             "unit {id}: its compiled C no longer calls a library function the scan does not see"
         ),
         (_, false) => format!(
-            "unit {id}: its C uses function(s) of other pieces through its headers ({names}) — \
-             its Rust may call them"
+            "unit {id}: its C uses function(s) of other pieces without a call the scan sees, \
+             through a macro or as a function pointer ({names}) — its Rust may call them"
         ),
         (_, true) => format!(
-            "unit {id}: its C no longer uses a function of another piece through its headers"
+            "unit {id}: its C no longer uses a function of another piece without a call the \
+             scan sees"
         ),
     }
 }
@@ -1239,8 +1240,9 @@ mod tests {
                  linked with it",
                 "unit u-a: its C uses the variable(s) shared of other pieces — its Rust may \
                  name them",
-                "unit u-a: its C uses function(s) of other pieces through its headers \
-                 (_b_scan) — its Rust may call them",
+                "unit u-a: its C uses function(s) of other pieces without a call the scan \
+                 sees, through a macro or as a function pointer (_b_scan) — its Rust may call \
+                 them",
                 "unit u-b: added (pending)",
             ]
         );
@@ -1262,7 +1264,8 @@ mod tests {
             [
                 "unit u-a: its C no longer needs another piece linked in",
                 "unit u-a: its C no longer uses a variable of another piece",
-                "unit u-a: its C no longer uses a function of another piece through its headers",
+                "unit u-a: its C no longer uses a function of another piece without a call the \
+                 scan sees",
             ]
         );
         assert!(

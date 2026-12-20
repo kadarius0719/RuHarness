@@ -640,15 +640,21 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
 ///   one of the unit holding `main`. Sorted.
 /// - `uses_functions`: the names of `N` that the map says a file of another
 ///   unit defines as a function (never the unit holding `main`), and that
-///   are not already callable: not the link name of a function in the
-///   `symbols` of a unit `depends_on`, followed through, reaches
-///   ([`crate::deps::callees`]). What the unit's C names through header
-///   macros the scan does not see. Link names, as the map spells them.
-///   Sorted.
+///   the request for its Rust would not otherwise list as callable: either
+///   not the link name of a function in the `symbols` of a unit
+///   `depends_on`, followed through, reaches ([`crate::deps::callees`]), or
+///   one that is but that `facts` show no file of its include closure
+///   calling (a resolved `call` ref, its name taken to the link's
+///   spelling): the request lists only the calls the scan saw. What the
+///   unit's C names through header macros the scan does not see (zstd's
+///   dibio.c calls u-timefn's `UTIL_getTime` only inside `DISPLAYUPDATE`).
+///   Link names, as the map spells them. Sorted.
 ///
-/// A unit with a file the map does not hold gets neither; `depends_on`,
-/// the order and the merging of call cycles are never changed.
-pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
+/// `facts` are the scan's own, as the request reads them (not the ones
+/// [`placing_header_functions`] moved). A unit with a file the map does not
+/// hold gets none of the three; `depends_on`, the order and the merging of
+/// call cycles are never changed.
+pub fn keep_needed(units: &mut [ComputedUnit], built: &Built, facts: &Facts) {
     let holds_main = |u: &ComputedUnit| u.symbols.iter().any(|s| s == "main");
     // Which units define each name, per the map.
     let mut definers: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
@@ -693,6 +699,12 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
         .iter()
         .enumerate()
         .map(|(i, u)| (u.id.as_str(), i))
+        .collect();
+    // Each source name this build renames, to its link name.
+    let link_of: BTreeMap<&str, &str> = units
+        .iter()
+        .flat_map(|u| u.link_names.iter())
+        .map(|(source, built)| (source.as_str(), built.as_str()))
         .collect();
     let mut results: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::with_capacity(units.len());
     for (i, u) in units.iter().enumerate() {
@@ -743,6 +755,16 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
                     .map(|s| r.link_names.get(s).map_or(s.as_str(), String::as_str))
             })
             .collect();
+        // What the request for its Rust lists as callable: the calls the
+        // scan saw from its files and the headers they include, under the
+        // link's spelling.
+        let closure: BTreeSet<String> = facts.include_closure(&u.files).into_iter().collect();
+        let seen: BTreeSet<&str> = facts
+            .refs
+            .iter()
+            .filter(|r| r.resolved && r.refkind == "call" && closure.contains(&r.file))
+            .map(|r| link_of.get(r.to.as_str()).copied().unwrap_or(r.to.as_str()))
+            .collect();
         let mut needs: BTreeSet<&str> = BTreeSet::new();
         let mut uses: BTreeSet<&str> = BTreeSet::new();
         let mut uses_functions: BTreeSet<&str> = BTreeSet::new();
@@ -758,7 +780,7 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
             {
                 uses.insert(name);
             }
-            if !callable.contains(name)
+            if (!callable.contains(name) || !seen.contains(name))
                 && function_definers
                     .get(name)
                     .is_some_and(|by| by.iter().any(|&j| j != i))
@@ -1473,7 +1495,7 @@ mod tests {
         if let Some(built) = built {
             keep_built(&mut units, &built.functions);
             keep_built_variables(&mut units, &built.variables, facts);
-            keep_needed(&mut units, built);
+            keep_needed(&mut units, built, facts);
         }
         units
     }
@@ -1744,6 +1766,50 @@ mod tests {
         );
         assert!(by_id(&units, "u-c").uses_functions.is_empty());
         assert_eq!(by_id(&units, "u-d").uses_functions, ["NS_b_use"]);
+    }
+
+    /// zstd's dibio.c (2026-12-19): it reaches u-timefn through what it
+    /// calls, yet calls `UTIL_getTime` only inside a macro, so the request
+    /// for its Rust, which lists the calls the scan saw, left it out. Here
+    /// `c.c` reaches `u-a` through `u-b` and its object needs `a_get`, which
+    /// the scan never saw it call: `a_get` is in its `uses_functions`. A
+    /// call the scan sees from a header `c.c` includes is listed already,
+    /// so it adds nothing; nor does `b_use`, which `c.c` calls itself.
+    #[test]
+    fn a_reachable_function_called_only_through_a_macro_is_one_the_unit_uses() {
+        let mut facts = cycle_facts();
+        let mut map = cycle_map();
+        map.needed
+            .get_mut("c.c")
+            .unwrap()
+            .insert("a_get".to_string());
+        let units = plan_with(&facts, Some(&map));
+        let c = by_id(&units, "u-c");
+        assert_eq!(c.depends_on, ["u-b"]);
+        assert!(c.needs.is_empty());
+        assert_eq!(c.uses_functions, ["a_get"]);
+        // The call seen in a header of its include closure.
+        facts.files.push(crate::facts::FileRecord {
+            path: "c.h".into(),
+            hash: String::new(),
+            includes: Vec::new(),
+        });
+        facts
+            .files
+            .iter_mut()
+            .find(|f| f.path == "c.c")
+            .unwrap()
+            .includes
+            .push("c.h".into());
+        facts.refs.push(crate::facts::RefRecord {
+            from: "c_inline".into(),
+            file: "c.h".into(),
+            to: "a_get".into(),
+            refkind: "call".into(),
+            resolved: true,
+        });
+        let units = plan_with(&facts, Some(&map));
+        assert!(by_id(&units, "u-c").uses_functions.is_empty());
     }
 
     /// The map's reader keeps a file's strong needs and drops its weak

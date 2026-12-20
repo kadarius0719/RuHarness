@@ -150,8 +150,8 @@ needs = ["u-cmark"]       # present only when non-empty: other units that define
 uses_variables = ["DEFAULT_MEM_ALLOCATOR"]  # present only when non-empty: variables other
                           # units own that the unit's compiled files need
 uses_functions = ["_scan_at"]  # present only when non-empty: functions other units define
-                          # that the unit's compiled files need and its Rust may not already
-                          # call (named through header macros the scan does not see)
+                          # that the unit's compiled files need and the scan does not see it
+                          # call (named through a macro, or as a function pointer)
 built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C library names
                           # of a capability class or the memory list that the unit's compiled
                           # files call and the scan does not see (a call through a macro)
@@ -245,11 +245,16 @@ replaces = ["src/zopfli/katajainen.c"]
   name no unit defines (libc's); `uses_variables` is the names of N that are in another
   unit's `variables`, reached through `depends_on` or not, never the `main` unit's;
   `uses_functions` (2026-12-09, later) is the names of N that the map says a file of
-  another unit defines as a function — never the `main` unit's — and that are not already
-  callable, that is not the link name (`link_names`) of a function in the `symbols` of a
-  unit `depends_on`, followed through, reaches (cmark's `blocks.c` calls `_scan_at` only
-  through the macros of `scanners.h`). The map's names are link names, the compiled
-  objects' spelling, which is also how the callable names are compared. All three
+  another unit defines as a function — never the `main` unit's — and that the request for
+  its Rust would not otherwise list: either not the link name (`link_names`) of a function
+  in the `symbols` of a unit `depends_on`, followed through, reaches (cmark's `blocks.c`
+  calls `_scan_at` only through the macros of `scanners.h`), or one that is but that the
+  facts show no file of its include closure calling (2026-12-19: zstd's `dibio.c` calls
+  u-timefn's `UTIL_getTime` only inside the macro `DISPLAYUPDATE`; the compress piece names
+  33 block compressors only in a table of function pointers). The map's names are link
+  names, the compiled objects' spelling, which is also how the callable and called names
+  are compared. The request for the Rust lists them after the calls the scan saw, never one
+  twice; the check reads the same field. All three
   sorted; a unit with a file the map does not hold, or a project with no map, gets none.
   Each key is written only when non-empty, so a plan without them keeps its bytes; a
   re-plan renames `needs` with the ids it adopts. `needs` orders nothing and merges

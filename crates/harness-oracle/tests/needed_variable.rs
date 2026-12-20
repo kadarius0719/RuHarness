@@ -120,7 +120,7 @@ fn lay_out(root: &Path) -> (TargetContext, Unit) {
         .expect("a map");
     planner::keep_built(&mut units, &built.functions);
     planner::keep_built_variables(&mut units, &built.variables, &facts);
-    planner::keep_needed(&mut units, &built);
+    planner::keep_needed(&mut units, &built, &facts);
     let plan_path = root.join("migration/plan.toml");
     plan::reconcile(&plan_path, "nv", &units).expect("plan written");
     let str_ = |s: &str| OracleValue::Str(s.to_string());

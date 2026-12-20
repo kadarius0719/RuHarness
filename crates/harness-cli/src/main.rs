@@ -1689,7 +1689,7 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     if let Some(built) = &built {
         planner::keep_built(&mut computed, &built.functions);
         planner::keep_built_variables(&mut computed, &built.variables, &facts);
-        planner::keep_needed(&mut computed, built);
+        planner::keep_needed(&mut computed, built, &facts);
         planner::keep_built_calls(&mut computed, built, &facts);
     }
     let plan_path = ledger.plan_path();

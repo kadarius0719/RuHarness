@@ -48,7 +48,7 @@ use harness_core::verdict::{
     Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS,
 };
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 // Names the (unchanged) M3 unit tests reach through `use super::*`.
@@ -1201,7 +1201,7 @@ pub fn run_migration(
     };
     let callees = Callees::of(facts, plan, unit, &sources)?;
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
-    let used = UsedNames::of(facts, plan, unit);
+    let used = UsedNames::of(facts, plan, unit, &callees.shown);
     let helpers = helper_lines(facts, unit);
     let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
     let file_calls = if file_grant {
@@ -2272,6 +2272,9 @@ struct Callees {
     prototypes: Vec<String>,
     /// The shown functions this build renames: source name, built name.
     renamed: Vec<(String, String)>,
+    /// The shown functions' link names (as the compiled objects spell
+    /// them), so [`UsedNames`] does not list one twice.
+    shown: BTreeSet<String>,
 }
 
 impl Callees {
@@ -2285,6 +2288,7 @@ impl Callees {
             return Ok(Callees {
                 prototypes: Vec::new(),
                 renamed: Vec::new(),
+                shown: BTreeSet::new(),
             });
         }
         // Each source name with its built name: the facts know the
@@ -2331,9 +2335,14 @@ impl Callees {
                 }
             })
             .collect();
+        let shown = called
+            .iter()
+            .map(|name| link.get(name).copied().unwrap_or(name).to_string())
+            .collect();
         Ok(Callees {
             prototypes,
             renamed,
+            shown,
         })
     }
 }
@@ -2355,7 +2364,9 @@ struct UsedNames {
 }
 
 impl UsedNames {
-    fn of(facts: &Facts, plan: &Plan, unit: &Unit) -> UsedNames {
+    /// `shown`: the link names the callees section already lists
+    /// ([`Callees`]), left out here so no function is listed twice.
+    fn of(facts: &Facts, plan: &Plan, unit: &Unit, shown: &BTreeSet<String>) -> UsedNames {
         if unit.uses_functions.is_empty() && unit.uses_variables.is_empty() {
             return UsedNames {
                 functions: Vec::new(),
@@ -2370,6 +2381,7 @@ impl UsedNames {
         let functions = unit
             .uses_functions
             .iter()
+            .filter(|built| !shown.contains(*built))
             .map(|built| {
                 let source = source_of.get(built).unwrap_or(built);
                 let signature = facts
@@ -2458,8 +2470,9 @@ fn callees_section(
 /// `uses_functions`, so every other unit's prompt is byte for byte what it
 /// was.
 const USED_FUNCTIONS_PARAGRAPH: &str = "\
-This unit's C names functions of other pieces through macros in the headers it includes (a \
-macro that expands to a call of one, or that passes one as a function pointer). Every build and \
+This unit's C names functions of other pieces beyond the calls listed elsewhere in this request: \
+through macros (a macro that expands to a call of one, or that passes one as a function \
+pointer), or by taking one's address (a table of function pointers). Every build and \
 run links those pieces in, so your Rust may declare these functions in an `extern \"C\" { ... }` \
 block in src/ffi.rs (the same block as any other foreign functions it declares), exactly as \
 prototyped, and call them or pass them as function pointers where the C does. Never \
@@ -7870,6 +7883,35 @@ int add(int a, int b) { return a + b; }\n";
         let plain = fixture("helpers-none");
         let r = requests_of(&plain, &plain.facts, &[], vec![good()], vec![green()]);
         assert!(!r[0].user.contains("HELPERS WRITTEN IN HEADERS"));
+    }
+
+    /// zstd's dibio.c (2026-12-19): a function of a piece the unit calls,
+    /// which its C names only through a macro (the plan's `uses_functions`,
+    /// read from the compiled object), is listed for its Rust beside the
+    /// calls the scan saw; one the callees section already lists is not
+    /// listed twice.
+    #[test]
+    fn a_callees_function_its_c_calls_only_through_a_macro_is_listed() {
+        let mut fx = caller_fixture("callees-macro");
+        fx.plan.units[0].uses_functions = vec!["mix".into(), "unmixed".into()];
+        fx.facts.symbols.push(harness_core::facts::SymbolRecord {
+            name: "unmixed".into(),
+            kind: "function".into(),
+            file: "src/mix.c".into(),
+            visibility: "public".into(),
+            signature: "long unmixed(void)".into(),
+            span: (1, 1),
+        });
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let user = seen.borrow()[0].user.clone();
+        let calls = section(&user, "FUNCTIONS OF OTHER PIECES YOU MAY CALL");
+        assert!(calls.contains("\"int mix(int a)\"\n"), "{calls}");
+        assert!(!calls.contains("unmixed"), "{calls}");
+        let used = section(&user, "WHAT THIS PIECE'S C USES OF OTHER PIECES");
+        assert!(used.starts_with(USED_FUNCTIONS_PARAGRAPH), "{used}");
+        assert!(used.contains("\"long unmixed(void)\"\n"), "{used}");
+        assert!(!used.contains("mix(int a)"), "{used}");
     }
 
     /// The source rule check lets an `extern "C"` block declare the
