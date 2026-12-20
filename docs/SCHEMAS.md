@@ -4065,7 +4065,13 @@ boundary check. Callee C files come before staticlibs, staticlibs callers' first
   the C stdio output functions). Any other foreign declaration is refused, naming it:
   `src/ffi.rs: foreign \`extern { … }\` block declaring <name>, which is not a function of a
   piece this unit calls — such a block may declare only \`fn\`s of those pieces (<symbols>)`.
-  Without dependencies the rule and its words are today's.
+  Without dependencies the rule and its words are today's. The blocks are read without
+  their comments, as the Rust compiler reads them (2026-12-19, zstd's u-zstd_common: a `///`
+  line above a declaration got the answer refused): `//` and doc comments end at the line,
+  block comments nest, and a `//` or `/*` inside a string, raw string or character literal
+  is no comment. Text whose comments cannot be read with certainty (a comment or string
+  never closed) is read as it is, comments and all, as before. The words refused anywhere
+  in the Rust are still looked for in comments too.
 - **A stream it is handed (2026-12-10).** For a unit whose C calls a C stream-reading
   function (`fread`, `fgetc`, `getc`, `fgets`, `ungetc`, `feof`, `ferror`, `clearerr`, the
   list `STDIO_STREAM_READ_FNS`), with or without the file grant, `src/ffi.rs` may also

@@ -684,7 +684,17 @@ pub(crate) fn deny_scan_rules(
             );
         }
         if path == FFI_PATH && !(ffi_externs.is_empty() && variables.is_empty()) {
-            let bodies = foreign_extern_bodies(&squeezed);
+            // The foreign blocks are read without their comments, as the
+            // compiler reads them, so a comment on a declaration does not
+            // swallow it; text that cannot be read with certainty is read
+            // as it is, comments and all. The words refused everywhere
+            // (below) are still looked for in the comments too.
+            let declarations: String = without_comments(text)
+                .unwrap_or_else(|| text.to_string())
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let bodies = foreign_extern_bodies(&declarations);
             let stray = bodies
                 .iter()
                 .any(|body| !body.is_some_and(|body| declares_only(body, ffi_externs, variables)));
@@ -1065,6 +1075,152 @@ fn has_foreign_extern_block(squeezed: &str) -> bool {
         rest = after;
     }
     false
+}
+
+/// `text` (Rust source) with every comment replaced by one space, exactly
+/// as the Rust compiler reads comments: `//` to the end of its line (doc
+/// comments `///` and `//!` too), `/* … */` with nesting, and neither inside
+/// a string, byte string, raw string or character literal (an attribute's
+/// `"//"` is no comment). `None` when the text cannot be read with
+/// certainty — a comment, string or character literal never closed, a raw
+/// string's opening that is not one — and the caller then reads the text
+/// as it is, comments and all, refusing what it refused before.
+fn without_comments(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    // Where the bytes not yet copied start.
+    let mut copied = 0;
+    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                out.push_str(&text[copied..i]);
+                out.push(' ');
+                i = b[i..]
+                    .iter()
+                    .position(|&c| c == b'\n')
+                    .map_or(b.len(), |n| i + n);
+                copied = i;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                out.push_str(&text[copied..i]);
+                out.push(' ');
+                let mut depth = 1usize;
+                i += 2;
+                while depth > 0 {
+                    if i + 1 >= b.len() {
+                        return None;
+                    }
+                    if b[i] == b'/' && b[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if b[i] == b'*' && b[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                copied = i;
+            }
+            b'"' => i = string_end(b, i + 1)?,
+            // A raw string: `r`, `br` or `cr` starting a token, then `#`s and `"`.
+            b'r' if i == 0 || !is_ident(b[i - 1]) || raw_prefix(b, i) => {
+                match raw_string_end(b, i + 1)? {
+                    Some(end) => i = end,
+                    None => i += 1,
+                }
+            }
+            b'\'' => i = quote_end(b, i)?,
+            _ => i += 1,
+        }
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
+}
+
+/// Whether the `r` at `i` follows a `b` or `c` that starts a token (`br"…"`,
+/// `cr#"…"#`).
+fn raw_prefix(b: &[u8], i: usize) -> bool {
+    i >= 1
+        && matches!(b[i - 1], b'b' | b'c')
+        && (i == 1 || !(b[i - 2].is_ascii_alphanumeric() || b[i - 2] == b'_' || b[i - 2] >= 0x80))
+}
+
+/// After an `r` that starts a token, at `i`: `Some(Some(end))` past the raw
+/// string it opens (`#`s, `"`, its text, `"` and as many `#`s), `Some(None)`
+/// when no raw string starts here (an identifier such as `ret`), `None` for
+/// one that is never closed.
+fn raw_string_end(b: &[u8], i: usize) -> Option<Option<usize>> {
+    let hashes = b[i..].iter().take_while(|&&c| c == b'#').count();
+    if b.get(i + hashes) != Some(&b'"') {
+        // `r#ident` is a raw identifier, plain `r…` an identifier.
+        return Some(None);
+    }
+    let mut j = i + hashes + 1;
+    while j < b.len() {
+        if b[j] == b'"' && b[j + 1..].iter().take_while(|&&c| c == b'#').count() >= hashes {
+            return Some(Some(j + 1 + hashes));
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Past the closing `"` of a string whose text starts at `i` (escapes read:
+/// `\"` and `\\`); `None` when it never closes.
+fn string_end(b: &[u8], mut i: usize) -> Option<usize> {
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Past a `'` at `i`: past the character literal it opens (`'x'`, `'\n'`,
+/// `'\''`, `'\u{1F600}'`, a character of several bytes), or past the `'` alone
+/// when it opens a lifetime or a label (`'a`, `'static`). `None` for a
+/// character literal never closed.
+fn quote_end(b: &[u8], i: usize) -> Option<usize> {
+    match b.get(i + 1) {
+        None => None,
+        Some(b'\\') => {
+            // An escape: up to the next `'` (none of the escapes holds one
+            // but `\'` itself, read first).
+            let start = if b.get(i + 2) == Some(&b'\'') {
+                i + 3
+            } else {
+                i + 2
+            };
+            b[start..]
+                .iter()
+                .position(|&c| c == b'\'')
+                .map(|n| start + n + 1)
+        }
+        Some(_) => {
+            // One character, of however many bytes, then `'`: a literal.
+            let width = utf8_width(b[i + 1]);
+            if b.get(i + 1 + width) == Some(&b'\'') {
+                Some(i + 2 + width)
+            } else {
+                Some(i + 1)
+            }
+        }
+    }
+}
+
+/// The length in bytes of the UTF-8 character whose first byte is `first`.
+fn utf8_width(first: u8) -> usize {
+    match first {
+        0xF0..=0xFF => 4,
+        0xE0..=0xEF => 3,
+        0xC0..=0xDF => 2,
+        _ => 1,
+    }
 }
 
 /// The body of every foreign block in the whitespace-free `squeezed` text
@@ -2789,6 +2945,101 @@ mod tests {
                 ],
                 "{snippet}"
             );
+        }
+    }
+
+    /// zstd's u-zstd_common (2026-12-19): a comment on a declaration inside
+    /// a foreign block got the whole answer refused, because the block was
+    /// read with its white space removed, so a `//` comment ran on into the
+    /// declaration after it. The block is read as the compiler reads it:
+    /// line, doc, block and nested block comments before and between the
+    /// declarations are no part of them. A declaration that is not allowed
+    /// is still refused after a comment, after a comment that only looks
+    /// closed to a naive reader, and after an attribute whose string holds
+    /// `//`; what is all comment to the compiler declares nothing.
+    #[test]
+    fn comments_inside_a_foreign_block_are_no_part_of_a_declaration() {
+        let callees = ["ERR_getErrorString", "mix"];
+        let scan = |block: &str| {
+            deny_scan_naming(LOGIC, &format!("{FFI}{block}"), &[], &callees, &[], false)
+        };
+        for block in [
+            "extern \"C\" {\n    /// const char* ERR_getErrorString(ERR_enum code)  (error_private.c)\n    \
+             fn ERR_getErrorString(code: c_uint) -> *const c_char;\n}\n",
+            "extern \"C\" {\n    // the error text\n    fn ERR_getErrorString(code: c_uint) -> \
+             *const c_char; // (error_private.c)\n    // the mixer\n    fn mix(a: i32) -> i32;\n}\n",
+            "extern \"C\" {\n    /* the error text */ fn ERR_getErrorString(code: c_uint) -> \
+             *const c_char;\n    /** the mixer */\n    fn mix(a: i32) -> i32;\n}\n",
+            "extern \"C\" {\n    /* outer /* inner */ still a comment; fn system(); */\n    \
+             fn mix(a: i32) -> i32;\n}\n",
+            "extern \"C\" {\n    fn mix(a: i32) -> i32; /* /* */ fn system(); */\n}\n",
+            "extern \"C\" {\n    #[allow(dead_code)] // unused here\n    fn mix(a: i32) -> i32;\n}\n",
+        ] {
+            assert_eq!(scan(block), Vec::<String>::new(), "{block}");
+        }
+        let refused = |block: &str| {
+            let hits = scan(block);
+            assert!(
+                hits.iter()
+                    .any(|h| h.starts_with("src/ffi.rs: foreign `extern { … }` block")),
+                "{block}: {hits:?}"
+            );
+            hits
+        };
+        // After a line comment, and after a closed block comment.
+        assert_eq!(
+            refused("extern \"C\" {\n    // the system\n    fn system(c: *const u8) -> i32;\n}\n"),
+            [
+                "src/ffi.rs: foreign `extern { … }` block declaring system, which is not a \
+                 function of a piece this unit calls — such a block may declare only `fn`s of \
+                 those pieces (ERR_getErrorString, mix)"
+            ]
+        );
+        refused("extern \"C\" {\n    /* */ fn system();\n}\n");
+        // `/* /* */` is still open: only the second `*/` closes it.
+        refused("extern \"C\" {\n    /* /* */ */ fn system();\n}\n");
+        // A `//` inside an attribute's string is no comment.
+        refused(
+            "extern \"C\" {\n    #[doc = \"//\"] fn system();\n    fn mix(a: i32) -> i32;\n}\n",
+        );
+        refused("extern \"C\" {\n    #[link_name = \"mix\"] /* \"*/ fn system(); // \" */\n}\n");
+        // A raw string and a character literal are no comment either.
+        refused("extern \"C\" {\n    #[doc = r#\"/*\"#] fn system();\n}\n");
+        refused("extern \"C\" {\n    #[doc = '/'] fn system();\n}\n");
+        // Text that cannot be read with certainty (a comment never closed)
+        // is read as it is: refused as before.
+        refused("extern \"C\" {\n    fn mix(a: i32) -> i32; /* never closed\n}\n");
+        // The words refused everywhere are still looked for in comments.
+        assert!(
+            scan("extern \"C\" {\n    // see std::process\n    fn mix(a: i32) -> i32;\n}\n")
+                .iter()
+                .any(|h| h.contains("`std::process`"))
+        );
+    }
+
+    /// The comment reader, on its own: comments become one blank each;
+    /// strings, raw strings, byte strings, characters and lifetimes are
+    /// read past whatever they hold; anything never closed gives nothing.
+    #[test]
+    fn comments_are_read_as_the_compiler_reads_them() {
+        assert_eq!(
+            without_comments("a // x\nb /* y /* z */ w */ c").as_deref(),
+            Some("a  \nb   c")
+        );
+        assert_eq!(
+            without_comments("\"//\" r#\"/*\"# b\"/*\" '\"' '\\'' 'a /* c */").as_deref(),
+            Some("\"//\" r#\"/*\"# b\"/*\" '\"' '\\'' 'a  ")
+        );
+        assert_eq!(
+            without_comments("br\"/*\" ret /**/x").as_deref(),
+            Some("br\"/*\" ret  x")
+        );
+        assert_eq!(
+            without_comments("fn é() { '日'; } // ü").as_deref(),
+            Some("fn é() { '日'; }  ")
+        );
+        for open in ["/* a", "/* /* */", "\"abc", "r#\"abc\"", "'\\"] {
+            assert_eq!(without_comments(open), None, "{open}");
         }
     }
 }
