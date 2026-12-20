@@ -2860,14 +2860,34 @@ fn classify(verdict: &Verdict) -> &'static str {
         "build"
     } else if failed().any(|c| c.name == "capabilities") {
         "check"
-    } else if failed()
-        .filter(|c| !is_c_side(c))
-        .any(|c| c.detail.contains("timed out") || c.detail.contains("run failed"))
-    {
+    } else if failed().filter(|c| !is_c_side(c)).any(|c| {
+        let words = before_printed_lines(&c.detail);
+        words.contains("timed out") || words.contains("run failed")
+    }) {
         "crash-timeout"
     } else {
         "oracle"
     }
+}
+
+/// A failed check's detail up to where the judge quotes what the program
+/// printed: since 2026-12-19 a compare shows the differing lines of both
+/// sides after `outputs differ (` or `stderr differs (`, and the
+/// memory-checker check shows the C's own after `prints differently with
+/// the memory checker on`. A printed line that happens to hold "timed out"
+/// or "run failed" is the program's text, not how a run ended, so
+/// [`classify`] reads only what comes before.
+fn before_printed_lines(detail: &str) -> &str {
+    let cut = [
+        "outputs differ (",
+        "stderr differs (",
+        "prints differently with the memory checker on",
+    ]
+    .iter()
+    .filter_map(|marker| detail.find(marker))
+    .min()
+    .unwrap_or(detail.len());
+    &detail[..cut]
 }
 
 /// The `[FAILURE CLASS]` explanation of a red verdict of class `class`,
@@ -4221,6 +4241,44 @@ int add(int a, int b) { return a + b; }\n";
             attempts::load_unit_attempts(&Ledger::new(fx.target.root.clone()), UNIT).unwrap();
         assert_eq!(attempts[0].outcome, "in-progress");
         assert!(attempts[0].turns.is_empty());
+    }
+
+    /// A compare's detail quotes what the two sides printed (2026-12-19).
+    /// A printed line holding "timed out" or "run failed" is the program's
+    /// own text: the Rust ran to its end and printed otherwise, which is
+    /// `oracle`. A run that did time out or fail keeps its class, with or
+    /// without printed lines after it.
+    #[test]
+    fn a_printed_line_never_makes_a_difference_a_crash() {
+        let printed = verdict(&[(
+            "differential-driver",
+            false,
+            "outputs differ (lens 20 vs 20, first diff at byte 4) at line 1: the C side \
+             printed \"job timed out: 0\", the Rust side \"job run failed: 1\"",
+        )]);
+        assert_eq!(classify(&printed), "oracle");
+        let checked = verdict(&[(
+            "sanitizers-rust",
+            false,
+            "with the memory checker on, the test program linked with the Rust printed \
+             differently from the C under the same checker: outputs differ (lens 9 vs 9, \
+             first diff at byte 0) at line 1: the C side printed \"timed out\", the Rust \
+             side \"timed 0ut\"",
+        )]);
+        assert_eq!(classify(&checked), "oracle");
+        let timed_out = verdict(&[(
+            "sanitizers-rust",
+            false,
+            "the run with the memory checker on timed out after 10s; the C itself prints \
+             differently with the memory checker on (stdout at line 2: the plain run printed \
+             \"a\", the checked run \"b\"), so part of this may come from how the C is \
+             built, not from the Rust",
+        )]);
+        assert_eq!(classify(&timed_out), "crash-timeout");
+        assert_eq!(
+            before_printed_lines("candidate run failed: `drv_rs` failed (exit 3)"),
+            "candidate run failed: `drv_rs` failed (exit 3)"
+        );
     }
 
     /// A failed `sanitizers-rust` check is evidence against the Rust, never
