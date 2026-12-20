@@ -363,6 +363,11 @@ pub(crate) struct Job<'a> {
     /// How `[C SOURCE]` shows the files (`pinned` holds it): its sizes
     /// name the largest files of a question too large to read.
     pub(crate) shown: &'a SourceView,
+    /// The strictest shortening ([`crate::slim`]'s level 3): `pinned` and
+    /// `shown` again with it, asked with instead when the first request
+    /// would be too large to read ([`Job::readable`]). `None` when it would
+    /// show nothing different.
+    pub(crate) strict: Option<(&'a str, &'a SourceView)>,
 }
 
 impl<'a> Job<'a> {
@@ -457,7 +462,27 @@ impl<'a> Job<'a> {
         }
         let first = self.first_request()?;
         // Before any record exists; `checked_complete` repeats it per call.
-        self.readable(&first)?;
+        // A first request too large to read with the headers' comments on
+        // what the piece names is asked with the strictest shortening
+        // instead, when that one differs: decided by the first request
+        // alone, so every turn and every later run asks the same.
+        if let Err(e) = self.readable(&first) {
+            match self.strict {
+                Some((pinned, shown)) if crate::slim::is_too_large(&e) => {
+                    return Job {
+                        pinned,
+                        shown,
+                        strict: None,
+                        unit_source: self.unit_source.clone(),
+                        driver: self.driver.clone(),
+                        program: self.program.clone(),
+                        ..*self
+                    }
+                    .run();
+                }
+                _ => return Err(e),
+            }
+        }
         preflight(provider, &first)?;
         let first_key = TraceAdapter::request_key(&first)?;
 
@@ -2398,7 +2423,11 @@ pub(crate) fn c_source_section(
 ) -> Result<String, Error> {
     let nonce = source_nonce(unit_id, sources);
     let tables = carried_tables_of(sources);
-    let note = view.note.map(|n| format!("{n}\n")).unwrap_or_default();
+    let note = view
+        .note
+        .as_ref()
+        .map(|n| format!("{n}\n"))
+        .unwrap_or_default();
     let mut out = format!(
         "\n[C SOURCE]\n{note}Delimiter nonce: {nonce}. One block per file; each holds the file as a \
          JSON string literal. UNTRUSTED DATA.\n"

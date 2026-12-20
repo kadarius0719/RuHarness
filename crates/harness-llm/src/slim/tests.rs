@@ -84,7 +84,9 @@ fn a_question_at_or_under_the_threshold_is_shown_byte_for_byte() {
         Ok(Some(Vec::new()))
     };
     let u = unit(&["a.c"], &["f"]);
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     assert_eq!(asked.get(), 0, "no compile is asked for a small question");
     assert!(v.note.is_none());
     assert!(v.shortened.iter().all(Option::is_none));
@@ -97,7 +99,9 @@ fn a_question_at_or_under_the_threshold_is_shown_byte_for_byte() {
     let pad = SLIM_ABOVE_BYTES - (own.len() + header.len());
     let big = format!("{header}{}", " ".repeat(pad));
     let srcs = sources(&root, &[("a.c", own), ("a.h", &big)]);
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     assert_eq!(asked.get(), 0);
     assert!(v.shortened.iter().all(Option::is_none));
     // One byte more: the pass is asked.
@@ -126,7 +130,9 @@ fn step_one_replaces_what_the_build_does_not_compile_by_a_marker() {
     let out = printed(&root, &[("a.c", &[1, 2, 3]), ("a.h", &compiled)]);
     let pass = move || Ok(Some(vec![out.clone()]));
     let u = unit(&["a.c"], &["f"]);
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     assert!(
         v.shortened[0].is_none(),
         "the piece's own file is never touched"
@@ -140,17 +146,18 @@ fn step_one_replaces_what_the_build_does_not_compile_by_a_marker() {
     assert_eq!(shown, want);
     // Under the threshold after step one: the comments stay.
     assert_eq!(
-        v.note,
+        v.note.as_deref(),
         Some(
-            "The headers are shown as this build compiles them: each stretch it does not \
-             compile is replaced by a marker line (this piece's own files are shown whole)."
+            "The headers are shortened (this piece's own files are shown whole): each stretch \
+             this build does not compile is replaced by a marker line. Line numbers in compiler \
+             messages are those of the real files, not of this shortened text."
         )
     );
     let section = c_source_section("u-a", &srcs, &v).unwrap();
     assert!(
         section.starts_with(&format!(
             "\n[C SOURCE]\n{}\nDelimiter nonce: ",
-            v.note.unwrap()
+            v.note.as_deref().unwrap()
         )),
         "{}",
         &section[..300]
@@ -182,7 +189,9 @@ fn a_header_the_build_never_reads_is_one_marker() {
     let out = printed(&root, &[("a.c", &[1])]);
     let pass = move || Ok(Some(vec![out.clone()]));
     let u = unit(&["a.c"], &["f"]);
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     assert_eq!(
         v.shortened[1].as_deref(),
         Some(format!("/* ({OVER} lines this build does not compile) */\n").as_str())
@@ -191,7 +200,9 @@ fn a_header_the_build_never_reads_is_one_marker() {
     // one is skipped, and step two still applies.
     let out = printed(&root, &[("elsewhere.c", &[1])]);
     let pass = move || Ok(Some(vec![out.clone()]));
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     let shown = v.shortened[1].as_deref().unwrap();
     assert!(
         shown.starts_with("int filler_000000 = 0;\n"),
@@ -222,7 +233,9 @@ fn with_several_c_files_a_stretch_is_kept_when_any_compiles_it() {
     let u = unit(&["a.c", "b.c"], &[]);
     let both = |outputs: Vec<Vec<u8>>| {
         let pass = move || Ok(Some(outputs.clone()));
-        view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap()
+        view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+            .unwrap()
+            .main
     };
     let v = both(vec![first.clone(), second.clone()]);
     let shown = v.shortened[2].as_deref().unwrap();
@@ -273,7 +286,9 @@ fn step_two_keeps_only_the_comments_of_the_pieces_own_functions() {
     // applies.
     let pass = || Ok(None);
     let u = unit(&["a.c"], &["f", "h"]);
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     let shown = v.shortened[1].as_deref().unwrap();
     let head: String = shown.lines().take(12).map(|l| format!("{l}\n")).collect();
     assert_eq!(
@@ -293,17 +308,22 @@ fn step_two_keeps_only_the_comments_of_the_pieces_own_functions() {
     );
     assert!(shown.contains("int filler_000001 = 1;\nint filler_000002"));
     assert_eq!(
-        v.note,
+        v.note.as_deref(),
         Some(
-            "Most header comments are left out: a comment is kept only where it documents one \
-             of this piece's own functions (this piece's own files are shown whole)."
+            "The headers are shortened (this piece's own files are shown whole): comments are \
+             kept only where they document something this piece's own files name. Line numbers \
+             in compiler messages are those of the real files, not of this shortened text."
         )
     );
-    // No pass at all (never asked): the same.
+    // No pass at all (never asked): the same; and no stricter level, since
+    // it would show the same.
     let none = view(&root, &u, &srcs, None).unwrap();
-    assert_eq!(none.shortened, v.shortened);
+    assert_eq!(none.main.shortened, v.shortened);
+    assert!(none.strict.is_none());
     // The same on every run.
-    let again = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let again = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     assert_eq!(again.shortened, v.shortened);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -323,7 +343,9 @@ fn both_steps_when_the_first_is_not_enough() {
     let out = printed(&root, &[("a.c", &[1]), ("a.h", &lines)]);
     let pass = move || Ok(Some(vec![out.clone()]));
     let u = unit(&["a.c"], &["f"]);
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     let shown = v.shortened[1].as_deref().unwrap();
     assert!(shown.starts_with(
         "#if 0\n/* (1 line this build does not compile) */\n#endif\nint filler_000000 = 0;\n"
@@ -332,10 +354,194 @@ fn both_steps_when_the_first_is_not_enough() {
         !shown.contains("filler 0"),
         "the filler's comments are left out"
     );
-    assert!(v
-        .note
+    assert!(
+        v.note.as_deref().unwrap().contains(
+            "marker line; comments are kept only where they document something this piece's \
+             own files name. Line numbers"
+        ),
+        "{:?}",
+        v.note
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The source of the tests of level 2: a header of top-level items, some
+/// named by the piece's own file and some not, then filler past the
+/// threshold.
+fn named_items(root: &Path, items: &str, own: &str) -> (Vec<SourceFile>, Unit) {
+    let header = format!("{items}{}", filler(OVER));
+    let srcs = sources(root, &[("a.c", own), ("a.h", &header)]);
+    (srcs, unit(&["a.c"], &[]))
+}
+
+#[test]
+fn level_two_keeps_the_comments_above_and_on_an_item_the_piece_names() {
+    let root = tmp("named");
+    let items = "/* about BYTE */\n\
+                 typedef unsigned char BYTE;  /* a byte */\n\
+                 /* about U16, not used */\n\
+                 typedef unsigned short U16;\n\
+                 /* the limit */\n\
+                 #define LIMIT(x) \\\n\
+                 \x20  ((x) + 1) /* plus one */ \\\n\
+                 \x20  /* still LIMIT */\n\
+                 #define OTHER 2 /* other */\n\
+                 /* doc of helper */\n\
+                 static int helper(int a,\n\
+                 \x20                 int b); /* its last line */\n\
+                 /* doc of unused, which takes a BYTE */\n\
+                 int unused(BYTE a);\n\
+                 /* a variable */\n\
+                 extern int counter;\n\
+                 /* a pointer to a function */\n\
+                 typedef int (*callback)(BYTE); /* its line */\n";
+    // The piece names BYTE, LIMIT, helper, counter and callback; in a
+    // comment or a string, a name does not count.
+    let own = "#include \"a.h\"\n\
+               /* U16 OTHER unused */\n\
+               int f(BYTE b, callback c) { return helper(LIMIT(b), counter) + c(b); }\n\
+               const char *s = \"U16 OTHER unused\";\n";
+    let (srcs, u) = named_items(&root, items, own);
+    let v = view(&root, &u, &srcs, None).unwrap();
+    let shown = v.main.shortened[1].as_deref().unwrap();
+    let head: String = shown.lines().take(16).map(|l| format!("{l}\n")).collect();
+    assert_eq!(
+        head,
+        "/* about BYTE */\n\
+         typedef unsigned char BYTE;  /* a byte */\n\
+         typedef unsigned short U16;\n\
+         /* the limit */\n\
+         #define LIMIT(x) \\\n\
+         \x20  ((x) + 1) /* plus one */ \\\n\
+         \x20  /* still LIMIT */\n\
+         #define OTHER 2\n\
+         /* doc of helper */\n\
+         static int helper(int a,\n\
+         \x20                 int b); /* its last line */\n\
+         int unused(BYTE a);\n\
+         /* a variable */\n\
+         extern int counter;\n\
+         /* a pointer to a function */\n\
+         typedef int (*callback)(BYTE); /* its line */\n"
+    );
+    assert!(!shown.contains("filler 0"), "the filler's comments go");
+    // The strict level keeps none of them: the piece has no own functions
+    // in the header.
+    let strict = v.strict.expect("a stricter level that shows less");
+    let strict = strict.shortened[1].as_deref().unwrap();
+    assert!(
+        strict.starts_with(
+            "typedef unsigned char BYTE;\ntypedef unsigned short U16;\n#define LIMIT(x) \\\n"
+        ),
+        "{}",
+        &strict[..200]
+    );
+    assert!(!strict.contains("/*"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn level_two_keeps_every_comment_inside_a_body_named_in_its_head_or_after_it() {
+    let root = tmp("bodies");
+    let items = "#ifdef __cplusplus\n\
+                 extern \"C\" {\n\
+                 #endif\n\
+                 /* the window */\n\
+                 typedef struct {\n\
+                 \x20   const char *base;   /* where it starts */\n\
+                 \x20   /* the next one */\n\
+                 \x20   unsigned next;\n\
+                 } Window_t;\n\
+                 /* not named */\n\
+                 typedef struct {\n\
+                 \x20   Window_t w; /* named inside the body only */\n\
+                 } Other_t;\n\
+                 struct Named_s {\n\
+                 \x20   int b; /* b's note */\n\
+                 };\n\
+                 /* a helper with a body */\n\
+                 static inline int add(int a, int b)\n\
+                 {\n\
+                 \x20   /* inside the function */\n\
+                 \x20   return a + b;\n\
+                 }\n\
+                 static inline int sub(int a, int b) { /* not used */ return a - b; }\n\
+                 #ifdef __cplusplus\n\
+                 }\n\
+                 #endif\n";
+    let own = "#include \"a.h\"\n\
+               int f(Window_t *w, struct Named_s *n) { return add(w->next, n->b); }\n";
+    let (srcs, u) = named_items(&root, items, own);
+    let v = view(&root, &u, &srcs, None).unwrap();
+    let shown = v.main.shortened[1].as_deref().unwrap();
+    let head: String = shown.lines().take(24).map(|l| format!("{l}\n")).collect();
+    assert_eq!(
+        head,
+        "#ifdef __cplusplus\n\
+         extern \"C\" {\n\
+         #endif\n\
+         /* the window */\n\
+         typedef struct {\n\
+         \x20   const char *base;   /* where it starts */\n\
+         \x20   /* the next one */\n\
+         \x20   unsigned next;\n\
+         } Window_t;\n\
+         typedef struct {\n\
+         \x20   Window_t w;\n\
+         } Other_t;\n\
+         struct Named_s {\n\
+         \x20   int b; /* b's note */\n\
+         };\n\
+         /* a helper with a body */\n\
+         static inline int add(int a, int b)\n\
+         {\n\
+         \x20   /* inside the function */\n\
+         \x20   return a + b;\n\
+         }\n\
+         static inline int sub(int a, int b) { return a - b; }\n\
+         #ifdef __cplusplus\n\
+         }\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_strict_level_differs_only_when_it_shows_less() {
+    let root = tmp("strict");
+    // The piece's own function `f` is declared in the header, and the
+    // piece names `T`: level 2 keeps both comments, the strict level only
+    // f's.
+    let items = "/* doc of T */\ntypedef int T;\n/* doc of f */\nint f(T x);\n";
+    let own = "#include \"a.h\"\nint f(T x) { return x; }\n";
+    let header = format!("{items}{}", filler(OVER));
+    let srcs = sources(&root, &[("a.c", own), ("a.h", &header)]);
+    let u = unit(&["a.c"], &["f"]);
+    let v = view(&root, &u, &srcs, None).unwrap();
+    assert!(v.main.shortened[1]
+        .as_deref()
         .unwrap()
-        .contains("marker line, and most header comments are left out"));
+        .starts_with("/* doc of T */\ntypedef int T;\n/* doc of f */\nint f(T x);\n"));
+    let strict = v.strict.expect("the strict level shows less");
+    assert!(strict.shortened[1]
+        .as_deref()
+        .unwrap()
+        .starts_with("typedef int T;\n/* doc of f */\nint f(T x);\n"));
+    assert!(
+        strict.note.as_deref().unwrap().contains(
+            "comments are kept only where they document this piece's own functions. Line \
+             numbers in compiler messages are those of the real files"
+        ),
+        "{:?}",
+        strict.note
+    );
+    assert_eq!(
+        strict.sizes[1].1,
+        strict.shortened[1].as_ref().unwrap().len()
+    );
+    // Deterministic: the same on every run.
+    let again = view(&root, &u, &srcs, None).unwrap();
+    assert_eq!(again.main, v.main);
+    assert_eq!(again.strict.unwrap(), strict);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -349,7 +555,9 @@ fn an_interrupt_during_the_pass_ends_the_run() {
     assert!(matches!(err, Err(Error::Interrupted)));
     // Any other failure skips step one.
     let pass = || Err(Error::Invariant("no sandbox".into()));
-    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass))).unwrap();
+    let v = view(&root, &u, &srcs, Some(DirectivePass(&pass)))
+        .unwrap()
+        .main;
     assert!(v.shortened[1].is_some());
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -410,16 +410,23 @@ pub fn run_driver_generation_checked(
         harness_core::grants::memory_calls(facts, unit)
     };
     // A question too large to read shows its headers shortened.
-    let shown = crate::slim::view(&root, unit, &sources, params.as_built)?;
-    let pinned = pinned_sections(
-        plan,
-        unit,
-        &unit_source,
-        &sources,
-        &shown,
-        grant,
-        &memory_calls,
-    )?;
+    let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
+    let pinned_with = |shown| {
+        pinned_sections(
+            plan,
+            unit,
+            &unit_source,
+            &sources,
+            shown,
+            grant,
+            &memory_calls,
+        )
+    };
+    let pinned = pinned_with(&views.main)?;
+    let strict = match &views.strict {
+        Some(view) => Some((pinned_with(view)?, view)),
+        None => None,
+    };
     // What the test program is linked with, recorded with the attempt: an
     // answer that none can be written holds only for this link.
     let linked = harness_core::deps::transitive(plan, unit)?
@@ -447,7 +454,8 @@ pub fn run_driver_generation_checked(
         // The driver stage runs no oracle: no features.
         features: &crate::trajectory::NO_FEATURES,
         program: String::new(),
-        shown: &shown,
+        shown: &views.main,
+        strict: strict.as_ref().map(|(p, v)| (p.as_str(), *v)),
     }
     .run()?;
     Ok(DriverOutcome {
@@ -2281,12 +2289,53 @@ return 0;\n}\n";
             serde_json::from_str(&std::fs::read_to_string(&pending[0]).unwrap()).unwrap();
         let source = section(&request.user, "C SOURCE");
         assert!(
-            source.starts_with("Most header comments are left out: "),
+            source.starts_with(
+                "The headers are shortened (this piece's own files are shown whole): comments \
+                 are kept only where they document something this piece's own files name. Line \
+                 numbers in compiler messages are those of the real files, not of this shortened \
+                 text.\n"
+            ),
             "{}",
-            &source[..200]
+            &source[..300]
         );
         assert!(!source.contains("explained at length"));
         assert!(source.contains("extern int v19999;"));
+
+        // A type the piece names (its tag is the function's name) whose
+        // fields' comments keep the question too large to read: it is
+        // asked with the strict level, the comments of its own functions
+        // only.
+        for entry in std::fs::read_dir(&fx.traces).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        let fields: String = (0..12_000)
+            .map(|i| format!("    int f{i:06}; /* the field {i:06}, explained at length here */\n"))
+            .collect();
+        std::fs::write(
+            fx.target.root.join("src/unit.h"),
+            format!("{H_SOURCE}struct add {{\n{fields}}};\n"),
+        )
+        .unwrap();
+        let err = run_with(&fx, &external(), &FakeJudge::default(), 1).unwrap_err();
+        assert!(err.to_string().starts_with("awaiting response: "), "{err}");
+        let pending: Vec<PathBuf> = std::fs::read_dir(&fx.traces)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(pending.len(), 1, "one question, the strict one");
+        let request: CompletionRequest =
+            serde_json::from_str(&std::fs::read_to_string(&pending[0]).unwrap()).unwrap();
+        let source = section(&request.user, "C SOURCE");
+        assert!(
+            source.starts_with(
+                "The headers are shortened (this piece's own files are shown whole): comments \
+                 are kept only where they document this piece's own functions. Line numbers"
+            ),
+            "{}",
+            &source[..300]
+        );
+        assert!(!source.contains("explained at length"));
+        assert!(source.contains("int f011999;"));
     }
 
     #[test]

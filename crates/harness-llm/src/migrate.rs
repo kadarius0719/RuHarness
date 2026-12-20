@@ -1212,29 +1212,38 @@ pub fn run_migration(
     };
     let memory_grant = !memory_calls.is_empty();
     // A question too large to read shows its headers shortened.
-    let shown = crate::slim::view(&root, unit, &sources, params.as_built)?;
-    let pinned = pinned_sections(
-        unit,
-        &unit_source,
-        hazards,
-        &sources,
-        &stdio,
-        OtherCode {
-            callees: &callees.prototypes,
-            renamed: &callees.renamed,
-            used_functions: &used.functions,
-            used_variables: &used.variables,
-            helpers: &helpers,
-            files: &file_calls,
-            memory: &memory_calls,
-            reads: &reads,
-            tables: &tables,
-            threads: &harness_core::grants::class_calls(facts, unit, "thread"),
-            program: program.as_ref().map(|p| p.root.as_str()),
-            shown: &shown,
-        },
-        target.tool.as_deref(),
-    )?;
+    let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
+    let thread_calls = harness_core::grants::class_calls(facts, unit, "thread");
+    let other = OtherCode {
+        callees: &callees.prototypes,
+        renamed: &callees.renamed,
+        used_functions: &used.functions,
+        used_variables: &used.variables,
+        helpers: &helpers,
+        files: &file_calls,
+        memory: &memory_calls,
+        reads: &reads,
+        tables: &tables,
+        threads: &thread_calls,
+        program: program.as_ref().map(|p| p.root.as_str()),
+        shown: &views.main,
+    };
+    let pinned_with = |shown| {
+        pinned_sections(
+            unit,
+            &unit_source,
+            hazards,
+            &sources,
+            &stdio,
+            OtherCode { shown, ..other },
+            target.tool.as_deref(),
+        )
+    };
+    let pinned = pinned_with(&views.main)?;
+    let strict = match &views.strict {
+        Some(view) => Some((pinned_with(view)?, view)),
+        None => None,
+    };
 
     let first_turn = first_turn(params, &ledger, &root, target, unit, &unit_source, &driver)?;
     let stage = MigrateStage {
@@ -1272,7 +1281,8 @@ pub fn run_migration(
         first_turn: &first_turn,
         features: &features,
         program,
-        shown: &shown,
+        shown: &views.main,
+        strict: strict.as_ref().map(|(p, v)| (p.as_str(), *v)),
     }
     .run()?;
     Ok(MigrationOutcome {
@@ -2564,6 +2574,7 @@ fn helper_lines(facts: &Facts, unit: &Unit) -> Vec<String> {
 /// The C beyond the unit's own that its prompt names: the prototypes of
 /// the other pieces' functions it calls, the helpers written in headers it
 /// uses, and the file calls that give it the file grant.
+#[derive(Clone, Copy)]
 struct OtherCode<'a> {
     callees: &'a [String],
     /// The callees this build renames (source name, built name).

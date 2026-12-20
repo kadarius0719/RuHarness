@@ -785,8 +785,7 @@ shadowing forging green — all fixed below).
   `harness_llm::slim`. When its files hold at most `SLIM_ABOVE_BYTES` (200,000) bytes of
   their own text, nothing changes, byte for byte, and nothing is compiled. Above it, the
   files that are not the piece's own (`files` of its plan entry), its headers, are
-  shortened in two steps, the second only when the first left the files above the
-  threshold:
+  shortened in three levels, each only when the one before was not enough:
   1. *What this build compiles.* The compiler's directive pass over each of the piece's C
      files (`harness_oracle::directive_pass`: `cc -E -fdirectives-only -C` with the file's
      own flags and folders, in the sandbox, under `migration/build/<unit>/as-built/`) prints
@@ -797,17 +796,32 @@ shadowing forging green — all fixed below).
      them is left as it is (an `#include` of a header already read prints nothing, compiled
      or not); the `#if`, `#else` and `#endif` lines of compiled branches stay. With several C files a branch stays when any of them
      compiles it. When the compiler refuses the pass, or its output does not name the
-     piece's own C files, this step is skipped.
-  2. *Comments.* Comments in headers are left out (a line that held only comments goes;
-     runs of blank lines become one), except those directly above (ending on the line
-     before, each starting its own line) or on the lines of a declaration of one of the
-     piece's own functions (its `symbols`).
+     piece's own C files, this step is skipped. Enough when the files are then at most the
+     threshold.
+  2. *Comments on what the piece names.* Comments in headers are left out (a line that
+     held only comments goes, unless a backslash continues onto it; runs of blank lines
+     become one), except those of a top-level item that declares a name the piece's own
+     files use (outside their comments and strings) or one of its `symbols`. An item is a
+     `#define` (its continued lines included), code up to its `;` at the top level, or a
+     function up to its closing brace; its name is looked for in its head, or after the
+     closing brace of its body (`typedef struct { … } NAME_t;`), never inside the body;
+     parameters and initial values are not its name; `extern "C" {` is not an item. Its
+     comments are those directly above it (ending on the line before, each starting its
+     own line) and every one on its lines, the inside of its body included. The comments
+     of the piece's own functions' declarations (level 3) are kept too.
+  3. *Comments on the piece's own functions only*, when the first request with level 2
+     would be refused as too large to read (below): only those directly above or on the
+     lines of a declaration of one of its `symbols` stay. Decided once from the first
+     request, so every turn of the attempt, and every later run, asks the same.
 
-  The section's first line then says what was done, in one sentence ("The headers are
-  shown as this build compiles them: …"). The piece's own files, and a header holding a
-  table the harness carries, are never shortened. `unit_source` and the delimiter nonce
-  stay over the raw bytes; the shortened text is a pure function of the files and the
-  compiler's output, so a repair turn and a later run show the same section.
+  The section's first line then says, in plain words, which were done, and, whenever a
+  header was shortened, that line numbers in compiler messages are those of the real files,
+  not of this shortened text ("The headers are shortened (this piece's own files are shown
+  whole): each stretch this build does not compile is replaced by a marker line; comments
+  are kept only where they document something this piece's own files name. Line numbers
+  …"). The piece's own files, and a header holding a table the harness carries, are never
+  shortened. `unit_source` and the delimiter nonce stay over the raw bytes; the shortened
+  text is a pure function of the files and the compiler's output.
   **Still too large**: when the provider's profile declares no `context_tokens`
   (`external`, the built-in `anthropic`, `replay`), a request estimated at more than
   `DEFAULT_MAX_QUESTION_TOKENS` (180,000) tokens, at three bytes a token as the context
@@ -904,8 +918,9 @@ Built-ins needing no file: `external`, `replay`, `anthropic` (api.anthropic.com,
 `prompt_bytes/3 + max_tokens > context_tokens`; after each call, reported
 `input_tokens < prompt_bytes/6` is a harness error "prompt truncated by server" —
 never recorded as a model outcome. When it is not set, a migrate or test-program request
-estimated above 180,000 tokens (`prompt_bytes/3`) is refused in plain words ("A request too
-large to read", under Trust boundaries).
+estimated above 180,000 tokens (`prompt_bytes/3`) is asked with its headers' comments
+shortened further when that is possible, and otherwise refused in plain words ("A request
+too large to read", under Trust boundaries).
 
 `CompletionResponse.stop_reason` stays the raw provider string (trace format
 unchanged from M2); the normalized kind is derived: `end_turn|stop` → EndTurn,

@@ -4,8 +4,8 @@
 //!
 //! A request whose `[C SOURCE]` files hold at most [`SLIM_ABOVE_BYTES`]
 //! bytes is shown exactly as it always was. Above it, the files that are
-//! not the piece's own (its headers) are shortened in two steps, the second
-//! only when the first was not enough:
+//! not the piece's own (its headers) are shortened, each level only when the
+//! one before was not enough:
 //!
 //! 1. **What this build compiles.** The compiler's directive pass over each
 //!    of the piece's own C files (`cc -E -fdirectives-only -C`, with the
@@ -16,10 +16,14 @@
 //!    [`not_compiled_marker`]. A header the build never reads at all
 //!    becomes one marker. With several C files, a branch is kept when any
 //!    of them compiles it. When the compiler refuses the pass, this step is
-//!    skipped.
-//! 2. **Comments.** Comments in headers are left out, except a comment
-//!    directly above, or on the lines of, the declaration of one of the
-//!    piece's own functions (its `symbols`): that function's documentation.
+//!    skipped. Enough when the files are then at most the threshold.
+//! 2. **Comments on what the piece names.** Comments in headers are left
+//!    out, except those that belong to a top-level item named in the
+//!    piece's own files ([`kept_named`]: a declaration, a definition, a
+//!    type, a `#define`), and those of the piece's own functions.
+//! 3. **Comments on the piece's own functions only** ([`kept_comments`]):
+//!    used only when the question with level 2 would still be refused as
+//!    too large to read (the trajectory's choice, `Job::run`).
 //!
 //! The piece's own files are never touched, nor is a header holding a table
 //! the harness carries (its values are elided by line and column). The
@@ -63,13 +67,13 @@ impl std::fmt::Debug for DirectivePass<'_> {
 }
 
 /// How `[C SOURCE]` shows the request's files.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SourceView {
     /// Per source, in order: the text shown in place of the file when it
     /// was shortened; `None` shows the file as it is.
     pub(crate) shortened: Vec<Option<String>>,
-    /// The sentence that opens the section when anything was shortened.
-    pub(crate) note: Option<&'static str>,
+    /// The line that opens the section when anything was shortened.
+    pub(crate) note: Option<String>,
     /// Per source, in order: its path and the bytes shown of it.
     pub(crate) sizes: Vec<(String, usize)>,
 }
@@ -88,6 +92,18 @@ impl SourceView {
     }
 }
 
+/// How a request's `[C SOURCE]` may show its files: `main`, and, when it
+/// leaves out fewer comments than the strictest level, `strict` (level 3:
+/// only the piece's own functions' comments), for a question `main` would
+/// leave too large to read.
+#[derive(Debug, Clone)]
+pub(crate) struct Views {
+    /// The view asked with.
+    pub(crate) main: SourceView,
+    /// The fall-back of a question still too large with `main`.
+    pub(crate) strict: Option<SourceView>,
+}
+
 /// The marker line that stands for `n` lines this build does not compile.
 pub(crate) fn not_compiled_marker(n: usize) -> String {
     if n == 1 {
@@ -97,24 +113,41 @@ pub(crate) fn not_compiled_marker(n: usize) -> String {
     }
 }
 
-/// The section's opening sentence, by the steps that changed something.
-fn note(compiled: bool, comments: bool) -> Option<&'static str> {
-    match (compiled, comments) {
-        (false, false) => None,
-        (true, false) => Some(
-            "The headers are shown as this build compiles them: each stretch it does not compile \
-             is replaced by a marker line (this piece's own files are shown whole).",
-        ),
-        (false, true) => Some(
-            "Most header comments are left out: a comment is kept only where it documents one of \
-             this piece's own functions (this piece's own files are shown whole).",
-        ),
-        (true, true) => Some(
-            "The headers are shown as this build compiles them: each stretch it does not compile \
-             is replaced by a marker line, and most header comments are left out, keeping those \
-             that document this piece's own functions (this piece's own files are shown whole).",
-        ),
+/// Which header comments a view keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Comments {
+    /// All of them (level 1).
+    All,
+    /// Those of what the piece's own files name (level 2).
+    Named,
+    /// Those of the piece's own functions (level 3).
+    Own,
+}
+
+/// The section's opening line, by what was done: one sentence on how the
+/// headers were shortened, one on line numbers. `None` when nothing was.
+fn note(compiled: bool, comments: Comments) -> Option<String> {
+    let mut done = Vec::new();
+    if compiled {
+        done.push("each stretch this build does not compile is replaced by a marker line");
     }
+    match comments {
+        Comments::All => {}
+        Comments::Named => done.push(
+            "comments are kept only where they document something this piece's own files name",
+        ),
+        Comments::Own => {
+            done.push("comments are kept only where they document this piece's own functions")
+        }
+    }
+    if done.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "The headers are shortened (this piece's own files are shown whole): {}. Line numbers in \
+         compiler messages are those of the real files, not of this shortened text.",
+        done.join("; ")
+    ))
 }
 
 /// How `[C SOURCE]` shows `sources` (the piece's include closure, `root`
@@ -126,11 +159,14 @@ pub(crate) fn view(
     unit: &Unit,
     sources: &[SourceFile],
     pass: Option<DirectivePass<'_>>,
-) -> Result<SourceView, Error> {
-    let whole = SourceView::whole(sources);
+) -> Result<Views, Error> {
+    let whole = || Views {
+        main: SourceView::whole(sources),
+        strict: None,
+    };
     let total: usize = sources.iter().map(|s| s.bytes.len()).sum();
     if total <= SLIM_ABOVE_BYTES {
-        return Ok(whole);
+        return Ok(whole());
     }
     let tables = crate::trajectory::carried_tables_of(sources);
     let headers: Vec<usize> = (0..sources.len())
@@ -140,7 +176,7 @@ pub(crate) fn view(
         })
         .collect();
     if headers.is_empty() {
-        return Ok(whole);
+        return Ok(whole());
     }
     let texts: BTreeMap<usize, String> = headers
         .iter()
@@ -148,7 +184,7 @@ pub(crate) fn view(
         .collect();
     let lexed: BTreeMap<usize, Lexed> = texts.iter().map(|(&i, t)| (i, lex(t))).collect();
 
-    // Step one: what this build compiles.
+    // Level 1: what this build compiles.
     let printed = match pass {
         Some(DirectivePass(pass)) => match pass() {
             Ok(Some(outputs)) => as_built(root, unit, &outputs),
@@ -172,12 +208,13 @@ pub(crate) fn view(
         }
     }
     let no_ranges: Vec<(usize, usize)> = Vec::new();
-    let render_all = |comments: Option<&BTreeSet<&str>>| -> BTreeMap<usize, String> {
+    let ranges = |i: usize| hidden.get(&i).unwrap_or(&no_ranges);
+    let render_all = |kept: Option<&BTreeMap<usize, BTreeSet<usize>>>| -> BTreeMap<usize, String> {
         headers
             .iter()
             .map(|&i| {
-                let ranges = hidden.get(&i).unwrap_or(&no_ranges);
-                (i, render(&texts[&i], &lexed[&i], ranges, comments))
+                let kept = kept.map(|k| &k[&i]);
+                (i, render(&texts[&i], &lexed[&i], ranges(i), kept))
             })
             .collect()
     };
@@ -186,35 +223,69 @@ pub(crate) fn view(
             .map(|i| shown.get(&i).map_or(sources[i].bytes.len(), String::len))
             .sum()
     };
-    let mut shown = render_all(None);
-    let mut compiled = !hidden.is_empty();
-    let mut comments = false;
-    if size(&shown) > SLIM_ABOVE_BYTES {
-        let own: BTreeSet<&str> = unit.symbols.iter().map(String::as_str).collect();
-        let fewer = render_all(Some(&own));
-        comments = fewer.iter().any(|(i, t)| *t != shown[i]);
-        shown = fewer;
+    let compiled = render_all(None);
+    // A view from the headers' texts: a header whose text did not change is
+    // shown from its bytes, as ever.
+    let finish = |mut shown: BTreeMap<usize, String>, comments: Comments| -> SourceView {
+        let fewer_comments =
+            comments != Comments::All && shown.iter().any(|(i, t)| *t != compiled[i]);
+        shown.retain(|i, t| t.as_bytes() != sources[*i].bytes.as_slice());
+        if shown.is_empty() {
+            return SourceView::whole(sources);
+        }
+        let markers = hidden.keys().any(|i| shown.contains_key(i));
+        let comments = if fewer_comments {
+            comments
+        } else {
+            Comments::All
+        };
+        let sizes = sources
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                (
+                    s.path.clone(),
+                    shown.get(&i).map_or(s.bytes.len(), String::len),
+                )
+            })
+            .collect();
+        SourceView {
+            shortened: (0..sources.len()).map(|i| shown.remove(&i)).collect(),
+            note: note(markers, comments),
+            sizes,
+        }
+    };
+    if size(&compiled) <= SLIM_ABOVE_BYTES {
+        return Ok(Views {
+            main: finish(compiled.clone(), Comments::All),
+            strict: None,
+        });
     }
-    // A header whose text did not change is shown from its bytes, as ever.
-    shown.retain(|i, t| t.as_bytes() != sources[*i].bytes.as_slice());
-    if shown.is_empty() {
-        return Ok(whole);
+    // Levels 2 and 3: the comments.
+    let own: BTreeSet<&str> = unit.symbols.iter().map(String::as_str).collect();
+    let mut names: BTreeSet<String> = unit.symbols.iter().cloned().collect();
+    for source in sources.iter().filter(|s| unit.files.contains(&s.path)) {
+        let text = String::from_utf8_lossy(&source.bytes);
+        let lexed = lex(&text);
+        names.extend(lexed.idents.iter().map(|&(s, e, _)| text[s..e].to_string()));
     }
-    compiled &= hidden.keys().any(|i| shown.contains_key(i));
-    let sizes = sources
+    let own_kept: BTreeMap<usize, BTreeSet<usize>> = headers
         .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            (
-                s.path.clone(),
-                shown.get(&i).map_or(s.bytes.len(), String::len),
-            )
+        .map(|&i| (i, kept_comments(&texts[&i], &lexed[&i], &own)))
+        .collect();
+    let named_kept: BTreeMap<usize, BTreeSet<usize>> = headers
+        .iter()
+        .map(|&i| {
+            let mut kept = kept_named(&texts[&i], &lexed[&i], ranges(i), &names);
+            kept.extend(own_kept[&i].iter().copied());
+            (i, kept)
         })
         .collect();
-    Ok(SourceView {
-        shortened: (0..sources.len()).map(|i| shown.remove(&i)).collect(),
-        note: note(compiled, comments),
-        sizes,
+    let main = finish(render_all(Some(&named_kept)), Comments::Named);
+    let strict = finish(render_all(Some(&own_kept)), Comments::Own);
+    Ok(Views {
+        strict: (strict.shortened != main.shortened).then_some(strict),
+        main,
     })
 }
 
@@ -367,6 +438,31 @@ struct Lexed {
     /// Every name followed by `(` outside comments, strings and
     /// directives: `(start, end)` bytes.
     calls: Vec<(usize, usize)>,
+    /// Every name outside comments and strings: `(start, end)` bytes, and
+    /// whether it is in a directive.
+    idents: Vec<(usize, usize, bool)>,
+    /// The code outside directives, comments and numbers: names, strings,
+    /// and the punctuation that tells where a top-level item ends.
+    tokens: Vec<Token>,
+}
+
+/// One token of code ([`Lexed::tokens`]): its bytes `[at, end)`.
+#[derive(Debug, Clone, Copy)]
+struct Token {
+    at: usize,
+    end: usize,
+    kind: TokenKind,
+}
+
+/// What a [`Token`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokenKind {
+    /// A name (or keyword).
+    Name,
+    /// A string literal.
+    Str,
+    /// One of `{ } ( ) [ ] ; , = * :`.
+    Punct(u8),
 }
 
 impl Lexed {
@@ -498,6 +594,7 @@ fn lex(text: &str) -> Lexed {
                 i = k;
             }
             quote @ (b'"' | b'\'') => {
+                let start = i;
                 let mut k = i + 1;
                 while k < b.len() && b[k] != quote && b[k] != b'\n' {
                     if let Some(n) = splice(k) {
@@ -514,13 +611,26 @@ fn lex(text: &str) -> Lexed {
                 } else {
                     k.min(b.len())
                 };
+                if quote == b'"' && directive.is_none() {
+                    out.tokens.push(Token {
+                        at: start,
+                        end: i,
+                        kind: TokenKind::Str,
+                    });
+                }
             }
             c if c.is_ascii_alphabetic() || c == b'_' => {
                 let start = i;
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1;
                 }
+                out.idents.push((start, i, directive.is_some()));
                 if directive.is_none() {
+                    out.tokens.push(Token {
+                        at: start,
+                        end: i,
+                        kind: TokenKind::Name,
+                    });
                     let mut k = i;
                     while k < b.len() && matches!(b[k], b' ' | b'\t') {
                         k += 1;
@@ -535,7 +645,16 @@ fn lex(text: &str) -> Lexed {
                     i += 1;
                 }
             }
-            _ => i += 1,
+            c => {
+                if directive.is_none() && b"{}()[];,=*:".contains(&c) {
+                    out.tokens.push(Token {
+                        at: i,
+                        end: i + 1,
+                        kind: TokenKind::Punct(c),
+                    });
+                }
+                i += 1;
+            }
         }
     }
     if let Some((first, kind)) = directive {
@@ -667,13 +786,7 @@ fn kept_comments(text: &str, lexed: &Lexed, own: &BTreeSet<&str>) -> BTreeSet<us
         }
         s.trim().to_string()
     };
-    let mut by_end_line: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (n, &(_, ce)) in lexed.comments.iter().enumerate() {
-        by_end_line
-            .entry(lexed.line_of(ce.saturating_sub(1)))
-            .or_default()
-            .push(n);
-    }
+    let by_end_line = comments_by_end_line(lexed);
     for &(start, end) in &lexed.calls {
         if !own.contains(&text[start..end]) {
             continue;
@@ -702,54 +815,269 @@ fn kept_comments(text: &str, lexed: &Lexed, own: &BTreeSet<&str>) -> BTreeSet<us
                 kept.insert(n);
             }
         }
-        // The comments directly above: one ending on the line before, with
-        // nothing after it there and nothing before it where it starts; and
-        // so on up.
-        let mut at = first;
-        while at > 0 {
-            let Some(n) = by_end_line.get(&(at - 1)).and_then(|ns| {
-                ns.iter().copied().rev().find(|&n| {
-                    let (_, ce) = lexed.comments[n];
-                    let (_, line_end) = lexed.span(text, at - 1);
-                    text[ce.min(line_end)..line_end].trim().is_empty()
-                })
-            }) else {
-                break;
-            };
-            // Only a comment that starts its line: one after code there is
-            // that code's.
-            let (cs, _) = lexed.comments[n];
-            let l = lexed.line_of(cs);
-            if !text[lexed.starts[l]..cs].trim().is_empty() {
-                break;
-            }
-            kept.insert(n);
-            at = l;
+        keep_above(text, lexed, &by_end_line, first, &mut kept);
+    }
+    kept
+}
+
+/// Per line, the comments (by index) that end on it.
+fn comments_by_end_line(lexed: &Lexed) -> BTreeMap<usize, Vec<usize>> {
+    let mut by_end_line: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (n, &(_, ce)) in lexed.comments.iter().enumerate() {
+        by_end_line
+            .entry(lexed.line_of(ce.saturating_sub(1)))
+            .or_default()
+            .push(n);
+    }
+    by_end_line
+}
+
+/// Keep the comments directly above line `first`: one ending on the line
+/// before, with nothing after it there and nothing before it where it
+/// starts; and so on up.
+fn keep_above(
+    text: &str,
+    lexed: &Lexed,
+    by_end_line: &BTreeMap<usize, Vec<usize>>,
+    first: usize,
+    kept: &mut BTreeSet<usize>,
+) {
+    let mut at = first;
+    while at > 0 {
+        let Some(n) = by_end_line.get(&(at - 1)).and_then(|ns| {
+            ns.iter().copied().rev().find(|&n| {
+                let (_, ce) = lexed.comments[n];
+                let (_, line_end) = lexed.span(text, at - 1);
+                text[ce.min(line_end)..line_end].trim().is_empty()
+            })
+        }) else {
+            break;
+        };
+        // Only a comment that starts its line: one after code there is
+        // that code's.
+        let (cs, _) = lexed.comments[n];
+        let l = lexed.line_of(cs);
+        if !text[lexed.starts[l]..cs].trim().is_empty() {
+            break;
         }
+        kept.insert(n);
+        at = l;
+    }
+}
+
+/// Words that are never the name an item declares.
+const NOT_NAMES: &[&str] = &[
+    "__attribute__",
+    "__declspec",
+    "__asm__",
+    "asm",
+    "auto",
+    "char",
+    "const",
+    "defined",
+    "double",
+    "enum",
+    "extern",
+    "float",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+];
+
+/// The names a stretch of an item's tokens (its head, or what follows its
+/// closing brace) declares: a name followed by `(`, `;`, `,`, `=`, `[`,
+/// `:` or `{`, or ending the stretch, outside parentheses and
+/// initialisers; and `name` in `(*name)`. Parameters and initial values
+/// are not the item's name.
+fn declared<'t>(text: &'t str, tokens: &[Token]) -> Vec<&'t str> {
+    let mut out = Vec::new();
+    let mut parens = 0usize;
+    let mut initialiser = false;
+    for (k, t) in tokens.iter().enumerate() {
+        match t.kind {
+            TokenKind::Punct(b'(') => parens += 1,
+            TokenKind::Punct(b')') => parens = parens.saturating_sub(1),
+            TokenKind::Punct(b'=') if parens == 0 => initialiser = true,
+            TokenKind::Punct(b',') if parens == 0 => initialiser = false,
+            TokenKind::Name if !initialiser => {
+                let next = tokens.get(k + 1).map(|t| t.kind);
+                let named = if parens == 0 {
+                    matches!(
+                        next,
+                        None | Some(TokenKind::Punct(
+                            b'(' | b';' | b',' | b'=' | b'[' | b':' | b'{'
+                        ))
+                    )
+                } else {
+                    k > 0
+                        && tokens[k - 1].kind == TokenKind::Punct(b'*')
+                        && next == Some(TokenKind::Punct(b')'))
+                };
+                let word = &text[t.at..t.end];
+                if named && !NOT_NAMES.contains(&word) {
+                    out.push(word);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The comments of a header that stay at level 2: those of every top-level
+/// item that declares one of `names` (the names the piece's own files
+/// use). An item is a `#define` (its continued lines included), or code up
+/// to its `;` at the top level, or a function's closing brace; its name is
+/// looked for in its head, or after the closing brace of its body
+/// (`typedef struct { … } NAME_t;`), never inside the body. Its comments
+/// are those directly above it and every one on its lines, the inside of
+/// its body included. Code in a `hidden` stretch is not read, and an
+/// `extern "C" {` (and its closing brace) is not an item.
+fn kept_named(
+    text: &str,
+    lexed: &Lexed,
+    hidden: &[(usize, usize)],
+    names: &BTreeSet<String>,
+) -> BTreeSet<usize> {
+    let is_hidden = |line: usize| hidden.iter().any(|&(s, e)| (s..e).contains(&line));
+    // Each item that declares one of `names`: its first and last lines.
+    let mut items: Vec<(usize, usize)> = Vec::new();
+    for d in lexed.directives.iter().filter(|d| d.kind == Kind::Other) {
+        if is_hidden(d.first) {
+            continue;
+        }
+        let (start, _) = lexed.span(text, d.first);
+        let (_, end) = lexed.span(text, d.last);
+        let after_hash = text[start..end].trim_start().trim_start_matches('#');
+        let Some(rest) = after_hash.trim_start().strip_prefix("define") else {
+            continue;
+        };
+        if !rest.starts_with([' ', '\t', '\\']) {
+            continue;
+        }
+        let name = lexed
+            .idents
+            .iter()
+            .find(|&&(s, _, in_directive)| in_directive && s >= start && s < end);
+        if let Some(&(s, e, _)) = name {
+            if names.contains(&text[s..e]) {
+                items.push((d.first, d.last));
+            }
+        }
+    }
+    // The code items.
+    let mut item: Vec<Token> = Vec::new();
+    let mut depth = 0usize;
+    let mut body: Option<usize> = None;
+    let mut tail: Option<usize> = None;
+    let mut finish = |item: &mut Vec<Token>, body: Option<usize>, tail: Option<usize>| {
+        let head = &item[..body.unwrap_or(item.len())];
+        let after = tail.map_or(&[][..], |t| &item[t..]);
+        let named = declared(text, head)
+            .into_iter()
+            .chain(declared(text, after))
+            .any(|n| names.contains(n));
+        if let (true, Some(first), Some(last)) = (named, item.first(), item.last()) {
+            items.push((lexed.line_of(first.at), lexed.line_of(last.end - 1)));
+        }
+        item.clear();
+    };
+    for &t in &lexed.tokens {
+        if is_hidden(lexed.line_of(t.at)) {
+            continue;
+        }
+        match t.kind {
+            TokenKind::Punct(b'{') => {
+                if depth == 0 && body.is_none() {
+                    let extern_c = matches!(
+                        item.as_slice(),
+                        [e, s] if e.kind == TokenKind::Name
+                            && &text[e.at..e.end] == "extern"
+                            && s.kind == TokenKind::Str
+                    );
+                    if extern_c {
+                        item.clear();
+                        continue;
+                    }
+                    body = Some(item.len());
+                }
+                depth += 1;
+                item.push(t);
+            }
+            TokenKind::Punct(b'}') => {
+                if depth == 0 {
+                    // The close of an `extern "C" {`, or a stray brace.
+                    item.clear();
+                    body = None;
+                    tail = None;
+                    continue;
+                }
+                depth -= 1;
+                item.push(t);
+                if depth == 0 {
+                    let function = body
+                        .and_then(|b| b.checked_sub(1))
+                        .is_some_and(|b| item[b].kind == TokenKind::Punct(b')'));
+                    if function {
+                        finish(&mut item, body, None);
+                        body = None;
+                        tail = None;
+                    } else {
+                        tail = Some(item.len());
+                    }
+                }
+            }
+            TokenKind::Punct(b';') if depth == 0 => {
+                item.push(t);
+                finish(&mut item, body, tail);
+                body = None;
+                tail = None;
+            }
+            _ => item.push(t),
+        }
+    }
+    let mut kept = BTreeSet::new();
+    let by_end_line = comments_by_end_line(lexed);
+    for &(first, last) in &items {
+        for (n, &(cs, _)) in lexed.comments.iter().enumerate() {
+            if (first..=last).contains(&lexed.line_of(cs)) {
+                kept.insert(n);
+            }
+        }
+        keep_above(text, lexed, &by_end_line, first, &mut kept);
     }
     kept
 }
 
 /// A header's text as shown: `hidden` stretches replaced by their marker;
-/// with `own`, the comments left out but those [`kept_comments`] keeps (a
-/// line that held only comments goes, and runs of blank lines become one).
+/// with `kept`, the comments left out but those it lists, by index (a line
+/// that held only comments goes, and runs of blank lines become one).
 fn render(
     text: &str,
     lexed: &Lexed,
     hidden: &[(usize, usize)],
-    own: Option<&BTreeSet<&str>>,
+    kept: Option<&BTreeSet<usize>>,
 ) -> String {
-    let dropped: Vec<(usize, usize)> = match own {
-        Some(own) => {
-            let kept = kept_comments(text, lexed, own);
-            lexed
-                .comments
-                .iter()
-                .enumerate()
-                .filter(|(n, _)| !kept.contains(n))
-                .map(|(_, &c)| c)
-                .collect()
-        }
+    let dropped: Vec<(usize, usize)> = match kept {
+        Some(kept) => lexed
+            .comments
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| !kept.contains(n))
+            .map(|(_, &c)| c)
+            .collect(),
         None => Vec::new(),
     };
     let mut out: Vec<String> = Vec::with_capacity(lexed.lines);
@@ -790,15 +1118,23 @@ fn render(
                     s.push(' ');
                 }
                 at = ce;
+                // Code, a space, the comment, a space: one space stays.
+                if !before && !s.trim().is_empty() {
+                    at += text[ce..end].len() - text[ce..end].trim_start().len();
+                }
             }
             s.push_str(&text[at..end]);
             let s = s.trim_end().to_string();
             if s.trim().is_empty() {
-                continue;
+                // A line a backslash continues onto stays, empty: without
+                // it, the next line would join the directive above.
+                if !out.last().is_some_and(|l| l.ends_with('\\')) {
+                    continue;
+                }
             }
             s
         };
-        if own.is_some() {
+        if kept.is_some() {
             let blank = shown.trim().is_empty();
             if blank && last_blank {
                 continue;
