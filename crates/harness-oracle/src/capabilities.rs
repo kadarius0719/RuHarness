@@ -196,6 +196,28 @@ fn std_class(normalized: &str) -> Option<&'static str> {
     None
 }
 
+/// Whether a name is std's own thread start, under its platform layer
+/// (`std::sys::thread::…`, `std::sys::pal::…::thread::…`), which
+/// [`std_class`] puts in no class: what a candidate's crate calls when it
+/// starts a thread, beside `std::thread`'s own names.
+fn is_std_thread_start(normalized: &str) -> bool {
+    match normalized.strip_prefix("_ZN3std3sys") {
+        Some(rest) => rest.starts_with("6thread") || rest.contains("6thread6Thread3new"),
+        None => normalized.starts_with("_R") && normalized.contains("_3std3sys6thread"),
+    }
+}
+
+/// The words a red capabilities check leads with when a piece allowed to
+/// start threads reads the environment through std and starts a thread:
+/// `std::thread::spawn`, and a `Builder` without a
+/// stack size, read `RUST_MIN_STACK` inside the standard library, in the
+/// candidate's own object, where the check cannot tell it from the piece's
+/// own read. The mangled names follow, for the record.
+pub(crate) const THREAD_ENV_HINT: &str = "it starts a thread with std::thread::spawn (or a \
+    Builder without a stack size), which reads an environment variable inside the standard \
+    library: start each thread with std::thread::Builder::new().stack_size(…).spawn(…) instead \
+    (2 MiB when the C sets no size); ";
+
 /// The modules of std's platform layer (`std::sys::…`, legacy-mangled path
 /// component) that belong to a capability class: what an inlined generic of
 /// that class's std module calls.
@@ -394,6 +416,8 @@ pub(crate) fn capabilities_check(
     let mut offending: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut foreign_calls: BTreeSet<String> = BTreeSet::new();
     let mut foreign_variables: BTreeSet<String> = BTreeSet::new();
+    let mut starts_threads = false;
+    let mut std_env_read = false;
     for (member, raw) in &pairs {
         if !member.starts_with(&own_prefix) {
             continue;
@@ -412,12 +436,17 @@ pub(crate) fn capabilities_check(
             offending.insert(name.to_string(), "boundary-runtime");
             continue;
         }
-        let class = std_class(name)
+        let std = std_class(name);
+        let class = std
             .or_else(|| libc_class(name))
             .or_else(|| is_mach_trap(name).then_some("signal"));
+        if class == Some("thread") || is_std_thread_start(name) {
+            starts_threads = true;
+        }
         if let Some(class) = class {
             if !allowed.contains(class) {
                 offending.insert(name.to_string(), class);
+                std_env_read |= std == Some("env");
             }
         }
     }
@@ -446,8 +475,13 @@ pub(crate) fn capabilities_check(
         if total > DETAIL_LIMIT {
             listed.push(format!("+{} more", total - DETAIL_LIMIT));
         }
+        let lead = if starts_threads && std_env_read && allowed.contains("thread") {
+            THREAD_ENV_HINT
+        } else {
+            ""
+        };
         problems.push(format!(
-            "the candidate references capabilities its C unit does not use: {}",
+            "{lead}the candidate references capabilities its C unit does not use: {}",
             listed.join(", ")
         ));
     }
@@ -801,6 +835,72 @@ mod tests {
         let check =
             capabilities_check(bench.runner(), &lib, &aborts, &none, &ProgramFns::default())
                 .expect("runs");
+        assert!(check.passed, "{}", check.detail);
+    }
+
+    /// Real toolchain: a piece allowed to start threads that starts one with
+    /// `std::thread::spawn` is red for the environment read std makes inside
+    /// it, and the detail says so in words before the mangled names; the
+    /// same thread started with a stack size is green. Without the thread
+    /// grant, the words are not said (starting threads is the fault).
+    #[test]
+    fn a_thread_started_without_a_stack_size_is_red_and_says_why() {
+        let bench = ToolBench::new("caps-thread");
+        let threads: BTreeSet<&'static str> = ["thread"].into_iter().collect();
+        let plain = candidate(
+            &bench,
+            "spawn_rs",
+            "pub fn add(a: i32, b: i32) -> i32 {\n    \
+             std::thread::spawn(move || a.wrapping_add(b)).join().unwrap_or(0)\n}\n",
+            FFI,
+        );
+        let lib = bench.build(&plain);
+        let check = capabilities_check(
+            bench.runner(),
+            &lib,
+            &plain,
+            &threads,
+            &ProgramFns::default(),
+        )
+        .expect("runs");
+        assert!(!check.passed, "{}", check.detail);
+        assert!(
+            check.detail.starts_with(THREAD_ENV_HINT),
+            "{}",
+            check.detail
+        );
+        assert!(check.detail.contains("_ZN3std3env"), "{}", check.detail);
+        assert!(check.detail.contains("(env)"), "{}", check.detail);
+        let check = capabilities_check(
+            bench.runner(),
+            &lib,
+            &plain,
+            &BTreeSet::new(),
+            &ProgramFns::default(),
+        )
+        .expect("runs");
+        assert!(!check.passed, "{}", check.detail);
+        assert!(!check.detail.contains(THREAD_ENV_HINT), "{}", check.detail);
+        assert!(check.detail.contains("(thread)"), "{}", check.detail);
+
+        let sized = candidate(
+            &bench,
+            "sized_rs",
+            "pub fn add(a: i32, b: i32) -> i32 {\n    \
+             std::thread::Builder::new()\n        .stack_size(2 * 1024 * 1024)\n        \
+             .spawn(move || a.wrapping_add(b))\n        .map(|h| h.join().unwrap_or(0))\n        \
+             .unwrap_or(0)\n}\n",
+            FFI,
+        );
+        let lib = bench.build(&sized);
+        let check = capabilities_check(
+            bench.runner(),
+            &lib,
+            &sized,
+            &threads,
+            &ProgramFns::default(),
+        )
+        .expect("runs");
         assert!(check.passed, "{}", check.detail);
     }
 

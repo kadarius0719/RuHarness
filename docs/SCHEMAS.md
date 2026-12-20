@@ -152,6 +152,9 @@ uses_variables = ["DEFAULT_MEM_ALLOCATOR"]  # present only when non-empty: varia
 uses_functions = ["_scan_at"]  # present only when non-empty: functions other units define
                           # that the unit's compiled files need and its Rust may not already
                           # call (named through header macros the scan does not see)
+built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C library names
+                          # of a capability class or the memory list that the unit's compiled
+                          # files call and the scan does not see (a call through a macro)
 test_strategy = "..."
 done_criteria = "..."
 
@@ -265,6 +268,26 @@ replaces = ["src/zopfli/katajainen.c"]
   depend on` ("What the Rust may call" below). `driver-build`'s
   passing detail reads `… and <n> C file(s) of the pieces it calls or needs` when a piece
   is linked through `needs`.
+- **What the compiled C calls in C's library that the scan does not see** (`built_calls`,
+  2026-12-19; `planner::keep_built_calls`, run after `keep_needed`): for a unit whose files
+  are all in the map's record, the names its files need that are in a capability class or
+  the memory list (`grants::granted_name`: `grants::CLASSES`, `grants::MEMORY_FNS`; a `$…`
+  variant suffix stripped), that no file of the map defines (the project's own `open` is
+  not the library's), and that the facts do not show one of its files calling (an
+  unresolved ref of the scan's own facts, not the ones the plan moved for functions a
+  header defines). zstd's `pool.c` starts threads and takes memory only through
+  `ZSTD_pthread_create` and `ZSTD_customCalloc`, which the scan does not follow: its
+  `built_calls` are `calloc free pthread_create`; zopfli's `ZOPFLI_APPEND_DATA` macro gives
+  four pieces `malloc`/`realloc`. A call the compiler made counts too (it turns a `malloc`
+  the code then zeroes into `calloc`: zopfli's `u-blocksplitter-deflate-squeeze`). Sorted; none for a unit with a file the
+  map does not hold, or a project with no map; written only when non-empty, so a plan
+  without it keeps its bytes; a change gets a line ("unit <id>: its compiled C calls …,
+  which the scan does not see — what its Rust may use counts them"). On load each entry
+  must be a C name. The grants read it together with the facts (`grants::unit_classes`,
+  `class_calls`, `memory_calls`: a union, so no piece loses a grant), so the judge's
+  `capabilities` check, the refusal before any question (`cannot_move_refusal`: a piece
+  whose compiled C reads the environment stays in C even when the scan never saw it) and
+  the requests read one list.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 
@@ -644,8 +667,8 @@ shadowing forging green — all fixed below).
   affected").
 - **A piece with the memory grant** (version 2 of the grants, DECISIONS 2026-12-15, "The
   memory module, proved by hand": its C takes memory from C's allocator or gives memory
-  back to it — `grants::memory_calls`, the unit's files' unresolved refs, a `$…` suffix
-  stripped, of `malloc calloc realloc free strdup strndup` in that order;
+  back to it — `grants::memory_calls`, the unit's files' unresolved refs and its plan's
+  `built_calls`, a `$…` suffix stripped, of `malloc calloc realloc free strdup strndup` in that order;
   `grants::memory_grant` = any; no capability class of the judge, so `capabilities` never
   refuses them; never the piece holding `main`) has one file more and one `lib.rs` line
   more, both harness-owned and the same text in every such piece: `src/cmem.rs`
@@ -1102,12 +1125,23 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
 - **`capabilities`**: undefined symbols of the candidate crate's OWN archive members
   may not reach the classes `fs env process net os thread time dl syscall mem signal` (std paths
   by legacy mangling; libc names incl. process control: `kill raise ptrace sigaction
-  signal getppid _exit …`) unless the C unit's own unresolved calls use that class;
+  signal getppid _exit …`) unless the C unit's own unresolved calls use that class (or
+  its plan's `built_calls`, *since 2026-12-19*);
   no `asm!`/`global_asm!`/`naked_asm!` anywhere in `src/`. `std::thread::local` is
   exempt (`thread_local!`), and *since 2026-12-16* so is exactly `std::process::abort`, for
   every piece: it ends the process, which any Rust already does by panicking under
   `panic = "abort"`; whether it aborts where the C does is the differential check's
-  business. No candidate member found → fails closed.
+  business. No candidate member found → fails closed. `std::thread::spawn` (and a
+  `Builder` without a stack size) reads `RUST_MIN_STACK` inside std, and that read
+  (`std::env::_var_os`) lands in the candidate's own member, where it cannot be told from
+  the piece's own read: it stays refused. *Since 2026-12-19* a piece granted `thread` is
+  told so before it writes (the request's `[THREADS]` section: the calls that start
+  threads, and to start each with `std::thread::Builder::new().stack_size(N).spawn(…)`,
+  N the C's size or 2 MiB, what plain spawn would use), and when the check fails with a
+  std environment read while the piece starts a thread (a `thread`-class name, or std's
+  `std::sys::…thread` start), the detail leads with the same in words ("it starts a thread
+  with std::thread::spawn … instead (2 MiB when the C sets no size); "), the mangled
+  names after it.
 - **`driver-shape`** (the driver is target-owned or model-written): compiled alone,
   its object defines exactly `main`; its undefined symbols ⊆ unit symbols ∪ the unit's
   exported variables (2026-12-08: the test program may use them as the program's own code

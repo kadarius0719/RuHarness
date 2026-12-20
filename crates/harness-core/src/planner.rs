@@ -186,6 +186,7 @@ fn compute_units_with(
             needs: Vec::new(),
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
+            built_calls: Vec::new(),
             source_hash: hash::file_set_hash(&pairs),
         });
     }
@@ -778,6 +779,56 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built) {
     }
 }
 
+/// What each unit's compiled files call in C's library that the scan does
+/// not see, from the project map ([`built_symbols`]): for a unit whose
+/// files are all in the map, `built_calls` is the names its files need
+/// that are in a capability class or the memory list
+/// ([`crate::grants::granted_name`], a `$…` variant suffix stripped), that
+/// no file of any unit defines (the project's own `open` is not the
+/// library's), and that `facts` do not already show one of its files
+/// calling (an unresolved ref). A call made through a macro (zstd's
+/// `ZSTD_pthread_create`) or a helper a header defines then counts for the
+/// unit's grants as one the scan follows. `facts` are the scan's own, as
+/// the grants read them, not the ones [`placing_header_functions`] moved.
+/// Sorted; a unit with a file the map does not hold gets none.
+pub fn keep_built_calls(units: &mut [ComputedUnit], built: &Built, facts: &Facts) {
+    let defined: BTreeSet<&str> = built
+        .functions
+        .values()
+        .chain(built.variables.values())
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    for unit in units.iter_mut() {
+        let mut needed: BTreeSet<&str> = BTreeSet::new();
+        let mut all_built = !unit.files.is_empty();
+        for f in &unit.files {
+            match built.needed.get(f) {
+                Some(names) => needed.extend(names.iter().map(String::as_str)),
+                None => all_built = false,
+            }
+        }
+        if !all_built {
+            unit.built_calls = Vec::new();
+            continue;
+        }
+        let base = |name: &str| name.split('$').next().unwrap_or(name).to_string();
+        let seen: BTreeSet<String> = facts
+            .refs
+            .iter()
+            .filter(|r| !r.resolved && unit.files.contains(&r.file))
+            .map(|r| base(&r.to))
+            .collect();
+        let calls: BTreeSet<String> = needed
+            .into_iter()
+            .filter(|n| !defined.contains(n) && crate::grants::granted_name(n))
+            .map(base)
+            .filter(|n| !seen.contains(n))
+            .collect();
+        unit.built_calls = calls.into_iter().collect();
+    }
+}
+
 /// Let the build be the authority on a unit's exported variables: for a
 /// unit whose files all compiled ([`built_symbols`]), its `variables` are
 /// the non-function names its files' objects define — the scan's order
@@ -1008,6 +1059,7 @@ mod tests {
             needs: Vec::new(),
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
+            built_calls: Vec::new(),
             source_hash: String::new(),
         }
     }
@@ -1428,6 +1480,67 @@ mod tests {
 
     fn by_id<'u>(units: &'u [ComputedUnit], id: &str) -> &'u ComputedUnit {
         units.iter().find(|u| u.id == id).expect(id)
+    }
+
+    /// What a piece's object calls in C's library through a macro the scan
+    /// does not follow (zstd's pool.c and `ZSTD_pthread_create`) is kept in
+    /// `built_calls`: only names the grants read, never one the facts
+    /// already show, never one a piece of the project defines, `$…` suffix
+    /// stripped; nothing for a piece with a file the map does not hold.
+    #[test]
+    fn library_calls_the_scan_does_not_see_are_kept_from_the_map() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|n| (*n).to_string()).collect()
+        };
+        let built = Built {
+            functions: [
+                ("pool.c".to_string(), set(&["POOL_create"])),
+                ("own.c".to_string(), set(&["open"])),
+            ]
+            .into_iter()
+            .collect(),
+            variables: BTreeMap::new(),
+            needed: [
+                (
+                    "pool.c".to_string(),
+                    set(&[
+                        "pthread_create",
+                        "pthread_join",
+                        "calloc",
+                        "free",
+                        "memcpy",
+                        "open",
+                        "fopen$DARWIN_EXTSN",
+                    ]),
+                ),
+                ("own.c".to_string(), set(&[])),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let facts = Facts {
+            frontend: "t".into(),
+            refs: vec![crate::facts::RefRecord {
+                from: "POOL_create".into(),
+                file: "pool.c".into(),
+                to: "free".into(),
+                refkind: "call".into(),
+                resolved: false,
+            }],
+            ..Facts::default()
+        };
+        let mut units = vec![
+            unit(&["pool.c"], &["POOL_create"]),
+            ComputedUnit {
+                id: "u-unmapped".into(),
+                ..unit(&["pool.c", "gone.c"], &[])
+            },
+        ];
+        keep_built_calls(&mut units, &built, &facts);
+        // Not `free` (the facts show it), `memcpy` or `pthread_join` (no
+        // grant reads them), nor `open` (the project's own).
+        assert_eq!(units[0].built_calls, ["calloc", "fopen", "pthread_create"]);
+        assert!(units[1].built_calls.is_empty());
     }
 
     /// The variable cycle merges nothing: `a.c` and `b.c` stay two pieces,

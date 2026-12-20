@@ -119,6 +119,19 @@ pub struct Unit {
     /// empty.
     #[serde(default)]
     pub uses_functions: Vec<String>,
+    /// The C library names the unit's compiled files need (the project
+    /// map's undefined names, no piece defining them) that are in a
+    /// capability class or in the memory list
+    /// ([`crate::grants::CLASSES`], [`crate::grants::MEMORY_FNS`]) and that
+    /// the facts do not show its files calling: what its C calls through a
+    /// macro or a header helper the scan does not follow (zstd's pool.c
+    /// starts threads through `ZSTD_pthread_create`)
+    /// ([`crate::planner::keep_built_calls`]). The grants read them together
+    /// with the facts ([`crate::grants::unit_classes`]), so the judge, the
+    /// refusal before a question and the requests read one list. Sorted;
+    /// absent when empty.
+    #[serde(default)]
+    pub built_calls: Vec<String>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -304,6 +317,14 @@ impl Plan {
                 if !is_c_identifier(name) {
                     return Err(Error::InvalidPlan(format!(
                         "unit `{}`: uses_functions entry {:?} is not a C name",
+                        u.id, name
+                    )));
+                }
+            }
+            for name in &u.built_calls {
+                if !is_c_identifier(name) {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: built_calls entry {:?} is not a C name",
                         u.id, name
                     )));
                 }
@@ -551,6 +572,10 @@ pub struct ComputedUnit {
     /// that its `depends_on` closure does not make callable, sorted
     /// ([`crate::planner::keep_needed`]).
     pub uses_functions: Vec<String>,
+    /// The C library names in a capability class or the memory list that
+    /// its compiled files need and the facts do not show, sorted
+    /// ([`crate::planner::keep_built_calls`]).
+    pub built_calls: Vec<String>,
     /// File-set hash of files + transitive includes.
     pub source_hash: String,
 }
@@ -712,6 +737,7 @@ fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<S
         ("needs", &cu.needs),
         ("uses_variables", &cu.uses_variables),
         ("uses_functions", &cu.uses_functions),
+        ("built_calls", &cu.built_calls),
     ] {
         let before: Vec<String> = t
             .get(key)
@@ -749,6 +775,13 @@ fn needs_change_words(id: &str, key: &str, now: &[String]) -> String {
         ("uses_variables", true) => {
             format!("unit {id}: its C no longer uses a variable of another piece")
         }
+        ("built_calls", false) => format!(
+            "unit {id}: its compiled C calls {names}, which the scan does not see — what its \
+             Rust may use counts them"
+        ),
+        ("built_calls", true) => format!(
+            "unit {id}: its compiled C no longer calls a library function the scan does not see"
+        ),
         (_, false) => format!(
             "unit {id}: its C uses function(s) of other pieces through its headers ({names}) — \
              its Rust may call them"
@@ -1114,6 +1147,7 @@ mod tests {
             needs: Vec::new(),
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
+            built_calls: Vec::new(),
             source_hash: "blake3:00".into(),
         };
         let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
@@ -1176,6 +1210,7 @@ mod tests {
             needs: Vec::new(),
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
+            built_calls: Vec::new(),
             source_hash: "blake3:00".into(),
         };
         let other = ComputedUnit {
@@ -1249,6 +1284,68 @@ mod tests {
         );
         let err = Plan::parse(path, &bad).expect_err("refused").to_string();
         assert!(err.contains("uses_functions entry"), "{err}");
+    }
+
+    /// `built_calls` (what a piece's compiled C calls that the scan does not
+    /// see): absent from an old plan, which reads and is written back byte
+    /// for byte; written when found, with a change line in words; gone again
+    /// when empty. An entry that is not a C name never loads.
+    #[test]
+    fn built_calls_come_and_go_and_an_old_plan_keeps_its_bytes() {
+        let path = Path::new("plan.toml");
+        let mut cu = ComputedUnit {
+            id: "u-pool".into(),
+            files: vec!["pool.c".into()],
+            symbols: vec!["POOL_create".into()],
+            interface: vec!["POOL_ctx* POOL_create(size_t n)".into()],
+            not_built: Vec::new(),
+            build_only: Vec::new(),
+            link_names: BTreeMap::new(),
+            variables: Vec::new(),
+            variable_interface: Vec::new(),
+            depends_on: Vec::new(),
+            needs: Vec::new(),
+            uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
+            built_calls: Vec::new(),
+            source_hash: "blake3:00".into(),
+        };
+        let (old, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
+        assert!(!old.contains("built_calls"), "{old}");
+        assert!(Plan::parse(path, &old).unwrap().units[0]
+            .built_calls
+            .is_empty());
+        let (same, said) = reconcile_to_string(path, Some(&old), "t", &[cu.clone()]).unwrap();
+        assert_eq!(same, old);
+        assert!(said.is_empty(), "{said:?}");
+        cu.built_calls = vec!["calloc".into(), "pthread_create".into()];
+        let (text, said) = reconcile_to_string(path, Some(&old), "t", &[cu.clone()]).unwrap();
+        assert_eq!(
+            said,
+            ["unit u-pool: its compiled C calls calloc, pthread_create, which the scan does not \
+              see — what its Rust may use counts them"]
+        );
+        assert!(
+            text.contains("built_calls = [\"calloc\", \"pthread_create\"]"),
+            "{text}"
+        );
+        assert_eq!(
+            Plan::parse(path, &text).unwrap().units[0].built_calls,
+            ["calloc", "pthread_create"]
+        );
+        let (again, said) = reconcile_to_string(path, Some(&text), "t", &[cu.clone()]).unwrap();
+        assert_eq!(again, text);
+        assert!(said.is_empty(), "{said:?}");
+        let bad = text.replace("\"calloc\"", "\"call oc\"");
+        let err = Plan::parse(path, &bad).expect_err("refused").to_string();
+        assert!(err.contains("built_calls entry"), "{err}");
+        cu.built_calls.clear();
+        let (back, said) = reconcile_to_string(path, Some(&text), "t", &[cu]).unwrap();
+        assert_eq!(
+            said,
+            ["unit u-pool: its compiled C no longer calls a library function the scan does not see"]
+        );
+        assert_eq!(back, old);
     }
 
     /// The words of a rename, for the change line and the piece card.

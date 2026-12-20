@@ -6,7 +6,8 @@
 //! §R2 "Capability parity"): a class of std module and C library entry
 //! points that a translated function may only reach when its C unit does.
 //! [`unit_classes`] is that list for one unit, a pure function of the facts
-//! (its files' unresolved call refs) and the plan entry.
+//! (its files' unresolved call refs) and the plan entry (its `built_calls`:
+//! what its compiled files call that the scan does not see).
 //!
 //! On top of it, version 1 of the grants:
 //! - the **file grant** ([`file_grant`]): a unit whose C opens files (the
@@ -275,20 +276,42 @@ pub fn libc_class(name: &str) -> Option<&'static str> {
         .map(|c| c.name)
 }
 
+/// The names outside the project the unit's C calls, a `$…` variant suffix
+/// stripped: its files' unresolved refs in the facts, and the library names
+/// its compiled files need that the scan does not see (the plan's
+/// `built_calls`, [`crate::planner::keep_built_calls`]). The one list
+/// [`unit_classes`], [`class_calls`] and [`memory_calls`] read, so a call
+/// made through a macro counts as much as one the scan follows. May repeat
+/// a name.
+fn unit_library_names<'a>(facts: &'a Facts, unit: &'a Unit) -> impl Iterator<Item = &'a str> {
+    let base = |name: &'a str| name.split('$').next().unwrap_or(name);
+    facts
+        .refs
+        .iter()
+        .filter(|r| !r.resolved && unit.files.contains(&r.file))
+        .map(move |r| base(&r.to))
+        .chain(unit.built_calls.iter().map(move |n| base(n)))
+}
+
+/// Whether a C library name is one the grants read: in a capability class
+/// ([`CLASSES`]) or in the memory list ([`MEMORY_FNS`]), after stripping a
+/// `$…` variant suffix. What the plan's `built_calls` keeps.
+pub fn granted_name(name: &str) -> bool {
+    let base = name.split('$').next().unwrap_or(name);
+    libc_class(base).is_some() || MEMORY_FNS.contains(&base)
+}
+
 /// The capability classes the C unit itself uses: its files' unresolved
-/// call refs mapped through [`CLASSES`]. Using any of fs/process/net also
+/// call refs, and the plan's `built_calls`, mapped through [`CLASSES`]
+/// ([`unit_library_names`]). Using any of fs/process/net also
 /// admits `os` (the `std::os::unix::…` extension traits those need). A unit
 /// opted into the boundary check (`[unit.oracle] boundary = true`) is never
 /// granted `mem` or `signal`, whatever its C uses: the guard pages and the
 /// runtime's fault handler are the check (docs/ORACLE-HARDENING.md §B.8).
 pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
     let mut out = BTreeSet::new();
-    for r in facts
-        .refs
-        .iter()
-        .filter(|r| !r.resolved && unit.files.contains(&r.file))
-    {
-        if let Some(class) = libc_class(&r.to) {
+    for name in unit_library_names(facts, unit) {
+        if let Some(class) = libc_class(name) {
             out.insert(class);
         }
     }
@@ -302,23 +325,18 @@ pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
     out
 }
 
-/// The C library names of class `class` that the unit's C calls (the refs
+/// The C library names of class `class` that the unit's C calls (the names
 /// [`unit_classes`] reads), in the class's own order in [`CLASSES`] — a
 /// harness-chosen order, whatever the facts hold — each once.
 pub fn class_calls(facts: &Facts, unit: &Unit, class: &str) -> Vec<&'static str> {
     let Some(c) = CLASSES.iter().find(|c| c.name == class) else {
         return Vec::new();
     };
+    let called: BTreeSet<&str> = unit_library_names(facts, unit).collect();
     c.libc
         .iter()
         .copied()
-        .filter(|name| {
-            facts.refs.iter().any(|r| {
-                !r.resolved
-                    && unit.files.contains(&r.file)
-                    && r.to.split('$').next().unwrap_or(&r.to) == *name
-            })
-        })
+        .filter(|name| called.contains(name))
         .collect()
 }
 
@@ -334,20 +352,16 @@ pub fn file_grant(facts: &Facts, unit: &Unit) -> bool {
 /// judge ([`CLASSES`]): the judge never refuses them.
 pub const MEMORY_FNS: [&str; 6] = ["malloc", "calloc", "realloc", "free", "strdup", "strndup"];
 
-/// The names of [`MEMORY_FNS`] the unit's C uses, read from the facts as
-/// [`class_calls`] reads its class (the unit's files' unresolved refs, a
-/// `$…` suffix stripped), in that constant's order, each once.
+/// The names of [`MEMORY_FNS`] the unit's C uses, read as [`class_calls`]
+/// reads its class (the unit's files' unresolved refs and its plan's
+/// `built_calls`, a `$…` suffix stripped), in that constant's order, each
+/// once.
 pub fn memory_calls(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
+    let called: BTreeSet<&str> = unit_library_names(facts, unit).collect();
     MEMORY_FNS
         .iter()
         .copied()
-        .filter(|name| {
-            facts.refs.iter().any(|r| {
-                !r.resolved
-                    && unit.files.contains(&r.file)
-                    && r.to.split('$').next().unwrap_or(&r.to) == *name
-            })
-        })
+        .filter(|name| called.contains(name))
         .collect()
 }
 
@@ -539,6 +553,37 @@ mod tests {
             &facts(vec![call("src/u.c", "fwrite", false)]),
             &u
         ));
+    }
+
+    /// A call the scan does not see (one made through a macro, kept in the
+    /// plan's `built_calls`) counts for every grant as one the facts show:
+    /// the classes, the names a refusal gives, and the memory grant.
+    #[test]
+    fn the_plans_built_calls_count_with_the_facts() {
+        let none = facts(Vec::new());
+        let pool = unit("built_calls = [\"calloc\", \"free\", \"pthread_create\"]");
+        assert_eq!(
+            unit_classes(&none, &pool).into_iter().collect::<Vec<_>>(),
+            ["thread"]
+        );
+        assert_eq!(class_calls(&none, &pool, "thread"), ["pthread_create"]);
+        assert_eq!(memory_calls(&none, &pool), ["calloc", "free"]);
+        assert!(memory_grant(&none, &pool));
+        // With the facts: one list, each name once.
+        let both = facts(vec![call("src/u.c", "free", false)]);
+        assert_eq!(memory_calls(&both, &pool), ["calloc", "free"]);
+        // A class that cannot be granted, seen only by the build, refuses.
+        let cli = unit("built_calls = [\"getenv\"]");
+        assert_eq!(cannot_grant(&none, &cli), ["env"]);
+        assert_eq!(
+            cannot_move_refusal(&none, &cli).as_deref(),
+            Some(
+                "u-x stays in C for now: its C reads or sets the environment (getenv), which \
+                 the harness cannot yet move — nothing else is affected"
+            )
+        );
+        assert!(granted_name("pthread_create") && granted_name("realloc$DARWIN_EXTSN"));
+        assert!(!granted_name("memcpy") && !granted_name("pthread_join"));
     }
 
     #[test]

@@ -755,6 +755,29 @@ fn asked_with_rust_allocator_rule(user: &str) -> bool {
     asked_with_cmem(user) && user.contains(&format!("\n{RUST_ALLOCATOR_RULE}\n"))
 }
 
+/// The body of the `[THREADS]` section — present ONLY for a unit whose C
+/// starts threads (the `thread` class), so every other unit's prompt is
+/// byte for byte what it was. `std::thread::spawn`, and a `Builder` without
+/// a stack size, read the environment (`RUST_MIN_STACK`) inside the
+/// standard library, in the candidate's own object, where the capabilities
+/// check cannot tell it from the piece's own read and refuses it; 2 MiB is
+/// what plain spawn would have used.
+const THREADS_PARAGRAPH: &str = "\
+Start each thread with std::thread::Builder::new().stack_size(N).spawn(…) (or .spawn_scoped(…) \
+for a scoped thread), with N the stack size the C sets, or 2 * 1024 * 1024 (2 MiB) when it sets \
+none. Never use std::thread::spawn, thread::scope's spawn, or a Builder without a stack size: \
+they read an environment variable inside the standard library, and the harness refuses a \
+candidate that reads the environment when its C does not.";
+
+/// The `[THREADS]` section of a unit whose C starts threads: the calls found
+/// (in the harness's order) and how its Rust starts them.
+fn threads_section(thread_calls: &[&str]) -> String {
+    format!(
+        "\n[THREADS]\nThis unit's C starts threads: {}. {THREADS_PARAGRAPH}\n",
+        thread_calls.join(", ")
+    )
+}
+
 /// The fixed body of the `[STREAMS]` section — present ONLY for a unit whose
 /// C calls a C stream-reading function ([`STDIO_STREAM_READ_FNS`], each named
 /// here in that constant's order), so every other unit's prompt is byte for
@@ -1198,6 +1221,7 @@ pub fn run_migration(
             memory: &memory_calls,
             reads: &reads,
             tables: &tables,
+            threads: &harness_core::grants::class_calls(facts, unit, "thread"),
             program: program.as_ref().map(|p| p.root.as_str()),
         },
         target.tool.as_deref(),
@@ -2554,6 +2578,10 @@ struct OtherCode<'a> {
     /// ([`crate::trajectory::carried_tables_of`]): non-empty for a unit that
     /// gets `[TABLES]`.
     tables: &'a [harness_scan::CarriedTable],
+    /// The unit's C calls that start threads (the `thread` class,
+    /// [`harness_core::grants::class_calls`]): non-empty for a unit that
+    /// gets `[THREADS]`.
+    threads: &'a [&'static str],
     /// The program crate's root, for the piece holding `main`: it gets
     /// `[PROGRAM]` instead of `[ORACLE]`, `[STDOUT]`, `[FILES]` and
     /// `[STREAMS]`. `None` for every other piece.
@@ -2565,7 +2593,8 @@ struct OtherCode<'a> {
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
 /// grant), `[MEMORY]` (only when it calls C's allocator: the memory grant),
 /// `[STREAMS]` (only when it reads a C stdio stream it is handed),
-/// `[TABLES]` (only when its C has tables the harness carries),
+/// `[TABLES]` (only when its C has tables the harness carries), `[THREADS]`
+/// (only when its C starts threads),
 /// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
 /// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
@@ -2590,6 +2619,7 @@ fn pinned_sections(
         memory,
         reads,
         tables,
+        threads,
         program,
     } = other;
     let mut out = unit_section(unit, unit_source);
@@ -2658,6 +2688,9 @@ fn pinned_sections(
     }
     if !tables.is_empty() {
         out.push_str(&tables_section(tables));
+    }
+    if !threads.is_empty() {
+        out.push_str(&threads_section(threads));
     }
     if !callees.is_empty() {
         out.push_str(&callees_section(
@@ -7870,6 +7903,39 @@ int add(int a, int b) { return a + b; }\n";
 
     const USES: &str = "needs = [\"u-data\", \"u-scan\"]\nuses_variables = [\"shared\"]\n\
                         uses_functions = [\"scan_at\"]\n";
+
+    /// A unit whose C starts threads — here only through a macro the scan
+    /// does not follow, so only its plan's `built_calls` say so — is told
+    /// how its Rust starts them (a `Builder` with a stack size, never plain
+    /// `std::thread::spawn`, which reads the environment inside std); the
+    /// rest of its request is byte for byte the same unit's without it.
+    #[test]
+    fn a_unit_whose_c_starts_threads_is_told_how_to_start_them() {
+        let fx = user_fixture("threads", "built_calls = [\"pthread_create\"]\n");
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let user = seen.borrow()[0].user.clone();
+        let threads = section(&user, "THREADS").to_string();
+        assert_eq!(
+            threads,
+            format!("This unit's C starts threads: pthread_create. {THREADS_PARAGRAPH}\n")
+        );
+        assert!(
+            THREADS_PARAGRAPH.contains("std::thread::Builder::new().stack_size(N).spawn(…)")
+                && THREADS_PARAGRAPH.contains("2 MiB")
+                && THREADS_PARAGRAPH.contains("Never use std::thread::spawn"),
+            "{THREADS_PARAGRAPH}"
+        );
+        let plain = user_fixture("threads-none", "");
+        let (provider, seen_plain) = scripted("anthropic", false, vec![good()]);
+        run_with(&plain, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        let before = seen_plain.borrow()[0].user.clone();
+        assert!(!before.contains("[THREADS]"), "{before}");
+        assert_eq!(
+            user.replacen(&format!("\n[THREADS]\n{threads}"), "", 1),
+            before
+        );
+    }
 
     /// docs/BEYOND-LEAVES-DESIGN.md, "a piece's Rust may name what its C
     /// names": a unit with `uses_functions` and `uses_variables` is told

@@ -156,3 +156,96 @@ fn functions_the_compiler_made_are_found_and_planned_under_their_built_names() {
     );
     assert!(block.build_only.is_empty() && block.not_built.is_empty());
 }
+
+/// C library calls the scan does not see because a macro makes them (zstd's
+/// pool.c and `ZSTD_pthread_create`, 2026-12-19), end to end through a real
+/// `project map`: `plan` records them in the piece's `built_calls`, the
+/// piece's grants count them, and a piece whose compiled C reads the
+/// environment that way is refused before any request, in the one line.
+#[test]
+fn library_calls_a_macro_makes_count_for_what_a_piece_may_use() {
+    let dir = std::env::temp_dir().join(format!(
+        "harness-cli-built-calls-{}-{}",
+        std::process::id(),
+        harness_core::hash::random_hex(4)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tmp = Tmp(dir.canonicalize().unwrap());
+    let root = &tmp.0;
+    put(
+        root,
+        "src/pool.c",
+        "#include <pthread.h>\n#include <stdlib.h>\n\
+         #define POOL_start pthread_create\n#define POOL_take calloc\n\
+         static void *work(void *p) { return p; }\n\
+         int pool_run(int n)\n{\n    pthread_t t;\n    int *v = POOL_take(1, sizeof *v);\n    \
+         if (!v || POOL_start(&t, NULL, work, v) != 0) {\n        return -1;\n    }\n    \
+         pthread_join(t, NULL);\n    *v = n;\n    n = *v;\n    free(v);\n    return n;\n}\n",
+    );
+    put(
+        root,
+        "src/conf.c",
+        "#include <stdlib.h>\n#define CONF_read getenv\n\
+         int conf_level(void)\n{\n    const char *s = CONF_read(\"LEVEL\");\n    \
+         return s ? atoi(s) : 0;\n}\n",
+    );
+    put(
+        root,
+        "migration/tools/l-lib/harness.toml",
+        "schema_version = 1\n[target]\nname = \"l-lib\"\nsource_dir = \"src\"\n",
+    );
+    let target = root.to_str().unwrap();
+    let map = harness(&["project", "map", "--target", target]);
+    assert_eq!(map.code, 0, "{}{}", map.stdout, map.stderr);
+    let tool = ["--target", target, "--tool", "l-lib"];
+    let run = |cmd: &[&str]| {
+        let mut args = cmd.to_vec();
+        args.extend(tool);
+        harness(&args)
+    };
+    let scan = run(&["scan"]);
+    assert_eq!(scan.code, 0, "{}{}", scan.stdout, scan.stderr);
+    let plan = run(&["plan"]);
+    assert_eq!(plan.code, 0, "{}{}", plan.stdout, plan.stderr);
+    let ledger = root.join("migration/tools/l-lib");
+    let plan_doc = harness_core::plan::Plan::load(&ledger.join("plan.toml")).unwrap();
+    let facts = harness_core::facts::Facts::load(&ledger.join("facts.jsonl")).unwrap();
+    let unit = |id: &str| {
+        plan_doc
+            .units
+            .iter()
+            .find(|u| u.id == id)
+            .unwrap_or_else(|| panic!("{id} in {plan_doc:?}"))
+    };
+    // `free` the scan sees; `calloc` and `pthread_create` only the build.
+    let pool = unit("u-pool");
+    assert_eq!(pool.built_calls, ["calloc", "pthread_create"]);
+    let classes: Vec<&str> = harness_core::grants::unit_classes(&facts, pool)
+        .into_iter()
+        .collect();
+    assert_eq!(classes, ["thread"]);
+    assert_eq!(
+        harness_core::grants::memory_calls(&facts, pool),
+        ["calloc", "free"]
+    );
+    assert_eq!(unit("u-conf").built_calls, ["getenv"]);
+    let refused = run(&[
+        "gen-driver",
+        "u-conf",
+        "--provider",
+        "external",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_ne!(refused.code, 0, "{}{}", refused.stdout, refused.stderr);
+    assert!(
+        refused.stderr.contains(
+            "u-conf stays in C for now: its C reads or sets the environment (getenv), which the \
+             harness cannot yet move — nothing else is affected"
+        ),
+        "{}{}",
+        refused.stdout,
+        refused.stderr
+    );
+    assert!(!ledger.join("units/u-conf/driver-traces").exists());
+}
