@@ -407,6 +407,7 @@ fn check_inner(
         },
         differences: Vec::new(),
         named: None,
+        plan_pieces: ic::plan_pieces(target),
     };
     match mixed {
         Ok(()) => report.programs.mixed = Some(harness_core::hash::file_hash(&m_bin)?),

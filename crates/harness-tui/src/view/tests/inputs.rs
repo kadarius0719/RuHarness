@@ -86,6 +86,7 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
         },
         differences: Vec::new(),
         named: None,
+        plan_pieces: None,
     };
     f(&mut r);
     let path = ic::report_path(&harness_core::ledger::Ledger::new(&app.config.target));

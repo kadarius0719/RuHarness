@@ -528,6 +528,10 @@ pub struct Report {
     pub differences: Vec<Difference>,
     /// The pieces behind the first difference; `None` when nothing differed.
     pub named: Option<Named>,
+    /// How many pieces the plan holds when it ran ([`plan_pieces`]); absent
+    /// in a report written before it was recorded (2026-12-19).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_pieces: Option<usize>,
 }
 
 impl Report {
@@ -590,6 +594,12 @@ pub fn pieces_now(ctx: &crate::config::TargetContext) -> Vec<(String, String)> {
                 .map(|dir| (u.id.clone(), crate::deps::rust_digest(ctx, &dir)))
         })
         .collect()
+}
+
+/// How many pieces the plan holds; `None` when it cannot be read.
+pub fn plan_pieces(ctx: &crate::config::TargetContext) -> Option<usize> {
+    let plan = crate::Plan::load(&Ledger::of(ctx).plan_path()).ok()?;
+    Some(plan.units.len())
 }
 
 /// The report's state against the pieces in Rust now (`pieces_now`:
@@ -783,6 +793,21 @@ pub fn one_output_remark(report: &Report) -> Option<String> {
     ))
 }
 
+/// The program compared, in words, when not every piece of the plan is in
+/// Rust: "the program as it stands (N of M pieces in Rust)". `None` for a
+/// finished program, or a report that does not say how many pieces the
+/// plan holds.
+fn partly_rust(report: &Report) -> Option<String> {
+    let total = report.plan_pieces?;
+    let rust = report.pieces.iter().filter(|p| p.in_use == "rust").count();
+    (rust < total).then(|| {
+        format!(
+            "the program as it stands ({rust} of {} in Rust)",
+            count(total as u64, "piece", "pieces")
+        )
+    })
+}
+
 /// The one summary line, last of the command's output.
 pub fn summary_line(report: &Report) -> String {
     if let Some(words) = &report.mixed_link {
@@ -818,16 +843,21 @@ pub fn summary_line(report: &Report) -> String {
             format!(" ({})", notes.join("; "))
         };
         let verb = if c.identical == 0 && c.runs > 0 {
-            "no run could be compared"
+            "no run could be compared".to_string()
+        } else if let Some(partly) = partly_rust(report) {
+            format!("{partly} and the all-C program agree on every one")
         } else {
-            "the Rust program and the C program agree on every one"
+            "the Rust program and the C program agree on every one".to_string()
         };
         return format!("inputs check: {runs}: {verb}{tail}");
     }
     let mut line = format!(
-        "inputs check: {} of {} differ.",
+        "inputs check: {} of {} differ{}.",
         thousands(c.different),
-        count(c.runs, "run", "runs")
+        count(c.runs, "run", "runs"),
+        partly_rust(report)
+            .map(|partly| format!(" between {partly} and the all-C program"))
+            .unwrap_or_default()
     );
     if let Some(first) = report.differences.first() {
         line.push_str(&format!(" First: {}.", difference_words(report, first)));
@@ -911,6 +941,7 @@ mod tests {
             },
             differences: Vec::new(),
             named: None,
+            plan_pieces: None,
         }
     }
 
@@ -1184,6 +1215,7 @@ mod tests {
             counts: Counts::default(),
             differences: Vec::new(),
             named: None,
+            plan_pieces: None,
         }
     }
 
@@ -1324,6 +1356,54 @@ mod tests {
             "inputs check: the program with its Rust pieces does not link, so nothing was run: \
              Undefined symbols: _x"
         );
+    }
+
+    /// zstd (2026-12-19): with 3 of 30 pieces in Rust the check said "the
+    /// Rust program and the C program agree", as for a finished program. When
+    /// not every piece of the plan is in Rust it names what it compared, with
+    /// the count; a finished program's words stay, and so do a report's that
+    /// does not say how many pieces the plan holds.
+    #[test]
+    fn a_program_partly_in_rust_is_named_as_it_stands() {
+        let mut r = report(&[("u-xml", "blake3:1"), ("u-io", "blake3:2")]);
+        r.counts = Counts {
+            inputs_run: 10,
+            runs: 20,
+            identical: 20,
+            ..Counts::default()
+        };
+        r.shapes = vec![Shape {
+            args: vec!["{input}".into()],
+            stdout: "pipe".into(),
+            from: vec![],
+            one_output: None,
+        }];
+        let finished = "inputs check: 20 runs (10 inputs, 1 way): the Rust program and the C \
+                        program agree on every one";
+        assert_eq!(summary_line(&r), finished);
+        r.plan_pieces = Some(2);
+        assert_eq!(summary_line(&r), finished);
+        r.plan_pieces = Some(30);
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 20 runs (10 inputs, 1 way): the program as it stands (2 of 30 pieces \
+             in Rust) and the all-C program agree on every one"
+        );
+        // A piece whose Rust did not build is counted as C.
+        r.pieces[1].in_use = "c".into();
+        assert!(summary_line(&r).contains("(1 of 30 pieces in Rust)"));
+        r.counts.different = 2;
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 2 of 20 runs differ between the program as it stands (1 of 30 pieces \
+             in Rust) and the all-C program."
+        );
+        // Recorded only when given.
+        let text = String::from_utf8(r.to_bytes().unwrap()).unwrap();
+        assert!(text.contains("\"plan_pieces\": 30"), "{text}");
+        r.plan_pieces = None;
+        let text = String::from_utf8(r.to_bytes().unwrap()).unwrap();
+        assert!(!text.contains("plan_pieces"), "{text}");
     }
 
     #[test]

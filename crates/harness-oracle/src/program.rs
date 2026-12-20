@@ -579,6 +579,7 @@ fn real_inputs(ctx: &RealInputs<'_>) -> Result<Check, Error> {
         counts,
         differences: kept.into_values().collect(),
         named: None,
+        plan_pieces: None,
     };
     Ok(Check {
         name: REAL_INPUTS_CHECK.into(),
@@ -662,6 +663,7 @@ mod tests {
             },
             differences,
             named: None,
+            plan_pieces: None,
         }
     }
 
