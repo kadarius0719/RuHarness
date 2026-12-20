@@ -19,8 +19,8 @@ use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
 use harness_core::driver::{
-    draw_order, evaluate_mutation, DriverValidation, DriverValidationInputs, MutantOutcome,
-    MutationStats, DRAW_BUDGET_FACTOR,
+    draw_order, evaluate_mutation, uncaught_functions, DrawnOn, DriverValidation,
+    DriverValidationInputs, MutantOutcome, MutationStats, DRAW_BUDGET_FACTOR, FUNCTION_DRAW_BUDGET,
 };
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
@@ -1426,6 +1426,81 @@ impl Ctx<'_> {
         // Those that changed the compiled code, linked with the test
         // program and run, each in its own run folder; what they share is
         // read only.
+        let trials = Trials {
+            jobs,
+            confined: &confined,
+            confined_alone: &confined_alone,
+            driver_obj,
+            pinned,
+            originals: &originals,
+            dep_objects: &dep_objects,
+        };
+        watch.part(&format!("run the trial changes, {jobs} at a time"));
+        let outcomes = self.run_built(&order, 0, built, &trials, &mut |again| {
+            if again {
+                watch.part("the time-outs again, alone");
+            }
+        })?;
+        let results: Vec<_> = order.into_iter().zip(outcomes).collect();
+
+        // A function the main draw left with two or more counted and none
+        // caught is drawn on in its own remaining places, in the same fixed
+        // order, until one is caught, they run out, or the budget is
+        // reached; the counts above stay the main draw's.
+        let uncaught = uncaught_functions(&results, &self.unit.symbols);
+        let mut drawn_on = Vec::new();
+        if !uncaught.is_empty() {
+            watch.part(&format!(
+                "draw on where no bug was caught, {jobs} at a time"
+            ));
+        }
+        let tried: std::collections::BTreeSet<String> =
+            results.iter().map(|(m, _)| m.order_key()).collect();
+        // Each function's tries get their own `dv/mut-N/`, after the main
+        // draw's, numbered the same whatever `jobs` is.
+        let mut next_index = results.len();
+        for function in uncaught {
+            let mut own: Vec<harness_core::driver::Mutant> = all
+                .iter()
+                .filter(|m| m.function == function)
+                .cloned()
+                .collect();
+            own.sort_by_key(harness_core::driver::Mutant::order_key);
+            own.dedup_by_key(|m| m.order_key());
+            let places = u32::try_from(own.len()).unwrap_or(u32::MAX);
+            own.retain(|m| !tried.contains(&m.order_key()));
+            let order = compiled_first(
+                &own,
+                std::slice::from_ref(&function),
+                max,
+                FUNCTION_DRAW_BUDGET,
+                |file, line| kept.get(file).is_some_and(|l| !l.contains(&line)),
+            );
+            let first_index = next_index;
+            next_index += order.len();
+            let results = self.draw_on(&order, first_index, &trials)?;
+            drawn_on.push(DrawnOn {
+                function,
+                places,
+                results,
+            });
+        }
+        evaluate_mutation(sites, &results, &drawn_on, &self.unit.symbols, policy)
+    }
+
+    /// The outcomes of `built`, the trial changes `order[..built.len()]`
+    /// (in `dv/mut-<first_index + i>/`): those that changed the compiled
+    /// code linked with the test program and run, `jobs` at a time; a run
+    /// among others that ran out of time is run again alone ([`settle`],
+    /// `again(true)` said first).
+    fn run_built(
+        &self,
+        order: &[harness_core::driver::Mutant],
+        first_index: usize,
+        built: Vec<Build>,
+        trials: &Trials<'_>,
+        again: &mut dyn FnMut(bool),
+    ) -> Result<Vec<MutantOutcome>, Error> {
         let to_run: Vec<(usize, &PathBuf)> = built
             .iter()
             .enumerate()
@@ -1434,42 +1509,67 @@ impl Ctx<'_> {
                 Build::Done(_) => None,
             })
             .collect();
-        watch.part(&format!("run the trial changes, {jobs} at a time"));
-        let trials = pool(to_run.len(), jobs, &|k| {
-            let (index, obj) = to_run[k];
+        let ran = pool(to_run.len(), trials.jobs, &|k| {
+            let (i, obj) = to_run[k];
             self.run_mutant(
-                index,
-                &order[index],
+                first_index + i,
+                &order[i],
                 obj,
-                driver_obj,
-                pinned,
-                &confined,
-                &originals,
-                &dep_objects,
+                trials.driver_obj,
+                trials.pinned,
+                trials.confined,
+                trials.originals,
+                trials.dep_objects,
             )
         })?;
-        if jobs > 1 && trials.iter().any(|t| matches!(t, Trial::TimedOut(_))) {
-            watch.part("the time-outs again, alone");
-        }
-        let mut ran = settle(trials, jobs, |bin| {
-            let run = confined_alone.run_driver(bin)?;
-            Ok(match judge_run(run, pinned, bin) {
+        again(trials.jobs > 1 && ran.iter().any(|t| matches!(t, Trial::TimedOut(_))));
+        let mut ran = settle(ran, trials.jobs, |bin| {
+            let run = trials.confined_alone.run_driver(bin)?;
+            Ok(match judge_run(run, trials.pinned, bin) {
                 Trial::Done(outcome) => outcome,
                 Trial::TimedOut(_) => MutantOutcome::Killed,
             })
         })?
         .into_iter();
-        let mut results = Vec::with_capacity(built.len());
-        for (mutant, b) in order.into_iter().zip(built) {
-            let outcome = match b {
-                Build::Done(outcome) => outcome,
+        built
+            .into_iter()
+            .map(|b| match b {
+                Build::Done(outcome) => Ok(outcome),
                 Build::Object(_) => ran.next().ok_or_else(|| {
                     Error::Invariant("internal: a trial change was never run".to_string())
-                })?,
-            };
-            results.push((mutant, outcome));
+                }),
+            })
+            .collect()
+    }
+
+    /// One function's own draw: `order` (its remaining places, at most
+    /// [`FUNCTION_DRAW_BUDGET`]) built, compared and run `jobs` at a time,
+    /// in rounds of `jobs`, until one is caught; what a round tried past
+    /// that one is left out, so what is tried is the same whatever `jobs`
+    /// is. Trial change `i` lives in `dv/mut-<first_index + i>/`.
+    fn draw_on(
+        &self,
+        order: &[harness_core::driver::Mutant],
+        first_index: usize,
+        trials: &Trials<'_>,
+    ) -> Result<Vec<(harness_core::driver::Mutant, MutantOutcome)>, Error> {
+        let mut out = Vec::new();
+        while out.len() < order.len() {
+            let start = out.len();
+            let round = &order[start..order.len().min(start + trials.jobs.max(1))];
+            let built = pool(round.len(), trials.jobs, &|i| {
+                self.build_mutant(first_index + start + i, &round[i], trials.originals)
+            })?;
+            let outcomes =
+                self.run_built(round, first_index + start, built, trials, &mut |_| {})?;
+            for (mutant, outcome) in round.iter().zip(outcomes) {
+                out.push((mutant.clone(), outcome));
+                if outcome == MutantOutcome::Killed {
+                    return Ok(out);
+                }
+            }
         }
-        evaluate_mutation(sites, &results, &self.unit.symbols, policy)
+        Ok(out)
     }
 
     /// Build trial change `index` (`mutant`) in `dv/mut-<index>/` and
@@ -1739,6 +1839,25 @@ struct Original {
     /// then gets it too, its `__FILE__` the original's. An older compiler
     /// without the flag compiles every copy as before.
     maps_file: bool,
+}
+
+/// What every run of a trial change shares: how many at a time, where they
+/// run (among others, and alone), and what each is linked with.
+struct Trials<'a> {
+    /// How many are built and run at a time.
+    jobs: usize,
+    /// A run among others ([`settle`]).
+    confined: &'a Confinement<'a>,
+    /// A run alone.
+    confined_alone: &'a Confinement<'a>,
+    /// The test program's object.
+    driver_obj: &'a Path,
+    /// What the test program printed and left on the original C.
+    pinned: &'a DriverRun,
+    /// The unit's files, each compiled once.
+    originals: &'a [Original],
+    /// The pieces it calls or needs, and the stdout file, compiled once.
+    dep_objects: &'a [PathBuf],
 }
 
 /// What building one trial change gave.

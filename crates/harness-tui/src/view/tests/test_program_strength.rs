@@ -63,6 +63,7 @@ fn stats(killed: u32, compiled: u32, survivors: Vec<Survivor>) -> MutationStats 
         equivalent: 0,
         killed,
         survivors,
+        drawn_on: Vec::new(),
     }
 }
 
@@ -208,6 +209,7 @@ fn the_card_says_when_the_strength_could_not_be_measured() {
         equivalent: 0,
         killed: 0,
         survivors: vec![],
+        drawn_on: Vec::new(),
     };
     let line = strength_words(&none).unwrap();
     assert_eq!(
@@ -227,6 +229,7 @@ fn the_card_says_when_the_strength_could_not_be_measured() {
         equivalent: 3,
         killed: 0,
         survivors: vec![],
+        drawn_on: Vec::new(),
     };
     let line = strength_words(&same).unwrap();
     assert_eq!(

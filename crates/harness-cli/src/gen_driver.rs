@@ -801,6 +801,7 @@ mod tests {
                 equivalent: 0,
                 killed: 0,
                 survivors: Vec::new(),
+                drawn_on: Vec::new(),
             });
             v
         };

@@ -5,7 +5,7 @@
 mod common;
 
 use common::{write, TempDir};
-use harness_core::driver::DriverValidation;
+use harness_core::driver::{DriverValidation, FunctionDrawn};
 use harness_core::facts::FileRecord;
 use harness_core::{Facts, TargetContext, Unit};
 use harness_oracle::{
@@ -962,4 +962,260 @@ fn bugs_are_planted_in_if_code_and_a_dropped_branch_is_thrown_out() {
             !copy.contains("return x - y; }") || !copy.contains("return x << 1; }");
         assert_eq!(changed_dropped, i >= 10, "mut-{i}:\n{copy}");
     }
+}
+
+/// A unit like zstd's fse_compress.c (the run of 2026-12-19): four
+/// symbols, and `unit_wrap`, a wrapper like FSE_writeNCount, whose two
+/// paths give the same answer (`fill`'s `safe` changes its code, never its
+/// answer), so a bug in its test or its flag cannot be caught by any test,
+/// and still changes the compiled code (`fill` is never inlined). With 16
+/// planted bugs a draw, the main draw puts exactly two in it, both of that
+/// kind, as zstd's (line 26: `<` made `<=`, the flag 0 made 1). `wrap_end`
+/// ends it.
+fn wrapper_unit(wrap_end: &str) -> String {
+    format!(
+        "#include \"unit.h\"\n\
+         static const int weights[4] = {{30, 50, 70, 110}};\n\
+         static __attribute__((noinline)) int fill(int x, int safe) {{\n\
+           if (safe) {{ volatile int checked = x; (void)checked; }}\n\
+           return x * 3 + 7;\n\
+         }}\n\
+         int unit_score(int x, int y) {{\n\
+           int acc = 0;\n\
+           for (int i = 0; i < 4; i++) {{\n\
+             if (x > i && y != 0) acc += weights[i] * x;\n\
+             else acc -= (y << 1) ^ i;\n\
+           }}\n\
+           return acc % 1000;\n\
+         }}\n\
+         int unit_twice(int x) {{ return x * 2 + 1; }}\n\
+         int unit_big(int a, int b) {{\n\
+           int r = 0;\n\
+           r += (a + 1) * (b - 2) + 3;\n\
+           r += (a - 4) * (b + 5) - 7;\n\
+           r ^= (a << 2) | (b >> 1);\n\
+           r += a > b ? a - b : b - a;\n\
+           r -= (a & 6) + (b | 9) * 11;\n\
+           return r;\n\
+         }}\n\
+         int unit_wrap(int x) {{\n\
+           if (x < 100) return fill(x, 0);\n\
+         {wrap_end}"
+    )
+}
+
+/// The wrapper's last line with a place a test can catch: `^ 0`, drawn
+/// third in it (`^` made `&`).
+const WRAP_CATCHABLE: &str = "  return fill(x, 1) ^ 0;\n}\n";
+/// The wrapper's last line with no place at all: every one of its six
+/// places cannot be caught.
+const WRAP_UNCATCHABLE: &str = "  return fill(x, 1);\n}\n";
+
+/// Prints what every function gives, the wrapper on both sides of its
+/// bound; `big` is the lines for `unit_big`.
+fn wrapper_driver(big: &str) -> String {
+    format!(
+        "#include <stdio.h>\n#include \"unit.h\"\n\
+         int main(void) {{\n\
+           for (int x = 0; x <= 20; x++)\n\
+             for (int y = 0; y <= 20; y++)\n\
+               printf(\"%d %d %d\\n\", x, y, unit_score(x, y));\n\
+           for (int x = -5; x <= 40; x++) printf(\"twice %d %d\\n\", x, unit_twice(x));\n\
+           {big}\n\
+           for (int x = 90; x <= 110; x++) printf(\"wrap %d %d\\n\", x, unit_wrap(x));\n\
+           return 0;\n\
+         }}\n"
+    )
+}
+
+/// `unit_big` tested over a square.
+const BIG_TESTED: &str = "for (int a = 0; a <= 20; a++)\n\
+    for (int b = 0; b <= 20; b++) printf(\"big %d %d %d\\n\", a, b, unit_big(a, b));";
+/// `unit_big` called and its answer never looked at.
+const BIG_UNTESTED: &str = "printf(\"big called\\n\");\n  (void)unit_big(1, 2);";
+
+/// The wrapper unit's target: [`score_target`]'s, 16 planted bugs a draw.
+fn wrapper_target(root: &Path, wrap_end: &str) -> (TargetContext, Unit) {
+    let (target, _) = score_target_with(root, "\n[driver]\nmax_mutants = 16\n");
+    write(
+        &root.join("src/score/unit.h"),
+        "int unit_score(int x, int y);\nint unit_twice(int x);\n\
+         int unit_big(int a, int b);\nint unit_wrap(int x);\n",
+    );
+    write(&root.join("src/score/unit.c"), &wrapper_unit(wrap_end));
+    let unit: Unit = toml::from_str(
+        "id = \"u-score\"\nstatus = \"pending\"\nfiles = [\"src/score/unit.c\"]\n\
+         symbols = [\"unit_score\", \"unit_twice\", \"unit_big\", \"unit_wrap\"]\n",
+    )
+    .expect("unit parses");
+    (target, unit)
+}
+
+/// The record of `driver` on the wrapper unit with one trial change at a
+/// time, and the same bytes with four at a time.
+fn wrapper_record(
+    tag: &str,
+    wrap_end: &str,
+    driver: &str,
+) -> (DriverValidation, harness_core::timings::RunTimes) {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = wrapper_target(tmp.path(), wrap_end);
+    let (one, v, times) = stored_under(
+        tmp.path(),
+        &target,
+        &unit,
+        driver,
+        seam(1, TEN_SECONDS, TEN_SECONDS),
+    );
+    eprintln!("{}\n{:?}", describe(&v), v.mutation);
+    let (four, v4, _) = stored_under(
+        tmp.path(),
+        &target,
+        &unit,
+        driver,
+        seam(4, TEN_SECONDS, TEN_SECONDS),
+    );
+    assert_eq!(one, four, "{}", describe(&v4));
+    (v, times)
+}
+
+/// The zstd run of 2026-12-19: u-fse_compress was refused for ever because
+/// the only two planted bugs drawn in FSE_writeNCount cannot be caught.
+/// The wrapper here is the same: the main draw's two bugs in it are missed,
+/// so the draw goes on in its own places, and the third, `^` made `&`, is
+/// caught: the test program passes. The main draw's counts are as they
+/// were; the one more try is recorded apart and said in one clause. The
+/// same with one and four at a time.
+#[test]
+fn a_wrapper_whose_drawn_bugs_cannot_be_caught_is_covered_by_drawing_on() {
+    let (v, times) = wrapper_record(
+        "dv-wrap-drawn-on",
+        WRAP_CATCHABLE,
+        &wrapper_driver(BIG_TESTED),
+    );
+    assert!(v.green, "{}", describe(&v));
+    let m = v.mutation.as_ref().expect("mutation ran");
+    assert_eq!((m.sites, m.compiled), (83, 16), "{m:?}");
+    let missed_in_wrap: Vec<(u32, &str)> = m
+        .survivors
+        .iter()
+        .filter(|s| s.function == "unit_wrap")
+        .map(|s| (s.line, s.operator.as_str()))
+        .collect();
+    assert_eq!(
+        missed_in_wrap,
+        [(26, "literal"), (26, "relational")],
+        "{m:?}"
+    );
+    assert_eq!(
+        m.drawn_on,
+        [FunctionDrawn {
+            function: "unit_wrap".into(),
+            places: 8,
+            tried: 1,
+            equivalent: 0,
+            compiled: 1,
+            killed: 1,
+        }]
+    );
+    let detail = &v.checks.last().unwrap().detail;
+    assert!(
+        detail.ends_with("; caught one in unit_wrap after trying 1 more of its places"),
+        "{detail}"
+    );
+    assert!(
+        detail.starts_with(&format!("caught {} of 16 planted bugs", m.killed)),
+        "{detail}"
+    );
+    assert_eq!(
+        mutation_parts(&times),
+        [
+            "compile the original C once",
+            "build the trial changes, 1 at a time",
+            "run the trial changes, 1 at a time",
+            "draw on where no bug was caught, 1 at a time"
+        ]
+    );
+}
+
+/// The same wrapper with no place a test can catch: every one of its six
+/// places is tried and it is still refused, the line saying so, its missed
+/// bugs named first.
+#[test]
+fn a_wrapper_whose_every_place_cannot_be_caught_is_still_refused() {
+    let (v, _) = wrapper_record(
+        "dv-wrap-all-tried",
+        WRAP_UNCATCHABLE,
+        &wrapper_driver(BIG_TESTED),
+    );
+    assert!(!v.green, "{}", describe(&v));
+    let m = v.mutation.as_ref().expect("mutation ran");
+    assert_eq!(
+        m.drawn_on,
+        [FunctionDrawn {
+            function: "unit_wrap".into(),
+            places: 6,
+            tried: 4,
+            equivalent: 0,
+            compiled: 4,
+            killed: 0,
+        }]
+    );
+    let check = v.checks.last().unwrap();
+    assert_eq!(check.name, "mutation");
+    assert!(
+        check.detail.contains(
+            "; no planted bug was caught in: unit_wrap (all 6 of its places tried: 6 missed); \
+             missed: line 26 in unit_wrap: "
+        ),
+        "{}",
+        check.detail
+    );
+    assert_eq!(
+        check.detail.matches(" in unit_wrap: ").count(),
+        6,
+        "{}",
+        check.detail
+    );
+}
+
+/// A function whose answer the test program never looks at: drawing on
+/// stops at the budget, and it is refused, the line saying how far the
+/// draw looked; the wrapper is covered as before.
+#[test]
+fn a_function_never_tested_is_still_refused_after_the_budget() {
+    let (v, _) = wrapper_record(
+        "dv-wrap-untested",
+        WRAP_CATCHABLE,
+        &wrapper_driver(BIG_UNTESTED),
+    );
+    assert!(!v.green, "{}", describe(&v));
+    let m = v.mutation.as_ref().expect("mutation ran");
+    let big = m
+        .drawn_on
+        .iter()
+        .find(|d| d.function == "unit_big")
+        .expect("drawn on in unit_big");
+    assert_eq!(
+        (big.places, big.tried, big.killed),
+        (41, harness_core::driver::FUNCTION_DRAW_BUDGET as u32, 0),
+        "{m:?}"
+    );
+    let detail = &v.checks.last().unwrap().detail;
+    assert!(
+        detail.contains("; caught one in unit_wrap after trying 1 more of its places"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("; no planted bug was caught in: unit_big (")
+            && detail.contains(" of its 41 places tried: "),
+        "{detail}"
+    );
+    // The function's own missed bugs are named first.
+    let first_missed = detail
+        .split("; missed: ")
+        .nth(1)
+        .and_then(|rest| rest.split("; ").next())
+        .unwrap_or_default();
+    assert!(first_missed.contains(" in unit_big: "), "{detail}");
 }

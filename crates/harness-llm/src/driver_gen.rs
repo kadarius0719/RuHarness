@@ -1088,6 +1088,7 @@ return 0;\n}\n";
                     operator: "relational".into(),
                 })
                 .collect(),
+            drawn_on: Vec::new(),
         }
     }
 

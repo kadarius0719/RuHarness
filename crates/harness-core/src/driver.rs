@@ -51,6 +51,24 @@ pub const DRIVER_RULES: u32 = 4;
 /// that count, inside the budget.
 pub const DRAW_BUDGET_FACTOR: usize = 4;
 
+/// How many more planted bugs one function may be given, beyond the main
+/// draw, when that draw left it with two or more counted and none caught
+/// ([`uncaught_functions`]): its remaining places are tried in the draw's
+/// fixed order until one is caught, they run out, or this many have been
+/// tried. Why: the zstd run of 2026-12-19 refused every test program of
+/// u-fse_compress because the only two bugs the draw put in the wrapper
+/// FSE_writeNCount could not be caught by any test (a `<` made `<=` at a
+/// bound where both paths write the same bytes, and a flag 1 made 2). A
+/// function a test program does check is caught within a few more tries,
+/// so the budget is spent in full only on one it does not: at the zstd
+/// rate of up to two in three thrown out, 16 tries still give about five
+/// more that count, seven or more in all with none caught. The cost is
+/// [`DRAW_BUDGET_FACTOR`]'s figures: one build takes 0.2 to 0.9 s on most
+/// of zstd's files and 3 s on its largest, so 16 are about 3 to 15 s on a
+/// common piece and under a minute on the largest, a few at a time, per
+/// function left uncaught; the minutes a validation takes carry that.
+pub const FUNCTION_DRAW_BUDGET: usize = 16;
+
 /// [`MAX_DRIVER_RUN_SECS`] as a literal, so a request's fixed text states
 /// the same number (`concat!`) without a second copy of it.
 #[macro_export]
@@ -173,12 +191,7 @@ impl Mutant {
     /// scope` for a table outside any function), the file named first when
     /// `with_file`.
     pub fn place_words(&self, with_file: bool) -> String {
-        let name: String = self
-            .function
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .take(64)
-            .collect();
+        let name = safe_name(&self.function);
         let place = if name.is_empty() {
             format!("line {} at file scope", self.line)
         } else {
@@ -332,6 +345,72 @@ pub struct MutationStats {
     pub killed: u32,
     /// Compiled mutants that survived, sorted (file, line, operator).
     pub survivors: Vec<Survivor>,
+    /// The functions drawn on after the main draw ([`DrawnOn`]), in the
+    /// order of the unit's symbols, each with what its extra tries came
+    /// to; only one where something more was tried. Apart from every
+    /// count above, which is the main draw's alone (absent in records
+    /// written before 2026-12-19, and whenever nothing was drawn on).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawn_on: Vec<FunctionDrawn>,
+}
+
+/// What drawing on inside one function came to, as recorded
+/// ([`MutationStats::drawn_on`]): its extra tries only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionDrawn {
+    /// The function (a unit symbol).
+    pub function: String,
+    /// The places a bug could go in its body, in all.
+    pub places: u32,
+    /// The extra planted bugs tried in it, built in the draw's order.
+    pub tried: u32,
+    /// Of those, the ones that compiled to the original's code (thrown out).
+    pub equivalent: u32,
+    /// Of those, the ones that counted (compiled, not thrown out).
+    pub compiled: u32,
+    /// Of those, the ones caught: 0, or 1 (the draw stops at the first).
+    pub killed: u32,
+}
+
+/// A function drawn on after the main draw, as the oracle hands it to
+/// [`evaluate_mutation`]: its places in all, and each extra planted bug
+/// tried in it with what it came to, in the order tried (the draw stops
+/// at the first caught).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawnOn {
+    /// The function (a unit symbol [`uncaught_functions`] named).
+    pub function: String,
+    /// The places a bug could go in its body, in all.
+    pub places: u32,
+    /// The extra planted bugs tried, with their outcomes.
+    pub results: Vec<(Mutant, MutantOutcome)>,
+}
+
+/// Whether a planted bug counted: it compiled and changed the code.
+fn counts(outcome: MutantOutcome) -> bool {
+    !matches!(
+        outcome,
+        MutantOutcome::NotCompiled | MutantOutcome::Equivalent
+    )
+}
+
+/// The unit symbols (in their order) that `results`, the main draw, gave
+/// two or more counted planted bugs in their own body and none caught:
+/// the rule refuses such a function, so the oracle draws on in it first
+/// ([`FUNCTION_DRAW_BUDGET`]).
+pub fn uncaught_functions(results: &[(Mutant, MutantOutcome)], symbols: &[String]) -> Vec<String> {
+    symbols
+        .iter()
+        .filter(|symbol| {
+            let own: Vec<MutantOutcome> = results
+                .iter()
+                .filter(|(m, o)| &m.function == *symbol && counts(*o))
+                .map(|(_, o)| *o)
+                .collect();
+            own.len() >= 2 && !own.contains(&MutantOutcome::Killed)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Apply the mutation gate (docs/SCHEMAS.md "M4 additions") to `results`,
@@ -344,16 +423,22 @@ pub struct MutationStats {
 /// - `compiled ≥ 10` → `killed * 1000 ≥ min_kill_permille * compiled`;
 /// - `1 ≤ compiled < 10` → `killed ≥ compiled − 1`;
 /// - and every unit symbol with ≥ 2 compiled mutants in its own body has ≥ 1
-///   kill.
+///   kill, in the main draw or in the function's own draw after it
+///   (`drawn_on`, [`uncaught_functions`]).
+///
+/// Every count is the main draw's; what `drawn_on` tried is recorded apart
+/// ([`MutationStats::drawn_on`]). The line says, for a function covered
+/// only by drawing on, how many more were tried; for one still not
+/// covered, how far the draw looked in it.
 pub fn evaluate_mutation(
     sites: u32,
     results: &[(Mutant, MutantOutcome)],
+    drawn_on: &[DrawnOn],
     symbols: &[String],
     policy: &DriverPolicy,
 ) -> Result<(MutationStats, Check), Error> {
     let sampled = u32::try_from(results.len()).unwrap_or(u32::MAX);
-    let counted =
-        |o: &MutantOutcome| !matches!(o, MutantOutcome::NotCompiled | MutantOutcome::Equivalent);
+    let counted = |o: &MutantOutcome| counts(*o);
     let equivalent = u32::try_from(
         results
             .iter()
@@ -394,6 +479,9 @@ pub fn evaluate_mutation(
             operator: m.operator.clone(),
         })
         .collect();
+    let count = |results: &[(Mutant, MutantOutcome)], f: &dyn Fn(MutantOutcome) -> bool| {
+        u32::try_from(results.iter().filter(|(_, o)| f(*o)).count()).unwrap_or(u32::MAX)
+    };
     let stats = MutationStats {
         sites,
         sampled,
@@ -401,6 +489,18 @@ pub fn evaluate_mutation(
         equivalent,
         killed,
         survivors,
+        drawn_on: drawn_on
+            .iter()
+            .filter(|d| !d.results.is_empty())
+            .map(|d| FunctionDrawn {
+                function: d.function.clone(),
+                places: d.places,
+                tried: count(&d.results, &|_| true),
+                equivalent: count(&d.results, &|o| o == MutantOutcome::Equivalent),
+                compiled: count(&d.results, &counts),
+                killed: count(&d.results, &|o| o == MutantOutcome::Killed),
+            })
+            .collect(),
     };
     if sites == 0 {
         return Ok((
@@ -438,15 +538,17 @@ pub fn evaluate_mutation(
     } else {
         killed + 1 >= compiled
     };
-    let mut unkilled_symbols: Vec<&str> = Vec::new();
-    for symbol in symbols {
-        let own: Vec<&MutantOutcome> = results
-            .iter()
-            .filter(|(m, o)| &m.function == symbol && counted(o))
-            .map(|(_, o)| o)
-            .collect();
-        if own.len() >= 2 && !own.iter().any(|o| **o == MutantOutcome::Killed) {
-            unkilled_symbols.push(symbol);
+    // A function the main draw left uncaught is covered when its own draw
+    // caught one; otherwise it is refused, with how far the draw looked.
+    let mut covered_after: Vec<(&str, usize)> = Vec::new();
+    let mut unkilled_symbols: Vec<(String, Option<&DrawnOn>)> = Vec::new();
+    for symbol in uncaught_functions(results, symbols) {
+        let own = drawn_on.iter().find(|d| d.function == symbol);
+        match own {
+            Some(d) if d.results.iter().any(|(_, o)| *o == MutantOutcome::Killed) => {
+                covered_after.push((d.function.as_str(), d.results.len()));
+            }
+            _ => unkilled_symbols.push((symbol, own)),
         }
     }
     let not_built = sampled.saturating_sub(compiled).saturating_sub(equivalent);
@@ -456,15 +558,51 @@ pub fn evaluate_mutation(
         tried_words(sites, sampled, equivalent, not_built, compiled)
     );
     detail.push_str(&rule_words(compiled, policy.min_kill_permille));
+    for (function, more) in &covered_after {
+        detail.push_str(&format!(
+            "; caught one in {} after trying {more} more of its places",
+            safe_name(function)
+        ));
+    }
     if !unkilled_symbols.is_empty() {
+        let named: Vec<String> = unkilled_symbols
+            .iter()
+            .map(|(symbol, own)| match own {
+                Some(d) => format!("{} ({})", safe_name(symbol), looked_words(results, d)),
+                None => safe_name(symbol),
+            })
+            .collect();
         detail.push_str(&format!(
             "; no planted bug was caught in: {}",
-            unkilled_symbols.join(", ")
+            named.join(", ")
         ));
     }
     let passed = ratio_ok && unkilled_symbols.is_empty();
-    if !passed && !missed.is_empty() {
-        detail.push_str(&missed_words(&missed));
+    if !passed {
+        // The uncovered functions' missed bugs first, their own draw's
+        // with the main draw's, then the main draw's others.
+        let uncovered = |m: &Mutant| unkilled_symbols.iter().any(|(s, _)| *s == m.function);
+        let mut first: Vec<&Mutant> = missed.iter().copied().filter(|m| uncovered(m)).collect();
+        first.extend(
+            unkilled_symbols
+                .iter()
+                .filter_map(|(_, own)| *own)
+                .flat_map(|d| d.results.iter())
+                .filter(|(_, o)| *o == MutantOutcome::Survived)
+                .map(|(m, _)| m),
+        );
+        first.sort_by(|a, b| {
+            (&a.file, a.line, &a.operator, &a.function).cmp(&(
+                &b.file,
+                b.line,
+                &b.operator,
+                &b.function,
+            ))
+        });
+        first.extend(missed.iter().copied().filter(|m| !uncovered(m)));
+        if !first.is_empty() {
+            detail.push_str(&missed_words(&first));
+        }
     }
     Ok((
         stats,
@@ -494,6 +632,53 @@ fn missed_words(missed: &[&Mutant]) -> String {
         words.push_str(&format!("; and {more} more"));
     }
     words
+}
+
+/// A function's name as a line shows it: its identifier characters only,
+/// at most 64.
+fn safe_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(64)
+        .collect()
+}
+
+/// How far the draw looked in a function still not covered, its main
+/// draw's tries and its own (`own`) together: `all 5 of its places tried:
+/// 2 compiled to the same code as the original, 3 missed`, or `12 of its
+/// 40 places tried: …` when the budget stopped it.
+fn looked_words(results: &[(Mutant, MutantOutcome)], own: &DrawnOn) -> String {
+    let tried: Vec<MutantOutcome> = results
+        .iter()
+        .filter(|(m, _)| m.function == own.function)
+        .chain(own.results.iter())
+        .map(|(_, o)| *o)
+        .collect();
+    let n = |want: MutantOutcome| u32::try_from(tried.iter().filter(|o| **o == want).count());
+    let (same, not_built, missed) = (
+        n(MutantOutcome::Equivalent).unwrap_or(u32::MAX),
+        n(MutantOutcome::NotCompiled).unwrap_or(u32::MAX),
+        n(MutantOutcome::Survived).unwrap_or(u32::MAX),
+    );
+    let count = u32::try_from(tried.len()).unwrap_or(u32::MAX);
+    let how_many = if count >= own.places {
+        format!("all {} of its", own.places)
+    } else {
+        format!("{count} of its {}", own.places)
+    };
+    let mut parts = Vec::new();
+    if same > 0 {
+        parts.push(format!("{same} compiled to the same code as the original"));
+    }
+    if not_built > 0 {
+        parts.push(format!("{not_built} did not build"));
+    }
+    parts.push(format!("{missed} missed"));
+    format!(
+        "{how_many} {} tried: {}",
+        plural(own.places, "place", "places"),
+        parts.join(", ")
+    )
 }
 
 /// `one` for 1, else `many`.
@@ -778,6 +963,7 @@ mod tests {
             equivalent: 18,
             killed: 5,
             survivors: Vec::new(),
+            drawn_on: Vec::new(),
         };
         let record = |toolchain: &[&str], mutation: Option<MutationStats>| {
             DriverValidation::new(
@@ -897,13 +1083,13 @@ mod tests {
     #[test]
     fn gate_ratio_rule_and_small_n_rule() {
         let sym = vec!["f".to_string()];
-        let (_, c) = evaluate_mutation(30, &results(6, 4, 3), &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(30, &results(6, 4, 3), &[], &sym, &POLICY).unwrap();
         assert!(c.passed, "6/10 meets 0.6: {}", c.detail);
-        let (_, c) = evaluate_mutation(30, &results(5, 5, 0), &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(30, &results(5, 5, 0), &[], &sym, &POLICY).unwrap();
         assert!(!c.passed, "5/10 < 0.6");
-        let (_, c) = evaluate_mutation(3, &results(2, 1, 0), &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(3, &results(2, 1, 0), &[], &sym, &POLICY).unwrap();
         assert!(c.passed, "small n tolerates one equivalent mutant");
-        let (_, c) = evaluate_mutation(3, &results(1, 2, 0), &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(3, &results(1, 2, 0), &[], &sym, &POLICY).unwrap();
         assert!(!c.passed);
     }
 
@@ -913,7 +1099,7 @@ mod tests {
         let mut r = results(12, 0, 0);
         r.push((m("g", 300, "arith"), MutantOutcome::Survived));
         r.push((m("g", 301, "arith"), MutantOutcome::Survived));
-        let (stats, c) = evaluate_mutation(40, &r, &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(40, &r, &[], &sym, &POLICY).unwrap();
         assert!(!c.passed, "{}", c.detail);
         assert!(
             c.detail
@@ -931,13 +1117,13 @@ mod tests {
         let mut r = results(2, 0, 0);
         r.push((m("f", 400, "signedness"), MutantOutcome::Equivalent));
         r.push((m("f", 401, "cast-delete"), MutantOutcome::Equivalent));
-        let (stats, c) = evaluate_mutation(4, &r, &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(4, &r, &[], &sym, &POLICY).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert_eq!((stats.compiled, stats.equivalent, stats.killed), (2, 2, 2));
         assert!(stats.survivors.is_empty());
         // All compiled mutants equivalent: not measured, not a harness error.
         let all_eq = vec![(m("f", 1, "arith"), MutantOutcome::Equivalent)];
-        let (_, c) = evaluate_mutation(1, &all_eq, &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(1, &all_eq, &[], &sym, &POLICY).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert_eq!(
             c.detail,
@@ -1026,7 +1212,7 @@ mod tests {
             planted("src/a.c", 100, "g", "relational", "<", "<="),
             MutantOutcome::Survived,
         ));
-        let (_, c) = evaluate_mutation(40, &r, &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &r, &[], &sym, &POLICY).unwrap();
         assert!(!c.passed);
         assert!(
             c.detail.ends_with(
@@ -1045,7 +1231,7 @@ mod tests {
             planted("src/a.c", 9, "f", "not-delete", "!", ""),
             MutantOutcome::Survived,
         ));
-        let (_, c) = evaluate_mutation(40, &two, &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &two, &[], &sym, &POLICY).unwrap();
         assert!(
             c.detail.ends_with(
                 "; missed: src/a.c line 9 in f: a `!` removed; src/b.c line 7 in g: `*` made `/`"
@@ -1061,7 +1247,7 @@ mod tests {
                 MutantOutcome::Survived,
             ));
         }
-        let (_, c) = evaluate_mutation(40, &many, &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &many, &[], &sym, &POLICY).unwrap();
         assert_eq!(c.detail.matches(": the number 1 made 2").count(), 8);
         assert!(c.detail.ends_with("; and 2 more"), "{}", c.detail);
         // A pass: no list.
@@ -1070,20 +1256,20 @@ mod tests {
             planted("src/a.c", 5, "f", "literal", "8", "9"),
             MutantOutcome::Survived,
         ));
-        let (_, c) = evaluate_mutation(40, &pass, &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &pass, &[], &sym, &POLICY).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert!(!c.detail.contains("missed"), "{}", c.detail);
     }
 
     #[test]
     fn zero_sites_passes_flagged_and_zero_compiled_is_harness_error() {
-        let (_, c) = evaluate_mutation(0, &[], &[], &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(0, &[], &[], &[], &POLICY).unwrap();
         assert!(c.passed);
         assert_eq!(
             c.detail,
             "not measured: its C has no place a bug could be planted"
         );
-        assert!(evaluate_mutation(5, &results(0, 0, 5), &[], &POLICY).is_err());
+        assert!(evaluate_mutation(5, &results(0, 0, 5), &[], &[], &POLICY).is_err());
     }
 
     /// The zstd run of 2026-12-19: u-zstd_preSplit was judged on 6 of 181
@@ -1097,7 +1283,7 @@ mod tests {
         for i in 0..16 {
             r.push((m("f", 500 + i, "cast-delete"), MutantOutcome::Equivalent));
         }
-        let (stats, c) = evaluate_mutation(181, &r, &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(181, &r, &[], &sym, &POLICY).unwrap();
         assert_eq!(
             (stats.sampled, stats.compiled, stats.equivalent),
             (24, 6, 16)
@@ -1110,14 +1296,14 @@ mod tests {
              asks at least 5 (all but one, as fewer than 10 counted); missed: line 1 in f: `+` \
              made `-`; line 1 in f: `+` made `-`"
         );
-        let (_, c) = evaluate_mutation(30, &results(15, 9, 0), &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(30, &results(15, 9, 0), &[], &sym, &POLICY).unwrap();
         assert!(c.passed);
         assert_eq!(
             c.detail,
             "caught 15 of 24 planted bugs — 30 places a bug could go, 24 tried, all counted; \
              the rule asks at least 15 (600 in 1000)"
         );
-        let (_, c) = evaluate_mutation(30, &results(13, 10, 0), &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(30, &results(13, 10, 0), &[], &sym, &POLICY).unwrap();
         assert!(!c.passed, "13 of 23 is under 600 in 1000: {}", c.detail);
         assert!(
             c.detail
@@ -1148,5 +1334,201 @@ mod tests {
         assert_eq!(draw_order(&rev, &symbols, 24, 1000), order);
         assert_eq!(draw_order(&all, &symbols, 24, 30), order[..30]);
         assert!(draw_order(&all, &symbols, 24, 0).is_empty());
+    }
+
+    /// The zstd run of 2026-12-19, u-fse_compress: 20 of 24 caught, the
+    /// two bugs drawn in the wrapper `w` (FSE_writeNCount) cannot be caught.
+    fn wrapper_main_draw() -> Vec<(Mutant, MutantOutcome)> {
+        let mut r = results(20, 0, 0);
+        r.push((
+            planted("src/a.c", 10, "f", "arith", "+", "-"),
+            MutantOutcome::Survived,
+        ));
+        r.push((
+            planted("src/a.c", 11, "f", "arith", "+", "-"),
+            MutantOutcome::Survived,
+        ));
+        r.push((
+            planted("src/a.c", 336, "w", "relational", "<", "<="),
+            MutantOutcome::Survived,
+        ));
+        r.push((
+            planted("src/a.c", 339, "w", "literal", "1", "2"),
+            MutantOutcome::Survived,
+        ));
+        r
+    }
+
+    /// The functions the rule would refuse after the main draw: two or
+    /// more counted in their own body, none caught; thrown-out and unbuilt
+    /// bugs do not count, a symbol with one counted is not named.
+    #[test]
+    fn the_functions_to_draw_on_are_those_with_two_counted_and_none_caught() {
+        let sym = vec!["f".to_string(), "w".to_string(), "g".to_string()];
+        assert_eq!(uncaught_functions(&wrapper_main_draw(), &sym), ["w"]);
+        let mut r = results(3, 0, 0);
+        r.push((m("w", 50, "arith"), MutantOutcome::Survived));
+        r.push((m("w", 51, "arith"), MutantOutcome::Equivalent));
+        r.push((m("w", 52, "arith"), MutantOutcome::NotCompiled));
+        r.push((m("g", 60, "arith"), MutantOutcome::Survived));
+        r.push((m("g", 61, "arith"), MutantOutcome::Killed));
+        assert!(uncaught_functions(&r, &sym).is_empty());
+        r.push((m("w", 53, "arith"), MutantOutcome::Survived));
+        assert_eq!(uncaught_functions(&r, &sym), ["w"]);
+    }
+
+    /// Drawing on in the wrapper catches one: it passes, the line says so
+    /// in one clause, the counts stay the main draw's and the extra tries
+    /// are recorded apart.
+    #[test]
+    fn a_function_caught_by_drawing_on_passes_and_its_tries_are_kept_apart() {
+        let sym = vec!["f".to_string(), "w".to_string()];
+        let main = wrapper_main_draw();
+        let (before, c) = evaluate_mutation(695, &main, &[], &sym, &POLICY).unwrap();
+        assert!(!c.passed, "{}", c.detail);
+        let drawn = DrawnOn {
+            function: "w".into(),
+            places: 9,
+            results: vec![
+                (m("w", 70, "arith"), MutantOutcome::Equivalent),
+                (m("w", 71, "arith"), MutantOutcome::Survived),
+                (m("w", 72, "arith"), MutantOutcome::Killed),
+            ],
+        };
+        let (stats, c) = evaluate_mutation(695, &main, &[drawn], &sym, &POLICY).unwrap();
+        assert!(c.passed, "{}", c.detail);
+        assert_eq!(
+            c.detail,
+            "caught 20 of 24 planted bugs — 695 places a bug could go, 24 tried, all counted; \
+             the rule asks at least 15 (600 in 1000); caught one in w after trying 3 more of \
+             its places"
+        );
+        assert_eq!(
+            stats.drawn_on,
+            [FunctionDrawn {
+                function: "w".into(),
+                places: 9,
+                tried: 3,
+                equivalent: 1,
+                compiled: 2,
+                killed: 1,
+            }]
+        );
+        assert_eq!(
+            MutationStats {
+                drawn_on: Vec::new(),
+                ..stats
+            },
+            before,
+            "every other count is the main draw's"
+        );
+    }
+
+    /// Every place of the wrapper tried and none caught: still refused,
+    /// the line says how far the draw looked, and the wrapper's missed
+    /// bugs, its own draw's among them, are named first.
+    #[test]
+    fn a_function_whose_every_place_was_tried_says_so() {
+        let sym = vec!["f".to_string(), "w".to_string()];
+        let drawn = DrawnOn {
+            function: "w".into(),
+            places: 5,
+            results: vec![
+                (
+                    planted("src/a.c", 337, "w", "arith", "+", "-"),
+                    MutantOutcome::Survived,
+                ),
+                (m("w", 80, "cast-delete"), MutantOutcome::Equivalent),
+                (m("w", 81, "cast-delete"), MutantOutcome::Equivalent),
+            ],
+        };
+        let (stats, c) =
+            evaluate_mutation(695, &wrapper_main_draw(), &[drawn], &sym, &POLICY).unwrap();
+        assert!(!c.passed);
+        assert_eq!(
+            c.detail,
+            "caught 20 of 24 planted bugs — 695 places a bug could go, 24 tried, all counted; \
+             the rule asks at least 15 (600 in 1000); no planted bug was caught in: w (all 5 of \
+             its places tried: 2 compiled to the same code as the original, 3 missed); missed: \
+             line 336 in w: `<` made `<=`; line 337 in w: `+` made `-`; line 339 in w: the \
+             number 1 made 2; line 10 in f: `+` made `-`; line 11 in f: `+` made `-`"
+        );
+        assert_eq!(stats.drawn_on.len(), 1);
+        assert_eq!(stats.survivors.len(), 4, "the record's are the main draw's");
+    }
+
+    /// The budget stopped the draw before the places ran out: the line
+    /// says how many of how many; with nothing left to try, all.
+    #[test]
+    fn a_function_the_budget_stopped_says_how_many_of_its_places() {
+        let sym = vec!["f".to_string(), "w".to_string()];
+        let drawn = |places: u32, n: usize| DrawnOn {
+            function: "w".into(),
+            places,
+            results: (0..n)
+                .map(|i| (m("w", 90 + i, "arith"), MutantOutcome::Survived))
+                .collect(),
+        };
+        let (_, c) =
+            evaluate_mutation(695, &wrapper_main_draw(), &[drawn(40, 16)], &sym, &POLICY).unwrap();
+        assert!(!c.passed);
+        assert!(
+            c.detail.contains(
+                "; no planted bug was caught in: w (18 of its 40 places tried: 18 missed); \
+                 missed: line 1 in w: "
+            ),
+            "{}",
+            c.detail
+        );
+        let mut one_unbuilt = drawn(40, 16);
+        one_unbuilt.results[15].1 = MutantOutcome::NotCompiled;
+        let (_, c) =
+            evaluate_mutation(695, &wrapper_main_draw(), &[one_unbuilt], &sym, &POLICY).unwrap();
+        assert!(
+            c.detail
+                .contains("w (18 of its 40 places tried: 1 did not build, 17 missed)"),
+            "{}",
+            c.detail
+        );
+        // Nothing left to draw: no tries recorded, all its places said.
+        let (stats, c) =
+            evaluate_mutation(695, &wrapper_main_draw(), &[drawn(2, 0)], &sym, &POLICY).unwrap();
+        assert!(stats.drawn_on.is_empty(), "{stats:?}");
+        assert!(
+            c.detail
+                .contains("no planted bug was caught in: w (all 2 of its places tried: 2 missed)"),
+            "{}",
+            c.detail
+        );
+    }
+
+    /// A record without the extra tries (one written before them, or one
+    /// with nothing drawn on) loads, and is written without the field.
+    #[test]
+    fn a_record_without_extra_tries_loads_and_is_written_without_them() {
+        let old =
+            r#"{"sites":6,"sampled":24,"compiled":6,"equivalent":18,"killed":5,"survivors":[]}"#;
+        let stats: MutationStats = serde_json::from_str(old).unwrap();
+        assert!(stats.drawn_on.is_empty());
+        assert_eq!(serde_json::to_string(&stats).unwrap(), old);
+        let with = MutationStats {
+            drawn_on: vec![FunctionDrawn {
+                function: "w".into(),
+                places: 5,
+                tried: 3,
+                equivalent: 2,
+                compiled: 1,
+                killed: 0,
+            }],
+            ..stats
+        };
+        let text = serde_json::to_string(&with).unwrap();
+        assert!(
+            text.ends_with(
+                r#""drawn_on":[{"function":"w","places":5,"tried":3,"equivalent":2,"compiled":1,"killed":0}]}"#
+            ),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<MutationStats>(&text).unwrap(), with);
     }
 }

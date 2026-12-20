@@ -1549,6 +1549,28 @@ are built at a time. Gate over the counted (compiled,
 non-equivalent) mutants n: n ≥ 10 → killed ≥ ratio·n; 1 ≤ n < 10 → killed ≥ n − 1;
 every unit symbol with ≥ 2 counted mutants in its own body has ≥ 1 kill. 0 sites or
 all equivalent → passes, `not measured: …`. Sites but nothing compiles → harness error.
+**Drawing on in a function** (2026-12-19): a unit symbol the main draw left with ≥ 2
+counted and no kill (`harness_core::driver::uncaught_functions`) is drawn on in its own
+remaining places before the rule refuses it: `compiled_first` over its places alone (the
+same fixed order), built, compared and run as the others, `jobs` at a time in rounds of
+`jobs`, until one is killed (the function is covered), its places run out, or
+`FUNCTION_DRAW_BUDGET` (16) have been tried; what a round tried past the kill is left out,
+so the record does not depend on `jobs`. Each function's tries are in `dv/mut-N/` after the
+main draw's. zstd's u-fse_compress (the run of 2026-12-19) was refused for ever because the
+only two bugs the draw put in the wrapper `FSE_writeNCount` cannot be caught by any test.
+Every count above (`sampled`, `compiled`, `killed`, `survivors`, the ratio) is still the main
+draw's; the extra tries are the optional `mutation.drawn_on` list, left out when empty, one
+entry per function where something more was tried, in the order of the unit's symbols:
+`{"function":"FSE_writeNCount","places":5,"tried":3,"equivalent":2,"compiled":1,"killed":0}`
+(`places`: the function's places in all; the rest count its extra tries alone). A function
+covered this way adds one clause to the detail, `; caught one in <f> after trying <n> more
+of its places`; one still not covered says how far the draw looked in it, its main and
+extra tries together: `; no planted bug was caught in: FSE_writeNCount (all 5 of its places
+tried: 2 compiled to the same code as the original, 3 missed)`, or `(18 of its 41 places
+tried: 1 did not build, 17 missed)` when the budget stopped it, and the missed list names its
+missed bugs (both draws') first. A record made before this has no `drawn_on` and stays
+exactly as good: a green one had every function covered by the main draw, so today's draw
+gives it the same result.
 The check's detail, in words: `caught 4 of 6 planted bugs — 181 places a bug could go,
 96 tried: 88 compiled to the same code as the original (thrown out), 2 did not build, 6
 counted; the rule asks at least 5 (all but one, as fewer than 10 counted)`. A failed check
