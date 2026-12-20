@@ -1465,10 +1465,22 @@ A function's table entry gets that one mutant, not `literal` and `literal-zero`.
 first gets up to `ceil((max/2)/|symbols|)` of its own body's mutants in
 blake3-key order, the rest of the budget fills from all mutants. **Trivial Compiler
 Equivalence**: a mutant whose `-c` object is byte-identical to the original file's is
-`equivalent` — discarded, never counted. Gate over the counted (compiled,
+`equivalent` — discarded, never counted. A mutant's copy is compiled with
+`-fmacro-prefix-map=<its folder>=<the original's folder>` (when the compiler takes it on
+the original), so a file that names `__FILE__` (zstd's `fileio_asyncio.c`) is compared as
+the original is. **Drawing on** (2026-12-19): the sample of `max_mutants` is the first
+round of a draw (`harness_core::driver::draw_order`: rounds of the same sampling over
+what earlier rounds left); mutants are built in that order until `max_mutants` of them
+count (compiled, not equivalent), or the draw runs out, or `max_mutants × 4` have been
+built (`DRAW_BUDGET_FACTOR`); only those that count are linked and run. `sampled` is then
+the number tried (it may exceed `max_mutants`); what is tried does not depend on how many
+are built at a time. Gate over the counted (compiled,
 non-equivalent) mutants n: n ≥ 10 → killed ≥ ratio·n; 1 ≤ n < 10 → killed ≥ n − 1;
 every unit symbol with ≥ 2 counted mutants in its own body has ≥ 1 kill. 0 sites or
-all equivalent → passes, flagged `n/a`. Sites but nothing compiles → harness error.
+all equivalent → passes, `not measured: …`. Sites but nothing compiles → harness error.
+The check's detail, in words: `caught 4 of 6 planted bugs — 181 places a bug could go,
+96 tried: 88 compiled to the same code as the original (thrown out), 2 did not build, 6
+counted; the rule asks at least 5 (all but one, as fewer than 10 counted)`.
 A promotion whose record has 0 sites is said in one line after the `promoted` line
 (2026-12-19, zstd's pool.c and error_private.c, whose code is all inside `#if` groups):
 `gen-driver: no bug could be planted in <unit>'s C, so this test program's strength was not

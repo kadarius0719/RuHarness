@@ -433,6 +433,9 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
                     failed.join(", ")
                 ));
             }
+            if let Some(line) = planted_line(&v) {
+                out(line);
+            }
         }
         attempt_event(false, "not promoted: not green");
         return Ok(EXIT_ORACLE_RED);
@@ -482,8 +485,17 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         dest_rel,
         validation_path.display()
     ));
-    if let Some(line) = unmeasured_line(&ctx, unit, &validation_path) {
-        out(line);
+    match unmeasured_line(&ctx, unit, &validation_path) {
+        Some(line) => out(line),
+        None => {
+            if let Some(line) = DriverValidation::load(&validation_path)
+                .ok()
+                .as_ref()
+                .and_then(planted_line)
+            {
+                out(line);
+            }
+        }
     }
     attempt_event(true, "promoted: the unit's test program");
     Ok(0)
@@ -520,6 +532,19 @@ fn unmeasured_line(
         })
         .sum();
     unmeasured_words(&unit.id, sites, inside)
+}
+
+/// The line that says how the test program of `validation` did against the
+/// bugs planted in copies of the C, in the check's own words (how many
+/// places, how many tried, thrown out, counted and caught, and what the
+/// rule asks): `gen-driver: planted bugs: caught 4 of 6 planted bugs — …`.
+/// `None` when the planted-bug check did not run.
+fn planted_line(validation: &DriverValidation) -> Option<String> {
+    let check = validation.checks.iter().find(|c| c.name == "mutation")?;
+    Some(format!(
+        "gen-driver: planted bugs: {}",
+        harness_core::text::safe_line(&check.detail)
+    ))
 }
 
 /// [`unmeasured_line`]'s words for a piece whose test program faced
@@ -654,6 +679,58 @@ fn promote_driver(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record with these checks, as the judge stores it.
+    fn record(checks: &[(&str, bool, &str)]) -> DriverValidation {
+        DriverValidation::new(
+            "u-x",
+            harness_core::driver::DriverValidationInputs {
+                unit_source: "blake3:s".into(),
+                driver: "blake3:d".into(),
+                toolchain: Vec::new(),
+                dependencies: Vec::new(),
+            },
+            harness_core::config::DriverPolicy {
+                max_mutants: 24,
+                min_kill_permille: 600,
+            },
+            checks
+                .iter()
+                .map(|(name, passed, detail)| harness_core::verdict::Check {
+                    name: (*name).into(),
+                    passed: *passed,
+                    detail: (*detail).into(),
+                })
+                .collect(),
+            None,
+        )
+    }
+
+    /// The planted-bug check's own words are said, after a refusal and
+    /// after a promotion; nothing when the check never ran; a control
+    /// character never reaches the terminal.
+    #[test]
+    fn the_planted_bug_count_is_said_in_the_checks_words() {
+        let words = "caught 4 of 6 planted bugs — 181 places a bug could go, 96 tried: 88 \
+                     compiled to the same code as the original (thrown out), 2 did not build, \
+                     6 counted; the rule asks at least 5 (all but one, as fewer than 10 counted)";
+        assert_eq!(
+            planted_line(&record(&[
+                ("driver-build", true, "ok"),
+                ("mutation", false, words)
+            ]))
+            .as_deref(),
+            Some(format!("gen-driver: planted bugs: {words}").as_str())
+        );
+        assert_eq!(
+            planted_line(&record(&[("driver-build", false, "no")])),
+            None
+        );
+        assert_eq!(
+            planted_line(&record(&[("mutation", true, "a\u{1b}b")])).as_deref(),
+            Some("gen-driver: planted bugs: a?b")
+        );
+    }
 
     /// A test program that faced no planted bug is said, in one line, with
     /// why when the piece's code sits inside `#if` branches (zstd's pool.c

@@ -733,7 +733,8 @@ fn the_record_is_the_same_bytes_with_one_worker_and_with_many() {
             mutation_parts(&times),
             [
                 "compile the original C once",
-                "the trial changes, 1 at a time"
+                "build the trial changes, 1 at a time",
+                "run the trial changes, 1 at a time"
             ]
         );
         if !green {
@@ -751,7 +752,8 @@ fn the_record_is_the_same_bytes_with_one_worker_and_with_many() {
             mutation_parts(&times),
             [
                 "compile the original C once",
-                "the trial changes, 4 at a time"
+                "build the trial changes, 4 at a time",
+                "run the trial changes, 4 at a time"
             ]
         );
     }
@@ -789,7 +791,8 @@ fn a_time_out_among_others_counts_only_as_its_run_alone_says() {
         mutation_parts(&times),
         [
             "compile the original C once",
-            "the trial changes, 4 at a time",
+            "build the trial changes, 4 at a time",
+            "run the trial changes, 4 at a time",
             "the time-outs again, alone"
         ]
     );
@@ -807,8 +810,95 @@ fn a_time_out_among_others_counts_only_as_its_run_alone_says() {
         assert!(stats.survivors.is_empty(), "{jobs}: {stats:?}");
         assert_eq!(
             mutation_parts(&times).len(),
-            if jobs > 1 { 3 } else { 2 },
+            if jobs > 1 { 4 } else { 3 },
             "{jobs}: {times:?}"
         );
     }
+}
+
+/// [`UNIT_C`] and a static function nothing calls: every bug planted in it
+/// compiles to the very same code as the original and is thrown out (61
+/// places), so the first 24 drawn hold far fewer than 24 that count.
+fn unit_with_dead_code() -> String {
+    let mut src = UNIT_C.to_string();
+    src.push_str("static int unit_unused(int a, int b) {\n  int r = 0;\n");
+    for _ in 0..6 {
+        src.push_str("  r += (a + 1) * (b - 2) / 3;\n");
+    }
+    src.push_str("  return r;\n}\n");
+    src
+}
+
+/// The zstd run of 2026-12-19: u-zstd_preSplit was judged on 6 planted
+/// bugs of 181 places, 16 of its 24 thrown out. The draw goes on until 24
+/// count (or the places or the budget run out), and what is tried does not
+/// depend on how many are built at a time.
+#[test]
+fn more_bugs_are_drawn_until_enough_change_the_compiled_code() {
+    let tmp = TempDir::new("dv-draw-on");
+    let (target, unit) = score_target(tmp.path());
+    write(&tmp.path().join("src/score/unit.c"), &unit_with_dead_code());
+    let (one, v, _) = stored_under(
+        tmp.path(),
+        &target,
+        &unit,
+        GOOD_DRIVER,
+        seam(1, TEN_SECONDS, TEN_SECONDS),
+    );
+    let m = v.mutation.as_ref().expect("mutation ran");
+    eprintln!("{}\n{m:?}", describe(&v));
+    assert_eq!(m.sites, 88, "{m:?}");
+    assert_eq!(m.compiled, 24, "{m:?}");
+    assert!(m.sampled > 24, "more than the first 24 were tried: {m:?}");
+    assert_eq!(m.sampled, m.compiled + m.equivalent, "{m:?}");
+    assert!(v.green, "{}", describe(&v));
+    let detail = &v.checks.last().unwrap().detail;
+    assert!(
+        detail.contains(&format!(
+            "88 places a bug could go, {} tried: {} compiled to the same code as the original \
+             (thrown out), 24 counted",
+            m.sampled, m.equivalent
+        )),
+        "{detail}"
+    );
+    // Five at a time builds rounds of another size: the same bytes.
+    let (five, v, _) = stored_under(
+        tmp.path(),
+        &target,
+        &unit,
+        GOOD_DRIVER,
+        seam(5, TEN_SECONDS, TEN_SECONDS),
+    );
+    assert_eq!(one, five, "{}", describe(&v));
+}
+
+/// The zstd run of 2026-12-19: fileio_asyncio.c names `__FILE__` in its
+/// error macro, and a planted bug's copy sits in another folder, so no copy
+/// ever compiled to the original's code and none was thrown out (0 of 24),
+/// five of its survivors a pointer cast removed. The copy's `__FILE__` is
+/// now the original's: a cast that changes nothing is thrown out.
+#[test]
+fn a_file_that_names_its_own_path_still_has_bugs_thrown_out() {
+    let tmp = TempDir::new("dv-file-macro");
+    let (target, unit) = score_target(tmp.path());
+    write(
+        &tmp.path().join("src/score/unit.c"),
+        "#include \"unit.h\"\n#include <stdio.h>\n\
+         static void oops(int line) { fprintf(stderr, \"%s:%d\\n\", __FILE__, line); }\n\
+         int unit_score(int x, int y) {\n\
+           if (x < -1000) oops(__LINE__);\n\
+           return (int)(x + y);\n\
+         }\n\
+         int unit_twice(int x) { return x * 2 + 1; }\n",
+    );
+    let path = tmp.path().join(CANDIDATE);
+    write(&path, GOOD_DRIVER);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = v.mutation.as_ref().expect("mutation ran");
+    eprintln!("{}\n{m:?}", describe(&v));
+    assert!(m.equivalent >= 1, "the cast removed is thrown out: {m:?}");
+    assert!(
+        !m.survivors.iter().any(|s| s.operator == "cast-delete"),
+        "{m:?}"
+    );
 }

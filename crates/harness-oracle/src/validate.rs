@@ -19,8 +19,8 @@ use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
 use harness_core::driver::{
-    evaluate_mutation, sample_mutants, DriverValidation, DriverValidationInputs, MutantOutcome,
-    MutationStats,
+    draw_order, evaluate_mutation, DriverValidation, DriverValidationInputs, MutantOutcome,
+    MutationStats, DRAW_BUDGET_FACTOR,
 };
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
@@ -1192,13 +1192,21 @@ impl Ctx<'_> {
         let all = mutation_sites(&unit_c, &shown)?;
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
-        let sampled = sample_mutants(&all, &self.unit.symbols, max);
+        // The order they are drawn in: the first `max` are the sample there
+        // always was; more are drawn while too few change the compiled code.
+        let order = draw_order(
+            &all,
+            &self.unit.symbols,
+            max,
+            max.saturating_mul(DRAW_BUDGET_FACTOR),
+        );
+        let at_once = order.len().min(max);
 
         let seam = TRIAL_SEAM.with(std::cell::Cell::get);
         let jobs = match seam {
-            Some(seam) => seam.jobs.min(sampled.len()).max(1),
+            Some(seam) => seam.jobs.min(at_once).max(1),
             None => trial_jobs(
-                sampled.len(),
+                at_once,
                 std::env::var(TRIAL_JOBS_VAR).ok().as_deref(),
                 std::thread::available_parallelism()
                     .ok()
@@ -1234,6 +1242,10 @@ impl Ctx<'_> {
         // every mutant's program, never mutated. Both lists' compiles run
         // a few at a time ([`crate::pool::build_workers`]), each with its
         // own arguments; a failure is the first in this order.
+        // A unit file is compiled with its own folder named in place of
+        // itself in `__FILE__` (`-fmacro-prefix-map=<dir>=<dir>`, which
+        // changes nothing), only to learn whether this compiler takes the
+        // flag a mutant's copy needs ([`Original::maps_file`]).
         let units = self.unit_c.len();
         let objects = crate::pool::in_order(
             units + self.dep_c.len(),
@@ -1261,19 +1273,35 @@ impl Ctx<'_> {
                     }
                 };
                 std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-                Ok(self.compile_object(path, &dir)?.ok_or(why))
+                if i < units {
+                    if let Some(own) = path.parent().and_then(|p| file_map_flag(p, p)) {
+                        let includes = self.mutant_includes(path)?;
+                        if let Some(obj) =
+                            self.compile_object_with(path, &dir, &includes, &[own])?
+                        {
+                            return Ok(Ok((obj, true)));
+                        }
+                    }
+                }
+                Ok(self
+                    .compile_object(path, &dir)?
+                    .map(|o| (o, false))
+                    .ok_or(why))
             },
         )?
         .map_err(Error::Invariant)?;
         let mut originals: Vec<Original> = Vec::new();
-        for ((rel, _), obj) in self.unit_c.iter().zip(&objects) {
+        for ((rel, path), (obj, maps_file)) in self.unit_c.iter().zip(&objects) {
             originals.push(Original {
                 rel: rel.clone(),
+                path: path.clone(),
                 bytes: std::fs::read(obj).map_err(|e| Error::io(obj, e))?,
                 object: obj.clone(),
+                maps_file: *maps_file,
             });
         }
-        let mut dep_objects: Vec<PathBuf> = objects[units..].to_vec();
+        let mut dep_objects: Vec<PathBuf> =
+            objects[units..].iter().map(|(o, _)| o.clone()).collect();
         // The test program's stdout goes line by line in every build of it
         // ([`crate::stdout_by_line`]): compiled once as the driver's object
         // is, linked into every mutant's program.
@@ -1288,15 +1316,51 @@ impl Ctx<'_> {
                 ))
             })?;
         dep_objects.push(by_line_obj);
-        // The trial changes, `jobs` at a time: each builds, compares, links
-        // and runs in its own `dv/mut-N/` and its own run folder; what they
-        // share is read only. One stretch of the step: the workers' own
-        // times overlap, so they are never added up into parts.
-        watch.part(&format!("the trial changes, {jobs} at a time"));
-        let trials = pool(sampled.len(), jobs, &|index| {
+        // The trial changes are built, `jobs` at a time, each in its own
+        // `dv/mut-N/`, in the draw's order, until `max` of them changed the
+        // compiled code (or the draw runs out). A round asks for as many as
+        // are still missing, never fewer than `jobs`; whatever a round
+        // built past the one that made `max` is left out, so what is tried
+        // is the same whatever `jobs` is. One stretch of the step: the
+        // workers' own times overlap, so they are never added up into parts.
+        watch.part(&format!("build the trial changes, {jobs} at a time"));
+        let mut built: Vec<Build> = Vec::new();
+        let mut counted = 0usize;
+        'draw: while counted < max && built.len() < order.len() {
+            let first = built.len();
+            let round = (max - counted).max(jobs).min(order.len() - first);
+            let got = pool(round, jobs, &|i| {
+                self.build_mutant(first + i, &order[first + i], &originals)
+            })?;
+            for b in got {
+                let counts = matches!(b, Build::Object(_));
+                built.push(b);
+                if counts {
+                    counted += 1;
+                    if counted == max {
+                        break 'draw;
+                    }
+                }
+            }
+        }
+        // Those that changed the compiled code, linked with the test
+        // program and run, each in its own run folder; what they share is
+        // read only.
+        let to_run: Vec<(usize, &PathBuf)> = built
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| match b {
+                Build::Object(obj) => Some((i, obj)),
+                Build::Done(_) => None,
+            })
+            .collect();
+        watch.part(&format!("run the trial changes, {jobs} at a time"));
+        let trials = pool(to_run.len(), jobs, &|k| {
+            let (index, obj) = to_run[k];
             self.run_mutant(
                 index,
-                &sampled[index],
+                &order[index],
+                obj,
                 driver_obj,
                 pinned,
                 &confined,
@@ -1307,37 +1371,41 @@ impl Ctx<'_> {
         if jobs > 1 && trials.iter().any(|t| matches!(t, Trial::TimedOut(_))) {
             watch.part("the time-outs again, alone");
         }
-        let outcomes = settle(trials, jobs, |bin| {
+        let mut ran = settle(trials, jobs, |bin| {
             let run = confined_alone.run_driver(bin)?;
             Ok(match judge_run(run, pinned, bin) {
                 Trial::Done(outcome) => outcome,
                 Trial::TimedOut(_) => MutantOutcome::Killed,
             })
-        })?;
-        let results: Vec<_> = sampled.into_iter().zip(outcomes).collect();
+        })?
+        .into_iter();
+        let mut results = Vec::with_capacity(built.len());
+        for (mutant, b) in order.into_iter().zip(built) {
+            let outcome = match b {
+                Build::Done(outcome) => outcome,
+                Build::Object(_) => ran.next().ok_or_else(|| {
+                    Error::Invariant("internal: a trial change was never run".to_string())
+                })?,
+            };
+            results.push((mutant, outcome));
+        }
         evaluate_mutation(sites, &results, &self.unit.symbols, policy)
     }
 
-    /// Build trial change `index` (`mutant`) in `dv/mut-<index>/`, compare
-    /// its object with the original's, link it with the test program's
-    /// object, and run it under `confined`.
-    #[allow(clippy::too_many_arguments)]
-    fn run_mutant(
+    /// Build trial change `index` (`mutant`) in `dv/mut-<index>/` and
+    /// compare its object with the original's: [`Build::Object`] when it
+    /// changed the compiled code.
+    fn build_mutant(
         &self,
         index: usize,
         mutant: &harness_core::driver::Mutant,
-        driver_obj: &Path,
-        pinned: &DriverRun,
-        confined: &Confinement<'_>,
         originals: &[Original],
-        dep_objects: &[PathBuf],
-    ) -> Result<Trial, Error> {
-        let (_, original) = self
-            .unit_c
+    ) -> Result<Build, Error> {
+        let original = originals
             .iter()
-            .find(|(rel, _)| *rel == mutant.file)
+            .find(|o| o.rel == mutant.file)
             .ok_or_else(|| Error::Invariant(format!("mutant of unknown file {}", mutant.file)))?;
-        let bytes = std::fs::read(original).map_err(|e| Error::io(original, e))?;
+        let bytes = std::fs::read(&original.path).map_err(|e| Error::io(&original.path, e))?;
         let mutated = mutant.apply(&bytes).ok_or_else(|| {
             Error::Invariant(format!(
                 "mutant span {}..{} does not fit {}",
@@ -1347,6 +1415,7 @@ impl Ctx<'_> {
         let dir = self.dv.join(format!("mut-{index}"));
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
         let name = original
+            .path
             .file_name()
             .ok_or_else(|| Error::Invariant(format!("{} has no file name", mutant.file)))?;
         let mutated_path = dir.join(name);
@@ -1354,20 +1423,48 @@ impl Ctx<'_> {
 
         // The mutated copy's own quoted includes must still find the
         // original's neighbours: its original directory is searched first.
-        let includes = self.mutant_includes(original)?;
-        let Some(mutant_obj) = self.compile_object_with(&mutated_path, &dir, &includes)? else {
-            return Ok(Trial::Done(MutantOutcome::NotCompiled));
+        // Its `__FILE__` is the original's: the copy's folder is named as
+        // the original's, so a file that prints where an error was raised
+        // (zstd's fileio_asyncio.c, `EXM_THROW`) still compiles to the same
+        // code when the change makes no difference.
+        let includes = self.mutant_includes(&original.path)?;
+        let map: Vec<String> = original
+            .path
+            .parent()
+            .filter(|_| original.maps_file)
+            .and_then(|own| file_map_flag(&dir, own))
+            .into_iter()
+            .collect();
+        let Some(mutant_obj) = self.compile_object_with(&mutated_path, &dir, &includes, &map)?
+        else {
+            return Ok(Build::Done(MutantOutcome::NotCompiled));
         };
         let obj_bytes = std::fs::read(&mutant_obj).map_err(|e| Error::io(&mutant_obj, e))?;
-        if originals
-            .iter()
-            .any(|o| o.rel == mutant.file && o.bytes == obj_bytes)
-        {
-            return Ok(Trial::Done(MutantOutcome::Equivalent));
+        if obj_bytes == original.bytes {
+            return Ok(Build::Done(MutantOutcome::Equivalent));
         }
+        Ok(Build::Object(mutant_obj))
+    }
+
+    /// Link trial change `index` (`mutant`, built to `mutant_obj`) with the
+    /// test program's object in `dv/mut-<index>/`, and run it under
+    /// `confined`.
+    #[allow(clippy::too_many_arguments)]
+    fn run_mutant(
+        &self,
+        index: usize,
+        mutant: &harness_core::driver::Mutant,
+        mutant_obj: &Path,
+        driver_obj: &Path,
+        pinned: &DriverRun,
+        confined: &Confinement<'_>,
+        originals: &[Original],
+        dep_objects: &[PathBuf],
+    ) -> Result<Trial, Error> {
+        let dir = self.dv.join(format!("mut-{index}"));
         // One link: the driver's object, the mutant's, and the other unit
         // files' objects, each compiled once with its own arguments.
-        let mut inputs = vec![driver_obj.to_path_buf(), mutant_obj];
+        let mut inputs = vec![driver_obj.to_path_buf(), mutant_obj.to_path_buf()];
         inputs.extend(
             originals
                 .iter()
@@ -1421,17 +1518,17 @@ fn judge_run(run: Result<DriverRun, RunFailure>, pinned: &DriverRun, bin: &Path)
 }
 
 /// Every one of `count` trial changes, `jobs` at a time: `one(i)` builds
-/// and runs trial change `i`; the results in index order, whatever order
-/// they finished in. With one at a time they run on this thread in sample
-/// order, as they always did. As [`crate::inputs_check::run_all`]: the
+/// or runs trial change `i`; the results in index order, whatever order
+/// they finished in. With one at a time they run on this thread in the
+/// draw's order, as they always did. As [`crate::inputs_check::run_all`]: the
 /// first error stops the workers (each finishes the trial change in its
 /// hands) and is returned, an interrupt before any other.
-fn pool(
+fn pool<T: Send>(
     count: usize,
     jobs: usize,
-    one: &(dyn Fn(usize) -> Result<Trial, Error> + Sync),
-) -> Result<Vec<Trial>, Error> {
-    let mut got: Vec<Option<Trial>> = vec![None; count];
+    one: &(dyn Fn(usize) -> Result<T, Error> + Sync),
+) -> Result<Vec<T>, Error> {
+    let mut got: Vec<Option<T>> = (0..count).map(|_| None).collect();
     let mut failed: Option<Error> = None;
     crate::pool::run(
         count,
@@ -1512,16 +1609,17 @@ impl Ctx<'_> {
     /// Compile an original unit file to `<dir>/<stem>.o`.
     fn compile_object(&self, source: &Path, dir: &Path) -> Result<Option<PathBuf>, Error> {
         let includes = self.mutant_includes(source)?;
-        self.compile_object_with(source, dir, &includes)
+        self.compile_object_with(source, dir, &includes, &[])
     }
 
-    /// `cc -c` of `source` into `<dir>/<stem>.o` with the mutant flags;
-    /// `None` when it does not compile.
+    /// `cc -c` of `source` into `<dir>/<stem>.o` with the mutant flags and
+    /// `extra`; `None` when it does not compile.
     fn compile_object_with(
         &self,
         source: &Path,
         dir: &Path,
         args: &FileArgs,
+        extra: &[String],
     ) -> Result<Option<PathBuf>, Error> {
         let stem = source
             .file_stem()
@@ -1529,11 +1627,14 @@ impl Ctx<'_> {
         let mut name = stem.to_os_string();
         name.push(".o");
         let obj = dir.join(name);
+        let cflags: Vec<String> = std::iter::once("-c".to_string())
+            .chain(extra.iter().cloned())
+            .collect();
         let built = crate::cc_outcome(
             self.runner,
             &CcInvocation {
                 args,
-                cflags: &["-c".to_string()],
+                cflags: &cflags,
                 quiet: true,
                 out: &obj,
                 inputs: &[source.to_path_buf()],
@@ -1548,10 +1649,39 @@ impl Ctx<'_> {
 struct Original {
     /// Its repo-relative path.
     rel: String,
+    /// Its canonical path.
+    path: PathBuf,
     /// Its object's bytes (Trivial Compiler Equivalence).
     bytes: Vec<u8>,
     /// Its object, linked with every mutant of another file.
     object: PathBuf,
+    /// Whether the compiler took [`file_map_flag`] on it: a mutant's copy
+    /// then gets it too, its `__FILE__` the original's. An older compiler
+    /// without the flag compiles every copy as before.
+    maps_file: bool,
+}
+
+/// What building one trial change gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Build {
+    /// Final already: it did not build, or it compiled to the original's
+    /// very code (thrown out).
+    Done(MutantOutcome),
+    /// It changed the compiled code: its object, to link and run.
+    Object(PathBuf),
+}
+
+/// `-fmacro-prefix-map=<from>=<to>`: `__FILE__` of a file compiled in
+/// `from` reads as if it sat in `to`. Without it, a file that names
+/// `__FILE__` (an error message, an `assert` of some C libraries) compiled
+/// from a copy in `dv/mut-N/` never compiles to the original's very code,
+/// and no planted bug in it is ever thrown out as making no difference:
+/// zstd's fileio_asyncio.c, the run of 2026-12-19, counted 24 of 24, five
+/// of its survivors a cast removed that changes nothing. `None` when a
+/// folder holds `=` (the flag could not be read back) or is not UTF-8.
+fn file_map_flag(from: &Path, to: &Path) -> Option<String> {
+    let (from, to) = (from.to_str()?, to.to_str()?);
+    (!from.contains('=') && !to.contains('=')).then(|| format!("-fmacro-prefix-map={from}={to}"))
 }
 
 /// The `determinism` check over the collected runs.
@@ -1788,7 +1918,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         // Job 0 fails only once job 1 has begun (however late its thread
         // starts on a busy machine), so job 1 is always handed out.
         let both = std::sync::Barrier::new(2);
-        let err = pool(2, 2, &|i| {
+        let err = pool::<Trial>(2, 2, &|i| {
             both.wait();
             if i == 0 {
                 Err(Error::Invariant("first".into()))
@@ -1946,7 +2076,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         assert!(got.iter().all(|m| m.start > body_end), "{got:?}");
         let logic: Vec<_> = every.into_iter().filter(|m| m.start > body_end).collect();
         assert_eq!(got, logic);
-        let sampled = sample_mutants(&got, &["look".to_string()], 1000);
+        let sampled = harness_core::driver::sample_mutants(&got, &["look".to_string()], 1000);
         assert!(!sampled.is_empty());
         assert!(sampled.iter().all(|m| m.start > body_end));
     }

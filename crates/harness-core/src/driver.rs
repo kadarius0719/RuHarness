@@ -33,8 +33,21 @@ pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+fi
 /// refused the model's test programs under older rules, then no longer
 /// binds ([`crate::status::no_test_possible`]). 1: before the field
 /// existed; 2: a table entry is changed by flipping every bit (2026-12-09);
-/// 3: a unit handed a stream may make one in memory (2026-12-10).
-pub const DRIVER_RULES: u32 = 3;
+/// 3: a unit handed a stream may make one in memory (2026-12-10); 4: planted
+/// bugs are drawn until enough of them change the compiled code
+/// ([`draw_order`], 2026-12-19).
+pub const DRIVER_RULES: u32 = 4;
+/// How many planted bugs one validation may build, as a multiple of the
+/// policy's `max_mutants` (24 by default, so 96): the draw goes on past the
+/// first `max_mutants` while too few of them changed the compiled code
+/// ([`draw_order`]). Why four: one build of a piece's C takes 0.2 to 0.9 s
+/// on most of zstd's files and 3 s on its largest (zstd_lazy.c, -O3), a
+/// few at a time; 96 builds is then about 10 s more on a common piece and
+/// about a minute on the largest, which the minutes a validation already
+/// takes can carry. The zstd run of 2026-12-19 threw out up to 16 of 24
+/// (two in three) as making no difference: at that rate 72 builds give 24
+/// that count, inside the budget.
+pub const DRAW_BUDGET_FACTOR: usize = 4;
 /// The `inputs.toolchain` entry, after the `observable:` one, of a
 /// validation made under the stream allowance
 /// ([`crate::grants::DriverGrant::Streams`]: the unit reads a stream it is
@@ -133,6 +146,32 @@ pub fn sample_mutants(all: &[Mutant], symbols: &[String], max: usize) -> Vec<Mut
     chosen.into_values().cloned().collect()
 }
 
+/// The order planted bugs are drawn in, at most `limit` of them: rounds of
+/// [`sample_mutants`] of `max`, each drawn from what the rounds before left,
+/// so the first round is exactly the sample of `max` there always was and
+/// every later round is stratified the same way. The validation builds them
+/// in this order and stops once `max` changed the compiled code (or the
+/// list or the budget runs out): a bug that compiles to the very same code
+/// as the original is thrown out, and the draw goes on rather than judge
+/// the test program on a few (the zstd run of 2026-12-19: 6 of 181 places,
+/// 9 of 596). No RNG: the same list on every machine.
+pub fn draw_order(all: &[Mutant], symbols: &[String], max: usize, limit: usize) -> Vec<Mutant> {
+    let mut left: Vec<Mutant> = all.to_vec();
+    let mut out: Vec<Mutant> = Vec::new();
+    while out.len() < limit && !left.is_empty() {
+        let round = sample_mutants(&left, symbols, max);
+        if round.is_empty() {
+            break;
+        }
+        let taken: std::collections::BTreeSet<String> =
+            round.iter().map(Mutant::order_key).collect();
+        left.retain(|m| !taken.contains(&m.order_key()));
+        out.extend(round);
+    }
+    out.truncate(limit);
+    out
+}
+
 /// What running one sampled mutant produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutantOutcome {
@@ -167,7 +206,10 @@ pub struct Survivor {
 pub struct MutationStats {
     /// Mutation sites found in the unit's `.c` files.
     pub sites: u32,
-    /// Mutants sampled (≤ policy `max_mutants`).
+    /// Mutants tried: built, in [`draw_order`], until `max_mutants` of them
+    /// changed the compiled code (at most `max_mutants` ×
+    /// [`DRAW_BUDGET_FACTOR`]); in a record made before 2026-12-19, the
+    /// `max_mutants` sampled (≤ policy `max_mutants`).
     pub sampled: u32,
     /// Sampled mutants that compiled and are NOT TCE-equivalent (the
     /// counted set).
@@ -182,8 +224,11 @@ pub struct MutationStats {
     pub survivors: Vec<Survivor>,
 }
 
-/// Apply the mutation gate (docs/SCHEMAS.md "M4 additions"):
-/// - `sites == 0` → passes, detail `n/a (0 sites)` (flagged by the scorer);
+/// Apply the mutation gate (docs/SCHEMAS.md "M4 additions") to `results`,
+/// the mutants tried in [`draw_order`] with what each came to:
+/// - `sites == 0` → passes, detail `not measured: …`;
+/// - no tried mutant counted, some compiled to the original's code → passes,
+///   `not measured: …`;
 /// - sites exist but no sampled mutant compiled → `Err` (a HARNESS failure —
 ///   never fed to a model as driver feedback);
 /// - `compiled ≥ 10` → `killed * 1000 ≥ min_kill_permille * compiled`;
@@ -247,7 +292,7 @@ pub fn evaluate_mutation(
             Check {
                 name: "mutation".into(),
                 passed: true,
-                detail: "n/a (0 sites)".into(),
+                detail: "not measured: its C has no place a bug could be planted".into(),
             },
         ));
     }
@@ -258,14 +303,17 @@ pub fn evaluate_mutation(
                 name: "mutation".into(),
                 passed: true,
                 detail: format!(
-                    "n/a (all {equivalent} compiled mutant(s) are TCE-equivalent; {sites} sites)"
+                    "not measured: every planted bug tried compiled to the same code as the \
+                     original, so no test could catch one ({sites} {} a bug could go, {sampled} \
+                     tried)",
+                    plural(sites, "place", "places")
                 ),
             },
         ));
     }
     if compiled == 0 {
         return Err(Error::Invariant(format!(
-            "mutation: {sites} site(s) but none of the {sampled} sampled mutant(s) compiled — \
+            "mutation: {sites} site(s) but none of the {sampled} mutant(s) tried compiled — \
              a harness limitation (include paths?), not a driver failure"
         )));
     }
@@ -285,22 +333,16 @@ pub fn evaluate_mutation(
             unkilled_symbols.push(symbol);
         }
     }
-    let rule = if compiled >= RATIO_RULE_MIN_COMPILED {
-        format!(
-            "needs ≥ {}.{:03}",
-            policy.min_kill_permille / 1000,
-            policy.min_kill_permille % 1000
-        )
-    } else {
-        format!("needs ≥ {} (small-n rule)", compiled - 1)
-    };
+    let not_built = sampled.saturating_sub(compiled).saturating_sub(equivalent);
     let mut detail = format!(
-        "killed {killed}/{compiled} compiled ({sampled} sampled of {sites} sites, \
-             {equivalent} TCE-equivalent discarded; {rule})"
+        "caught {killed} of {compiled} planted {} — {}",
+        plural(compiled, "bug", "bugs"),
+        tried_words(sites, sampled, equivalent, not_built, compiled)
     );
+    detail.push_str(&rule_words(compiled, policy.min_kill_permille));
     if !unkilled_symbols.is_empty() {
         detail.push_str(&format!(
-            "; no mutant killed in: {}",
+            "; no planted bug was caught in: {}",
             unkilled_symbols.join(", ")
         ));
     }
@@ -313,6 +355,55 @@ pub fn evaluate_mutation(
             detail,
         },
     ))
+}
+
+/// `one` for 1, else `many`.
+fn plural(n: u32, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+/// How the counted planted bugs were come to, in words a person follows:
+/// `181 places a bug could go, 96 tried: 88 compiled to the same code as
+/// the original (thrown out), 2 did not build, 6 counted`.
+fn tried_words(sites: u32, tried: u32, same: u32, not_built: u32, counted: u32) -> String {
+    let places = format!(
+        "{sites} {} a bug could go",
+        plural(sites, "place", "places")
+    );
+    if same == 0 && not_built == 0 {
+        return format!("{places}, {tried} tried, all counted");
+    }
+    let mut parts = Vec::new();
+    if same > 0 {
+        parts.push(format!(
+            "{same} compiled to the same code as the original (thrown out)"
+        ));
+    }
+    if not_built > 0 {
+        parts.push(format!("{not_built} did not build"));
+    }
+    parts.push(format!("{counted} counted"));
+    format!("{places}, {tried} tried: {}", parts.join(", "))
+}
+
+/// What the rule asks of `counted` planted bugs: `; the rule asks at least
+/// 15 (600 in 1000)`, or below [`RATIO_RULE_MIN_COMPILED`] `; the rule asks
+/// at least 5 (all but one, as fewer than 10 counted)`.
+fn rule_words(counted: u32, permille: u32) -> String {
+    if counted >= RATIO_RULE_MIN_COMPILED {
+        let need = (u64::from(permille) * u64::from(counted)).div_ceil(1000);
+        format!("; the rule asks at least {need} ({permille} in 1000)")
+    } else {
+        format!(
+            "; the rule asks at least {} (all but one, as fewer than \
+             {RATIO_RULE_MIN_COMPILED} counted)",
+            counted.saturating_sub(1)
+        )
+    }
 }
 
 /// What a validation was bound to — digests, never timestamps.
@@ -618,7 +709,11 @@ mod tests {
         r.push((m("g", 301, "arith"), MutantOutcome::Survived));
         let (stats, c) = evaluate_mutation(40, &r, &sym, &POLICY).unwrap();
         assert!(!c.passed, "{}", c.detail);
-        assert!(c.detail.contains("no mutant killed in: g"), "{}", c.detail);
+        assert!(
+            c.detail.ends_with("; no planted bug was caught in: g"),
+            "{}",
+            c.detail
+        );
         assert_eq!(stats.survivors.len(), 2);
     }
 
@@ -633,20 +728,85 @@ mod tests {
         assert!(c.passed, "{}", c.detail);
         assert_eq!((stats.compiled, stats.equivalent, stats.killed), (2, 2, 2));
         assert!(stats.survivors.is_empty());
-        // All compiled mutants equivalent: n/a, flagged, not a harness error.
+        // All compiled mutants equivalent: not measured, not a harness error.
         let all_eq = vec![(m("f", 1, "arith"), MutantOutcome::Equivalent)];
         let (_, c) = evaluate_mutation(1, &all_eq, &sym, &POLICY).unwrap();
-        assert!(
-            c.passed && c.detail.contains("TCE-equivalent"),
-            "{}",
-            c.detail
+        assert!(c.passed, "{}", c.detail);
+        assert_eq!(
+            c.detail,
+            "not measured: every planted bug tried compiled to the same code as the original, \
+             so no test could catch one (1 place a bug could go, 1 tried)"
         );
     }
 
     #[test]
     fn zero_sites_passes_flagged_and_zero_compiled_is_harness_error() {
         let (_, c) = evaluate_mutation(0, &[], &[], &POLICY).unwrap();
-        assert!(c.passed && c.detail.starts_with("n/a"));
+        assert!(c.passed);
+        assert_eq!(
+            c.detail,
+            "not measured: its C has no place a bug could be planted"
+        );
         assert!(evaluate_mutation(5, &results(0, 0, 5), &[], &POLICY).is_err());
+    }
+
+    /// The zstd run of 2026-12-19: u-zstd_preSplit was judged on 6 of 181
+    /// places. The line says how many places, how many tried, how many made
+    /// no difference, how many counted and were caught, and what the rule
+    /// asks, in words.
+    #[test]
+    fn the_line_says_places_tried_thrown_out_counted_caught_and_the_rule() {
+        let sym = vec!["f".to_string()];
+        let mut r = results(4, 2, 2);
+        for i in 0..16 {
+            r.push((m("f", 500 + i, "cast-delete"), MutantOutcome::Equivalent));
+        }
+        let (stats, c) = evaluate_mutation(181, &r, &sym, &POLICY).unwrap();
+        assert_eq!(
+            (stats.sampled, stats.compiled, stats.equivalent),
+            (24, 6, 16)
+        );
+        assert!(!c.passed);
+        assert_eq!(
+            c.detail,
+            "caught 4 of 6 planted bugs — 181 places a bug could go, 24 tried: 16 compiled to \
+             the same code as the original (thrown out), 2 did not build, 6 counted; the rule \
+             asks at least 5 (all but one, as fewer than 10 counted)"
+        );
+        let (_, c) = evaluate_mutation(30, &results(15, 9, 0), &sym, &POLICY).unwrap();
+        assert!(c.passed);
+        assert_eq!(
+            c.detail,
+            "caught 15 of 24 planted bugs — 30 places a bug could go, 24 tried, all counted; \
+             the rule asks at least 15 (600 in 1000)"
+        );
+        let (_, c) = evaluate_mutation(30, &results(13, 10, 0), &sym, &POLICY).unwrap();
+        assert!(!c.passed, "13 of 23 is under 600 in 1000: {}", c.detail);
+        assert!(c
+            .detail
+            .ends_with("the rule asks at least 14 (600 in 1000)"));
+    }
+
+    /// The first round of the draw is the sample there always was; later
+    /// rounds take what is left, never twice, in the same deterministic way;
+    /// the budget bounds the whole.
+    #[test]
+    fn the_draw_starts_with_the_old_sample_and_goes_on_without_repeats() {
+        let mut all: Vec<Mutant> = (0..60).map(|i| m("big", i, "arith")).collect();
+        all.extend((100..110).map(|i| m("small", i, "arith")));
+        let symbols = vec!["big".to_string(), "small".to_string()];
+        let order = draw_order(&all, &symbols, 24, 1000);
+        assert_eq!(order.len(), 70);
+        assert_eq!(order[..24], sample_mutants(&all, &symbols, 24)[..]);
+        let keys: std::collections::BTreeSet<String> =
+            order.iter().map(Mutant::order_key).collect();
+        assert_eq!(keys.len(), 70, "no mutant drawn twice");
+        // The second round is stratified too: `small` gets its share again.
+        assert!(order[24..48].iter().any(|m| m.function == "small"));
+        let mut rev = all.clone();
+        rev.reverse();
+        assert_eq!(draw_order(&rev, &symbols, 24, 1000), order);
+        assert_eq!(draw_order(&all, &symbols, 24, 30), order[..30]);
+        assert!(draw_order(&all, &symbols, 24, 0).is_empty());
     }
 }

@@ -140,9 +140,16 @@ fn a_promoted_test_program_is_checked_where_it_lives_once_unless_it_differs_ther
         r.stdout
     );
     assert!(!r.stdout.contains(FULL_IN_PLACE), "{}", r.stdout);
-    // Bugs were planted in katajainen.c: nothing to say of its strength.
+    // Bugs were planted in katajainen.c: how many it caught, in the
+    // check's own words.
     assert!(
         !r.stdout.contains("no bug could be planted"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        lines[same + 3].starts_with("gen-driver: planted bugs: caught ")
+            && lines[same + 3].contains(" places a bug could go, "),
         "{}",
         r.stdout
     );
