@@ -1273,12 +1273,23 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
 run that exits 0 is compared on both streams by `differential-driver` and every
 `whole-program:*` check (verdict and driver-validation `inputs.toolchain` gain a final
 `observable: stdout+stderr` entry; a record without it was judged on stdout only); C and Rust sides are written to `build/<unit>/drv_{c,rs}.out`
-(stdout) and `drv_{c,rs}.err` (stderr). Detail wording is replay-stable: when both
-stderrs are empty and equal the detail is exactly the stdout-only form (`N bytes
-identical` / `outputs differ (lens a vs b, first diff at byte i)`); equal non-empty
-stderr appends ` (stderr: M bytes identical)`; a stderr difference reads `stdout
-identical (N bytes); stderr differs (lens …, first diff at byte …)` or appends
-`; stderr differs (…)` to a stdout difference. Repair evidence quotes stderr line
+(stdout) and `drv_{c,rs}.err` (stderr). When both stderrs are empty and equal the
+detail is the stdout-only form (`N bytes identical` / `outputs differ (lens a vs b,
+first diff at byte i) at line …`); equal non-empty stderr appends ` (stderr: M bytes
+identical)`; a stderr difference reads `stdout identical (N bytes); stderr differs (lens
+…, first diff at byte …) at line …` or appends `; stderr differs (…) at line …` to a
+stdout difference. Each differing stream says its lines (since 2026-12-19; before, the
+byte position alone): `at line 87, after "…" and "…": the C side printed "…", the Rust
+side "…"` — the number of the first differing line, up to 2 lines before it (the same on
+both sides), and that line from each side, each at most 120 characters (a longer line is
+shown from 24 bytes before its first difference, `…` at a cut end), `"` and `\` escaped,
+tab and carriage return as `\t` `\r`, every other byte outside space to `~` as `\xNN`; a
+side whose output ends before that line printed `nothing (its output ends before it)`,
+and a line that differs only in its line end is marked `(no line end)`. The same words
+end `whole-program:*`, `boundary` and `sanitizers-rust` output differences. A feature
+scenario's detail does not carry them: it never quotes the program's bytes (the person's
+own uses; docs/FEATURES-DESIGN.md §6.2). A recorded attempt whose repair evidence held
+the older words no longer replays exactly (its evidence drifted). Repair evidence quotes stderr line
 diffs after stdout's under `differential driver stderr, …`. Before any comparison,
 every occurrence of the run's own fresh `TMPDIR` path in either stream reads `$TMPDIR`
 (harness-injected per-run state, different for every compared run). Validation details

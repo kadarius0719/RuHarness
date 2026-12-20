@@ -4,7 +4,7 @@ By the end of this page you will know what the judge checks, what GREEN really m
 
 ## The idea
 
-The judge (the files call it the oracle) is the part of RuHarness that decides whether a translation is right. It asks nobody's opinion: not yours, not the model's. It builds the unit (one program piece) twice, once with the original C and once with the new Rust, runs both on the same inputs, and demands the same output, byte for byte. Output means what a program prints normally (**stdout**) and its messages and errors (**stderr**). When the two differ, it says where: "first diff at byte 23" means bytes 0 to 22 were the same.
+The judge (the files call it the oracle) is the part of RuHarness that decides whether a translation is right. It asks nobody's opinion: not yours, not the model's. It builds the unit (one program piece) twice, once with the original C and once with the new Rust, runs both on the same inputs, and demands the same output, byte for byte. Output means what a program prints normally (**stdout**) and its messages and errors (**stderr**). When the two differ, it says where: "first diff at byte 23" means bytes 0 to 22 were the same, and then the line: its number, the line or two before it, and what each side printed there (`at line 4, after "x = 1": the C side printed "sum 10", the Rust side "sum 11"`).
 
 `harness verify` runs the judge on a unit and prints one line per check, always in this order:
 
@@ -152,7 +152,7 @@ Look for: the line where `a` is set to `1` (such as `let mut a: u16 = 1;`); chan
 harness verify u-checksum --target targets/lzg
 ```
 
-Look for: `[FAIL] differential-driver — outputs differ (lens 2936 vs 2936, first diff at byte 23)`, the whole-program checks with data failing at byte 11 (where the checksum sits in the compressed file, and `feature:compress/text` too if you wrote features), `sample_empty` still passing because it never calls the checksum, and the last line `u-checksum RED — status demoted verified -> in-progress`.
+Look for: `[FAIL] differential-driver — outputs differ (lens 2936 vs 2936, first diff at byte 23) at line …` (then the line each side printed), the whole-program checks with data failing at byte 11 (where the checksum sits in the compressed file, and `feature:compress/text` too if you wrote features), `sample_empty` still passing because it never calls the checksum, and the last line `u-checksum RED — status demoted verified -> in-progress`.
 
 ```bash
 git checkout targets/lzg

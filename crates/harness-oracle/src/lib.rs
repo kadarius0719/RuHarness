@@ -84,6 +84,7 @@ mod build_to;
 mod capabilities;
 mod confine;
 mod deps;
+mod diff_lines;
 mod doctor;
 mod exec;
 mod export;
@@ -2095,8 +2096,9 @@ pub(crate) const MAX_TIMEOUT_SECS: u64 = 7 * 24 * 60 * 60;
 /// Compare two clean runs, stdout AND stderr, into a named check: a unit
 /// that reports on stderr is observable behavior too (M4: `014_pow_
 /// subfunction` verified while wrong under a stdout-only compare). The
-/// details keep the stdout-only wording whenever stderr agrees and is empty,
-/// so earlier evidence replays unchanged.
+/// details keep the stdout-only wording whenever stderr agrees and is empty.
+/// A differing stream is said with its lines ([`diff_lines::words`]), the
+/// C side's `c_side` first.
 fn run_diff_check(name: &str, c_side: &RunOutput, candidate: &RunOutput) -> Check {
     let stdout = diff_check(name, &c_side.stdout, &candidate.stdout);
     let (a, b) = (&c_side.stderr, &candidate.stderr);
@@ -2111,10 +2113,11 @@ fn run_diff_check(name: &str, c_side: &RunOutput, candidate: &RunOutput) -> Chec
         };
     }
     let stderr = format!(
-        "stderr differs (lens {} vs {}, first diff at byte {})",
+        "stderr differs (lens {} vs {}, first diff at byte {}) {}",
         a.len(),
         b.len(),
-        first_diff(a, b)
+        first_diff(a, b),
+        diff_lines::words(a, b, diff_lines::C_AND_RUST)
     );
     Check {
         name: name.into(),
@@ -2170,7 +2173,9 @@ pub(crate) fn first_diff(a: &[u8], b: &[u8]) -> usize {
         .unwrap_or(a.len().min(b.len()))
 }
 
-/// Byte-compare two outputs into a named check.
+/// Byte-compare two outputs, the C side's `a` and the Rust side's `b`, into
+/// a named check; a difference is said with its lines
+/// ([`diff_lines::words`]).
 fn diff_check(name: &str, a: &[u8], b: &[u8]) -> Check {
     if a == b {
         Check {
@@ -2184,9 +2189,10 @@ fn diff_check(name: &str, a: &[u8], b: &[u8]) -> Check {
             name: name.into(),
             passed: false,
             detail: format!(
-                "outputs differ (lens {} vs {}, first diff at byte {idx})",
+                "outputs differ (lens {} vs {}, first diff at byte {idx}) {}",
                 a.len(),
-                b.len()
+                b.len(),
+                diff_lines::words(a, b, diff_lines::C_AND_RUST)
             ),
         }
     }
@@ -2779,7 +2785,11 @@ mod tests {
 
         let truncated = diff_check("x", b"abc", b"ab");
         assert!(!truncated.passed);
-        assert!(truncated.detail.contains("first diff at byte 2"));
+        assert_eq!(
+            truncated.detail,
+            "outputs differ (lens 3 vs 2, first diff at byte 2) at line 1: the C side printed \
+             \"abc\", the Rust side \"ab\""
+        );
     }
 
     #[test]
@@ -2788,31 +2798,43 @@ mod tests {
             stdout: o.to_vec(),
             stderr: e.to_vec(),
         };
-        // Empty, equal stderr: exactly the stdout-only details (replay-stable).
+        // Empty, equal stderr: exactly the stdout-only details.
         let ok = run_diff_check("x", &run(b"abc", b""), &run(b"abc", b""));
         assert_eq!((ok.passed, ok.detail.as_str()), (true, "3 bytes identical"));
         let bad = run_diff_check("x", &run(b"abc", b""), &run(b"abd", b""));
         assert_eq!(
             (bad.passed, bad.detail.as_str()),
-            (false, "outputs differ (lens 3 vs 3, first diff at byte 2)")
+            (
+                false,
+                "outputs differ (lens 3 vs 3, first diff at byte 2) at line 1: the C side \
+                 printed \"abc\", the Rust side \"abd\""
+            )
         );
         // Equal, non-empty stderr is reported as compared.
         let ok = run_diff_check("x", &run(b"abc", b"e\n"), &run(b"abc", b"e\n"));
         assert!(ok.passed);
         assert_eq!(ok.detail, "3 bytes identical (stderr: 2 bytes identical)");
+        let bad = run_diff_check("x", &run(b"ok\nn 1\n", b"e\n"), &run(b"ok\nn 2\n", b"e\n"));
+        assert_eq!(
+            bad.detail,
+            "outputs differ (lens 7 vs 7, first diff at byte 5) at line 2, after \"ok\": the C \
+             side printed \"n 1\", the Rust side \"n 2\" (stderr: 2 bytes identical)"
+        );
         // A stderr-only difference fails.
         let err = run_diff_check("x", &run(b"abc", b"e1"), &run(b"abc", b""));
         assert!(!err.passed);
         assert_eq!(
             err.detail,
-            "stdout identical (3 bytes); stderr differs (lens 2 vs 0, first diff at byte 0)"
+            "stdout identical (3 bytes); stderr differs (lens 2 vs 0, first diff at byte 0) at \
+             line 1: the C side printed \"e1\", the Rust side nothing (its output ends before it)"
         );
-        // Both differ: both reported, stdout first.
-        let both = run_diff_check("x", &run(b"abc", b"e1"), &run(b"abd", b"e2"));
+        // Both differ: both reported, stdout first, each with its lines.
+        let both = run_diff_check("x", &run(b"abc", b"w\ne1"), &run(b"abd", b"w\ne2"));
         assert_eq!(
             both.detail,
-            "outputs differ (lens 3 vs 3, first diff at byte 2); \
-             stderr differs (lens 2 vs 2, first diff at byte 1)"
+            "outputs differ (lens 3 vs 3, first diff at byte 2) at line 1: the C side printed \
+             \"abc\", the Rust side \"abd\"; stderr differs (lens 4 vs 4, first diff at byte 3) \
+             at line 2, after \"w\": the C side printed \"e1\", the Rust side \"e2\""
         );
     }
 
@@ -2875,7 +2897,8 @@ mod tests {
         let streams = driver_diff_check("x", &run(b"a", one(b"ab", 1)), &run(b"b", none()));
         assert_eq!(
             streams.detail,
-            "outputs differ (lens 1 vs 1, first diff at byte 0)"
+            "outputs differ (lens 1 vs 1, first diff at byte 0) at line 1: the C side printed \
+             \"a\", the Rust side \"b\""
         );
         let limit = "the test program left more files than the limit of 64, or more than 256 MiB";
         let c_much = driver_diff_check("x", &run(b"o", left::Left::TooMuch), &run(b"o", none()));
