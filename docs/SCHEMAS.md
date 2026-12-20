@@ -4820,7 +4820,11 @@ command); the piece holding `main` while others are still C.
 no; the model answered it cannot do it — its reason quoted; a reply cut short or out of layout)
 or refuses (its first line). The run stops with exit 1 when a step waits for a hand-off answer
 (the step's own waiting lines, then `run: … waits for an answer — write it as the lines above
-say, then run the same command again: <the command>`), the project is locked, its records are
+say, then run the same command again: <the command>`; when the waiting question was written
+because the last answer was refused, a line before it says so (2026-12-19): ``run: … the judge
+said no to the last answer (check `<check>` failed: <its first detail line, at most 100
+characters>); a new question was written``, or `the last answer was refused before it was
+judged (<the refusal's first line>); …`), the project is locked, its records are
 stale, the run is interrupted, the model provider fails (`harness_llm::providers::
 is_provider_failure`: an error status after the retry — a rate or usage limit, a sign-in or key
 refused, the server down — or no answer at all; the provider's own words are the error line), or

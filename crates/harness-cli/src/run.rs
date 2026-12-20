@@ -386,6 +386,11 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 }
             }
             Ended::Stop(words, kind, e) => {
+                if let Some(Error::Awaiting { path, .. }) = e.downcast_ref::<Error>() {
+                    if let Some(refused) = refused_before(path) {
+                        report::shown(format!("{at}: {refused}"));
+                    }
+                }
                 report::shown(format!("{at}: {words}"));
                 end(&moved, &not_moved, Some(kind));
                 return Err(e);
@@ -552,6 +557,58 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
         ),
         _ => Ended::NotMoved(first_line(&format!("{e:#}"))),
     }
+}
+
+/// Longest reason [`refused_before`] quotes, in characters.
+const REFUSED_WORDS_MAX: usize = 100;
+
+/// When the question waiting at `response` (its answer's file) was written
+/// because the last answer was refused, the line that says so: the judge's
+/// failed check as the evidence names it and its first detail line, or the
+/// refusal's first line when the answer never reached the judge, cut at
+/// [`REFUSED_WORDS_MAX`] characters. `None` for a first question, or a
+/// request that cannot be read.
+fn refused_before(response: &std::path::Path) -> Option<String> {
+    let name = response.file_name()?.to_str()?;
+    let request = response.with_file_name(format!(
+        "{}.request.json",
+        name.strip_suffix(".response.json")?
+    ));
+    let bytes = std::fs::read(&request).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let user = json.get("user")?.as_str()?;
+    let user = format!("\n{user}");
+    let (_, evidence) = user.split_once("\n[EVIDENCE]\n")?;
+    let evidence = evidence.split("\n\n[").next().unwrap_or(evidence);
+    let mut lines = evidence.lines().filter(|l| !l.trim().is_empty());
+    let first = lines.next()?;
+    let cut = |words: &str| -> String {
+        let words = words.trim();
+        if words.chars().count() > REFUSED_WORDS_MAX {
+            let cut: String = words.chars().take(REFUSED_WORDS_MAX).collect();
+            format!("{cut}…")
+        } else {
+            words.to_string()
+        }
+    };
+    let said = match first
+        .strip_prefix("check `")
+        .and_then(|rest| rest.strip_suffix("` failed:"))
+    {
+        Some(check) => {
+            let detail = lines
+                .next()
+                .and_then(|l| l.strip_prefix("| "))
+                .map(|d| format!(": {}", cut(d)))
+                .unwrap_or_default();
+            format!("the judge said no to the last answer (check `{check}` failed{detail})")
+        }
+        None => format!(
+            "the last answer was refused before it was judged ({})",
+            cut(first)
+        ),
+    };
+    Some(first_line(&format!("{said}; a new question was written")))
 }
 
 /// The first line of `text`, made safe for a terminal.
@@ -729,6 +786,45 @@ fn rust(args: &RunArgs, id: &str) -> Ended {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line before "waits for an answer" when the question was written
+    /// because an answer was refused: the judge's check and its first
+    /// detail, cut short; a refusal before the judge in its first line;
+    /// nothing for a first question or a request that cannot be read.
+    #[test]
+    fn a_question_after_a_refusal_says_why() {
+        let dir = std::env::temp_dir().join(format!("harness-cli-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ask = |user: &str| {
+            let request = serde_json::json!({"model": "m", "system": "s", "user": user});
+            std::fs::write(dir.join("k.request.json"), request.to_string()).unwrap();
+            refused_before(&dir.join("k.response.json"))
+        };
+        let long = "x".repeat(150);
+        assert_eq!(
+            ask(
+                "[UNIT]\nu\n\n[EVIDENCE]\ncheck `driver-shape` failed:\n| undefined symbol \
+                 `fopen`\n| more\n\n[HISTORY]\n1. generate -> check\n"
+            )
+            .as_deref(),
+            Some(
+                "the judge said no to the last answer (check `driver-shape` failed: undefined \
+                 symbol `fopen`); a new question was written"
+            )
+        );
+        assert_eq!(
+            ask(&format!("[EVIDENCE]\n- src/logic.rs: {long}\n\n[TASK]\n")),
+            Some(format!(
+                "the last answer was refused before it was judged (- src/logic.rs: {}…); a new \
+                 question was written",
+                "x".repeat(100 - "- src/logic.rs: ".len())
+            ))
+        );
+        assert_eq!(ask("[UNIT]\nu\n\n[TASK]\nwrite it\n"), None);
+        assert_eq!(refused_before(&dir.join("none.response.json")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn durations_are_spoken() {

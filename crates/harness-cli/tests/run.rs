@@ -347,7 +347,23 @@ fn a_piece_the_judge_says_no_to_is_not_moved_and_the_run_goes_on() {
     let first = TempDir::new("run-no-answers");
     lay_out(first.path());
     // (Its last run moves `twist` alone, `mix` left out from the start: 0.)
-    drive(first.path(), Answer::WrongMix);
+    let runs = drive(first.path(), Answer::WrongMix);
+    // A run that stops for the question written after the judge said no
+    // says so first, with the failed check (2026-12-19).
+    let refused: Vec<String> = runs
+        .iter()
+        .flat_map(|r| run_lines(&r.stdout))
+        .filter(|l| l.contains("the judge said no to the last answer"))
+        .collect();
+    assert!(!refused.is_empty(), "{:#?}", runs.last().map(|r| &r.stdout));
+    for line in &refused {
+        assert!(
+            line.starts_with(
+                "run: piece 1 of 4, u-mix: the judge said no to the last answer (check `"
+            ) && line.ends_with("); a new question was written"),
+            "{line}"
+        );
+    }
     // …then the same program with every answer written: one run.
     let dir = TempDir::new("run-no");
     let root = dir.path();
