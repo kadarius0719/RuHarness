@@ -8,6 +8,7 @@ built and where the truth lives now. A new document gets a row here, or it is no
 |---|---|---|
 | **People using RuHarness** | | |
 | [../README.md](../README.md) | current | The front door: where to go, then the command reference for developers |
+| [STATUS.md](STATUS.md) | current | What has been run and what never was: every real program tried, how far it got, what proves it, and what the numbers do not say (zstd, 150 C files, since 2026-12-19) |
 | [FIRST-HOUR.md](FIRST-HOUR.md) | current | From nothing to one piece of liblzg in Rust, proven by the judge, then broken on purpose |
 | [topics/](topics/) | current | Short pages, one per part: [cockpit](topics/cockpit.md) (one page; the rest in [cockpit-reference](topics/cockpit-reference.md)), [drivers](topics/drivers.md), [features](topics/features.md), [judge](topics/judge.md), [map](topics/map.md), [models](topics/models.md) (with [without Claude Code](topics/models.md#without-claude-code)), [own tests](topics/own-tests.md), [speed](topics/speed.md) |
 | [TUTORIAL.md](TUTORIAL.md) | current | The ideas, in order, with a friendly reference appendix |

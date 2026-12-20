@@ -5,59 +5,59 @@ that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same comm
 here goes; a day's diary belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 (2,634
 lines) is kept whole in `docs/history/`: not read at the start, searched by keyword.
 
-## Where things stand (2026-12-18)
+## Where things stand (2026-12-19)
 
 - **The journey runs end to end, in the cockpit and on the command line:** map, say how the
   project is built, accept a program, scan, plan, test program, Rust, judge, the piece holding
-  `main` last, real inputs, `harness export`. Proven on cJSON (every piece in Rust, written out
-  as a Rust program, then revised), cmark (18 of 19 pieces on the person's own project), lz4,
-  zopfli and liblzg. The PHP trial was stopped on purpose (`docs/PHP-TRIAL-VERDICT.md`).
-- **The memory module** (for a piece whose C calls C's allocator; `src/cmem.rs`, the `[MEMORY]`
-  and `[DRIVER MEMORY]` request sections, the judge's `sanitizers-rust` step): its second
-  version is on main since 2026-12-16, proved three ways (`DECISIONS.md`, 2026-12-15 entry).
-- **The review of 2026-12-16** (`docs/reviews/2026-12-16-where-we-stand.md`, asked for by the
-  person) IS THE PLAN: its section "What I would do first"; the list below is what is left.
-- **Built from the review since 2026-12-16** (`DECISIONS.md`, last entry). ON MAIN: build
-  folders freed at accept; seconds beside each check; `doctor` says who writes the Rust; the
-  request's missing sentences, proved by a model on cmark and cJSON; test programs print
-  line by line; a reply that cannot fit the limit is refused before it is sent; a test
-  program is checked in full once; a program that builds as it is is accepted at once;
-  every "Next" line has something to press; three pieces failing in a row run the check-up;
-  a cut-short answer says what to raise; the trial changes several at a time; the all-C
-  program kept between checks; the state read with one look-up (a mapped project of 3,000
-  files: minutes to seconds); one rule for "has the C changed since the scan"; shared
-  names for the red exit status, two error kinds and the answer limit; a piece's card says
-  how many planted bugs its test program caught; a one-way real-inputs check reads "one
-  way"; an accepted piece built once per check, several at a time; the view's tests in
-  files of their own (`view.rs`: 16,189 lines to 8,169).
-- Tests on main (gate `q16`): core 428, llm 352, oracle 666, cli 236, tui 979, mcp 99.
+  `main` last, real inputs, `harness export`; `harness run` takes the whole plan, `harness
+  demo` shows a first minute with no model, the cockpit opens on a start screen.
+- **`docs/STATUS.md` is the honest count** of what was run and what never was: keep it
+  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 23 of 30.
+- **zstd, the first program over a hundred files** (`DECISIONS.md`, the 2026-12-19 entry:
+  the walls it met, what was decided at each, what is left). 23 of 30 pieces in Rust with
+  nothing written by hand; the same result as the all-C program on 5,752 runs over 719
+  real files. The seven left need designs the tool does not have (item 2 below).
+- **The plans behind the list below** (both in `docs/reviews/`): the review of 2026-12-16
+  (`…-where-we-stand.md`) and the outside assessment of 2026-12-18
+  (`…-ours-against-rust-anything.md`: a larger program, done; five to borrow; the licence).
+- Tests on main (gate `q23`): core 446, llm 375, oracle 704, cli 250, tui 980, mcp 99;
+  harness-scan 120 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/` (the scratch programs).
-2. **`harness run` and `harness demo`**, ON MAIN (`DECISIONS.md`, the last two entries).
-   `run`: the whole plan from one command. `demo`: a first minute with no model (a wrong
-   Rust caught, a right one accepted, a small program whole in Rust, one screen of
-   lines). The guide's Parts 2, 3, 5 to 7 and 12 were run for real on
-   2026-12-18 and made exact; its chat steps (Part 4, Steps 6.10-6.14, 7.9) were not.
-   Left: the command line's per-step lines still say unit, attempt and oracle.
-3. **Tests remove the folders they make** (on main: `harness_core::test_folders`). Left:
+2. **What zstd left to design** (`DECISIONS.md`, 2026-12-19, "Left"). SWITCH POINT: this is
+   design, ask the person for high effort. In the order that pays most:
+   - *A planted bug no test can see.* `dibio`'s test program is one short because six
+     misses change the code and nothing observable. The person sees the missed bugs and
+     rules one out, with a kept reason; a refusal lists every miss (not "and N more"); the
+     question for a stronger test program shows the old one and what it missed.
+   - *A piece too large for one answer* (the reply limit is ours, 16,384 tokens; or the
+     plan cuts a large piece by file): the compress core (six files, 308,000 tokens of
+     question), the dictionary builder, frame decompression: most of the 61% still C.
+   - *A wider reach for a file piece* (close, seek, is it the terminal, C's error number,
+     a file's times, ending the program): `util`, `fileio_asyncio`.
+   - *The environment and signals* (`zstdcli`, `fileio`): without them a program like zstd
+     is never finished whole, because the piece holding `main` moves last.
+   - *A struct shared by two pieces; a lock inside a caller's struct.*
+   - Smaller: the real-inputs check with one way reads like a whole proof (zstd: compress
+     only until ways were named; benchmark and training modes cannot be named at all);
+     planted bugs for code in a header (`xxhash`); the memory-checker's own-C case caught
+     at test-program validation; a cockpit action for "measure again"; a question's "not
+     built" list wrongly names inline helpers; stderr lines printed on a timer.
+3. **`harness run` on a real program with a live model**: never done. On zstd every answer
+   came through the hand-off, one piece at a time. Its per-step lines still say unit,
+   attempt and oracle.
+4. **Tests remove the folders they make** (on main: `harness_core::test_folders`). Left:
    a few sites in `view/tests/` remove by hand; `three_screens_in_four_themes` fails by
-   time under load (a dialog's "· or click" appears after a second).
-4. **Scale** (`devtools/scale-probe/`; `DECISIONS.md` has the tables). On main: a
-   program's C files compiled several at a time; a piece written from now
-   on is not built a second time inside the program crate (30 pieces: 1,445 MB to 971;
-   an accepted piece never goes stale). Each library still carries Rust's standard
-   library, 16.5 MB a piece. NOT STARTED: at 3,000 files `project map` takes 550 s and
-   `project accept` 837 s.
-5. **Structure**, left: typed messages for the three lines the cockpit matches; advice
-   chosen by searching an error's words (`view.rs`).
-6. **The start screen** (asked for 2026-12-18; `DECISIONS.md`, its own entry: the design,
-   then what was built). ON MAIN: the cockpit opens on it, `--steps` opens on every
-   step; pieces checked on another computer are checked first, on Space (the README's
-   own example had opened on a screen with nothing to press); its picture in the
-   README. Left: a cell of its own for "to check".
+   time under load.
+5. **Scale.** The map compiles several files at once and keeps its objects (zstd: 21 to
+   30 s). NOT measured again: the 3,000-file probe (`devtools/scale-probe/`; map was
+   550 s, accept 837 s). Each library still carries Rust's standard library, 16.5 MB.
+6. **Structure**, left: typed messages for the three lines the cockpit matches; advice
+   chosen by searching an error's words (`view.rs`). The start screen: a cell of its own
+   for "to check".
 
 Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
 
@@ -65,16 +65,15 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
 
 - **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
   texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
-  "macOS only, for now" in the README? Delete a builder's build folder once merged, and the
-  leftovers (this checkout's `target/debug-old-2026-12-16`, 72 GB, `target/tmp`, 23 GB; the
-  tests' `harness-*` and `ruharness-*` folders in the system's temporary folder, 47 GB)?
-  May zstd (about 130 C files) be downloaded into `~/code/ruharness-test-downloads/`?
+  "macOS only, for now" in the README? Delete leftovers: this checkout's
+  `target/debug-old-2026-12-16` (72 GB) and `target/tmp` (23 GB); the tests' `harness-*`
+  and `ruharness-*` folders in the system's temporary folder (47 GB); every builder's
+  worktree and build folder under `.claude/worktrees/agent-*`; in the downloads folder
+  `guide-check-2026-12-18/`, `zstd-run2/` and the kept programs `ruharness-bin-q16/` to
+  `-q22/`? May the cockpit or the command call a model itself?
 - **Told 2026-12-18, theirs to decide:** a builder's slip left one entry in their list of
   trusted projects (`~/Library/Application Support/ruharness/adopted.toml`, the `[[root]]`
   whose path ends `agent-a71e8126cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
-- **The assessment against Rust Anything and Rustify** (they asked, 2026-12-18; a Fable
-  reader): `docs/reviews/2026-12-18-ours-against-rust-anything.md`; `DECISIONS.md`'s last
-  entry says what it changes (a larger program, five things to borrow, the licence).
 - **Not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub
   (never checked). The PHP trial's image (1.53 GB): theirs to remove.
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
@@ -84,67 +83,68 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
 
 ## Open items (dated; at most 20)
 
-1. 2026-12-16. What three stand-ins said the memory rules leave open (pointer fields between
-   structs, where the C structs live, which ways a block may be released while a caller's
-   functions are installed, who owns a string reference's text): `DECISIONS.md`, last entry.
-2. 2026-12-16. At the module's next change of text: add the outgoing digest to
-   `PAST_CMEM_RS_DIGESTS`, and say in the items' first lines that `place` takes any `T`, that a
-   misaligned block is given back, `Allocator::new(None, None)` is C's own, `overwrite`'s
-   result may be ignored.
-3. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
+1. 2026-12-19. zstd, unverified: two writers said `FSE_BUILD_CTABLE_WORKSPACE_SIZE` is two
+   bytes short when the highest symbol number is odd. Check by a run before a word upstream.
+2. 2026-12-19. From the writers' notes (`zstd-logs/WRITER-NOTES.md`): how a C enum crosses
+   into Rust; buffer lengths never stated; "rest of the" voids a reply from inside a
+   comment; hazards read "none recorded"; zstd's allocators take an argument the memory
+   module does not cover; `eprint!` cannot write a file name that is not UTF-8.
+3. 2026-12-19. A thread piece whose own C names hold the letters `env` cannot be moved (the
+   thread rule reads the text). 70 functions of `xxhash.h` the features map cannot read.
+4. 2026-12-16. What three stand-ins said the memory rules leave open (pointer fields between
+   structs, where the C structs live, who owns a string's text): `DECISIONS.md`, 2026-12-16.
+5. 2026-12-16. At the memory module's next change of text: add the outgoing digest to
+   `PAST_CMEM_RS_DIGESTS`; say `place` takes any `T` and a misaligned block is given back.
+6. 2026-12-16. cJSON's very first Rust passes the newest test program though it failed the one
    before it (values the caller allocated): not looked into.
-4. 2026-12-17. "Run the plan?" could name the chat's model and what the pieces done cost
-   each. A planted bug that never ends costs 20 s (a 10 s limit paid twice): `DECISIONS.md`.
-5. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted (by key words only);
-   most useful to a stranger, not built: the card says how much `unsafe` the Rust holds.
-6. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
-    session's to design (what cJSON showed it takes: history file, "STILL TO DESIGN").
-7. 2026-12-15. The revision dialog floats one column inside the frame (a letter of the view
-    behind shows beside its border).
-8. 2026-12-15. The map says a test "did not link" when one of its files is C++ (say so); a
-    test run of "0 passed, 0 failed" must never read as a pass.
-9. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; greyed items are not
-    grey when the terminal does not say its background; the check-up's MISSING lines at the
-    start; one install step for the three programs.
-10. 2026-11-28. After Scan and "Refresh the plan" the status line does not carry the command's
-    own change line; `plan`'s closing "next" line can name a blocked piece.
-11. 2026-11-27. A possible fault in lz4's own C (`LZ4F_compressBegin` after a failed
+7. 2026-12-17. "Run the plan?" could name the chat's model and what the pieces done cost
+   each. A planted bug that never ends costs 20 s (a 10 s limit paid twice).
+8. 2026-12-16. `docs/IDEAS.md` holds the old kickoff's ideas, sorted; most useful to a
+   stranger, not built: the card says how much `unsafe` the Rust holds.
+9. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
+   session's to design (history file, "STILL TO DESIGN"). zstd's were never run.
+10. 2026-12-15. The revision dialog floats one column inside the frame. The map says a test
+    "did not link" when one of its files is C++; "0 passed, 0 failed" must never read as a pass.
+11. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; greyed items are not
+    grey when the terminal does not say its background; one install step for three programs.
+12. 2026-11-28. After Scan and "Refresh the plan" the status line does not carry the command's
+    own change line; `plan`'s closing "next" line can name a blocked piece; while the chat's
+    answer sits in the review dialog the piece says "waiting for your answer".
+13. 2026-11-27. A possible fault in lz4's own C (`LZ4F_compressBegin` after a failed
     allocation), unverified: check against lz4's source and report upstream if real.
-12. 2026-11-27. While the chat's answer sits in the review dialog the piece says "waiting for
-    your answer"; "review the chat's answer" would be exact.
-13. 2026-12-16. Answering the second turn of a hand-off judges the first turn's answer again:
+14. 2026-12-16. Answering the second turn of a hand-off judges the first turn's answer again:
     a first turn that timed out costs its 120 seconds again on every resume.
-14. 2026-12-16. A trial change that reads past an array is caught on one run and not on the
+15. 2026-12-16. A trial change that reads past an array is caught on one run and not on the
     next (zopfli, `BoundaryPMFinal`): a count near the pass mark could flip.
-15. 2026-12-16. The Rust request shows `&raw const` only (a stand-in needed `&raw mut`), and
+16. 2026-12-16. The Rust request shows `&raw const` only (a stand-in needed `&raw mut`), and
     does not say that a callback that is also a wrapper follows both sentences.
-16. 2026-12-16. The testing guide's cockpit walk (Steps 12.24 to 12.27) does not show the
-    one-step accept; the laptop's idle sleep pauses a gate (`request_keep_awake` holds it).
-17. Linux: the test job has been red since September. A decision for the person, not a task.
+17. 2026-12-16. The testing guide's cockpit walk (Steps 12.24 to 12.27) lacks the one-step accept.
+18. Linux: the test job has been red since September. A decision for the person, not a task.
 
 ## Working here
 
 - **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; about
-  30 minutes for all six crates; in the background, under `nice`; never two at once in one
-  checkout; read every line before pushing). Timed tests that fail under load or across a
-  laptop sleep are re-run alone before they count: tui `chat_e2e`,
+  23 minutes for all six crates; in the background, under `nice`; never two at once in one
+  checkout; read every line before pushing; `request_keep_awake` holds off the laptop's
+  sleep). Touch no crate source while it runs: a file newer than the built program makes
+  harness-mcp's tests refuse. Timed tests that fail under load are re-run alone: tui `chat_e2e`,
   `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`;
   core `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
   `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
   `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`,
   `a_signal_during_a_map_leaves_no_scratch_folder`.
 - **Scratch copies** (all under `~/code/ruharness-test-downloads/`; a copied project needs
-  `RUHARNESS_ADOPTED=<its trust file>` on each command): `cjson-mem` and `cjson-mem2` (trust
-  `cjson-mem-adopted.toml`, `cjson-mem2-adopted.toml`), `cmark-speed`
-  (`cmark-speed-adopted.toml`), `cjson-memproof/` (the outside measurements: `scripts/all.sh`,
-  `results/summary.txt`), `mem-bin4/`. Programs built from downloads run in `sandbox-exec`.
-- **Pictures:** `devtools/screens/make.py` (its README has the line; projects `cJSON`,
-  `cjson-pic`, `cmark-pic` in the downloads folder). Nothing runs the scenes: run it
-  after a change to the journey's words, or a scene breaks unseen.
+  `RUHARNESS_ADOPTED=<its trust file>` on each command): `zstd-run` (tool `t-zstdcli`, trust
+  `zstd-run-adopted.toml`; `zstd/` is the untouched download; `zstd-logs/` holds every log,
+  the writers' notes and brief, and `q.sh`, `m.sh`, `h.sh`, which run one harness command at
+  a time under a lock), `cjson-mem`, `cjson-mem2`, `cmark-speed`, `cjson-memproof/`.
+  Programs built from downloads run in `sandbox-exec`.
+- **Pictures:** `devtools/screens/make.py` (its README has the line). Nothing runs the
+  scenes: run it after a change to the journey's words, or a scene breaks unseen.
 - **Hand-offs:** `--provider external --model claude-opus-5-5`; the tool writes
   `<key>.request.json` and waits for `<key>.response.json`; an Opus subagent answers "from the
-  request alone" (effort high). What a brief adds beyond the request is recorded with the result.
-- **Once per checkout:** `harness state status --target targets/zopfli --adopt` (the adoption
-  tokens are not committed). `bench check --replay` needs the gitignored
-  `targets/tractor/.scorer-vendor/` and `.bench/` (the person copies them) and a quiet machine:
-  198 reproduce, 2 expected divergences, about 28 minutes.
+  request alone" (effort high). A writer is never told why an answer was refused; a piece
+  refused by a fault of ours is set aside until the fault is fixed; keep the writers' notes.
+- **Once per checkout:** `harness state status --target targets/zopfli --adopt`. `bench check
+  --replay` needs the gitignored `targets/tractor/.scorer-vendor/` and `.bench/` (the person
+  copies them) and a quiet machine: 198 reproduce, 2 expected divergences, about 28 minutes.

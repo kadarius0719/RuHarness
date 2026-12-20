@@ -135,6 +135,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-18 — **The start screen: one screen, one Start, the cockpit behind it** — asked for by the person after they pointed at Rustify; the four states, what Space does in each, where it plugs into the cockpit, what it must never do; what reading Rustify and Rust Anything's source showed.
 - 2026-12-18 — **`harness run`: the whole plan from one command** — the command line could only move one piece at a time; one rule (`harness_core::plan_run`) now says which pieces a run takes, read by `plan`, `harness run`, the cockpit's run and the start screen; what stops a run and what does not; where the command's run and the cockpit's differ on purpose
 - 2026-12-18 — **`harness demo`: a first minute with no model** — a newcomer could see nothing move without a model and an account; one command now writes a small made-up C program, lets the judge catch a wrong Rust written beforehand and pass the right one, and ends with the program in Rust; who answers is a writer no other command can reach; the story fits one screen.
+- 2026-12-19 — **zstd: the first program over a hundred files, and what it made us fix** — 150 C files, 30 pieces, 23 in Rust with nothing written by hand; the same result as the all-C program on 5,752 runs over 719 real files; the walls it met in the tool (reading a large project, questions too large, threads, the planted-bug measure, the memory-checker comparison, what the questions said) and what was decided at each; what is left to design before a program this size can be finished whole
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7675,3 +7676,228 @@ where every step that matters asks the chat.
 
 **Revisit when** the first person other than the owner runs it: do they go on to their
 own program, and where do they stop.
+
+## 2026-12-19 — zstd: the first program over a hundred files, and what it made us fix
+
+**Why.** The outside assessment of 2026-12-18 said the idea is sound and unproven at size,
+and asked for one thing first: "a C program of a hundred files or more, with one status
+page that says what was run and what never was". The person approved the download of zstd
+on 2026-12-19 ("yes download zstd and go ahead"). The status page is `docs/STATUS.md`.
+
+**What was run.** zstd 1.6.0 (its development branch), kept in
+`~/code/ruharness-test-downloads/`: 150 C files in the project; the `zstd` program is 39
+of them, about 45,000 lines, planned as 30 pieces (tool `t-zstdcli`). Nothing was written
+by hand. Every test program and every line of Rust came from Opus through the hand-off,
+each answer from a fresh agent that saw the tool's question and, on a later turn, the
+tool's refusal, and nothing else. Two rules kept the run honest: a writer was never told
+by the session why an answer was refused, and a piece whose refusal turned out to be a
+fault of ours was set aside until the fault was fixed, not given more turns. (The second
+rule was learned on the way: one piece got two more turns before the session read the
+judge's code and found the judge at fault; the memory-checker wall below.)
+
+**The result.** `harness state status` says "the program as it stands: 23 of 30 pieces in
+Rust (u-zstdcli holds main)". The 23 are 17,518 lines of C (39 in every 100 of the
+program's 45,395) and 16,874 lines of Rust, with no `unsafe` in any `logic.rs`. 21 of the
+23 passed the judge on the first turn of the accepted attempt (`datagen` and `zstd_common`
+took two). The count stood at 10 by midday; eight more followed the afternoon's two fixes
+and five the evening's. Of the seven not in Rust, four the model answered `<blocked>`,
+each for a real limit (`util`, `fileio_asyncio`, the dictionary builder, frame
+decompression); one is refused before any question (the six-file compress core); two stay
+in C by rule (`fileio`, `zstdcli`).
+
+The proof, in the tool's own lines. "23 pieces re-checked on the program as it stands —
+all green", against ten named ways of use (compress at levels 1, 5, 9, 13 and 19;
+decompress four of the project's own `.zst` files; test one). "5,752 runs (719 inputs, 8
+ways): the program as it stands … and the all-C program agree on every one (1,352 ended
+with an error on both sides)": the inputs are the three samples, 678 project files and 38
+files compressed by the zstd installed on this Mac (1.5.7, four levels), which both
+programs then decompressed. The test programs, measured the corrected way at 24 counted
+bugs each: 21 of the 23 pass (17 to 24 caught; two pieces have fewer places than 24);
+`xxhash`'s cannot be measured (its code is in a header); `dibio`'s is one short (14 of 24
+where 15 are asked; the planted-bug wall below says why it was left there).
+
+What it does not prove is on the status page. The three that matter most: the program is
+not finished (the seven pieces in C hold 61 lines in every 100, `main` among them); zstd's
+own tests and its speed were never run; and five pieces, those of benchmark mode and of
+dictionary training, were never reached by a run of the whole program, because the first
+prints timings and the second needs many files at once. And one correction to our own
+numbers: until the ways of use were named in the evening the real-inputs check ran one
+way, compress, so the day's three earlier results (681 runs each) said nothing about
+decompression. Nothing on screen said so beyond "1 way".
+
+**The walls, in the order the run met them, and what was decided at each.** Forty
+commits and seven gates (`q17` to `q23`), all on main the same day.
+
+- *Reading a large project* (`project map`, `project accept`). The first set-up took three
+  readings, two tries at accepting, eight answers to a question the tool should not have
+  asked and one hand-written line of configuration. Four rules of the map were wrong for a
+  project this shape and were changed: a header the compile took from the system is no
+  question; a file that only includes others' code as text is no rival of theirs; a test
+  folder's stand-in for a system header is not taken for the system's names; "included as
+  text by" names only the program's own includers. Later the same day the map was made
+  fast: its compiles run several at once on the judge's own worker pool (at most 8), each
+  file is compiled once in a run and its object kept for the link checks and for accept
+  (at most 512 MB, in the run's scratch folder, gone with it), and an include that sits in
+  a branch no compile reached asks nothing. zstd: map 54 to 106 seconds became 21 to 30,
+  accept about 100 became 25 to 40; the map file is the same byte for byte whatever the
+  number of workers. *Considered and not done:* letting accept skip its own reading of the
+  project when the stored hashes match. Accept takes nothing in the map file on trust
+  today, and that rule stays until someone decides otherwise on purpose.
+- *Pieces the tool could not ask about.* zstd renames functions through macros and defines
+  functions in headers. The scan now finds a definition the parser never closed and keeps
+  a macro call above a function's head out of its signature; the plan gives a function
+  that a header defines and one C file compiles to that file's piece.
+- *Questions too large to read.* Eight pieces needed zstd's shared headers, 600 to 860
+  thousand characters a question. A question over the limit now shows the headers as the
+  build compiles them, at three levels of detail (comments kept on what the piece names
+  and on the types a kept struct reaches), and is refused outright above 180,000
+  estimated tokens with a sentence that says so. The eight shrank to 90 to 391 thousand
+  characters and were asked. The six-file compress core (about 308,000 tokens) is refused
+  before any question: a piece that large needs to be cut smaller by the plan, which is
+  not built.
+- *What a piece's Rust may use.* The grants were read from the calls the scan saw, and
+  zstd's thread pool starts its threads through a macro: the tool forbade threads in the
+  Rust. Grants now also count what the compiled C object calls. A piece's Rust is also
+  told, and allowed, the functions of other pieces its compiled C reaches without a call
+  the scan sees (through a macro, or by taking a function's address): the plan's
+  `uses_functions`. That gap had sent one piece's Rust to Rust's own clock, which the
+  judge refused, rightly.
+- *Threads.* The first rule ("start threads with a sized `Builder`, and the standard
+  library's read of `RUST_MIN_STACK` is not linked in") was accepted on the strength of a
+  one-call test and was wrong: whether that read stays in the object depends on what the
+  optimizer inlines. The rule that replaced it does not look at the optimizer. For a piece
+  granted threads, exactly one name is excused among the candidate's undefined symbols,
+  `std::env::_var_os`, and only when the text of `src/logic.rs` and `src/ffi.rs` proves
+  every thread start is sized: the letters `env` appear nowhere in the two files; no
+  `link_name`, `asm`, `global_asm` or `naked_asm`; no `include`, `include_str` or
+  `include_bytes`, and every `mod` written in place; every `stack_size` is a method call;
+  every identifier beginning with `spawn` is a method call directly after
+  `.stack_size(…)`. The builder found three ways round the first draft and the session a
+  fourth (reaching the function by its mangled name through a declaration); all four are
+  closed by those lines. *Known limit:* a thread piece whose own C names hold the letters
+  `env` cannot be moved yet. The request says all of this in its `[THREADS]` part; the
+  pool passed on its first answer under it.
+- *The planted-bug measure of a test program.* Five faults. A file that bakes its own name
+  into its messages (`__FILE__`) made every planted-bug copy compile differently, so a
+  change that does nothing counted as a miss: copies are now compiled as if they sat where
+  the original does (`-fmacro-prefix-map`, used only after a probe shows the compiler
+  takes it). When most of the 24 drawn bugs changed nothing, a test program was judged on
+  a handful: the draw now goes on, in the same fixed order, until 24 count or 96 were
+  tried. Code inside `#if` blocks got no planted bugs at all, so six accepted pieces had
+  never been measured: bugs are planted there too, those in branches the build drops drawn
+  last. And a refusal now names each missed bug ("line 336 in FSE_writeNCount: `<` made
+  `<=`"), in words that can hold nothing of the C but the operator or number changed.
+  *Records made before stay good.* Nothing goes out of date; a card under an old count
+  says what it is; `harness gen-driver <piece> --measure-again` measures one again with no
+  model, keeps the old record when the new measure does not pass, and says how to ask for
+  a stronger test program. The fifth fault was the rule "one catch in every function": it
+  refused every test program of `fse_compress` for a wrapper (`FSE_writeNCount`) whose
+  two drawn bugs no test can catch (a `<` made `<=` where both paths write the same
+  bytes; a flag 1 made 2 where the code asks only whether it is zero). A function the
+  first draw leaves with two or more counted bugs and none caught is now drawn on in its
+  own places, in the same fixed order, until one is caught, its places run out, or 16
+  more were tried; a refusal says how far the draw looked ("all 6 of its places tried: 6
+  missed"). The counts and the ratio stay the first draw's and the further tries are
+  recorded apart (`mutation.drawn_on`), so "caught 20 of 24" means what it meant before.
+  `fse_compress` passed on the first further try. The rules number of test programs
+  went from 3 to 4 (the draw, `#if` code, the include rule below) and from 4 to 5 (drawing
+  on). *Left as it is, on purpose:* `dibio`'s test program is one short under the
+  corrected measure. At least six of its ten misses change the code and nothing a test
+  can see (a fill nothing reads, the exit code of a failed `fclose`, a bound at two
+  billion samples). Two tries at a stronger test program caught 10 and 12 and the
+  question was set aside after the second; the piece stays accepted on its first record.
+  The tool cannot tell such a bug from a real miss and must not guess: ruling one out is
+  the person's call, recorded with its reason (to design, below).
+- *The memory-checker comparison.* For a piece that handles memory the judge ran the Rust
+  under the memory checker and compared its output with the Rust's plain run. zstd's C
+  prints a different size when it is built with the checker on (its work areas gain guard
+  bytes), so one piece was refused three times for an answer that was right the first
+  time. The Rust under the checker is now compared with the C under the same checker.
+  When the C itself prints differently under the checker a red check says so; and when
+  the difference goes away with the piece's own C, the check stays red and says the test
+  program is what must change. Nothing is excused.
+- *A refusal shows the lines.* "First difference at byte 5933" told nobody what to look
+  for, and the judge kept neither output. Every "printed differently" refusal now gives
+  the line number, up to two lines before it, and the differing line from each side (at
+  most 120 characters, non-printing bytes escaped). The checks of a person's own uses
+  still quote nothing: their design forbids it, because those bytes are the person's.
+  The label that decides between "crashed" and "behaves differently" reads only the
+  judge's own words now, not the quoted lines.
+- *What the questions said.* Ten things writers had to guess or were told wrongly: the
+  build's settings and the machine (both requests now state them; the first version's
+  sentence on asserts was wrong for a project that defines `assert` itself, caught by a
+  writer the same evening and corrected); a comment inside a foreign block got an answer
+  refused (the block is now read as the compiler reads it, comments, strings and
+  character literals told apart, and read as strictly as before when that cannot be done
+  with certainty); a test program may include the piece's own header the way its C spells
+  it, with `..`, when the path resolves inside the project to exactly that header; the
+  rule on declaring C functions is said once, as it is checked; a refused test program is
+  told `stdin`, not macOS's name for it; the three-second limit on one run is stated up
+  front, from the check's own constant; a model's "blocked" answer is printed with its
+  reason and what to do next; the real-inputs check says "the program as it stands (N of
+  M pieces in Rust)"; `harness run` says when the judge refused the last answer.
+
+- *The real-inputs check.* It counted pieces differently from the status line ("of 31"
+  against "of 30": one blocked left-over); both now count through one function. And for
+  one program of a mapped project a person's own input files are looked for in
+  `migration/tools/<name>/inputs/`: 38 files put in `migration/inputs/` were never run and
+  nothing said so. The check now prints how many files of the person's it took and from
+  which folder ("no file of your own (put some in … to run them too)"), and the help, the
+  judge topic and the README name both folders.
+
+**What the run says about the idea.** Three things. *The model was not the limit.* 21 of 23 pieces passed
+on the first answer, from the question alone, the 2,349-line block decompressor among
+them; of the six pieces that waited in the evening on a fault of ours, five went in when
+asked again and the sixth met a real limit. *The judge earns its place, and was wrong in
+both directions on one day.* It refused a right answer three times, asked for bugs no
+test can catch, and had accepted six test programs it had never measured. Each fault
+showed only because a program this size went through it, and most were first said in
+plain words by a writer: the writers' notes were the best source of faults all day, and a
+run should always keep them. *What stops a program this size is the tool's reach, not
+the method:* what a piece's Rust may touch (files, the environment, signals, a lock in
+another piece's struct) and how large one answer may be. The assessment's "sound but
+unproven at size" has a first answer: it holds at 150 files for every piece the tool can
+ask about, and the list of what it cannot ask about is short and named below.
+
+**Left, and the session's to design** (none started; each is one piece's wall in zstd):
+- A piece too large for one answer: the reply limit (16,384 tokens) is our own number and
+  was tight at 1,900 lines of C; either it grows with the piece or the plan cuts a large
+  piece by file. The six-file compress core, the dictionary builder and frame
+  decompression wait on this.
+- A C struct shared by two pieces through one address (frame and block decompression),
+  and a lock or condition variable kept inside a caller's struct.
+- What a file piece needs beyond today's file grant: closing and seeking, asking whether
+  a stream is the terminal, C's error number, a file's times, ending the program on an
+  error (`util`, `fileio_asyncio`).
+- Reading the environment and re-sending a signal (`zstdcli`, `fileio`): until then a
+  program like zstd cannot be finished whole, because the piece holding `main` moves last.
+- Planted bugs for code that lives in a header one piece compiles (`xxhash`: its test
+  program cannot be measured today).
+- The piece's-own-C case of the memory-checker check is better caught when the test
+  program is validated (plain C against checked C), before any Rust is written.
+- A planted bug that changes the code and nothing a test can see (`dibio`), and a function
+  whose every place is like that: the person sees the missed bugs and rules one out, with
+  a reason that is kept. Trade-offs go to the user; the tool does not decide this alone.
+- The question for a stronger test program shows neither the one it replaces nor what that
+  one missed (two tries did worse than the old one), and a refusal's list of missed bugs
+  ends "and N more" (a writer had to guess six): show all of both.
+- The real-inputs check with one way and no named use covers one path of the program
+  (zstd: compress only) and its last line reads like a whole proof: say what was not run,
+  and offer to name the ways. A way whose output holds timings (benchmark mode) and a way
+  that takes several input files (dictionary training) cannot be named today.
+- A question's "not built" list names `static inline` helpers the compiled code calls,
+  with "do not define or call them": wrong for helpers. A question does not say that a
+  piece's stderr may hold lines printed on a timer.
+- A cockpit action for "measure again" (today the card names the command).
+- Smaller, from the writers' notes (`WRITER-NOTES.md` in the run's log folder): how a C
+  enum crosses into Rust; buffer lengths never stated for pieces that read through window
+  indexes; the banned phrase "rest of the" voids replies from inside comments; hazards
+  read "none recorded" where the C has inputs it does not define; whether stderr counts
+  in the planted-bug check; zstd's allocation functions take an extra argument the memory
+  module does not cover.
+- Unverified, and not to be said upstream before it is checked against zstd's source: a
+  writer suspected `FSE_BUILD_CTABLE_WORKSPACE_SIZE` is too small in one case.
+
+**Revisit when** the plan can cut a large piece, or the file and environment grants are
+designed: zstd is then the program to finish whole, and `docs/STATUS.md` the page to
+update.
