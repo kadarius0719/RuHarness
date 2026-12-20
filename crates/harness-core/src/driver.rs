@@ -88,9 +88,91 @@ pub struct Mutant {
     pub line: u32,
     /// Enclosing function name; `""` for a file-scope site (static tables).
     pub function: String,
+    /// The text the span held in the original (`<`, `8`, `(int)`): read
+    /// by the place-finder, shown only through [`Mutant::change_words`],
+    /// which lets through only what the operator class can hold. `""`
+    /// when not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub was: String,
 }
 
+/// How many missed planted bugs a refusal's line describes before "and N
+/// more" (each about 40 bytes; the line is quoted to the model whole, up to
+/// 1 KiB).
+pub const MISSED_DESCRIBED: usize = 8;
+
 impl Mutant {
+    /// What this planted bug changed, in words, for the next test program
+    /// to aim at (two writers of the zstd run of 2026-12-19 asked for it):
+    /// `` `<` made `<=` ``, `the number 8 made 9`, `the cast `(int)`
+    /// removed`. Only text an operator class can hold is shown (an
+    /// operator's characters, a number's digits, a type name's words);
+    /// anything else falls back to the class alone, never the source's
+    /// other bytes.
+    pub fn change_words(&self) -> String {
+        let only = |text: &str, ok: &dyn Fn(char) -> bool, max: usize| {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!text.is_empty() && text.len() <= max && text.chars().all(ok)).then_some(text)
+        };
+        let op = |c: char| "+-*/%<>=!&|^".contains(c);
+        let number = |c: char| c.is_ascii_hexdigit() || "xXuUlL- ".contains(c);
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ' ';
+        let cast = |c: char| c.is_ascii_alphanumeric() || "_ *()".contains(c);
+        let from_to = |ok: &dyn Fn(char) -> bool, max: usize| {
+            Some((only(&self.was, ok, max)?, only(&self.replacement, ok, max)?))
+        };
+        let words = match self.operator.as_str() {
+            "arith" | "relational" | "logical" | "bitwise" | "shift" => {
+                from_to(&op, 3).map(|(a, b)| format!("`{a}` made `{b}`"))
+            }
+            "literal" | "literal-zero" => {
+                from_to(&number, 24).map(|(a, b)| format!("the number {a} made {b}"))
+            }
+            "table-element" => {
+                from_to(&number, 24).map(|(a, b)| format!("the table entry {a} made {b}"))
+            }
+            "signedness" => from_to(&word, 16).map(|(a, b)| format!("`{a}` made `{b}`")),
+            "string-literal" => from_to(&|c: char| c.is_ascii_alphanumeric(), 1)
+                .map(|(a, b)| format!("a string's first character `{a}` made `{b}`")),
+            "cast-delete" => Some(only(&self.was, &cast, 48).map_or_else(
+                || "a cast removed".to_string(),
+                |t| format!("the cast `{t}` removed"),
+            )),
+            "not-delete" => Some("a `!` removed".to_string()),
+            _ => None,
+        };
+        words.unwrap_or_else(|| {
+            let class: String = self
+                .operator
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .take(32)
+                .collect();
+            format!("a planted bug of the kind {class}")
+        })
+    }
+
+    /// Where this planted bug was, in words: `line 214 in f` (`at file
+    /// scope` for a table outside any function), the file named first when
+    /// `with_file`.
+    pub fn place_words(&self, with_file: bool) -> String {
+        let name: String = self
+            .function
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(64)
+            .collect();
+        let place = if name.is_empty() {
+            format!("line {} at file scope", self.line)
+        } else {
+            format!("line {} in {name}", self.line)
+        };
+        if with_file {
+            format!("{} {place}", crate::text::safe_line(&self.file))
+        } else {
+            place
+        }
+    }
     /// Stable ordering key: blake3(file ‖ NUL ‖ start ‖ NUL ‖ operator ‖ NUL ‖
     /// replacement). No RNG anywhere in sampling.
     pub fn order_key(&self) -> String {
@@ -271,17 +353,14 @@ pub fn evaluate_mutation(
             .count(),
     )
     .unwrap_or(u32::MAX);
-    let mut survivors: Vec<Survivor> = results
+    // The surviving mutants sorted (file, line, operator, function): the
+    // record's survivors, and the refusal's words for each.
+    let mut missed: Vec<&Mutant> = results
         .iter()
         .filter(|(_, o)| *o == MutantOutcome::Survived)
-        .map(|(m, _)| Survivor {
-            file: m.file.clone(),
-            line: m.line,
-            function: m.function.clone(),
-            operator: m.operator.clone(),
-        })
+        .map(|(m, _)| m)
         .collect();
-    survivors.sort_by(|a, b| {
+    missed.sort_by(|a, b| {
         (&a.file, a.line, &a.operator, &a.function).cmp(&(
             &b.file,
             b.line,
@@ -289,6 +368,15 @@ pub fn evaluate_mutation(
             &b.function,
         ))
     });
+    let survivors: Vec<Survivor> = missed
+        .iter()
+        .map(|m| Survivor {
+            file: m.file.clone(),
+            line: m.line,
+            function: m.function.clone(),
+            operator: m.operator.clone(),
+        })
+        .collect();
     let stats = MutationStats {
         sites,
         sampled,
@@ -358,6 +446,9 @@ pub fn evaluate_mutation(
         ));
     }
     let passed = ratio_ok && unkilled_symbols.is_empty();
+    if !passed && !missed.is_empty() {
+        detail.push_str(&missed_words(&missed));
+    }
     Ok((
         stats,
         Check {
@@ -366,6 +457,26 @@ pub fn evaluate_mutation(
             detail,
         },
     ))
+}
+
+/// What a refusal says of the planted bugs its test program missed (`missed`
+/// sorted by file and line), each where it was and what it changed, at
+/// most [`MISSED_DESCRIBED`], then how many more: `; missed: line 214 in f:
+/// the number 8 made 9; line 100 in g: `<` made `<=``. The file is named
+/// when the bugs sit in more than one.
+fn missed_words(missed: &[&Mutant]) -> String {
+    let with_file = missed.iter().any(|m| m.file != missed[0].file);
+    let named: Vec<String> = missed
+        .iter()
+        .take(MISSED_DESCRIBED)
+        .map(|m| format!("{}: {}", m.place_words(with_file), m.change_words()))
+        .collect();
+    let mut words = format!("; missed: {}", named.join("; "));
+    let more = missed.len().saturating_sub(MISSED_DESCRIBED);
+    if more > 0 {
+        words.push_str(&format!("; and {more} more"));
+    }
+    words
 }
 
 /// `one` for 1, else `many`.
@@ -699,6 +810,7 @@ mod tests {
             operator: op.into(),
             line: 1,
             function: function.into(),
+            was: "+".into(),
         }
     }
 
@@ -741,6 +853,7 @@ mod tests {
             operator: "arith".into(),
             line: 1,
             function: "f".into(),
+            was: "+".into(),
         };
         assert_eq!(mutant.apply(b"a + b").unwrap(), b"a - b");
         assert!(Mutant { end: 99, ..mutant }.apply(b"x").is_none());
@@ -786,7 +899,8 @@ mod tests {
         let (stats, c) = evaluate_mutation(40, &r, &sym, &POLICY).unwrap();
         assert!(!c.passed, "{}", c.detail);
         assert!(
-            c.detail.ends_with("; no planted bug was caught in: g"),
+            c.detail
+                .contains("; no planted bug was caught in: g; missed: line 1 in g: "),
             "{}",
             c.detail
         );
@@ -813,6 +927,135 @@ mod tests {
             "not measured: every planted bug tried compiled to the same code as the original, \
              so no test could catch one (1 place a bug could go, 1 tried)"
         );
+    }
+
+    /// A planted bug `op` at `line` of `file`, in `function`: `was` made
+    /// `to`.
+    fn planted(file: &str, line: u32, function: &str, op: &str, was: &str, to: &str) -> Mutant {
+        Mutant {
+            file: file.into(),
+            start: line as usize * 10,
+            end: line as usize * 10 + was.len(),
+            replacement: to.into(),
+            operator: op.into(),
+            line,
+            function: function.into(),
+            was: was.into(),
+        }
+    }
+
+    /// Each operator class says what it changed, in words a writer can aim
+    /// at; anything the class cannot hold falls back to the class alone.
+    #[test]
+    fn a_planted_bug_says_what_it_changed() {
+        let words =
+            |op: &str, was: &str, to: &str| planted("src/a.c", 1, "f", op, was, to).change_words();
+        assert_eq!(words("relational", "<", "<="), "`<` made `<=`");
+        assert_eq!(words("arith", "+", "-"), "`+` made `-`");
+        assert_eq!(words("literal", "8", "9"), "the number 8 made 9");
+        assert_eq!(
+            words("literal-zero", "0x1F", "0x0"),
+            "the number 0x1F made 0x0"
+        );
+        assert_eq!(
+            words("table-element", "128", "127"),
+            "the table entry 128 made 127"
+        );
+        assert_eq!(
+            words("cast-delete", "(const unsigned char *)", " "),
+            "the cast `(const unsigned char *)` removed"
+        );
+        assert_eq!(words("not-delete", "!", ""), "a `!` removed");
+        assert_eq!(
+            words("signedness", "unsigned", "signed"),
+            "`unsigned` made `signed`"
+        );
+        assert_eq!(
+            words("string-literal", "z", "a"),
+            "a string's first character `z` made `a`"
+        );
+        // What the class cannot hold never shows: the class alone.
+        assert_eq!(words("cast-delete", "(T)/*`x`*/", " "), "a cast removed");
+        assert_eq!(
+            words("relational", "<\u{1b}", "<="),
+            "a planted bug of the kind relational"
+        );
+        assert_eq!(
+            words("literal", "", "1"),
+            "a planted bug of the kind literal"
+        );
+        let m = planted("src/a.c", 214, "ZSTD_x\u{1b}", "literal", "8", "9");
+        assert_eq!(m.place_words(false), "line 214 in ZSTD_x");
+        assert_eq!(m.place_words(true), "src/a.c line 214 in ZSTD_x");
+        assert_eq!(
+            planted("src/a.c", 3, "", "table-element", "1", "254").place_words(false),
+            "line 3 at file scope"
+        );
+    }
+
+    /// The refusal's line names each missed bug, where it was and what it
+    /// changed (the zstd run of 2026-12-19: "a `<` made `<=` that reads one
+    /// more entry"), the file only when there are several, at most eight
+    /// then how many more; a test program that passes is not given the list.
+    #[test]
+    fn a_refusal_says_what_each_missed_bug_was() {
+        let sym = vec!["f".to_string(), "g".to_string()];
+        let mut r = results(2, 0, 0);
+        r.push((
+            planted("src/a.c", 214, "f", "literal", "8", "9"),
+            MutantOutcome::Survived,
+        ));
+        r.push((
+            planted("src/a.c", 100, "g", "relational", "<", "<="),
+            MutantOutcome::Survived,
+        ));
+        let (_, c) = evaluate_mutation(40, &r, &sym, &POLICY).unwrap();
+        assert!(!c.passed);
+        assert!(
+            c.detail.ends_with(
+                "; missed: line 100 in g: `<` made `<=`; line 214 in f: the number 8 made 9"
+            ),
+            "{}",
+            c.detail
+        );
+        // Two files: each named.
+        let mut two = results(1, 0, 0);
+        two.push((
+            planted("src/b.c", 7, "g", "arith", "*", "/"),
+            MutantOutcome::Survived,
+        ));
+        two.push((
+            planted("src/a.c", 9, "f", "not-delete", "!", ""),
+            MutantOutcome::Survived,
+        ));
+        let (_, c) = evaluate_mutation(40, &two, &sym, &POLICY).unwrap();
+        assert!(
+            c.detail.ends_with(
+                "; missed: src/a.c line 9 in f: a `!` removed; src/b.c line 7 in g: `*` made `/`"
+            ),
+            "{}",
+            c.detail
+        );
+        // Ten missed: eight said, then how many more.
+        let mut many = results(1, 0, 0);
+        for line in 1..=10 {
+            many.push((
+                planted("src/a.c", line, "f", "literal", "1", "2"),
+                MutantOutcome::Survived,
+            ));
+        }
+        let (_, c) = evaluate_mutation(40, &many, &sym, &POLICY).unwrap();
+        assert_eq!(c.detail.matches(": the number 1 made 2").count(), 8);
+        assert!(c.detail.ends_with("; and 2 more"), "{}", c.detail);
+        // A pass: no list.
+        let mut pass = results(9, 0, 0);
+        pass.push((
+            planted("src/a.c", 5, "f", "literal", "8", "9"),
+            MutantOutcome::Survived,
+        ));
+        let (_, c) = evaluate_mutation(40, &pass, &sym, &POLICY).unwrap();
+        assert!(c.passed, "{}", c.detail);
+        assert!(!c.detail.contains("missed"), "{}", c.detail);
     }
 
     #[test]
@@ -847,7 +1090,8 @@ mod tests {
             c.detail,
             "caught 4 of 6 planted bugs — 181 places a bug could go, 24 tried: 16 compiled to \
              the same code as the original (thrown out), 2 did not build, 6 counted; the rule \
-             asks at least 5 (all but one, as fewer than 10 counted)"
+             asks at least 5 (all but one, as fewer than 10 counted); missed: line 1 in f: `+` \
+             made `-`; line 1 in f: `+` made `-`"
         );
         let (_, c) = evaluate_mutation(30, &results(15, 9, 0), &sym, &POLICY).unwrap();
         assert!(c.passed);
@@ -858,9 +1102,12 @@ mod tests {
         );
         let (_, c) = evaluate_mutation(30, &results(13, 10, 0), &sym, &POLICY).unwrap();
         assert!(!c.passed, "13 of 23 is under 600 in 1000: {}", c.detail);
-        assert!(c
-            .detail
-            .ends_with("the rule asks at least 14 (600 in 1000)"));
+        assert!(
+            c.detail
+                .contains("the rule asks at least 14 (600 in 1000); missed: "),
+            "{}",
+            c.detail
+        );
     }
 
     /// The first round of the draw is the sample there always was; later

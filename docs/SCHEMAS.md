@@ -1487,7 +1487,13 @@ every unit symbol with ≥ 2 counted mutants in its own body has ≥ 1 kill. 0 s
 all equivalent → passes, `not measured: …`. Sites but nothing compiles → harness error.
 The check's detail, in words: `caught 4 of 6 planted bugs — 181 places a bug could go,
 96 tried: 88 compiled to the same code as the original (thrown out), 2 did not build, 6
-counted; the rule asks at least 5 (all but one, as fewer than 10 counted)`.
+counted; the rule asks at least 5 (all but one, as fewer than 10 counted)`. A failed check
+then says what each missed bug was, sorted by file and line, at most 8 then `; and N more`
+(`Mutant::change_words`, from the span's original text, which only shows what its operator
+class can hold — an operator's characters, a number, a type's words — else the class
+alone): `; missed: line 100 in g: `<` made `<=`; line 214 in f: the number 8 made 9`, the
+file named when there are several. The repair request quotes the line, so the next test
+program can aim at them; the record's `survivors` are unchanged.
 Bugs in `#if` code: a bug in a branch this build drops compiles to the original's code and
 is thrown out by the compare, which stays the judge. To spend fewer builds on them, the
 compiler's directive pass (`cc -E -fdirectives-only -C`, as `directive_pass`) says which

@@ -147,6 +147,7 @@ impl Sites<'_> {
             operator: operator.to_string(),
             line: self.line_of(start),
             function: function.to_string(),
+            was: String::from_utf8_lossy(self.src.get(start..end).unwrap_or_default()).into_owned(),
         });
     }
 

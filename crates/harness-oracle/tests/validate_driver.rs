@@ -271,6 +271,22 @@ fn a_weak_driver_fails_mutation_adequacy() {
         .survivors
         .iter()
         .any(|s| s.operator == "table-element" && s.function.is_empty()));
+    // The refusal says what each missed bug was, from the real C: a
+    // table entry of `weights` (30, 50, 70 or 110) with every bit flipped.
+    assert!(
+        ["30 made 225", "50 made 205", "70 made 185", "110 made 145"]
+            .iter()
+            .any(|c| mutation
+                .detail
+                .contains(&format!("at file scope: the table entry {c}"))),
+        "{}",
+        mutation.detail
+    );
+    assert!(
+        mutation.detail.contains("; missed: line "),
+        "{}",
+        mutation.detail
+    );
 }
 
 #[test]

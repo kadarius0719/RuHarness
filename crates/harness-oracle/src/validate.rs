@@ -2159,6 +2159,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
             operator: "arith".into(),
             line,
             function: "f".into(),
+            was: "+".into(),
         };
         let all: Vec<_> = (0..30)
             .map(|i| m(if i % 3 == 0 { 7 } else { 1 }, i))
