@@ -21,8 +21,10 @@ fn project(tag: &str, files: &[(&str, &str)]) -> TempDir {
 fn map_with(root: &Path, options: &MapOptions) -> Result<FolderMap, Error> {
     // The test process's own adoption file, never the person's.
     harness_core::adopt::testing::adoption_file();
-    let parent = TempDir::new("map-parent-b");
-    map_in(root, Path::new("."), options, parent.path())
+    // Under the system's temporary folder, as a real map: the folder holds
+    // the objects kept for the link checks while the map lives, and goes
+    // with it.
+    map_in(root, Path::new("."), options, &std::env::temp_dir())
 }
 
 /// The person's own `config.toml`: the root recorded on this computer as

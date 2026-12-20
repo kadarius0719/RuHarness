@@ -1162,6 +1162,7 @@ pub fn prepare(root: &Path, req: &Request) -> Result<Prepared, Error> {
             system_headers: &map.configuration.system_headers,
             deadline: map.deadline,
             workers: map.workers,
+            kept: map.objects.by_path(),
         };
         let mut linker = CcLinker::new(&root, setup)?;
         let by_path: BTreeMap<&str, &FileFacts> =

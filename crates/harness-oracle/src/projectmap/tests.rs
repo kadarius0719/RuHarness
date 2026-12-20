@@ -463,10 +463,24 @@ fn objects_and_dependency_lists_are_deleted_after_the_run() {
     let parent = TempDir::new("deleted-parent");
     let map = map_folder_in(tmp.path(), Path::new("."), parent.path()).expect("maps");
     assert_eq!(file(&map, "a.c").compiled, Some(Compiled::Ok));
-    let left: Vec<_> = std::fs::read_dir(parent.path())
-        .expect("the parent")
-        .map(|e| e.expect("entry").path())
-        .collect();
+    let entries = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .expect("a folder")
+            .map(|e| e.expect("entry").path())
+            .collect()
+    };
+    // While the map lives, its folder holds the one object it kept for
+    // the link checks (a.c's: b.c did not compile), and no dependency list.
+    let folders = entries(parent.path());
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    let held = entries(&folders[0]);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(
+        map.objects.by_path().get("a.c").and_then(|o| o.file_name()),
+        held[0].file_name()
+    );
+    drop(map);
+    let left = entries(parent.path());
     assert!(left.is_empty(), "left behind: {left:?}");
     let in_project: Vec<_> = std::fs::read_dir(tmp.path())
         .expect("root")

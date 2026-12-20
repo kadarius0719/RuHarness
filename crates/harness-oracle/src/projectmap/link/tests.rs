@@ -35,6 +35,7 @@ fn analyse(root: &Path) -> Analysis {
         system_headers: &map.configuration.system_headers,
         deadline: map.deadline,
         workers: map.workers,
+        kept: map.objects.by_path(),
     };
     let mut linker = CcLinker::new_in(root, setup, parent.path()).expect("a linker");
     closure::analyze(&input, Some(&mut linker)).expect("the analysis runs")
@@ -232,11 +233,13 @@ fn a_fuzzer_links_with_the_project_driver() {
 }
 
 /// Map `root` and link it with `parent` as the fresh folder's parent,
-/// keeping the linker to look into after the analysis.
+/// keeping the linker to look into after the analysis; `kept` stands for
+/// the objects the map kept (none: every file is compiled for the links).
 fn analyse_keeping<'a>(
     map: &'a crate::projectmap::FolderMap,
     parser: &'a BTreeMap<String, closure::ParserFacts>,
     parent: &Path,
+    kept: &'a BTreeMap<String, PathBuf>,
 ) -> (Analysis, CcLinker<'a>) {
     let input = Input {
         files: &map.files,
@@ -249,6 +252,7 @@ fn analyse_keeping<'a>(
         system_headers: &map.configuration.system_headers,
         deadline: map.deadline,
         workers: map.workers,
+        kept,
     };
     let mut linker = CcLinker::new_in(&map.root, setup, parent).expect("a linker");
     let a = closure::analyze(&input, Some(&mut linker)).expect("the analysis runs");
@@ -386,7 +390,8 @@ fn an_object_over_the_cap_did_not_compile_for_the_link() {
     )
     .expect("grow f.c");
     let parser = BTreeMap::new();
-    let (a, _) = analyse_keeping(&map, &parser, parent.path());
+    let none = BTreeMap::new();
+    let (a, _) = analyse_keeping(&map, &parser, parent.path(), &none);
     assert_eq!(
         closure(&a, "t-main").linked,
         Some(Linked::Failed {
@@ -424,7 +429,8 @@ fn objects_go_after_their_last_link_and_nothing_built_runs() {
     let parent = TempDir::new("link-release-parent");
     let map = map_folder_in(&root, Path::new("."), parent.path()).expect("the map runs");
     let parser = BTreeMap::new();
-    let (a, linker) = analyse_keeping(&map, &parser, parent.path());
+    let none = BTreeMap::new();
+    let (a, linker) = analyse_keeping(&map, &parser, parent.path(), &none);
     for id in ["t-a", "t-b"] {
         assert_eq!(closure(&a, id).linked, Some(Linked::Ok), "{id}");
     }
@@ -442,6 +448,68 @@ fn objects_go_after_their_last_link_and_nothing_built_runs() {
     for m in ["ctor-a", "ctor-b", "main-a", "main-b"] {
         assert!(!root.join(m).exists(), "{m}: nothing built is run");
     }
+}
+
+/// The link checks link the objects the map's own compiles kept, so no
+/// file is compiled twice in a run (2026-12-19): with them, the linker
+/// compiles nothing, the programs link as they do without them, and a
+/// release leaves the map's objects be; the map's folder goes with the map.
+/// A file whose compile failed has no kept object.
+#[test]
+fn the_link_checks_use_the_objects_the_map_kept() {
+    let tmp = project(
+        "link-kept",
+        &[
+            ("lib/shared.c", "int shared(void) { return 0; }\n"),
+            (
+                "tools/a.c",
+                "int shared(void);\nint main(void) { return shared(); }\n",
+            ),
+            (
+                "tools/b.c",
+                "int shared(void);\nint main(void) { return shared() + 1; }\n",
+            ),
+            ("broken.c", "int broken(void) { return }\n"),
+        ],
+    );
+    harness_core::adopt::testing::adoption_file();
+    let parent = TempDir::new("link-kept-parent");
+    let map = map_folder_in(tmp.path(), Path::new("."), parent.path()).expect("the map runs");
+    let kept: Vec<&str> = map.objects.by_path().keys().map(String::as_str).collect();
+    assert_eq!(kept, ["lib/shared.c", "tools/a.c", "tools/b.c"]);
+    let parser = BTreeMap::new();
+    let (with, linker) = analyse_keeping(&map, &parser, parent.path(), map.objects.by_path());
+    assert_eq!(linker.made, 0, "nothing compiled again");
+    assert!(linker.objects.is_empty(), "{:?}", linker.objects);
+    for object in map.objects.by_path().values() {
+        assert!(object.is_file(), "{object:?} is the map's and stays");
+    }
+    drop(linker);
+    let none = BTreeMap::new();
+    let (without, linker) = analyse_keeping(&map, &parser, parent.path(), &none);
+    assert_eq!(linker.made, 3, "every file compiled for the links");
+    drop(linker);
+    assert_eq!(with.closures, without.closures);
+    for id in ["t-a", "t-b"] {
+        assert_eq!(closure(&with, id).linked, Some(Linked::Ok), "{id}");
+    }
+    // A kept object that is gone is compiled again.
+    std::fs::remove_file(&map.objects.by_path()["lib/shared.c"]).expect("remove");
+    let (again, linker) = analyse_keeping(&map, &parser, parent.path(), map.objects.by_path());
+    assert_eq!(linker.made, 1, "lib/shared.c alone");
+    drop(linker);
+    assert_eq!(again.closures, with.closures);
+    let folder = map
+        .objects
+        .by_path()
+        .values()
+        .next()
+        .and_then(|o| o.parent())
+        .expect("a folder")
+        .to_path_buf();
+    assert!(folder.is_dir());
+    drop(map);
+    assert!(!folder.exists(), "the map's folder goes with it");
 }
 
 /// On Apple, an object's own `.linker_option` never picks a library: a

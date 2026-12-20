@@ -1,11 +1,13 @@
 //! The map's link checks (docs/PROJECT-MAP-DESIGN.md §3.5): the real
-//! [`Linker`]. Each file of a closure is compiled once per run **exactly as
-//! the map compiled it** — the map's own argv ([`super::compile_argv`]):
-//! the judge's base flags, the file's own [`FileFacts::flags`], its include
-//! folders (`-idirafter` for a folder holding one of the configuration's
-//! `system_headers`) — into a fresh folder under the map's sandboxed
-//! runner; an object over [`MAX_OBJECT_BYTES`] is refused, and an object is
-//! deleted as soon as no closure still to be linked needs it. The objects
+//! [`Linker`]. Each file of a closure is linked from the object the map's
+//! own compile made and kept ([`LinkSetup::kept`], [`super::Objects`]), or,
+//! with none kept, compiled once per run **exactly as the map compiled it**
+//! — the map's own argv ([`super::compile_argv`]): the judge's base flags,
+//! the file's own [`FileFacts::flags`], its include folders (`-idirafter`
+//! for a folder holding one of the configuration's `system_headers`) — into
+//! a fresh folder under the map's sandboxed runner; an object over
+//! [`MAX_OBJECT_BYTES`] is refused, and an object compiled here is deleted
+//! as soon as no closure still to be linked needs it. The objects
 //! are linked into one program with the outside libraries guessed from the
 //! outside symbols (on Apple with `-Wl,-ignore_auto_link`, so an object's
 //! own `.linker_option` cannot choose a library). Nothing built is ever
@@ -148,6 +150,10 @@ pub struct LinkSetup<'a> {
     /// How many of a link's files are compiled at once (at least one): the
     /// map's own number ([`super::FolderMap::workers`]).
     pub workers: usize,
+    /// The objects the map's own compiles made and kept, by file path
+    /// ([`super::Objects`]): a file with one is not compiled again (unless
+    /// it is gone). They belong to the map, and a release leaves them be.
+    pub kept: &'a BTreeMap<String, PathBuf>,
 }
 
 /// The real linker: `cc` under the map's runner, every object and program
@@ -214,7 +220,8 @@ impl<'a> CcLinker<'a> {
         self.ran_out
     }
 
-    /// The objects of `files` not made yet, each compiled once with the
+    /// The objects of `files` not made yet (here, or kept by the map's own
+    /// compiles), each compiled once with the
     /// map's own argv ([`compile_in`]), [`LinkSetup::workers`] at a time and
     /// handed out in `files`' order: an object is `None` when its compile
     /// failed or made an object over [`MAX_OBJECT_BYTES`]. A file handed out
@@ -224,7 +231,10 @@ impl<'a> CcLinker<'a> {
     fn make_objects(&mut self, files: &[&FileFacts]) -> Result<(), Error> {
         let mut todo: Vec<&FileFacts> = Vec::new();
         for f in files {
-            if !self.objects.contains_key(&f.path) && !todo.iter().any(|t| t.path == f.path) {
+            if !self.objects.contains_key(&f.path)
+                && !self.setup.kept.get(&f.path).is_some_and(|o| o.is_file())
+                && !todo.iter().any(|t| t.path == f.path)
+            {
                 todo.push(f);
             }
         }
@@ -437,7 +447,12 @@ impl Linker for CcLinker<'_> {
         let mut objects = Vec::new();
         let mut not_compiled = Vec::new();
         for f in files {
-            match self.objects.get(&f.path).cloned().flatten() {
+            // One compiled here comes first: the map's was gone.
+            let made = match self.objects.get(&f.path) {
+                Some(made) => made.clone(),
+                None => self.setup.kept.get(&f.path).cloned(),
+            };
+            match made {
                 Some(o) => objects.push(o),
                 None => not_compiled.push(f.path.clone()),
             }

@@ -624,6 +624,7 @@ pub fn analyze(map: &mut FolderMap) -> Result<Option<Analysis>, Error> {
         system_headers: &map.configuration.system_headers,
         deadline: map.deadline,
         workers: map.workers,
+        kept: map.objects.by_path(),
     };
     let analysis = super::link::analyze_linked(&map.root, &input, setup)?;
     if analysis.is_none() {

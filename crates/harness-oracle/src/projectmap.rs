@@ -29,8 +29,10 @@
 //! dependency of every compile) — makes the file `outside_includes`, and its
 //! symbol names are then counted, never kept (a readable file's bytes can
 //! become a symbol name).
-//! Every object and dependency list is deleted as soon as it is read; the
-//! fresh folder they live in goes with the run.
+//! Every dependency list is deleted as soon as it is read, and so is every
+//! object but those kept for the link checks ([`Objects`]: a file that
+//! compiled, within [`MAX_KEPT_OBJECT_BYTES`]); the fresh folder they live
+//! in goes with the map.
 //!
 //! Every string kept from the project (a path, a header name, a symbol name)
 //! is raw: the caller filters it for a terminal.
@@ -371,7 +373,7 @@ pub struct LimitHit {
 }
 
 /// What mapping the root, or one folder of it, found.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct FolderMap {
     /// The canonical project root.
     pub root: PathBuf,
@@ -412,6 +414,39 @@ pub struct FolderMap {
     /// How many compiles ran at once ([`MapOptions::workers`]): the link
     /// checks run as many.
     pub workers: usize,
+    /// The objects the compiles made, kept for the link checks.
+    pub objects: Objects,
+}
+
+/// The most bytes of objects a map keeps for its link checks ([`Objects`]).
+pub const MAX_KEPT_OBJECT_BYTES: u64 = 512 << 20;
+
+/// The objects a map's compiles made, kept for the rest of the run so that
+/// no file is compiled twice in it (2026-12-19): the link checks
+/// ([`link::CcLinker`]) and `project accept`'s own link use them, since
+/// each would compile the file with the very argv the map used. Only the
+/// object of a file that compiled ([`Compiled::Ok`]) is kept, files in
+/// their order, while the kept bytes stay within
+/// [`MAX_KEPT_OBJECT_BYTES`]; past it an object is deleted as soon as it is
+/// read and a link check compiles that file again. They live in the map's
+/// fresh folder, removed when the map is dropped, and by the signal's
+/// cleanup.
+pub struct Objects {
+    by_path: BTreeMap<String, PathBuf>,
+    _fresh: Fresh,
+}
+
+impl Objects {
+    /// The kept objects by file path.
+    pub fn by_path(&self) -> &BTreeMap<String, PathBuf> {
+        &self.by_path
+    }
+}
+
+impl std::fmt::Debug for Objects {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Objects({} kept)", self.by_path.len())
+    }
 }
 
 impl FolderMap {
@@ -721,9 +756,9 @@ pub(crate) fn map_in(
         workers,
         &options.limits,
     );
-    drop(fresh);
     let Compiles {
         done,
+        kept,
         mut name_bytes,
         capped,
         late,
@@ -731,6 +766,12 @@ pub(crate) fn map_in(
     for (i, facts) in done {
         files[i] = facts;
     }
+    // The objects kept for the link checks live in the fresh folder, which
+    // now goes with the map.
+    let objects = Objects {
+        by_path: kept,
+        _fresh: fresh,
+    };
     out_of_time = out_of_time || late;
     let stopped = capped.is_some();
     limits_hit.extend(capped);
@@ -838,6 +879,7 @@ pub(crate) fn map_in(
         deadline,
         budget: options.limits.budget,
         workers,
+        objects,
     })
 }
 
@@ -846,6 +888,10 @@ struct Compiles {
     /// Each compiled file's facts by its place in the map's files, in that
     /// order: the files before the first that was not compiled.
     done: Vec<(usize, FileFacts)>,
+    /// The objects kept for the link checks, by file path: those of `done`
+    /// that compiled, in the files' order, while their bytes stay within
+    /// [`MAX_KEPT_OBJECT_BYTES`]; every other object is deleted.
+    kept: BTreeMap<String, PathBuf>,
     /// The bytes of every kept name, repeats counted (each file holds its
     /// own).
     name_bytes: usize,
@@ -865,7 +911,8 @@ struct Compiles {
 /// one (that file kept); a file handed out at or past `deadline` is not
 /// compiled, and no file after it is kept. An error (a flag the compile
 /// refuses, an interrupt) is the first in the files' order, an interrupt
-/// before any other.
+/// before any other. The objects of the files kept are kept in their order
+/// within [`MAX_KEPT_OBJECT_BYTES`] ([`Objects`]); every other is deleted.
 fn compile_all(
     ctx: &CompileCtx<'_>,
     files: &[FileFacts],
@@ -877,7 +924,8 @@ fn compile_all(
     use std::sync::atomic::{AtomicBool, Ordering};
     /// One file's turn.
     enum Turn {
-        Compiled(Result<Box<FileFacts>, Error>),
+        /// Its facts, and its object when it compiled.
+        Compiled(Result<Box<(FileFacts, Option<PathBuf>)>, Error>),
         /// Handed out at or past the deadline.
         Late,
         /// Handed out after a cap was reached.
@@ -907,7 +955,7 @@ fn compile_all(
                 return Turn::Late;
             }
             let mut facts = files[order[j]].clone();
-            Turn::Compiled(compile(ctx, &mut facts).map(|()| Box::new(facts)))
+            Turn::Compiled(compile(ctx, &mut facts).map(|object| Box::new((facts, object))))
         },
         &|turn| !matches!(turn, Turn::Compiled(Ok(_))) || cap_reached.load(Ordering::SeqCst),
         crate::pool::StopAt::Worker,
@@ -916,9 +964,10 @@ fn compile_all(
             // The caps, counted in the files' order as each next file
             // comes back.
             while capped.is_none() {
-                let Some(Some(Turn::Compiled(Ok(facts)))) = turns.get(next) else {
+                let Some(Some(Turn::Compiled(Ok(done)))) = turns.get(next) else {
                     break;
                 };
+                let facts = &done.0;
                 next += 1;
                 names.extend(facts.defined.iter().map(|d| d.name.clone()));
                 names.extend(facts.needed.iter().map(|n| n.name.clone()));
@@ -953,15 +1002,36 @@ fn compile_all(
     }
     let late = capped.is_none() && matches!(turns.get(next), Some(Some(Turn::Late)));
     let mut done = Vec::with_capacity(next);
+    let mut kept = BTreeMap::new();
+    let mut kept_bytes = 0u64;
+    let mut first_error = None;
     for (j, turn) in turns.into_iter().enumerate() {
         match turn {
-            Some(Turn::Compiled(Ok(facts))) if j < next => done.push((order[j], *facts)),
-            Some(Turn::Compiled(Err(e))) if j == next && capped.is_none() => return Err(e),
+            Some(Turn::Compiled(Ok(both))) => {
+                let (facts, object) = *both;
+                if let Some(object) = object {
+                    let size = std::fs::metadata(&object).map_or(u64::MAX, |m| m.len());
+                    if j < next && kept_bytes.saturating_add(size) <= MAX_KEPT_OBJECT_BYTES {
+                        kept_bytes += size;
+                        kept.insert(facts.path.clone(), object);
+                    } else {
+                        let _ = std::fs::remove_file(&object);
+                    }
+                }
+                if j < next {
+                    done.push((order[j], facts));
+                }
+            }
+            Some(Turn::Compiled(Err(e))) if j == next && capped.is_none() => first_error = Some(e),
             _ => {}
         }
     }
+    if let Some(e) = first_error {
+        return Err(e);
+    }
     Ok(Compiles {
         done,
+        kept,
         name_bytes,
         capped,
         late,
@@ -1603,22 +1673,23 @@ pub(crate) fn compile_object(
 }
 
 /// Step 5 for one `.c`: compile under its [`FileFacts::flags`], read the
-/// dependency list and the object, delete both. Only a compile that
-/// succeeded says an ambiguous include was never reached
-/// ([`Ambiguous::unreached`]): one that failed or stopped early may have
-/// stopped before it.
-fn compile(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<(), Error> {
-    compile_and_read(ctx, facts)?;
+/// dependency list (deleted) and the object: the object when it compiled
+/// ([`Compiled::Ok`]), for the caller to keep or delete; any other object
+/// is deleted. Only a compile that succeeded says an ambiguous include was
+/// never reached ([`Ambiguous::unreached`]): one that failed or stopped
+/// early may have stopped before it.
+fn compile(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<Option<PathBuf>, Error> {
+    let object = compile_and_read(ctx, facts)?;
     if facts.compiled != Some(Compiled::Ok) {
         for a in &mut facts.ambiguous {
             a.unreached = false;
         }
     }
-    Ok(())
+    Ok(object)
 }
 
 /// [`compile`]'s compile and reads.
-fn compile_and_read(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<(), Error> {
+fn compile_and_read(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<Option<PathBuf>, Error> {
     let other = |detail: &'static str| Compiled::Failed {
         reason: Reason::Other,
         header: None,
@@ -1645,7 +1716,7 @@ fn compile_and_read(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<(), E
                 other => other,
             });
             facts.message = line.map(|l| ctx.scrubber.apply(&l));
-            return Ok(());
+            return Ok(None);
         }
         Built::Object { object, deps } => (object, deps),
     };
@@ -1658,22 +1729,22 @@ fn compile_and_read(ctx: &CompileCtx<'_>, facts: &mut FileFacts) -> Result<(), E
     } else {
         std::fs::read(&object).ok()
     };
-    let _ = std::fs::remove_file(&object);
     let symbols = match read {
-        None if size > MAX_OBJECT_BYTES => {
-            facts.compiled = Some(other("too-large-object"));
-            return Ok(());
-        }
-        None => Err(String::new()),
-        Some(bytes) => objsyms::external(&bytes),
+        None if size > MAX_OBJECT_BYTES => Err("too-large-object"),
+        None => Err("unreadable-object"),
+        Some(bytes) => objsyms::external(&bytes).map_err(|_| "unreadable-object"),
     };
-    let Ok(symbols) = symbols else {
-        facts.compiled = Some(other("unreadable-object"));
-        return Ok(());
+    let symbols = match symbols {
+        Ok(symbols) => symbols,
+        Err(detail) => {
+            let _ = std::fs::remove_file(&object);
+            facts.compiled = Some(other(detail));
+            return Ok(None);
+        }
     };
     facts.compiled = Some(Compiled::Ok);
     keep_symbols(facts, symbols);
-    Ok(())
+    Ok(Some(object))
 }
 
 /// The names worth keeping (§3.1 step 5): identifier-shaped ones by their
