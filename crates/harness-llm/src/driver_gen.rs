@@ -83,7 +83,9 @@ __attribute__, no #pragma or _Pragma.
 an address, on uninitialized memory, or on any unspecified order.
 - From the C library use only printing to stdout (printf, puts, putchar, and \
 fprintf/fputs/fputc/fwrite on stdout), the mem* and str* functions, malloc/calloc/realloc/free, \
-abs/labs/llabs, and <math.h>. Never read argv, stdin, the environment, files or any clock; \
+abs/labs/llabs, and <math.h>. Of the standard streams, name only stdout and stderr (and write \
+only to stdout): a test program that names stdin is refused. Never read argv, the environment, \
+files or any clock; \
 never call rand, srand, time, clock, exit, abort, system, or any file, process or network \
 function; never write to stderr.
 - Never violate a precondition the unit states or implies, and never trigger undefined \
@@ -1666,11 +1668,12 @@ return 0;\n}\n";
     }
 
     /// The prompt digest of `driver-generate.txt`'s request, as the plain unit asks it
-    /// since the request states the build and the machine (2026-12-19; from
+    /// since the contract names the standard streams it may name (2026-12-19;
+    /// the build and the machine stated, the same day: `blake3:35e9bb9b…`; from
     /// 2026-12-16, when the contract was sent once: `blake3:562e61b8…`; before,
     /// from 3e125c3: `blake3:c2c5890e…`).
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:35e9bb9b30a4cb89339a1ee99ba860e2adf04866e563e91c03b3cc58c34db949";
+        "blake3:87b6c0cf20687faff8dd615381b9701c3432a8a2e74d4034cf506eb42aea8b59";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]
@@ -1971,7 +1974,9 @@ return 0;\n}\n";
             "No function-like macros, no `##`, no identifier beginning with `__`, no asm",
             "(%p)",
             "uintptr_t or intptr_t",
-            "Never read argv, stdin, the environment, files or any clock",
+            "Of the standard streams, name only stdout and stderr (and write only to stdout): a \
+             test program that names stdin is refused. Never read argv, the environment, files or \
+             any clock",
             "never call rand, srand, time, clock, exit, abort",
             "never trigger undefined behavior",
             "AddressSanitizer and UndefinedBehaviorSanitizer",

@@ -399,6 +399,19 @@ fn symbols_of(read: &objsyms::External) -> ObjectSymbols {
     syms
 }
 
+/// A name the object references, as the C source writes it: macOS's C
+/// library spells the standard streams `__stdinp`, `__stdoutp` and
+/// `__stderrp` in an object, where the program wrote `stdin`, `stdout` and
+/// `stderr` (the zstd run, 2026-12-19: a refusal named `__stdinp`).
+fn as_c_writes(name: &str) -> &str {
+    match name {
+        "__stdinp" => "stdin",
+        "__stdoutp" => "stdout",
+        "__stderrp" => "stderr",
+        other => other,
+    }
+}
+
 /// The object half of the gate: violations of the `{main}`-only export
 /// rule, the undefined-symbol allowlist and the no-weak rule. With
 /// [`DriverGrant::Files`] (the unit's C opens files) the test program may
@@ -463,8 +476,13 @@ pub(crate) fn object_violations(
                 };
             !allowed
         })
-        .map(String::as_str)
-        .collect();
+        .map(|n| as_c_writes(n))
+        .fold(Vec::new(), |mut names, n| {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+            names
+        });
     if !not_allowed.is_empty() {
         out.push(format!(
             "the driver references functions outside the unit and the driver libc allowlist: {}",
@@ -863,7 +881,7 @@ mod tests {
         ] {
             let v = object_violations(&syms(&[never]), &unit, DriverGrant::Files);
             assert_eq!(v.len(), 1, "{never}: {v:?}");
-            assert!(v[0].ends_with(never), "{v:?}");
+            assert!(v[0].ends_with(as_c_writes(never)), "{v:?}");
         }
     }
 
@@ -912,7 +930,10 @@ mod tests {
         ] {
             let v = object_violations(&syms(&["fmemopen", never]), &unit, DriverGrant::Streams);
             assert_eq!(v.len(), 1, "{never}: {v:?}");
-            assert!(v[0].ends_with(&format!("allowlist: {never}")), "{v:?}");
+            assert!(
+                v[0].ends_with(&format!("allowlist: {}", as_c_writes(never))),
+                "{v:?}"
+            );
         }
         // Without the allowance fmemopen is refused, as before.
         for grant in [DriverGrant::Plain, DriverGrant::Files] {
@@ -945,6 +966,33 @@ mod tests {
         let check = shape_check(v, Vec::new());
         assert!(!check.passed);
         assert_eq!(check.detail, NO_STREAM_MADE);
+    }
+
+    /// zstd (2026-12-19): a test program that read standard input was
+    /// refused naming `__stdinp`, the object's spelling on macOS. The
+    /// refusal names the streams as C writes them, each once.
+    #[test]
+    fn the_standard_streams_are_named_as_c_writes_them() {
+        let unit = vec!["unit_f".to_string()];
+        let syms = ObjectSymbols {
+            defined: set(&["main"]),
+            undefined: set(&["unit_f", "__stdinp", "stdin", "fscanf", "__stdoutp"]),
+            weak: BTreeSet::new(),
+            odd: BTreeSet::new(),
+            too_large: None,
+        };
+        let v = object_violations(&syms, &unit, DriverGrant::Plain);
+        assert_eq!(
+            v,
+            [
+                "the driver references functions outside the unit and the driver libc \
+                 allowlist: stdin, fscanf"
+            ],
+            "{v:?}"
+        );
+        assert_eq!(as_c_writes("__stderrp"), "stderr");
+        assert_eq!(as_c_writes("__stdoutp"), "stdout");
+        assert_eq!(as_c_writes("printf"), "printf");
     }
 
     #[test]

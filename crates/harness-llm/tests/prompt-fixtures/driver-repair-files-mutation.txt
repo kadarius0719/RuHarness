@@ -13,7 +13,7 @@ DRIVER CONTRACT
 - Unit symbols may only be CALLED: never take their address, cast them, store them, or pass them as callbacks. Never #define or #undef a unit symbol.
 - No function-like macros, no `##`, no identifier beginning with `__`, no asm, no __attribute__, no #pragma or _Pragma.
 - Never print a pointer value (%p) and never use uintptr_t or intptr_t: no output may depend on an address, on uninitialized memory, or on any unspecified order.
-- From the C library use only printing to stdout (printf, puts, putchar, and fprintf/fputs/fputc/fwrite on stdout), the mem* and str* functions, malloc/calloc/realloc/free, abs/labs/llabs, and <math.h>. Never read argv, stdin, the environment, files or any clock; never call rand, srand, time, clock, exit, abort, system, or any file, process or network function; never write to stderr.
+- From the C library use only printing to stdout (printf, puts, putchar, and fprintf/fputs/fputc/fwrite on stdout), the mem* and str* functions, malloc/calloc/realloc/free, abs/labs/llabs, and <math.h>. Of the standard streams, name only stdout and stderr (and write only to stdout): a test program that names stdin is refused. Never read argv, the environment, files or any clock; never call rand, srand, time, clock, exit, abort, system, or any file, process or network function; never write to stderr.
 - Never violate a precondition the unit states or implies, and never trigger undefined behavior: pass only valid pointers and correctly sized buffers, and free what the unit's API says the caller frees. The driver is also run under AddressSanitizer and UndefinedBehaviorSanitizer and must be clean.
 - The total output is at most 256 KiB.
 HOW THE DRIVER IS JUDGED

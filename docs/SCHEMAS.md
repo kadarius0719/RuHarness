@@ -1266,7 +1266,10 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   must make its input streams in memory with fmemopen`. Its test-program request gains a
   `[DRIVER STREAMS]` section directly after `[C SOURCE]` (where a file unit's
   `[DRIVER FILES]` stands; fixture `driver-generate-streams.txt`); every other unit's request
-  is byte for byte what it was.
+  is byte for byte what it was. A refusal names the standard streams as C writes them
+  (`stdin`, never macOS's `__stdinp`; each once, 2026-12-19), and the contract says
+  beforehand that a test program names only `stdout` and `stderr` (and writes only to
+  `stdout`).
 - **`sanitizers-rust`** (a candidate crate holding the harness's memory module
   `src/cmem.rs`, which gives memory back through C's own allocator; every other
   verdict is byte for byte what it was): the test program built with the `sanitizers`
