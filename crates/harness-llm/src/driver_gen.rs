@@ -411,6 +411,7 @@ pub fn run_driver_generation_checked(
     };
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
+    let build = crate::build_words::build_section(target);
     let pinned_with = |shown| {
         pinned_sections(
             plan,
@@ -420,6 +421,7 @@ pub fn run_driver_generation_checked(
             shown,
             grant,
             &memory_calls,
+            &build,
         )
     };
     let pinned = pinned_with(&views.main)?;
@@ -505,13 +507,15 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 }
 
 /// The sections every turn shares verbatim: `[UNIT]`, `[ABI CONTRACT]`,
-/// `[C SOURCE]`, `[DRIVER FILES]` only for a unit
+/// `[BUILD AND MACHINE]` (`build`, [`crate::build_words`]), `[C SOURCE]`,
+/// `[DRIVER FILES]` only for a unit
 /// with the file grant and `[DRIVER STREAMS]` only for a unit with the
 /// stream allowance (`grant`), `[DRIVER MEMORY]` only for a unit with the
 /// memory grant (`memory_calls` not empty), and `[LINKED VARIABLES]` only
 /// for a unit whose C reads variables other pieces define (its
 /// `uses_variables`): each absent, not empty, for every other unit, whose
 /// request is byte for byte what it was.
+#[allow(clippy::too_many_arguments)]
 fn pinned_sections(
     plan: &Plan,
     unit: &Unit,
@@ -520,6 +524,7 @@ fn pinned_sections(
     shown: &crate::slim::SourceView,
     grant: DriverGrant,
     memory_calls: &[&str],
+    build: &str,
 ) -> Result<String, Error> {
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -529,6 +534,7 @@ fn pinned_sections(
         DRIVER_VARIABLES,
         &crate::trajectory::source_nonce(&unit.id, sources),
     )?);
+    out.push_str(build);
     out.push_str(&c_source_section(&unit.id, sources, shown)?);
     match grant {
         DriverGrant::Plain => {}
@@ -1660,10 +1666,11 @@ return 0;\n}\n";
     }
 
     /// The prompt digest of `driver-generate.txt`'s request, as the plain unit asks it
-    /// since the contract is sent once (2026-12-16; before, from 3e125c3:
-    /// `blake3:c2c5890e…`).
+    /// since the request states the build and the machine (2026-12-19; from
+    /// 2026-12-16, when the contract was sent once: `blake3:562e61b8…`; before,
+    /// from 3e125c3: `blake3:c2c5890e…`).
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:562e61b85a1dbdc80aab2d350613e3bb45ccf7e54e3ec877a10fa90e8de8a20b";
+        "blake3:35e9bb9b30a4cb89339a1ee99ba860e2adf04866e563e91c03b3cc58c34db949";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]

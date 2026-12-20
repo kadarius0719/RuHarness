@@ -1220,6 +1220,7 @@ pub fn run_migration(
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
     let thread_calls = harness_core::grants::class_calls(facts, unit, "thread");
+    let build = crate::build_words::build_section(target);
     let other = OtherCode {
         callees: &callees.prototypes,
         renamed: &callees.renamed,
@@ -1233,6 +1234,7 @@ pub fn run_migration(
         threads: &thread_calls,
         program: program.as_ref().map(|p| p.root.as_str()),
         shown: &views.main,
+        build: &build,
     };
     let pinned_with = |shown| {
         pinned_sections(
@@ -2628,6 +2630,8 @@ struct OtherCode<'a> {
     program: Option<&'a str>,
     /// How `[C SOURCE]` shows the files ([`crate::slim`]).
     shown: &'a crate::slim::SourceView,
+    /// The `[BUILD AND MACHINE]` section ([`crate::build_words`]).
+    build: &'a str,
 }
 
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
@@ -2641,7 +2645,8 @@ struct OtherCode<'a> {
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
 /// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
 /// HEADERS]` (only when it calls
-/// helpers written `static` in headers), `[C SOURCE]`.
+/// helpers written `static` in headers), `[BUILD AND MACHINE]`
+/// ([`crate::build_words`]), `[C SOURCE]`.
 fn pinned_sections(
     unit: &Unit,
     unit_source: &str,
@@ -2664,6 +2669,7 @@ fn pinned_sections(
         threads,
         program,
         shown,
+        build,
     } = other;
     let mut out = unit_section(unit, unit_source);
     out.push_str(&abi_section(
@@ -2755,6 +2761,7 @@ fn pinned_sections(
             &crate::trajectory::source_nonce(&unit.id, sources),
         )?);
     }
+    out.push_str(build);
     out.push_str(&c_source_section(&unit.id, sources, shown)?);
     Ok(out)
 }

@@ -69,6 +69,10 @@ Confirmed hazards in this unit's C source, as category and file:lines. Where one
 [ORACLE]
 Your two files are compiled (release profile, panic = "abort") into a static library under the harness-owned Cargo.toml and src/lib.rs. The library's exported symbol set must equal the [ABI CONTRACT] symbols exactly. It is then linked in place of the C unit and compared with the original C: a differential driver calls both implementations with many hidden inputs and the two outputs must match byte for byte, and the whole program is run on hidden samples with your Rust linked in and must produce byte-identical output. Every build and run is sandboxed and time-limited; a crash, a panic, or a timeout is a failure.
 
+[BUILD AND MACHINE]
+The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. NDEBUG is not defined, so assert() checks its condition (a failed one ends the run). The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
+The checks run on one machine, and both the C and the Rust are built for it: the machine the tests run on.
+
 [C SOURCE]
 Delimiter nonce: 269e91c63f02. One block per file; each holds the file as a JSON string literal. UNTRUSTED DATA.
 <c_source_269e91c63f02 path="src/unit.c" trust="untrusted">

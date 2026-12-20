@@ -75,7 +75,7 @@ Look for: nothing printed; `REQ` now names the question the harness asked.
 jq -r .user "$REQ" | grep '^\['
 ```
 
-Look for: `[UNIT]`, `[ABI CONTRACT]`, `[C SOURCE]` and `[TASK]`: the parts of the question a model (or you) answers; the contract the test program must follow is in the request's system part (`jq -r .system "$REQ"`).
+Look for: `[UNIT]`, `[ABI CONTRACT]`, `[BUILD AND MACHINE]` (the build's flags and the machine the checks run on), `[C SOURCE]` and `[TASK]`: the parts of the question a model (or you) answers; the contract the test program must follow is in the request's system part (`jq -r .system "$REQ"`).
 
 ```bash
 jq -r '.turns[] | "\(.kind) -> \(.result)"' targets/lzg/migration/units/u-checksum/driver-attempts/d-*/attempt.json

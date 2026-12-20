@@ -841,6 +841,23 @@ shadowing forging green — all fixed below).
   `gen-driver` and `migrate` then remove the trace folders they made; `harness run` says
   the piece was not moved, with that sentence. A profile that declares its window keeps
   the preflight below.
+- **The build and the machine** (2026-12-19, the zstd run: seven writers asked whether
+  `ZSTD_MULTITHREAD` was on, whether asserts were, and for which machine). Both requests
+  (the test program's and the Rust's, every turn) carry `[BUILD AND MACHINE]` right before
+  `[C SOURCE]` (`harness_llm::build_words`): the configuration's flags that change what the
+  C means, in order (`-D`, `-U`, `-std=`, `-pthread`, the `-f` flags, `-include`; never a
+  folder), or "no -D or -U settings of its own" for a folder target; whether `NDEBUG` ends
+  up defined (the last `-D`/`-U` of it), so whether `assert()` checks; that the optimisation
+  level is the harness's own (the build's `-O` named as not used) with `-ffp-contract=off`;
+  and the machine: the project map's `toolchain.target` without its system's version
+  (`arm64-apple-darwin27.0.0` reads `arm64-apple-darwin`,
+  `harness_core::ledger::map_compiler_target`), else the harness's own processor and
+  system, with the pointer size and byte order the harness is built for. Nothing is
+  compiled to say it. Every request's text, so its key, changed once with it: an attempt
+  waiting for an answer to the older text is asked again under a new id (the old question
+  and its traces stay where they are), and a replay finds no attempt recorded before under
+  the new key; no verdict and no validated test program goes out of date (neither reads
+  the request).
 - **Symbol-set check** (oracle check `symbol-set`, applies to every verification):
   the candidate staticlib's defined external symbols that are not Rust-mangled, minus
   a baseline captured from an empty harness-owned crate built with the same

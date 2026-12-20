@@ -44,6 +44,7 @@
 #![deny(missing_docs)]
 
 pub mod adapters;
+mod build_words;
 pub mod driver_gen;
 pub mod emission;
 pub mod migrate;

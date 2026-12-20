@@ -358,6 +358,51 @@ pub const PROJECT_MAP_FILE: &str = "migration/map/project-map.json";
 /// The largest map file the notice reads.
 const MAX_MAP_BYTES: u64 = 256 << 20;
 
+/// The compiler's target as the project map recorded it (`toolchain.target`,
+/// what `cc -dumpmachine` printed when the map was made), its operating
+/// system's version number left off (`arm64-apple-darwin27.0.0` reads
+/// `arm64-apple-darwin`), so a system update does not change what a request
+/// says. `None` with no map, a map that cannot be read, or a target that is
+/// not one plain word of letters, digits, `_`, `.` and `-`. Nothing is
+/// compiled.
+pub fn map_compiler_target(root: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Toolchain {
+        target: String,
+    }
+    #[derive(Deserialize)]
+    struct Map {
+        toolchain: Toolchain,
+    }
+    let path = root.join(PROJECT_MAP_FILE);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_MAP_BYTES {
+        return None;
+    }
+    let map: Map = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    without_os_version(&map.toolchain.target)
+}
+
+/// A compiler target with its last part's trailing version number left
+/// off ([`map_compiler_target`]); `None` for anything but one plain word.
+fn without_os_version(target: &str) -> Option<String> {
+    let plain = !target.is_empty()
+        && target.len() <= 100
+        && target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    if !plain {
+        return None;
+    }
+    // The system is never the first part (the machine is).
+    let Some((head, last)) = target.rsplit_once('-') else {
+        return Some(target.to_string());
+    };
+    let bare = last.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let bare = if bare.is_empty() { last } else { bare };
+    Some(format!("{head}-{bare}"))
+}
+
 impl WriterLock {
     /// The project lock, `migration/map/.lock`: the same lock as a ledger's,
     /// taken by `project map` (and later `accept`) and by `sync-runtime` for
@@ -612,6 +657,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// The compiler's target is read from the map without its system's
+    /// version; no map, a broken one, or a target that is not one plain
+    /// word gives nothing.
+    #[test]
+    fn the_maps_compiler_target_reads_without_the_systems_version() {
+        let root = scratch("maptarget");
+        assert_eq!(map_compiler_target(&root), None);
+        std::fs::create_dir_all(root.join(MAP_DIR)).unwrap();
+        let write = |target: &str| {
+            std::fs::write(
+                root.join(PROJECT_MAP_FILE),
+                format!(
+                    "{{\"schema\": \"ruharness-project-map\", \"toolchain\": {{\"cc\": \"x\", \
+                     \"target\": {target:?}, \"cflags\": []}}, \"files\": []}}"
+                ),
+            )
+            .unwrap();
+        };
+        write("arm64-apple-darwin27.0.0");
+        assert_eq!(
+            map_compiler_target(&root).as_deref(),
+            Some("arm64-apple-darwin")
+        );
+        write("x86_64-pc-linux-gnu");
+        assert_eq!(
+            map_compiler_target(&root).as_deref(),
+            Some("x86_64-pc-linux-gnu")
+        );
+        write("arm64 apple");
+        assert_eq!(map_compiler_target(&root), None);
+        std::fs::write(root.join(PROJECT_MAP_FILE), "not json").unwrap();
+        assert_eq!(map_compiler_target(&root), None);
+        assert_eq!(without_os_version("x86_64").as_deref(), Some("x86_64"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// §R4 CR-11: a target-owned file is read only as the regular file
