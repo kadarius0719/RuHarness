@@ -9,6 +9,8 @@
 //! - One that gives back a block the test program still uses is caught.
 //! - A candidate without `src/cmem.rs` has no such line, and every other
 //!   check reads as it did.
+//! - A size the C prints larger under the memory checker is no fault of the
+//!   Rust's: the run is held to the C under the same checker.
 
 mod common;
 
@@ -197,9 +199,17 @@ fn verify(tag: &str, ffi_rs: &str) -> Verdict {
 
 /// [`verify`] with the test program `driver` in place of [`DRIVER_C`].
 fn verify_with_driver(tag: &str, ffi_rs: &str, driver: &str) -> Verdict {
+    verify_with_files(tag, ffi_rs, &[("migration/units/u-mem/driver.c", driver)])
+}
+
+/// [`verify`] with each `(path, text)` of `files` written over the
+/// fixture's, under the target's root.
+fn verify_with_files(tag: &str, ffi_rs: &str, files: &[(&str, &str)]) -> Verdict {
     let tmp = TempDir::new(tag);
     let (target, unit) = memory_target(tmp.path(), LIB_RS_WITH_CMEM, ffi_rs, true);
-    write(&tmp.path().join("migration/units/u-mem/driver.c"), driver);
+    for (path, text) in files {
+        write(&tmp.path().join(path), text);
+    }
     let started = std::time::Instant::now();
     let verdict = CAbiDifferential
         .verify(&target, &unit)
@@ -343,6 +353,49 @@ fn a_symlink_named_cmem_does_not_turn_the_check_on() {
             describe(&verdict)
         );
     }
+}
+
+/// A header that knows when it is built with the memory checker, as zstd's
+/// do: a work area grows by guard bytes then.
+const PADDED_H: &str = "#if defined(__has_feature)\n\
+#  if __has_feature(address_sanitizer)\n\
+#    define UNIT_GUARD 64\n\
+#  endif\n\
+#endif\n\
+#ifndef UNIT_GUARD\n\
+#  define UNIT_GUARD 0\n\
+#endif\n";
+
+/// [`DRIVER_C`] printing the size of a work area the header sets.
+fn driver_printing_the_work_area() -> String {
+    let driver = DRIVER_C.replace(
+        "int main(void) {\n",
+        "int main(void) {\n  printf(\"work area %d\\n\", 16 + UNIT_GUARD);\n",
+    );
+    assert_ne!(driver, DRIVER_C);
+    driver
+}
+
+#[test]
+fn a_size_the_c_grows_under_the_checker_is_not_laid_at_the_rust() {
+    // The test program prints a size from the header: 16 plainly, 80 under
+    // the memory checker, linked with the C as with the Rust. Held to the
+    // C-linked run under the same checker, the correct Rust passes.
+    let unit_h = format!("{PADDED_H}{UNIT_H}");
+    let driver = driver_printing_the_work_area();
+    let verdict = verify_with_files(
+        "cmem-padded",
+        FFI_RS,
+        &[
+            ("src/mem/unit.h", &unit_h),
+            ("migration/units/u-mem/driver.c", &driver),
+        ],
+    );
+    assert!(verdict.green, "{}", describe(&verdict));
+    assert_eq!(
+        check(&verdict, "sanitizers-rust").detail,
+        "asan+ubsan clean with the Rust linked"
+    );
 }
 
 #[test]

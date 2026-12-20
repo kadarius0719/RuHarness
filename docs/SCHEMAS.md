@@ -1246,9 +1246,19 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   verdict is byte for byte what it was): the test program built with the `sanitizers`
   flags and linked with the Rust exactly as `differential-driver`'s Rust side, run as
   that side is, with `ASAN_OPTIONS=symbolize=0:detect_leaks=0` and
-  `UBSAN_OPTIONS=symbolize=0`. Passes (`asan+ubsan clean with the Rust linked`) when the
-  run ends as the plain Rust-linked run ended, prints the same bytes, and no sanitizer
-  reported. A report fails it with the fault in plain words first — `a block was given
+  `UBSAN_OPTIONS=symbolize=0`. It is held to a reference made in the same step: the
+  `sanitizers` check's C-linked build, run once more with those same options. Passes
+  (`asan+ubsan clean with the Rust linked`) when no sanitizer reported and the run ends
+  as the reference ended and prints the same bytes. Not the plain Rust-linked run: a C
+  project can know it is built with AddressSanitizer (zstd's headers do; its work areas
+  grow by guard bytes), so a size the test program prints from a piece still in C can
+  differ between the two builds, and no Rust could pass. Otherwise red: the Rust-linked
+  run ended otherwise (`with the memory checker on, the test program linked with the Rust
+  exited 1, where linked with the C it exited 0: …`), or printed otherwise (`with the
+  memory checker on, the test program printed differently linked with the Rust than
+  linked with the C: ` and the differential's words), or the reference did not build
+  (`the test program linked with the C did not build with the memory checker on, so the
+  run linked with the Rust has nothing to be held to`). A report fails it with the fault in plain words first — `a block was given
   back twice`, `memory was used after it was given back`, `a block was given back that
   C's allocator never handed out`, `memory was read or written outside its block`, else
   `the memory checker stopped the run` — then ` (` and the report's first lines (no

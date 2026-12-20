@@ -10,8 +10,20 @@
 //! AddressSanitizer replaces `malloc` and `free` for the whole process, so a
 //! wrong `free()` from the Rust is caught all the same.
 //!
-//! The check passes when the sanitized run ends as the plain Rust-linked
-//! run ended, prints the same bytes, and no sanitizer reported anything.
+//! The check passes when no sanitizer reported anything and the sanitized
+//! run ends, and prints, as the same test program linked with the C does
+//! under the same sanitizers (the reference run, made in the same step).
+//!
+//! Why the reference is the C under the sanitizers and not the plain
+//! Rust-linked run: a C project can know it is built with AddressSanitizer
+//! (zstd does: `__has_feature(address_sanitizer)` in its headers gives its
+//! work areas guard bytes), so what the test program prints can depend on
+//! the build: a size another piece still in C reports, for one. The
+//! Rust-linked build under the sanitizers holds those other pieces built the
+//! same way, so it is held to the C-linked build made with the same flags,
+//! like with like; held to the plain run, no Rust could ever pass. The plain
+//! comparison of C and Rust (`differential-driver`) stays what it is: both
+//! sides plain.
 
 use crate::confine::DriverRun;
 use crate::exec::{stderr_excerpt, RunFailure, RunOutput};
@@ -42,8 +54,8 @@ pub(crate) fn holds_cmem(crate_dir: &Path) -> bool {
     std::fs::symlink_metadata(crate_dir.join(CMEM_PATH)).is_ok_and(|m| m.is_file())
 }
 
-/// How the plain Rust-linked run of the test program ended (step 5), kept
-/// to compare the sanitized run with.
+/// How a run of the test program ended: the reference's end, which the
+/// sanitized Rust-linked run is held to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
     /// It exited 0, with these streams.
@@ -103,9 +115,14 @@ impl End {
     }
 }
 
-/// The `sanitizers-rust` check from the sanitized run `san`, against how
-/// the plain Rust-linked run ended (`rust`).
-pub(crate) fn check(rust: &End, san: Result<DriverRun, RunFailure>) -> Check {
+/// The `sanitizers-rust` check from the sanitized run `san` of the test
+/// program linked with the Rust, against the reference: the same test
+/// program linked with the C, run under the same sanitizers (`None` when it
+/// did not build).
+pub(crate) fn check(
+    reference: Option<&Result<DriverRun, RunFailure>>,
+    san: Result<DriverRun, RunFailure>,
+) -> Check {
     let failed = |detail: String| Check {
         name: SANITIZERS_RUST_CHECK.into(),
         passed: false,
@@ -119,8 +136,12 @@ pub(crate) fn check(rust: &End, san: Result<DriverRun, RunFailure>) -> Check {
     if let Some(words) = report_words(stderr) {
         return failed(words);
     }
+    let Some(reference) = reference else {
+        return failed(NO_REFERENCE.into());
+    };
+    let c_end = End::of(reference);
     if let Err(RunFailure::TimedOut { .. }) = &san {
-        if *rust != End::TimedOut {
+        if c_end != End::TimedOut {
             return failed(format!(
                 "the run with the memory checker on {}",
                 san.as_ref()
@@ -131,24 +152,24 @@ pub(crate) fn check(rust: &End, san: Result<DriverRun, RunFailure>) -> Check {
         }
     }
     let san_end = End::of(&san);
-    if !san_end.same_as(rust) {
+    if !san_end.same_as(&c_end) {
         return failed(format!(
-            "with the memory checker on, the test program linked with the Rust {}, where its \
-             plain run {}{}",
+            "with the memory checker on, the test program linked with the Rust {}, where \
+             linked with the C it {}{}",
             san_end.words(),
-            rust.words(),
+            c_end.words(),
             match &san {
                 Err(e @ (RunFailure::Exited { .. } | RunFailure::Failed(_))) => format!(": {e}"),
                 _ => String::new(),
             }
         ));
     }
-    if let (End::Clean(plain), End::Clean(sanitized)) = (rust, &san_end) {
-        let streams = crate::run_diff_check(SANITIZERS_RUST_CHECK, plain, sanitized);
+    if let (End::Clean(c_out), End::Clean(rust_out)) = (&c_end, &san_end) {
+        let streams = crate::run_diff_check(SANITIZERS_RUST_CHECK, c_out, rust_out);
         if !streams.passed {
             return failed(format!(
-                "with the memory checker on, the test program linked with the Rust printed \
-                 differently from its plain run: {}",
+                "with the memory checker on, the test program printed differently linked with \
+                 the Rust than linked with the C: {}",
                 streams.detail
             ));
         }
@@ -159,6 +180,11 @@ pub(crate) fn check(rust: &End, san: Result<DriverRun, RunFailure>) -> Check {
         detail: PASS_DETAIL.into(),
     }
 }
+
+/// The detail when the reference did not build.
+const NO_REFERENCE: &str = "the test program linked with the C did not build with the memory \
+                            checker on, so the run linked with the Rust has nothing to be held \
+                            to";
 
 /// The failed check's words for a sanitizer report in `stderr`: what kind
 /// of fault it was, in plain words, then the report's first lines (the
@@ -249,18 +275,39 @@ freed by thread T0 here:\n\
 SUMMARY: AddressSanitizer: double-free\n";
 
     #[test]
-    fn a_clean_run_matching_the_plain_one_passes() {
-        let plain = End::of(&clean("hi\n", ""));
-        let c = check(&plain, clean("hi\n", ""));
+    fn a_clean_run_matching_the_c_under_the_checker_passes() {
+        let c = check(Some(&clean("hi\n", "")), clean("hi\n", ""));
         assert!(c.passed, "{c:?}");
         assert_eq!(c.name, "sanitizers-rust");
         assert_eq!(c.detail, PASS_DETAIL);
+        // The C prints a size the memory checker grows: the Rust-linked run
+        // under the checker prints the same, and that is like with like.
+        let c = check(Some(&clean("size 48\n", "")), clean("size 48\n", ""));
+        assert!(c.passed, "{c:?}");
+        // Held to the C under the checker, a Rust that prints the plain
+        // size there is red.
+        let c = check(Some(&clean("size 48\n", "")), clean("size 32\n", ""));
+        assert!(!c.passed, "{c:?}");
+    }
+
+    #[test]
+    fn no_reference_is_red_and_says_why() {
+        let c = check(None, clean("hi\n", ""));
+        assert!(!c.passed);
+        assert_eq!(
+            c.detail,
+            "the test program linked with the C did not build with the memory checker on, so \
+             the run linked with the Rust has nothing to be held to"
+        );
+        // A sanitizer's report still comes first.
+        let c = check(None, exited(Some(1), 0, DOUBLE_FREE));
+        assert!(c.detail.starts_with("a block was given back twice ("));
     }
 
     #[test]
     fn a_report_leads_with_plain_words_then_the_report_head() {
-        let plain = End::of(&clean("hi\n", ""));
-        let c = check(&plain, exited(Some(1), 3, DOUBLE_FREE));
+        let plain = clean("hi\n", "");
+        let c = check(Some(&plain), exited(Some(1), 3, DOUBLE_FREE));
         assert!(!c.passed);
         assert!(
             c.detail.starts_with(
@@ -304,7 +351,7 @@ SUMMARY: AddressSanitizer: double-free\n";
                 "the memory checker stopped the run",
             ),
         ] {
-            let c = check(&End::of(&clean("", "")), exited(Some(1), 0, line));
+            let c = check(Some(&clean("", "")), exited(Some(1), 0, line));
             assert!(!c.passed);
             assert!(c.detail.starts_with(&format!("{words} (")), "{}", c.detail);
         }
@@ -312,37 +359,59 @@ SUMMARY: AddressSanitizer: double-free\n";
 
     #[test]
     fn a_report_on_a_clean_exit_still_fails() {
-        let plain = End::of(&clean("", ""));
-        let c = check(&plain, clean("", DOUBLE_FREE));
+        let c = check(Some(&clean("", "")), clean("", DOUBLE_FREE));
         assert!(!c.passed);
         assert!(c.detail.starts_with("a block was given back twice"));
     }
 
     #[test]
     fn a_different_end_or_output_fails_without_a_report() {
-        let plain = End::of(&clean("hi\n", ""));
-        let c = check(&plain, clean("ho\n", ""));
-        assert!(!c.passed);
-        assert!(
-            c.detail
-                .contains("printed differently from its plain run: outputs differ"),
-            "{}",
-            c.detail
-        );
-        let c = check(&plain, exited(Some(3), 0, "boom"));
+        let reference = clean("hi\n", "");
+        let c = check(Some(&reference), clean("ho\n", ""));
         assert!(!c.passed);
         assert!(
             c.detail.starts_with(
-                "with the memory checker on, the test program linked with the Rust exited 3, \
-                 where its plain run exited 0: "
+                "with the memory checker on, the test program printed differently linked with \
+                 the Rust than linked with the C: outputs differ"
             ),
             "{}",
             c.detail
         );
-        // The same bad end as the plain run, with no report: nothing new.
-        let crashed = End::of(&exited(None, 2, ""));
-        assert!(check(&crashed, exited(None, 2, "")).passed);
-        assert!(!check(&crashed, exited(None, 5, "")).passed);
+        let c = check(Some(&reference), exited(Some(3), 0, "boom"));
+        assert!(!c.passed);
+        assert!(
+            c.detail.starts_with(
+                "with the memory checker on, the test program linked with the Rust exited 3, \
+                 where linked with the C it exited 0: "
+            ),
+            "{}",
+            c.detail
+        );
+        // The same bad end as the C's, with no report: nothing new.
+        let crashed = exited(None, 2, "");
+        assert!(check(Some(&crashed), exited(None, 2, "")).passed);
+        assert!(!check(Some(&crashed), exited(None, 5, "")).passed);
+    }
+
+    #[test]
+    fn a_time_out_the_c_does_not_share_is_red() {
+        let timed_out = || {
+            Err(RunFailure::TimedOut {
+                secs: 9,
+                stdout_len: 0,
+                ending: String::new(),
+                by_line: true,
+            })
+        };
+        let c = check(Some(&clean("hi\n", "")), timed_out());
+        assert!(!c.passed);
+        assert!(
+            c.detail
+                .starts_with("the run with the memory checker on timed out after 9s"),
+            "{}",
+            c.detail
+        );
+        assert!(check(Some(&timed_out()), timed_out()).passed);
     }
 
     #[test]

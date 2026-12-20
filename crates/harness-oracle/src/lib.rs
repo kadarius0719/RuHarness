@@ -1338,9 +1338,8 @@ impl CAbiDifferential {
         let rs_run = confined.run_driver(&build.join("drv_rs"))?;
         watch.part("compare");
         // A candidate with the memory module is run once more under the
-        // sanitizers (step 7b): how this plain run ended is what it is held to.
-        let rs_end =
-            sanitizers_rust::holds_cmem(&crate_dir).then(|| sanitizers_rust::End::of(&rs_run));
+        // sanitizers (step 7b).
+        let san_rust = sanitizers_rust::holds_cmem(&crate_dir);
         match (c_run, rs_run) {
             (Ok(c), Ok(rs)) => {
                 write_file(&build.join("drv_c.out"), &c.out.stdout)?;
@@ -1380,33 +1379,38 @@ impl CAbiDifferential {
         let san_bin = build.join("drv_c_san");
         watch.check("sanitizers");
         watch.part("build");
-        match cc(&san_bin, &drv_c_inputs, &san_flags) {
+        let c_san_built = match cc(&san_bin, &drv_c_inputs, &san_flags) {
             Ok(()) => {
                 watch.part("run");
                 checks.push(sanitizer_check(
                     confined.run_driver(&san_bin)?.map(|run| run.out),
-                ))
+                ));
+                true
             }
-            Err(e) => checks.push(Check {
-                name: "sanitizers".into(),
-                passed: false,
-                detail: format!("sanitizer build failed: {e}"),
-            }),
-        }
+            Err(e) => {
+                checks.push(Check {
+                    name: "sanitizers".into(),
+                    passed: false,
+                    detail: format!("sanitizer build failed: {e}"),
+                });
+                false
+            }
+        };
 
         // 7b. Sanitizers on the Rust-linked driver, for a candidate that
         // holds the memory module (`src/cmem.rs`): its Rust takes and gives
         // back memory through C's allocator, and AddressSanitizer replaces
         // `malloc` and `free` for the whole process, so a wrong release in
         // the (uninstrumented) Rust is caught. Built as step 5 builds its
-        // Rust side with step 7's flags, run as step 5 runs it.
-        if let Some(rs_end) = &rs_end {
+        // Rust side with step 7's flags, run as step 5 runs it, and held to
+        // step 7's C-linked build run the same way (the C can print
+        // differently under the sanitizers: `sanitizers_rust`'s docs).
+        if san_rust {
             let san_rs_bin = build.join("drv_rs_san");
             watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
             watch.part("build");
             match cc(&san_rs_bin, &drv_rs_inputs, &san_flags) {
                 Ok(()) => {
-                    watch.part("run");
                     let env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
                         .iter()
                         .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
@@ -1415,8 +1419,15 @@ impl CAbiDifferential {
                         env: &env,
                         collect: None,
                     };
+                    let reference = if c_san_built {
+                        watch.part("run the C side");
+                        Some(confined.run_driver_with(&san_bin, &[], &extras)?.0)
+                    } else {
+                        None
+                    };
+                    watch.part("run the Rust side");
                     let (run, _) = confined.run_driver_with(&san_rs_bin, &[], &extras)?;
-                    checks.push(sanitizers_rust::check(rs_end, run));
+                    checks.push(sanitizers_rust::check(reference.as_ref(), run));
                 }
                 Err(e) => checks.push(Check {
                     name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),

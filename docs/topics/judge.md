@@ -17,7 +17,7 @@ The judge (the files call it the oracle) is the part of RuHarness that decides w
 | `differential-driver` | Does every output of the driver match, C against Rust, byte for byte? |
 | `whole-program:<sample>` | The whole real program, all-C and with the Rust inside, on one sample file: same exit code (closing status number) and output? |
 | `sanitizers` | Does the C side of the driver run clean under the memory checkers? It checks the C and the driver, not the Rust. |
-| `sanitizers-rust` | Only for a piece whose crate holds the memory module (`src/cmem.rs`): run with the Rust linked, under the memory checkers, does the driver end and print as it does without them, with no block given back twice, too early, or that C never handed out? |
+| `sanitizers-rust` | Only for a piece whose crate holds the memory module (`src/cmem.rs`): run with the Rust linked, under the memory checkers, does the driver end and print as it does linked with the C under the same checkers, with no block given back twice, too early, or that C never handed out? (Held to the C under the checkers, not to the plain run: some C prints differently when it knows it is checked.) |
 | `boundary` | For some units only: given memory sized exactly as the C needs, does the Rust touch nothing more? |
 | `feature:<feature>/<scenario>` | Each of your own uses of the program, run both ways: same exit code, stdout, stderr and files left in its folder? |
 
