@@ -1109,7 +1109,9 @@ For each file: the path alone on a line, a column-0 ` ```rust ` fence, the ENTIR
 file, a closing fence; then a final line `RUHARNESS_END_OF_OUTPUT`. Exactly
 `src/logic.rs` and `src/ffi.rs` are accepted (exact allowlist match; last duplicate
 wins). Under `external` the whole reply is the `text` of the hand-off envelope (Global
-rules). `<blocked>reason</blocked>` instead of code = outcome `blocked`. Truncation
+rules). `<blocked>reason</blocked>` instead of code = outcome `blocked`; `migrate` and
+`gen-driver` then print the reason in full (`harness_core::status::attempt_blocked_reason`,
+at most 1,200 characters) and one line on what to do next (2026-12-19). Truncation
 (stop kind MaxTokens, `output_tokens >= max_tokens - 8`, or EOF inside a block) →
 nothing is written, outcome `truncated`. Leading `<think>…</think>` spans are
 stripped.

@@ -575,10 +575,7 @@ fn newest(
 
 /// The model's own reason in a blocked try's last reply, cut short.
 fn blocked_reason(ledger: &Ledger, record: &AttemptRecord) -> Option<String> {
-    let key = &record.turns.last()?.request_key;
-    let dir = harness_core::waiting::traces_dir(ledger, record);
-    let (_, reply) = harness_core::traces::load_recorded(&dir, key).ok()?;
-    let words = harness_core::status::blocked_words(&reply.text)?;
+    let words = harness_core::status::attempt_blocked_reason(ledger, record)?;
     let cut: String = words.chars().take(120).collect();
     Some(if cut.len() < words.len() {
         format!("{cut}…")

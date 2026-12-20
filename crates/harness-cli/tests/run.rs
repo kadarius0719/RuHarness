@@ -74,6 +74,8 @@ enum Answer {
     WrongMix,
     /// Every piece but `main` answered "cannot translate it".
     Blocked,
+    /// `mix`'s test program answered "no test program can check it".
+    NoTestProgram,
 }
 
 /// The keys of the requests in `dir` with no response yet.
@@ -107,8 +109,12 @@ fn answer_all(root: &Path, how: Answer) -> usize {
     for unit in demo_program::PIECES {
         let dir = units.join(unit).join("driver-traces");
         for key in unanswered(&dir) {
-            let driver = demo_program::driver(unit).expect("a test program for the piece");
-            respond(&dir, &key, &demo_program::driver_reply(driver));
+            if how == Answer::NoTestProgram && unit == "u-mix" {
+                respond(&dir, &key, "<blocked>its output is the clock's</blocked>\n");
+            } else {
+                let driver = demo_program::driver(unit).expect("a test program for the piece");
+                respond(&dir, &key, &demo_program::driver_reply(driver));
+            }
             n += 1;
         }
         let dir = units.join(unit).join("traces");
@@ -412,6 +418,21 @@ fn three_pieces_in_a_row_not_moved_stop_the_run() {
         "run: stopped after 3 pieces in a row were not moved"
     );
     assert!(!last.stdout.contains("u-main: its Rust"), "{}", last.stdout);
+    // migrate's own lines (2026-12-19): the model's reason in full, and
+    // what to do next.
+    for line in [
+        "migrate: the model answered that it cannot translate this piece: \u{201c}it reads the \
+         clock, which a test cannot pin\u{201d}",
+        "migrate: next: write its Rust by hand and record it with `harness override u-mix \
+         <folder>`, or ask again: `harness migrate u-mix --retry --provider <name> --model \
+         <model>`",
+    ] {
+        assert!(
+            last.stdout.lines().any(|l| l == line),
+            "{line}\n{}",
+            last.stdout
+        );
+    }
     assert!(
         last.stderr.contains(
             "when one piece after another is not moved, the setup is the likelier cause: run \
@@ -420,6 +441,26 @@ fn three_pieces_in_a_row_not_moved_stop_the_run() {
         "{}",
         last.stderr
     );
+}
+
+/// A piece whose test program the model answered none can write: the
+/// test-program step prints the model's reason in full and what to do
+/// next (2026-12-19).
+#[test]
+fn a_test_program_the_model_will_not_write_says_why_and_what_next() {
+    let dir = TempDir::new("run-no-test");
+    let root = dir.path();
+    lay_out(root);
+    let runs = drive(root, Answer::NoTestProgram);
+    let all: String = runs.iter().map(|r| r.stdout.as_str()).collect();
+    for line in [
+        "gen-driver: the model answered that no test program can check this piece: \u{201c}its \
+         output is the clock's\u{201d}",
+        "gen-driver: next: the piece can stay C, which changes nothing else; to ask again: \
+         `harness gen-driver u-mix --retry --provider <name> --model <model>`",
+    ] {
+        assert!(all.lines().any(|l| l == line), "{line}\n{all}");
+    }
 }
 
 /// A piece set aside in the plan is left out with its reason, and so is

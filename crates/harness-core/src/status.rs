@@ -416,11 +416,19 @@ pub const NO_TEST_REASON_MAX: usize = 1200;
 pub fn no_test_possible_reason(ledger: &Ledger, unit: &Unit) -> Option<String> {
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).ok()?;
     let newest = newest_driver_attempt(ledger, &driver_attempts)?;
-    if newest.outcome != "blocked" {
+    attempt_blocked_reason(ledger, newest)
+}
+
+/// The model's own reason for a try that ended `blocked` (of either
+/// stage): [`blocked_words`] of the reply recorded for its last turn.
+/// `None` when it did not end `blocked`, or its reply cannot be read or
+/// holds no such words.
+pub fn attempt_blocked_reason(ledger: &Ledger, record: &attempts::AttemptRecord) -> Option<String> {
+    if record.outcome != "blocked" {
         return None;
     }
-    let key = &newest.turns.last()?.request_key;
-    let dir = crate::waiting::traces_dir(ledger, newest);
+    let key = &record.turns.last()?.request_key;
+    let dir = crate::waiting::traces_dir(ledger, record);
     let (_, reply) = crate::traces::load_recorded(&dir, key).ok()?;
     blocked_words(&reply.text)
 }

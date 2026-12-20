@@ -1536,6 +1536,50 @@ pub(crate) fn model_hint(ctx: &TargetContext, cmd: &str) -> String {
     format!("{} {MODEL_FLAGS}", hint(ctx, cmd))
 }
 
+/// The two lines after a try that ended `blocked` (`migrate` and
+/// `gen-driver`): the model's own reason, as its reply gives it
+/// ([`harness_core::status::attempt_blocked_reason`]), and what to do next.
+/// Nothing for any other outcome.
+pub(crate) fn blocked_lines(
+    ctx: &TargetContext,
+    ledger: &harness_core::ledger::Ledger,
+    record: &harness_core::attempts::AttemptRecord,
+    unit_id: &str,
+    test_program: bool,
+) -> Vec<String> {
+    if record.outcome != "blocked" {
+        return Vec::new();
+    }
+    let (stage, answered) = if test_program {
+        (
+            "gen-driver",
+            "the model answered that no test program can check this piece",
+        )
+    } else {
+        (
+            "migrate",
+            "the model answered that it cannot translate this piece",
+        )
+    };
+    let said = match harness_core::status::attempt_blocked_reason(ledger, record) {
+        Some(words) => format!(": \u{201c}{words}\u{201d}"),
+        None => ", and gave no reason".to_string(),
+    };
+    let next = if test_program {
+        format!(
+            "{stage}: next: the piece can stay C, which changes nothing else; to ask again: `{}`",
+            model_hint(ctx, &format!("gen-driver {unit_id} --retry"))
+        )
+    } else {
+        format!(
+            "{stage}: next: write its Rust by hand and record it with `{}`, or ask again: `{}`",
+            hint(ctx, &format!("override {unit_id} <folder>")),
+            model_hint(ctx, &format!("migrate {unit_id} --retry"))
+        )
+    };
+    vec![format!("{stage}: {answered}{said}"), next]
+}
+
 /// The awaiting line of an `external` hand-off (`gen-driver`, `migrate`,
 /// `observe`): where the reply goes, the envelope it is written in
 /// (docs/SCHEMAS.md "Global rules") and the command to run again. With
@@ -3313,6 +3357,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             record.model,
             record.outcome.to_uppercase()
         ));
+        for line in blocked_lines(&ctx, &ledger, record, &unit_id, false) {
+            out(line);
+        }
         // A reply cut at the limit: where to raise it (never on a replay,
         // which only re-judges what was recorded).
         if record.outcome == "truncated" && resolved.kind != "replay" {
