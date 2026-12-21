@@ -132,11 +132,11 @@ A folder of its own, outside your project, holding the program in Rust. `cargo b
 
 Yes. On a working copy of cmark, the reference program for CommonMark (Markdown), all 19 pieces were moved, the program's start among them. The result builds with cargo alone and gave the same output as the C on 21,606 runs over 831 real input files.
 
-On zstd (150 C files; the `zstd` program is about 45,000 lines) 23 of its 30 pieces are in Rust, and the program with those pieces gives the same result as the all-C one on 5,752 runs over 719 real files, decompression included. It is not finished: seven pieces stay in C, the program's start among them.
+On zstd (150 C files; the `zstd` program is about 45,000 lines) 32 of its 38 pieces are in Rust, and the program with those pieces gives the same result as the all-C one on 5,752 runs over 719 real files, decompression included. It is not finished: six pieces stay in C, the program's start among them.
 
 [What has been run, and what never was](docs/STATUS.md) keeps the honest count: every program tried, how far it got, and what the numbers do not say.
 
-It is young. The programs it has finished whole are small command-line tools. zstd showed what it cannot move yet (a piece too large for one answer, a wider reach into files, the environment and signals), and it is built to say so rather than guess.
+It is young. The programs it has finished whole are small command-line tools. zstd showed what it cannot move yet (a file too large for one answer, the environment and signals), and it is built to say so rather than guess.
 
 </details>
 
