@@ -226,26 +226,8 @@ fn the_modules_clock_is_granted_only_when_the_c_reads_the_clock() {
 }
 
 /// What a crate accepted before `stdout_seek` existed holds: the harness's
-/// module as it was then, without that function and the two C names it
-/// calls.
-fn older_sys_rs() -> String {
-    let cut = |text: &str, from: &str, to: &str| {
-        let start = text.find(from).expect("start marker");
-        let end = start + text[start..].find(to).expect("end marker");
-        format!("{}{}", &text[..start], &text[end..])
-    };
-    let older = cut(
-        &cut(
-            harness_llm::SYS_RS,
-            "    /// C's `fseeko`",
-            "    /// C's `getchar`",
-        ),
-        "\n/// Move the place",
-        "\n/// Read up to",
-    );
-    assert!(!older.contains("stdout_seek") && !older.contains("fseeko"));
-    older
-}
+/// module as it was then.
+const OLDER_SYS_RS: &str = include_str!("../../harness-llm/tests/fixtures/sys-first.rs");
 
 /// An accepted crate holding the older module is re-judged as it is: the
 /// judge builds the crate's own `src/sys.rs` and never compares it with the
@@ -258,7 +240,7 @@ fn an_accepted_crate_holding_the_older_module_is_judged_as_it_is() {
         &tmp.path()
             .join("migration/units/u-files/files_rs")
             .join(harness_llm::SYS_PATH),
-        &older_sys_rs(),
+        OLDER_SYS_RS,
     );
     let verdict = CAbiDifferential
         .verify(&target, &unit)

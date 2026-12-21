@@ -39,12 +39,15 @@ pub(crate) fn cmd_override(
     // standard library's files and streams).
     let program = unit.holds_main();
     let memory = !program && harness_core::grants::memory_grant(&facts, unit);
+    let file = !program && harness_core::grants::file_grant(&facts, unit);
+    let library = !program && !file && harness_core::grants::sys_module(&facts, unit);
     let (logic, ffi, mut entries) = read_hand_edit(
         &ctx,
         unit,
         &dir,
         Grants {
-            file: !program && harness_core::grants::file_grant(&facts, unit),
+            file,
+            library,
             memory,
         },
         tables_rs.as_deref(),
@@ -52,9 +55,19 @@ pub(crate) fn cmd_override(
     // An edit without a lib.rs (the cockpit's holds only its two files) is
     // made on the piece's crate in use: it keeps that crate's shape.
     if memory && !entries.has_lib {
-        entries.without_cmem = crate_in_use_without_cmem(&ledger, unit);
+        entries.without_cmem = crate_in_use_without(&ledger, unit, "cmem.rs");
     }
-    if entries.sys_differs {
+    if library && !entries.has_lib {
+        entries.without_sys = crate_in_use_without(&ledger, unit, "sys.rs");
+    }
+    if entries.without_sys {
+        out(
+            "override: this piece's Rust was made before the harness's module over C's own \
+             library stood for what its C calls; the edit is judged as that crate was, without \
+             src/sys.rs"
+                .to_string(),
+        );
+    } else if entries.sys_differs {
         out(
             "override: the harness wrote its own src/sys.rs; the copy in the edit is not used"
                 .to_string(),
@@ -113,6 +126,7 @@ pub(crate) fn cmd_override(
         ffi: &ffi,
         note: note.as_deref(),
         recorded_without_cmem: entries.without_cmem,
+        recorded_without_sys: entries.without_sys,
     };
     let outcome = harness_llm::record_human_attempt(oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
     let record = &outcome.record;
@@ -161,9 +175,11 @@ pub(crate) fn cmd_override(
 /// would otherwise silently drop or trust: DIR inside the target's ledger;
 /// any `src/` entry but `logic.rs`, `ffi.rs` and a `lib.rs` equal to the
 /// harness-owned one (for a unit with the file grant, the one that declares
-/// `mod sys;`; and its `sys.rs` is never taken: the harness writes its own,
-/// whatever copy DIR holds; for a unit whose C has tables the harness
-/// carries, `tables_rs`, a `tables.rs` other than that text); a
+/// `mod sys;`; for one whose C calls what that module stands for without
+/// opening files, with or without that line; and its `sys.rs` is never
+/// taken: the harness writes its own, whatever copy DIR holds; for a unit
+/// whose C has tables the harness carries, `tables_rs`, a `tables.rs` other
+/// than that text); a
 /// `Cargo.toml` that differs from the
 /// harness-owned manifest; a symlink, a non-regular file, or a file over
 /// 1 MiB. For a unit with the memory grant, `lib.rs` may be the one with or
@@ -219,6 +235,10 @@ fn read_hand_edit(
 struct Grants {
     /// The file grant ([`harness_core::grants::file_grant`]): a `sys.rs`.
     file: bool,
+    /// Without the file grant, its C calls what the harness's module stands
+    /// for ([`harness_core::grants::library_calls`]): a `sys.rs`, and a
+    /// `lib.rs` with or without its line.
+    library: bool,
     /// The memory grant ([`harness_core::grants::memory_grant`]): a
     /// `cmem.rs`, and a `lib.rs` with or without its line.
     memory: bool,
@@ -239,22 +259,27 @@ struct EditEntries {
     /// grant. The edit is then judged as that crate was, without the
     /// module: an accepted piece stays as it is.
     without_cmem: bool,
+    /// The same for a unit whose C calls what the harness's `src/sys.rs`
+    /// stands for, without the file grant: its `lib.rs` is the harness's
+    /// text without the `mod sys;` line.
+    without_sys: bool,
     /// It holds a `lib.rs` (one of the harness's texts): that decides the
     /// shape. Without one, the crate in use does
-    /// ([`crate_in_use_without_cmem`]).
+    /// ([`crate_in_use_without`]).
     has_lib: bool,
 }
 
 /// Whether the piece's crate in use (`units/<id>/<rust_crate>/`) was made
-/// before the memory grant: it is there, with its `src/lib.rs`, and holds
-/// no `src/cmem.rs`. Every candidate of a granted unit made since holds
-/// one, so a crate without it is one an accepted piece kept as it was.
-fn crate_in_use_without_cmem(ledger: &Ledger, unit: &Unit) -> bool {
+/// before the harness wrote `module` (`cmem.rs`, `sys.rs`) for such a
+/// piece: it is there, with its `src/lib.rs`, and holds no such file. Every
+/// candidate the module is for holds it since, so a crate without it is one
+/// an accepted piece kept as it was.
+fn crate_in_use_without(ledger: &Ledger, unit: &Unit, module: &str) -> bool {
     let Some(name) = unit.oracle_param_str("rust_crate") else {
         return false;
     };
     let src = ledger.unit_dir(&unit.id).join(name).join("src");
-    src.join("lib.rs").is_file() && !src.join("cmem.rs").exists()
+    src.join("lib.rs").is_file() && !src.join(module).exists()
 }
 
 /// One file of a hand edit: a regular file (symlinks are refused) of at
@@ -292,7 +317,7 @@ fn read_edit_file(path: &Path) -> Result<String> {
 fn check_src_entries(src: &Path, file_grant: bool, tables_rs: Option<&str>) -> Result<bool> {
     let grants = Grants {
         file: file_grant,
-        memory: false,
+        ..Grants::default()
     };
     check_entries(src, grants, tables_rs, false).map(|e| e.sys_differs)
 }
@@ -303,14 +328,15 @@ fn check_src_entries(src: &Path, file_grant: bool, tables_rs: Option<&str>) -> R
 /// does not have. For a unit with the memory grant: a `cmem.rs` of any
 /// content, never read into the candidate (as `sys.rs`), and a `lib.rs`
 /// with or without the `mod cmem;` line (a crate recorded before the grant
-/// has the one without, and no `cmem.rs`).
+/// has the one without, and no `cmem.rs`). For a unit whose C calls what
+/// `src/sys.rs` stands for, without the file grant: the same of `sys.rs` and
+/// its line.
 fn check_entries(
     src: &Path,
     grants: Grants,
     tables_rs: Option<&str>,
     program: bool,
 ) -> Result<EditEntries> {
-    let file_grant = grants.file;
     let meta =
         std::fs::symlink_metadata(src).with_context(|| format!("reading {}", src.display()))?;
     if !meta.file_type().is_dir() {
@@ -327,6 +353,12 @@ fn check_entries(
             "main.rs" if program => {}
             "lib.rs" if !program => {
                 let lib = read_edit_file(&src.join("lib.rs"))?;
+                // The shapes a crate of this unit may have, today's first.
+                let sys_lines: &[bool] = match (grants.file, grants.library) {
+                    (true, _) => &[true],
+                    (false, true) => &[true, false],
+                    (false, false) => &[false],
+                };
                 let cmem_lines: &[bool] = if grants.memory {
                     &[true, false]
                 } else {
@@ -337,14 +369,18 @@ fn check_entries(
                 } else {
                     &[false]
                 };
-                let owned = cmem_lines.iter().find(|&&cmem| {
-                    table_lines.iter().any(|&tables| {
-                        lib == harness_llm::candidate_lib_rs(file_grant, cmem, tables)
-                    })
-                });
+                let owned = sys_lines
+                    .iter()
+                    .flat_map(|&sys| cmem_lines.iter().map(move |&cmem| (sys, cmem)))
+                    .find(|&(sys, cmem)| {
+                        table_lines
+                            .iter()
+                            .any(|&tables| lib == harness_llm::candidate_lib_rs(sys, cmem, tables))
+                    });
                 match owned {
-                    Some(cmem) => {
+                    Some((sys, cmem)) => {
                         entries.has_lib = true;
+                        entries.without_sys = grants.library && !sys;
                         entries.without_cmem = grants.memory && !cmem;
                     }
                     None => bail!(
@@ -360,11 +396,11 @@ fn check_entries(
                 entries.cmem_differs = read_edit_file(&src.join("cmem.rs"))
                     .map_or(true, |text| !harness_llm::is_harness_cmem_rs(&text));
             }
-            // A crate with the file grant, copied as it is: its module is the
+            // A crate that holds the module, copied as it is: it is the
             // harness's, written anew into the candidate; only whether this
             // copy is the current text is noted (a symlink or an unreadable
             // file counts as different, and is never followed into the edit).
-            "sys.rs" if file_grant => {
+            "sys.rs" if (grants.file || grants.library) && !program => {
                 entries.sys_differs = read_edit_file(&src.join("sys.rs"))
                     .map_or(true, |text| text != harness_llm::SYS_RS);
             }
@@ -411,26 +447,8 @@ mod tests {
     }
 
     /// What a crate accepted before `stdout_seek` existed holds: the
-    /// harness's module as it was then, without that function and the two
-    /// C names it calls.
-    fn older_sys_rs() -> String {
-        let cut = |text: &str, from: &str, to: &str| {
-            let start = text.find(from).unwrap();
-            let end = start + text[start..].find(to).unwrap();
-            format!("{}{}", &text[..start], &text[end..])
-        };
-        let older = cut(
-            &cut(
-                harness_llm::SYS_RS,
-                "    /// C's `fseeko`",
-                "    /// C's `getchar`",
-            ),
-            "\n/// Move the place",
-            "\n/// Read up to",
-        );
-        assert!(!older.contains("stdout_seek") && !older.contains("fseeko"));
-        older
-    }
+    /// harness's module as it was then.
+    const OLDER_SYS_RS: &str = include_str!("../../harness-llm/tests/fixtures/sys-first.rs");
 
     /// The harness owns `src/sys.rs`: a granted crate holding an older
     /// harness-written copy (or any other copy) is never refused for it —
@@ -439,10 +457,9 @@ mod tests {
     fn a_sys_rs_of_any_copy_is_not_refused_and_never_taken() {
         let lib = harness_llm::candidate_lib_rs(true, false, false);
         let base = [("logic.rs", "x"), ("ffi.rs", "y"), ("lib.rs", lib.as_str())];
-        let older = older_sys_rs();
         for (name, sys, differs) in [
             ("current", harness_llm::SYS_RS, false),
-            ("older", older.as_str(), true),
+            ("older", OLDER_SYS_RS, true),
             ("edited", "pub fn mine() {}\n", true),
         ] {
             let mut files = base.to_vec();
@@ -472,8 +489,8 @@ mod tests {
     #[test]
     fn a_memory_units_edit_keeps_the_shape_of_its_crate() {
         let memory = Grants {
-            file: false,
             memory: true,
+            ..Grants::default()
         };
         let old_lib = harness_llm::candidate_lib_rs(false, false, false);
         let new_lib = harness_llm::candidate_lib_rs(false, true, false);
@@ -559,6 +576,7 @@ mod tests {
         let both = Grants {
             file: true,
             memory: true,
+            ..Grants::default()
         };
         for (cmem, tables_line) in [(false, false), (false, true), (true, false), (true, true)] {
             let lib = harness_llm::candidate_lib_rs(true, cmem, tables_line);
@@ -593,6 +611,42 @@ mod tests {
         std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
     }
 
+    /// A unit whose C calls what the harness's `src/sys.rs` stands for,
+    /// without opening files: an edit made on a crate recorded before the
+    /// module was for it (no `mod sys;` line, no `sys.rs`) keeps that shape;
+    /// one made on a new crate gets the module, whose copy is never taken.
+    #[test]
+    fn a_library_units_edit_keeps_the_shape_of_its_crate() {
+        let library = Grants {
+            library: true,
+            memory: true,
+            ..Grants::default()
+        };
+        for (sys, cmem) in [(false, false), (false, true), (true, false), (true, true)] {
+            let lib = harness_llm::candidate_lib_rs(sys, cmem, false);
+            let src = edit_src("library", &[("lib.rs", lib.as_str())]);
+            assert_eq!(
+                check_entries(&src, library, None, false).unwrap(),
+                EditEntries {
+                    without_sys: !sys,
+                    without_cmem: !cmem,
+                    has_lib: true,
+                    ..EditEntries::default()
+                },
+                "{lib}"
+            );
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+        for (text, differs) in [(harness_llm::SYS_RS, false), (OLDER_SYS_RS, true)] {
+            let src = edit_src("library-sys", &[("sys.rs", text)]);
+            let entries = check_entries(&src, library, None, false).unwrap();
+            assert_eq!(entries.sys_differs, differs);
+            // The piece holding `main` has no such module.
+            assert!(check_entries(&src, library, None, true).is_err());
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+    }
+
     /// An edit without a `lib.rs` (the cockpit's) keeps the shape of the
     /// crate in use: one made before the grant has no `cmem.rs`.
     #[test]
@@ -613,13 +667,13 @@ mod tests {
         .unwrap();
         let unit = plan.unit("u-x").unwrap();
         // No crate in use: the edit is a new crate.
-        assert!(!crate_in_use_without_cmem(&ledger, unit));
+        assert!(!crate_in_use_without(&ledger, unit, "cmem.rs"));
         let src = ledger.unit_dir("u-x").join("x_rs/src");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("lib.rs"), harness_llm::CANDIDATE_LIB_RS).unwrap();
-        assert!(crate_in_use_without_cmem(&ledger, unit));
+        assert!(crate_in_use_without(&ledger, unit, "cmem.rs"));
         std::fs::write(src.join("cmem.rs"), harness_llm::CMEM_RS).unwrap();
-        assert!(!crate_in_use_without_cmem(&ledger, unit));
+        assert!(!crate_in_use_without(&ledger, unit, "cmem.rs"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

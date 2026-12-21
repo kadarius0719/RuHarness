@@ -1365,14 +1365,34 @@ fn granted_stream_hits(squeezed: &str) -> Vec<String> {
             ));
         }
     }
-    if squeezed.contains("modsys;") || squeezed.contains("modsys{") {
-        hits.push(
-            "`mod sys` — the harness owns src/sys.rs and declares it in src/lib.rs: call \
-             crate::sys, never define a module of that name"
-                .to_string(),
-        );
+    if defines_sys_module(squeezed) {
+        hits.push(OWN_SYS_MODULE.to_string());
     }
     hits
+}
+
+/// Whether a whitespace-free file defines a module named `sys`.
+fn defines_sys_module(squeezed: &str) -> bool {
+    squeezed.contains("modsys;") || squeezed.contains("modsys{")
+}
+
+/// The refusal of a module named `sys` of a reply's own.
+const OWN_SYS_MODULE: &str = "`mod sys` — the harness owns src/sys.rs and declares it in \
+                              src/lib.rs: call crate::sys, never define a module of that name";
+
+/// A module named `sys` of a reply's own, in either file, for a unit that
+/// gets the harness's `src/sys.rs` without the file grant (its request has
+/// `[C LIBRARY]`; with the grant, the deny scan itself says it). One hit per
+/// file, in the deny scan's own words.
+pub fn sys_module_hits(logic: &str, ffi: &str) -> Vec<String> {
+    [(LOGIC_PATH, logic), (FFI_PATH, ffi)]
+        .into_iter()
+        .filter(|(_, text)| {
+            let squeezed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            defines_sys_module(&squeezed)
+        })
+        .map(|(path, _)| format!("{path}: {OWN_SYS_MODULE}"))
+        .collect()
 }
 
 /// The emission layout of the harness-owned module, for [`emits_sys_file`].
@@ -1383,7 +1403,8 @@ const SYS_SPEC: FileSpec = FileSpec {
 };
 
 /// True when a reply holds a code block for `src/sys.rs` — the
-/// harness-owned module of a unit with the file grant — found by the same
+/// harness-owned module of a unit whose C opens files or uses what the
+/// module stands for — found by the same
 /// path rules as the migrate files (a label above the fence, the fence's
 /// info string, or the block's first line). [`parse_spec`] drops such a
 /// block in silence; the migrate stage refuses it in words instead.

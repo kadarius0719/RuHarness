@@ -76,10 +76,11 @@ pub const CANDIDATE_LIB_RS: &str = "#![deny(unsafe_code)]\n\
 #[forbid(unsafe_code)] mod logic;\n\
 #[allow(unsafe_code)] mod ffi;\n";
 
-/// The harness-owned `src/lib.rs` of a candidate with the file grant
-/// ([`harness_core::grants::file_grant`]): [`CANDIDATE_LIB_RS`] and one line
-/// more, which declares the harness-owned [`SYS_RS`] with unsafe allowed in
-/// it alone (DECISIONS 2026-11-28).
+/// The harness-owned `src/lib.rs` of a candidate that holds [`SYS_RS`]
+/// ([`harness_core::grants::sys_module`]: its C opens files, or calls what
+/// the module stands for): [`CANDIDATE_LIB_RS`] and one line more, which
+/// declares that module with unsafe allowed in it alone (DECISIONS
+/// 2026-11-28).
 pub const CANDIDATE_LIB_RS_WITH_SYS: &str = "#![deny(unsafe_code)]\n\
 #[forbid(unsafe_code)] mod logic;\n\
 #[allow(unsafe_code)] mod ffi;\n\
@@ -93,19 +94,20 @@ pub const TABLES_LIB_LINE: &str = "#[forbid(unsafe_code)] mod tables;\n";
 /// The line a candidate's `src/lib.rs` has when the candidate holds the
 /// harness-owned [`CMEM_RS`] (the memory grant,
 /// [`harness_core::grants::memory_grant`]): the module over C's allocator,
-/// with unsafe allowed in it alone. After the `mod sys;` line when both
-/// grants hold, before [`TABLES_LIB_LINE`].
+/// with unsafe allowed in it alone. After the `mod sys;` line when a
+/// candidate holds both modules, before [`TABLES_LIB_LINE`].
 pub const CMEM_LIB_LINE: &str = "#[allow(unsafe_code)] mod cmem;\n";
 
 /// The harness-owned `src/lib.rs` of a candidate: [`CANDIDATE_LIB_RS_WITH_SYS`]
-/// for a unit with the file grant, else [`CANDIDATE_LIB_RS`]; then
-/// [`CMEM_LIB_LINE`] for a candidate that holds [`CMEM_RS`] (`cmem`); with
-/// [`TABLES_LIB_LINE`] last for a unit whose C has tables the harness
+/// for a candidate that holds [`SYS_RS`] (`sys`), else [`CANDIDATE_LIB_RS`];
+/// then [`CMEM_LIB_LINE`] for a candidate that holds [`CMEM_RS`] (`cmem`);
+/// with [`TABLES_LIB_LINE`] last for a unit whose C has tables the harness
 /// carries (`tables`). Every other unit's crate is byte for byte what it
 /// was, and so is a candidate recorded before the memory grant (`cmem`
-/// false: it holds no `src/cmem.rs`).
-pub fn candidate_lib_rs(file_grant: bool, cmem: bool, tables: bool) -> String {
-    let mut out = if file_grant {
+/// false: it holds no `src/cmem.rs`) or before the module stood for more
+/// than files (`sys` false: it holds no `src/sys.rs`).
+pub fn candidate_lib_rs(sys: bool, cmem: bool, tables: bool) -> String {
+    let mut out = if sys {
         CANDIDATE_LIB_RS_WITH_SYS
     } else {
         CANDIDATE_LIB_RS
@@ -120,7 +122,8 @@ pub fn candidate_lib_rs(file_grant: bool, cmem: bool, tables: bool) -> String {
     out
 }
 
-/// The path of the harness-owned module in a candidate with the file grant.
+/// The path of the harness-owned module [`SYS_RS`] in a candidate that
+/// holds it.
 pub const SYS_PATH: &str = "src/sys.rs";
 
 /// The path of the harness-owned module of a candidate whose C has tables
@@ -151,172 +154,42 @@ pub fn unit_tables_rs(
     Ok(tables_rs_of(&sources))
 }
 
-/// The harness-owned `src/sys.rs` of a candidate with the file grant
-/// (DECISIONS 2026-11-28, "A piece that reads and writes files"): the few
+/// The harness-owned `src/sys.rs` of a candidate whose C opens files
+/// (DECISIONS 2026-11-28, "A piece that reads and writes files") or calls
+/// what the module stands for ([`harness_core::grants::sys_module`]): the
 /// things a piece inside a C program must do through C's own library,
 /// because the C still in the program shares them — standard output and
-/// input, ending the program, the processor clock and the system's words for
-/// an error. The same text in every piece that has it, reviewed and tested
+/// input, a stream (`FILE *`) handed in or out, `errno`, ending the program,
+/// the clocks, a file's times by its name and the system's words for an
+/// error. The same text in every piece that has it, reviewed and tested
 /// once: safe functions over `unsafe` calls. It is a text constant: the
 /// harness itself never compiles it (every harness crate forbids unsafe
 /// code). Every item is documented, since the person reads it in the
-/// side-by-side view; each `pub` item's signature sits on one line, which
-/// the prompt lists ([`sys_items`]).
-pub const SYS_RS: &str = r#"//! Written by RuHarness, the same in every piece that reads and writes files:
-//! never edited by hand or by a model. This piece's Rust runs inside a C
-//! program whose `main` and other parts are still C. They share the
-//! process's standard output and input, which C buffers in its own library:
-//! Rust's `std::io::stdout` and `std::io::stdin` keep buffers of their own
-//! that the C never flushes or sees, so output would be lost or reordered and
-//! input misread. These functions go through C's own streams instead, and end
-//! the program, read the processor clock and name an error as C does. Files
-//! the piece opens itself are Rust's own (`std::fs`). Standard error needs
-//! nothing here: both sides leave it unbuffered, so `eprint!` is right.
-#![allow(dead_code)]
-
-use std::ffi::{c_char, c_int, c_void, CStr};
-
-/// C's `FILE`: only ever handled through a pointer, never looked into.
-#[repr(C)]
-struct CFile {
-    _opaque: [u8; 0],
-}
-
-/// C's `clock_t` on Apple's systems.
-#[cfg(target_vendor = "apple")]
-type ClockTicks = std::ffi::c_ulong;
-/// C's `clock_t` on other systems (glibc, musl).
-#[cfg(not(target_vendor = "apple"))]
-type ClockTicks = std::ffi::c_long;
-
-unsafe extern "C" {
-    /// C's standard output stream (named `__stdoutp` on Apple's systems).
-    #[cfg_attr(target_vendor = "apple", link_name = "__stdoutp")]
-    static mut stdout: *mut CFile;
-    /// C's standard input stream (named `__stdinp` on Apple's systems).
-    #[cfg_attr(target_vendor = "apple", link_name = "__stdinp")]
-    static mut stdin: *mut CFile;
-    /// C's `fwrite`.
-    fn fwrite(data: *const c_void, size: usize, count: usize, stream: *mut CFile) -> usize;
-    /// C's `fread`.
-    fn fread(data: *mut c_void, size: usize, count: usize, stream: *mut CFile) -> usize;
-    /// C's `fflush`.
-    fn fflush(stream: *mut CFile) -> c_int;
-    /// C's `fseeko`: `fseek` with a 64-bit offset.
-    fn fseeko(stream: *mut CFile, offset: i64, whence: c_int) -> c_int;
-    /// The place of C's `errno` (named `__error` on Apple's systems, `__errno_location` on glibc and musl).
-    #[cfg_attr(target_vendor = "apple", link_name = "__error")]
-    #[cfg_attr(not(target_vendor = "apple"), link_name = "__errno_location")]
-    fn errno_place() -> *mut c_int;
-    /// C's `getchar`.
-    fn getchar() -> c_int;
-    /// C's `exit`.
-    fn exit(code: c_int) -> !;
-    /// C's `clock`.
-    fn clock() -> ClockTicks;
-    /// C's `strerror`.
-    fn strerror(code: c_int) -> *const c_char;
-}
-
-/// Write `bytes` to C's standard output stream; the count written, as C's `fwrite(bytes, 1, len, stdout)` returns it.
-pub fn stdout_write(bytes: &[u8]) -> usize {
-    if bytes.is_empty() {
-        return 0;
-    }
-    // SAFETY: the pointer and length come from a live slice, and `stdout` is
-    // C's own stream, valid for the whole run of the program.
-    unsafe { fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout) }
-}
-
-/// Flush C's standard output stream, as C's `fflush(stdout)`; false when it failed.
-pub fn stdout_flush() -> bool {
-    // SAFETY: `stdout` is C's own stream, valid for the whole run.
-    unsafe { fflush(stdout) == 0 }
-}
-
-/// Move the place the next byte written to C's standard output stream goes, by `offset` bytes from where it is now, as C's `fseek(stdout, offset, SEEK_CUR)`; `Err` holds C's error number (`errno`): 29 (`ESPIPE`) when standard output is a pipe.
-pub fn stdout_seek(offset: i64) -> Result<(), i32> {
-    // SAFETY: `stdout` is C's own stream, valid for the whole run; 1 is C's
-    // `SEEK_CUR`.
-    if unsafe { fseeko(stdout, offset, 1) } == 0 {
-        return Ok(());
-    }
-    // SAFETY: C's errno accessor takes no argument and returns the place of
-    // the calling thread's `errno`, valid for the whole thread.
-    Err(unsafe { *errno_place() })
-}
-
-/// Read up to `buf.len()` bytes from C's standard input stream into `buf`; the count read, as C's `fread(buf, 1, len, stdin)` returns it (0 at the end of input).
-pub fn stdin_read(buf: &mut [u8]) -> usize {
-    if buf.is_empty() {
-        return 0;
-    }
-    // SAFETY: the pointer and length come from a live mutable slice, and
-    // `stdin` is C's own stream, valid for the whole run.
-    unsafe { fread(buf.as_mut_ptr().cast(), 1, buf.len(), stdin) }
-}
-
-/// The next byte of C's standard input stream, as C's `getchar()` reads it; `None` at the end of input or on an error (C's `EOF`).
-pub fn stdin_byte() -> Option<u8> {
-    // SAFETY: `getchar` takes no argument and reads C's own stream.
-    let c = unsafe { getchar() };
-    u8::try_from(c).ok()
-}
-
-/// End the program with `code`, as C's `exit(code)` does: C's buffers are flushed and C's exit handlers run; never returns.
-pub fn exit_program(code: i32) -> ! {
-    // SAFETY: C's `exit` may be called at any point of the program.
-    unsafe { exit(code) }
-}
-
-/// The processor time the program has used, in ticks of `CLOCKS_PER_SEC`, as C's `clock()` returns it.
-pub fn cpu_clock() -> u64 {
-    // SAFETY: `clock` takes no argument.
-    let ticks = unsafe { clock() };
-    ticks as u64
-}
-
-/// C's `CLOCKS_PER_SEC`: 1000000 on every system that follows POSIX's XSI rules (macOS, glibc, musl).
-pub const CLOCKS_PER_SEC: u64 = 1_000_000;
-
-/// The system's own words for the error number `code`, as C's `strerror(code)` gives them (`code` is `std::io::Error::raw_os_error()`, C's `errno`).
-pub fn error_text(code: i32) -> String {
-    // SAFETY: `strerror` returns a pointer to a NUL-terminated string that
-    // stays valid at least until the next call; it is copied at once.
-    let text = unsafe { strerror(code) };
-    if text.is_null() {
-        return String::new();
-    }
-    // SAFETY: not null, and NUL-terminated as above.
-    unsafe { CStr::from_ptr(text) }
-        .to_string_lossy()
-        .into_owned()
-}
-"#;
+/// side-by-side view; each `pub` item's signature and doc comment sit on one
+/// line each, which the prompt lists ([`sys_items`]).
+pub const SYS_RS: &str = include_str!("harness_files/sys.rs");
 
 /// The public items of [`SYS_RS`], as the prompt lists them: each `pub`
 /// item's one-line signature (a function without its body, a constant with
-/// its value), then ` — ` and its one-line doc comment. Read from the
-/// constant itself, so the prompt cannot drift from the module.
+/// its value, a struct by its name, an enum whole; an item of an `impl`
+/// named with its type, as `Stream::close`), then ` — ` and its one-line doc
+/// comment. Read from the constant itself, so the prompt cannot drift from
+/// the module.
 pub fn sys_items() -> Vec<String> {
-    let lines: Vec<&str> = SYS_RS.lines().collect();
-    let mut out = Vec::new();
-    for (at, line) in lines.iter().enumerate() {
-        let signature = if let Some(rest) = line.strip_prefix("pub fn ") {
-            format!("pub fn {}", rest.trim_end_matches(" {"))
-        } else if line.starts_with("pub const ") {
-            line.trim_end_matches(';').to_string()
-        } else {
-            continue;
-        };
-        let doc = at
-            .checked_sub(1)
-            .and_then(|above| lines[above].strip_prefix("///"))
-            .map(str::trim)
-            .unwrap_or_default();
-        out.push(format!("{signature} — {doc}"));
-    }
-    out
+    module_items(SYS_RS, true)
+        .into_iter()
+        .map(|item| item.line)
+        .collect()
+}
+
+/// The lines of [`sys_items`] for the items named in `names`
+/// ([`harness_core::grants::LibraryName::items`]), in the module's order.
+fn sys_items_named(names: &[&str]) -> Vec<String> {
+    module_items(SYS_RS, true)
+        .into_iter()
+        .filter(|item| names.contains(&item.name.as_str()))
+        .map(|item| item.line)
+        .collect()
 }
 
 /// The path of the harness-owned module over C's allocator, in a candidate
@@ -342,7 +215,25 @@ pub const CMEM_RS: &str = include_str!("harness_files/cmem.rs");
 /// first line of its doc comment. Read from the constant itself, so the
 /// prompt cannot drift from the module.
 pub fn cmem_items() -> Vec<String> {
-    let lines: Vec<&str> = CMEM_RS.lines().collect();
+    module_items(CMEM_RS, false)
+        .into_iter()
+        .map(|item| item.line)
+        .collect()
+}
+
+/// A public item of a harness-owned module, read from the module's text.
+struct ModuleItem {
+    /// Its name, an item of an `impl` with its type (`Stream::close`).
+    name: String,
+    /// Its signature on one line, ` — ` and the first line of its doc
+    /// comment.
+    line: String,
+}
+
+/// The public items of a harness-owned module's text, in its order.
+/// `values`: a constant is shown with its value.
+fn module_items(text: &str, values: bool) -> Vec<ModuleItem> {
+    let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
     let mut within: Option<&str> = None;
     for (at, line) in lines.iter().enumerate() {
@@ -366,22 +257,31 @@ pub fn cmem_items() -> Vec<String> {
         let function = ["pub fn ", "pub unsafe fn "]
             .iter()
             .find_map(|keyword| item.strip_prefix(keyword).map(|rest| (*keyword, rest)));
-        let signature = if let Some((keyword, rest)) = function {
+        let (name, signature) = if let Some((keyword, rest)) = function {
             let name_end = rest.find(['(', '<']).unwrap_or(rest.len());
-            format!(
-                "{keyword}{}{}",
-                qualified(&rest[..name_end]),
-                rest[name_end..].trim_end_matches(" {")
-            )
+            let name = qualified(&rest[..name_end]);
+            let signature = format!("{keyword}{name}{}", rest[name_end..].trim_end_matches(" {"));
+            (name, signature)
         } else if let Some(rest) = item.strip_prefix("pub const ") {
-            let declared = rest.split(" = ").next().unwrap_or(rest);
+            let declared = if values {
+                rest.trim_end_matches(';')
+            } else {
+                rest.split(" = ").next().unwrap_or(rest)
+            };
             let (name, ty) = declared.split_once(": ").unwrap_or((declared, ""));
-            format!("pub const {}: {ty}", qualified(name))
-        } else if item.starts_with("pub type ") {
-            item.trim_end_matches(';').to_string()
+            let name = qualified(name);
+            let signature = format!("pub const {name}: {ty}");
+            (name, signature)
+        } else if let Some(rest) = item.strip_prefix("pub type ") {
+            let name = rest.split(" = ").next().unwrap_or(rest).to_string();
+            (name, item.trim_end_matches(';').to_string())
         } else if let Some(rest) = item.strip_prefix("pub struct ") {
             let name_end = rest.find(['(', ' ', ';', '<']).unwrap_or(rest.len());
-            format!("pub struct {}", &rest[..name_end])
+            let name = &rest[..name_end];
+            (name.to_string(), format!("pub struct {name}"))
+        } else if let Some(rest) = item.strip_prefix("pub enum ") {
+            let name = rest.split(' ').next().unwrap_or(rest);
+            (name.to_string(), item.to_string())
         } else {
             continue;
         };
@@ -398,7 +298,10 @@ pub fn cmem_items() -> Vec<String> {
             first_doc = doc.trim();
             above -= 1;
         }
-        out.push(format!("{signature} — {first_doc}"));
+        out.push(ModuleItem {
+            name,
+            line: format!("{signature} — {first_doc}"),
+        });
     }
     out
 }
@@ -617,14 +520,15 @@ write a stand-in that always fails or does nothing. The harness writes src/sys.r
 declares `mod sys;`) for this unit: never emit them, and never define a module named sys.";
 
 /// The `[FILES]` section of a unit whose C opens files: the calls found (in
-/// the harness's order), the grant, the module's items read from [`SYS_RS`]
-/// itself, and the rules.
+/// the harness's order), the grant, the module's items for such a unit
+/// ([`harness_core::grants::FILE_GRANT_ITEMS`]; what else its C calls is
+/// `[C LIBRARY]`'s) read from [`SYS_RS`] itself, and the rules.
 fn files_section(file_calls: &[&str]) -> String {
     let mut out = format!(
         "\n[FILES]\nThis unit's C opens files: {}.\n{FILES_PARAGRAPH}\n",
         file_calls.join(", ")
     );
-    for item in sys_items() {
+    for item in sys_items_named(&harness_core::grants::FILE_GRANT_ITEMS) {
         out.push_str(&format!("- {item}\n"));
     }
     out.push_str(FILES_RULES);
@@ -806,6 +710,114 @@ the C leaves it.";
 /// The clause `[STREAMS]` ends with for a unit that also has the file grant.
 const STREAMS_FILES_CLAUSE: &str = "\
 Standard input is not such a stream: it still goes through crate::sys, as [FILES] says.";
+
+/// The `[C LIBRARY]` section's header and first words, as a request shows
+/// them: what tells a recorded attempt whose candidate holds `src/sys.rs`
+/// for them from one recorded before the section existed
+/// ([`asked_with_library`]). As with [`MEMORY_MARKER`], quoted C source
+/// never makes these lines.
+const LIBRARY_MARKER: &str = "\n[C LIBRARY]\nThis unit's C (its text and its compiled files) uses these names of C's library: ";
+
+/// The fixed body of the `[C LIBRARY]` section after the names found —
+/// present ONLY for a unit whose C uses a name of C's library that
+/// `src/sys.rs` stands for and no other section serves
+/// ([`harness_core::grants::library_calls`]), so every other unit's request
+/// is byte for byte what it was.
+const LIBRARY_PARAGRAPH: &str = "\
+Your Rust reaches them through crate::sys (src/sys.rs), a module the harness owns, of safe \
+functions over C's own library that src/logic.rs calls directly. Each does what the C call it \
+names does, on the same streams and the same errno as the C around this unit.";
+
+/// What `[C LIBRARY]` adds for a unit that has the file grant too.
+const LIBRARY_FILES_CLAUSE: &str = "\
+They are further items of the module [FILES] lists. A file this unit opens and closes itself \
+stays Rust's own (std::fs), as [FILES] says: use a Stream only for a `FILE *` that crosses this \
+unit's C interface.";
+
+/// The rule of `[C LIBRARY]` for a unit whose list holds items of streams.
+const LIBRARY_STREAMS_RULE: &str = "\
+A `FILE *` crosses the C interface in src/ffi.rs alone. For one a caller passes, src/ffi.rs \
+makes the Stream, `unsafe { crate::sys::Stream::from_raw(pointer) }` (the pointer as \
+`*mut c_void`; None when it is null), and hands it to src/logic.rs, which does with it what the \
+C does. Where the C returns or stores a `FILE *`, src/ffi.rs gives the C side \
+`stream.as_raw()`. Read and write in the same sizes and the same order as the C does. Never use \
+a Stream, or a copy of it, after close.";
+
+/// The rule of `[C LIBRARY]` for a unit whose C uses `errno`.
+const LIBRARY_ERRNO_RULE: &str = "\
+Where the C reads errno, call sys::errno() right after the call that failed, before another \
+call can change it; where the C sets errno, call sys::set_errno at the same place.";
+
+/// The fixed close of the `[C LIBRARY]` section.
+const LIBRARY_RULES: &str = "\
+src/ffi.rs still declares no C library function itself, beyond those another section of this \
+request lets it declare. If the C asks something of C's library that plain Rust cannot do \
+itself and that neither crate::sys nor another section of this request covers, reply with \
+<blocked>reason</blocked> naming that C call; never write a stand-in. The harness writes \
+src/sys.rs and src/lib.rs (which declares `mod sys;`) for this unit: never emit them, and never \
+define a module named sys.";
+
+/// The items of [`SYS_RS`] a request lists beside any item that works on a
+/// stream: the type, how one is made and given back, and the three streams
+/// C names, which a C stream is compared with.
+const STREAM_BASE_ITEMS: [&str; 9] = [
+    "Stream",
+    "Stream::from_raw",
+    "Stream::as_raw",
+    "Stream::is_standard_input",
+    "Stream::is_standard_output",
+    "Stream::is_standard_error",
+    "standard_input",
+    "standard_output",
+    "standard_error",
+];
+
+/// Whether an item of [`SYS_RS`] works on a stream or makes one.
+fn is_stream_item(name: &str) -> bool {
+    name.starts_with("Stream::") || ["open_stream", "stream_on_descriptor"].contains(&name)
+}
+
+/// The `[C LIBRARY]` section of a unit whose C uses names of C's library
+/// that [`SYS_RS`] stands for (`calls`, not empty: the names found, in the
+/// harness's order, each with its items): the names, how the Rust reaches
+/// them, exactly those items' signatures and docs read from [`SYS_RS`]
+/// itself (with [`STREAM_BASE_ITEMS`] when one of them works on a stream),
+/// and the rules.
+fn library_section(calls: &[harness_core::grants::LibraryCall], file_grant: bool) -> String {
+    let names: Vec<&str> = calls.iter().map(|c| c.name).collect();
+    let mut wanted: Vec<&str> = calls.iter().flat_map(|c| c.items.iter().copied()).collect();
+    let streams = wanted.iter().any(|item| is_stream_item(item));
+    if streams {
+        wanted.extend(STREAM_BASE_ITEMS);
+    }
+    let mut out = format!("{LIBRARY_MARKER}{}. {LIBRARY_PARAGRAPH}", names.join(", "));
+    if file_grant {
+        out.push(' ');
+        out.push_str(LIBRARY_FILES_CLAUSE);
+    }
+    out.push_str(" The items for this unit:\n");
+    for item in sys_items_named(&wanted) {
+        out.push_str(&format!("- {item}\n"));
+    }
+    if streams {
+        out.push_str(LIBRARY_STREAMS_RULE);
+        out.push('\n');
+    }
+    if names.contains(&"errno") {
+        out.push_str(LIBRARY_ERRNO_RULE);
+        out.push('\n');
+    }
+    out.push_str(LIBRARY_RULES);
+    out.push('\n');
+    out
+}
+
+/// Whether a request (its user text) holds the `[C LIBRARY]` section. An
+/// attempt's first request decides the shape of its candidate for good
+/// ([`MigrateStage::judge`]).
+fn asked_with_library(user: &str) -> bool {
+    user.contains(LIBRARY_MARKER)
+}
 
 /// The first words of the `[TABLES]` section, before one line per table.
 const TABLES_LEAD: &str = "\
@@ -1157,7 +1169,9 @@ pub struct MigrationOutcome {
 /// refs from its include closure) gets a `[STDOUT]` section, and its
 /// `src/ffi.rs` may then declare those functions ([`emission::deny_scan_with`]);
 /// one whose C calls a C stream-reading function gets a `[STREAMS]` section,
-/// and may declare those ([`emission::STDIO_STREAM_READ_FNS`]).
+/// and may declare those ([`emission::STDIO_STREAM_READ_FNS`]); one whose C
+/// uses names of C's library that `src/sys.rs` stands for gets a
+/// `[C LIBRARY]` section and that module.
 pub fn run_migration(
     params: &MigrateParams,
     oracle: &dyn OracleStrategy,
@@ -1220,6 +1234,13 @@ pub fn run_migration(
         Vec::new()
     };
     let memory_grant = !memory_calls.is_empty();
+    // What else of C's library its C uses that `src/sys.rs` stands for,
+    // gated the same way.
+    let library = if program.is_none() {
+        harness_core::grants::library_calls(facts, unit)
+    } else {
+        Vec::new()
+    };
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
     let thread_calls = harness_core::grants::class_calls(facts, unit, "thread");
@@ -1233,6 +1254,7 @@ pub fn run_migration(
         files: &file_calls,
         memory: &memory_calls,
         reads: &reads,
+        library: &library,
         tables: &tables,
         threads: &thread_calls,
         program: program.as_ref().map(|p| p.root.as_str()),
@@ -1267,6 +1289,8 @@ pub fn run_migration(
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
+        library_calls: !library.is_empty(),
+        human_edit_sys: None,
         memory_grant,
         human_edit_cmem: None,
         tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
@@ -1455,6 +1479,13 @@ pub struct HumanEdit<'a> {
     /// False for every other edit, whose candidate gets the module when the
     /// unit has the grant.
     pub recorded_without_cmem: bool,
+    /// The edit was made on a crate recorded before `src/sys.rs` stood for
+    /// more than files (its `src/lib.rs` is the harness's text without the
+    /// `mod sys;` line), of a unit without the file grant: its candidate is
+    /// built as that crate was, without the module. False for every other
+    /// edit, whose candidate gets it when the unit does
+    /// ([`harness_core::grants::sys_module`]).
+    pub recorded_without_sys: bool,
 }
 
 /// `response_hash` (and the id's last input) of a human attempt:
@@ -1525,6 +1556,8 @@ pub fn record_human_attempt(
         )
     };
     let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
+    let library_calls =
+        program.is_none() && !harness_core::grants::library_calls(facts, unit).is_empty();
     let memory_grant = program.is_none() && harness_core::grants::memory_grant(facts, unit);
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let stage = MigrateStage {
@@ -1537,6 +1570,8 @@ pub fn record_human_attempt(
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
+        library_calls,
+        human_edit_sys: Some(library_calls && !edit.recorded_without_sys),
         memory_grant,
         human_edit_cmem: Some(memory_grant && !edit.recorded_without_cmem),
         tables_rs,
@@ -1714,6 +1749,20 @@ struct MigrateStage<'a> {
     /// `crate::sys`; the candidate gets [`SYS_RS`] and
     /// [`CANDIDATE_LIB_RS_WITH_SYS`].
     file_grant: bool,
+    /// The unit's C uses names of C's library that [`SYS_RS`] stands for
+    /// ([`harness_core::grants::library_calls`] is not empty: its request
+    /// has `[C LIBRARY]`). With or without the file grant, a NEW attempt's
+    /// candidate then gets the module, and the screen refuses a reply that
+    /// writes it or defines a module named `sys`. An attempt keeps the shape
+    /// it was asked in: one of a unit without the file grant recorded before
+    /// the section existed is judged again without the module
+    /// ([`MigrateStage::judge`]).
+    library_calls: bool,
+    /// A hand edit's own shape, for a unit without the file grant
+    /// (`harness override`), as [`MigrateStage::human_edit_cmem`] is for the
+    /// other module: `Some(true)` = its candidate gets [`SYS_RS`]. `None`
+    /// for a model's attempt.
+    human_edit_sys: Option<bool>,
     /// The unit has the memory grant ([`harness_core::grants::memory_grant`]):
     /// the screen refuses a reply that writes the harness's `src/cmem.rs`
     /// or `src/lib.rs` or defines a module named `cmem`, and a NEW attempt's
@@ -1863,8 +1912,20 @@ impl Stage for MigrateStage<'_> {
                 None if ctx.verifying => ctx.recorded_first_user.is_some_and(asked_with_cmem),
                 None => true,
             };
+        // Likewise the module over C's own library: always with the file
+        // grant, as ever; else when the unit's C uses names it stands for,
+        // and the attempt was asked with them.
+        let sys = self.file_grant
+            || (self.library_calls
+                && match self.human_edit_sys {
+                    Some(own) => own,
+                    None if ctx.verifying => {
+                        ctx.recorded_first_user.is_some_and(asked_with_library)
+                    }
+                    None => true,
+                });
         let mut harness_files = Vec::new();
-        if self.file_grant && emission::emits_sys_file(ctx.reply) {
+        if sys && emission::emits_sys_file(ctx.reply) {
             harness_files.push(format!(
                 "{SYS_PATH}: the harness owns this file (and src/lib.rs) and writes it \
                  itself — emit only src/logic.rs and src/ffi.rs, and call crate::sys as it is"
@@ -1886,6 +1947,10 @@ impl Stage for MigrateStage<'_> {
                 Some(_) => true,
                 None => ctx.first_user.is_some_and(asked_with_rust_allocator_rule),
             };
+        // (With the file grant the scan above says it already.)
+        if sys && !self.file_grant {
+            violations.extend(emission::sys_module_hits(logic, ffi));
+        }
         if cmem {
             violations.extend(emission::cmem_module_hits(logic, ffi));
         }
@@ -1905,7 +1970,7 @@ impl Stage for MigrateStage<'_> {
                 verdict: None,
             });
         }
-        let sys_rs = if !self.file_grant {
+        let sys_rs = if !sys {
             None
         } else if ctx.verifying {
             Some(recorded_sys_rs(ctx.recorded_candidate))
@@ -2632,6 +2697,10 @@ struct OtherCode<'a> {
     /// The C stream-reading functions the unit's C calls
     /// ([`stream_read_calls`]): non-empty for a unit that gets `[STREAMS]`.
     reads: &'a [&'static str],
+    /// The names of C's library the unit's C uses that [`SYS_RS`] stands for
+    /// ([`harness_core::grants::library_calls`]): non-empty for a unit that
+    /// gets `[C LIBRARY]`.
+    library: &'a [harness_core::grants::LibraryCall],
     /// The tables of its C the harness carries
     /// ([`crate::trajectory::carried_tables_of`]): non-empty for a unit that
     /// gets `[TABLES]`.
@@ -2655,7 +2724,8 @@ struct OtherCode<'a> {
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
 /// grant), `[MEMORY]` (only when it calls C's allocator: the memory grant),
 /// `[STREAMS]` (only when it reads a C stdio stream it is handed),
-/// `[TABLES]` (only when its C has tables the harness carries), `[THREADS]`
+/// `[C LIBRARY]` (only when it uses names of C's library that `src/sys.rs`
+/// stands for and no section above serves), `[TABLES]` (only when its C has tables the harness carries), `[THREADS]`
 /// (only when its C starts threads),
 /// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
@@ -2681,6 +2751,7 @@ fn pinned_sections(
         files,
         memory,
         reads,
+        library,
         tables,
         threads,
         program,
@@ -2750,6 +2821,9 @@ fn pinned_sections(
     }
     if !reads.is_empty() {
         out.push_str(&streams_section(reads, !files.is_empty()));
+    }
+    if !library.is_empty() {
+        out.push_str(&library_section(library, !files.is_empty()));
     }
     if !tables.is_empty() {
         out.push_str(&tables_section(tables));
@@ -3161,10 +3235,10 @@ fn recorded_manifest(recorded_candidate: Option<&Path>, crate_name: &str) -> Str
 /// Write a FRESH `<work_dir>/candidate`: whatever is at that path (a
 /// previous candidate, a file, a symlink) is removed, the directories are
 /// created anew, and every file is opened with `create_new` — nothing is
-/// ever written through a pre-existing path. A unit with the file grant
-/// (`sys_rs` given: the harness's module, [`SYS_RS`] unless a replay
-/// rebuilds an older one) also gets that module and the `lib.rs` that
-/// declares it; so does a candidate of the memory grant (`cmem_rs` given:
+/// ever written through a pre-existing path. A unit whose C opens files or
+/// uses what the module stands for (`sys_rs` given: the harness's module,
+/// [`SYS_RS`] unless a replay rebuilds an older one) also gets that module
+/// and the `lib.rs` that declares it; so does a candidate of the memory grant (`cmem_rs` given:
 /// [`CMEM_RS`], or an older text a replay rebuilds); a unit whose C has
 /// tables the harness carries (`tables_rs` given) gets [`TABLES_PATH`] and
 /// the `lib.rs` that declares it too; any other unit's crate is exactly the
@@ -3180,11 +3254,10 @@ fn write_candidate(
     cmem_rs: Option<&str>,
     tables_rs: Option<&str>,
 ) -> Result<PathBuf, Error> {
-    let file_grant = sys_rs.is_some();
     let dir = fresh_candidate_dir(work_dir)?;
     let src = dir.join("src");
     std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
-    let lib_rs = candidate_lib_rs(file_grant, cmem_rs.is_some(), tables_rs.is_some());
+    let lib_rs = candidate_lib_rs(sys_rs.is_some(), cmem_rs.is_some(), tables_rs.is_some());
     for (path, content) in [
         (dir.join("Cargo.toml"), manifest),
         (src.join("lib.rs"), lib_rs.as_str()),
@@ -3241,6 +3314,9 @@ fn write_program_candidate(
 const PAST_SYS_RS_DIGESTS: &[&str] = &[
     // 2026-11-28, the first module: without `stdout_seek`.
     "blake3:14db5ffaac15c8026d807dfec22e3e7d30233294799f35158e66ba948d4d623d",
+    // 2026-11-29, the second: what a piece that opens files shares with the
+    // C, and no `Stream`, `errno` or other item for what its C calls.
+    "blake3:d568ad809e573c7c12e7222a4e25c1fb3a5eb7d453d357778342d5ba997a4c33",
 ];
 
 /// The module a replay of a recorded attempt is judged on: the one in the
@@ -7053,6 +7129,16 @@ int add(int a, int b) { return a + b; }\n";
             &crate::trajectory::fixture_text(&r[0]),
         );
 
+        // A unit that opens no file and does more with a stream it is handed
+        // than read it, and ends the program: [C LIBRARY]. (The one before
+        // has the section too, for its `fwrite`: with the file grant.)
+        let fx = fixture("pf-library");
+        let r = requests_of(&fx, &library_facts(&fx), &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-library.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+
         // A unit whose C holds a constant table the harness carries:
         // [TABLES], and the table's values not shown in [C SOURCE].
         let fx = fixture("pf-tables");
@@ -7277,6 +7363,12 @@ int add(int a, int b) { return a + b; }\n";
             ("FILES_RULES", FILES_RULES),
             ("STREAMS_PARAGRAPH", STREAMS_PARAGRAPH),
             ("STREAMS_FILES_CLAUSE", STREAMS_FILES_CLAUSE),
+            ("LIBRARY_MARKER", LIBRARY_MARKER),
+            ("LIBRARY_PARAGRAPH", LIBRARY_PARAGRAPH),
+            ("LIBRARY_FILES_CLAUSE", LIBRARY_FILES_CLAUSE),
+            ("LIBRARY_STREAMS_RULE", LIBRARY_STREAMS_RULE),
+            ("LIBRARY_ERRNO_RULE", LIBRARY_ERRNO_RULE),
+            ("LIBRARY_RULES", LIBRARY_RULES),
             ("TRANSLATE_TASK", TRANSLATE_TASK),
             ("REPAIR_TASK", REPAIR_TASK),
             ("FORMAT_EXPLANATION", FORMAT_EXPLANATION),
@@ -8582,7 +8674,7 @@ int add(int a, int b) { return a + b; }\n";
         facts.refs = vec![
             call_ref("src/other.c", "printf", false), // not the unit's
             call_ref("src/unit.c", "puts", true),     // a project function
-            call_ref("src/unit.c", "fclose", false),  // not an output fn
+            call_ref("src/unit.c", "atexit", false),  // not an output fn
         ];
         let (user, _) = translate_user_under(&fx, &facts, FFI);
         assert!(!user.contains("[STDOUT]"), "{user}");
@@ -8999,6 +9091,7 @@ int add(int a, int b) { return a + b; }\n";
             ffi: FFI,
             note: Some("hand-fixed the carry"),
             recorded_without_cmem: false,
+            recorded_without_sys: false,
         };
         let green_run = record_human_attempt(
             &oracle(vec![green()]),
@@ -9140,6 +9233,7 @@ int add(int a, int b) { return a + b; }\n";
                 ffi: FFI,
                 note: Some("two\nlines"),
                 recorded_without_cmem: false,
+                recorded_without_sys: false,
             },
         )
         .unwrap_err();
@@ -9159,6 +9253,7 @@ int add(int a, int b) { return a + b; }\n";
             ffi: FFI,
             note: None,
             recorded_without_cmem: false,
+            recorded_without_sys: false,
         };
         let record = |logic: &'static str, verdicts: Vec<Verdict>| {
             record_human_attempt(
@@ -9418,42 +9513,43 @@ int add(int a, int b) { return a + b; }\n";
         (outcome, requests, fake)
     }
 
-    /// What a crate accepted before `stdout_seek` existed holds: the
-    /// harness's module as it was then, without that function and the two
-    /// C names it calls.
-    fn older_sys_rs() -> String {
-        let cut = |text: &str, from: &str, to: &str| {
-            let start = text.find(from).unwrap();
-            let end = start + text[start..].find(to).unwrap();
-            format!("{}{}", &text[..start], &text[end..])
-        };
-        let older = cut(
-            &cut(SYS_RS, "    /// C's `fseeko`", "    /// C's `getchar`"),
-            "\n/// Move the place",
-            "\n/// Read up to",
-        );
-        assert!(!older.contains("stdout_seek") && !older.contains("fseeko"));
-        older
-    }
+    /// The module's first text (2026-11-28), as crates accepted before
+    /// `stdout_seek` existed hold it.
+    const FIRST_SYS_RS: &str = include_str!("../tests/fixtures/sys-first.rs");
 
-    /// The module as it was before `stdout_seek` is the one past text the
-    /// harness knows, and the current one is not among the past.
+    /// Its second text (2026-11-29), as crates accepted before it stood for
+    /// more than files hold it.
+    const SECOND_SYS_RS: &str = include_str!("../tests/fixtures/sys-second.rs");
+
+    /// The two texts before today's are the past texts the harness knows,
+    /// oldest first, and the current one is not among them.
     #[test]
-    fn the_older_module_is_a_known_past_text() {
+    fn the_older_modules_are_the_known_past_texts() {
+        assert!(!FIRST_SYS_RS.contains("stdout_seek"));
+        assert!(SECOND_SYS_RS.contains("stdout_seek") && !SECOND_SYS_RS.contains("Stream"));
         assert_eq!(
             PAST_SYS_RS_DIGESTS,
-            [hash::bytes_hash(older_sys_rs().as_bytes()).as_str()]
+            [FIRST_SYS_RS, SECOND_SYS_RS]
+                .map(|text| hash::bytes_hash(text.as_bytes()))
+                .each_ref()
+                .map(String::as_str)
         );
         assert!(!PAST_SYS_RS_DIGESTS.contains(&hash::bytes_hash(SYS_RS.as_bytes()).as_str()));
     }
 
     /// An attempt recorded while the harness's module was an older text —
-    /// its candidate's `src/sys.rs` lacks `stdout_seek` — still verifies:
+    /// its candidate's `src/sys.rs` is the first or the second — still verifies:
     /// the replay is judged on the module the attempt was recorded with,
     /// so its digest reproduces, and nothing is written.
     #[test]
     fn an_attempt_recorded_with_an_older_module_still_verifies() {
-        let fx = fixture("older-sys");
+        for (name, older) in [("first", FIRST_SYS_RS), ("second", SECOND_SYS_RS)] {
+            an_attempt_recorded_with_this_module_still_verifies(name, older);
+        }
+    }
+
+    fn an_attempt_recorded_with_this_module_still_verifies(name: &str, older: &str) {
+        let fx = fixture(&format!("older-sys-{name}"));
         let facts = file_facts(&fx);
         let logic = "use crate::sys;\npub fn add(a: i32, b: i32) -> i32 {\n    \
                      sys::stdout_write(b\"x\");\n    a.wrapping_add(b)\n}\n";
@@ -9481,9 +9577,8 @@ int add(int a, int b) { return a + b; }\n";
         let recorded = recorded.unwrap();
         assert_eq!(results(&recorded.record), [("translate", "green")]);
         // Make it what the older harness recorded: its module, its digest.
-        let older = older_sys_rs();
         let candidate = recorded.candidate_dir.clone().unwrap();
-        std::fs::write(candidate.join(SYS_PATH), &older).unwrap();
+        std::fs::write(candidate.join(SYS_PATH), older).unwrap();
         let mut record = AttemptRecord::load(&recorded.attempt_dir).unwrap();
         record.candidate_digest = hash::crate_content_hash(&candidate).unwrap();
         record.store(&recorded.attempt_dir).unwrap();
@@ -9584,26 +9679,60 @@ int add(int a, int b) { return a + b; }\n";
     }
 
     /// The module's items as the prompt lists them, read from the constant:
-    /// every safe function the decision names, and the clock's rate.
+    /// the nine a piece that opens files is told of, as they always were,
+    /// then the stream and the rest of what a piece's C may call.
     #[test]
     fn the_sys_module_lists_its_items_from_its_own_text() {
         let items = sys_items();
-        let names: Vec<&str> = items
+        let signatures: Vec<&str> = items
             .iter()
-            .map(|i| i.split(['(', ':']).next().unwrap())
+            .map(|i| i.split(" — ").next().unwrap())
             .collect();
         assert_eq!(
-            names,
+            signatures,
             [
-                "pub fn stdout_write",
-                "pub fn stdout_flush",
-                "pub fn stdout_seek",
-                "pub fn stdin_read",
-                "pub fn stdin_byte",
-                "pub fn exit_program",
-                "pub fn cpu_clock",
-                "pub const CLOCKS_PER_SEC",
-                "pub fn error_text",
+                "pub fn stdout_write(bytes: &[u8]) -> usize",
+                "pub fn stdout_flush() -> bool",
+                "pub fn stdout_seek(offset: i64) -> Result<(), i32>",
+                "pub fn stdin_read(buf: &mut [u8]) -> usize",
+                "pub fn stdin_byte() -> Option<u8>",
+                "pub fn exit_program(code: i32) -> !",
+                "pub fn cpu_clock() -> u64",
+                "pub const CLOCKS_PER_SEC: u64 = 1_000_000",
+                "pub fn error_text(code: i32) -> String",
+                "pub struct Stream",
+                "pub enum SeekFrom { Start, Current, End }",
+                "pub enum Buffering { Full, Line, None }",
+                "pub unsafe fn Stream::from_raw(stream: *mut c_void) -> Option<Stream>",
+                "pub fn Stream::as_raw(self) -> *mut c_void",
+                "pub fn Stream::read(self, buf: &mut [u8]) -> usize",
+                "pub fn Stream::read_byte(self) -> Option<u8>",
+                "pub fn Stream::write(self, bytes: &[u8]) -> usize",
+                "pub fn Stream::flush(self) -> bool",
+                "pub fn Stream::seek(self, offset: i64, from: SeekFrom) -> Result<(), i32>",
+                "pub fn Stream::position(self) -> Result<i64, i32>",
+                "pub fn Stream::at_end(self) -> bool",
+                "pub fn Stream::failed(self) -> bool",
+                "pub fn Stream::clear_error(self)",
+                "pub fn Stream::descriptor(self) -> i32",
+                "pub fn Stream::set_buffering(self, mode: Buffering, size: usize) -> bool",
+                "pub fn Stream::close(self) -> i32",
+                "pub fn Stream::is_standard_input(self) -> bool",
+                "pub fn Stream::is_standard_output(self) -> bool",
+                "pub fn Stream::is_standard_error(self) -> bool",
+                "pub fn standard_input() -> Stream",
+                "pub fn standard_output() -> Stream",
+                "pub fn standard_error() -> Stream",
+                "pub fn open_stream(path: &CStr, mode: &CStr) -> Option<Stream>",
+                "pub fn stream_on_descriptor(descriptor: i32, mode: &CStr) -> Option<Stream>",
+                "pub fn is_terminal(descriptor: i32) -> bool",
+                "pub fn errno() -> i32",
+                "pub fn set_errno(code: i32)",
+                "pub fn set_file_times(path: &CStr, access_seconds: i64, \
+                 modification_seconds: i64) -> i32",
+                "pub fn now_seconds() -> i64",
+                "pub fn print_error(prefix: &CStr)",
+                "pub fn system_number(name: &CStr) -> Result<i32, i32>",
             ]
         );
         assert_eq!(
@@ -9611,29 +9740,64 @@ int add(int a, int b) { return a + b; }\n";
             "pub fn stdout_write(bytes: &[u8]) -> usize — Write `bytes` to C's standard output \
              stream; the count written, as C's `fwrite(bytes, 1, len, stdout)` returns it."
         );
-        assert!(items[2].starts_with(
-            "pub fn stdout_seek(offset: i64) -> Result<(), i32> — Move the place the next byte \
-             written to C's standard output stream goes"
-        ));
         assert!(items[2].contains("29 (`ESPIPE`)"), "{}", items[2]);
-        assert!(items[5].starts_with("pub fn exit_program(code: i32) -> ! — "));
-        assert!(items[7].starts_with("pub const CLOCKS_PER_SEC: u64 = 1_000_000 — "));
+        // The nine keep their text: `[FILES]` is what it was, and code
+        // written against the older module compiles against this one.
+        let nine = sys_items_named(&harness_core::grants::FILE_GRANT_ITEMS);
+        assert_eq!(nine, items[..9]);
+        assert_eq!(
+            nine,
+            module_items(SECOND_SYS_RS, true)
+                .into_iter()
+                .map(|i| i.line)
+                .collect::<Vec<_>>()
+        );
+        // Every item the grants name for a C call is there, and every item
+        // is named for some call or is the stream's own.
+        let there: BTreeSet<String> = module_items(SYS_RS, true)
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(there.len(), items.len());
+        let named: BTreeSet<String> = harness_core::grants::LIBRARY_NAMES
+            .iter()
+            .flat_map(|n| n.items)
+            .chain(&STREAM_BASE_ITEMS)
+            .chain(&harness_core::grants::FILE_GRANT_ITEMS)
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(there, named);
         // Every item documented (the person reads it beside the C).
         assert!(items.iter().all(|i| !i.ends_with(" — ")), "{items:?}");
-        // Both platforms' stream names, and the unsafe kept inside.
+        // Both platforms' stream names, and the unsafe kept inside: one
+        // unsafe function, whose promise is the wrapper's in `ffi.rs`.
         assert!(SYS_RS.contains("link_name = \"__stdoutp\""));
         assert!(SYS_RS.contains("link_name = \"__stdinp\""));
+        assert!(SYS_RS.contains("link_name = \"__stderrp\""));
         assert!(SYS_RS.contains("static mut stdout: *mut CFile;"));
-        // The seek's errno, by both platforms' names, on C's own stdout.
+        // errno, by both platforms' names.
         assert!(SYS_RS.contains("link_name = \"__error\""));
         assert!(SYS_RS.contains("link_name = \"__errno_location\""));
         assert!(SYS_RS.contains("fseeko(stdout, offset, 1)"));
-        assert!(!SYS_RS.contains("pub unsafe"));
+        assert_eq!(SYS_RS.matches("pub unsafe").count(), 1);
         assert!(!SYS_RS.contains("#[no_mangle]"));
         assert_eq!(
             CANDIDATE_LIB_RS_WITH_SYS,
             format!("{CANDIDATE_LIB_RS}#[allow(unsafe_code)] mod sys;\n")
         );
+        // Every `unsafe` block says why it is right.
+        let lines: Vec<&str> = SYS_RS.lines().map(str::trim).collect();
+        for (at, line) in lines.iter().enumerate() {
+            let uses = line.contains("unsafe {") || line.starts_with("unsafe impl");
+            if uses {
+                let said = lines[..at]
+                    .iter()
+                    .rev()
+                    .take(5)
+                    .any(|above| above.starts_with("// SAFETY:"));
+                assert!(said, "line {}: {line}", at + 1);
+            }
+        }
     }
 
     /// A unit granted nothing: its candidate is the four files it always
@@ -9811,9 +9975,11 @@ int add(int a, int b) { return a + b; }\n";
             files.starts_with("This unit's C opens files: fopen, stat.\n"),
             "{files}"
         );
-        for item in sys_items() {
+        let nine = &sys_items()[..9];
+        for item in nine {
             assert!(files.contains(&format!("- {item}\n")), "{item}");
         }
+        assert_eq!(files.matches("\n- ").count(), nine.len(), "{files}");
         assert!(files.contains("never emit them"), "{files}");
         assert!(files.contains("eprint!"), "{files}");
         // The seek on stdout, and what to do when the module lacks a call.
@@ -9914,6 +10080,344 @@ int add(int a, int b) { return a + b; }\n";
         let granted = emission::deny_scan_granting(LOGIC, &ffi, &[], &[], true);
         assert_eq!(granted.len(), 1, "{granted:?}");
         assert!(granted[0].contains("foreign `extern"), "{granted:?}");
+    }
+
+    // ---------- what a piece's C calls in C's library ----------
+
+    /// A unit like zstd's fileio_asyncio.c: it opens no file, works on a
+    /// stream it is handed, and ends the program on an error.
+    fn library_facts(fx: &Fx) -> Facts {
+        let mut facts = fx.facts.clone();
+        facts.refs = [
+            "exit", "fclose", "fseek", "fwrite", "fread", "__error", "strerror",
+        ]
+        .map(|name| call_ref("src/unit.c", name, false))
+        .to_vec();
+        facts
+    }
+
+    /// The files of a new candidate that holds the module over C's own
+    /// library alone.
+    const SYS_CRATE_FILES: [&str; 5] = [
+        "Cargo.toml",
+        "src/ffi.rs",
+        "src/lib.rs",
+        "src/logic.rs",
+        "src/sys.rs",
+    ];
+
+    /// The names of the items a `[C LIBRARY]` section lists, in its order.
+    fn listed_items(section: &str) -> Vec<String> {
+        let all = module_items(SYS_RS, true);
+        section
+            .lines()
+            .filter_map(|line| line.strip_prefix("- "))
+            .map(|line| {
+                let item = all.iter().find(|item| item.line == line);
+                item.unwrap_or_else(|| panic!("not an item: {line}"))
+                    .name
+                    .clone()
+            })
+            .collect()
+    }
+
+    /// Without the file grant: one `[C LIBRARY]` section after `[STREAMS]`
+    /// naming what the C uses in the harness's order, with exactly the items
+    /// that stand for it; the candidate gets the module.
+    #[test]
+    fn a_unit_whose_c_calls_c_library_functions_gets_the_section_and_the_module() {
+        let fx = fixture("library");
+        let logic = "use crate::sys;\npub fn add(a: i32, b: i32) -> i32 {\n    \
+                     if a == 7 { sys::exit_program(7); }\n    a.wrapping_add(b)\n}\n";
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &library_facts(&fx),
+            vec![reply(emit(logic, FFI))],
+            vec![green()],
+            0,
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!(results(&outcome.record), [("translate", "green")]);
+        let user = &requests[0].user;
+        assert!(!user.contains("[FILES]"), "{user}");
+        let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
+        assert!(at("STDOUT") < at("STREAMS") && at("STREAMS") < at("C LIBRARY"));
+        assert!(at("C LIBRARY") < at("BUILD AND MACHINE"));
+        assert_eq!(user.matches("\n[C LIBRARY]\n").count(), 1);
+        assert!(asked_with_library(user));
+        let library = section(user, "C LIBRARY");
+        assert!(
+            library.starts_with(
+                "This unit's C (its text and its compiled files) uses these names of C's library: fclose, fread, fwrite, fseek, \
+                 errno, strerror, exit. Your Rust reaches them through crate::sys"
+            ),
+            "{library}"
+        );
+        assert_eq!(
+            listed_items(library),
+            [
+                "exit_program",
+                "error_text",
+                "Stream",
+                "SeekFrom",
+                "Stream::from_raw",
+                "Stream::as_raw",
+                "Stream::read",
+                "Stream::write",
+                "Stream::seek",
+                "Stream::close",
+                "Stream::is_standard_input",
+                "Stream::is_standard_output",
+                "Stream::is_standard_error",
+                "standard_input",
+                "standard_output",
+                "standard_error",
+                "errno",
+                "set_errno",
+            ]
+        );
+        assert!(!library.contains("[FILES]"), "{library}");
+        assert!(
+            library.contains("`unsafe { crate::sys::Stream::from_raw(pointer) }`"),
+            "{library}"
+        );
+        assert!(library.contains("`stream.as_raw()`"), "{library}");
+        assert!(
+            library.contains("reply with <blocked>reason</blocked> naming that C call"),
+            "{library}"
+        );
+        assert!(
+            library.ends_with("never emit them, and never define a module named sys.\n"),
+            "{library}"
+        );
+        // The system prompt is the frozen one; the crate holds the module.
+        assert_eq!(requests[0].system, SYSTEM_PROMPT);
+        let calls = fake.calls.borrow();
+        assert_eq!(calls[0].files, SYS_CRATE_FILES);
+        assert_eq!(calls[0].lib_rs, CANDIDATE_LIB_RS_WITH_SYS);
+        let candidate = outcome.candidate_dir.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(candidate.join(SYS_PATH)).unwrap(),
+            SYS_RS
+        );
+
+        // No stream in it: no word of streams, and none of `errno`. (A call
+        // the scan does not see, kept in the plan, counts as one it does.)
+        let mut fx = fixture("library-clock");
+        fx.plan.units[0].built_calls = vec!["clock".into()];
+        let (outcome, requests, fake) = run_under(&fx, &fx.facts, vec![good()], vec![green()], 0);
+        outcome.unwrap();
+        let library = section(&requests[0].user, "C LIBRARY");
+        assert!(library.starts_with("This unit's C (its text and its compiled files) uses these names of C's library: clock. "));
+        assert_eq!(listed_items(library), ["cpu_clock", "CLOCKS_PER_SEC"]);
+        assert!(!library.contains("FILE *") && !library.contains("sys::errno"));
+        assert_eq!(fake.calls.borrow()[0].files, SYS_CRATE_FILES);
+    }
+
+    /// With the file grant: `[FILES]` is byte for byte what it is without
+    /// the further calls, and `[C LIBRARY]` lists only the further items.
+    #[test]
+    fn a_unit_that_opens_files_is_told_of_the_further_items_only() {
+        let files_of = |name: &str, more: &[&str]| {
+            let fx = fixture(name);
+            let mut facts = fx.facts.clone();
+            facts.refs = ["fopen", "exit", "strerror", "getchar"]
+                .iter()
+                .chain(more)
+                .map(|n| call_ref("src/unit.c", n, false))
+                .collect();
+            let (outcome, requests, fake) = run_under(&fx, &facts, vec![good()], vec![green()], 0);
+            outcome.unwrap();
+            assert_eq!(fake.calls.borrow()[0].files, SYS_CRATE_FILES);
+            requests[0].user.clone()
+        };
+        let plain = files_of("library-files-plain", &[]);
+        assert!(!plain.contains("[C LIBRARY]") && !asked_with_library(&plain));
+        let more = files_of(
+            "library-files",
+            &[
+                "isatty",
+                "fileno",
+                "utime",
+                "time",
+                "sysctlbyname",
+                "perror",
+                "fclose",
+            ],
+        );
+        assert_eq!(section(&more, "FILES"), section(&plain, "FILES"));
+        let library = section(&more, "C LIBRARY");
+        assert!(
+            library.starts_with(
+                "This unit's C (its text and its compiled files) uses these names of C's library: fopen, fclose, fileno, isatty, \
+                 utime, time, sysctlbyname, perror. "
+            ),
+            "{library}"
+        );
+        assert!(library.contains(LIBRARY_FILES_CLAUSE), "{library}");
+        let listed = listed_items(library);
+        for item in [
+            "open_stream",
+            "Stream::close",
+            "Stream::descriptor",
+            "Stream::is_standard_error",
+            "is_terminal",
+            "set_file_times",
+            "now_seconds",
+            "system_number",
+            "print_error",
+        ] {
+            assert!(listed.iter().any(|i| i == item), "{item}: {listed:?}");
+        }
+        for item in harness_core::grants::FILE_GRANT_ITEMS {
+            assert!(!listed.iter().any(|i| i == item), "{item}: {listed:?}");
+        }
+        // Nothing else of the request changed.
+        let without = more.replace(&format!("\n[C LIBRARY]\n{library}"), "");
+        assert_eq!(without, plain);
+    }
+
+    /// The screen for a unit that gets the module without the file grant: a
+    /// reply that brings its own `src/sys.rs`, or defines a module named
+    /// `sys`, is refused in words; no other rule changes: `std::fs` stays
+    /// refused, and `src/ffi.rs` may declare only what it could before.
+    #[test]
+    fn a_library_unit_is_screened_for_the_module() {
+        let fx = fixture("library-screen");
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![call_ref("src/unit.c", "fclose", false)];
+        let own = format!("{LOGIC}mod sys {{}}\nfn f() {{ let _ = std::fs::read(\"x\"); }}\n");
+        let in_ffi = format!("{FFI}mod sys {{\n}}\n");
+        let with_sys = format!(
+            "{}src/sys.rs\n```rust\npub fn exit_program(_: i32) {{}}\n```\n{}\n",
+            emission::render_files(LOGIC, FFI),
+            emission::END_SENTINEL
+        );
+        let declares = format!("{FFI}extern \"C\" {{\n    fn fclose(s: *mut u8) -> i32;\n}}\n");
+        let (outcome, requests, fake) = run_under(
+            &fx,
+            &facts,
+            vec![
+                reply(emit(&own, &in_ffi)),
+                reply(with_sys),
+                reply(emit(LOGIC, &declares)),
+                good(),
+            ],
+            vec![green()],
+            3,
+        );
+        assert_eq!(
+            results(&outcome.unwrap().record),
+            [
+                ("translate", "check"),
+                ("repair", "check"),
+                ("repair", "check"),
+                ("repair", "green")
+            ]
+        );
+        let evidence = section(&requests[1].user, "EVIDENCE");
+        for needle in [
+            "src/logic.rs: `mod sys` — the harness owns src/sys.rs",
+            "src/ffi.rs: `mod sys` — the harness owns src/sys.rs",
+            "`std::fs` — no filesystem access",
+        ] {
+            assert!(evidence.contains(needle), "{needle}:\n{evidence}");
+        }
+        let evidence = section(&requests[2].user, "EVIDENCE");
+        assert!(
+            evidence.contains("src/sys.rs: the harness owns this file"),
+            "{evidence}"
+        );
+        let evidence = section(&requests[3].user, "EVIDENCE");
+        assert!(evidence.contains("foreign `extern"), "{evidence}");
+        assert_eq!(fake.calls.borrow().len(), 1);
+
+        // A unit without such calls may still name a module as it likes.
+        let fx = fixture("library-screen-none");
+        let (outcome, _, _) = run_under(
+            &fx,
+            &fx.facts,
+            vec![reply(emit(LOGIC, &in_ffi))],
+            vec![green()],
+            0,
+        );
+        assert_eq!(results(&outcome.unwrap().record), [("translate", "green")]);
+    }
+
+    /// An attempt of a unit without the file grant recorded before
+    /// `[C LIBRARY]` existed is verified exactly as it was, without the
+    /// module; one asked with it replays with the module, conformant. A
+    /// hand edit keeps the shape of the crate it was made on.
+    #[test]
+    fn an_attempt_recorded_before_the_library_section_replays_as_it_was() {
+        let fx = fixture("library-old-shape");
+        let mut library = fx.facts.clone();
+        library.refs = vec![call_ref("src/unit.c", "clock", false)];
+        let run = |facts: &Facts, provider: &ResolvedProvider, attempt: Option<&str>| {
+            let params = MigrateParams {
+                as_built: None,
+                requester: None,
+                answer_key: None,
+                provider,
+                model: "m",
+                max_tokens: 4096,
+                max_repairs: 0,
+                traces_dir: &fx.traces,
+                retry: false,
+                attempt,
+                steer: None,
+            };
+            let fake = oracle(vec![green()]);
+            let outcome =
+                run_migration(&params, &fake, &fx.target, facts, &fx.plan, fx.unit(), &[]);
+            (outcome.unwrap(), fake)
+        };
+        // Recorded by a harness that did not read the unit's library calls:
+        // its own module named `sys` was its own business.
+        let own = format!("{LOGIC}mod sys {{}}\n");
+        let (provider, _) = handoff(&fx, vec![reply(emit(&own, FFI))]);
+        let (old, _) = run(&fx.facts, &provider, None);
+        assert_eq!(old.record.outcome, "green");
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&library, &replay_provider(&fx), Some(&old.record.id));
+        assert_eq!(replayed.record, old.record);
+        assert_eq!(replayed.drifted, Some(vec![0]), "HEAD would ask more");
+        assert_eq!(fake.calls.borrow()[0].files, PLAIN_CRATE_FILES);
+        assert_eq!(snapshot(&fx.unit_dir()), before);
+
+        // Asked with the section.
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let (new, _) = run(&library, &provider, None);
+        assert_ne!(new.record.id, old.record.id);
+        let (replayed, fake) = run(&library, &replay_provider(&fx), Some(&new.record.id));
+        assert_eq!(replayed.record, new.record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert_eq!(fake.calls.borrow()[0].files, SYS_CRATE_FILES);
+
+        // A hand edit.
+        for (logic, recorded_without_sys, files) in [
+            (
+                LOGIC.replace("a.wrapping_add(b)", "b.wrapping_add(a)"),
+                true,
+                4,
+            ),
+            (
+                LOGIC.replace("wrapping_add(b)", "wrapping_add(b + 0)"),
+                false,
+                5,
+            ),
+        ] {
+            let fake = oracle(vec![green()]);
+            let edit = HumanEdit {
+                logic: &logic,
+                ffi: FFI,
+                note: None,
+                recorded_without_cmem: false,
+                recorded_without_sys,
+            };
+            record_human_attempt(&fake, &fx.target, &library, &fx.plan, fx.unit(), &edit).unwrap();
+            assert_eq!(fake.calls.borrow()[0].files.len(), files);
+        }
     }
 
     // ---------- the memory grant (DECISIONS 2026-12-15) ----------
@@ -10340,7 +10844,8 @@ int add(int a, int b) { return a + b; }\n";
     }
 
     /// The piece holding `main` never has the memory grant, as it never has
-    /// the file grant: its request has no `[MEMORY]` and its crate no module.
+    /// the file grant: its request has no `[MEMORY]` (nor a `[C LIBRARY]`)
+    /// and its crate no module.
     #[test]
     fn the_piece_holding_main_never_has_the_memory_grant() {
         let mut fx = program_fixture("program-memory");
@@ -10351,7 +10856,16 @@ int add(int a, int b) { return a + b; }\n";
             refkind: "call".into(),
             resolved: false,
         });
+        // Nor the module over C's own library, whatever its C calls.
+        fx.facts.refs.push(harness_core::facts::RefRecord {
+            from: "main".into(),
+            file: "src/main.c".into(),
+            to: "exit".into(),
+            refkind: "call".into(),
+            resolved: false,
+        });
         assert!(harness_core::grants::memory_grant(&fx.facts, fx.unit()));
+        assert!(harness_core::grants::sys_module(&fx.facts, fx.unit()));
         let (provider, seen) = scripted(
             "anthropic",
             false,
@@ -10361,10 +10875,11 @@ int add(int a, int b) { return a + b; }\n";
         let outcome = run_program(&fx, &provider, &fake, 0).unwrap();
         assert_eq!(outcome.record.outcome, "green");
         assert!(!seen.borrow()[0].user.contains("[MEMORY]"));
+        assert!(!seen.borrow()[0].user.contains("[C LIBRARY]"));
         assert!(!fake.calls.borrow()[0]
             .files
             .iter()
-            .any(|f| f.contains("cmem")));
+            .any(|f| f.contains("cmem") || f.contains("sys")));
     }
 
     /// An attempt recorded before the memory grant (its request had no
@@ -10502,6 +11017,7 @@ int add(int a, int b) { return a + b; }\n";
                     ffi: FFI,
                     note: None,
                     recorded_without_cmem,
+                    recorded_without_sys: false,
                 },
             )
             .unwrap()
@@ -11137,6 +11653,7 @@ int add(int a, int b) { return a + b; }\n";
             ffi: &ffi,
             note: None,
             recorded_without_cmem: false,
+            recorded_without_sys: false,
         };
         let fx = fixture("streams-human");
         let green_run = record_human_attempt(

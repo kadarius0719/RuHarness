@@ -707,7 +707,7 @@ pub fn ask_line(notes: &[Note], memory_grant: bool, command: &str) -> Option<Str
 /// The modules the harness itself writes into a piece's crate, named from
 /// its `src/`: they are never the piece's Rust, so they are never read for
 /// notes. `cmem.rs`, over C's allocator, hands a block to the C side with
-/// `mem::forget` by design; `sys.rs` is the file grant's module.
+/// `mem::forget` by design; `sys.rs` is the module over C's own library.
 pub const HARNESS_MODULES: [&str; 2] = ["sys.rs", MEMORY_MODULE];
 
 /// The memory module's name from the crate's `src/`

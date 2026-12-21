@@ -155,8 +155,9 @@ uses_functions = ["_scan_at"]  # present only when non-empty: functions other un
                           # — or that it calls in a piece of its cut call circle that moves
                           # after it (`cut_with`)
 built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C library names
-                          # of a capability class or the memory list that the unit's compiled
-                          # files call and the scan does not see (a call through a macro)
+                          # of a capability class, the memory list or what src/sys.rs stands
+                          # for that the unit's compiled files call and the scan does not see
+                          # (a call through a macro)
 cut_with = ["u-cover", "u-zdict"]  # present only when non-empty: the other pieces of the call
                           # circle this unit was cut from ("A call circle that is too large",
                           # below); unit ids, for the reader: it orders and links nothing
@@ -327,9 +328,11 @@ replaces = ["src/zopfli/katajainen.c"]
   is linked through `needs`.
 - **What the compiled C calls in C's library that the scan does not see** (`built_calls`,
   2026-12-19; `planner::keep_built_calls`, run after `keep_needed`): for a unit whose files
-  are all in the map's record, the names its files need that are in a capability class or
-  the memory list (`grants::granted_name`: `grants::CLASSES`, `grants::MEMORY_FNS`; a `$…`
-  variant suffix stripped), that no file of the map defines (the project's own `open` is
+  are all in the map's record, the names its files need that are in a capability class, the
+  memory list or, *since 2026-12-21*, the list of what `src/sys.rs` stands for
+  (`grants::granted_name`: `grants::CLASSES`, `grants::MEMORY_FNS`, `grants::LIBRARY_NAMES`
+  with the names a compiled file has for `errno`, `__error` on Apple's systems and
+  `__errno_location` on glibc and musl; a `$…` variant suffix stripped), that no file of the map defines (the project's own `open` is
   not the library's), and that the facts do not show one of its files calling (an
   unresolved ref of the scan's own facts, not the ones the plan moved for functions a
   header defines). zstd's `pool.c` starts threads and takes memory only through
@@ -344,7 +347,9 @@ replaces = ["src/zopfli/katajainen.c"]
   `class_calls`, `memory_calls`: a union, so no piece loses a grant), so the judge's
   `capabilities` check, the refusal before any question (`cannot_move_refusal`: a piece
   whose compiled C reads the environment stays in C even when the scan never saw it) and
-  the requests read one list.
+  the requests read one list. No freshness rule reads `built_calls`: a verdict and a test
+  program are bound to digests of sources, crates and tools, so a plan made again whose
+  `built_calls` grew leaves a verified unit verified and fresh.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 
@@ -722,6 +727,45 @@ shadowing forging green — all fixed below).
   `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
   (`grants::cannot_move_refusal`: "<unit> stays in C for now: its C … — nothing else is
   affected").
+- **What a piece's C calls in C's library** (2026-12-21): its Rust may reach too, through
+  safe items of the same `src/sys.rs` (`harness_llm::SYS_RS`, its text since then in
+  `crates/harness-llm/src/harness_files/sys.rs`, compiled and run for real by
+  `crates/harness-oracle/tests/library_piece.rs`). Beside the nine items the file grant
+  always had (`grants::FILE_GRANT_ITEMS`), the module holds `Stream` (a C `FILE *` that
+  crosses the piece's C interface, held by its address: made in `ffi.rs` with the one
+  `pub unsafe fn`, `Stream::from_raw`, given back with `as_raw`; `read`, `read_byte`,
+  `write`, `flush`, `seek`, `position`, `at_end`, `failed`, `clear_error`, `descriptor`,
+  `set_buffering`, `close`, `is_standard_input`/`_output`/`_error`), `SeekFrom`,
+  `Buffering`, `standard_input`/`_output`/`_error`, `open_stream`, `stream_on_descriptor`,
+  `is_terminal`, `errno`, `set_errno`, `set_file_times`, `now_seconds`, `print_error` and,
+  on Apple's systems only, `system_number`. `grants::LIBRARY_NAMES` lists the C names they
+  stand for, each with its items: `fopen fdopen fclose fread fgetc getc fwrite fflush fseek
+  fseeko ftell ftello feof ferror clearerr fileno setvbuf getchar isatty utime time clock
+  sysctlbyname errno strerror perror exit`. `grants::library_calls` = the names the unit
+  uses (its files' unresolved refs and its plan's `built_calls`), in that order; none when
+  other sections serve them all: a stream-reading function the scan sees called is
+  `[STREAMS]`'s; an `fwrite` it sees called is `[STDOUT]`'s for a unit without the file
+  grant; with the grant, `fopen` and the nine items are `[FILES]`'s. An `fwrite` only
+  `built_calls` shows is mostly the compiler's own (it makes one of an `fprintf` or `fputs`
+  of a constant text), so it is never the reason for the section and is named only beside
+  another call that works on a stream. `grants::sys_module` =
+  the file grant or any such name: that unit's new candidate gets `src/sys.rs` and the `mod
+  sys;` line; never the piece holding `main`. Its request gets a pinned `[C LIBRARY]`
+  section after `[STREAMS]`, before `[TABLES]`: the names, how `crate::sys` reaches them,
+  exactly the items that stand for them (read from the module's text; with the file grant,
+  only those `[FILES]` does not list, whose text is unchanged; with any item on a stream,
+  also `Stream`, `from_raw`, `as_raw` and the three standard streams, since C compares
+  streams with `stdin` without a call), the rules, and the answer blocked naming the call
+  when C's library is asked for something no section covers. A unit without such a name
+  keeps its request and its crate byte for byte. A reply holding a `src/sys.rs` block or a
+  `mod sys` of its own is refused, as with the file grant; `ffi.rs` may declare only what
+  it could before. The judge needed nothing new: the names are in no capability class, but
+  for `fopen` and `fdopen` (`fs`) and `time` and `clock` (`time`), which stay refused unless
+  the piece's C calls one of that class. **Attempts recorded before the section stay as they
+  are**, as for the memory grant below: a replay for a unit without the file grant builds
+  the module only when the recorded first request holds `[C LIBRARY]`, and a hand edit on a
+  crate without the `mod sys;` line (or, with no `lib.rs`, on a crate in use that holds no
+  `src/sys.rs`) is judged without it.
 - **A piece with the memory grant** (version 2 of the grants, DECISIONS 2026-12-15, "The
   memory module, proved by hand": its C takes memory from C's allocator or gives memory
   back to it — `grants::memory_calls`, the unit's files' unresolved refs and its plan's
@@ -827,7 +871,7 @@ shadowing forging green — all fixed below).
 
   The migrate request then shows the file's `[C SOURCE]` with the table's body replaced
   by ` /* N values not shown */ ` (`= { /* 2125 values not shown */ };`), and a pinned
-  `[TABLES]` section after `[STDOUT]`/`[FILES]`/`[STREAMS]`: one line per table
+  `[TABLES]` section after `[STDOUT]`/`[FILES]`/`[STREAMS]`/`[C LIBRARY]`: one line per table
   (`- crate::tables::<NAME>: [<ty>; N] (C: <declaration>, <file>) begins <first 6
   values>`) and the rule that the answer is still exactly `src/logic.rs` and
   `src/ffi.rs`. The test-program request shows the same elided `[C SOURCE]` and no
@@ -2027,7 +2071,9 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   itself)"; and, for a piece with the memory grant, a `cmem.rs` of any content, never
   taken, and a `lib.rs` with or without its `mod cmem;` line — without it, the edit is
   judged as the crate it was made on was, without `src/cmem.rs`, and says so in one
-  line; with no `lib.rs` at all, the crate in use decides the same way); a `Cargo.toml` that differs from the harness-owned manifest (today's, or the one before 2026-12-18); a symlink or non-regular file; a file over 1 MiB; a
+  line; with no `lib.rs` at all, the crate in use decides the same way; and, for a piece
+  without the file grant whose C calls what `src/sys.rs` stands for, the same of `sys.rs`
+  and its `mod sys;` line); a `Cargo.toml` that differs from the harness-owned manifest (today's, or the one before 2026-12-18); a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan

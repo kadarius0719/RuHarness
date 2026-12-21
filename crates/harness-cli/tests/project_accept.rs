@@ -1486,7 +1486,8 @@ fn zopfli_accepted_from_its_map_scans_plans_and_verifies_as_committed() {
     );
     // The committed plan was made without a map: the only news the map
     // brings is the allocator calls zopfli's `ZOPFLI_APPEND_DATA` macro
-    // makes, which the scan does not see (each piece's `built_calls`).
+    // makes, which the scan does not see (each piece's `built_calls`), and
+    // the `fwrite` the compiler makes of an `fprintf` of a constant text.
     let r = run(&["plan"]);
     let changes: Vec<&str> = r
         .stdout
@@ -1498,8 +1499,8 @@ fn zopfli_accepted_from_its_map_scans_plans_and_verifies_as_committed() {
         [
             "plan: unit u-lz77: its compiled C calls realloc, which the scan does not see — \
              what its Rust may use counts them",
-            "plan: unit u-blocksplitter-deflate-squeeze: its compiled C calls calloc, realloc, \
-             which the scan does not see — what its Rust may use counts them",
+            "plan: unit u-blocksplitter-deflate-squeeze: its compiled C calls calloc, fwrite, \
+             realloc, which the scan does not see — what its Rust may use counts them",
             "plan: unit u-gzip_container: its compiled C calls malloc, realloc, which the scan \
              does not see — what its Rust may use counts them",
             "plan: unit u-zlib_container: its compiled C calls malloc, realloc, which the scan \

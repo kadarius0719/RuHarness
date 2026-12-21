@@ -24,6 +24,13 @@
 //! ([`MEMORY_FNS`]) gets the harness-owned `src/cmem.rs`, items over C's
 //! own allocator, for memory that crosses its C interface.
 //!
+//! And the **C library calls** ([`library_calls`], since 2026-12-21): what a
+//! piece's C calls in C's library, its Rust may reach too, through safe
+//! items the harness writes in `src/sys.rs`. [`LIBRARY_NAMES`] is the list
+//! of names and of the items that stand for them. A piece gets the module
+//! when it has the file grant, as before, or when its C calls a name of the
+//! list that nothing else in its request serves ([`sys_module`]).
+//!
 //! And the **stream allowance** of a test program ([`driver_grant`]): a
 //! unit whose C reads a stream it is handed ([`STDIO_STREAM_READ_FNS`]) and
 //! has no file grant gets a test program that makes its streams in memory.
@@ -294,11 +301,14 @@ fn unit_library_names<'a>(facts: &'a Facts, unit: &'a Unit) -> impl Iterator<Ite
 }
 
 /// Whether a C library name is one the grants read: in a capability class
-/// ([`CLASSES`]) or in the memory list ([`MEMORY_FNS`]), after stripping a
-/// `$…` variant suffix. What the plan's `built_calls` keeps.
+/// ([`CLASSES`]), in the memory list ([`MEMORY_FNS`]) or in the list of what
+/// `src/sys.rs` stands for ([`LIBRARY_NAMES`]), after stripping a `$…`
+/// variant suffix. What the plan's `built_calls` keeps.
 pub fn granted_name(name: &str) -> bool {
     let base = name.split('$').next().unwrap_or(name);
-    libc_class(base).is_some() || MEMORY_FNS.contains(&base)
+    libc_class(base).is_some()
+        || MEMORY_FNS.contains(&base)
+        || LIBRARY_NAMES.iter().any(|n| n.is(base))
 }
 
 /// The capability classes the C unit itself uses: its files' unresolved
@@ -374,6 +384,185 @@ pub fn memory_grant(facts: &Facts, unit: &Unit) -> bool {
     !memory_calls(facts, unit).is_empty()
 }
 
+/// A name of C's library that the harness-owned `src/sys.rs` stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LibraryName {
+    /// The name as C's text has it, which a request shows.
+    pub name: &'static str,
+    /// Other names a compiled file may need for it: `errno` is a macro over
+    /// a function whose name each C library chooses, and 64-bit file offsets
+    /// rename some functions on glibc.
+    pub linked_as: &'static [&'static str],
+    /// The items of `src/sys.rs` that stand for it, as the request names
+    /// them (`Stream::close`, `now_seconds`).
+    pub items: &'static [&'static str],
+}
+
+impl LibraryName {
+    /// Whether `base` (a name without its `$…` suffix) is this one.
+    fn is(&self, base: &str) -> bool {
+        self.name == base || self.linked_as.contains(&base)
+    }
+}
+
+/// The names of C's library that `src/sys.rs` stands for, in the order a
+/// request names them: streams, then files by name or number, then the
+/// clocks, the errors and the program itself. A name here changes nothing
+/// of the judge's: one that is also in a capability class ([`CLASSES`]:
+/// `fopen` and `fdopen` in `fs`, `time` and `clock` in `time`) is granted
+/// there because the same C calls it, by the same list of names.
+pub const LIBRARY_NAMES: &[LibraryName] = &[
+    library("fopen", &["fopen64"], &["open_stream"]),
+    library("fdopen", &[], &["stream_on_descriptor"]),
+    library("fclose", &[], &["Stream::close"]),
+    library("fread", &[], &["Stream::read"]),
+    library("fgetc", &[], &["Stream::read_byte"]),
+    library("getc", &[], &["Stream::read_byte"]),
+    library("fwrite", &[], &["Stream::write"]),
+    library("fflush", &[], &["Stream::flush"]),
+    library("fseek", &[], &["SeekFrom", "Stream::seek"]),
+    library("fseeko", &["fseeko64"], &["SeekFrom", "Stream::seek"]),
+    library("ftell", &[], &["Stream::position"]),
+    library("ftello", &["ftello64"], &["Stream::position"]),
+    library("feof", &[], &["Stream::at_end"]),
+    library("ferror", &[], &["Stream::failed"]),
+    library("clearerr", &[], &["Stream::clear_error"]),
+    library("fileno", &[], &["Stream::descriptor"]),
+    library("setvbuf", &[], &["Buffering", "Stream::set_buffering"]),
+    library("getchar", &[], &["stdin_byte"]),
+    library("isatty", &[], &["is_terminal"]),
+    library("utime", &[], &["set_file_times"]),
+    library("time", &[], &["now_seconds"]),
+    library("clock", &[], &["cpu_clock", "CLOCKS_PER_SEC"]),
+    library("sysctlbyname", &[], &["system_number"]),
+    library(
+        "errno",
+        // Apple's systems; glibc and musl.
+        &["__error", "__errno_location"],
+        &["errno", "set_errno"],
+    ),
+    library("strerror", &[], &["error_text"]),
+    library("perror", &[], &["print_error"]),
+    library("exit", &[], &["exit_program"]),
+];
+
+/// One line of [`LIBRARY_NAMES`].
+const fn library(
+    name: &'static str,
+    linked_as: &'static [&'static str],
+    items: &'static [&'static str],
+) -> LibraryName {
+    LibraryName {
+        name,
+        linked_as,
+        items,
+    }
+}
+
+/// The items of `src/sys.rs` the request of a unit with the file grant lists
+/// under `[FILES]`, in the module's order: what the module held before it
+/// stood for more of C's library, so that section stays what it was.
+pub const FILE_GRANT_ITEMS: [&str; 9] = [
+    "stdout_write",
+    "stdout_flush",
+    "stdout_seek",
+    "stdin_read",
+    "stdin_byte",
+    "exit_program",
+    "cpu_clock",
+    "CLOCKS_PER_SEC",
+    "error_text",
+];
+
+/// One name of C's library a unit's C uses, with the items of `src/sys.rs`
+/// its request offers for it ([`library_calls`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryCall {
+    /// The name ([`LibraryName::name`]).
+    pub name: &'static str,
+    /// The items that stand for it, without those `[FILES]` already lists
+    /// for a unit with the file grant. Never empty.
+    pub items: Vec<&'static str>,
+}
+
+/// What a unit's request says of C's library (its `[C LIBRARY]`): the names
+/// of [`LIBRARY_NAMES`] the unit's C uses, in that constant's order, each
+/// once, read as [`class_calls`] reads its class (its files' unresolved refs
+/// and its plan's `built_calls`). Empty when the unit uses none, and when
+/// other sections of the request serve every one of them, so such a unit's
+/// request and crate are what they always were:
+/// - a stream-reading function the scan sees called is served by
+///   `[STREAMS]` ([`stream_read_calls`]);
+/// - with the file grant, `[FILES]` lists items of its own
+///   ([`FILE_GRANT_ITEMS`]), which are not listed twice, and serves `fopen`
+///   with `std::fs`;
+/// - without it, an `fwrite` the scan sees called is served by `[STDOUT]`.
+///
+/// An `fwrite` only the compiled files show is mostly the compiler's own: it
+/// makes one of an `fprintf` or `fputs` of a constant text (zopfli's
+/// `u-blocksplitter-deflate-squeeze` and four pieces of zstd need `fwrite`
+/// for messages on standard error alone). So it is never a reason to say
+/// anything, and it is named only beside another call that works on a
+/// stream, where it may be a call through a macro.
+///
+/// As with the file grant, the piece holding the program's `main` never has
+/// any (its caller decides that).
+pub fn library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
+    let used: BTreeSet<&str> = unit_library_names(facts, unit).collect();
+    let file_grant = file_grant(facts, unit);
+    let mut calls: Vec<LibraryCall> = LIBRARY_NAMES
+        .iter()
+        .filter(|n| used.iter().any(|name| n.is(name)))
+        .map(|n| LibraryCall {
+            name: n.name,
+            items: n
+                .items
+                .iter()
+                .copied()
+                .filter(|item| !(file_grant && FILE_GRANT_ITEMS.contains(item)))
+                .collect(),
+        })
+        .filter(|call| !call.items.is_empty())
+        .collect();
+    let on_a_stream = |call: &LibraryCall| {
+        call.name != "fwrite" && call.items.iter().any(|i| i.starts_with("Stream::"))
+    };
+    let fwrite_in_text = facts
+        .refs
+        .iter()
+        .any(|r| !r.resolved && r.to == "fwrite" && unit.files.contains(&r.file));
+    if !fwrite_in_text && !calls.iter().any(on_a_stream) {
+        calls.retain(|call| call.name != "fwrite");
+    }
+    if calls.is_empty() {
+        return calls;
+    }
+    let closure = facts.include_closure(&unit.files);
+    let seen_called = calls_in(&["fwrite"], facts, &closure);
+    let streams = stream_read_calls_in(facts, &closure);
+    let served = |name: &str| {
+        streams.contains(&name)
+            || match name {
+                "fopen" => file_grant,
+                "fwrite" => !fwrite_in_text || (!file_grant && seen_called.contains(&name)),
+                _ => false,
+            }
+    };
+    if calls.iter().all(|call| served(call.name)) {
+        return Vec::new();
+    }
+    calls
+}
+
+/// Whether a candidate of the unit gets the harness-owned `src/sys.rs`: it
+/// has the file grant ([`file_grant`]), or its request names calls of C's
+/// library that the module stands for ([`library_calls`]). As with the file
+/// grant, the piece holding the program's `main` never has it (its caller
+/// decides that).
+pub fn sys_module(facts: &Facts, unit: &Unit) -> bool {
+    file_grant(facts, unit) || !library_calls(facts, unit).is_empty()
+}
+
 /// The C stream-reading functions, each of which takes a `FILE *`: a unit
 /// whose C calls any of them reads from a stream it is handed. Its Rust may
 /// then declare them in `src/ffi.rs` (harness-llm's `[STREAMS]`), and its
@@ -393,7 +582,17 @@ pub const STDIO_STREAM_READ_FNS: [&str; 8] = [
 /// include closure); [`stream_read_calls`] asks it of the same closure from
 /// the facts.
 pub fn stream_read_calls_in<S: AsRef<str>>(facts: &Facts, files: &[S]) -> Vec<&'static str> {
-    STDIO_STREAM_READ_FNS
+    calls_in(&STDIO_STREAM_READ_FNS, facts, files)
+}
+
+/// The names of `names` called from one of `files` (unresolved `call` refs,
+/// the name exactly as recorded), in `names`' order.
+fn calls_in<S: AsRef<str>>(
+    names: &[&'static str],
+    facts: &Facts,
+    files: &[S],
+) -> Vec<&'static str> {
+    names
         .iter()
         .copied()
         .filter(|name| {
@@ -640,6 +839,167 @@ mod tests {
         assert_eq!(libc_class("malloc"), None);
         assert!(unit_classes(&many, &u).is_empty());
         assert_eq!(cannot_move_refusal(&many, &u), None);
+    }
+
+    fn names(calls: &[LibraryCall]) -> Vec<&'static str> {
+        calls.iter().map(|c| c.name).collect()
+    }
+
+    /// Each name of the list, alone in a unit's C: what the request says of
+    /// it, and whether the unit gets the module.
+    #[test]
+    fn each_library_name_alone_gives_the_module_unless_another_section_serves_it() {
+        let u = unit("");
+        assert!(library_calls(&facts(Vec::new()), &u).is_empty());
+        assert!(!sys_module(&facts(Vec::new()), &u));
+        for n in LIBRARY_NAMES {
+            assert!(!n.items.is_empty(), "{}", n.name);
+            assert!(granted_name(n.name), "{}", n.name);
+            assert!(n.linked_as.iter().all(|l| granted_name(l)), "{}", n.name);
+            // Seen by the scan, called from the unit's own file.
+            let f = facts(vec![call("src/u.c", n.name, false)]);
+            let served = ["fread", "fgetc", "getc", "feof", "ferror", "clearerr"].contains(&n.name)
+                || n.name == "fwrite"
+                || n.name == "fopen";
+            let calls = library_calls(&f, &u);
+            if served {
+                assert!(calls.is_empty(), "{}: {calls:?}", n.name);
+            } else {
+                assert_eq!(names(&calls), [n.name]);
+                assert_eq!(calls[0].items, n.items);
+            }
+            assert_eq!(sys_module(&f, &u), !served || n.name == "fopen");
+            // Seen by the build alone (a call through a macro), under any
+            // of its names: no section but this one can serve it.
+            for linked in [n.name].iter().chain(n.linked_as) {
+                let built = unit(&format!("built_calls = [\"{linked}\"]"));
+                let calls = library_calls(&facts(Vec::new()), &built);
+                // (An `fwrite` there may be the compiler's own.)
+                if n.name == "fopen" || n.name == "fwrite" {
+                    assert!(calls.is_empty());
+                } else {
+                    assert_eq!(names(&calls), [n.name], "{linked}");
+                }
+                assert_eq!(
+                    sys_module(&facts(Vec::new()), &built),
+                    n.name != "fwrite",
+                    "{linked}"
+                );
+            }
+        }
+        // Another file's call, or a project function of that name: nothing.
+        for f in [
+            facts(vec![call("src/other.c", "exit", false)]),
+            facts(vec![call("src/u.c", "exit", true)]),
+        ] {
+            assert!(library_calls(&f, &u).is_empty() && !sys_module(&f, &u));
+        }
+        // Neighbours that stand for nothing in the module.
+        for name in ["printf", "fputs", "fgets", "ungetc", "abort", "atexit"] {
+            let f = facts(vec![call("src/u.c", name, false)]);
+            assert!(library_calls(&f, &u).is_empty() && !sys_module(&f, &u));
+        }
+    }
+
+    /// Once one name needs the module, the request names every one the C
+    /// uses, in the list's order, each once, whatever the facts' order: the
+    /// stream it reads as `[STREAMS]` allows is the one it closes.
+    #[test]
+    fn the_library_calls_are_named_together_in_the_lists_order() {
+        // zstd's fileio_asyncio.c: `LONG_SEEK`, `EXM_THROW` and `errno` are
+        // macros, seen by the build alone.
+        let pool = unit("built_calls = [\"__error\", \"exit\", \"fseek\"]");
+        let f = facts(vec![
+            call("src/u.c", "strerror", false),
+            call("src/u.c", "fwrite", false),
+            call("src/u.c", "fread", false),
+            call("src/u.c", "fclose", false),
+            call("src/u.c", "fclose", false),
+            call("src/u.c", "malloc", false),
+        ]);
+        assert!(!file_grant(&f, &pool));
+        let calls = library_calls(&f, &pool);
+        assert_eq!(
+            names(&calls),
+            ["fclose", "fread", "fwrite", "fseek", "errno", "strerror", "exit"]
+        );
+        assert_eq!(calls[3].items, ["SeekFrom", "Stream::seek"]);
+        assert_eq!(calls[6].items, ["exit_program"]);
+        assert!(sys_module(&f, &pool));
+        // The judge's classes are what they were: none of these is in one.
+        assert!(unit_classes(&f, &pool).is_empty());
+    }
+
+    /// An `fwrite` only the compiled files show (the compiler makes one of an
+    /// `fprintf` of a constant text) says nothing alone, nor beside a call
+    /// that works on no stream, nor beside one another section serves; it is
+    /// named beside one that needs the section.
+    #[test]
+    fn an_fwrite_only_the_build_shows_is_no_reason_for_the_section() {
+        let built = |also: &str| unit(&format!("built_calls = [\"fwrite\"{also}]"));
+        // zopfli's u-blocksplitter-deflate-squeeze; and with files opened.
+        let none = facts(Vec::new());
+        assert!(!sys_module(&none, &built(", \"calloc\"")));
+        assert!(library_calls(&none, &built(", \"fopen\"")).is_empty());
+        let time = library_calls(&none, &built(", \"time\""));
+        assert_eq!(names(&time), ["time"]);
+        let reads = facts(vec![call("src/u.c", "fread", false)]);
+        assert!(library_calls(&reads, &built("")).is_empty());
+        let flushes = library_calls(&none, &built(", \"fflush\""));
+        assert_eq!(names(&flushes), ["fwrite", "fflush"]);
+    }
+
+    /// With the file grant, what `[FILES]` lists is not listed again, and
+    /// only a name with a further item is named.
+    #[test]
+    fn with_the_file_grant_only_the_further_items_are_offered() {
+        let u = unit("");
+        // What `[FILES]` serves whole: no further section.
+        let f = facts(
+            ["fopen", "exit", "strerror", "clock", "getchar"]
+                .iter()
+                .map(|n| call("src/u.c", n, false))
+                .collect(),
+        );
+        assert!(file_grant(&f, &u) && sys_module(&f, &u));
+        assert!(library_calls(&f, &u).is_empty());
+        // And `fread` beside it is `[STREAMS]`'s.
+        let mut reading = f.clone();
+        reading.refs.push(call("src/u.c", "fread", false));
+        assert!(library_calls(&reading, &u).is_empty());
+        // A stream closed, the clock on the wall: named, `fopen` with them.
+        let mut more = f.clone();
+        more.refs.push(call("src/u.c", "time", false));
+        more.refs.push(call("src/u.c", "fclose", false));
+        let calls = library_calls(&more, &u);
+        assert_eq!(names(&calls), ["fopen", "fclose", "time"]);
+        assert!(calls
+            .iter()
+            .flat_map(|c| &c.items)
+            .all(|item| !FILE_GRANT_ITEMS.contains(item)));
+    }
+
+    /// The names of the list that are in a class of the judge's: the class
+    /// holds for the unit because its C calls the very name, as before.
+    #[test]
+    fn the_library_names_in_a_class_are_granted_by_the_same_call() {
+        let in_a_class: Vec<(&str, &str)> = LIBRARY_NAMES
+            .iter()
+            .filter_map(|n| libc_class(n.name).map(|class| (n.name, class)))
+            .collect();
+        assert_eq!(
+            in_a_class,
+            [
+                ("fopen", "fs"),
+                ("fdopen", "fs"),
+                ("time", "time"),
+                ("clock", "time")
+            ]
+        );
+        for (name, class) in in_a_class {
+            let built = unit(&format!("built_calls = [\"{name}\"]"));
+            assert!(unit_classes(&facts(Vec::new()), &built).contains(class));
+        }
     }
 
     #[test]
