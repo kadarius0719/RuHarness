@@ -427,7 +427,8 @@ fn init_case(root: &Path, case: &SuiteCase) -> Result<()> {
     Ok(())
 }
 
-/// Driver state of a unit: `validated` (fresh green record), `stale`,
+/// Driver state of a unit: `validated` (fresh green record, resting on no
+/// planted bug that is no longer ruled out), `stale`,
 /// `failed` (record exists, red), or `missing`.
 pub fn driver_state(
     ctx: &TargetContext,
@@ -465,7 +466,8 @@ pub fn driver_state(
             dependencies.as_deref(),
             harness_core::grants::driver_grant(facts, unit)
                 == harness_core::grants::DriverGrant::Streams,
-        ) {
+        ) && harness_core::ruled_out::leaning(&ledger, &unit.id, &v, None).is_none()
+        {
             "validated".into()
         } else {
             "stale".into()

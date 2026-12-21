@@ -277,19 +277,39 @@ fn a_person_sees_every_missed_bug_and_rules_one_out() {
         "{}",
         r.stdout
     );
+    let numbered = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| {
+                l.trim_start()
+                    .split_once(". ")
+                    .is_some_and(|(n, _)| n.parse::<u32>().is_ok())
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    let refusal = numbered(&r.stdout);
+    assert_eq!(refusal.len(), missed.len(), "{}", r.stdout);
     for (i, bug) in missed.iter().enumerate() {
         let line = format!(
-            "{:>3}. {}: {}",
+            "{:>3}. {}  {}: {}",
             i + 1,
+            &bug.key[..8],
             bug.place_words(false),
             bug.change_words()
         );
-        assert!(r.stdout.lines().any(|l| l == line), "{line}: {}", r.stdout);
+        assert!(refusal[i].starts_with(&line), "{line}: {}", refusal[i]);
     }
+    // Two of line 47 read the same: told apart by where they are in it.
+    let twins = refusal
+        .iter()
+        .filter(|l| l.contains(" (at column "))
+        .count();
+    assert_eq!(twins, 2, "{refusal:?}");
 
-    // The same with its key and its line of C.
+    // The very same list, each with its line of C under it.
     let r = on_missed(&t, &["--missed"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(numbered(&r.stdout), refusal);
     let source = std::fs::read_to_string(t.join("test_case/src/lib.c")).unwrap();
     let lines: Vec<&str> = r.stdout.lines().collect();
     for bug in &missed {
@@ -400,25 +420,6 @@ fn a_person_sees_every_missed_bug_and_rules_one_out() {
         std::fs::read(&newest).unwrap()
     );
 
-    // Taken back under a test program that does not pass: the record that
-    // still counts left that bug out, and that is said.
-    std::fs::write(unit.join("driver.c"), WEAK_TEST_PROGRAM).unwrap();
-    let decided = std::fs::read_to_string(&rulings).unwrap();
-    let leaning = std::fs::read(&record).unwrap();
-    let r = on_missed(&t, &["--take-back", key, "--because", "I looked again"]);
-    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
-    assert!(
-        r.stdout.contains(
-            "gen-driver: that earlier record left out 1 planted bug you ruled out then and have \
-             taken back since"
-        ),
-        "{}",
-        r.stdout
-    );
-    assert_eq!(std::fs::read(&record).unwrap(), leaning);
-    std::fs::write(unit.join("driver.c"), &driver).unwrap();
-    std::fs::write(&rulings, decided).unwrap();
-
     // The C changes: the decision lapses and is shown as such, and nothing
     // is ruled out on a measure of other C.
     let c = t.join("test_case/src/lib.c");
@@ -439,4 +440,135 @@ fn a_person_sees_every_missed_bug_and_rules_one_out() {
     // names it.
     std::fs::write(&rulings, "{}\n").unwrap();
     refused(&on_missed(&t, &["--missed"]), "ruled-out.jsonl", "line 1");
+}
+
+/// `harness <words> --target <t>`, one line of its output: the one that
+/// starts with `start`.
+fn line_of(t: &Path, words: &[&str], start: &str) -> String {
+    let mut args = words.to_vec();
+    args.extend(["--target", t.to_str().unwrap()]);
+    let r = harness(&args);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    r.stdout
+        .lines()
+        .find(|l| l.starts_with(start))
+        .unwrap_or_else(|| panic!("no line {start}: {}", r.stdout))
+        .to_string()
+}
+
+/// A pass made with a planted bug ruled out counts only while it is ruled
+/// out: taken back, the test program is out of date wherever that is asked,
+/// with the reason and the way out; ruled out again, it counts again.
+#[test]
+fn a_pass_that_rests_on_a_decision_taken_back_stops_counting() {
+    let t = case("leaning");
+    let unit = t.join("migration/units/u-lib");
+    let record = unit.join("driver-validation.json");
+    let rulings = unit.join("ruled-out.jsonl");
+    // A piece still C, its weak test program held to a rule two decisions
+    // are enough to pass.
+    let config = t.join("harness.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!("{text}\n[driver]\nmin_kill_ratio = 0.52\n"),
+    )
+    .unwrap();
+    let plan = t.join("migration/plan.toml");
+    let text = std::fs::read_to_string(&plan).unwrap();
+    std::fs::write(&plan, text.replace("\"verified\"", "\"pending\"")).unwrap();
+    for f in [
+        "oracle-latest.json",
+        "oracle-latest.md",
+        "oracle-last-green.json",
+    ] {
+        std::fs::remove_file(unit.join(f)).unwrap();
+    }
+    std::fs::write(unit.join("driver.c"), WEAK_TEST_PROGRAM).unwrap();
+    assert_eq!(measure_again(&t).code, 10);
+
+    // Rule out the first missed bug until it passes.
+    let why = "for the test";
+    let mut last = String::new();
+    let mut passed = false;
+    for _ in 0..5 {
+        let m = DriverValidation::load(&unit.join("driver-measure.json")).unwrap();
+        last = m.mutation.unwrap().survivors[0].key.clone();
+        if on_missed(&t, &["--rule-out", &last, "--because", why]).code == 0 {
+            passed = true;
+            break;
+        }
+    }
+    assert!(passed);
+    let green = std::fs::read(&record).unwrap();
+    let at_green = std::fs::read_to_string(&rulings).unwrap();
+    let status = || line_of(&t, &["state", "status"], "status: u-lib ");
+    let list = || line_of(&t, &["run", "--list"], "run:   1. u-lib ");
+    assert!(!status().contains("test-program="), "{}", status());
+    assert!(list().ends_with(" — its Rust"), "{}", list());
+
+    // Taken back, the test program does not pass: the record stays, and no
+    // longer counts.
+    let rests = "its measure rests on a planted bug you ruled out and then took back (line ";
+    let r = on_missed(&t, &["--take-back", &last]);
+    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains(&format!(
+            "gen-driver: its earlier record no longer counts: {rests}"
+        )) && !r.stdout.contains("still counts"),
+        "{}",
+        r.stdout
+    );
+    assert_eq!(std::fs::read(&record).unwrap(), green);
+    let line = status();
+    assert!(
+        line.contains(&format!(" test-program=out-of-date({rests}"))
+            && line.contains("measured again since, it did not pass: `harness gen-driver u-lib"),
+        "{line}"
+    );
+    let line = list();
+    assert!(
+        line.contains(&format!(
+            " — a new test program (the one in place is out of date: {rests}"
+        )),
+        "{line}"
+    );
+    let migrate = || {
+        harness(&[
+            "migrate",
+            "u-lib",
+            "--target",
+            t.to_str().unwrap(),
+            "--provider",
+            "external",
+            "--model",
+            "m",
+            "--retry",
+        ])
+    };
+    refused(&migrate(), rests, "asks for a stronger test program");
+
+    // The same before anything was measured again (a take-back cut short):
+    // measuring again is the way out, and no model is asked.
+    let red = std::fs::read(unit.join("driver-measure.json")).unwrap();
+    std::fs::write(unit.join("driver-measure.json"), &green).unwrap();
+    let again = "measure it again: `harness gen-driver u-lib --measure-again";
+    assert!(status().contains(again), "{}", status());
+    let line = line_of(&t, &["run", "--list"], "run: left out: u-lib ");
+    assert!(
+        line.contains("its test program is out of date: ") && line.contains(again),
+        "{line}"
+    );
+    refused(&migrate(), rests, "--measure-again");
+    // And that bug can be ruled out again from there: it passes again.
+    let r = on_missed(&t, &["--rule-out", &last, "--because", why]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(std::fs::read(&record).unwrap(), green);
+    assert!(!status().contains("test-program="), "{}", status());
+
+    // The decision standing again is enough, with no new measure.
+    std::fs::write(unit.join("driver-measure.json"), &red).unwrap();
+    std::fs::write(&rulings, &at_green).unwrap();
+    assert!(!status().contains("test-program="), "{}", status());
+    assert!(list().ends_with(" — its Rust"), "{}", list());
 }

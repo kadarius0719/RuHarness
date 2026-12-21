@@ -14,8 +14,9 @@ use harness_core::ruled_out::{self, Action, Ruling, Standing, KEY_CHARS};
 use harness_core::text::safe_line;
 use harness_core::Unit;
 use std::collections::BTreeSet;
+use std::path::Path;
 
-use crate::gen_driver::{measure_in_place, planted_lines, stopped_words, Piece};
+use crate::gen_driver::{measure_in_place, planted_head, stopped_words, Piece};
 use crate::{lock_ledger, out, require_sandbox, TargetArg};
 
 /// How much of a key is shown and asked for at least.
@@ -108,7 +109,7 @@ fn missed_lines(
     commands: &Commands,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    match planted_lines(&newest.measure, false).into_iter().next() {
+    match planted_head(&newest.measure) {
         Some(line) => lines.push(line),
         None => lines.push(format!(
             "gen-driver: the newest measure stopped before any bug was planted: {}",
@@ -132,37 +133,18 @@ fn missed_lines(
     let standing = ruled_out::standing(rulings, &piece.unit_source);
     let lapsed = ruled_out::lapsed(rulings, &piece.unit_source);
     let missed = newest.missed();
-    let short = short_keys(
-        missed
-            .iter()
-            .map(|s| s.key.as_str())
-            .chain(rulings.iter().map(|r| r.key.as_str())),
-    );
-    let with_file = unit.files.iter().filter(|f| f.ends_with(".c")).count() > 1;
-    let words = |s: &Survivor| format!("{}: {}", s.place_words(with_file), s.change_words());
-
+    let short = keys_shown(&newest.measure, rulings);
+    let words = |s: &Survivor| bug_words(unit, s);
     if !missed.is_empty() {
         lines.push(format!("Missed ({}):", missed.len()));
     }
     // The line of C is shown only of the C the measure was made on.
     let same_c = newest.measure.inputs.unit_source == piece.unit_source;
-    for (i, bug) in missed.iter().enumerate() {
-        let key = if bug.key.is_empty() {
-            String::new()
-        } else {
-            format!("{}  ", short(&bug.key))
-        };
-        let said = words(bug);
-        let c = same_c.then(|| c_line(piece, unit, bug)).flatten();
-        // Two of one line that say the same are told apart by their column.
-        let twin = missed.iter().filter(|other| words(other) == said).count() > 1;
-        let column = match &c {
-            Some((_, column)) if twin => format!(" (at column {column})"),
-            _ => String::new(),
-        };
-        lines.push(format!("{:>3}. {key}{said}{column}", i + 1));
-        if let Some((text, _)) = c {
-            lines.push(format!("       {text}"));
+    let root = same_c.then_some(piece.ctx.root.as_path());
+    for (bug, c) in listed(root, unit, &newest.measure, rulings) {
+        lines.push(bug);
+        if let Some(c) = c {
+            lines.push(format!("       {c}"));
         }
     }
 
@@ -230,6 +212,11 @@ fn missed_lines(
         )
     } else if newest.measure.mutation.is_none() {
         "Next: nothing to rule out until the test program passes that check.".to_string()
+    } else if missed.is_empty() && !was_left_out.is_empty() {
+        format!(
+            "Next: no other planted bug was missed; `{}` undoes a decision.",
+            commands.take_back
+        )
     } else if missed.is_empty() {
         "Next: nothing to rule out here: no planted bug was missed.".to_string()
     } else {
@@ -239,6 +226,89 @@ fn missed_lines(
             commands.rule_out, commands.take_back
         )
     });
+    lines
+}
+
+/// A missed bug or a decision in words: its place and its change. The file
+/// is named when the piece has several.
+fn bug_words(unit: &Unit, bug: &Survivor) -> String {
+    let with_file = unit.files.iter().filter(|f| f.ends_with(".c")).count() > 1;
+    format!("{}: {}", bug.place_words(with_file), bug.change_words())
+}
+
+/// How each key is shown among the missed bugs of `measure` and the
+/// person's decisions ([`short_keys`]).
+fn keys_shown(measure: &DriverValidation, rulings: &[Ruling]) -> impl Fn(&str) -> String {
+    let missed = measure.mutation.as_ref().map(|m| m.all_missed());
+    short_keys(
+        missed
+            .iter()
+            .flatten()
+            .map(|s| s.key.clone())
+            .chain(rulings.iter().map(|r| r.key.clone()))
+            .collect(),
+    )
+}
+
+/// Every bug `measure` missed, numbered: its line (`  1. 03a0e117  line 220
+/// in f: the number 1 made 2`) and the C it sits on. The one place the list
+/// is written, for `--missed` and for a refusal ([`refusal_lines`]). `root`
+/// is the project's folder while its C is the C of the measure: only then
+/// is the C read, and are two bugs of one line that say the same told apart
+/// by their column.
+fn listed(
+    root: Option<&Path>,
+    unit: &Unit,
+    measure: &DriverValidation,
+    rulings: &[Ruling],
+) -> Vec<(String, Option<String>)> {
+    let missed = measure
+        .mutation
+        .as_ref()
+        .map(|m| m.all_missed())
+        .unwrap_or_default();
+    let short = keys_shown(measure, rulings);
+    let said: Vec<String> = missed.iter().map(|bug| bug_words(unit, bug)).collect();
+    missed
+        .iter()
+        .enumerate()
+        .map(|(i, bug)| {
+            let key = if bug.key.is_empty() {
+                String::new()
+            } else {
+                format!("{}  ", short(&bug.key))
+            };
+            let c = root.and_then(|root| c_line(root, unit, bug));
+            let twin = said.iter().filter(|other| **other == said[i]).count() > 1;
+            let column = match &c {
+                Some((_, column)) if twin => format!(" (at column {column})"),
+                _ => String::new(),
+            };
+            (
+                format!("{:>3}. {key}{}{column}", i + 1, said[i]),
+                c.map(|(text, _)| text),
+            )
+        })
+        .collect()
+}
+
+/// What a check that did not pass says of its planted bugs: the check's own
+/// line, then every missed bug as `--missed` lists it, without its C. For a
+/// measure just made in the project at `root`.
+pub(crate) fn refusal_lines(
+    root: &Path,
+    unit: &Unit,
+    measure: &DriverValidation,
+    rulings: &[Ruling],
+) -> Vec<String> {
+    let mut lines: Vec<String> = planted_head(measure).into_iter().collect();
+    if measure.mutation.as_ref().is_some_and(|m| m.changes_kept()) {
+        let list = listed(Some(root), unit, measure, rulings);
+        if !list.is_empty() {
+            lines.push(format!("gen-driver: missed ({}):", list.len()));
+            lines.extend(list.into_iter().map(|(bug, _)| bug));
+        }
+    }
     lines
 }
 
@@ -264,8 +334,7 @@ fn ruling_line(
 
 /// How each of `keys` is shown: its first [`SHORT_KEY`] characters, more
 /// when another of them starts the same.
-fn short_keys<'k>(keys: impl Iterator<Item = &'k str>) -> impl Fn(&str) -> String {
-    let all: BTreeSet<String> = keys.map(str::to_string).collect();
+fn short_keys(all: BTreeSet<String>) -> impl Fn(&str) -> String {
     move |key: &str| {
         let long = (SHORT_KEY..key.len())
             .find(|n| {
@@ -282,12 +351,12 @@ fn short_keys<'k>(keys: impl Iterator<Item = &'k str>) -> impl Fn(&str) -> Strin
 /// show it, and the changed text's column in it (from 1); `None` when it
 /// cannot be read there (the record names the file: only one of the piece's
 /// own is opened).
-fn c_line(piece: &Piece, unit: &Unit, bug: &Survivor) -> Option<(String, usize)> {
+fn c_line(root: &Path, unit: &Unit, bug: &Survivor) -> Option<(String, usize)> {
     if !unit.files.contains(&bug.file) {
         return None;
     }
     let bytes = harness_core::ledger::read_regular(
-        &piece.ctx.root.join(&bug.file),
+        &root.join(&bug.file),
         harness_core::sources::MAX_SOURCE_BYTES,
     )
     .ok()?;
@@ -367,7 +436,7 @@ fn missed_bug<'m>(
             )
         }
         many => {
-            let short = short_keys(many.iter().map(|s| s.key.as_str()));
+            let short = short_keys(many.iter().map(|s| s.key.clone()).collect());
             let named: Vec<String> = many
                 .iter()
                 .map(|s| format!("`{}` ({})", short(&s.key), s.place_words(false)))
@@ -422,7 +491,18 @@ pub fn cmd_rule_out(
         &ruled_out::load(&piece.ledger, unit_id)?,
         &piece.unit_source,
     );
-    let missed = newest.missed();
+    // A bug taken back whose measure was cut short is still one the newest
+    // measure left out: it can be ruled out again.
+    let mut missed = newest.missed();
+    missed.extend(
+        newest
+            .measure
+            .mutation
+            .iter()
+            .flat_map(|m| m.all_ruled_out())
+            .map(|r| &r.bug)
+            .filter(|bug| !standing.contains_key(&bug.key)),
+    );
     let bug = missed_bug(&typed, &missed, &standing, unit_id, &commands)?;
     let ruling = Ruling {
         key: bug.key.clone(),
@@ -544,7 +624,7 @@ mod tests {
     #[test]
     fn a_key_is_shown_as_short_as_it_can_be_told_apart() {
         let keys = ["0123456789ab", "0123456799ab", "fedcba987654"];
-        let short = short_keys(keys.into_iter());
+        let short = short_keys(keys.iter().map(|k| k.to_string()).collect());
         assert_eq!(short(keys[0]), "012345678");
         assert_eq!(short(keys[1]), "012345679");
         assert_eq!(short(keys[2]), "fedcba98");

@@ -569,6 +569,8 @@ pub fn uncaught_functions(results: &[(Mutant, MutantOutcome)], symbols: &[String
 /// Apply the mutation gate (docs/SCHEMAS.md "M4 additions") to `results`,
 /// the mutants tried in [`draw_order`] with what each came to:
 /// - `sites == 0` → passes, detail `not measured: …`;
+/// - no tried mutant counted because the person ruled out every one that
+///   changed the code → refused: nothing shows what the test program catches;
 /// - no tried mutant counted, some compiled to the original's code → passes,
 ///   `not measured: …`;
 /// - sites exist but no sampled mutant compiled → `Err` (a HARNESS failure —
@@ -704,10 +706,12 @@ pub fn evaluate_mutation(
             stats,
             Check {
                 name: "mutation".into(),
-                passed: true,
+                passed: false,
                 detail: format!(
-                    "not measured: no planted bug is left to count, {ruled_out} {} ruled out by \
-                     you as changing nothing a test can see ({})",
+                    "no planted bug is left to count: {ruled_out} {} ruled out by you as changing \
+                     nothing a test can see, and no other changed the code, so nothing shows that \
+                     this test program can catch a bug ({}); take {} back, or ask for a stronger \
+                     test program",
                     plural(ruled_out, "was", "were"),
                     tried_words(&Tried {
                         sites,
@@ -716,7 +720,8 @@ pub fn evaluate_mutation(
                         not_built: sampled.saturating_sub(equivalent).saturating_sub(ruled_out),
                         ruled_out,
                         counted: 0,
-                    })
+                    }),
+                    plural(ruled_out, "it", "one")
                 ),
             },
         ));
@@ -849,26 +854,12 @@ pub fn evaluate_mutation(
 const MISSED_LEAD: &str = "; missed: ";
 
 /// A planted-bug check's stored line without its short list of missed bugs,
-/// for a place that lists them all under it ([`missed_list`]).
+/// for a place that lists them all under it, from the stored bugs
+/// ([`MutationStats::all_missed`]).
 pub fn without_missed(detail: &str) -> &str {
     detail
         .split_once(MISSED_LEAD)
         .map_or(detail, |(before, _)| before)
-}
-
-/// Every planted bug the test program missed, one line each, where it was
-/// and what it changed (`line 214 in f: the number 8 made 9`), by file and
-/// line, from the stored bugs: the whole list a person reads. A refusal's
-/// own line, which is also quoted to a model within a size, names at most
-/// [`MISSED_DESCRIBED`]. The file is named when the bugs sit in more than
-/// one.
-pub fn missed_list(stats: &MutationStats) -> Vec<String> {
-    let missed = stats.all_missed();
-    let with_file = missed.iter().any(|s| s.file != missed[0].file);
-    missed
-        .iter()
-        .map(|s| format!("{}: {}", s.place_words(with_file), s.change_words()))
-        .collect()
 }
 
 /// `; 3 more were ruled out by you as changing nothing a test can see`;
@@ -1116,7 +1107,10 @@ impl DriverValidation {
         }
     }
 
-    /// Whether this record is green AND [`Self::is_fresh`].
+    /// Whether this record is green AND [`Self::is_fresh`]. Whoever lets a
+    /// test program count asks [`crate::ruled_out::leaning`] too: a record
+    /// made while planted bugs were ruled out rests on those decisions,
+    /// which these digests do not hold.
     pub fn is_fresh_green(
         &self,
         unit_source: &str,
@@ -2007,7 +2001,11 @@ mod tests {
         };
         let (stats, c) = evaluate_mutation(40, &r, &[own], &sym, &POLICY, &none()).unwrap();
         assert!(c.detail.ends_with("; and 5 more"), "{}", c.detail);
-        let all = missed_list(&stats);
+        let all: Vec<String> = stats
+            .all_missed()
+            .iter()
+            .map(|s| format!("{}: {}", s.place_words(false), s.change_words()))
+            .collect();
         assert_eq!(all.len(), 13, "{all:?}");
         assert_eq!(all[0], "line 1 in f: the number 1 made 2");
         assert!(all.contains(&"line 5 in w: `+` made `-`".to_string()));
@@ -2018,7 +2016,6 @@ mod tests {
         );
         assert!(without_missed(&c.detail).ends_with("its places tried: 3 missed)"));
         assert_eq!(without_missed("caught 1 of 1"), "caught 1 of 1");
-        assert!(missed_list(&MutationStats::default()).is_empty());
     }
 
     /// A bug ruled out and missed is not counted, kept with its reason, and
@@ -2077,19 +2074,20 @@ mod tests {
             "{}",
             c.detail
         );
-        // Nothing left to count: not measured, and the line says whose
-        // decision that was.
+        // Nothing left to count shows nothing: refused, with the way out.
         let all = vec![
             (fill, MutantOutcome::RuledOut),
             (m("f", 1, "arith"), MutantOutcome::Equivalent),
         ];
         let (_, c) = evaluate_mutation(2, &all, &[], &sym, &POLICY, &rulings).unwrap();
-        assert!(c.passed);
+        assert!(!c.passed);
         assert_eq!(
             c.detail,
-            "not measured: no planted bug is left to count, 1 was ruled out by you as changing \
-             nothing a test can see (2 places a bug could go, 2 tried: 1 compiled to the same \
-             code as the original (thrown out), 1 ruled out by you, 0 counted)"
+            "no planted bug is left to count: 1 was ruled out by you as changing nothing a test \
+             can see, and no other changed the code, so nothing shows that this test program can \
+             catch a bug (2 places a bug could go, 2 tried: 1 compiled to the same code as the \
+             original (thrown out), 1 ruled out by you, 0 counted); take it back, or ask for a \
+             stronger test program"
         );
     }
 

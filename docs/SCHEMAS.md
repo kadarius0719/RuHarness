@@ -1711,8 +1711,8 @@ bugs: <the check's detail>`, or, when the record has 0 sites, `gen-driver: no bu
 planted in <unit>'s C, so this test program's strength was not measured`. After a refusal,
 the same `planted bugs:` line follows the list of failed checks, without its `; missed: …`
 part, and under it every missed bug is on a line of its own (`gen-driver: missed (10):`, then
-`  1. line 214 in f: the number 8 made 9`), rendered from the stored bugs
-(`harness_core::driver::missed_list`). The stored detail keeps the short form, at most 8: it is
+`  1. 03a0e117  line 214 in f: the number 8 made 9`), rendered from the stored bugs by the same
+function as `--missed`'s list, without the lines of C. The stored detail keeps the short form, at most 8: it is
 also quoted to a model within 1,024 bytes.
 
 **Bugs the person ruled out** (2026-12-21). A bug can change the code and nothing any test
@@ -1727,8 +1727,29 @@ ruled out by you as changing nothing a test can see — 279 places a bug could g
 compiled to the same code as the original (thrown out), 3 ruled out by you, 24 counted; the
 rule asks at least 15 (600 in 1000, without the 3 you ruled out)`; a function's own draw says
 its own (`(18 of its 41 places tried: 1 ruled out by you, 17 missed)`). When every bug that
-changed the code was ruled out: passes, `not measured: no planted bug is left to count, …`.
+changed the code was ruled out, the check is refused: `no planted bug is left to count: 2 were
+ruled out by you as changing nothing a test can see, and no other changed the code, so nothing
+shows that this test program can catch a bug (…); take one back, or ask for a stronger test
+program`. (`not measured: …` stays a pass for the two cases it always named.)
 With no decision on file, every record and every line is what it was.
+
+**A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The
+bugs a record left out are the ones in its `ruled_out` lists (the main draw's and each
+function's own); it counts only while every one of those keys is still ruled out: the key's last
+line is a `rule-out`, with `source` the record's own `inputs.unit_source`. One the test program
+caught (`ruled_out_but_caught`) took nothing out of the count, so taking it back changes
+nothing. When one no longer stands (or the decisions cannot be read), the test program is out of
+date, as if it had not been checked: `migrate` and `promote` refuse, `harness run` and the
+cockpit read it as out of date, `bench` as `stale`, and `state status` adds
+`test-program=out-of-date(its measure rests on a planted bug you ruled out and then took back
+(line 243 in f: the number 21 made 22); <what to do>)` (the report's `test_program_leaning`:
+`why`, `way_out`, `not_passed_since`; omitted otherwise). What to do: `--measure-again`, or,
+when `driver-measure.json` holds a red measure of the same inputs (`not_passed_since`), a
+stronger test program. `harness run` asks for that one itself for a piece still C; it leaves the
+piece out as needing attention first when its Rust is accepted, when a green try waits, or while
+only a measure is missing. Ruled out again, the record counts again with no new measure: the
+same bugs of the same C are left out, so a measure would find the same. A record that left no
+bug out never reads the decisions.
 
 ### driver-measure.json (2026-12-21)
 
@@ -1737,8 +1758,9 @@ red, in the shape of `driver-validation.json` (its `inputs` say whether it still
 piece's C, test program and callees: `DriverValidation::is_fresh`). Written by every measure of
 the program in place: a promotion (a first one too) and `--measure-again`, `--rule-out`,
 `--take-back`. `driver-validation.json` stays the record that counts, by the same rule as ever:
-a green measure replaces it, a red one leaves it. Nothing but `--missed`, `--rule-out` and
-`--take-back` reads this file; they read it when it is fresh, else the record.
+a green measure replaces it, a red one leaves it. Only `--missed`, `--rule-out` and
+`--take-back` read a measure from it, when it is fresh (else from the record); and the words of
+a record that rests on a decision taken back look whether it is red.
 
 ### ruled-out.jsonl (2026-12-21)
 
@@ -1859,13 +1881,12 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   for one. This is how a record measured before 2026-12-19 is measured again, piece by
   piece, when the user asks: such a record never reads out of date for it. Since 2026-12-21
   the measure is kept in `driver-measure.json` either way; a red one lists every missed bug,
-  names `--missed`, and says when the record that still counts left out bugs the person has
-  taken back since.
+  names `--missed`, and says whether the earlier record still counts.
 - `harness gen-driver <UNIT> --missed [--target] [--tool]` (2026-12-21) — runs nothing, asks no
   model, writes nothing: the newest measure's missed bugs, all of them, numbered, each with a
   short key (8 characters, more when two of the list start the same), its place, its change and
   its line of C (at most 120 characters, other bytes escaped; two bugs of one line that read
-  the same also say their column); then the bugs ruled out with their day and reason, those
+  the same also say their column; a refusal lists the same without the C); then the bugs ruled out with their day and reason, those
   this test program catches, and the lapsed ones; then one line that says what to do next.
   Exit 0.
 - `harness gen-driver <UNIT> --rule-out <KEY> --because "<REASON>" [--target] [--tool]

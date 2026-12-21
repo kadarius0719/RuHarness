@@ -436,7 +436,12 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
                     failed.join(", ")
                 ));
             }
-            for line in planted_lines(&v, true) {
+            for line in crate::missed::refusal_lines(
+                &ctx.root,
+                unit,
+                &v,
+                &harness_core::ruled_out::load(&ledger, &unit_id)?,
+            ) {
                 out(line);
             }
         }
@@ -623,48 +628,47 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     }
     v.store(&ledger.driver_measure_path(unit_id))?;
     out(format!("gen-driver: {}", stopped_words(&v)));
-    for line in planted_lines(&v, true) {
+    for line in crate::missed::refusal_lines(
+        &ctx.root,
+        unit,
+        &v,
+        &harness_core::ruled_out::load(ledger, unit_id)?,
+    ) {
         out(line);
     }
-    if v.mutation
-        .as_ref()
-        .is_some_and(|m| !m.all_missed().is_empty())
-    {
-        out(format!(
-            "gen-driver: `{}` shows each with its line of C, and how to rule out one that no \
-             test could see",
-            crate::hint(ctx, &format!("gen-driver {unit_id} --missed"))
-        ));
+    if let Some(m) = &v.mutation {
+        let missed = crate::hint(ctx, &format!("gen-driver {unit_id} --missed"));
+        if !m.all_missed().is_empty() {
+            out(format!(
+                "gen-driver: `{missed}` shows each with its line of C, and how to rule out one \
+                 that no test could see"
+            ));
+        } else if !m.all_ruled_out().is_empty() {
+            out(format!(
+                "gen-driver: `{missed}` lists your decisions, and `{}` undoes one",
+                crate::hint(ctx, &format!("gen-driver {unit_id} --take-back <key>"))
+            ));
+        }
     }
-    out(kept_record_line(&crate::model_hint(
-        ctx,
-        &format!("gen-driver {unit_id} --promote"),
-    )));
-    // The record that still counts may lean on a decision taken back since.
+    let ask = crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"));
+    // The record made before counts only while the decisions it rests on
+    // stand.
     let kept = DriverValidation::load(&validation_path)?;
-    let standing = harness_core::ruled_out::standing(
-        &harness_core::ruled_out::load(ledger, unit_id)?,
-        &piece.unit_source,
+    out(
+        match harness_core::ruled_out::leaning(ledger, unit_id, &kept, ctx.tool.as_deref()) {
+            Some(l) => leaning_record_line(&l.why, &ask),
+            None => kept_record_line(&ask),
+        },
     );
-    let taken_back = kept.mutation.as_ref().map_or(0, |m| {
-        m.all_ruled_out()
-            .iter()
-            .filter(|r| !standing.contains_key(&r.bug.key))
-            .count()
-    });
-    if taken_back > 0 {
-        out(leans_on_line(taken_back));
-    }
     Ok(EXIT_ORACLE_RED)
 }
 
-/// What is said when the record that still counts left out planted bugs the
-/// person no longer rules out.
-fn leans_on_line(taken_back: usize) -> String {
+/// [`kept_record_line`] for a record that rests on a planted bug no longer
+/// ruled out (`why`): it is kept, and does not count.
+fn leaning_record_line(why: &str, ask: &str) -> String {
     format!(
-        "gen-driver: that earlier record left out {taken_back} planted {} you ruled out then and \
-         have taken back since",
-        if taken_back == 1 { "bug" } else { "bugs" }
+        "gen-driver: its earlier record no longer counts: {why}; `{ask}` asks for a stronger \
+         test program"
     )
 }
 
@@ -732,30 +736,16 @@ fn planted_line(validation: &DriverValidation) -> Option<String> {
     ))
 }
 
-/// [`planted_line`] for a check whose missed bugs are said in full: the
-/// check's own line without the few it names (it is also quoted to a model,
-/// within a size, so it stops at eight), then, with `list`, every missed bug
-/// on a line of its own, from the stored bugs. A record that did not keep
+/// [`planted_line`] for a check whose missed bugs are listed in full under
+/// it: without the few the check's own line names (it is also quoted to a
+/// model, within a size, so it stops at eight). A record that did not keep
 /// what each bug changed gives the check's own line as it is.
-pub(crate) fn planted_lines(validation: &DriverValidation, list: bool) -> Vec<String> {
-    let Some(line) = planted_line(validation) else {
-        return Vec::new();
-    };
-    let missed = match &validation.mutation {
-        Some(m) if m.changes_kept() => harness_core::driver::missed_list(m),
-        _ => return vec![line],
-    };
-    let mut lines = vec![harness_core::driver::without_missed(&line).to_string()];
-    if list && !missed.is_empty() {
-        lines.push(format!("gen-driver: missed ({}):", missed.len()));
-        lines.extend(
-            missed
-                .iter()
-                .enumerate()
-                .map(|(i, m)| format!("{:>3}. {m}", i + 1)),
-        );
-    }
-    lines
+pub(crate) fn planted_head(validation: &DriverValidation) -> Option<String> {
+    let line = planted_line(validation)?;
+    Some(match &validation.mutation {
+        Some(m) if m.changes_kept() => harness_core::driver::without_missed(&line).to_string(),
+        _ => line,
+    })
 }
 
 /// [`strength_line`]'s words for a piece whose C has no place a bug could

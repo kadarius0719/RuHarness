@@ -10,8 +10,12 @@
 //! `units/<piece>/ruled-out.jsonl` is only ever added to. For one planted
 //! bug the last line wins, and a line made for other C counts for nothing:
 //! a bug's key is built on a byte offset, which means nothing on other text.
+//!
+//! A record of a test program made while bugs were ruled out rests on those
+//! decisions: it counts only while each of them stands ([`leaning`]).
 
 use crate::attempts::{note_problem, MAX_HUMAN_NOTE_BYTES};
+use crate::driver::{DriverValidation, Survivor};
 use crate::error::Error;
 use crate::ledger::Ledger;
 use serde::{Deserialize, Serialize};
@@ -210,6 +214,132 @@ pub fn append(ledger: &Ledger, unit: &str, ruling: &Ruling) -> Result<(), Error>
     crate::ledger::write_atomic(&path, text.as_bytes())
 }
 
+/// Why the record of a test program does not count, though it is green and
+/// of today's C and test program: a planted bug it left out of the count is
+/// no longer ruled out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Leaning {
+    /// `its measure rests on a planted bug you ruled out and then took back
+    /// (line 243 in f: the number 21 made 22)`.
+    pub why: String,
+    /// What to do about it, with the commands.
+    pub way_out: String,
+    /// The test program was measured again since (`driver-measure.json` is
+    /// of the same C, test program and callees) and did not pass: only a
+    /// stronger test program, or the decision made again, helps.
+    pub not_passed_since: bool,
+}
+
+impl Leaning {
+    /// Why and what to do, in one sentence.
+    pub fn words(&self) -> String {
+        format!("{}; {}", self.why, self.way_out)
+    }
+}
+
+/// Whether `record`, a check of `unit`'s test program, rests on a decision
+/// that no longer stands: `None` while every bug it left out of the count
+/// (ruled out and missed, [`crate::driver::MutationStats::all_ruled_out`])
+/// is still ruled out, by the last line for its key and on the C the record
+/// was made on. One it caught mattered to nothing, so it is not asked
+/// about. A record that left none out is never asked, and no file is read
+/// for it. A bug ruled out again, for whatever reason, makes the record
+/// count again: the same bugs of the same C are left out, so a new measure
+/// would find what this one did.
+///
+/// Decisions that cannot be read do not stand: the words say so.
+pub fn leaning(
+    ledger: &Ledger,
+    unit: &str,
+    record: &DriverValidation,
+    tool: Option<&str>,
+) -> Option<Leaning> {
+    let left_out = record.mutation.as_ref()?.all_ruled_out();
+    if left_out.is_empty() {
+        return None;
+    }
+    let cmd =
+        |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {unit} {flag}"), tool);
+    let rulings = match load(ledger, unit) {
+        Ok(rulings) => rulings,
+        Err(e) => {
+            return Some(Leaning {
+                why: format!(
+                    "its measure rests on planted bugs you ruled out, and those decisions cannot \
+                     be read: {}",
+                    crate::text::safe_line(&e.to_string())
+                ),
+                way_out: format!("mend that file, then `{}`", cmd("--missed")),
+                not_passed_since: false,
+            })
+        }
+    };
+    let stand = standing(&rulings, &record.inputs.unit_source);
+    let mut gone: Vec<&Survivor> = left_out
+        .iter()
+        .map(|r| &r.bug)
+        .filter(|bug| !stand.contains_key(&bug.key))
+        .collect();
+    gone.dedup_by(|a, b| a.key == b.key);
+    let first = *gone.first()?;
+    let taken_back = gone.iter().all(|bug| {
+        rulings
+            .iter()
+            .any(|r| r.key == bug.key && r.action == Action::TakeBack)
+    });
+    let what = match (gone.len(), taken_back) {
+        (1, true) => "a planted bug you ruled out and then took back".to_string(),
+        (1, false) => "a planted bug that is no longer ruled out".to_string(),
+        (n, true) => format!("{n} planted bugs you ruled out and then took back"),
+        (n, false) => format!("{n} planted bugs that are no longer ruled out"),
+    };
+    let place = format!("{}: {}", first.place_words(false), first.change_words());
+    let more = match gone.len() - 1 {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    let not_passed_since =
+        DriverValidation::load(&ledger.driver_measure_path(unit)).is_ok_and(|newest| {
+            !newest.green
+                && newest.inputs.unit_source == record.inputs.unit_source
+                && newest.inputs.driver == record.inputs.driver
+                && newest.inputs.dependencies == record.inputs.dependencies
+        });
+    Some(Leaning {
+        why: format!("its measure rests on {what} ({place}{more})"),
+        way_out: if not_passed_since {
+            format!(
+                "measured again since, it did not pass: `{}` shows what it misses, and `{}` asks \
+                 for a stronger test program",
+                cmd("--missed"),
+                cmd("--promote")
+            )
+        } else {
+            format!("measure it again: `{}`", cmd("--measure-again"))
+        },
+        not_passed_since,
+    })
+}
+
+/// [`leaning`] of the test program `unit` has in place, for a place that
+/// says what a piece needs: `None` too when its record is missing, red, or
+/// of other C (`unit_source`, the hash of today's) or another test program,
+/// which is said first and in other words.
+pub fn leaning_in_place(
+    ctx: &crate::TargetContext,
+    ledger: &Ledger,
+    unit: &crate::Unit,
+    unit_source: &str,
+) -> Option<Leaning> {
+    let record = DriverValidation::load(&ledger.driver_validation_path(&unit.id)).ok()?;
+    if !record.green || record.inputs.unit_source != unit_source {
+        return None;
+    }
+    let leaning = leaning(ledger, &unit.id, &record, ctx.tool.as_deref())?;
+    let driver = ctx.root.join(unit.oracle_param_str("driver")?);
+    (crate::hash::file_hash(&driver).ok()? == record.inputs.driver).then_some(leaning)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +453,104 @@ mod tests {
             append(&ledger, "u-a", &ruling('b', C_NOW, Action::TakeBack, None)).unwrap_err();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
+    }
+
+    /// A green record that left `out` out of the count and caught `caught`,
+    /// though it was ruled out.
+    fn record(out: &[&Ruling], caught: &[&Ruling]) -> DriverValidation {
+        let bugs = |rulings: &[&Ruling]| {
+            rulings
+                .iter()
+                .map(|r| crate::driver::RuledOutBug {
+                    bug: r.bug(),
+                    reason: "why".into(),
+                })
+                .collect::<Vec<_>>()
+        };
+        DriverValidation::new(
+            "u-a",
+            crate::driver::DriverValidationInputs {
+                unit_source: C_NOW.into(),
+                driver: "blake3:d".into(),
+                toolchain: Vec::new(),
+                dependencies: Vec::new(),
+            },
+            crate::config::DriverPolicy {
+                max_mutants: 24,
+                min_kill_permille: 600,
+            },
+            vec![crate::verdict::Check {
+                name: "mutation".into(),
+                passed: true,
+                detail: "caught 15 of 24".into(),
+            }],
+            Some(crate::driver::MutationStats {
+                ruled_out: bugs(out),
+                ruled_out_but_caught: bugs(caught),
+                ..crate::driver::MutationStats::default()
+            }),
+        )
+    }
+
+    /// A record counts while every bug it left out is still ruled out on
+    /// the same C, and again when it is ruled out again; one it caught, and
+    /// a record that left none out, are never asked about.
+    #[test]
+    fn a_record_counts_only_while_the_decisions_it_rests_on_stand() {
+        let (_tmp, ledger) = ledger("leaning");
+        let rule = |key, source, action| {
+            let r = ruling(key, source, action, Some("why"));
+            append(&ledger, "u-a", &r).unwrap();
+            r
+        };
+        let a = rule('a', C_NOW, Action::RuleOut);
+        let b = rule('b', C_NOW, Action::RuleOut);
+        let c = rule('c', C_NOW, Action::RuleOut);
+        let v = record(&[&a, &b], &[&c]);
+        let lean = |v: &DriverValidation| leaning(&ledger, "u-a", v, None);
+        assert_eq!(lean(&v), None);
+        rule('c', C_NOW, Action::TakeBack);
+        assert_eq!(lean(&v), None, "one it caught mattered to nothing");
+
+        rule('a', C_NOW, Action::TakeBack);
+        assert_eq!(
+            lean(&v).unwrap().words(),
+            "its measure rests on a planted bug you ruled out and then took back (line 241 in \
+             fill: the number 1 made 2); measure it again: `harness gen-driver u-a \
+             --measure-again`"
+        );
+        assert_eq!(lean(&record(&[&b], &[])), None, "not one it rests on");
+
+        // Measured again and red: the way out is not another measure.
+        let mut red = v.clone();
+        red.green = false;
+        red.store(&ledger.driver_measure_path("u-a")).unwrap();
+        let l = lean(&v).unwrap();
+        assert!(l.not_passed_since);
+        assert!(l.way_out.contains("it did not pass") && l.way_out.contains("--promote`"));
+
+        rule('a', C_NOW, Action::RuleOut);
+        assert_eq!(lean(&v), None, "ruled out again: it counts again");
+
+        // Ruled out on other C only: it does not stand on this one.
+        rule('a', C_OLD, Action::RuleOut);
+        rule('b', C_NOW, Action::TakeBack);
+        let why = lean(&v).unwrap().why;
+        assert!(
+            why.starts_with("its measure rests on 2 planted bugs that are no longer ruled out (")
+                && why.ends_with(", and 1 more)"),
+            "{why}"
+        );
+
+        // A file that cannot be read holds no decision up, and says so; a
+        // record that rests on none does not read it.
+        std::fs::write(ledger.ruled_out_path("u-a"), "{}\n").unwrap();
+        let why = lean(&v).unwrap().why;
+        assert!(
+            why.contains("cannot be read") && why.contains("line 1"),
+            "{why}"
+        );
+        assert_eq!(lean(&record(&[], &[&c])), None);
     }
 
     /// The writer holds a decision to the reader's rules.

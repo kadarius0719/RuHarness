@@ -204,20 +204,23 @@ fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String
         .collect()
 }
 
-/// What a taken piece will go through, for `--list`.
-fn list_words(t: &Taken) -> String {
+/// What a taken piece will go through, for `--list`. `why`: why its test
+/// program in place is out of date, when a planted bug no longer ruled out
+/// is the reason.
+fn list_words(t: &Taken, why: Option<&str>) -> String {
     let what = match t.step {
-        Step::TestProgram { again: true, .. } => {
-            "a new test program (the one in place is out of date), then its Rust"
-        }
-        Step::TestProgram { .. } => "its test program, then its Rust",
-        Step::Rust { .. } => "its Rust",
-        Step::Start { .. } => "its Rust, judged as the whole program",
+        Step::TestProgram { again: true, .. } => format!(
+            "a new test program (the one in place is out of date{}), then its Rust",
+            why.map(|w| format!(": {w}")).unwrap_or_default()
+        ),
+        Step::TestProgram { .. } => "its test program, then its Rust".into(),
+        Step::Rust { .. } => "its Rust".into(),
+        Step::Start { .. } => "its Rust, judged as the whole program".into(),
     };
     if t.waiting {
         format!("{what} (a try waits for its answer)")
     } else {
-        what.to_string()
+        what
     }
 }
 
@@ -248,7 +251,20 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 who(&ctx, &args)
             ));
             for (i, t) in rp.taken.iter().enumerate() {
-                out(format!("run:   {}. {} — {}", i + 1, t.id, list_words(t)));
+                let unit = plan.unit(&t.id)?;
+                let leaning = harness_core::ruled_out::leaning_in_place(
+                    &ctx,
+                    &ledger,
+                    unit,
+                    &unit.source_hash,
+                );
+                let why = leaning.as_ref().map(|l| l.why.as_str());
+                out(format!(
+                    "run:   {}. {} — {}",
+                    i + 1,
+                    t.id,
+                    list_words(t, why)
+                ));
             }
         }
         for line in left_out_lines(&ctx, &rp.left_out) {

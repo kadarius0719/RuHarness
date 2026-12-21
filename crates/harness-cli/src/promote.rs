@@ -75,6 +75,14 @@ pub(crate) fn migrate_preconditions(
     {
         let state = crate::bench::driver_state(ctx, facts, unit)?;
         if state != "validated" {
+            if let Some(l) = harness_core::ruled_out::leaning_in_place(ctx, ledger, unit, &current)
+            {
+                return Err(Error::Stale {
+                    subject: format!("the test program of `{}`", unit.id),
+                    hint: format!("{}; do that before {what}", l.words()),
+                }
+                .into());
+            }
             return Err(Error::Stale {
                 subject: format!("unit `{}`", unit.id),
                 hint: format!(

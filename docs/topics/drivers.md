@@ -63,7 +63,7 @@ harness gen-driver u-dibio --rule-out 0091eaab --because "a filler at the end of
 
 The test program is measured again at once. The bug no longer counts, and another is planted in its place while there are places left, so that there are still 24 to judge by. The result always says what you left out: `caught 16 of 24 planted bugs; 2 more were ruled out by you as changing nothing a test can see`.
 
-**3. Changed your mind?** `harness gen-driver u-dibio --take-back 0091eaab` counts it again, and measures again.
+**3. Changed your mind?** `harness gen-driver u-dibio --take-back 0091eaab` counts it again, and measures again. If the test program only passed because that bug was left out, its pass stops counting: the piece's test program then reads as out of date, with the reason, until you measure it again or make a stronger one. And you cannot rule everything out: when no planted bug is left to count, the test program is refused, since nothing shows that it can catch one.
 
 If you are not sure, leave the bug in the count: a bug ruled out by mistake hides a real hole in the test program. Three things look after you. If a later test program does catch a bug you ruled out, it counts as caught, and the result says so. If the C of the piece changes, your decisions about it lapse, and `--missed` lists them as lapsed. And every decision stays in the piece's folder, in `ruled-out.jsonl`, also after you took it back.
 

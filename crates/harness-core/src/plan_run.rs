@@ -339,8 +339,10 @@ pub enum TestProgramState {
     /// green validation of today's C and driver, or one written by hand (no
     /// validation record and no generation attempts — `migrate`'s own rule).
     Ready,
-    /// A generated driver whose validation is missing, red or of other
-    /// inputs: `migrate` refuses it until it is made again.
+    /// A generated driver whose validation is missing, red, of other
+    /// inputs, or resting on a planted bug no longer ruled out
+    /// ([`crate::ruled_out::leaning`]): `migrate` refuses it until it is
+    /// made or measured again.
     OutOfDate,
 }
 
@@ -375,7 +377,10 @@ pub fn test_program_state(
         return TestProgramState::Ready;
     }
     match validation {
-        Some(v) if v.is_fresh_green(unit_source, driver, dependencies, streams) => {
+        Some(v)
+            if v.is_fresh_green(unit_source, driver, dependencies, streams)
+                && crate::ruled_out::leaning(ledger, &unit.id, v, None).is_none() =>
+        {
             TestProgramState::Ready
         }
         _ => TestProgramState::OutOfDate,
@@ -474,6 +479,19 @@ fn now_of(
         )));
     }
     let present = r.verdict.state == VerdictState::Present;
+    // What its Rust was judged by comes before the judgement: Rust accepted
+    // on the word of a test program whose measure no longer stands. A
+    // measure nobody made again yet is made first too: it needs no model.
+    // Measured again and red, a piece still C goes on below, and its next
+    // step is a new test program.
+    let done = matches!(st, "verified" | "merged");
+    let leaning = r.test_program_leaning.as_ref();
+    let measure_first = |l: &crate::ruled_out::Leaning| {
+        Now::NeedsAttention(format!("its test program is out of date: {}", l.words()))
+    };
+    if let Some(l) = leaning.filter(|l| done || !l.not_passed_since) {
+        return Ok(measure_first(l));
+    }
     if present && r.made_elsewhere {
         return Ok(Now::NeedsAttention(format!(
             "its last check was made on another computer: {} makes it here",
@@ -495,7 +513,6 @@ fn now_of(
             ));
         }
     }
-    let done = matches!(st, "verified" | "merged");
     if present && !r.verdict.stale.is_empty() {
         if done
             && r.verdict.green == Some(true)
@@ -601,6 +618,11 @@ fn now_of(
     }
     if r.no_test_possible && test_program == TestProgramState::None && green.is_none() {
         return Ok(Now::StaysC);
+    }
+    // A green try judged by such a test program cannot be accepted, and a
+    // new test program would throw it away: the person says which.
+    if let Some(l) = leaning.filter(|_| green.is_some()) {
+        return Ok(measure_first(l));
     }
     if let Some(a) = green {
         return Ok(Now::GreenWaits(a.id.clone()));

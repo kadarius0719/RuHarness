@@ -219,6 +219,12 @@ pub struct UnitReport {
     /// `stale` or `contradiction`; false for every other piece.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_program_before_streams: bool,
+    /// The recorded check of its test program in place rests on a planted
+    /// bug the person no longer rules out, so it does not count
+    /// ([`crate::ruled_out::leaning`]): why, and the way out. A marker as
+    /// the one above; omitted for every other piece.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_program_leaning: Option<crate::ruled_out::Leaning>,
 }
 
 /// What the line says of a piece whose test program was made before a
@@ -538,6 +544,10 @@ impl UnitReport {
             format!("{desc} {TEST_PROGRAM_BEFORE_STREAMS_WORDS}")
         } else {
             desc
+        };
+        let desc = match &self.test_program_leaning {
+            Some(l) => format!("{desc} test-program=out-of-date({})", l.words()),
+            None => desc,
         };
         let accepted = matches!(self.status.as_str(), "verified" | "merged");
         let main = if self.holds_main && !accepted {
@@ -865,6 +875,7 @@ fn compute(
         // is out of date first.
         no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
+        test_program_leaning: crate::ruled_out::leaning_in_place(ctx, ledger, unit, &source_now),
     })
 }
 
@@ -1439,6 +1450,7 @@ mod tests {
             holds_main: false,
             no_test_possible: false,
             test_program_before_streams: false,
+            test_program_leaning: None,
         }
     }
 
