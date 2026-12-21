@@ -136,7 +136,8 @@ pub struct Unit {
     pub built_calls: Vec<String>,
     /// The unit ids of the other pieces of the call circle this unit was cut
     /// from: their files call each other in a circle, too large together
-    /// for one question ([`crate::planner::compute_units_in`]). For the
+    /// for one question when it was cut
+    /// ([`crate::planner::compute_units_in`]). For the
     /// person reading the plan: it orders nothing and links nothing (the
     /// calls between them are in `depends_on` and `needs`). Sorted; absent
     /// when empty.
@@ -601,16 +602,30 @@ pub struct ComputedUnit {
     pub source_hash: String,
 }
 
-/// A call circle too large for one question, as one of the clusters cut from
-/// it knows it ([`crate::planner::compute_units_in`]).
+/// A call circle that is several units, as one of the clusters cut from it
+/// knows it ([`crate::planner::compute_units_in`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutCircle {
     /// Unit ids of the other clusters cut from it, sorted.
     pub with: Vec<String>,
-    /// What its files hold together, in bytes.
-    pub bytes: u64,
-    /// The size it had to stay within (`[plan] cut_cycles_above_bytes`).
-    pub limit: u64,
+    /// Why it is not one unit.
+    pub why: CutReason,
+}
+
+/// Why a call circle is not one unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutReason {
+    /// Its files are too large together for one question.
+    TooLarge {
+        /// What they hold, in bytes.
+        bytes: u64,
+        /// The size they had to stay within (`[plan]
+        /// cut_cycles_above_bytes`).
+        limit: u64,
+    },
+    /// The limit would leave it one unit, but the plan already holds its
+    /// files in several, and making them one would lose all but one.
+    AlreadyApart,
 }
 
 fn str_array(values: &[String]) -> toml_edit::Value {
@@ -689,7 +704,9 @@ fn str_in<'t>(t: &'t toml_edit::Table, key: &str) -> &'t str {
 }
 
 /// Say, one line each, which call circles this plan cuts apart that the
-/// plan before did not, and drop from `units` every pending piece such a cut
+/// plan before did not, and which it keeps apart though the limit would not
+/// cut them (every time: nothing in the plan says it was told before). Drop
+/// from `units` every pending piece such a cut
 /// replaces: its files are the new pieces' now, and blocking it as if they
 /// were gone would leave the person a piece nothing can ever move. A piece
 /// no longer computed that names a dropped one (as a dependency) is given
@@ -717,18 +734,55 @@ fn cut_circles(
                 .iter()
                 .any(|t| str_in(t, "id") == c.id && list_in(t, "cut_with") == with)
         });
-        if known {
-            continue;
-        }
         let ids: Vec<&str> = circle.iter().map(|c| c.id.as_str()).collect();
-        changes.push(format!(
-            "units {}: cut apart. Their files call each other in a circle and hold {} bytes \
-             together, more than one question can carry (the limit is {}; [plan] \
-             cut_cycles_above_bytes in harness.toml changes it)",
-            ids.join(", "),
-            crate::inputs_check::thousands(cut.bytes),
-            crate::inputs_check::thousands(cut.limit)
-        ));
+        let ids = ids.join(", ");
+        // A unit set aside when this circle was gone: the circle is back,
+        // and what is to be done to have the unit back is said.
+        let before: Vec<&str> = units
+            .iter()
+            .filter(|t| blocked_with(t, SET_ASIDE_NOTE))
+            .filter(|t| {
+                let files = list_in(t, "files");
+                files.len() > 1
+                    && files
+                        .iter()
+                        .all(|f| circle.iter().any(|c| c.files.contains(f)))
+            })
+            .map(|t| str_in(t, "id"))
+            .collect();
+        let before = before.join(", ");
+        match cut.why {
+            CutReason::TooLarge { .. } if known => {}
+            CutReason::TooLarge { bytes, limit } => {
+                let back = if before.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ". {before}, set aside when they no longer did, stays set aside; delete \
+                         {ids} from plan.toml to have it back as one piece"
+                    )
+                };
+                changes.push(format!(
+                    "units {ids}: cut apart. Their files call each other in a circle and hold {} \
+                     bytes together, more than one question can carry (the limit is {}; [plan] \
+                     cut_cycles_above_bytes in harness.toml changes it){back}",
+                    crate::inputs_check::thousands(bytes),
+                    crate::inputs_check::thousands(limit)
+                ));
+            }
+            CutReason::AlreadyApart => {
+                let back = if before.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({before}, set aside before, is then that piece again)")
+                };
+                changes.push(format!(
+                    "units {ids}: kept apart. Their files call each other in a circle and would \
+                     be one piece under the present limit, but the plan already holds them apart; \
+                     delete those units from plan.toml to plan them as one{back}"
+                ));
+            }
+        }
     }
     let mut at = 0;
     while let Some(t) = units.get(at) {
@@ -972,10 +1026,60 @@ fn link_names_field(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut V
 /// set itself; pass 1 reads it to know the block is the planner's to lift.
 const PLANNER_BLOCK_NOTE: &str = "planner: files no longer present in facts";
 
+/// Its twin, for a unit whose files are in the facts but belong to other
+/// units now: the call circle that made them one is gone.
+const SET_ASIDE_NOTE: &str = "planner: its files are other pieces now";
+
+/// Whether a unit is `blocked` with `note` in the comment beside it.
+fn blocked_with(t: &toml_edit::Table, note: &str) -> bool {
+    t.get("status").is_some_and(|v| {
+        v.as_str() == Some(UnitStatus::Blocked.as_str())
+            && v.as_value().is_some_and(|val| {
+                val.decor()
+                    .suffix()
+                    .and_then(|d| d.as_str())
+                    .is_some_and(|d| d.contains(note))
+            })
+    })
+}
+
+/// Why a unit no longer computed is set aside, when files of it are in
+/// `computed` all the same: the change line's words after its id. `None`
+/// when none is (its files are gone from the facts).
+fn set_aside_words(files: &[String], computed: &[ComputedUnit]) -> Option<String> {
+    let holders: Vec<&ComputedUnit> = computed
+        .iter()
+        .filter(|cu| cu.files.iter().any(|f| files.contains(f)))
+        .collect();
+    if holders.is_empty() {
+        return None;
+    }
+    let ids: Vec<&str> = holders.iter().map(|cu| cu.id.as_str()).collect();
+    let ids = ids.join(", ");
+    let held = |f: &String| holders.iter().any(|cu| cu.files.contains(f));
+    let why = if !files.iter().all(held) {
+        format!("Some of its files are no longer in the facts; the others are now in {ids}")
+    } else if holders.len() == 1 {
+        format!("Its files are now part of {ids}")
+    } else if holders.iter().all(|cu| cu.files.len() == 1) {
+        format!(
+            "Its files no longer call each other in a circle, so each is now a piece of its own: \
+             {ids}"
+        )
+    } else {
+        format!("Its files no longer all call each other in a circle, so they are now in {ids}")
+    };
+    Some(format!(
+        "set aside (blocked). {why}. The work done on it as one piece stays in its folder and no \
+         longer counts"
+    ))
+}
+
 /// Reconcile plan.toml with planner output (docs/SCHEMAS.md): keyed by unit
-/// id (or its files, for a renamed cluster: [`adopt_existing_ids`]); existing units keep `status`,
-/// comments, and every field the planner doesn't own; new units append as
-/// `pending`; units no longer computed are marked `blocked`, but for a
+/// id (or its files, for a renamed cluster: [`adopt_existing_ids`]);
+/// existing units keep `status`, comments, and every field the planner
+/// doesn't own; new units append as `pending`; units no longer computed are
+/// marked `blocked`, with why in a comment and in the change line, but for a
 /// pending one whose call circle was cut apart, which goes: the pieces cut
 /// from it replace it. Creates the file if absent. Returns a human-readable
 /// change summary.
@@ -1070,20 +1174,16 @@ pub fn reconcile_to_string(
                 // lz4 run of 2026-11-08: a scanner fix made xxhash's functions
                 // public again, and the piece would have stayed blocked for
                 // good.
-                let planner_blocked = t.get("status").is_some_and(|v| {
-                    v.as_str() == Some("blocked")
-                        && v.as_value().is_some_and(|val| {
-                            val.decor().suffix().is_some_and(|d| {
-                                d.as_str().is_some_and(|d| d.contains(PLANNER_BLOCK_NOTE))
-                            })
-                        })
-                });
-                if planner_blocked {
+                let back = if blocked_with(t, PLANNER_BLOCK_NOTE) {
+                    Some("its files are back in the facts")
+                } else if blocked_with(t, SET_ASIDE_NOTE) {
+                    Some("its files are one piece again")
+                } else {
+                    None
+                };
+                if let Some(why) = back {
                     t["status"] = toml_edit::value("pending");
-                    changes.push(format!(
-                        "unit {}: pending again (its files are back in the facts)",
-                        cu.id
-                    ));
+                    changes.push(format!("unit {}: pending again ({why})", cu.id));
                 }
                 let old_hash = t.get("source_hash").and_then(|v| v.as_str()).unwrap_or("");
                 if old_hash != cu.source_hash {
@@ -1140,14 +1240,20 @@ pub fn reconcile_to_string(
                 .to_string();
             let still = computed.iter().any(|cu| cu.id == id);
             if !still && t.get("status").and_then(|v| v.as_str()) != Some("blocked") {
+                let (note, words) = match set_aside_words(&list_in(t, "files"), computed) {
+                    Some(words) => (SET_ASIDE_NOTE, words),
+                    None => (
+                        PLANNER_BLOCK_NOTE,
+                        "blocked (files no longer in facts)".to_string(),
+                    ),
+                };
                 t["status"] = toml_edit::value("blocked");
                 if let Some(v) = t.get_mut("status") {
                     if let Some(item) = v.as_value_mut() {
-                        item.decor_mut()
-                            .set_suffix(format!(" # {PLANNER_BLOCK_NOTE}"));
+                        item.decor_mut().set_suffix(format!(" # {note}"));
                     }
                 }
-                changes.push(format!("unit {id}: blocked (files no longer in facts)"));
+                changes.push(format!("unit {id}: {words}"));
             }
         }
     }

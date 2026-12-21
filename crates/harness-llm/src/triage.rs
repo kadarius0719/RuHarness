@@ -286,11 +286,16 @@ pub(crate) fn encode_slice(slice: &str) -> Result<String, Error> {
 }
 
 /// The owning unit for a finding's file: the plan unit whose `files` list
-/// contains it (first in plan order), else the shared batch.
+/// contains it (first in plan order; one that is not `blocked` first, since
+/// a unit set aside may still list files that other units took over), else
+/// the shared batch.
 fn owning_unit(file: &str, plan: &Plan) -> String {
+    let holds = |u: &&harness_core::plan::Unit| u.files.iter().any(|f| f == file);
     plan.units
         .iter()
-        .find(|u| u.files.iter().any(|f| f == file))
+        .filter(|u| u.status != harness_core::plan::UnitStatus::Blocked)
+        .find(holds)
+        .or_else(|| plan.units.iter().find(holds))
         .map(|u| u.id.clone())
         .unwrap_or_else(|| SHARED_BATCH_KEY.to_string())
 }
@@ -1652,6 +1657,15 @@ files = ["src/unit.c"]
         .unwrap();
         assert_eq!(owning_unit("a.c", &plan), "u1");
         assert_eq!(owning_unit("shared.h", &plan), "shared");
+        // A unit set aside still lists the file another took over.
+        let plan = Plan::parse(
+            Path::new("plan.toml"),
+            "schema_version = 1\n\n[[unit]]\nid = \"u0\"\nstatus = \"blocked\"\nfiles = \
+             [\"a.c\", \"b.c\"]\n\n[[unit]]\nid = \"u1\"\nstatus = \"pending\"\nfiles = [\"a.c\"]\n",
+        )
+        .unwrap();
+        assert_eq!(owning_unit("a.c", &plan), "u1");
+        assert_eq!(owning_unit("b.c", &plan), "u0");
     }
 
     #[test]

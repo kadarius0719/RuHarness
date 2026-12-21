@@ -180,6 +180,35 @@ fn a_circle_over_the_limit_is_cut_and_the_plan_says_so() {
     );
     assert_eq!(std::fs::read_to_string(&plan_path).unwrap(), text);
 
+    // The limit raised, then taken away: the pieces stay as they are, and
+    // the plan says why and what would make them one.
+    for bytes in ["200000", "0"] {
+        limit(bytes);
+        let raised = ok(root, &["plan", "--target", "."]);
+        assert_eq!(
+            changes(&raised),
+            [
+                "units u-odd, u-even: kept apart. Their files call each other in a circle and \
+                 would be one piece under the present limit, but the plan already holds them \
+                 apart; delete those units from plan.toml to plan them as one"
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(&plan_path).unwrap(), text);
+    }
+    // What it says to do works, though `u-main` still names `u-even`.
+    let blocks: Vec<&str> = text.split("[[unit]]").collect();
+    let left: Vec<&str> = blocks
+        .iter()
+        .copied()
+        .filter(|b| !b.contains("id = \"u-odd\"") && !b.contains("id = \"u-even\""))
+        .collect();
+    assert_eq!(left.len() + 2, blocks.len());
+    common::write(&plan_path, &left.join("[[unit]]"));
+    let one = ok(root, &["plan", "--target", "."]);
+    assert_eq!(changes(&one), ["unit u-even-odd: added (pending)"]);
+    common::write(&plan_path, &text);
+    limit("10_000");
+
     // The old piece's folder is there, and nothing reads it as a piece.
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "kept\n");
     let status = ok(root, &["state", "status", "--target", "."]);

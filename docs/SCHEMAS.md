@@ -182,13 +182,20 @@ replaces = ["src/zopfli/katajainen.c"]
   vanished `blocked` (with a comment) rather than deleting them. It never touches
   `status` otherwise. One table is removed: a `pending` unit whose call circle is cut apart
   (below). A new piece takes an existing unit's id only when it has that very id or holds
-  every file of that unit; so when a unit in work is split because its files no longer call
-  each other in a circle, it is marked `blocked` and its files get new units.
+  every file of that unit; so when a unit is split because its files no longer call each other
+  in a circle, it is set aside: `blocked`, with the comment `planner: its files are other
+  pieces now` in place of `planner: files no longer present in facts`, and its files get new
+  units. The change line says which: `unit u-a-b: set aside (blocked). Its files no longer
+  call each other in a circle, so each is now a piece of its own: u-a, u-b. The work done on
+  it as one piece stays in its folder and no longer counts` (or `Its files are now part of
+  <id>`, or `Some of its files are no longer in the facts; the others are now in <ids>`).
+  Either comment marks the block as the planner's to lift: a unit computed again is `pending`
+  again, with a change line; a `blocked` without one is a person's and stays.
 - **A call circle that is too large (2026-12-21).** Files that call each other in a circle are
   one unit while their sizes on disk add up to at most `[plan] cut_cycles_above_bytes` of
   `harness.toml` (default 100,000 bytes; `0` = never cut; 1 to 9,999 is refused when the file
   is read). A larger circle is cut (`planner::compute_units_in`): each file is a unit of its
-  own, with the ordinary id of its file. It stays whole all the same when an existing unit
+  own, with the ordinary id of its file. It stays whole all the same when one existing unit
   that is not `pending` holds two or more of its files (someone worked on it as one piece),
   when a file of it cannot be sized, or when it holds the program's `main` (that piece is
   never linked into another's test, so a file cut from it could not be tested). The files are
@@ -197,7 +204,18 @@ replaces = ["src/zopfli/katajainen.c"]
   call to a file placed before is in `depends_on` as ever, so `depends_on` never forms a
   circle; a call to a file placed after puts that file's unit in `needs` and the function in
   `uses_functions`, map or no map (a unit the map holds then gets both from its compiled files,
-  as below). Every unit of the circle names the others in `cut_with`. The change lines, once
+  as below). Every unit of the circle names the others in `cut_with`. **A circle the plan
+  already holds in two units or more stays apart, whatever the limit** (raised, or `0`), as
+  does one the C closes through units that were apart: making it one would lose all of them
+  but one (a circle that holds `main` is the exception: it is one unit all the same, and the
+  units it takes the files of are set aside). The limit so decides only for a circle the plan never held, or holds as one unit.
+  An existing unit of two or more of its files then stays one unit of the cut circle when
+  someone worked on it, or when the limit would not cut the circle. Every plan that keeps a
+  circle apart against the limit says so: `units u-a, u-b: kept apart. Their files call each
+  other in a circle and would be one piece under the present limit, but the plan already holds
+  them apart; delete those units from plan.toml to plan them as one`. A unit set aside when the
+  circle was gone stays aside when it comes back, the line names it, and deleting the units
+  its files became makes it `pending` again. The change lines of a cut, once
   for each circle when it is cut: `units <ids>: cut apart. Their files call each other in a
   circle and hold 119,746 bytes together, more than one question can carry (the limit is
   100,000; [plan] cut_cycles_above_bytes in harness.toml changes it)`, then, for a `pending`

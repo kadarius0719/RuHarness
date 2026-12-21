@@ -7,7 +7,7 @@
 use crate::error::Error;
 use crate::facts::Facts;
 use crate::hash;
-use crate::plan::{ComputedUnit, CutCircle, Plan, UnitStatus};
+use crate::plan::{ComputedUnit, CutCircle, CutReason, Plan, UnitStatus};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -41,7 +41,8 @@ pub fn compute_units(facts: &Facts) -> Result<Vec<ComputedUnit>, Error> {
 /// sizes on disk add up to at most the target's `[plan]
 /// cut_cycles_above_bytes`; a larger circle is cut, each file a unit of its
 /// own ([`Cutting`]). `existing` is the plan as it stands: a circle someone
-/// already worked on as one unit stays one, whatever its size.
+/// already worked on as one unit stays one, whatever its size, and one the
+/// plan holds in several units stays apart, whatever the limit.
 pub fn compute_units_in(
     ctx: &crate::TargetContext,
     facts: &Facts,
@@ -59,12 +60,7 @@ pub fn compute_units_in(
             .cut_cycles_above_bytes()
             .map_err(Error::InvalidPlan)?,
         size_of: &size_of,
-        worked_on: existing
-            .iter()
-            .flat_map(|plan| &plan.units)
-            .filter(|u| u.status != UnitStatus::Pending)
-            .map(|u| u.files.iter().map(String::as_str).collect())
-            .collect(),
+        units: existing.map(held_units).unwrap_or_default(),
     };
     let Ok(Some(resolver)) = crate::sources::Resolver::of(ctx) else {
         return compute_units_with(
@@ -90,6 +86,33 @@ pub fn compute_units_in(
     )
 }
 
+/// A unit the plan holds, as the cutting of circles sees it.
+struct Held<'a> {
+    files: BTreeSet<&'a str>,
+    /// Someone worked on it: its status is not `pending`.
+    worked_on: bool,
+}
+
+/// The units of `plan` that hold their files. Not one a re-plan set aside
+/// because its circle was gone: it is `blocked`, and its files are those of
+/// units added after it. It holds them again once those are deleted.
+fn held_units(plan: &Plan) -> Vec<Held<'_>> {
+    plan.units
+        .iter()
+        .enumerate()
+        .filter(|(i, u)| {
+            u.status != UnitStatus::Blocked
+                || !plan.units[i + 1..]
+                    .iter()
+                    .any(|later| later.files.iter().any(|f| u.files.contains(f)))
+        })
+        .map(|(_, u)| Held {
+            files: u.files.iter().map(String::as_str).collect(),
+            worked_on: u.status != UnitStatus::Pending,
+        })
+        .collect()
+}
+
 /// When a call circle is cut into its files. A piece is one question to a
 /// model, and a circle of large files is more than one question can carry
 /// (zstd's compress library, 2026-12-19: six files, 596,933 bytes). Nothing
@@ -101,76 +124,128 @@ struct Cutting<'a> {
     /// A file's size in bytes, by its path in the facts; `None` when it
     /// cannot be told.
     size_of: &'a dyn Fn(&str) -> Option<u64>,
-    /// The files of each existing unit that is no longer `pending`.
-    worked_on: Vec<BTreeSet<&'a str>>,
+    /// The units the plan holds ([`held_units`]).
+    units: Vec<Held<'a>>,
+}
+
+/// How a circle is cut: the files of each piece, and why.
+struct Parts<'a> {
+    parts: Vec<Vec<&'a str>>,
+    why: CutReason,
 }
 
 impl Cutting<'_> {
-    /// The bytes `circle` holds, when it is to be cut: more than the limit,
-    /// every size known, and no existing unit already worked on holding two
-    /// or more of its files.
-    fn cuts(&self, circle: &[&str]) -> Option<u64> {
-        if self.limit == 0 || circle.len() < 2 {
+    /// The pieces `circle` is cut into; `None` when it stays one.
+    ///
+    /// The plan holds its files in two units or more: they stay apart,
+    /// whatever the limit, or the units but one would be lost (someone
+    /// raised the limit after a cut, or the C now closes a circle through
+    /// pieces that were apart). Else the limit decides, and it cuts only
+    /// when every size is known and nobody worked on the circle as one unit.
+    ///
+    /// Each file is a piece of its own, but the files of a unit someone
+    /// worked on stay together, and so do those of any unit when the limit
+    /// alone would not cut the circle.
+    fn cuts<'f>(&self, circle: &[&'f str]) -> Option<Parts<'f>> {
+        if circle.len() < 2 {
             return None;
         }
-        let worked_on = self
-            .worked_on
-            .iter()
-            .any(|files| circle.iter().filter(|f| files.contains(*f)).count() >= 2);
-        if worked_on {
-            return None;
+        let bytes = circle.iter().try_fold(0u64, |sum, f| {
+            (self.size_of)(f).map(|n| sum.saturating_add(n))
+        });
+        let too_large = bytes.filter(|b| self.limit != 0 && *b > self.limit);
+        let holder = |f: &str| self.units.iter().position(|u| u.files.contains(f));
+        let holders: BTreeSet<usize> = circle.iter().filter_map(|f| holder(f)).collect();
+        if holders.len() < 2 {
+            too_large?;
+            let worked_on = self.units.iter().any(|u| {
+                u.worked_on && circle.iter().filter(|f| u.files.contains(*f)).count() >= 2
+            });
+            if worked_on {
+                return None;
+            }
         }
-        let mut bytes = 0u64;
+        let mut parts: Vec<Vec<&'f str>> = Vec::new();
+        let mut part_of: BTreeMap<usize, usize> = BTreeMap::new();
         for f in circle {
-            bytes = bytes.saturating_add((self.size_of)(f)?);
+            let together = holder(f).filter(|u| too_large.is_none() || self.units[*u].worked_on);
+            match together.and_then(|u| part_of.get(&u)) {
+                Some(&part) => parts[part].push(f),
+                None => {
+                    if let Some(u) = together {
+                        part_of.insert(u, parts.len());
+                    }
+                    parts.push(vec![f]);
+                }
+            }
         }
-        (bytes > self.limit).then_some(bytes)
+        for part in &mut parts {
+            part.sort_unstable();
+        }
+        Some(Parts {
+            parts,
+            why: match too_large {
+                Some(bytes) => CutReason::TooLarge {
+                    bytes,
+                    limit: self.limit,
+                },
+                None => CutReason::AlreadyApart,
+            },
+        })
     }
 }
 
-/// One call circle being cut: its files in the order their pieces go, and
-/// the bytes they hold together.
+/// One call circle being cut: the files of its pieces, in the order the
+/// pieces go, and why it is cut.
 struct Cut<'a> {
-    order: Vec<&'a str>,
-    bytes: u64,
+    order: Vec<Vec<&'a str>>,
+    why: CutReason,
 }
 
 /// The functions each file calls in each other file: calling file, then the
 /// file called, then the names (canonical ids).
 type Calls<'a> = BTreeMap<&'a str, BTreeMap<&'a str, BTreeSet<&'a str>>>;
 
-/// The files of one call circle in the order their pieces go: again and
-/// again, of the files not yet placed, the one that calls the fewest
-/// distinct functions of the others not yet placed (the smaller path, in
-/// byte order, on a tie). A piece is best moved after the pieces it calls;
-/// in a circle some call must go the other way, to a piece that moves
+/// The pieces of one call circle (each its files) in the order they go:
+/// again and again, of the pieces not yet placed, the one that calls the
+/// fewest distinct functions of the others not yet placed (the smaller first
+/// path, in byte order, on a tie). A piece is best moved after the pieces it
+/// calls; in a circle some call must go the other way, to a piece that moves
 /// later, and this keeps such calls few.
-fn circle_order<'a>(circle: &[&'a str], calls: &Calls<'a>) -> Vec<&'a str> {
-    let between = |from: &str, to: &str| -> usize {
-        calls
-            .get(from)
-            .and_then(|by_file| by_file.get(to))
-            .map_or(0, BTreeSet::len)
+fn circle_order<'a>(parts: Vec<Vec<&'a str>>, calls: &Calls<'a>) -> Vec<Vec<&'a str>> {
+    // How many distinct functions one piece calls of another.
+    let between = |from: &[&str], to: &[&str]| -> usize {
+        to.iter()
+            .map(|to| {
+                from.iter()
+                    .filter_map(|f| calls.get(f).and_then(|by_file| by_file.get(to)))
+                    .flatten()
+                    .collect::<BTreeSet<_>>()
+                    .len()
+            })
+            .sum()
     };
-    // Each file not yet placed, with how many functions of the others not
+    // Each piece not yet placed, with how many functions of the others not
     // yet placed it calls. A function is defined in one file, so the counts
     // per file add up.
-    let mut left: BTreeMap<&str, usize> = circle
+    let mut left: Vec<(Vec<&str>, usize)> = parts
         .iter()
-        .map(|f| {
-            let n = circle
+        .enumerate()
+        .map(|(i, p)| {
+            let n = parts
                 .iter()
-                .filter(|g| *g != f)
-                .map(|g| between(f, g))
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, q)| between(p, q))
                 .sum();
-            (*f, n)
+            (p.clone(), n)
         })
         .collect();
-    let mut order = Vec::with_capacity(circle.len());
-    while let Some(next) = left.iter().min_by_key(|(f, n)| (**n, **f)).map(|(f, _)| *f) {
-        left.remove(next);
-        for (f, n) in left.iter_mut() {
-            *n -= between(f, next);
+    let mut order = Vec::with_capacity(parts.len());
+    while let Some(at) = (0..left.len()).min_by_key(|&i| (left[i].1, left[i].0.clone())) {
+        let (next, _) = left.remove(at);
+        for (p, n) in left.iter_mut() {
+            *n -= between(p, &next);
         }
         order.push(next);
     }
@@ -226,9 +301,9 @@ fn compute_units_with(
 
     // Strongly connected components (iterative Tarjan), so cyclic file groups
     // become a single unit — but for a circle too large for one question,
-    // each file of which is a unit of its own.
+    // or one the plan holds in several units ([`Cutting::cuts`]).
     let mut sccs: Vec<Vec<&str>> = Vec::new();
-    let mut too_large: Vec<(Vec<&str>, u64)> = Vec::new();
+    let mut apart: Vec<Parts<'_>> = Vec::new();
     for scc in tarjan_sccs(&edges) {
         // The piece holding `main` is tested as the whole program and is
         // never linked into another piece's test: a file of its circle,
@@ -240,22 +315,25 @@ fn compute_units_with(
                 && scc.contains(&s.file.as_str())
         });
         match cutting.and_then(|c| c.cuts(&scc)).filter(|_| !holds_main) {
-            Some(bytes) => {
-                sccs.extend(scc.iter().map(|f| vec![*f]));
-                too_large.push((scc, bytes));
+            Some(cut) => {
+                sccs.extend(cut.parts.iter().cloned());
+                apart.push(cut);
             }
             None => sccs.push(scc),
         }
     }
     sccs.sort();
-    let cuts = cut_circles(facts, &sym_file, too_large);
-    // Each file of a cut circle: which one, and its place in that circle.
+    let cuts = cut_circles(facts, &sym_file, apart);
+    // Each file of a cut circle: which one, and its piece's place in it.
     let place: BTreeMap<&str, (usize, usize)> = cuts
         .iter()
         .enumerate()
-        .flat_map(|(i, c)| c.order.iter().enumerate().map(move |(at, f)| (*f, (i, at))))
+        .flat_map(|(i, c)| {
+            let pieces = c.order.iter().enumerate();
+            pieces.flat_map(move |(at, files)| files.iter().map(move |f| (*f, (i, at))))
+        })
         .collect();
-    // A call from one file of a cut circle to one placed after it.
+    // A call from one file of a cut circle to a piece placed after its own.
     let goes_back = |from: &str, to: &str| match (place.get(from), place.get(to)) {
         (Some((a, from)), Some((b, to))) => a == b && from < to,
         _ => false,
@@ -399,17 +477,16 @@ fn compute_units_with(
             units[i].uses_functions = names.into_iter().map(str::to_string).collect();
         }
         for c in &cuts {
-            for f in &c.order {
-                let with: BTreeSet<String> = c
-                    .order
+            let pieces: Vec<usize> = c.order.iter().map(|p| file_to_unit[p[0]]).collect();
+            for &i in &pieces {
+                let with: BTreeSet<String> = pieces
                     .iter()
-                    .filter(|g| *g != f)
-                    .map(|g| units[file_to_unit[g]].id.clone())
+                    .filter(|j| **j != i)
+                    .map(|&j| units[j].id.clone())
                     .collect();
-                units[file_to_unit[f]].cut = Some(CutCircle {
+                units[i].cut = Some(CutCircle {
                     with: with.into_iter().collect(),
-                    bytes: c.bytes,
-                    limit: cutting.map_or(0, |c| c.limit),
+                    why: c.why,
                 });
             }
         }
@@ -419,18 +496,17 @@ fn compute_units_with(
     topo_sort(units)
 }
 
-/// Each circle of `too_large` (its files, their bytes) with its files in the
-/// order their pieces go ([`circle_order`]), from the calls the scan saw
-/// between them.
+/// Each circle of `apart` with its pieces in the order they go
+/// ([`circle_order`]), from the calls the scan saw between their files.
 fn cut_circles<'a>(
     facts: &'a Facts,
     sym_file: &BTreeMap<&'a str, &'a str>,
-    too_large: Vec<(Vec<&'a str>, u64)>,
+    apart: Vec<Parts<'a>>,
 ) -> Vec<Cut<'a>> {
-    let circle_of: BTreeMap<&str, usize> = too_large
+    let circle_of: BTreeMap<&str, usize> = apart
         .iter()
         .enumerate()
-        .flat_map(|(i, (files, _))| files.iter().map(move |f| (*f, i)))
+        .flat_map(|(i, c)| c.parts.iter().flatten().map(move |f| (*f, i)))
         .collect();
     let mut calls: Calls<'a> = BTreeMap::new();
     if !circle_of.is_empty() {
@@ -452,11 +528,11 @@ fn cut_circles<'a>(
             }
         }
     }
-    too_large
+    apart
         .into_iter()
-        .map(|(files, bytes)| Cut {
-            order: circle_order(&files, &calls),
-            bytes,
+        .map(|c| Cut {
+            order: circle_order(c.parts, &calls),
+            why: c.why,
         })
         .collect()
 }
@@ -2315,9 +2391,12 @@ mod tests {
         let cutting = Cutting {
             limit,
             size_of: &|_| size,
-            worked_on: worked_on
+            units: worked_on
                 .iter()
-                .map(|files| files.iter().copied().collect())
+                .map(|files| Held {
+                    files: files.iter().copied().collect(),
+                    worked_on: true,
+                })
                 .collect(),
         };
         compute_units_with(
@@ -2431,7 +2510,13 @@ mod tests {
         assert_eq!(a.uses_functions, ["b_one"]);
         let cut = a.cut.as_ref().unwrap();
         assert_eq!(cut.with, ["u-b"]);
-        assert_eq!((cut.bytes, cut.limit), (100_002, 100_000));
+        assert_eq!(
+            cut.why,
+            CutReason::TooLarge {
+                bytes: 100_002,
+                limit: 100_000
+            }
+        );
         let b = by_id(&units, "u-b");
         assert_eq!(b.depends_on, ["u-a", "u-leaf"]);
         assert!(b.needs.is_empty() && b.uses_functions.is_empty());
@@ -2671,6 +2756,242 @@ mod tests {
             let line = format!("unit {id}: no longer one of a call circle cut apart");
             assert!(said.contains(&line), "{said:?}");
         }
+    }
+
+    /// `text` planned again as `harness plan` does it, every file `size`
+    /// bytes long and a circle holding at most `limit`: the new plan and the
+    /// change lines.
+    fn replan(facts: &Facts, size: u64, limit: u64, text: &str) -> (String, Vec<String>) {
+        let path = Path::new("plan.toml");
+        let plan = Plan::parse(path, text).unwrap();
+        let cutting = Cutting {
+            limit,
+            size_of: &|_| Some(size),
+            units: held_units(&plan),
+        };
+        let mut units = compute_units_with(
+            facts,
+            &mut |files| facts.include_closure(files),
+            Some(&cutting),
+        )
+        .unwrap();
+        crate::plan::adopt_existing_ids(&mut units, &plan);
+        let (text, said) = crate::plan::reconcile_to_string(path, Some(text), "t", &units).unwrap();
+        Plan::parse(path, &text).unwrap().execution_order().unwrap();
+        (text, said)
+    }
+
+    /// Every unit of a plan with its status, in the plan's order.
+    fn statuses(text: &str) -> Vec<(String, &'static str)> {
+        let plan = Plan::parse(Path::new("plan.toml"), text).unwrap();
+        plan.units
+            .iter()
+            .map(|u| (u.id.clone(), u.status.as_str()))
+            .collect()
+    }
+
+    /// `text` with the table of `id` taken out, as a person deletes it.
+    fn without(text: &str, id: &str) -> String {
+        let mut doc: toml_edit::DocumentMut = text.parse().unwrap();
+        let units = doc["unit"].as_array_of_tables_mut().unwrap();
+        units.retain(|t| t["id"].as_str() != Some(id));
+        doc.to_string()
+    }
+
+    const KEPT_APART: &str = "units u-a, u-b: kept apart. Their files call each other in a circle \
+        and would be one piece under the present limit, but the plan already holds them apart; \
+        delete those units from plan.toml to plan them as one";
+
+    /// A cut once made stays: with the limit raised, or `0`, no piece is
+    /// merged, renamed or blocked, pending or verified, and the plan says
+    /// why each time. Deleting the pieces plans the circle as one.
+    #[test]
+    fn a_circle_the_plan_holds_apart_stays_apart_whatever_the_limit() {
+        let facts = two_in_a_circle();
+        let (pending, _) = written(&cut_at(&facts, Some(50_001), 100_000, &[]));
+        let verified = pending.replace("status = \"pending\"", "status = \"verified\"");
+        let one = pending.replacen("status = \"pending\"", "status = \"verified\"", 1);
+        for text in [&pending, &verified, &one] {
+            for limit in [200_000, 0] {
+                let (now, said) = replan(&facts, 50_001, limit, text);
+                assert_eq!(said, [KEPT_APART], "{limit}");
+                assert_eq!(&now, text, "{limit}");
+                assert_eq!(replan(&facts, 50_001, limit, &now).1, [KEPT_APART]);
+            }
+            // Back under the first limit: nothing to say.
+            assert!(replan(&facts, 50_001, 100_000, text).1.is_empty());
+        }
+        let deleted = without(&without(&verified, "u-a"), "u-b");
+        let (now, _) = replan(&facts, 50_001, 0, &deleted);
+        assert_eq!(
+            statuses(&now),
+            [
+                ("u-leaf".to_string(), "verified"),
+                ("u-top".to_string(), "verified"),
+                ("u-a-b".to_string(), "pending"),
+            ]
+        );
+    }
+
+    /// A circle the C closes through pieces the plan holds apart: each unit
+    /// stays the piece it is, one of two files too, within the limit (none
+    /// would survive a merge but one). Over the limit only a unit someone
+    /// worked on keeps its two files.
+    #[test]
+    fn a_circle_closed_through_existing_units_keeps_each_of_them() {
+        let mut facts = two_in_a_circle();
+        let (text, _) = written(&compute_units(&facts).unwrap());
+        // `a.c` calls `top.c` now: `a.c`, `b.c` and `top.c` are a circle.
+        facts.refs.push(crate::facts::RefRecord {
+            from: "a_one".into(),
+            file: "a.c".into(),
+            to: "top".into(),
+            refkind: "call".into(),
+            resolved: true,
+        });
+        let kept = "units u-a-b, u-top: kept apart. Their files call each other in a circle and \
+            would be one piece under the present limit, but the plan already holds them apart; \
+            delete those units from plan.toml to plan them as one";
+        let (now, said) = replan(&facts, 1_000, 100_000, &text);
+        assert_eq!(said[0], kept);
+        assert!(said.iter().all(|l| !l.contains("blocked")), "{said:?}");
+        let ids =
+            |text: &str| -> Vec<String> { statuses(text).into_iter().map(|(id, _)| id).collect() };
+        assert_eq!(ids(&now), ["u-leaf", "u-a-b", "u-top"]);
+        let plan = Plan::parse(Path::new("plan.toml"), &now).unwrap();
+        let ab = plan.unit("u-a-b").unwrap();
+        assert_eq!(ab.files, ["a.c", "b.c"]);
+        assert_eq!(ab.depends_on, ["u-leaf"]);
+        assert_eq!(ab.needs, ["u-top"]);
+        assert_eq!(ab.uses_functions, ["top"]);
+        assert_eq!(plan.unit("u-top").unwrap().depends_on, ["u-a-b"]);
+
+        let worked = text.replace("status = \"pending\"", "status = \"verified\"");
+        let (now, said) = replan(&facts, 50_000, 100_000, &worked);
+        assert!(
+            said[0].starts_with("units u-a-b, u-top: cut apart."),
+            "{said:?}"
+        );
+        assert_eq!(statuses(&now), statuses(&worked));
+        let (now, _) = replan(&facts, 50_000, 100_000, &text);
+        assert_eq!(ids(&now), ["u-leaf", "u-top", "u-a", "u-b"]);
+    }
+
+    /// A piece someone worked on whose files no longer call each other in a
+    /// circle is set aside, in words that say so. When the circle comes
+    /// back, the pieces its files became stay, whatever the limit, and the
+    /// plan says how to have the old piece back; when they are deleted it
+    /// is pending again.
+    #[test]
+    fn a_piece_whose_circle_is_gone_is_set_aside_and_can_come_back() {
+        let facts = two_in_a_circle();
+        let (text, _) = written(&compute_units(&facts).unwrap());
+        let text = text.replace("status = \"pending\"", "status = \"verified\"");
+        let mut open = facts.clone();
+        open.refs.retain(|r| r.to != "b_one");
+        let (gone, said) = replan(&open, 1_000, 100_000, &text);
+        let aside = "unit u-a-b: set aside (blocked). Its files no longer call each other in a \
+            circle, so each is now a piece of its own: u-a, u-b. The work done on it as one piece \
+            stays in its folder and no longer counts";
+        assert!(said.iter().any(|l| l == aside), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains("no longer in facts")));
+        assert!(
+            gone.contains("status = \"blocked\" # planner: its files are other pieces now"),
+            "{gone}"
+        );
+        let after = [
+            ("u-leaf".to_string(), "verified"),
+            ("u-a-b".to_string(), "blocked"),
+            ("u-top".to_string(), "verified"),
+            ("u-a".to_string(), "pending"),
+            ("u-b".to_string(), "pending"),
+        ];
+        assert_eq!(statuses(&gone), after);
+        // Nothing changed: nothing to say, and the old piece stays aside.
+        let (again, said) = replan(&open, 1_000, 100_000, &gone);
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(again, gone);
+
+        // The circle is back, within the limit and over it.
+        let (back, said) = replan(&facts, 1_000, 100_000, &gone);
+        assert_eq!(statuses(&back), after);
+        assert_eq!(
+            said[0],
+            format!("{KEPT_APART} (u-a-b, set aside before, is then that piece again)")
+        );
+        let (back, said) = replan(&facts, 50_001, 100_000, &gone);
+        assert_eq!(statuses(&back), after);
+        assert!(
+            said[0].starts_with("units u-a, u-b: cut apart.")
+                && said[0].ends_with(
+                    ". u-a-b, set aside when they no longer did, stays set aside; delete u-a, \
+                     u-b from plan.toml to have it back as one piece"
+                ),
+            "{said:?}"
+        );
+        let deleted = without(&without(&back, "u-a"), "u-b");
+        for size in [1_000, 50_001] {
+            let (whole, said) = replan(&facts, size, 100_000, &deleted);
+            assert!(
+                said.contains(
+                    &"unit u-a-b: pending again (its files are one piece again)".to_string()
+                ),
+                "{said:?}"
+            );
+            assert_eq!(statuses(&whole)[1], ("u-a-b".to_string(), "pending"));
+            assert_eq!(statuses(&whole).len(), 3);
+            assert!(!whole.contains("# planner"), "{whole}");
+        }
+    }
+
+    /// The other ways a unit goes while files of it stay: one file gone from
+    /// the program; all of them now in one other unit; and a unit a person
+    /// blocked is left as it is.
+    #[test]
+    fn a_unit_set_aside_says_where_its_files_are() {
+        let facts = two_in_a_circle();
+        let (text, _) = written(&compute_units(&facts).unwrap());
+        let mut less = facts.clone();
+        less.files.retain(|f| f.path != "b.c");
+        less.symbols.retain(|s| s.file != "b.c");
+        less.refs.retain(|r| r.file != "b.c" && r.to != "b_one");
+        let (_, said) = replan(&less, 1_000, 100_000, &text);
+        assert!(
+            said.contains(
+                &"unit u-a-b: set aside (blocked). Some of its files are no longer in the facts; \
+                  the others are now in u-a. The work done on it as one piece stays in its folder \
+                  and no longer counts"
+                    .to_string()
+            ),
+            "{said:?}"
+        );
+        // `main` in `top.c`, which `a.c` now calls: that circle is one piece.
+        let mut main = facts.clone();
+        main.symbols
+            .push(record("main", "function", "top.c", "int main(void)"));
+        let (text, _) = written(&compute_units(&main).unwrap());
+        main.refs.push(crate::facts::RefRecord {
+            from: "a_one".into(),
+            file: "a.c".into(),
+            to: "top".into(),
+            refkind: "call".into(),
+            resolved: true,
+        });
+        let (now, said) = replan(&main, 1_000, 100_000, &text);
+        assert!(
+            said.iter().any(|l| l
+                .starts_with("unit u-top: set aside (blocked). Its files are now part of u-a-b.")),
+            "{said:?}"
+        );
+        assert!(now.contains("# planner: its files are other pieces now"));
+
+        let by_hand = text.replacen(
+            "status = \"pending\"",
+            "status = \"blocked\" # waits for a decision",
+            1,
+        );
+        let (now, _) = replan(&main, 1_000, 100_000, &by_hand);
+        assert!(now.contains("status = \"blocked\" # waits for a decision"));
     }
 
     /// The plan refuses a `cut_with` entry that is no unit id, and loads a
