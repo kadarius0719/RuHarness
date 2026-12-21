@@ -9,6 +9,16 @@ programs, each named crate's tests and the guide's check, and prints one line pe
 whole output of each goes to `target/gates/`). Its header says how to run it and what a clean
 run reads like. Until 2026-12-16 this script lived only in a session's scratch folder.
 
+## clean-builder-builds.sh — delete builders' build folders, and nothing else
+
+A builder (a subagent with its own copy of the project under `.claude/worktrees/agent-<id>`)
+leaves a `target` folder of 4 to 27 GB; 45 of them held 235 GB on 2026-12-21. With no argument
+the script lists what would go and deletes nothing; `--delete` deletes every builder's build
+folder, `--delete agent-<id> …` only those named. It deletes only a folder that is, exactly,
+`<main checkout>/.claude/worktrees/agent-<id>/target`, a real folder (not a link) in a checkout
+of this repository, ignored by git, with no program running out of it; `rm` gets one exact path
+at a time. Anything else is named with the reason and left. Its header lists the checks.
+
 ## cockpit-drive/ — drive the cockpit headless, like a person at a terminal
 
 Used for the liblzg walkthrough of docs/TESTING-GUIDE.md (2026-10-07, Parts 4, 6 and 9 through the

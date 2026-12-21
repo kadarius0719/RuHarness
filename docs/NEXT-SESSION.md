@@ -65,12 +65,12 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
 
 - **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
   texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
-  "macOS only, for now" in the README? Delete leftovers: this checkout's
-  `target/debug-old-2026-12-16` (72 GB) and `target/tmp` (23 GB); the tests' `harness-*`
-  and `ruharness-*` folders in the system's temporary folder (47 GB); every builder's
-  worktree and build folder under `.claude/worktrees/agent-*`; in the downloads folder
-  `guide-check-2026-12-18/`, `zstd-run2/` and the kept programs `ruharness-bin-q16/` to
-  `-q22/`? May the cockpit or the command call a model itself?
+  "macOS only, for now" in the README? May the cockpit or the command call a model itself?
+- **Leftovers.** Deleted 2026-12-21 with their yes (the disk had 65 GB free): 45 builders'
+  build folders, `target/debug-old-2026-12-16` and `target/tmp`, 330 GB. Builders' build
+  folders now go as their work lands (`CLAUDE.md`, "Deleting"). Not asked, so kept: the
+  builders' worktrees themselves (116, 5 GB), and in the downloads folder
+  `guide-check-2026-12-18/`, `zstd-run2/` and the programs `ruharness-bin-q16/` to `-q22/`.
 - **Told 2026-12-18, theirs to decide:** a builder's slip left one entry in their list of
   trusted projects (`~/Library/Application Support/ruharness/adopted.toml`, the `[[root]]`
   whose path ends `agent-a71e8126cc4c4eee7/target/run-scratch/demo`): harmless, not removed.

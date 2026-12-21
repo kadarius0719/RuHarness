@@ -18,6 +18,16 @@ Rules that are never skipped, whatever the task:
   inspector (`lldb`, `leaks`, `sample`, `heap`, `vmmap`, `atos`, `dtrace`). macOS would ask the
   person for their password (it did, 2026-12-15). Say so in every brief that hands off an
   experiment; a crash is understood from the source, the exit status and prints.
+- Deleting (the person, 2026-12-21). One standing yes: a builder's build folder, once its work
+  is on `main` and the gate has passed, goes without asking, through
+  `devtools/clean-builder-builds.sh --delete agent-<id>` and no other way (it checks each folder
+  and hands `rm` one exact path; never a wildcard, never a hand-typed `rm -rf`). "Be doubly sure
+  that the command only ever deletes the specific build folders for this project. NOTHING ELSE!"
+  Everything else is listed with its size and asked first.
+- A background wait never searches by a command's text (`pgrep -f`, `ps | grep`): it finds itself
+  and never ends (six ran for eleven days and showed as running tasks, 2026-12-20). Wait on the
+  command itself or on a file it writes last, and say so in a brief that lets a builder run tests
+  in the background.
 - Vet every crate before adding it (maintenance, advisories, weight). No bloat, no dead crates.
 - Report in plain words: no review codes (M1, N4, …). The person wants to learn from what is said.
 - Solo developer: commit to `main` and push at each milestone, no pull requests, never force-push.
