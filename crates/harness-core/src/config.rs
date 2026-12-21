@@ -40,6 +40,14 @@ pub const MIN_KILL_PERMILLE_RANGE: (u32, u32) = (500, 1000);
 /// Default `[driver] min_kill_ratio` in permille (0.6 — a judgment call,
 /// recorded as uncalibrated in DECISIONS.md).
 pub const DEFAULT_MIN_KILL_PERMILLE: u32 = 600;
+/// Default `[plan] cut_cycles_above_bytes`: a little under the largest C
+/// file one question has carried through to accepted Rust (109,172 bytes,
+/// the zstd run of 2026-12-19).
+pub const DEFAULT_CUT_CYCLES_ABOVE_BYTES: u64 = 100_000;
+/// The smallest `[plan] cut_cycles_above_bytes` that is not `0` (never
+/// cut): below it nearly every call circle would be cut, which nobody
+/// means.
+pub const MIN_CUT_CYCLES_ABOVE_BYTES: u64 = 10_000;
 
 /// Parsed `harness.toml`, read version first: `schema_version` 1 is the
 /// folder form, 2 the file-list form (docs/SCHEMAS.md). Unknown top-level
@@ -58,6 +66,8 @@ pub struct TargetConfig {
     pub llm: LlmSection,
     /// `[driver]` section: driver-generation validation policy (M4).
     pub driver: DriverSection,
+    /// `[plan]` section: how the C is cut into pieces.
+    pub plan: PlanSection,
 }
 
 /// The sections every form shares.
@@ -69,6 +79,8 @@ struct Shared {
     llm: LlmSection,
     #[serde(default)]
     driver: DriverSection,
+    #[serde(default)]
+    plan: PlanSection,
 }
 
 impl<'de> Deserialize<'de> for TargetConfig {
@@ -93,6 +105,17 @@ pub struct DriverSection {
     /// range 0.5–1.0).
     #[serde(default)]
     pub min_kill_ratio: Option<f64>,
+}
+
+/// `[plan]`: how `harness plan` cuts the C into pieces (docs/SCHEMAS.md,
+/// "A call circle that is too large"). Checked at load.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PlanSection {
+    /// The most bytes of C the files of one call circle may hold together
+    /// and still be one piece (default [`DEFAULT_CUT_CYCLES_ABOVE_BYTES`]);
+    /// a larger circle is cut into its files. `0`: never cut.
+    #[serde(default)]
+    pub cut_cycles_above_bytes: Option<u64>,
 }
 
 /// The effective, validated driver-validation policy. Recorded verbatim in
@@ -642,6 +665,9 @@ impl TargetConfig {
         let config = TargetConfig::from_table(table).map_err(|m| Error::parse(&path, m))?;
         config.check_budgets().map_err(|m| Error::parse(&path, m))?;
         config.driver_policy().map_err(|m| Error::parse(&path, m))?;
+        config
+            .cut_cycles_above_bytes()
+            .map_err(|m| Error::parse(&path, m))?;
         match &config.target.form {
             Form::Folder(folder) => check_folder(folder),
             Form::FileList(list) => check_paths_resolve(root, list),
@@ -746,6 +772,7 @@ impl TargetConfig {
             oracle: shared.oracle,
             llm: shared.llm,
             driver: shared.driver,
+            plan: shared.plan,
         };
         Ok(config)
     }
@@ -814,6 +841,23 @@ impl TargetConfig {
             max_mutants,
             min_kill_permille,
         })
+    }
+
+    /// The validated `[plan] cut_cycles_above_bytes` (its default applied;
+    /// `0` = never cut). `Err` is one sentence; [`TargetConfig::load`]
+    /// refuses such a config.
+    pub fn cut_cycles_above_bytes(&self) -> Result<u64, String> {
+        let bytes = self
+            .plan
+            .cut_cycles_above_bytes
+            .unwrap_or(DEFAULT_CUT_CYCLES_ABOVE_BYTES);
+        if (1..MIN_CUT_CYCLES_ABOVE_BYTES).contains(&bytes) {
+            return Err(format!(
+                "[plan] cut_cycles_above_bytes = {bytes} is too small to be meant: write 0 to \
+                 never cut a call circle, or a number of bytes from {MIN_CUT_CYCLES_ABOVE_BYTES}"
+            ));
+        }
+        Ok(bytes)
     }
 
     /// The oracle executable allowlist (core-owned key; defaults to empty).
@@ -1294,6 +1338,38 @@ mod tests {
             "{err}"
         );
         assert!(err.to_string().contains("schema_version 3"), "{err}");
+    }
+
+    /// `[plan] cut_cycles_above_bytes`: 100,000 when it is not written, 0
+    /// (never cut) and any number from 10,000 taken as written, a smaller
+    /// one refused in one plain sentence.
+    #[test]
+    fn the_size_a_call_circle_is_cut_above_has_a_default_and_a_floor() {
+        let root = tmp("cut-circles");
+        let with = |value: &str| {
+            load_text(
+                &root,
+                &format!("{FOLDER}[plan]\ncut_cycles_above_bytes = {value}\n"),
+            )
+        };
+        let limit = |c: TargetConfig| c.cut_cycles_above_bytes().expect("checked at load");
+        assert_eq!(limit(load_text(&root, FOLDER).expect("loads")), 100_000);
+        let empty = load_text(&root, &format!("{FOLDER}[plan]\n")).expect("loads");
+        assert_eq!(limit(empty), 100_000);
+        assert_eq!(limit(with("0").expect("loads")), 0);
+        assert_eq!(limit(with("10_000").expect("loads")), 10_000);
+        assert_eq!(limit(with("250000").expect("loads")), 250_000);
+        for small in ["1", "9999"] {
+            let err = with(small).expect_err("refused").to_string();
+            assert!(
+                err.contains(&format!(
+                    "[plan] cut_cycles_above_bytes = {small} is too small to be meant: write 0 \
+                     to never cut a call circle, or a number of bytes from 10000"
+                )),
+                "{err}"
+            );
+        }
+        assert!(with("-1").is_err());
     }
 
     #[test]

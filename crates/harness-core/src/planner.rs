@@ -7,7 +7,7 @@
 use crate::error::Error;
 use crate::facts::Facts;
 use crate::hash;
-use crate::plan::ComputedUnit;
+use crate::plan::{ComputedUnit, CutCircle, Plan, UnitStatus};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -21,12 +21,14 @@ use std::path::Path;
 /// consuming unit's `source_hash` via the include closure.
 ///
 /// Deterministic: identical facts yield identical clusters, ids, and order.
+/// Never cuts a call circle, however large: that needs the files' sizes,
+/// which facts do not hold ([`compute_units_in`]).
 ///
 /// Each unit's `source_hash` covers the facts' include closure: right for a
 /// folder target. `harness plan` calls [`compute_units_in`], which hashes a
 /// file-list target's compile closure instead.
 pub fn compute_units(facts: &Facts) -> Result<Vec<ComputedUnit>, Error> {
-    compute_units_with(facts, &mut |files| facts.include_closure(files))
+    compute_units_with(facts, &mut |files| facts.include_closure(files), None)
 }
 
 /// [`compute_units`] for the target `ctx`: each unit's `source_hash`
@@ -34,29 +36,151 @@ pub fn compute_units(facts: &Facts) -> Result<Vec<ComputedUnit>, Error> {
 /// the 2026-10-08 triage, decision 11), so for a file-list target a header
 /// an ambiguous include lands on is hashed too. A folder target's hashes
 /// are [`compute_units`]'s, byte for byte.
+///
+/// Files that call each other in a circle are one unit only while their
+/// sizes on disk add up to at most the target's `[plan]
+/// cut_cycles_above_bytes`; a larger circle is cut, each file a unit of its
+/// own ([`Cutting`]). `existing` is the plan as it stands: a circle someone
+/// already worked on as one unit stays one, whatever its size.
 pub fn compute_units_in(
     ctx: &crate::TargetContext,
     facts: &Facts,
+    existing: Option<&Plan>,
 ) -> Result<Vec<ComputedUnit>, Error> {
+    let size_of = |rel: &str| -> Option<u64> {
+        std::fs::metadata(ctx.root.join(rel))
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let cutting = Cutting {
+        limit: ctx
+            .config
+            .cut_cycles_above_bytes()
+            .map_err(Error::InvalidPlan)?,
+        size_of: &size_of,
+        worked_on: existing
+            .iter()
+            .flat_map(|plan| &plan.units)
+            .filter(|u| u.status != UnitStatus::Pending)
+            .map(|u| u.files.iter().map(String::as_str).collect())
+            .collect(),
+    };
     let Ok(Some(resolver)) = crate::sources::Resolver::of(ctx) else {
-        return compute_units(facts);
+        return compute_units_with(
+            facts,
+            &mut |files| facts.include_closure(files),
+            Some(&cutting),
+        );
     };
     let root = resolver.root().to_path_buf();
     // Each file's include names read once for every unit.
     let mut names: BTreeMap<String, Option<Vec<(String, bool)>>> = BTreeMap::new();
-    compute_units_with(facts, &mut |files| {
-        resolver.closure_with(facts, files, &mut |rel| {
-            names
-                .entry(rel.to_string())
-                .or_insert_with(|| crate::sources::names_on_disk(&root, rel))
-                .clone()
+    compute_units_with(
+        facts,
+        &mut |files| {
+            resolver.closure_with(facts, files, &mut |rel| {
+                names
+                    .entry(rel.to_string())
+                    .or_insert_with(|| crate::sources::names_on_disk(&root, rel))
+                    .clone()
+            })
+        },
+        Some(&cutting),
+    )
+}
+
+/// When a call circle is cut into its files. A piece is one question to a
+/// model, and a circle of large files is more than one question can carry
+/// (zstd's compress library, 2026-12-19: six files, 596,933 bytes). Nothing
+/// but the order needs the circle whole: pieces are linked together, so
+/// they may call each other in both directions.
+struct Cutting<'a> {
+    /// The most bytes a circle left whole may hold; `0` = never cut.
+    limit: u64,
+    /// A file's size in bytes, by its path in the facts; `None` when it
+    /// cannot be told.
+    size_of: &'a dyn Fn(&str) -> Option<u64>,
+    /// The files of each existing unit that is no longer `pending`.
+    worked_on: Vec<BTreeSet<&'a str>>,
+}
+
+impl Cutting<'_> {
+    /// The bytes `circle` holds, when it is to be cut: more than the limit,
+    /// every size known, and no existing unit already worked on holding two
+    /// or more of its files.
+    fn cuts(&self, circle: &[&str]) -> Option<u64> {
+        if self.limit == 0 || circle.len() < 2 {
+            return None;
+        }
+        let worked_on = self
+            .worked_on
+            .iter()
+            .any(|files| circle.iter().filter(|f| files.contains(*f)).count() >= 2);
+        if worked_on {
+            return None;
+        }
+        let mut bytes = 0u64;
+        for f in circle {
+            bytes = bytes.saturating_add((self.size_of)(f)?);
+        }
+        (bytes > self.limit).then_some(bytes)
+    }
+}
+
+/// One call circle being cut: its files in the order their pieces go, and
+/// the bytes they hold together.
+struct Cut<'a> {
+    order: Vec<&'a str>,
+    bytes: u64,
+}
+
+/// The functions each file calls in each other file: calling file, then the
+/// file called, then the names (canonical ids).
+type Calls<'a> = BTreeMap<&'a str, BTreeMap<&'a str, BTreeSet<&'a str>>>;
+
+/// The files of one call circle in the order their pieces go: again and
+/// again, of the files not yet placed, the one that calls the fewest
+/// distinct functions of the others not yet placed (the smaller path, in
+/// byte order, on a tie). A piece is best moved after the pieces it calls;
+/// in a circle some call must go the other way, to a piece that moves
+/// later, and this keeps such calls few.
+fn circle_order<'a>(circle: &[&'a str], calls: &Calls<'a>) -> Vec<&'a str> {
+    let between = |from: &str, to: &str| -> usize {
+        calls
+            .get(from)
+            .and_then(|by_file| by_file.get(to))
+            .map_or(0, BTreeSet::len)
+    };
+    // Each file not yet placed, with how many functions of the others not
+    // yet placed it calls. A function is defined in one file, so the counts
+    // per file add up.
+    let mut left: BTreeMap<&str, usize> = circle
+        .iter()
+        .map(|f| {
+            let n = circle
+                .iter()
+                .filter(|g| *g != f)
+                .map(|g| between(f, g))
+                .sum();
+            (*f, n)
         })
-    })
+        .collect();
+    let mut order = Vec::with_capacity(circle.len());
+    while let Some(next) = left.iter().min_by_key(|(f, n)| (**n, **f)).map(|(f, _)| *f) {
+        left.remove(next);
+        for (f, n) in left.iter_mut() {
+            *n -= between(f, next);
+        }
+        order.push(next);
+    }
+    order
 }
 
 fn compute_units_with(
     facts: &Facts,
     closure_of: &mut dyn FnMut(&[String]) -> Vec<String>,
+    cutting: Option<&Cutting<'_>>,
 ) -> Result<Vec<ComputedUnit>, Error> {
     // Which file defines each function (canonical id -> file). A variable
     // (a `global` record) is no call's target and cuts no piece.
@@ -101,8 +225,41 @@ fn compute_units_with(
     }
 
     // Strongly connected components (iterative Tarjan), so cyclic file groups
-    // become a single unit.
-    let sccs = tarjan_sccs(&edges);
+    // become a single unit — but for a circle too large for one question,
+    // each file of which is a unit of its own.
+    let mut sccs: Vec<Vec<&str>> = Vec::new();
+    let mut too_large: Vec<(Vec<&str>, u64)> = Vec::new();
+    for scc in tarjan_sccs(&edges) {
+        // The piece holding `main` is tested as the whole program and is
+        // never linked into another piece's test: a file of its circle,
+        // cut from it, would call functions no test of it could link.
+        let holds_main = facts.symbols.iter().any(|s| {
+            s.name == "main"
+                && s.is_function()
+                && s.visibility == "public"
+                && scc.contains(&s.file.as_str())
+        });
+        match cutting.and_then(|c| c.cuts(&scc)).filter(|_| !holds_main) {
+            Some(bytes) => {
+                sccs.extend(scc.iter().map(|f| vec![*f]));
+                too_large.push((scc, bytes));
+            }
+            None => sccs.push(scc),
+        }
+    }
+    sccs.sort();
+    let cuts = cut_circles(facts, &sym_file, too_large);
+    // Each file of a cut circle: which one, and its place in that circle.
+    let place: BTreeMap<&str, (usize, usize)> = cuts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, c)| c.order.iter().enumerate().map(move |(at, f)| (*f, (i, at))))
+        .collect();
+    // A call from one file of a cut circle to one placed after it.
+    let goes_back = |from: &str, to: &str| match (place.get(from), place.get(to)) {
+        (Some((a, from)), Some((b, to))) => a == b && from < to,
+        _ => false,
+    };
 
     // Build units per SCC.
     let mut file_to_unit: BTreeMap<&str, usize> = BTreeMap::new();
@@ -187,16 +344,21 @@ fn compute_units_with(
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
+            cut: None,
             source_hash: hash::file_set_hash(&pairs),
         });
     }
 
-    // Unit-level depends_on from file-level edges.
+    // Unit-level depends_on from file-level edges. A call inside a cut
+    // circle to a file placed later orders nothing (`needs`, below).
     for (i, scc) in sccs.iter().enumerate() {
         let mut deps: BTreeSet<String> = BTreeSet::new();
         for f in scc {
             if let Some(tos) = edges.get(f) {
                 for to in tos {
+                    if goes_back(f, to) {
+                        continue;
+                    }
                     let j = file_to_unit[to];
                     if j != i {
                         deps.insert(units[j].id.clone());
@@ -207,8 +369,96 @@ fn compute_units_with(
         units[i].depends_on = deps.into_iter().collect();
     }
 
+    // What each piece of a cut circle calls in the pieces placed after it:
+    // those pieces are linked with it, and its Rust may call those functions
+    // (but for a `static` one, which no other file can link to).
+    if !cuts.is_empty() {
+        let public: BTreeSet<&str> = facts
+            .symbols
+            .iter()
+            .filter(|s| s.is_function() && s.visibility == "public")
+            .map(|s| s.name.as_str())
+            .collect();
+        let mut back: BTreeMap<usize, (BTreeSet<usize>, BTreeSet<&str>)> = BTreeMap::new();
+        for r in facts.refs.iter().filter(|r| r.resolved) {
+            let from = r.file.as_str();
+            let Some(&to) = sym_file.get(r.to.as_str()) else {
+                continue;
+            };
+            if goes_back(from, to) {
+                let (needs, names) = back.entry(file_to_unit[from]).or_default();
+                needs.insert(file_to_unit[to]);
+                if public.contains(r.to.as_str()) {
+                    names.insert(r.to.as_str());
+                }
+            }
+        }
+        for (i, (needs, names)) in back {
+            let needs: BTreeSet<String> = needs.into_iter().map(|j| units[j].id.clone()).collect();
+            units[i].needs = needs.into_iter().collect();
+            units[i].uses_functions = names.into_iter().map(str::to_string).collect();
+        }
+        for c in &cuts {
+            for f in &c.order {
+                let with: BTreeSet<String> = c
+                    .order
+                    .iter()
+                    .filter(|g| *g != f)
+                    .map(|g| units[file_to_unit[g]].id.clone())
+                    .collect();
+                units[file_to_unit[f]].cut = Some(CutCircle {
+                    with: with.into_iter().collect(),
+                    bytes: c.bytes,
+                    limit: cutting.map_or(0, |c| c.limit),
+                });
+            }
+        }
+    }
+
     // Advisory order: topological (deps first), unit-id tiebreak.
     topo_sort(units)
+}
+
+/// Each circle of `too_large` (its files, their bytes) with its files in the
+/// order their pieces go ([`circle_order`]), from the calls the scan saw
+/// between them.
+fn cut_circles<'a>(
+    facts: &'a Facts,
+    sym_file: &BTreeMap<&'a str, &'a str>,
+    too_large: Vec<(Vec<&'a str>, u64)>,
+) -> Vec<Cut<'a>> {
+    let circle_of: BTreeMap<&str, usize> = too_large
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (files, _))| files.iter().map(move |f| (*f, i)))
+        .collect();
+    let mut calls: Calls<'a> = BTreeMap::new();
+    if !circle_of.is_empty() {
+        for r in facts.refs.iter().filter(|r| r.resolved) {
+            let from = r.file.as_str();
+            let Some(&to) = sym_file.get(r.to.as_str()) else {
+                continue;
+            };
+            if from != to
+                && circle_of.contains_key(from)
+                && circle_of.get(from) == circle_of.get(to)
+            {
+                calls
+                    .entry(from)
+                    .or_default()
+                    .entry(to)
+                    .or_default()
+                    .insert(r.to.as_str());
+            }
+        }
+    }
+    too_large
+        .into_iter()
+        .map(|(files, bytes)| Cut {
+            order: circle_order(&files, &calls),
+            bytes,
+        })
+        .collect()
 }
 
 /// Let the build have the last word on a unit's functions, but only when it
@@ -651,9 +901,13 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
 ///   Link names, as the map spells them. Sorted.
 ///
 /// `facts` are the scan's own, as the request reads them (not the ones
-/// [`placing_header_functions`] moved). A unit with a file the map does not
-/// hold gets none of the three; `depends_on`, the order and the merging of
-/// call cycles are never changed.
+/// [`placing_header_functions`] moved). For a unit of a call circle cut
+/// apart these are the calls back the planner recorded from the scan, now
+/// as the build has them (a call under an `#if` it leaves out is gone). A
+/// unit with a file the map does not hold keeps what the planner recorded,
+/// its `uses_functions` taken to the link's spelling, and gets no
+/// `uses_variables`; `depends_on`, the order and the merging of call cycles
+/// are never changed.
 pub fn keep_needed(units: &mut [ComputedUnit], built: &Built, facts: &Facts) {
     let holds_main = |u: &ComputedUnit| u.symbols.iter().any(|s| s == "main");
     // Which units define each name, per the map.
@@ -724,7 +978,16 @@ pub fn keep_needed(units: &mut [ComputedUnit], built: &Built, facts: &Facts) {
             }
         }
         if !all_built {
-            results.push((Vec::new(), Vec::new(), Vec::new()));
+            let names: BTreeSet<&str> = u
+                .uses_functions
+                .iter()
+                .map(|n| link_of.get(n.as_str()).copied().unwrap_or(n.as_str()))
+                .collect();
+            results.push((
+                u.needs.clone(),
+                Vec::new(),
+                names.into_iter().map(str::to_string).collect(),
+            ));
             continue;
         }
         // What `depends_on` already reaches, followed through.
@@ -1082,6 +1345,7 @@ mod tests {
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
+            cut: None,
             source_hash: String::new(),
         }
     }
@@ -2003,5 +2267,429 @@ mod tests {
         assert!(header_functions(&apart, &made).is_empty());
         // No word on the file.
         assert!(header_functions(&facts, &built(&[("user.c", &["user"])])).is_empty());
+    }
+
+    /// A program of `files` (path, size on disk), each defining the public
+    /// functions of `defines`, with `calls` (from file, to function).
+    fn program(defines: &[(&str, &[&str])], calls: &[(&str, &str)]) -> Facts {
+        Facts {
+            frontend: "test".into(),
+            files: defines
+                .iter()
+                .map(|(path, _)| crate::facts::FileRecord {
+                    path: (*path).into(),
+                    hash: format!("blake3:{path}"),
+                    includes: Vec::new(),
+                })
+                .collect(),
+            symbols: defines
+                .iter()
+                .flat_map(|(path, names)| {
+                    names
+                        .iter()
+                        .map(|n| record(n, "function", path, &format!("int {n}(int x)")))
+                })
+                .collect(),
+            refs: calls
+                .iter()
+                .map(|(file, to)| crate::facts::RefRecord {
+                    from: format!("in_{file}"),
+                    file: (*file).into(),
+                    to: (*to).into(),
+                    refkind: "call".into(),
+                    resolved: true,
+                })
+                .collect(),
+        }
+    }
+
+    /// The pieces of `facts` when every file is `size` bytes long and a
+    /// circle may hold `limit`, the files of `worked_on` being units already
+    /// worked on.
+    fn cut_at(
+        facts: &Facts,
+        size: Option<u64>,
+        limit: u64,
+        worked_on: &[&[&str]],
+    ) -> Vec<ComputedUnit> {
+        let cutting = Cutting {
+            limit,
+            size_of: &|_| size,
+            worked_on: worked_on
+                .iter()
+                .map(|files| files.iter().copied().collect())
+                .collect(),
+        };
+        compute_units_with(
+            facts,
+            &mut |files| facts.include_closure(files),
+            Some(&cutting),
+        )
+        .unwrap()
+    }
+
+    /// The plan file of `units`, planned for the first time.
+    fn written(units: &[ComputedUnit]) -> (String, Vec<String>) {
+        crate::plan::reconcile_to_string(Path::new("plan.toml"), None, "t", units).unwrap()
+    }
+
+    fn list(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// `u.c` calls `leaf.c`; `a.c` and `b.c` call each other; `top.c` calls
+    /// `a.c`; `b.c` calls `leaf.c`.
+    fn two_in_a_circle() -> Facts {
+        program(
+            &[
+                ("a.c", &["a_one", "a_two"]),
+                ("b.c", &["b_one"]),
+                ("leaf.c", &["leaf"]),
+                ("top.c", &["top"]),
+            ],
+            &[
+                ("a.c", "b_one"),
+                ("b.c", "a_one"),
+                ("b.c", "a_two"),
+                ("b.c", "leaf"),
+                ("top.c", "a_one"),
+            ],
+        )
+    }
+
+    /// A hub that calls four outer files, each of which calls one function
+    /// of it back (zstd's compress library, nearly). `hub` is the hub's path.
+    fn star(hub: &str) -> Facts {
+        program(
+            &[
+                (hub, &["hub", "back_1", "back_2", "back_3"]),
+                ("src/w.c", &["w"]),
+                ("src/x.c", &["x"]),
+                ("src/y.c", &["y"]),
+                ("src/z.c", &["z"]),
+            ],
+            &[
+                (hub, "w"),
+                (hub, "x"),
+                (hub, "y"),
+                (hub, "z"),
+                ("src/w.c", "back_1"),
+                ("src/x.c", "back_2"),
+                ("src/y.c", "back_3"),
+                ("src/z.c", "back_1"),
+            ],
+        )
+    }
+
+    /// A circle that fits, one whose files cannot be sized, one that is
+    /// never to be cut (`0`), one already worked on as one piece and one
+    /// that holds `main`: one piece, and the plan file is byte for byte the
+    /// one the facts alone give.
+    #[test]
+    fn a_circle_that_is_not_to_be_cut_stays_one_piece() {
+        let facts = two_in_a_circle();
+        let whole = compute_units(&facts).unwrap();
+        let ids: Vec<&str> = whole.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-leaf", "u-a-b", "u-top"]);
+        let before = written(&whole);
+        assert!(!before.0.contains("cut_with"), "{}", before.0);
+        // Exactly the limit still fits.
+        assert_eq!(written(&cut_at(&facts, Some(50_000), 100_000, &[])), before);
+        assert_eq!(written(&cut_at(&facts, Some(50_000), 0, &[])), before);
+        assert_eq!(written(&cut_at(&facts, None, 10_000, &[])), before);
+        let worked_on: &[&[&str]] = &[&["leaf.c"], &["a.c", "b.c"]];
+        let kept = cut_at(&facts, Some(50_000), 10_000, worked_on);
+        assert_eq!(written(&kept), before);
+        // Two units that hold one file each are no piece worked on whole.
+        let apart = cut_at(&facts, Some(50_000), 10_000, &[&["a.c"], &["b.c"]]);
+        assert_eq!(apart.len(), 4);
+
+        let mut start = two_in_a_circle();
+        start
+            .symbols
+            .push(record("main", "function", "a.c", "int main(void)"));
+        let kept = cut_at(&start, Some(50_000), 10_000, &[]);
+        assert_eq!(written(&kept), written(&compute_units(&start).unwrap()));
+    }
+
+    /// A circle over the limit: one piece per file. Of `a.c` (which calls
+    /// one function of `b.c`) and `b.c` (two of `a.c`), `a.c` goes first;
+    /// its call to `b.c` is in `needs` and `uses_functions`, not in
+    /// `depends_on`; calls to and from the rest of the program order the
+    /// pieces as ever, each through the file that makes them.
+    #[test]
+    fn a_circle_over_the_limit_is_cut_into_its_files() {
+        let facts = two_in_a_circle();
+        let units = cut_at(&facts, Some(50_001), 100_000, &[]);
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-a", "u-leaf", "u-b", "u-top"]);
+        let a = by_id(&units, "u-a");
+        assert_eq!(a.files, ["a.c"]);
+        assert_eq!(a.symbols, ["a_one", "a_two"]);
+        assert!(a.depends_on.is_empty());
+        assert_eq!(a.needs, ["u-b"]);
+        assert_eq!(a.uses_functions, ["b_one"]);
+        let cut = a.cut.as_ref().unwrap();
+        assert_eq!(cut.with, ["u-b"]);
+        assert_eq!((cut.bytes, cut.limit), (100_002, 100_000));
+        let b = by_id(&units, "u-b");
+        assert_eq!(b.depends_on, ["u-a", "u-leaf"]);
+        assert!(b.needs.is_empty() && b.uses_functions.is_empty());
+        assert_eq!(b.cut.as_ref().unwrap().with, ["u-a"]);
+        assert_eq!(by_id(&units, "u-top").depends_on, ["u-a"]);
+        for id in ["u-leaf", "u-top"] {
+            assert!(by_id(&units, id).cut.is_none());
+        }
+        let (text, said) = written(&units);
+        assert_eq!(
+            said[0],
+            "units u-a, u-b: cut apart. Their files call each other in a circle and hold 100,002 \
+             bytes together, more than one question can carry (the limit is 100,000; [plan] \
+             cut_cycles_above_bytes in harness.toml changes it)"
+        );
+        let plan = Plan::parse(Path::new("plan.toml"), &text).unwrap();
+        plan.execution_order().unwrap();
+        assert_eq!(plan.unit("u-a").unwrap().cut_with, ["u-b"]);
+        // Its test links what it calls back into, and its Rust may call it.
+        let a = plan.unit("u-a").unwrap();
+        let linked: Vec<&str> = crate::deps::transitive(&plan, a)
+            .unwrap()
+            .into_iter()
+            .map(|u| u.id.as_str())
+            .collect();
+        assert_eq!(linked, ["u-leaf", "u-b"]);
+        assert_eq!(
+            crate::deps::nameable(Some(&plan), a).unwrap().functions,
+            ["b_one"]
+        );
+    }
+
+    /// The outer files of a star go first, in path order, and the hub last:
+    /// it calls four of them, each of them one function of it. With one
+    /// outer file left the two call one function of each other, and the
+    /// smaller path goes first: a hub whose path sorts before that file's
+    /// goes before it.
+    #[test]
+    fn a_star_is_cut_with_its_hub_last() {
+        let units = cut_at(&star("src/zhub.c"), Some(30_000), 100_000, &[]);
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-w", "u-x", "u-y", "u-z", "u-zhub"]);
+        for (id, back) in [
+            ("u-w", "back_1"),
+            ("u-x", "back_2"),
+            ("u-y", "back_3"),
+            ("u-z", "back_1"),
+        ] {
+            let u = by_id(&units, id);
+            assert!(u.depends_on.is_empty(), "{id}");
+            assert_eq!(u.needs, ["u-zhub"], "{id}");
+            assert_eq!(u.uses_functions, [back], "{id}");
+            assert_eq!(u.cut.as_ref().unwrap().with.len(), 4, "{id}");
+        }
+        let hub = by_id(&units, "u-zhub");
+        assert_eq!(hub.depends_on, ["u-w", "u-x", "u-y", "u-z"]);
+        assert!(hub.needs.is_empty() && hub.uses_functions.is_empty());
+        assert_eq!(hub.cut.as_ref().unwrap().with, ["u-w", "u-x", "u-y", "u-z"]);
+        let (text, _) = written(&units);
+        let plan = Plan::parse(Path::new("plan.toml"), &text).unwrap();
+        plan.execution_order().unwrap();
+
+        let units = cut_at(&star("src/hub.c"), Some(30_000), 100_000, &[]);
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-w", "u-x", "u-y", "u-hub", "u-z"]);
+        assert_eq!(by_id(&units, "u-hub").needs, ["u-z"]);
+        assert_eq!(by_id(&units, "u-z").depends_on, ["u-hub"]);
+    }
+
+    /// The order counts distinct functions, not calls, and only of the files
+    /// not yet placed: once `c.c` (one call) is placed, `a.c`, which calls
+    /// three functions of it and one of `b.c`, goes before `b.c`, which
+    /// calls two of `a.c`.
+    #[test]
+    fn the_order_in_a_circle_counts_functions_of_the_files_still_to_place() {
+        let facts = program(
+            &[
+                ("a.c", &["a_1", "a_2"]),
+                ("b.c", &["b_1"]),
+                ("c.c", &["c_1", "c_2", "c_3"]),
+            ],
+            &[
+                ("a.c", "c_1"),
+                ("a.c", "c_2"),
+                ("a.c", "c_3"),
+                ("a.c", "b_1"),
+                ("b.c", "a_1"),
+                ("b.c", "a_2"),
+                ("c.c", "a_1"),
+                ("c.c", "a_1"),
+            ],
+        );
+        let units = cut_at(&facts, Some(50_000), 100_000, &[]);
+        let ids: Vec<&str> = units.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["u-c", "u-a", "u-b"]);
+        assert_eq!(by_id(&units, "u-c").needs, ["u-a"]);
+        assert_eq!(by_id(&units, "u-a").depends_on, ["u-c"]);
+        assert_eq!(by_id(&units, "u-a").needs, ["u-b"]);
+        assert_eq!(by_id(&units, "u-b").depends_on, ["u-a"]);
+    }
+
+    /// The same facts in another order give the same pieces, order and
+    /// lists.
+    #[test]
+    fn a_cut_does_not_depend_on_the_order_of_the_facts() {
+        let shown = |facts: &Facts| -> Vec<String> {
+            cut_at(facts, Some(50_000), 60_000, &[])
+                .into_iter()
+                .map(|mut u| {
+                    // The plan lists functions as the facts do.
+                    u.symbols.sort();
+                    u.interface.sort();
+                    format!("{u:?}")
+                })
+                .collect()
+        };
+        for facts in [star("src/hub.c"), two_in_a_circle()] {
+            let mut turned = facts.clone();
+            turned.files.reverse();
+            turned.symbols.reverse();
+            turned.refs.reverse();
+            assert_eq!(shown(&turned), shown(&facts));
+            turned.refs.rotate_left(2);
+            turned.symbols.rotate_left(1);
+            assert_eq!(shown(&turned), shown(&facts));
+        }
+    }
+
+    /// What the build says replaces the calls back the scan saw, for a piece
+    /// the map holds: `a.c`'s call to `b_one` is under an `#if` the build
+    /// leaves out, and its object names `b_two`. A piece the map does not
+    /// hold keeps the scan's, a renamed function under its built name.
+    #[test]
+    fn the_build_replaces_the_calls_back_only_where_the_map_holds_the_piece() {
+        let facts = program(
+            &[("a.c", &["a_one"]), ("b.c", &["b_one", "b_two"])],
+            &[("a.c", "b_one"), ("b.c", "a_one")],
+        );
+        let units = cut_at(&facts, Some(50_000), 60_000, &[]);
+        assert_eq!(by_id(&units, "u-a").needs, ["u-b"]);
+        assert_eq!(by_id(&units, "u-a").uses_functions, ["b_one"]);
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|n| (*n).to_string()).collect()
+        };
+        let map = |a_needs: Option<&[&str]>, b_defines: &[&str]| {
+            let mut map = Built {
+                functions: built(&[("b.c", b_defines)]),
+                variables: built(&[("b.c", &[])]),
+                needed: built(&[("b.c", &["a_one"])]),
+            };
+            if let Some(names) = a_needs {
+                map.functions.insert("a.c".into(), set(&["a_one"]));
+                map.variables.insert("a.c".into(), set(&[]));
+                map.needed.insert("a.c".into(), set(names));
+            }
+            map
+        };
+        let judged = |map: &Built| {
+            let mut units = units.clone();
+            keep_built(&mut units, &map.functions);
+            keep_needed(&mut units, map, &facts);
+            units
+        };
+        // Held: the build's word.
+        let held = judged(&map(Some(&["b_two"]), &["b_one", "b_two"]));
+        assert_eq!(by_id(&held, "u-a").needs, ["u-b"]);
+        assert_eq!(by_id(&held, "u-a").uses_functions, ["b_two"]);
+        let gone = judged(&map(Some(&["printf"]), &["b_one", "b_two"]));
+        assert!(by_id(&gone, "u-a").needs.is_empty());
+        assert!(by_id(&gone, "u-a").uses_functions.is_empty());
+        // Not held: the scan's.
+        let kept = judged(&map(None, &["b_one", "b_two"]));
+        assert_eq!(by_id(&kept, "u-a").needs, ["u-b"]);
+        assert_eq!(by_id(&kept, "u-a").uses_functions, ["b_one"]);
+        assert!(by_id(&kept, "u-a").uses_variables.is_empty());
+        let renamed = judged(&map(None, &["NS_b_one", "NS_b_two"]));
+        assert_eq!(by_id(&renamed, "u-a").uses_functions, ["NS_b_one"]);
+        // `b.c` calls nothing back, whoever says so.
+        assert_eq!(by_id(&kept, "u-b").depends_on, ["u-a"]);
+        assert!(by_id(&kept, "u-b").needs.is_empty());
+    }
+
+    /// A pending piece whose circle is cut goes from the plan, and the
+    /// change lines say why and what replaced it; none of the new pieces
+    /// takes its id. A piece the plan set aside that names it is given the
+    /// new ones, so the plan still loads. Planned again: no change. Cut no
+    /// more: one line for each piece that says so.
+    #[test]
+    fn a_pending_merged_piece_is_replaced_by_the_pieces_cut_from_it() {
+        let path = Path::new("plan.toml");
+        let facts = two_in_a_circle();
+        let (merged, _) = written(&compute_units(&facts).unwrap());
+        let merged = format!(
+            "{merged}\n[[unit]]\nid = \"u-old\"\nstatus = \"blocked\"\nfiles = [\"old.c\"]\n\
+             depends_on = [\"u-a-b\", \"u-leaf\"]\nneeds = [\"u-a-b\"]\n"
+        );
+        let plan = Plan::parse(path, &merged).unwrap();
+        plan.execution_order().unwrap();
+        let mut units = cut_at(&facts, Some(50_001), 100_000, &[]);
+        crate::plan::adopt_existing_ids(&mut units, &plan);
+        let (text, said) =
+            crate::plan::reconcile_to_string(path, Some(&merged), "t", &units).unwrap();
+        assert_eq!(
+            said,
+            [
+                "units u-a, u-b: cut apart. Their files call each other in a circle and hold \
+                 100,002 bytes together, more than one question can carry (the limit is 100,000; \
+                 [plan] cut_cycles_above_bytes in harness.toml changes it)",
+                "unit u-a-b: replaced by u-a, u-b (cut apart)",
+                "unit u-a: added (pending)",
+                "unit u-b: added (pending)",
+            ]
+        );
+        let cut = Plan::parse(path, &text).unwrap();
+        cut.execution_order().unwrap();
+        assert!(cut.unit("u-a-b").is_err(), "{text}");
+        assert!(text.contains("cut_with = [\"u-b\"]"), "{text}");
+        let old = cut.unit("u-old").unwrap();
+        assert_eq!(old.depends_on, list(&["u-a", "u-b", "u-leaf"]));
+        assert_eq!(old.needs, list(&["u-a", "u-b"]));
+        // Again: nothing to say, the same bytes.
+        let mut again = cut_at(&facts, Some(50_001), 100_000, &[]);
+        crate::plan::adopt_existing_ids(&mut again, &cut);
+        let (twice, said) =
+            crate::plan::reconcile_to_string(path, Some(&text), "t", &again).unwrap();
+        assert_eq!(twice, text);
+        assert!(said.is_empty(), "{said:?}");
+        // The circle is broken in the C itself (`a.c` calls `b.c` no more).
+        let mut open = two_in_a_circle();
+        open.refs.retain(|r| r.to != "b_one");
+        let mut units = cut_at(&open, Some(50_001), 100_000, &[]);
+        crate::plan::adopt_existing_ids(&mut units, &cut);
+        let (text, said) =
+            crate::plan::reconcile_to_string(path, Some(&text), "t", &units).unwrap();
+        assert!(!text.contains("cut_with"), "{text}");
+        for id in ["u-a", "u-b"] {
+            let line = format!("unit {id}: no longer one of a call circle cut apart");
+            assert!(said.contains(&line), "{said:?}");
+        }
+    }
+
+    /// The plan refuses a `cut_with` entry that is no unit id, and loads a
+    /// plan written before the field.
+    #[test]
+    fn cut_with_holds_unit_ids() {
+        let path = Path::new("plan.toml");
+        let text = |line: &str| {
+            format!("schema_version = 1\n\n[[unit]]\nid = \"u-a\"\nstatus = \"pending\"\n{line}")
+        };
+        assert!(Plan::parse(path, &text("")).unwrap().units[0]
+            .cut_with
+            .is_empty());
+        let err = Plan::parse(path, &text("cut_with = [\"../x\"]\n"))
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            err.contains("cut_with entry \"../x\" is not a unit id"),
+            "{err}"
+        );
     }
 }

@@ -2735,6 +2735,7 @@ mod read_sources_tests {
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
+            cut_with: Vec::new(),
             test_strategy: String::new(),
             done_criteria: String::new(),
             oracle: None,

@@ -1409,6 +1409,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// The folder of a piece the plan no longer holds (one whose call circle
+    /// was cut apart keeps its folder) makes no row and no error.
+    #[test]
+    fn a_piece_folder_the_plan_does_not_name_is_no_row() {
+        let tmp = std::env::temp_dir().join(format!("harness-tui-left-{}", std::process::id()));
+        crate::testutil::register(&tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+        copy(
+            &repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib"),
+            &tmp,
+        );
+        let units = tmp.join("migration/units");
+        copy(&units.join("u-lib"), &units.join("u-lib-other"));
+        harness_core::adopt::testing::adopt(&tmp);
+        let snap = Snapshot::load(&tmp).expect("the ledger still reads");
+        let ids: Vec<&str> = snap.units.iter().map(|u| u.unit.id.as_str()).collect();
+        assert_eq!(ids, ["u-lib"]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// Review ENG-10: only a MISSING input binds nothing; any other read
     /// error still fails the read (the cockpit keeps its last snapshot).
     #[test]

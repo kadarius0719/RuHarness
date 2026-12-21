@@ -258,6 +258,7 @@ fn reconcile_preserves_human_state() {
         uses_variables: vec![],
         uses_functions: vec![],
         built_calls: vec![],
+        cut: None,
         source_hash: "blake3:v1".into(),
     }];
     plan::reconcile(&path, "demo", &computed).unwrap();
@@ -291,6 +292,7 @@ fn reconcile_preserves_human_state() {
         uses_variables: vec![],
         uses_functions: vec![],
         built_calls: vec![],
+        cut: None,
         source_hash: "blake3:bb".into(),
     });
     let changes = plan::reconcile(&path, "demo", &computed).unwrap();
@@ -361,6 +363,7 @@ fn lz4hc_unit() -> ComputedUnit {
         uses_variables: vec![],
         uses_functions: vec![],
         built_calls: vec![],
+        cut: None,
         source_hash: "blake3:v1".into(),
     }
 }
@@ -555,6 +558,7 @@ fn adopt_existing_ids_matches_by_file_overlap() {
             uses_variables: vec![],
             uses_functions: vec![],
             built_calls: vec![],
+            cut: None,
             source_hash: "blake3:x".into(),
         },
         ComputedUnit {
@@ -572,6 +576,7 @@ fn adopt_existing_ids_matches_by_file_overlap() {
             uses_variables: vec![],
             uses_functions: vec![],
             built_calls: vec![],
+            cut: None,
             source_hash: "blake3:y".into(),
         },
     ];
@@ -621,7 +626,9 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn split_cycle_keeps_both_units() {
     // Regression (M1 review blocker): a merged cycle unit that splits must
-    // not collapse both clusters onto one id / corrupt the plan.
+    // not collapse both clusters onto one id / corrupt the plan. Neither
+    // cluster is that unit any more, so neither takes its id: the unit
+    // someone worked on is set aside, never deleted.
     let dir = temp_dir("plan-split");
     let path = dir.join("plan.toml");
     std::fs::write(
@@ -646,6 +653,7 @@ fn split_cycle_keeps_both_units() {
             uses_variables: vec![],
             uses_functions: vec![],
             built_calls: vec![],
+            cut: None,
             source_hash: "blake3:b".into(),
         },
         ComputedUnit {
@@ -663,25 +671,92 @@ fn split_cycle_keeps_both_units() {
             uses_variables: vec![],
             uses_functions: vec![],
             built_calls: vec![],
+            cut: None,
             source_hash: "blake3:a".into(),
         },
     ];
     plan::adopt_existing_ids(&mut computed, &existing);
     let ids: Vec<&str> = computed.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, vec!["u-a-b", "u-a"], "one claim only");
-    assert!(
-        !computed.iter().any(|c| c.depends_on.contains(&c.id)),
-        "no self-dependency"
-    );
+    assert_eq!(ids, vec!["u-b", "u-a"], "each keeps its own id");
     plan::reconcile(&path, "demo", &computed).unwrap();
     let loaded = Plan::load(&path).unwrap();
-    assert_eq!(loaded.units.len(), 2);
     assert!(loaded.execution_order().is_ok());
+    let now: Vec<(&str, UnitStatus)> = loaded
+        .units
+        .iter()
+        .map(|u| (u.id.as_str(), u.status))
+        .collect();
     assert_eq!(
-        loaded.units[0].status,
-        UnitStatus::InProgress,
-        "status kept"
+        now,
+        [
+            ("u-a-b", UnitStatus::Blocked),
+            ("u-b", UnitStatus::Pending),
+            ("u-a", UnitStatus::Pending),
+        ]
     );
+}
+
+/// `compute_units_in` sizes a call circle's files on disk and reads the
+/// target's own limit: over it the circle is cut, unless the plan as it
+/// stands holds it as one piece someone worked on; a file that is not there
+/// to be sized leaves it whole.
+#[test]
+fn a_circle_is_cut_by_its_size_on_disk_and_the_targets_limit() {
+    let dir = temp_dir("cut-on-disk");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for name in ["src/a.c", "src/b.c"] {
+        std::fs::write(dir.join(name), "x".repeat(6_000)).unwrap();
+    }
+    let limit = |value: &str| {
+        std::fs::write(
+            dir.join("harness.toml"),
+            format!("schema_version = 1\n[target]\nname = \"demo\"\nsource_dir = \"src\"\n{value}"),
+        )
+        .unwrap();
+        harness_core::TargetContext::load(&dir).unwrap()
+    };
+    let mut facts = sample_facts();
+    facts.refs.push(RefRecord {
+        from: "beta".into(),
+        file: "src/b.c".into(),
+        to: "alpha".into(),
+        refkind: "call".into(),
+        resolved: true,
+    });
+    let ids = |ctx: &harness_core::TargetContext, existing: Option<&Plan>| -> Vec<String> {
+        planner::compute_units_in(ctx, &facts, existing)
+            .unwrap()
+            .into_iter()
+            .map(|u| u.id)
+            .collect()
+    };
+    // 12,000 bytes: under the default limit, and exactly this one.
+    assert_eq!(ids(&limit(""), None), ["u-a-b"]);
+    assert_eq!(
+        ids(&limit("[plan]\ncut_cycles_above_bytes = 12000\n"), None),
+        ["u-a-b"]
+    );
+    let small = limit("[plan]\ncut_cycles_above_bytes = 11999\n");
+    assert_eq!(ids(&small, None), ["u-a", "u-b"]);
+    for (status, want) in [
+        ("pending", &["u-a", "u-b"][..]),
+        ("in-progress", &["u-a-b"]),
+        ("verified", &["u-a-b"]),
+        ("merged", &["u-a-b"]),
+        ("blocked", &["u-a-b"]),
+    ] {
+        let plan = Plan::parse(
+            &dir.join("plan.toml"),
+            &format!(
+                "schema_version = 1\n[[unit]]\nid = \"u-a-b\"\nstatus = \"{status}\"\n\
+                 files = [\"src/a.c\", \"src/b.c\"]\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(ids(&small, Some(&plan)), want, "{status}");
+    }
+    std::fs::remove_file(dir.join("src/b.c")).unwrap();
+    assert_eq!(ids(&small, None), ["u-a-b"]);
 }
 
 #[test]
@@ -703,6 +778,7 @@ fn reconcile_rejects_duplicate_computed_ids() {
         uses_variables: vec![],
         uses_functions: vec![],
         built_calls: vec![],
+        cut: None,
         source_hash: "blake3:x".into(),
     };
     let err = plan::reconcile(&path, "demo", &[cu.clone(), cu]).unwrap_err();

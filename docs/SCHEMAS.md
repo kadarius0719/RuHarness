@@ -152,9 +152,14 @@ uses_variables = ["DEFAULT_MEM_ALLOCATOR"]  # present only when non-empty: varia
 uses_functions = ["_scan_at"]  # present only when non-empty: functions other units define
                           # that the unit's compiled files need and the scan does not see it
                           # call (named through a macro, or as a function pointer)
+                          # — or that it calls in a piece of its cut call circle that moves
+                          # after it (`cut_with`)
 built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C library names
                           # of a capability class or the memory list that the unit's compiled
                           # files call and the scan does not see (a call through a macro)
+cut_with = ["u-cover", "u-zdict"]  # present only when non-empty: the other pieces of the call
+                          # circle this unit was cut from ("A call circle that is too large",
+                          # below); unit ids, for the reader: it orders and links nothing
 test_strategy = "..."
 done_criteria = "..."
 
@@ -175,7 +180,34 @@ replaces = ["src/zopfli/katajainen.c"]
   the planner updates its derived fields (`files`, `symbols`, `depends_on`,
   `source_hash`), appends new units as `pending`, and marks units whose files
   vanished `blocked` (with a comment) rather than deleting them. It never touches
-  `status` otherwise.
+  `status` otherwise. One table is removed: a `pending` unit whose call circle is cut apart
+  (below). A new piece takes an existing unit's id only when it has that very id or holds
+  every file of that unit; so when a unit in work is split because its files no longer call
+  each other in a circle, it is marked `blocked` and its files get new units.
+- **A call circle that is too large (2026-12-21).** Files that call each other in a circle are
+  one unit while their sizes on disk add up to at most `[plan] cut_cycles_above_bytes` of
+  `harness.toml` (default 100,000 bytes; `0` = never cut; 1 to 9,999 is refused when the file
+  is read). A larger circle is cut (`planner::compute_units_in`): each file is a unit of its
+  own, with the ordinary id of its file. It stays whole all the same when an existing unit
+  that is not `pending` holds two or more of its files (someone worked on it as one piece),
+  when a file of it cannot be sized, or when it holds the program's `main` (that piece is
+  never linked into another's test, so a file cut from it could not be tested). The files are
+  put in an order, one at a time: of those not yet placed, the one that calls the fewest
+  distinct functions of the others not yet placed, the smaller path (byte order) on a tie. A
+  call to a file placed before is in `depends_on` as ever, so `depends_on` never forms a
+  circle; a call to a file placed after puts that file's unit in `needs` and the function in
+  `uses_functions`, map or no map (a unit the map holds then gets both from its compiled files,
+  as below). Every unit of the circle names the others in `cut_with`. The change lines, once
+  for each circle when it is cut: `units <ids>: cut apart. Their files call each other in a
+  circle and hold 119,746 bytes together, more than one question can carry (the limit is
+  100,000; [plan] cut_cycles_above_bytes in harness.toml changes it)`, then, for a `pending`
+  unit of two or more of those files, `unit <id>: replaced by <ids> (cut apart)`: its table is
+  removed from the plan (a unit no longer planned that names it in `depends_on` or `needs` is
+  given the new ids), its folder under `units/` is left as it is, and nothing reads that folder
+  as a unit. A unit no longer in a cut circle: `unit <id>: no longer one of a call circle cut
+  apart`. A verified unit that was checked with a merged unit now cut reads out of date (`a
+  piece it is checked with changed`): its verdict names the old unit; `harness verify --behind`
+  checks it again.
 - **Writer model:** planner owns membership/derived fields; `harness verify` owns
   `status`; humans/LLM own everything else (annotations, strategy text).
 - **What the build said (2026-11-19, 2026-11-27).** With a project map, `harness plan`
@@ -255,7 +287,9 @@ replaces = ["src/zopfli/katajainen.c"]
   names, the compiled objects' spelling, which is also how the callable and called names
   are compared. The request for the Rust lists them after the calls the scan saw, never one
   twice; the check reads the same field. All three
-  sorted; a unit with a file the map does not hold, or a project with no map, gets none.
+  sorted; a unit with a file the map does not hold, or a project with no map, gets none, but
+  for the calls inside a cut circle, which the planner records from the scan ("A call circle
+  that is too large", above; a renamed function by its built name when the map knows it).
   Each key is written only when non-empty, so a plan without them keeps its bytes; a
   re-plan renames `needs` with the ids it adopts. `needs` orders nothing and merges
   nothing (cmark's `node.c` reads `cmark.c`'s `DEFAULT_MEM_ALLOCATOR`, `cmark.c` calls
@@ -1181,6 +1215,12 @@ model = "claude-sonnet-5"
 [driver]
 max_mutants = 24                      # range 16..=64 (clamped from BELOW too)
 min_kill_ratio = 0.6                  # range 0.5..=1.0 (recorded as permille)
+
+[plan]                                # since 2026-12-21
+cut_cycles_above_bytes = 100000       # files that call each other in a circle are one piece
+                                      # up to this many bytes together, else one piece each;
+                                      # 0 = never cut; 1 to 9999 is refused ("A call circle
+                                      # that is too large", under plan.toml)
 ```
 Without `[oracle.whole_program]` the verdict carries one `whole-program` check,
 passed, detail `not configured for this target` (migration note: zopfli gained
@@ -3840,7 +3880,7 @@ file-list form. `[target]` holding both `files` and `source_dir` is refused by n
 version: "[target] holds both `files` and `source_dir`; a target is one folder (source_dir,
 schema_version = 1) or a list of files (files, schema_version = 2), so keep one". `files` under
 version 1, or `source_dir` under version 2, is refused naming the version to write.
-`[oracle]`, `[llm]` and `[driver]` are the same in both forms.
+`[oracle]`, `[llm]`, `[driver]` and `[plan]` are the same in both forms.
 
 ### harness.toml, file-list form (`schema_version = 2`)
 

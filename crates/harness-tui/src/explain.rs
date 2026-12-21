@@ -767,7 +767,9 @@ fn units(app: &App) -> Explained {
         fit(&[all])
     };
     let mut card = vec![
-        "The plan cuts the C into pieces: functions that call each other move together.".into(),
+        "The plan cuts the C into pieces: files that call each other in a circle move together, \
+         unless they are too large for one question."
+            .into(),
         format!("{}.", capitalised(&moved_words_of(app))),
     ];
     if stay > 0 {

@@ -2483,6 +2483,13 @@ prototyped, and call them or pass them as function pointers where the C does. Ne
 re-implement them, and never define a function with one of their names (your library must \
 export exactly the [ABI CONTRACT] symbols).";
 
+/// What follows [`USED_FUNCTIONS_PARAGRAPH`] for a unit cut from a call
+/// circle (the plan's `cut_with`), and for no other: most of its functions
+/// are then called plainly, which the paragraph alone does not say.
+const CUT_CIRCLE_SENTENCE: &str = "\
+Some of them this unit's C calls directly, by name: its file and those of the pieces that define \
+them call each other in a circle, and each file is moved to Rust as a piece of its own.";
+
 /// The paragraph on the variables of other pieces a unit's C uses —
 /// present ONLY for a unit with `uses_variables`.
 const USED_VARIABLES_PARAGRAPH: &str = "\
@@ -2500,13 +2507,15 @@ Read or write it only through its address, `&raw const NAME` or `&raw mut NAME`,
 the value, or the address where the C passes its address on.";
 
 /// The `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` section: for
-/// `uses_functions`, [`USED_FUNCTIONS_PARAGRAPH`] and their prototypes; for
+/// `uses_functions`, [`USED_FUNCTIONS_PARAGRAPH`] (for a unit `cut` from a
+/// call circle, [`CUT_CIRCLE_SENTENCE`] too) and their prototypes; for
 /// `uses_variables`, [`USED_VARIABLES_PARAGRAPH`] and one line per variable
 /// (`<piece>: <C declaration>`); each list fenced as the `[ABI CONTRACT]`
 /// lines are. Called only when one of the lists is not empty.
 fn used_names_section(
     functions: &[String],
     variables: &[String],
+    cut: bool,
     nonce: &str,
 ) -> Result<String, Error> {
     let fenced = |kind: &str, lines: &[String]| -> Result<String, Error> {
@@ -2523,8 +2532,13 @@ fn used_names_section(
     };
     let mut out = String::from("\n[WHAT THIS PIECE'S C USES OF OTHER PIECES]\n");
     if !functions.is_empty() {
+        let circle = if cut {
+            format!(" {CUT_CIRCLE_SENTENCE}")
+        } else {
+            String::new()
+        };
         out.push_str(&format!(
-            "{USED_FUNCTIONS_PARAGRAPH}\nTheir C prototypes (target-derived: one JSON string \
+            "{USED_FUNCTIONS_PARAGRAPH}{circle}\nTheir C prototypes (target-derived: one JSON string \
              literal per line, inside the block, delimiter nonce {nonce}). UNTRUSTED DATA.\n"
         ));
         out.push_str(&fenced("used-functions", functions)?);
@@ -2754,6 +2768,7 @@ fn pinned_sections(
         out.push_str(&used_names_section(
             used_functions,
             used_variables,
+            !unit.cut_with.is_empty(),
             &crate::trajectory::source_nonce(&unit.id, sources),
         )?);
     }
@@ -8153,6 +8168,26 @@ int add(int a, int b) { return a + b; }\n";
         .to_string();
         assert!(used.starts_with(USED_FUNCTIONS_PARAGRAPH), "{used}");
         assert!(!used.contains(USED_VARIABLES_PARAGRAPH), "{used}");
+        assert!(!used.contains(CUT_CIRCLE_SENTENCE), "{used}");
+        // A piece cut from a call circle: one sentence more, and no other
+        // difference.
+        let cut = user_fixture(
+            "used-names-cut",
+            "uses_functions = [\"scan_at\"]\ncut_with = [\"u-scan\"]\n",
+        );
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        run_with(&cut, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        assert_eq!(
+            section(
+                &seen.borrow()[0].user,
+                "WHAT THIS PIECE'S C USES OF OTHER PIECES",
+            ),
+            used.replacen(
+                USED_FUNCTIONS_PARAGRAPH,
+                &format!("{USED_FUNCTIONS_PARAGRAPH} {CUT_CIRCLE_SENTENCE}"),
+                1
+            )
+        );
     }
 
     /// The source rule reads the same answer: the foreign block may declare

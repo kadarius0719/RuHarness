@@ -1366,11 +1366,11 @@ mod tests {
             ["a.c", "d1/cfg.h", "inc/common.h"]
         );
         // The planner hashes the same closure (from the facts' hashes).
-        let computed = crate::planner::compute_units_in(&ctx, &facts).expect("plan");
+        let computed = crate::planner::compute_units_in(&ctx, &facts, None).expect("plan");
         let planned = computed.iter().find(|u| u.files == a).expect("a's unit");
         let mut moved = facts.clone();
         moved.files[2].hash = "blake3:other".into();
-        let replanned = crate::planner::compute_units_in(&ctx, &moved).expect("plan");
+        let replanned = crate::planner::compute_units_in(&ctx, &moved, None).expect("plan");
         assert_ne!(
             replanned
                 .iter()

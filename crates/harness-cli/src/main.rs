@@ -1724,13 +1724,24 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
             None
         }
     };
+    // The plan as it stands: a call circle already worked on as one piece
+    // stays one.
+    let plan_path = ledger.plan_path();
+    let existing = if plan_path.exists() {
+        let plan = Plan::load(&plan_path)?;
+        let text = std::fs::read_to_string(&plan_path).context("re-reading plan")?;
+        Some((plan, text))
+    } else {
+        None
+    };
+    let plan_now = existing.as_ref().map(|(plan, _)| plan);
     let mut computed = match &built {
         Some(built) => {
             let placed = planner::header_functions(&facts, &built.functions);
             let planning = planner::placing_header_functions(&facts, &placed);
-            planner::compute_units_in(ctx, &planning)?
+            planner::compute_units_in(ctx, &planning, plan_now)?
         }
-        None => planner::compute_units_in(ctx, &facts)?,
+        None => planner::compute_units_in(ctx, &facts, plan_now)?,
     };
     if let Some(built) = &built {
         planner::keep_built(&mut computed, &built.functions);
@@ -1738,19 +1749,14 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
         planner::keep_needed(&mut computed, built, &facts);
         planner::keep_built_calls(&mut computed, built, &facts);
     }
-    let plan_path = ledger.plan_path();
-    let existing_text = if plan_path.exists() {
-        let existing = Plan::load(&plan_path)?;
-        plan::adopt_existing_ids(&mut computed, &existing);
-        Some(std::fs::read_to_string(&plan_path).context("re-reading plan")?)
-    } else {
-        None
-    };
+    if let Some(existing) = plan_now {
+        plan::adopt_existing_ids(&mut computed, existing);
+    }
     // Reconcile in memory, validate, and only then write (a corrupt plan
     // must never reach disk).
     let (content, changes) = plan::reconcile_to_string(
         &plan_path,
-        existing_text.as_deref(),
+        existing.as_ref().map(|(_, text)| text.as_str()),
         &ctx.config.target.name,
         &computed,
     )?;

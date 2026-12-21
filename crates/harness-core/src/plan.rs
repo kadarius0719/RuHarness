@@ -99,9 +99,10 @@ pub struct Unit {
     /// compiled files need — a variable it reads, a function it names
     /// without calling — and that `depends_on`, followed through, does not
     /// already reach (docs/BEYOND-LEAVES-DESIGN.md, "what a piece needs
-    /// that another piece defines"). Linked into every build the judge
-    /// makes for the unit, never what its Rust may call, never an order:
-    /// it may form cycles. Never the unit itself nor the piece holding
+    /// that another piece defines"), or, in a cut call circle (`cut_with`),
+    /// a function it calls in a piece that moves after it. Linked into every
+    /// build the judge makes for the unit, never what its Rust may call,
+    /// never an order: it may form cycles. Never the unit itself nor the piece holding
     /// `main`. Sorted; absent from the file when empty.
     #[serde(default)]
     pub needs: Vec<String>,
@@ -113,8 +114,9 @@ pub struct Unit {
     /// The functions other pieces define that this unit's compiled files
     /// need and that the pieces it calls ([`crate::deps::callees`]) do not
     /// already make callable: its C names them through header macros the
-    /// scan does not see. Its Rust may declare and call them (or pass them
-    /// as function pointers) as its C does ([`crate::deps::nameable`]).
+    /// scan does not see, or calls them in a piece of the same cut call
+    /// circle that moves after it (`cut_with`). Its Rust may declare and call
+    /// them (or pass them as function pointers) as its C does ([`crate::deps::nameable`]).
     /// Link names, as the compiled objects spell them. Sorted; absent when
     /// empty.
     #[serde(default)]
@@ -132,6 +134,14 @@ pub struct Unit {
     /// absent when empty.
     #[serde(default)]
     pub built_calls: Vec<String>,
+    /// The unit ids of the other pieces of the call circle this unit was cut
+    /// from: their files call each other in a circle, too large together
+    /// for one question ([`crate::planner::compute_units_in`]). For the
+    /// person reading the plan: it orders nothing and links nothing (the
+    /// calls between them are in `depends_on` and `needs`). Sorted; absent
+    /// when empty.
+    #[serde(default)]
+    pub cut_with: Vec<String>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -333,6 +343,14 @@ impl Plan {
                 if !is_clean_segment(id) {
                     return Err(Error::InvalidPlan(format!(
                         "unit `{}`: needs entry {:?} is not a unit id",
+                        u.id, id
+                    )));
+                }
+            }
+            for id in &u.cut_with {
+                if !is_clean_segment(id) {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: cut_with entry {:?} is not a unit id",
                         u.id, id
                     )));
                 }
@@ -563,7 +581,8 @@ pub struct ComputedUnit {
     pub depends_on: Vec<String>,
     /// Unit ids of the other clusters defining a symbol its compiled files
     /// need that `depends_on` does not reach, sorted
-    /// ([`crate::planner::keep_needed`]).
+    /// ([`crate::planner::keep_needed`]); before that, the clusters of its
+    /// cut call circle it calls back into.
     pub needs: Vec<String>,
     /// The variables other clusters own that its compiled files need,
     /// sorted ([`crate::planner::keep_needed`]).
@@ -576,8 +595,22 @@ pub struct ComputedUnit {
     /// its compiled files need and the facts do not show, sorted
     /// ([`crate::planner::keep_built_calls`]).
     pub built_calls: Vec<String>,
+    /// The call circle this cluster was cut from; `None` for every other.
+    pub cut: Option<CutCircle>,
     /// File-set hash of files + transitive includes.
     pub source_hash: String,
+}
+
+/// A call circle too large for one question, as one of the clusters cut from
+/// it knows it ([`crate::planner::compute_units_in`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutCircle {
+    /// Unit ids of the other clusters cut from it, sorted.
+    pub with: Vec<String>,
+    /// What its files hold together, in bytes.
+    pub bytes: u64,
+    /// The size it had to stay within (`[plan] cut_cycles_above_bytes`).
+    pub limit: u64,
 }
 
 fn str_array(values: &[String]) -> toml_edit::Value {
@@ -588,24 +621,25 @@ fn str_array(values: &[String]) -> toml_edit::Value {
     arr.into()
 }
 
-/// Map planner-proposed unit ids onto existing plan ids by file overlap, and
+/// Map planner-proposed unit ids onto existing plan ids by their files, and
 /// rewrite `depends_on` accordingly. Run before [`reconcile`] so that a
 /// re-plan updates existing units in place instead of duplicating them under
 /// fresh ids.
 ///
-/// Each existing id is claimed by at most one computed cluster (first, in
-/// computed order, wins) — when a previously-merged cycle unit splits into
-/// several clusters, the remaining clusters keep their fresh planner ids
-/// instead of collapsing onto the same table entry. Self-dependencies that
-/// a rename would create are dropped; `needs` is renamed the same way and
-/// stays sorted.
+/// An existing id is claimed only by a cluster that has that very id or
+/// holds every file of that unit, and by at most one (first, in computed
+/// order, wins): when a merged unit is split into several clusters, none of
+/// them is that unit any more, so each keeps its fresh planner id.
+/// Self-dependencies that a rename would create are dropped; `needs` and the
+/// ids of a cut circle are renamed the same way and stay sorted.
 pub fn adopt_existing_ids(computed: &mut [ComputedUnit], existing: &Plan) {
     let mut rename: BTreeMap<String, String> = BTreeMap::new();
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     for cu in computed.iter_mut() {
         if let Some(existing_unit) = existing.units.iter().find(|u| {
             !claimed.contains(&u.id)
-                && (u.id == cu.id || u.files.iter().any(|f| cu.files.contains(f)))
+                && (u.id == cu.id
+                    || (!u.files.is_empty() && u.files.iter().all(|f| cu.files.contains(f))))
         }) {
             claimed.insert(existing_unit.id.clone());
             if existing_unit.id != cu.id {
@@ -614,25 +648,148 @@ pub fn adopt_existing_ids(computed: &mut [ComputedUnit], existing: &Plan) {
             }
         }
     }
-    for cu in computed.iter_mut() {
-        for dep in cu.depends_on.iter_mut() {
-            if let Some(new) = rename.get(dep) {
-                *dep = new.clone();
+    let renamed = |ids: &mut Vec<String>| {
+        for id in ids.iter_mut() {
+            if let Some(new) = rename.get(id) {
+                *id = new.clone();
             }
         }
+    };
+    for cu in computed.iter_mut() {
         let own = cu.id.clone();
+        renamed(&mut cu.depends_on);
         cu.depends_on.retain(|d| *d != own);
         cu.depends_on.dedup();
-        for need in cu.needs.iter_mut() {
-            if let Some(new) = rename.get(need) {
-                *need = new.clone();
-            }
-        }
+        renamed(&mut cu.needs);
         cu.needs.retain(|d| *d != own);
         cu.needs.sort();
         cu.needs.dedup();
+        if let Some(cut) = &mut cu.cut {
+            renamed(&mut cut.with);
+            cut.with.sort();
+        }
     }
 }
+
+/// The strings of the list under `key`; empty when there is none.
+fn list_in(t: &toml_edit::Table, key: &str) -> Vec<String> {
+    t.get(key)
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The string under `key`; empty when there is none.
+fn str_in<'t>(t: &'t toml_edit::Table, key: &str) -> &'t str {
+    t.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// Say, one line each, which call circles this plan cuts apart that the
+/// plan before did not, and drop from `units` every pending piece such a cut
+/// replaces: its files are the new pieces' now, and blocking it as if they
+/// were gone would leave the person a piece nothing can ever move. A piece
+/// no longer computed that names a dropped one (as a dependency) is given
+/// the pieces that replaced it, so the plan still loads.
+fn cut_circles(
+    units: &mut toml_edit::ArrayOfTables,
+    computed: &[ComputedUnit],
+    changes: &mut Vec<String>,
+) {
+    let mut said: BTreeSet<&str> = BTreeSet::new();
+    for cu in computed {
+        let Some(cut) = &cu.cut else { continue };
+        if said.contains(cu.id.as_str()) {
+            continue;
+        }
+        // The circle's pieces, in the order they move.
+        let circle: Vec<&ComputedUnit> = computed
+            .iter()
+            .filter(|c| c.id == cu.id || cut.with.contains(&c.id))
+            .collect();
+        said.extend(circle.iter().map(|c| c.id.as_str()));
+        let known = circle.iter().all(|c| {
+            let with = c.cut.as_ref().map_or(&[][..], |c| c.with.as_slice());
+            units
+                .iter()
+                .any(|t| str_in(t, "id") == c.id && list_in(t, "cut_with") == with)
+        });
+        if known {
+            continue;
+        }
+        let ids: Vec<&str> = circle.iter().map(|c| c.id.as_str()).collect();
+        changes.push(format!(
+            "units {}: cut apart. Their files call each other in a circle and hold {} bytes \
+             together, more than one question can carry (the limit is {}; [plan] \
+             cut_cycles_above_bytes in harness.toml changes it)",
+            ids.join(", "),
+            crate::inputs_check::thousands(cut.bytes),
+            crate::inputs_check::thousands(cut.limit)
+        ));
+    }
+    let mut at = 0;
+    while let Some(t) = units.get(at) {
+        let id = str_in(t, "id").to_string();
+        let files = list_in(t, "files");
+        let holders: Vec<&ComputedUnit> = computed
+            .iter()
+            .filter(|cu| cu.files.iter().any(|f| files.contains(f)))
+            .collect();
+        let replaced = str_in(t, "status") == UnitStatus::Pending.as_str()
+            && !computed.iter().any(|cu| cu.id == id)
+            && holders.len() >= 2
+            && holders.iter().all(|cu| cu.cut.is_some());
+        if !replaced {
+            at += 1;
+            continue;
+        }
+        let by: Vec<String> = holders.iter().map(|cu| cu.id.clone()).collect();
+        changes.push(format!(
+            "unit {id}: replaced by {} (cut apart)",
+            by.join(", ")
+        ));
+        units.remove(at);
+        for t in units.iter_mut() {
+            if computed.iter().any(|cu| cu.id == str_in(t, "id")) {
+                // Its lists are about to be written from the computed ones.
+                continue;
+            }
+            for key in ["depends_on", "needs"] {
+                let mut ids = list_in(t, key);
+                if ids.contains(&id) {
+                    ids.retain(|d| *d != id);
+                    ids.extend(by.iter().cloned());
+                    ids.sort();
+                    ids.dedup();
+                    t[key] = toml_edit::value(str_array(&ids));
+                }
+            }
+        }
+    }
+}
+
+/// Write a unit's `cut_with` (the other pieces of the call circle it was cut
+/// from): written when there are any, the key removed when there are none, so
+/// a plan with no cut circle stays byte for byte as it was. A cut has its one
+/// line for the whole circle ([`cut_circles`]); here a line says that the
+/// unit is no longer part of one.
+fn cut_with_field(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<String>) {
+    match &cu.cut {
+        Some(cut) => t["cut_with"] = toml_edit::value(str_array(&cut.with)),
+        None => {
+            if t.remove("cut_with").is_some() {
+                changes.push(format!(
+                    "unit {}: no longer one of a call circle cut apart",
+                    cu.id
+                ));
+            }
+        }
+    }
+}
+
 /// Write a unit's `not_built` and `build_only` (what the build said about
 /// its functions, [`crate::planner::keep_built`]): each is written when
 /// non-empty and its key removed when empty, so a plan with neither stays
@@ -640,18 +797,8 @@ pub fn adopt_existing_ids(computed: &mut [ComputedUnit], existing: &Plan) {
 /// so does a `not_built` that goes back to empty (its functions are in
 /// `symbols` again).
 fn build_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<String>) {
-    let had = |t: &toml_edit::Table, key: &str| -> Vec<String> {
-        t.get(key)
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     for (key, now) in [("not_built", &cu.not_built), ("build_only", &cu.build_only)] {
-        let before = had(t, key);
+        let before = list_in(t, key);
         if now.is_empty() {
             // A function that was left out is in the piece again: said, so
             // its return to `symbols` is never silent.
@@ -692,15 +839,7 @@ fn build_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<S
 /// removed when it has none, so a plan without variables stays byte for
 /// byte as it was. A change of the names gets a change line in words.
 fn variable_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<String>) {
-    let before: Vec<String> = t
-        .get("variables")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let before = list_in(t, "variables");
     if before != cu.variables {
         changes.push(if cu.variables.is_empty() {
             format!(
@@ -739,17 +878,9 @@ fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<S
         ("uses_functions", &cu.uses_functions),
         ("built_calls", &cu.built_calls),
     ] {
-        let before: Vec<String> = t
-            .get(key)
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let before = list_in(t, key);
         if &before != now {
-            changes.push(needs_change_words(&cu.id, key, now));
+            changes.push(needs_change_words(cu, key, now));
         }
         if now.is_empty() {
             t.remove(key);
@@ -760,7 +891,8 @@ fn needs_fields(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<S
 }
 
 /// The change line of one of [`needs_fields`]'s lists, in words.
-fn needs_change_words(id: &str, key: &str, now: &[String]) -> String {
+fn needs_change_words(cu: &ComputedUnit, key: &str, now: &[String]) -> String {
+    let id = &cu.id;
     let names = now.join(", ");
     match (key, now.is_empty()) {
         ("needs", false) => format!(
@@ -781,6 +913,11 @@ fn needs_change_words(id: &str, key: &str, now: &[String]) -> String {
         ),
         ("built_calls", true) => format!(
             "unit {id}: its compiled C no longer calls a library function the scan does not see"
+        ),
+        // Most of a cut circle's are plain calls to its later pieces.
+        (_, false) if cu.cut.is_some() => format!(
+            "unit {id}: its C uses function(s) of pieces that move after it, or uses them \
+             without a call the scan sees ({names}) — its Rust may call them"
         ),
         (_, false) => format!(
             "unit {id}: its C uses function(s) of other pieces without a call the scan sees, \
@@ -836,10 +973,12 @@ fn link_names_field(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut V
 const PLANNER_BLOCK_NOTE: &str = "planner: files no longer present in facts";
 
 /// Reconcile plan.toml with planner output (docs/SCHEMAS.md): keyed by unit
-/// id (or file overlap for renamed clusters); existing units keep `status`,
+/// id (or its files, for a renamed cluster: [`adopt_existing_ids`]); existing units keep `status`,
 /// comments, and every field the planner doesn't own; new units append as
-/// `pending`; units no longer computed are marked `blocked`. Creates the file
-/// if absent. Returns a human-readable change summary.
+/// `pending`; units no longer computed are marked `blocked`, but for a
+/// pending one whose call circle was cut apart, which goes: the pieces cut
+/// from it replace it. Creates the file if absent. Returns a human-readable
+/// change summary.
 pub fn reconcile(
     path: &Path,
     target_name: &str,
@@ -906,6 +1045,15 @@ pub fn reconcile_to_string(
     }
     let mut changes: Vec<String> = Vec::new();
 
+    // A call circle cut apart, first: it explains the lines that follow.
+    cut_circles(
+        doc["unit"]
+            .as_array_of_tables_mut()
+            .ok_or_else(|| Error::parse(path, "`unit` is not an array of tables"))?,
+        computed,
+        &mut changes,
+    );
+
     // Pass 1: update existing units / append new ones.
     for cu in computed {
         let units = doc["unit"]
@@ -952,6 +1100,7 @@ pub fn reconcile_to_string(
                 build_fields(t, cu, &mut changes);
                 t["depends_on"] = toml_edit::value(str_array(&cu.depends_on));
                 needs_fields(t, cu, &mut changes);
+                cut_with_field(t, cu, &mut changes);
                 t["source_hash"] = toml_edit::value(cu.source_hash.as_str());
             }
             None => {
@@ -966,6 +1115,7 @@ pub fn reconcile_to_string(
                 t["depends_on"] = toml_edit::value(str_array(&cu.depends_on));
                 // A new unit's one line is "added": its lists are not news.
                 needs_fields(&mut t, cu, &mut Vec::new());
+                cut_with_field(&mut t, cu, &mut Vec::new());
                 t["test_strategy"] = toml_edit::value("");
                 t["done_criteria"] = toml_edit::value("");
                 changes.push(format!("unit {}: added (pending)", cu.id));
@@ -1149,6 +1299,7 @@ mod tests {
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
+            cut: None,
             source_hash: "blake3:00".into(),
         };
         let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
@@ -1212,6 +1363,7 @@ mod tests {
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
+            cut: None,
             source_hash: "blake3:00".into(),
         };
         let other = ComputedUnit {
@@ -1311,6 +1463,7 @@ mod tests {
             uses_variables: Vec::new(),
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
+            cut: None,
             source_hash: "blake3:00".into(),
         };
         let (old, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
