@@ -1537,7 +1537,8 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   flipping every bit; 3 since a unit handed a stream may make one in memory, 2026-12-10; 4
   since a quoted include may climb with `..` to one of the piece's own headers, 2026-12-19;
   5 since a function the main draw of planted bugs left uncaught is drawn on in its own
-  places, 2026-12-19),
+  places, 2026-12-19; 6 since a planted bug the person ruled out is not counted when it is
+  missed, 2026-12-21),
   recorded when the record is first written (a resumed attempt keeps
   it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
   Not an input of the id. A `blocked` answer given after a refused turn binds only under
@@ -1614,8 +1615,22 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
  "inputs":{"unit_source":"blake3:…","driver":"blake3:…","toolchain":["rustc …","Apple clang …","sandbox: sandbox-exec","cflags: -ffp-contract=off","planted bugs: drawn on, #if code included","observable: stdout+stderr"]},
  "policy":{"max_mutants":24,"min_kill_permille":600},
  "checks":[{"name":"driver-build","passed":true,"detail":"…"}, …],
- "mutation":{"sites":36,"sampled":24,"compiled":22,"equivalent":2,"killed":20,"survivors":[{"file":"…","line":5,"function":"rev16","operator":"literal"}]}}
+ "mutation":{"sites":36,"sampled":24,"compiled":22,"equivalent":2,"killed":20,"survivors":[{"file":"…","line":5,"function":"rev16","operator":"literal","key":"3fa9…","start":118,"was":"8","replacement":"9"}]}}
 ```
+**A missed bug is kept whole** (2026-12-21): each entry of `survivors` gains `key` (its
+`Mutant::order_key`, blake3 of file, start offset, operator and replacement, 64 lowercase hex:
+what a person names it by), `start` (the byte offset of the changed text), `was` (what the C
+said there) and `replacement`. `was` and `replacement` hold only what the operator class can
+hold (an operator's characters, a number, a type's words), exactly what the refusal's words may
+show, and nothing else of the C; they are left out when empty. The four are optional: a record
+without them was measured before the changes were kept and stays exactly as good
+(`MutationStats::changes_kept` tells). An entry of `drawn_on` gains `missed`, the same objects
+for the bugs its own draw missed, left out when empty.
+**Bugs ruled out** (2026-12-21, "ruled-out.jsonl" below), each list left out when empty:
+`mutation.ruled_out`, the main draw's bugs that were missed and are not counted because the
+person ruled them out (a missed bug's object plus `reason`); a `drawn_on` entry's `ruled_out`,
+the same for its own draw; `mutation.ruled_out_but_caught`, the bugs of every draw that the
+person ruled out and this test program catches, which count as caught.
 `planted bugs: drawn on, #if code included` (2026-12-19, before the `observable:` entry):
 the record's planted bugs were drawn until enough changed the compiled code and planted in
 `#if` code too. A record without it was measured the old way; it stays exactly as fresh as
@@ -1685,7 +1700,7 @@ then says what each missed bug was, sorted by file and line, at most 8 then `; a
 class can hold — an operator's characters, a number, a type's words — else the class
 alone): `; missed: line 100 in g: `<` made `<=`; line 214 in f: the number 8 made 9`, the
 file named when there are several. The repair request quotes the line, so the next test
-program can aim at them; the record's `survivors` are unchanged.
+program can aim at them.
 Bugs in `#if` code: a bug in a branch this build drops compiles to the original's code and
 is thrown out by the compare, which stays the judge. To spend fewer builds on them, the
 compiler's directive pass (`cc -E -fdirectives-only -C`, as `directive_pass`) says which
@@ -1694,7 +1709,53 @@ the rest (`compiled_first`), and only when those ran out before `max_mutants` co
 After the `promoted` line, one line says the test program's strength: `gen-driver: planted
 bugs: <the check's detail>`, or, when the record has 0 sites, `gen-driver: no bug could be
 planted in <unit>'s C, so this test program's strength was not measured`. After a refusal,
-the same `planted bugs:` line follows the list of failed checks.
+the same `planted bugs:` line follows the list of failed checks, without its `; missed: …`
+part, and under it every missed bug is on a line of its own (`gen-driver: missed (10):`, then
+`  1. line 214 in f: the number 8 made 9`), rendered from the stored bugs
+(`harness_core::driver::missed_list`). The stored detail keeps the short form, at most 8: it is
+also quoted to a model within 1,024 bytes.
+
+**Bugs the person ruled out** (2026-12-21). A bug can change the code and nothing any test
+could observe; the tool cannot tell and does not guess. A bug ruled out on today's C is still
+planted, built and run. Not built, or the same code as the original: as without the decision.
+Caught: it counts as caught, and the detail adds `; you ruled out line 220 in f, but this test
+program catches it`. Missed: its outcome is `RuledOut`, not counted, so the draw goes on in its
+fixed order until `max_mutants` count or the budget is spent; the rule for every function and
+its own draw leave it out the same way, and it is never drawn again. The pass rule is the same
+over what counts. The detail always says the number: `caught 15 of 24 planted bugs; 3 more were
+ruled out by you as changing nothing a test can see — 279 places a bug could go, 31 tried: 4
+compiled to the same code as the original (thrown out), 3 ruled out by you, 24 counted; the
+rule asks at least 15 (600 in 1000, without the 3 you ruled out)`; a function's own draw says
+its own (`(18 of its 41 places tried: 1 ruled out by you, 17 missed)`). When every bug that
+changed the code was ruled out: passes, `not measured: no planted bug is left to count, …`.
+With no decision on file, every record and every line is what it was.
+
+### driver-measure.json (2026-12-21)
+
+`units/<id>/driver-measure.json`: the newest measure of the test program in place, green or
+red, in the shape of `driver-validation.json` (its `inputs` say whether it still describes the
+piece's C, test program and callees: `DriverValidation::is_fresh`). Written by every measure of
+the program in place: a promotion (a first one too) and `--measure-again`, `--rule-out`,
+`--take-back`. `driver-validation.json` stays the record that counts, by the same rule as ever:
+a green measure replaces it, a red one leaves it. Nothing but `--missed`, `--rule-out` and
+`--take-back` reads this file; they read it when it is fresh, else the record.
+
+### ruled-out.jsonl (2026-12-21)
+
+`units/<id>/ruled-out.jsonl`: the person's decisions on planted bugs, written only by
+`--rule-out` and `--take-back`, only ever added to, one JSON object per line:
+
+```json
+{"key":"0e65…","file":"programs/dibio.c","line":241,"function":"DiB_fillNoise","operator":"literal","was":"0","replacement":"1","source":"blake3:…","action":"rule-out","reason":"a filler, nothing reads its values","on":"2026-12-21"}
+```
+`key` … `replacement`: the bug, as a measure keeps a missed one. `source`: the piece's C the
+decision was made on (`inputs.unit_source`): on other C the decision has lapsed and counts for
+nothing, since the key is built on a byte offset. `action`: `rule-out` or `take-back`.
+`reason`: 1 to 400 bytes under the rule of every note a person writes (`note_problem`);
+required for `rule-out`, optional for `take-back`. `on`: the day (UTC). For one `key` the last
+line wins. The reader (`harness_core::ruled_out::load`) is strict: a link, a file over 1 MiB,
+an unknown key, a blank or malformed line or a broken rule is an error that names the file and
+the line, for a measure too: a decision is never dropped in silence.
 
 **Promotion.** Green → `units/<id>/driver.c` is written, RE-VALIDATED IN PLACE, and
 only then `driver-validation.json` is stored (red → rolled back). When the written bytes
@@ -1796,7 +1857,27 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   counts; `harness gen-driver <unit> --promote … ` asks for a stronger test program") —
   exit 10. No recorded test program of the harness's: refused, with the command that asks
   for one. This is how a record measured before 2026-12-19 is measured again, piece by
-  piece, when the user asks: such a record never reads out of date for it.
+  piece, when the user asks: such a record never reads out of date for it. Since 2026-12-21
+  the measure is kept in `driver-measure.json` either way; a red one lists every missed bug,
+  names `--missed`, and says when the record that still counts left out bugs the person has
+  taken back since.
+- `harness gen-driver <UNIT> --missed [--target] [--tool]` (2026-12-21) — runs nothing, asks no
+  model, writes nothing: the newest measure's missed bugs, all of them, numbered, each with a
+  short key (8 characters, more when two of the list start the same), its place, its change and
+  its line of C (at most 120 characters, other bytes escaped; two bugs of one line that read
+  the same also say their column); then the bugs ruled out with their day and reason, those
+  this test program catches, and the lapsed ones; then one line that says what to do next.
+  Exit 0.
+- `harness gen-driver <UNIT> --rule-out <KEY> --because "<REASON>" [--target] [--tool]
+  [--allow-unsandboxed]` (2026-12-21) — keeps the decision that a missed bug changes nothing a
+  test can see (`KEY`: at least 8 characters of its key), then measures again exactly as
+  `--measure-again` does, with its exit code. Refused (exit 1, nothing kept), each with the
+  command that helps: no reason or one that cannot be kept, a key that matches no missed bug of
+  the newest measure or more than one, a measure that is not of today's C and test program, or
+  one made before the changes were kept.
+- `harness gen-driver <UNIT> --take-back <KEY> [--because "<REASON>"] …` (2026-12-21) — undoes a
+  decision, then measures again the same way. These three are refused together, with
+  `--measure-again`, and with the flags `--measure-again` refuses.
 - `harness migrate` on a unit with no usable `[unit.oracle]` is refused (before any model call,
   exit 1) in words naming the missing stage, without an "invalid plan:" prefix (the plan is
   fine; fix pass 2026-10-20): "error: <unit> has no test program yet: make one first (`harness
@@ -1850,7 +1931,9 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 |---|---|
 | `units/<id>/driver-attempts/**`, `driver-traces/**` | `gen-driver` |
 | `migration/build/<unit>/test-link/**` (fresh each check, gitignored) | `gen-driver` (the check before the first question) |
-| `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion) |
+| `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
+| `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |
+| `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |
 | `suite.toml` `[[case]]`/`[[excluded]]`, `corpus.lock` | `bench vendor` |
 | `scores.json` | `bench score --write` |

@@ -5,8 +5,10 @@
 mod common;
 
 use common::{write, TempDir};
-use harness_core::driver::{DriverValidation, FunctionDrawn};
+use harness_core::driver::{DriverValidation, FunctionDrawn, MutationStats, Survivor};
 use harness_core::facts::FileRecord;
+use harness_core::ledger::Ledger;
+use harness_core::ruled_out::{self, Action, Ruling};
 use harness_core::{Facts, TargetContext, Unit};
 use harness_oracle::{
     check_in_place_timed, validate_driver, validate_driver_pinned, validate_driver_timed,
@@ -1116,6 +1118,7 @@ fn a_wrapper_whose_drawn_bugs_cannot_be_caught_is_covered_by_drawing_on() {
             equivalent: 0,
             compiled: 1,
             killed: 1,
+            ..FunctionDrawn::default()
         }]
     );
     let detail = &v.checks.last().unwrap().detail;
@@ -1159,8 +1162,13 @@ fn a_wrapper_whose_every_place_cannot_be_caught_is_still_refused() {
             equivalent: 0,
             compiled: 4,
             killed: 0,
+            missed: m.drawn_on[0].missed.clone(),
+            ruled_out: Vec::new(),
         }]
     );
+    assert_eq!(m.drawn_on[0].missed.len(), 4, "each kept: {m:?}");
+    assert!(m.changes_kept());
+    assert_eq!(m.all_missed().len(), m.survivors.len() + 4);
     let check = v.checks.last().unwrap();
     assert_eq!(check.name, "mutation");
     assert!(
@@ -1218,4 +1226,174 @@ fn a_function_never_tested_is_still_refused_after_the_budget() {
         .and_then(|rest| rest.split("; ").next())
         .unwrap_or_default();
     assert!(first_missed.contains(" in unit_big: "), "{detail}");
+}
+
+/// Keep the person's decision on `bug` for the unit `u-score`.
+fn decide(root: &Path, bug: &Survivor, source: &str, action: Action) {
+    let ruling = Ruling {
+        key: bug.key.clone(),
+        file: bug.file.clone(),
+        line: bug.line,
+        function: bug.function.clone(),
+        operator: bug.operator.clone(),
+        was: bug.was.clone(),
+        replacement: bug.replacement.clone(),
+        source: source.to_string(),
+        action,
+        reason: Some("both paths give the same answer".to_string()),
+        on: "2026-12-21".to_string(),
+    };
+    ruled_out::append(&Ledger::new(root), "u-score", &ruling).expect("kept");
+}
+
+fn mutation(v: &DriverValidation) -> &MutationStats {
+    v.mutation.as_ref().expect("mutation ran")
+}
+
+/// The wrapper no test can catch a bug in, refused for ever
+/// ([`a_wrapper_whose_every_place_cannot_be_caught_is_still_refused`]): the
+/// person rules out its missed bugs one after the other. Each is still
+/// tried, no longer counted, and the draw goes on in its fixed order until
+/// as many count as before; once none of the wrapper's own is left to
+/// count, the test program passes, and the line says how many were ruled
+/// out. The record is the same with one and with four at a time.
+#[test]
+fn bugs_ruled_out_are_not_counted_and_the_draw_goes_on() {
+    let tmp = TempDir::new("dv-ruled-out");
+    let (target, unit) = wrapper_target(tmp.path(), WRAP_UNCATCHABLE);
+    let driver = wrapper_driver(BIG_TESTED);
+    let measure = |jobs: usize| {
+        let (text, v, _) = stored_under(
+            tmp.path(),
+            &target,
+            &unit,
+            &driver,
+            seam(jobs, TEN_SECONDS, TEN_SECONDS),
+        );
+        (text, v)
+    };
+    let (_, before) = measure(4);
+    assert!(!before.green, "{}", describe(&before));
+    let source = before.inputs.unit_source.clone();
+    let tried_before = mutation(&before).sampled;
+
+    // One of the main draw's two: tried, not counted, one more drawn.
+    let first = mutation(&before)
+        .survivors
+        .iter()
+        .find(|s| s.function == "unit_wrap")
+        .expect("a missed bug in unit_wrap")
+        .clone();
+    decide(tmp.path(), &first, &source, Action::RuleOut);
+    let (one, v) = measure(1);
+    let (four, _) = measure(4);
+    assert_eq!(one, four, "the record does not depend on how many run");
+    let m = mutation(&v);
+    eprintln!("{}\n{m:?}", describe(&v));
+    assert_eq!(m.compiled, mutation(&before).compiled, "as many count");
+    assert!(m.sampled > tried_before, "{m:?}");
+    assert_eq!(m.ruled_out.len(), 1);
+    assert_eq!(m.ruled_out[0].bug, first);
+    assert_eq!(m.ruled_out[0].reason, "both paths give the same answer");
+    assert!(!m.survivors.contains(&first));
+    let detail = &v.checks.last().unwrap().detail;
+    assert!(
+        detail.contains(
+            " planted bugs; 1 more was ruled out by you as changing nothing a test can see — "
+        ),
+        "{detail}"
+    );
+
+    // Every one of the wrapper's, as each measure names it.
+    let mut v = v;
+    for _ in 0..6 {
+        let own: Vec<Survivor> = mutation(&v)
+            .all_missed()
+            .into_iter()
+            .filter(|s| s.function == "unit_wrap")
+            .cloned()
+            .collect();
+        if own.is_empty() {
+            break;
+        }
+        for bug in &own {
+            decide(tmp.path(), bug, &source, Action::RuleOut);
+        }
+        v = measure(4).1;
+    }
+    let m = mutation(&v);
+    eprintln!("{}\n{m:?}", describe(&v));
+    assert!(v.green, "{}", describe(&v));
+    assert!(m.all_ruled_out().len() >= 2, "{m:?}");
+    assert!(m
+        .all_ruled_out()
+        .iter()
+        .all(|r| r.bug.function == "unit_wrap"));
+
+    // Taken back: refused as at first, byte for byte.
+    for bug in ruled_out::load(&Ledger::new(tmp.path()), "u-score").unwrap() {
+        decide(tmp.path(), &bug.bug(), &source, Action::TakeBack);
+    }
+    assert_eq!(measure(4).0, measure(1).0);
+    assert_eq!(measure(4).1, before);
+}
+
+/// A bug ruled out that a better test program catches counts as caught, as
+/// with no decision, and the line says the decision was not needed; one
+/// ruled out on other C counts for nothing; a decision that cannot be read
+/// stops the measure and is never left out in silence.
+#[test]
+fn a_ruled_out_bug_that_is_caught_counts_and_one_of_other_c_lapses() {
+    let tmp = TempDir::new("dv-ruled-out-caught");
+    let (target, unit) = score_target(tmp.path());
+    let measure = |driver: &str| {
+        let path = tmp.path().join(CANDIDATE);
+        write(&path, driver);
+        validate_driver(&target, &unit, &path)
+    };
+    let weak = measure(WEAK_DRIVER).unwrap();
+    let good = measure(GOOD_DRIVER).unwrap();
+    let source = weak.inputs.unit_source.clone();
+    let bug = mutation(&weak)
+        .survivors
+        .iter()
+        .find(|s| !mutation(&good).survivors.contains(s))
+        .expect("one the good test program catches")
+        .clone();
+
+    // On other C: nothing changes.
+    let other = "blake3:3333333333333333333333333333333333333333333333333333333333333333";
+    decide(tmp.path(), &bug, other, Action::RuleOut);
+    assert_eq!(measure(WEAK_DRIVER).unwrap(), weak);
+
+    decide(tmp.path(), &bug, &source, Action::RuleOut);
+    let v = measure(GOOD_DRIVER).unwrap();
+    let (m, was) = (mutation(&v), mutation(&good));
+    assert!(v.green, "{}", describe(&v));
+    assert_eq!(
+        (m.sampled, m.compiled, m.killed),
+        (was.sampled, was.compiled, was.killed)
+    );
+    assert_eq!(m.survivors, was.survivors);
+    assert!(m.ruled_out.is_empty());
+    assert_eq!(m.ruled_out_but_caught[0].bug, bug);
+    let detail = &v.checks.last().unwrap().detail;
+    assert!(
+        detail.ends_with(&format!(
+            "; you ruled out {}, but this test program catches it",
+            bug.place_words(false)
+        )),
+        "{detail}"
+    );
+    assert_eq!(
+        mutation(&measure(WEAK_DRIVER).unwrap()).ruled_out[0].bug,
+        bug
+    );
+
+    let path = Ledger::new(tmp.path()).ruled_out_path("u-score");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("{\"key\":\"half a line\n");
+    std::fs::write(&path, text).unwrap();
+    let e = measure(GOOD_DRIVER).unwrap_err().to_string();
+    assert!(e.contains("ruled-out.jsonl") && e.contains("line 3"), "{e}");
 }

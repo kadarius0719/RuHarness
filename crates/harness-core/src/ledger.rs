@@ -213,6 +213,16 @@ impl Ledger {
     pub fn driver_validation_path(&self, unit_id: &str) -> PathBuf {
         self.unit_dir(unit_id).join("driver-validation.json")
     }
+    /// The newest measure of a unit's driver in place, green or red: the
+    /// shape of [`Self::driver_validation_path`], which stays the record
+    /// that counts.
+    pub fn driver_measure_path(&self, unit_id: &str) -> PathBuf {
+        self.unit_dir(unit_id).join("driver-measure.json")
+    }
+    /// The planted bugs a person ruled out ([`crate::ruled_out`]).
+    pub fn ruled_out_path(&self, unit_id: &str) -> PathBuf {
+        self.unit_dir(unit_id).join("ruled-out.jsonl")
+    }
     /// Gitignored scratch/build directory for oracle runs.
     pub fn build_dir(&self) -> PathBuf {
         self.dir().join("build")

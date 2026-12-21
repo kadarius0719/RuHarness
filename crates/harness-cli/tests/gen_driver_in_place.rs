@@ -165,6 +165,11 @@ fn a_promoted_test_program_is_checked_where_it_lives_once_unless_it_differs_ther
         stored,
         std::fs::read(attempts[0].join("validation.json")).unwrap()
     );
+    // It is the newest measure of the test program in place too.
+    assert_eq!(
+        stored,
+        std::fs::read(unit_dir.join("driver-measure.json")).unwrap()
+    );
     let v: serde_json::Value = serde_json::from_slice(&stored).unwrap();
     assert_eq!(v["green"], true, "{v}");
     // The times file is the check in place's: no trial change ran there.

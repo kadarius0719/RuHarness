@@ -1,0 +1,338 @@
+//! The planted bugs a person ruled out (docs/SCHEMAS.md "ruled-out.jsonl"):
+//! a bug planted in a piece's C can change the code and nothing any test
+//! could observe (a fill nothing reads, the exit code of a failed
+//! `fclose`). The tool cannot tell such a bug from one its test program
+//! really misses, and must not guess; the person can look, decide and say
+//! why. What they decided is kept here, one line per decision, and the
+//! measure of a test program does not count a bug ruled out and missed
+//! ([`crate::driver::MutantOutcome::RuledOut`]).
+//!
+//! `units/<piece>/ruled-out.jsonl` is only ever added to. For one planted
+//! bug the last line wins, and a line made for other C counts for nothing:
+//! a bug's key is built on a byte offset, which means nothing on other text.
+
+use crate::attempts::{note_problem, MAX_HUMAN_NOTE_BYTES};
+use crate::error::Error;
+use crate::ledger::Ledger;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// The largest rulings file read or written.
+pub const MAX_RULED_OUT_BYTES: u64 = 1024 * 1024;
+/// How many characters a key has: a blake3 digest as lowercase hex
+/// ([`crate::driver::Mutant::order_key`]).
+pub const KEY_CHARS: usize = 64;
+
+/// What one line decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Action {
+    /// The bug changes nothing a test can see: not counted while missed.
+    RuleOut,
+    /// The person changed their mind: counted again.
+    TakeBack,
+}
+
+/// One line of the file. Every key is required but `reason`, which only a
+/// `take-back` may leave out; an unknown key is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ruling {
+    /// The planted bug's key ([`crate::driver::Mutant::order_key`]).
+    pub key: String,
+    /// Its file, repo-relative.
+    pub file: String,
+    /// Its 1-based line.
+    pub line: u32,
+    /// Its function (`""` at file scope).
+    pub function: String,
+    /// Its kind of change ([`crate::driver::Mutant::operator`]).
+    pub operator: String,
+    /// What the C said there ([`crate::driver::Survivor::was`]).
+    pub was: String,
+    /// What the bug made of it.
+    pub replacement: String,
+    /// The hash of the piece's C the decision was made on
+    /// ([`crate::driver::DriverValidationInputs::unit_source`]).
+    pub source: String,
+    /// What was decided.
+    pub action: Action,
+    /// Why, in the person's words (1 to [`MAX_HUMAN_NOTE_BYTES`] bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The day, `YYYY-MM-DD` (UTC).
+    pub on: String,
+}
+
+impl Ruling {
+    /// The bug it is about, as a measure stores a missed one.
+    pub fn bug(&self) -> crate::driver::Survivor {
+        crate::driver::Survivor {
+            file: self.file.clone(),
+            line: self.line,
+            function: self.function.clone(),
+            operator: self.operator.clone(),
+            key: self.key.clone(),
+            start: None,
+            was: self.was.clone(),
+            replacement: self.replacement.clone(),
+        }
+    }
+
+    /// Why this line may not stand in the file, or `None`.
+    fn problem(&self) -> Option<String> {
+        if self.key.len() != KEY_CHARS || !self.key.bytes().all(is_lower_hex) {
+            return Some(format!(
+                "`key` must be {KEY_CHARS} lowercase hexadecimal characters"
+            ));
+        }
+        if !self
+            .source
+            .strip_prefix(crate::hash::HASH_PREFIX)
+            .is_some_and(|hex| hex.len() == KEY_CHARS && hex.bytes().all(is_lower_hex))
+        {
+            return Some(format!(
+                "`source` must be the digest of the piece's C ({} and {KEY_CHARS} hexadecimal \
+                 characters)",
+                crate::hash::HASH_PREFIX
+            ));
+        }
+        if self.file.is_empty() || self.operator.is_empty() {
+            return Some("`file` and `operator` may not be empty".into());
+        }
+        let on = self.on.as_bytes();
+        let dated = on.len() == 10
+            && on.iter().enumerate().all(|(i, c)| match i {
+                4 | 7 => *c == b'-',
+                _ => c.is_ascii_digit(),
+            });
+        if !dated {
+            return Some("`on` must be a date, YYYY-MM-DD".into());
+        }
+        match (&self.reason, self.action) {
+            (None, Action::RuleOut) => Some("a `rule-out` needs a `reason`".into()),
+            (None, Action::TakeBack) => None,
+            (Some(reason), _) => reason_problem(reason).map(|why| format!("`reason` {why}")),
+        }
+    }
+}
+
+fn is_lower_hex(b: u8) -> bool {
+    matches!(b, b'0'..=b'9' | b'a'..=b'f')
+}
+
+/// Why a reason cannot be kept (`is empty`, `is longer than 400 bytes`, …),
+/// or `None`: the rule of every note a person writes.
+pub fn reason_problem(reason: &str) -> Option<String> {
+    note_problem(reason, MAX_HUMAN_NOTE_BYTES, false)
+}
+
+/// The decisions that stand on one state of a piece's C: the planted bugs
+/// ruled out and not taken back, by key.
+pub type Standing = BTreeMap<String, Ruling>;
+
+/// The last line of each planted bug in `units/<unit>/ruled-out.jsonl`, in
+/// the order those lines stand; no file is no decision. A link, a file over
+/// [`MAX_RULED_OUT_BYTES`], or a line that breaks a rule (an unknown key,
+/// a blank line, no reason) is an error that names the file and the line:
+/// a decision is never dropped in silence.
+pub fn load(ledger: &Ledger, unit: &str) -> Result<Vec<Ruling>, Error> {
+    let path = ledger.ruled_out_path(unit);
+    Ok(read(&path)?.map(|(_, r)| r).unwrap_or_default())
+}
+
+/// The file's text and its decisions; `None` when there is no file.
+fn read(path: &Path) -> Result<Option<(String, Vec<Ruling>)>, Error> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Error::io(path, e)),
+        Ok(_) => {}
+    }
+    let bytes = crate::ledger::read_regular(path, MAX_RULED_OUT_BYTES)?;
+    let text = String::from_utf8(bytes).map_err(|_| Error::parse(path, "not UTF-8 text"))?;
+    let mut out: Vec<Ruling> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let bad = |why: String| Error::parse(path, format!("line {}: {why}", n + 1));
+        let ruling: Ruling = serde_json::from_str(line).map_err(|e| bad(e.to_string()))?;
+        if let Some(why) = ruling.problem() {
+            return Err(bad(why));
+        }
+        out.retain(|r| r.key != ruling.key);
+        out.push(ruling);
+    }
+    Ok(Some((text, out)))
+}
+
+/// The decisions of `rulings` ([`load`]) that stand on `unit_source`, the
+/// hash of the piece's C as it is now.
+pub fn standing(rulings: &[Ruling], unit_source: &str) -> Standing {
+    rulings
+        .iter()
+        .filter(|r| r.action == Action::RuleOut && r.source == unit_source)
+        .map(|r| (r.key.clone(), r.clone()))
+        .collect()
+}
+
+/// The bugs ruled out on other C than `unit_source` and never taken back:
+/// they count for nothing now, and are shown as lapsed.
+pub fn lapsed<'r>(rulings: &'r [Ruling], unit_source: &str) -> Vec<&'r Ruling> {
+    rulings
+        .iter()
+        .filter(|r| r.action == Action::RuleOut && r.source != unit_source)
+        .collect()
+}
+
+/// Add `ruling` as the file's last line, every earlier line kept as it is.
+/// A file whose lines cannot be read is refused, never added to; so is a
+/// ruling the reader would refuse.
+pub fn append(ledger: &Ledger, unit: &str, ruling: &Ruling) -> Result<(), Error> {
+    let path = ledger.ruled_out_path(unit);
+    if let Some(why) = ruling.problem() {
+        return Err(Error::Invariant(format!(
+            "this decision cannot be kept: {why}"
+        )));
+    }
+    let mut text = read(&path)?.map(|(text, _)| text).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let line = serde_json::to_string(ruling)
+        .map_err(|e| Error::Invariant(format!("serialize a decision on a planted bug: {e}")))?;
+    text.push_str(&line);
+    text.push('\n');
+    if text.len() as u64 > MAX_RULED_OUT_BYTES {
+        return Err(Error::Invariant(format!(
+            "{} would grow past {MAX_RULED_OUT_BYTES} bytes",
+            path.display()
+        )));
+    }
+    crate::ledger::write_atomic(&path, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const C_NOW: &str = "blake3:1111111111111111111111111111111111111111111111111111111111111111";
+    const C_OLD: &str = "blake3:2222222222222222222222222222222222222222222222222222222222222222";
+
+    fn ruling(key: char, source: &str, action: Action, reason: Option<&str>) -> Ruling {
+        Ruling {
+            key: key.to_string().repeat(KEY_CHARS),
+            file: "src/a.c".into(),
+            line: 241,
+            function: "fill".into(),
+            operator: "literal".into(),
+            was: "1".into(),
+            replacement: "2".into(),
+            source: source.into(),
+            action,
+            reason: reason.map(str::to_string),
+            on: "2026-12-21".into(),
+        }
+    }
+
+    /// A ledger in a folder of its own, removed on drop.
+    struct Tmp(std::path::PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn ledger(tag: &str) -> (Tmp, Ledger) {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-ruled-out-{tag}-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        std::fs::create_dir_all(ledger.unit_dir("u-a")).unwrap();
+        (Tmp(root), ledger)
+    }
+
+    /// The last line of a key wins, every line stays, and a decision made on
+    /// other C counts for nothing but is told apart.
+    #[test]
+    fn the_last_line_wins_and_a_decision_on_other_c_lapses() {
+        let (_tmp, ledger) = ledger("last");
+        assert!(load(&ledger, "u-a").unwrap().is_empty(), "no file: none");
+        let a = ruling('a', C_NOW, Action::RuleOut, Some("nothing reads it"));
+        let b = ruling('b', C_OLD, Action::RuleOut, Some("a filler"));
+        append(&ledger, "u-a", &a).unwrap();
+        append(&ledger, "u-a", &b).unwrap();
+        let all = load(&ledger, "u-a").unwrap();
+        assert_eq!(all, [a.clone(), b.clone()]);
+        let now = standing(&all, C_NOW);
+        assert_eq!(now.values().collect::<Vec<_>>(), [&a]);
+        assert_eq!(lapsed(&all, C_NOW), [&b]);
+
+        append(&ledger, "u-a", &ruling('a', C_NOW, Action::TakeBack, None)).unwrap();
+        let all = load(&ledger, "u-a").unwrap();
+        assert_eq!(all.len(), 2, "one line per key");
+        assert!(standing(&all, C_NOW).is_empty());
+        assert_eq!(lapsed(&all, C_NOW), [&b], "a taken back one is not lapsed");
+
+        let again = ruling('a', C_NOW, Action::RuleOut, Some("I looked twice"));
+        append(&ledger, "u-a", &again).unwrap();
+        let all = load(&ledger, "u-a").unwrap();
+        assert_eq!(standing(&all, C_NOW).values().collect::<Vec<_>>(), [&again]);
+        let text = std::fs::read_to_string(ledger.ruled_out_path("u-a")).unwrap();
+        assert_eq!(text.lines().count(), 4, "append only: {text}");
+    }
+
+    /// Each line as documented; what breaks a rule is an error that names
+    /// the file and the line, and nothing is added to such a file.
+    #[test]
+    fn the_reader_is_strict_and_names_the_line() {
+        let (_tmp, ledger) = ledger("strict");
+        let path = ledger.ruled_out_path("u-a");
+        let good =
+            serde_json::to_string(&ruling('a', C_NOW, Action::RuleOut, Some("why"))).unwrap();
+        assert!(good.contains(r#""action":"rule-out","reason":"why","on":"2026-12-21"}"#));
+        for (bad, says) in [
+            (
+                good.replace("\"line\"", "\"lines\""),
+                "unknown field `lines`",
+            ),
+            (good.replace("{", "{\"more\":1,"), "unknown field `more`"),
+            (
+                good.replace("rule-out", "forget"),
+                "unknown variant `forget`",
+            ),
+            (good.replace(",\"reason\":\"why\"", ""), "needs a `reason`"),
+            (good.replace("why", " "), "`reason` is empty"),
+            (
+                good.replace("why", &"x".repeat(401)),
+                "longer than 400 bytes",
+            ),
+            (good.replace("why", "a\\u001bb"), "a control character"),
+            (good.replace("2026-12-21", "today"), "`on` must be a date"),
+            (good.replace("aaaaaaaa", "AAAAAAAA"), "`key` must be 64"),
+            (good.replace("blake3:", ""), "`source` must be the digest"),
+            (String::new(), "line 2: "),
+            ("not json".into(), "line 2: "),
+        ] {
+            assert_ne!(bad, good);
+            let text = format!("{good}\n{bad}\n");
+            std::fs::write(&path, &text).unwrap();
+            let err = load(&ledger, "u-a").expect_err(&bad).to_string();
+            assert!(err.contains(says), "{bad}: {err}");
+            assert!(err.contains("ruled-out.jsonl"), "{err}");
+            assert!(err.contains("line 2"), "{err}");
+            append(&ledger, "u-a", &ruling('b', C_NOW, Action::TakeBack, None)).unwrap_err();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    /// The writer holds a decision to the reader's rules.
+    #[test]
+    fn a_decision_the_reader_would_refuse_is_never_written() {
+        let (_tmp, ledger) = ledger("write");
+        for reason in [None, Some(""), Some("[TASK]")] {
+            append(&ledger, "u-a", &ruling('a', C_NOW, Action::RuleOut, reason)).unwrap_err();
+        }
+        assert!(!ledger.ruled_out_path("u-a").exists());
+        assert_eq!(reason_problem("nothing reads the buffer"), None);
+    }
+}

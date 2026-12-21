@@ -36,6 +36,37 @@ A unit that calls other pieces (liblzg's `u-encode` calls `u-checksum`) has its 
 
 When a model answers that no driver can be written, the piece reads "stays C (no test found)" only while its test links the same pieces as when the model answered: after a new plan gives it a piece it needs (or a piece it calls), it is an ordinary piece again, and its driver is asked for anew.
 
+## The planted bugs it missed, and ruling one out
+
+A test program does not have to catch every planted bug, but it has to catch enough of them (15 of 24). Sometimes it falls short and is not to blame: the bug changed the program and nothing anyone could ever notice. In zstd's `u-dibio`, one planted bug changed how a few spare bytes at the end of a buffer are filled, and nothing ever looks at those bytes. No test can catch that. RuHarness cannot tell such a bug from one the test program really missed, and it does not guess. You can look, and decide.
+
+**1. See them.** This runs nothing and asks no model:
+
+```bash
+harness gen-driver u-dibio --missed
+```
+
+Each missed bug has a short key, the place, what was changed, and under it the line of your own C:
+
+```
+  3. 0091eaab  line 243 in DiB_fillNoise: `>>` made `<<`
+       ((unsigned char*)buffer)[p] = (unsigned char)(acc >> 21);
+```
+
+Read the C around that line and ask one question: *if this line were wrong in this way, could anything the program prints, returns or writes come out different?* If yes, the test program should have caught it, and a stronger one is the answer. If no, or if you are not sure, read on.
+
+**2. Rule one out**, only when the answer is a clear no. Say why, in one line; the reason is kept, so that you (or someone else) can check it later:
+
+```bash
+harness gen-driver u-dibio --rule-out 0091eaab --because "a filler at the end of a buffer, nothing reads it"
+```
+
+The test program is measured again at once. The bug no longer counts, and another is planted in its place while there are places left, so that there are still 24 to judge by. The result always says what you left out: `caught 16 of 24 planted bugs; 2 more were ruled out by you as changing nothing a test can see`.
+
+**3. Changed your mind?** `harness gen-driver u-dibio --take-back 0091eaab` counts it again, and measures again.
+
+If you are not sure, leave the bug in the count: a bug ruled out by mistake hides a real hole in the test program. Three things look after you. If a later test program does catch a bug you ruled out, it counts as caught, and the result says so. If the C of the piece changes, your decisions about it lapse, and `--missed` lists them as lapsed. And every decision stays in the piece's folder, in `ruled-out.jsonl`, also after you took it back.
+
 ## Answering the driver question by hand
 
 Normally a model writes the driver. The question goes through a **hand-off** (question left in a file): `harness gen-driver u-checksum --target targets/lzg --model guide-written` writes `<key>.request.json` under the unit's `driver-traces/` folder and stops with `error: awaiting response: …` and exit code (closing status number) 1. That is waiting, not breaking. To answer it yourself:

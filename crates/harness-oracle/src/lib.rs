@@ -117,6 +117,7 @@ mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
+pub use diff_lines::source_line_shown;
 pub use doctor::{
     check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
     Step,

@@ -120,6 +120,11 @@ fn context_lines(before: &[u8]) -> Vec<&[u8]> {
 /// from [`LEAD_BYTES`] before byte `column` on (from its start for a column
 /// that near it), `…` at each cut end.
 fn window(line: &[u8], column: usize) -> String {
+    window_with(line, column, escape)
+}
+
+/// [`window`], each byte written by `escape`.
+fn window_with(line: &[u8], column: usize, escape: fn(&[u8]) -> String) -> String {
     let whole = escape(line);
     if whole.chars().count() <= LINE_CHARS {
         return whole;
@@ -144,6 +149,17 @@ fn window(line: &[u8], column: usize) -> String {
     out
 }
 
+/// One line of a person's own C as a terminal shows it: the spaces around it
+/// left out, at most 120 characters, a longer one cut around byte
+/// `column` with `…` at each cut end, and every byte that does not print
+/// escaped as in the lines above. It stands alone, never between quotes, so
+/// `"` and `\` stay as the C has them.
+pub fn source_line_shown(line: &[u8], column: usize) -> String {
+    let line = line.trim_ascii_end();
+    let text = line.trim_ascii_start();
+    window_with(text, column.saturating_sub(line.len() - text.len()), bare)
+}
+
 /// `bytes` as printable ASCII: a byte from space to `~` as it is (`"` and
 /// `\` escaped with `\`), tab and carriage return as `\t` and `\r`, every
 /// other byte as `\xNN`.
@@ -162,9 +178,43 @@ fn escape(bytes: &[u8]) -> String {
     out
 }
 
+/// [`escape`], with `"` and `\` as they are.
+fn bare(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|&b| match b {
+            b'"' | b'\\' => char::from(b).to_string(),
+            _ => escape(&[b]),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line of C stands alone: its quotes and backslashes as written, its
+    /// indent left out, its odd bytes escaped, a long one cut around the
+    /// changed text.
+    #[test]
+    fn a_line_of_the_persons_c_is_shown_as_written() {
+        assert_eq!(
+            source_line_shown(b"\t  if (c == '\\n') puts(\"x\\ty\");  \r", 6),
+            "if (c == '\\n') puts(\"x\\ty\");"
+        );
+        assert_eq!(
+            source_line_shown("a\tb\x1b[2J \u{202e}".as_bytes(), 0),
+            "a\\tb\\x1b[2J \\xe2\\x80\\xae"
+        );
+        assert_eq!(source_line_shown(b"   ", 9), "");
+        let long = format!("    {}HERE{}", "a".repeat(200), "b".repeat(200));
+        let shown = source_line_shown(long.as_bytes(), 204);
+        assert_eq!(shown.chars().count(), LINE_CHARS);
+        assert!(
+            shown.starts_with("…aaa") && shown.contains("HERE") && shown.ends_with("b…"),
+            "{shown}"
+        );
+    }
 
     fn w(a: &str, b: &str) -> String {
         words(a.as_bytes(), b.as_bytes(), C_AND_RUST)

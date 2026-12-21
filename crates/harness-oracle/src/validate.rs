@@ -25,6 +25,8 @@ use harness_core::driver::{
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
 use harness_core::hash;
+use harness_core::ledger::Ledger;
+use harness_core::ruled_out::{self, Standing};
 use harness_core::timings::{RunTimes, Stopwatch};
 use harness_core::verdict::Check;
 use harness_core::Unit;
@@ -341,6 +343,8 @@ struct Setup {
     dep_needed: bool,
     driver_args: FileArgs,
     grant: DriverGrant,
+    /// The planted bugs the person ruled out on today's C.
+    rulings: Standing,
 }
 
 impl Setup {
@@ -394,6 +398,12 @@ impl Setup {
             dependencies: crate::deps::records(&dep_inputs),
         };
         let driver_args = prep.base.unit_args(target, &prep.facts, unit)?;
+        // Read here, before anything is built: a decision that cannot be
+        // read is an error, never a decision left out.
+        let rulings = ruled_out::standing(
+            &ruled_out::load(&Ledger::of(target), &unit.id)?,
+            &inputs.unit_source,
+        );
         Ok(Setup {
             prep,
             driver,
@@ -402,6 +412,7 @@ impl Setup {
             dep_needed,
             driver_args,
             grant,
+            rulings,
         })
     }
 
@@ -425,6 +436,7 @@ impl Setup {
             },
             facts: &prep.facts,
             grant: self.grant,
+            rulings: &self.rulings,
         }
     }
 }
@@ -898,6 +910,9 @@ struct Ctx<'a> {
     /// What its test program may do beyond the common rules
     /// ([`harness_core::grants::driver_grant`]).
     grant: DriverGrant,
+    /// The planted bugs the person ruled out on today's C, by key: one the
+    /// test program misses is not counted.
+    rulings: &'a Standing,
 }
 
 fn pass(name: &str, detail: String) -> Check {
@@ -1396,36 +1411,8 @@ impl Ctx<'_> {
                 ))
             })?;
         dep_objects.push(by_line_obj);
-        // The trial changes are built, `jobs` at a time, each in its own
-        // `dv/mut-N/`, in the draw's order, until `max` of them changed the
-        // compiled code (or the draw runs out). A round asks for as many as
-        // are still missing, never fewer than `jobs`; whatever a round
-        // built past the one that made `max` is left out, so what is tried
-        // is the same whatever `jobs` is. One stretch of the step: the
-        // workers' own times overlap, so they are never added up into parts.
-        watch.part(&format!("build the trial changes, {jobs} at a time"));
-        let mut built: Vec<Build> = Vec::new();
-        let mut counted = 0usize;
-        'draw: while counted < max && built.len() < order.len() {
-            let first = built.len();
-            let round = (max - counted).max(jobs).min(order.len() - first);
-            let got = pool(round, jobs, &|i| {
-                self.build_mutant(first + i, &order[first + i], &originals)
-            })?;
-            for b in got {
-                let counts = matches!(b, Build::Object(_));
-                built.push(b);
-                if counts {
-                    counted += 1;
-                    if counted == max {
-                        break 'draw;
-                    }
-                }
-            }
-        }
-        // Those that changed the compiled code, linked with the test
-        // program and run, each in its own run folder; what they share is
-        // read only.
+        // What every run shares: each in its own run folder; what they
+        // share is read only.
         let trials = Trials {
             jobs,
             confined: &confined,
@@ -1435,12 +1422,55 @@ impl Ctx<'_> {
             originals: &originals,
             dep_objects: &dep_objects,
         };
-        watch.part(&format!("run the trial changes, {jobs} at a time"));
-        let outcomes = self.run_built(&order, 0, built, &trials, &mut |again| {
-            if again {
-                watch.part("the time-outs again, alone");
+        // The trial changes are built, `jobs` at a time, each in its own
+        // `dv/mut-N/`, in the draw's order, until `max` of them changed the
+        // compiled code (or the draw runs out). A round asks for as many as
+        // are still missing, never fewer than `jobs`; whatever a round
+        // built past the one that made `max` is left out, so what is tried
+        // is the same whatever `jobs` is. One stretch of the step: the
+        // workers' own times overlap, so they are never added up into parts.
+        // Then those that changed the compiled code are linked with the
+        // test program and run. Only a run says that a bug the person ruled
+        // out was missed, and such a one does not count: the draw then goes
+        // on in the same order for as many more, and so on.
+        let mut outcomes: Vec<MutantOutcome> = Vec::new();
+        let mut counted = 0usize;
+        loop {
+            let start = outcomes.len();
+            watch.part(&format!("build the trial changes, {jobs} at a time"));
+            let mut built: Vec<Build> = Vec::new();
+            'draw: while counted < max && start + built.len() < order.len() {
+                let first = start + built.len();
+                let round = (max - counted).max(jobs).min(order.len() - first);
+                let got = pool(round, jobs, &|i| {
+                    self.build_mutant(first + i, &order[first + i], &originals)
+                })?;
+                for b in got {
+                    let counts = matches!(b, Build::Object(_));
+                    built.push(b);
+                    if counts {
+                        counted += 1;
+                        if counted == max {
+                            break 'draw;
+                        }
+                    }
+                }
             }
-        })?;
+            watch.part(&format!("run the trial changes, {jobs} at a time"));
+            let ran = self.run_built(&order[start..], start, built, &trials, &mut |again| {
+                if again {
+                    watch.part("the time-outs again, alone");
+                }
+            })?;
+            counted -= ran
+                .iter()
+                .filter(|o| **o == MutantOutcome::RuledOut)
+                .count();
+            outcomes.extend(ran);
+            if counted >= max || outcomes.len() >= order.len() {
+                break;
+            }
+        }
         let results: Vec<_> = order.into_iter().zip(outcomes).collect();
 
         // A function the main draw left with two or more counted and none
@@ -1485,14 +1515,22 @@ impl Ctx<'_> {
                 results,
             });
         }
-        evaluate_mutation(sites, &results, &drawn_on, &self.unit.symbols, policy)
+        evaluate_mutation(
+            sites,
+            &results,
+            &drawn_on,
+            &self.unit.symbols,
+            policy,
+            self.rulings,
+        )
     }
 
     /// The outcomes of `built`, the trial changes `order[..built.len()]`
     /// (in `dv/mut-<first_index + i>/`): those that changed the compiled
     /// code linked with the test program and run, `jobs` at a time; a run
     /// among others that ran out of time is run again alone ([`settle`],
-    /// `again(true)` said first).
+    /// `again(true)` said first). One the test program missed and the
+    /// person ruled out comes out [`MutantOutcome::RuledOut`].
     fn run_built(
         &self,
         order: &[harness_core::driver::Mutant],
@@ -1533,11 +1571,20 @@ impl Ctx<'_> {
         .into_iter();
         built
             .into_iter()
-            .map(|b| match b {
+            .zip(order)
+            .map(|(b, mutant)| match b {
                 Build::Done(outcome) => Ok(outcome),
-                Build::Object(_) => ran.next().ok_or_else(|| {
-                    Error::Invariant("internal: a trial change was never run".to_string())
-                }),
+                Build::Object(_) => match ran.next() {
+                    Some(MutantOutcome::Survived)
+                        if self.rulings.contains_key(&mutant.order_key()) =>
+                    {
+                        Ok(MutantOutcome::RuledOut)
+                    }
+                    Some(outcome) => Ok(outcome),
+                    None => Err(Error::Invariant(
+                        "internal: a trial change was never run".to_string(),
+                    )),
+                },
             })
             .collect()
     }

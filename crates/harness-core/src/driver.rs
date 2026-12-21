@@ -8,6 +8,7 @@
 
 use crate::config::DriverPolicy;
 use crate::error::Error;
+use crate::ruled_out::Standing;
 use crate::verdict::Check;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,8 +40,10 @@ pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+fi
 /// climb with `..` to one of the piece's own headers, as its C spells it
 /// (both 2026-12-19); 5: a function the first draw left with two or more
 /// counted planted bugs and none caught is drawn on, in its own places,
-/// before it is said to be untested ([`FUNCTION_DRAW_BUDGET`], 2026-12-19).
-pub const DRIVER_RULES: u32 = 5;
+/// before it is said to be untested ([`FUNCTION_DRAW_BUDGET`], 2026-12-19);
+/// 6: a planted bug the person ruled out as changing nothing a test can see
+/// is not counted when it is missed ([`crate::ruled_out`], 2026-12-21).
+pub const DRIVER_RULES: u32 = 6;
 /// How many planted bugs one validation may build, as a multiple of the
 /// policy's `max_mutants` (24 by default, so 96): the draw goes on past the
 /// first `max_mutants` while too few of them changed the compiled code
@@ -147,64 +150,16 @@ impl Mutant {
     /// anything else falls back to the class alone, never the source's
     /// other bytes.
     pub fn change_words(&self) -> String {
-        let only = |text: &str, ok: &dyn Fn(char) -> bool, max: usize| {
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            (!text.is_empty() && text.len() <= max && text.chars().all(ok)).then_some(text)
-        };
-        let op = |c: char| "+-*/%<>=!&|^".contains(c);
-        let number = |c: char| c.is_ascii_hexdigit() || "xXuUlL- ".contains(c);
-        let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ' ';
-        let cast = |c: char| c.is_ascii_alphanumeric() || "_ *()".contains(c);
-        let from_to = |ok: &dyn Fn(char) -> bool, max: usize| {
-            Some((only(&self.was, ok, max)?, only(&self.replacement, ok, max)?))
-        };
-        let words = match self.operator.as_str() {
-            "arith" | "relational" | "logical" | "bitwise" | "shift" => {
-                from_to(&op, 3).map(|(a, b)| format!("`{a}` made `{b}`"))
-            }
-            "literal" | "literal-zero" => {
-                from_to(&number, 24).map(|(a, b)| format!("the number {a} made {b}"))
-            }
-            "table-element" => {
-                from_to(&number, 24).map(|(a, b)| format!("the table entry {a} made {b}"))
-            }
-            "signedness" => from_to(&word, 16).map(|(a, b)| format!("`{a}` made `{b}`")),
-            "string-literal" => from_to(&|c: char| c.is_ascii_alphanumeric(), 1)
-                .map(|(a, b)| format!("a string's first character `{a}` made `{b}`")),
-            "cast-delete" => Some(only(&self.was, &cast, 48).map_or_else(
-                || "a cast removed".to_string(),
-                |t| format!("the cast `{t}` removed"),
-            )),
-            "not-delete" => Some("a `!` removed".to_string()),
-            _ => None,
-        };
-        words.unwrap_or_else(|| {
-            let class: String = self
-                .operator
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .take(32)
-                .collect();
-            format!("a planted bug of the kind {class}")
-        })
+        change_words(&self.operator, &self.was, &self.replacement)
     }
 
     /// Where this planted bug was, in words: `line 214 in f` (`at file
     /// scope` for a table outside any function), the file named first when
     /// `with_file`.
     pub fn place_words(&self, with_file: bool) -> String {
-        let name = safe_name(&self.function);
-        let place = if name.is_empty() {
-            format!("line {} at file scope", self.line)
-        } else {
-            format!("line {} in {name}", self.line)
-        };
-        if with_file {
-            format!("{} {place}", crate::text::safe_line(&self.file))
-        } else {
-            place
-        }
+        place_words(&self.file, self.line, &self.function, with_file)
     }
+
     /// Stable ordering key: blake3(file ‖ NUL ‖ start ‖ NUL ‖ operator ‖ NUL ‖
     /// replacement). No RNG anywhere in sampling.
     pub fn order_key(&self) -> String {
@@ -229,6 +184,79 @@ impl Mutant {
         out.extend_from_slice(self.replacement.as_bytes());
         out.extend_from_slice(&original[self.end..]);
         Some(out)
+    }
+}
+
+/// The text a change of the class `operator` held and what it became, as
+/// far as that class can hold it (an operator's characters, a number's
+/// digits, a type name's words): all that is ever shown or stored of the C
+/// itself. Empty for text the class cannot hold, and for a side the words
+/// never show (what a removed cast or `!` became).
+fn shown_change(operator: &str, was: &str, replacement: &str) -> (String, String) {
+    let only = |text: &str, ok: &dyn Fn(char) -> bool, max: usize| {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!text.is_empty() && text.len() <= max && text.chars().all(ok)).then_some(text)
+    };
+    let op = |c: char| "+-*/%<>=!&|^".contains(c);
+    let number = |c: char| c.is_ascii_hexdigit() || "xXuUlL- ".contains(c);
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ' ';
+    let cast = |c: char| c.is_ascii_alphanumeric() || "_ *()".contains(c);
+    let from_to = |ok: &dyn Fn(char) -> bool, max: usize| {
+        Some((only(was, ok, max)?, only(replacement, ok, max)?))
+    };
+    let removed = |was: Option<String>| Some((was?, String::new()));
+    match operator {
+        "arith" | "relational" | "logical" | "bitwise" | "shift" => from_to(&op, 3),
+        "literal" | "literal-zero" | "table-element" => from_to(&number, 24),
+        "signedness" => from_to(&word, 16),
+        "string-literal" => from_to(&|c: char| c.is_ascii_alphanumeric(), 1),
+        "cast-delete" => removed(only(was, &cast, 48)),
+        "not-delete" => removed(only(was, &|c: char| c == '!', 1)),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
+/// [`Mutant::change_words`], of a planted bug or of a stored one.
+fn change_words(operator: &str, was: &str, replacement: &str) -> String {
+    let (was, to) = shown_change(operator, was, replacement);
+    match operator {
+        "cast-delete" if was.is_empty() => "a cast removed".to_string(),
+        "cast-delete" => format!("the cast `{was}` removed"),
+        "not-delete" => "a `!` removed".to_string(),
+        "arith" | "relational" | "logical" | "bitwise" | "shift" | "signedness"
+            if !was.is_empty() =>
+        {
+            format!("`{was}` made `{to}`")
+        }
+        "literal" | "literal-zero" if !was.is_empty() => format!("the number {was} made {to}"),
+        "table-element" if !was.is_empty() => format!("the table entry {was} made {to}"),
+        "string-literal" if !was.is_empty() => {
+            format!("a string's first character `{was}` made `{to}`")
+        }
+        _ => {
+            let class: String = operator
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .take(32)
+                .collect();
+            format!("a planted bug of the kind {class}")
+        }
+    }
+}
+
+/// [`Mutant::place_words`], of a planted bug or of a stored one.
+fn place_words(file: &str, line: u32, function: &str, with_file: bool) -> String {
+    let name = safe_name(function);
+    let place = if name.is_empty() {
+        format!("line {line} at file scope")
+    } else {
+        format!("line {line} in {name}")
+    };
+    if with_file {
+        format!("{} {place}", crate::text::safe_line(file))
+    } else {
+        place
     }
 }
 
@@ -310,11 +338,16 @@ pub enum MutantOutcome {
     Killed,
     /// Byte-identical output: the driver cannot tell this mutant apart.
     Survived,
+    /// [`MutantOutcome::Survived`], and the person ruled the bug out as
+    /// changing nothing a test can see ([`crate::ruled_out`]): not counted,
+    /// like one that changes nothing, and always said.
+    RuledOut,
 }
 
-/// A surviving mutant, as reported (harness-generated text only — never the
-/// mutated source bytes).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A surviving mutant, as reported: where it was and what it changed. Of
+/// the C itself it holds only what the operator class can hold
+/// (an operator, a number, a type's words), never other source bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Survivor {
     /// Repo-relative file.
     pub file: String,
@@ -324,10 +357,64 @@ pub struct Survivor {
     pub function: String,
     /// Operator class.
     pub operator: String,
+    /// The planted bug's key ([`Mutant::order_key`], 64 lowercase hex): what
+    /// a person names it by to rule it out. `""` in a record made before
+    /// 2026-12-21, when the changes were not kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// Byte offset of the changed text in the file; `None` in a record made
+    /// before the changes were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<usize>,
+    /// What the C said there, as [`Mutant::change_words`] may show it; `""`
+    /// when it may not, or was not kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub was: String,
+    /// What the bug made of it, as shown; `""` for something removed too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub replacement: String,
+}
+
+impl Survivor {
+    /// `mutant` as a record keeps it.
+    pub fn of(mutant: &Mutant) -> Survivor {
+        let (was, replacement) = shown_change(&mutant.operator, &mutant.was, &mutant.replacement);
+        Survivor {
+            file: mutant.file.clone(),
+            line: mutant.line,
+            function: mutant.function.clone(),
+            operator: mutant.operator.clone(),
+            key: mutant.order_key(),
+            start: Some(mutant.start),
+            was,
+            replacement,
+        }
+    }
+
+    /// [`Mutant::change_words`] of the stored bug; its class alone when the
+    /// change was not kept.
+    pub fn change_words(&self) -> String {
+        change_words(&self.operator, &self.was, &self.replacement)
+    }
+
+    /// [`Mutant::place_words`] of the stored bug.
+    pub fn place_words(&self, with_file: bool) -> String {
+        place_words(&self.file, self.line, &self.function, with_file)
+    }
+}
+
+/// A planted bug a person ruled out, as the measure that met it keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuledOutBug {
+    /// The bug, as a missed one is kept.
+    #[serde(flatten)]
+    pub bug: Survivor,
+    /// The person's reason, in their words.
+    pub reason: String,
 }
 
 /// Mutation-adequacy statistics recorded in the validation record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MutationStats {
     /// Mutation sites found in the unit's `.c` files.
     pub sites: u32,
@@ -336,8 +423,8 @@ pub struct MutationStats {
     /// [`DRAW_BUDGET_FACTOR`]); in a record made before 2026-12-19, the
     /// `max_mutants` sampled (≤ policy `max_mutants`).
     pub sampled: u32,
-    /// Sampled mutants that compiled and are NOT TCE-equivalent (the
-    /// counted set).
+    /// Sampled mutants that compiled, are NOT TCE-equivalent and were not
+    /// ruled out (the counted set).
     pub compiled: u32,
     /// Sampled mutants discarded as TCE-equivalent (absent in records written
     /// before this field existed = 0).
@@ -354,11 +441,70 @@ pub struct MutationStats {
     /// written before 2026-12-19, and whenever nothing was drawn on).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawn_on: Vec<FunctionDrawn>,
+    /// The main draw's planted bugs the test program missed and the person
+    /// ruled out: tried, not counted (absent when there are none, and in
+    /// records written before 2026-12-21). A function's own draw keeps its
+    /// own ([`FunctionDrawn::ruled_out`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruled_out: Vec<RuledOutBug>,
+    /// The planted bugs, of every draw, the person ruled out and this test
+    /// program catches: counted as caught, the decision not needed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruled_out_but_caught: Vec<RuledOutBug>,
+}
+
+impl MutationStats {
+    /// Every planted bug the test program missed, the main draw's and each
+    /// function's own, by file and line.
+    pub fn all_missed(&self) -> Vec<&Survivor> {
+        let mut all: Vec<&Survivor> = self
+            .survivors
+            .iter()
+            .chain(self.drawn_on.iter().flat_map(|d| &d.missed))
+            .collect();
+        all.sort_by_key(|s| by_place(s));
+        all
+    }
+
+    /// Every planted bug left out because the person ruled it out, of every
+    /// draw, by file and line.
+    pub fn all_ruled_out(&self) -> Vec<&RuledOutBug> {
+        let mut all: Vec<&RuledOutBug> = self
+            .ruled_out
+            .iter()
+            .chain(self.drawn_on.iter().flat_map(|d| &d.ruled_out))
+            .collect();
+        all.sort_by_key(|r| by_place(&r.bug));
+        all
+    }
+
+    /// Whether the record says of every missed bug what it changed: false
+    /// for one made before 2026-12-21, whose missed bugs cannot be told
+    /// apart, so none can be ruled out until it is measured again.
+    pub fn changes_kept(&self) -> bool {
+        self.survivors.iter().all(|s| !s.key.is_empty())
+            && self
+                .drawn_on
+                .iter()
+                .all(|d| u32::try_from(d.missed.len()) == Ok(d.compiled.saturating_sub(d.killed)))
+    }
+}
+
+/// The order missed bugs are listed in: by file and line, then as they sit
+/// in the line.
+fn by_place(s: &Survivor) -> (String, u32, Option<usize>, String, String) {
+    (
+        s.file.clone(),
+        s.line,
+        s.start,
+        s.operator.clone(),
+        s.key.clone(),
+    )
 }
 
 /// What drawing on inside one function came to, as recorded
 /// ([`MutationStats::drawn_on`]): its extra tries only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionDrawn {
     /// The function (a unit symbol).
     pub function: String,
@@ -372,6 +518,13 @@ pub struct FunctionDrawn {
     pub compiled: u32,
     /// Of those, the ones caught: 0, or 1 (the draw stops at the first).
     pub killed: u32,
+    /// Of those, the ones missed, by file and line (absent when there are
+    /// none, and in records written before 2026-12-21).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Survivor>,
+    /// The tries missed and ruled out by the person: not counted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruled_out: Vec<RuledOutBug>,
 }
 
 /// A function drawn on after the main draw, as the oracle hands it to
@@ -388,12 +541,10 @@ pub struct DrawnOn {
     pub results: Vec<(Mutant, MutantOutcome)>,
 }
 
-/// Whether a planted bug counted: it compiled and changed the code.
+/// Whether a planted bug counted: it compiled, changed the code, and was
+/// not missed and ruled out by the person.
 fn counts(outcome: MutantOutcome) -> bool {
-    !matches!(
-        outcome,
-        MutantOutcome::NotCompiled | MutantOutcome::Equivalent
-    )
+    matches!(outcome, MutantOutcome::Killed | MutantOutcome::Survived)
 }
 
 /// The unit symbols (in their order) that `results`, the main draw, gave
@@ -432,12 +583,18 @@ pub fn uncaught_functions(results: &[(Mutant, MutantOutcome)], symbols: &[String
 /// ([`MutationStats::drawn_on`]). The line says, for a function covered
 /// only by drawing on, how many more were tried; for one still not
 /// covered, how far the draw looked in it.
+///
+/// A [`MutantOutcome::RuledOut`] is not counted, and the line always says
+/// how many there were; `rulings` holds the person's decisions those
+/// outcomes were read from. A ruled-out bug the test program catches is
+/// caught as any other, and the line says the decision was not needed.
 pub fn evaluate_mutation(
     sites: u32,
     results: &[(Mutant, MutantOutcome)],
     drawn_on: &[DrawnOn],
     symbols: &[String],
     policy: &DriverPolicy,
+    rulings: &Standing,
 ) -> Result<(MutationStats, Check), Error> {
     let sampled = u32::try_from(results.len()).unwrap_or(u32::MAX);
     let counted = |o: &MutantOutcome| counts(*o);
@@ -472,18 +629,33 @@ pub fn evaluate_mutation(
             &b.function,
         ))
     });
-    let survivors: Vec<Survivor> = missed
-        .iter()
-        .map(|m| Survivor {
-            file: m.file.clone(),
-            line: m.line,
-            function: m.function.clone(),
-            operator: m.operator.clone(),
-        })
-        .collect();
+    let survivors: Vec<Survivor> = missed.iter().map(|m| Survivor::of(m)).collect();
     let count = |results: &[(Mutant, MutantOutcome)], f: &dyn Fn(MutantOutcome) -> bool| {
         u32::try_from(results.iter().filter(|(_, o)| f(*o)).count()).unwrap_or(u32::MAX)
     };
+    // The bugs of `results` with the outcome `want` that the person ruled
+    // out, with their reasons.
+    let ruled = |results: &[(Mutant, MutantOutcome)], want: MutantOutcome| {
+        let mut out: Vec<RuledOutBug> = results
+            .iter()
+            .filter(|(_, o)| *o == want)
+            .filter_map(|(m, _)| {
+                let ruling = rulings.get(&m.order_key())?;
+                Some(RuledOutBug {
+                    bug: Survivor::of(m),
+                    reason: ruling.reason.clone().unwrap_or_default(),
+                })
+            })
+            .collect();
+        out.sort_by_key(|r| by_place(&r.bug));
+        out
+    };
+    let ruled_out = count(results, &|o| o == MutantOutcome::RuledOut);
+    let mut ruled_out_but_caught = ruled(results, MutantOutcome::Killed);
+    for d in drawn_on {
+        ruled_out_but_caught.extend(ruled(&d.results, MutantOutcome::Killed));
+    }
+    ruled_out_but_caught.sort_by_key(|r| by_place(&r.bug));
     let stats = MutationStats {
         sites,
         sampled,
@@ -494,15 +666,28 @@ pub fn evaluate_mutation(
         drawn_on: drawn_on
             .iter()
             .filter(|d| !d.results.is_empty())
-            .map(|d| FunctionDrawn {
-                function: d.function.clone(),
-                places: d.places,
-                tried: count(&d.results, &|_| true),
-                equivalent: count(&d.results, &|o| o == MutantOutcome::Equivalent),
-                compiled: count(&d.results, &counts),
-                killed: count(&d.results, &|o| o == MutantOutcome::Killed),
+            .map(|d| {
+                let mut missed: Vec<Survivor> = d
+                    .results
+                    .iter()
+                    .filter(|(_, o)| *o == MutantOutcome::Survived)
+                    .map(|(m, _)| Survivor::of(m))
+                    .collect();
+                missed.sort_by_key(by_place);
+                FunctionDrawn {
+                    function: d.function.clone(),
+                    places: d.places,
+                    tried: count(&d.results, &|_| true),
+                    equivalent: count(&d.results, &|o| o == MutantOutcome::Equivalent),
+                    compiled: count(&d.results, &counts),
+                    killed: count(&d.results, &|o| o == MutantOutcome::Killed),
+                    missed,
+                    ruled_out: ruled(&d.results, MutantOutcome::RuledOut),
+                }
             })
             .collect(),
+        ruled_out: ruled(results, MutantOutcome::RuledOut),
+        ruled_out_but_caught,
     };
     if sites == 0 {
         return Ok((
@@ -511,6 +696,28 @@ pub fn evaluate_mutation(
                 name: "mutation".into(),
                 passed: true,
                 detail: "not measured: its C has no place a bug could be planted".into(),
+            },
+        ));
+    }
+    if compiled == 0 && ruled_out > 0 {
+        return Ok((
+            stats,
+            Check {
+                name: "mutation".into(),
+                passed: true,
+                detail: format!(
+                    "not measured: no planted bug is left to count, {ruled_out} {} ruled out by \
+                     you as changing nothing a test can see ({})",
+                    plural(ruled_out, "was", "were"),
+                    tried_words(&Tried {
+                        sites,
+                        tried: sampled,
+                        same: equivalent,
+                        not_built: sampled.saturating_sub(equivalent).saturating_sub(ruled_out),
+                        ruled_out,
+                        counted: 0,
+                    })
+                ),
             },
         ));
     }
@@ -542,29 +749,50 @@ pub fn evaluate_mutation(
     };
     // A function the main draw left uncaught is covered when its own draw
     // caught one; otherwise it is refused, with how far the draw looked.
-    let mut covered_after: Vec<(&str, usize)> = Vec::new();
+    let mut covered_after: Vec<&DrawnOn> = Vec::new();
     let mut unkilled_symbols: Vec<(String, Option<&DrawnOn>)> = Vec::new();
     for symbol in uncaught_functions(results, symbols) {
         let own = drawn_on.iter().find(|d| d.function == symbol);
         match own {
             Some(d) if d.results.iter().any(|(_, o)| *o == MutantOutcome::Killed) => {
-                covered_after.push((d.function.as_str(), d.results.len()));
+                covered_after.push(d);
             }
             _ => unkilled_symbols.push((symbol, own)),
         }
     }
-    let not_built = sampled.saturating_sub(compiled).saturating_sub(equivalent);
+    let not_built = sampled
+        .saturating_sub(compiled)
+        .saturating_sub(equivalent)
+        .saturating_sub(ruled_out);
     let mut detail = format!(
-        "caught {killed} of {compiled} planted {} — {}",
+        "caught {killed} of {compiled} planted {}{} — {}",
         plural(compiled, "bug", "bugs"),
-        tried_words(sites, sampled, equivalent, not_built, compiled)
+        ruled_out_words(ruled_out),
+        tried_words(&Tried {
+            sites,
+            tried: sampled,
+            same: equivalent,
+            not_built,
+            ruled_out,
+            counted: compiled,
+        })
     );
-    detail.push_str(&rule_words(compiled, policy.min_kill_permille));
-    for (function, more) in &covered_after {
+    detail.push_str(&rule_words(compiled, policy.min_kill_permille, ruled_out));
+    for d in &covered_after {
+        let own = count(&d.results, &|o| o == MutantOutcome::RuledOut);
         detail.push_str(&format!(
-            "; caught one in {} after trying {more} more of its places",
-            safe_name(function)
+            "; caught one in {} after trying {} more of its places{}",
+            safe_name(&d.function),
+            d.results.len(),
+            if own > 0 {
+                format!(" ({own} of them ruled out by you)")
+            } else {
+                String::new()
+            }
         ));
+    }
+    if !stats.ruled_out_but_caught.is_empty() {
+        detail.push_str(&not_needed_words(&stats.ruled_out_but_caught));
     }
     if !unkilled_symbols.is_empty() {
         let named: Vec<String> = unkilled_symbols
@@ -616,6 +844,65 @@ pub fn evaluate_mutation(
     ))
 }
 
+/// What starts the list of missed bugs in a refusal's line. No other part of
+/// the line can hold it: the names in it are identifier characters only.
+const MISSED_LEAD: &str = "; missed: ";
+
+/// A planted-bug check's stored line without its short list of missed bugs,
+/// for a place that lists them all under it ([`missed_list`]).
+pub fn without_missed(detail: &str) -> &str {
+    detail
+        .split_once(MISSED_LEAD)
+        .map_or(detail, |(before, _)| before)
+}
+
+/// Every planted bug the test program missed, one line each, where it was
+/// and what it changed (`line 214 in f: the number 8 made 9`), by file and
+/// line, from the stored bugs: the whole list a person reads. A refusal's
+/// own line, which is also quoted to a model within a size, names at most
+/// [`MISSED_DESCRIBED`]. The file is named when the bugs sit in more than
+/// one.
+pub fn missed_list(stats: &MutationStats) -> Vec<String> {
+    let missed = stats.all_missed();
+    let with_file = missed.iter().any(|s| s.file != missed[0].file);
+    missed
+        .iter()
+        .map(|s| format!("{}: {}", s.place_words(with_file), s.change_words()))
+        .collect()
+}
+
+/// `; 3 more were ruled out by you as changing nothing a test can see`;
+/// nothing for none.
+fn ruled_out_words(ruled_out: u32) -> String {
+    if ruled_out == 0 {
+        return String::new();
+    }
+    format!(
+        "; {ruled_out} more {} ruled out by you as changing nothing a test can see",
+        plural(ruled_out, "was", "were")
+    )
+}
+
+/// `; you ruled out line 220 in f, but this test program catches it`, at
+/// most [`MISSED_DESCRIBED`] named.
+fn not_needed_words(caught: &[RuledOutBug]) -> String {
+    let with_file = caught.iter().any(|r| r.bug.file != caught[0].bug.file);
+    let mut named: Vec<String> = caught
+        .iter()
+        .take(MISSED_DESCRIBED)
+        .map(|r| r.bug.place_words(with_file))
+        .collect();
+    let more = caught.len().saturating_sub(MISSED_DESCRIBED);
+    if more > 0 {
+        named.push(format!("{more} more"));
+    }
+    format!(
+        "; you ruled out {}, but this test program catches {}",
+        named.join(", "),
+        if caught.len() == 1 { "it" } else { "them" }
+    )
+}
+
 /// What a refusal says of the planted bugs its test program missed (`missed`
 /// sorted by file and line), each where it was and what it changed, at
 /// most [`MISSED_DESCRIBED`], then how many more: `; missed: line 214 in f:
@@ -628,7 +915,7 @@ fn missed_words(missed: &[&Mutant]) -> String {
         .take(MISSED_DESCRIBED)
         .map(|m| format!("{}: {}", m.place_words(with_file), m.change_words()))
         .collect();
-    let mut words = format!("; missed: {}", named.join("; "));
+    let mut words = format!("{MISSED_LEAD}{}", named.join("; "));
     let more = missed.len().saturating_sub(MISSED_DESCRIBED);
     if more > 0 {
         words.push_str(&format!("; and {more} more"));
@@ -657,9 +944,10 @@ fn looked_words(results: &[(Mutant, MutantOutcome)], own: &DrawnOn) -> String {
         .map(|(_, o)| *o)
         .collect();
     let n = |want: MutantOutcome| u32::try_from(tried.iter().filter(|o| **o == want).count());
-    let (same, not_built, missed) = (
+    let (same, not_built, ruled_out, missed) = (
         n(MutantOutcome::Equivalent).unwrap_or(u32::MAX),
         n(MutantOutcome::NotCompiled).unwrap_or(u32::MAX),
+        n(MutantOutcome::RuledOut).unwrap_or(u32::MAX),
         n(MutantOutcome::Survived).unwrap_or(u32::MAX),
     );
     let count = u32::try_from(tried.len()).unwrap_or(u32::MAX);
@@ -674,6 +962,9 @@ fn looked_words(results: &[(Mutant, MutantOutcome)], own: &DrawnOn) -> String {
     }
     if not_built > 0 {
         parts.push(format!("{not_built} did not build"));
+    }
+    if ruled_out > 0 {
+        parts.push(format!("{ruled_out} ruled out by you"));
     }
     parts.push(format!("{missed} missed"));
     format!(
@@ -692,41 +983,68 @@ fn plural(n: u32, one: &'static str, many: &'static str) -> &'static str {
     }
 }
 
+/// The figures [`tried_words`] says.
+struct Tried {
+    /// The places a bug could go.
+    sites: u32,
+    /// The planted bugs tried.
+    tried: u32,
+    /// Of those, the ones that compiled to the original's code.
+    same: u32,
+    /// Of those, the ones that did not build.
+    not_built: u32,
+    /// Of those, the ones missed and ruled out by the person.
+    ruled_out: u32,
+    /// Of those, the ones that counted.
+    counted: u32,
+}
+
 /// How the counted planted bugs were come to, in words a person follows:
 /// `181 places a bug could go, 96 tried: 88 compiled to the same code as
 /// the original (thrown out), 2 did not build, 6 counted`.
-fn tried_words(sites: u32, tried: u32, same: u32, not_built: u32, counted: u32) -> String {
+fn tried_words(t: &Tried) -> String {
     let places = format!(
-        "{sites} {} a bug could go",
-        plural(sites, "place", "places")
+        "{} {} a bug could go",
+        t.sites,
+        plural(t.sites, "place", "places")
     );
-    if same == 0 && not_built == 0 {
-        return format!("{places}, {tried} tried, all counted");
+    if t.same == 0 && t.not_built == 0 && t.ruled_out == 0 {
+        return format!("{places}, {} tried, all counted", t.tried);
     }
     let mut parts = Vec::new();
-    if same > 0 {
+    if t.same > 0 {
         parts.push(format!(
-            "{same} compiled to the same code as the original (thrown out)"
+            "{} compiled to the same code as the original (thrown out)",
+            t.same
         ));
     }
-    if not_built > 0 {
-        parts.push(format!("{not_built} did not build"));
+    if t.not_built > 0 {
+        parts.push(format!("{} did not build", t.not_built));
     }
-    parts.push(format!("{counted} counted"));
-    format!("{places}, {tried} tried: {}", parts.join(", "))
+    if t.ruled_out > 0 {
+        parts.push(format!("{} ruled out by you", t.ruled_out));
+    }
+    parts.push(format!("{} counted", t.counted));
+    format!("{places}, {} tried: {}", t.tried, parts.join(", "))
 }
 
 /// What the rule asks of `counted` planted bugs: `; the rule asks at least
 /// 15 (600 in 1000)`, or below [`RATIO_RULE_MIN_COMPILED`] `; the rule asks
-/// at least 5 (all but one, as fewer than 10 counted)`.
-fn rule_words(counted: u32, permille: u32) -> String {
+/// at least 5 (all but one, as fewer than 10 counted)`; with `ruled_out`
+/// ones, that they are not in that count.
+fn rule_words(counted: u32, permille: u32, ruled_out: u32) -> String {
+    let left_out = if ruled_out > 0 {
+        format!(", without the {ruled_out} you ruled out")
+    } else {
+        String::new()
+    };
     if counted >= RATIO_RULE_MIN_COMPILED {
         let need = (u64::from(permille) * u64::from(counted)).div_ceil(1000);
-        format!("; the rule asks at least {need} ({permille} in 1000)")
+        format!("; the rule asks at least {need} ({permille} in 1000{left_out})")
     } else {
         format!(
             "; the rule asks at least {} (all but one, as fewer than \
-             {RATIO_RULE_MIN_COMPILED} counted)",
+             {RATIO_RULE_MIN_COMPILED} counted{left_out})",
             counted.saturating_sub(1)
         )
     }
@@ -750,7 +1068,10 @@ pub struct DriverValidationInputs {
 }
 
 /// `units/<id>/driver-validation.json` (and `validation.json` per driver
-/// attempt): the C-vs-C self-validation of a generated driver.
+/// attempt): the C-vs-C self-validation of a generated driver. The same
+/// shape is `driver-measure.json`, the newest measure of the driver in
+/// place, green or red: its inputs say whether it still describes the
+/// unit's C and driver ([`DriverValidation::is_fresh`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DriverValidation {
     /// Always [`DRIVER_VALIDATION_SCHEMA_NAME`].
@@ -795,13 +1116,7 @@ impl DriverValidation {
         }
     }
 
-    /// Whether this record is green AND bound to exactly these digests:
-    /// the unit's source, its driver and the pieces it calls (`None` when
-    /// they cannot be computed today — then never fresh). With `streams`
-    /// (the unit has the stream allowance today,
-    /// [`crate::grants::DriverGrant::Streams`]) the record must also have
-    /// been made under it ([`Self::made_streams_in_memory`]); without, the
-    /// answer is what it always was.
+    /// Whether this record is green AND [`Self::is_fresh`].
     pub fn is_fresh_green(
         &self,
         unit_source: &str,
@@ -809,8 +1124,24 @@ impl DriverValidation {
         dependencies: Option<&[crate::deps::Dependency]>,
         streams: bool,
     ) -> bool {
+        self.green && self.is_fresh(unit_source, driver, dependencies, streams)
+    }
+
+    /// Whether this record, green or red, is bound to exactly these digests:
+    /// the unit's source, its driver and the pieces it calls (`None` when
+    /// they cannot be computed today — then never fresh). With `streams`
+    /// (the unit has the stream allowance today,
+    /// [`crate::grants::DriverGrant::Streams`]) the record must also have
+    /// been made under it ([`Self::made_streams_in_memory`]); without, the
+    /// answer is what it always was.
+    pub fn is_fresh(
+        &self,
+        unit_source: &str,
+        driver: &str,
+        dependencies: Option<&[crate::deps::Dependency]>,
+        streams: bool,
+    ) -> bool {
         (!streams || self.made_streams_in_memory())
-            && self.green
             && self.inputs.unit_source == unit_source
             && self.inputs.driver == driver
             && dependencies == Some(self.inputs.dependencies.as_slice())
@@ -965,7 +1296,7 @@ mod tests {
             equivalent: 18,
             killed: 5,
             survivors: Vec::new(),
-            drawn_on: Vec::new(),
+            ..MutationStats::default()
         };
         let record = |toolchain: &[&str], mutation: Option<MutationStats>| {
             DriverValidation::new(
@@ -1064,6 +1395,34 @@ mod tests {
         assert!(Mutant { end: 99, ..mutant }.apply(b"x").is_none());
     }
 
+    /// No decision of the person.
+    fn none() -> Standing {
+        Standing::new()
+    }
+
+    /// The person's decisions that rule out these bugs, each for `reason`.
+    fn ruled_out(bugs: &[&Mutant], reason: &str) -> Standing {
+        bugs.iter()
+            .map(|bug| {
+                let stored = Survivor::of(bug);
+                let ruling = crate::ruled_out::Ruling {
+                    key: stored.key.clone(),
+                    file: stored.file,
+                    line: stored.line,
+                    function: stored.function,
+                    operator: stored.operator,
+                    was: stored.was,
+                    replacement: stored.replacement,
+                    source: "blake3:s".into(),
+                    action: crate::ruled_out::Action::RuleOut,
+                    reason: Some(reason.into()),
+                    on: "2026-12-21".into(),
+                };
+                (stored.key, ruling)
+            })
+            .collect()
+    }
+
     fn results(
         killed: usize,
         survived: usize,
@@ -1085,13 +1444,13 @@ mod tests {
     #[test]
     fn gate_ratio_rule_and_small_n_rule() {
         let sym = vec!["f".to_string()];
-        let (_, c) = evaluate_mutation(30, &results(6, 4, 3), &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(30, &results(6, 4, 3), &[], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed, "6/10 meets 0.6: {}", c.detail);
-        let (_, c) = evaluate_mutation(30, &results(5, 5, 0), &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(30, &results(5, 5, 0), &[], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed, "5/10 < 0.6");
-        let (_, c) = evaluate_mutation(3, &results(2, 1, 0), &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(3, &results(2, 1, 0), &[], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed, "small n tolerates one equivalent mutant");
-        let (_, c) = evaluate_mutation(3, &results(1, 2, 0), &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(3, &results(1, 2, 0), &[], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed);
     }
 
@@ -1101,7 +1460,7 @@ mod tests {
         let mut r = results(12, 0, 0);
         r.push((m("g", 300, "arith"), MutantOutcome::Survived));
         r.push((m("g", 301, "arith"), MutantOutcome::Survived));
-        let (stats, c) = evaluate_mutation(40, &r, &[], &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(40, &r, &[], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed, "{}", c.detail);
         assert!(
             c.detail
@@ -1119,13 +1478,13 @@ mod tests {
         let mut r = results(2, 0, 0);
         r.push((m("f", 400, "signedness"), MutantOutcome::Equivalent));
         r.push((m("f", 401, "cast-delete"), MutantOutcome::Equivalent));
-        let (stats, c) = evaluate_mutation(4, &r, &[], &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(4, &r, &[], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert_eq!((stats.compiled, stats.equivalent, stats.killed), (2, 2, 2));
         assert!(stats.survivors.is_empty());
         // All compiled mutants equivalent: not measured, not a harness error.
         let all_eq = vec![(m("f", 1, "arith"), MutantOutcome::Equivalent)];
-        let (_, c) = evaluate_mutation(1, &all_eq, &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(1, &all_eq, &[], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert_eq!(
             c.detail,
@@ -1214,7 +1573,7 @@ mod tests {
             planted("src/a.c", 100, "g", "relational", "<", "<="),
             MutantOutcome::Survived,
         ));
-        let (_, c) = evaluate_mutation(40, &r, &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &r, &[], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed);
         assert!(
             c.detail.ends_with(
@@ -1233,7 +1592,7 @@ mod tests {
             planted("src/a.c", 9, "f", "not-delete", "!", ""),
             MutantOutcome::Survived,
         ));
-        let (_, c) = evaluate_mutation(40, &two, &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &two, &[], &sym, &POLICY, &none()).unwrap();
         assert!(
             c.detail.ends_with(
                 "; missed: src/a.c line 9 in f: a `!` removed; src/b.c line 7 in g: `*` made `/`"
@@ -1249,7 +1608,7 @@ mod tests {
                 MutantOutcome::Survived,
             ));
         }
-        let (_, c) = evaluate_mutation(40, &many, &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &many, &[], &sym, &POLICY, &none()).unwrap();
         assert_eq!(c.detail.matches(": the number 1 made 2").count(), 8);
         assert!(c.detail.ends_with("; and 2 more"), "{}", c.detail);
         // A pass: no list.
@@ -1258,20 +1617,20 @@ mod tests {
             planted("src/a.c", 5, "f", "literal", "8", "9"),
             MutantOutcome::Survived,
         ));
-        let (_, c) = evaluate_mutation(40, &pass, &[], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(40, &pass, &[], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert!(!c.detail.contains("missed"), "{}", c.detail);
     }
 
     #[test]
     fn zero_sites_passes_flagged_and_zero_compiled_is_harness_error() {
-        let (_, c) = evaluate_mutation(0, &[], &[], &[], &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(0, &[], &[], &[], &POLICY, &none()).unwrap();
         assert!(c.passed);
         assert_eq!(
             c.detail,
             "not measured: its C has no place a bug could be planted"
         );
-        assert!(evaluate_mutation(5, &results(0, 0, 5), &[], &[], &POLICY).is_err());
+        assert!(evaluate_mutation(5, &results(0, 0, 5), &[], &[], &POLICY, &none()).is_err());
     }
 
     /// The zstd run of 2026-12-19: u-zstd_preSplit was judged on 6 of 181
@@ -1285,7 +1644,7 @@ mod tests {
         for i in 0..16 {
             r.push((m("f", 500 + i, "cast-delete"), MutantOutcome::Equivalent));
         }
-        let (stats, c) = evaluate_mutation(181, &r, &[], &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(181, &r, &[], &sym, &POLICY, &none()).unwrap();
         assert_eq!(
             (stats.sampled, stats.compiled, stats.equivalent),
             (24, 6, 16)
@@ -1298,14 +1657,16 @@ mod tests {
              asks at least 5 (all but one, as fewer than 10 counted); missed: line 1 in f: `+` \
              made `-`; line 1 in f: `+` made `-`"
         );
-        let (_, c) = evaluate_mutation(30, &results(15, 9, 0), &[], &sym, &POLICY).unwrap();
+        let (_, c) =
+            evaluate_mutation(30, &results(15, 9, 0), &[], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed);
         assert_eq!(
             c.detail,
             "caught 15 of 24 planted bugs — 30 places a bug could go, 24 tried, all counted; \
              the rule asks at least 15 (600 in 1000)"
         );
-        let (_, c) = evaluate_mutation(30, &results(13, 10, 0), &[], &sym, &POLICY).unwrap();
+        let (_, c) =
+            evaluate_mutation(30, &results(13, 10, 0), &[], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed, "13 of 23 is under 600 in 1000: {}", c.detail);
         assert!(
             c.detail
@@ -1386,7 +1747,7 @@ mod tests {
     fn a_function_caught_by_drawing_on_passes_and_its_tries_are_kept_apart() {
         let sym = vec!["f".to_string(), "w".to_string()];
         let main = wrapper_main_draw();
-        let (before, c) = evaluate_mutation(695, &main, &[], &sym, &POLICY).unwrap();
+        let (before, c) = evaluate_mutation(695, &main, &[], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed, "{}", c.detail);
         let drawn = DrawnOn {
             function: "w".into(),
@@ -1397,7 +1758,7 @@ mod tests {
                 (m("w", 72, "arith"), MutantOutcome::Killed),
             ],
         };
-        let (stats, c) = evaluate_mutation(695, &main, &[drawn], &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(695, &main, &[drawn], &sym, &POLICY, &none()).unwrap();
         assert!(c.passed, "{}", c.detail);
         assert_eq!(
             c.detail,
@@ -1414,6 +1775,8 @@ mod tests {
                 equivalent: 1,
                 compiled: 2,
                 killed: 1,
+                missed: vec![Survivor::of(&m("w", 71, "arith"))],
+                ruled_out: Vec::new(),
             }]
         );
         assert_eq!(
@@ -1445,7 +1808,7 @@ mod tests {
             ],
         };
         let (stats, c) =
-            evaluate_mutation(695, &wrapper_main_draw(), &[drawn], &sym, &POLICY).unwrap();
+            evaluate_mutation(695, &wrapper_main_draw(), &[drawn], &sym, &POLICY, &none()).unwrap();
         assert!(!c.passed);
         assert_eq!(
             c.detail,
@@ -1471,8 +1834,15 @@ mod tests {
                 .map(|i| (m("w", 90 + i, "arith"), MutantOutcome::Survived))
                 .collect(),
         };
-        let (_, c) =
-            evaluate_mutation(695, &wrapper_main_draw(), &[drawn(40, 16)], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(
+            695,
+            &wrapper_main_draw(),
+            &[drawn(40, 16)],
+            &sym,
+            &POLICY,
+            &none(),
+        )
+        .unwrap();
         assert!(!c.passed);
         assert!(
             c.detail.contains(
@@ -1484,8 +1854,15 @@ mod tests {
         );
         let mut one_unbuilt = drawn(40, 16);
         one_unbuilt.results[15].1 = MutantOutcome::NotCompiled;
-        let (_, c) =
-            evaluate_mutation(695, &wrapper_main_draw(), &[one_unbuilt], &sym, &POLICY).unwrap();
+        let (_, c) = evaluate_mutation(
+            695,
+            &wrapper_main_draw(),
+            &[one_unbuilt],
+            &sym,
+            &POLICY,
+            &none(),
+        )
+        .unwrap();
         assert!(
             c.detail
                 .contains("w (18 of its 40 places tried: 1 did not build, 17 missed)"),
@@ -1493,8 +1870,15 @@ mod tests {
             c.detail
         );
         // Nothing left to draw: no tries recorded, all its places said.
-        let (stats, c) =
-            evaluate_mutation(695, &wrapper_main_draw(), &[drawn(2, 0)], &sym, &POLICY).unwrap();
+        let (stats, c) = evaluate_mutation(
+            695,
+            &wrapper_main_draw(),
+            &[drawn(2, 0)],
+            &sym,
+            &POLICY,
+            &none(),
+        )
+        .unwrap();
         assert!(stats.drawn_on.is_empty(), "{stats:?}");
         assert!(
             c.detail
@@ -1521,6 +1905,7 @@ mod tests {
                 equivalent: 2,
                 compiled: 1,
                 killed: 0,
+                ..FunctionDrawn::default()
             }],
             ..stats
         };
@@ -1532,5 +1917,231 @@ mod tests {
             "{text}"
         );
         assert_eq!(serde_json::from_str::<MutationStats>(&text).unwrap(), with);
+    }
+
+    /// A missed bug is kept whole: its key, its place and what it changed,
+    /// so the record alone says it in the refusal's words. What its class
+    /// cannot hold is not kept; a record made before says the class alone,
+    /// loads, and is written back as it was.
+    #[test]
+    fn a_missed_bug_is_kept_whole_and_older_records_load() {
+        let bug = planted("src/a.c", 241, "fill", "literal", "0x9E37", "0x9E38");
+        let kept = Survivor::of(&bug);
+        assert_eq!(kept.key, bug.order_key());
+        assert_eq!(kept.key.len(), 64);
+        assert_eq!(kept.start, Some(2410));
+        assert_eq!(
+            (kept.was.as_str(), kept.replacement.as_str()),
+            ("0x9E37", "0x9E38")
+        );
+        assert_eq!(kept.change_words(), bug.change_words());
+        assert_eq!(kept.place_words(true), bug.place_words(true));
+        let text = serde_json::to_string(&kept).unwrap();
+        assert_eq!(serde_json::from_str::<Survivor>(&text).unwrap(), kept);
+        // Every class: the stored bug's words are the planted one's.
+        for (op, was, to) in [
+            ("relational", "<", "<="),
+            ("table-element", "128", "127"),
+            ("cast-delete", "(int)", " "),
+            ("cast-delete", "(T)/*x*/", " "),
+            ("not-delete", "!", ""),
+            ("signedness", "unsigned", "signed"),
+            ("string-literal", "z", "a"),
+            ("other", "secret", "text"),
+        ] {
+            let bug = planted("src/a.c", 1, "f", op, was, to);
+            assert_eq!(Survivor::of(&bug).change_words(), bug.change_words());
+        }
+        // Text its class cannot hold is never stored.
+        let odd = Survivor::of(&planted("a.c", 1, "f", "cast-delete", "(T)/*`x`*/", " "));
+        assert_eq!((odd.was.as_str(), odd.replacement.as_str()), ("", ""));
+        let odd = Survivor::of(&planted("a.c", 1, "f", "other", "secret", "text"));
+        assert_eq!((odd.was.as_str(), odd.replacement.as_str()), ("", ""));
+
+        let old = r#"{"file":"src/a.c","line":5,"function":"f","operator":"literal"}"#;
+        let loaded: Survivor = serde_json::from_str(old).unwrap();
+        assert_eq!((loaded.key.as_str(), loaded.start), ("", None));
+        assert_eq!(loaded.change_words(), "a planted bug of the kind literal");
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), old);
+        let stats = |survivors| MutationStats {
+            compiled: 1,
+            survivors,
+            ..MutationStats::default()
+        };
+        assert!(!stats(vec![loaded]).changes_kept());
+        assert!(stats(vec![kept]).changes_kept());
+        // A function's own draw that says how many it missed, not which.
+        let mut drawn = stats(Vec::new());
+        drawn.drawn_on = vec![FunctionDrawn {
+            compiled: 2,
+            ..FunctionDrawn::default()
+        }];
+        assert!(!drawn.changes_kept());
+    }
+
+    /// The whole list, from the stored bugs: both draws', by file and line,
+    /// past the eight a refusal's own line stops at.
+    #[test]
+    fn the_whole_list_names_every_missed_bug() {
+        let sym = vec!["f".to_string(), "w".to_string()];
+        let mut r = results(1, 0, 0);
+        for line in 1..=10 {
+            r.push((
+                planted("src/a.c", line, "f", "literal", "1", "2"),
+                MutantOutcome::Survived,
+            ));
+        }
+        for line in [20, 21] {
+            r.push((
+                planted("src/a.c", line, "w", "relational", "<", "<="),
+                MutantOutcome::Survived,
+            ));
+        }
+        let own = DrawnOn {
+            function: "w".into(),
+            places: 3,
+            results: vec![(
+                planted("src/a.c", 5, "w", "arith", "+", "-"),
+                MutantOutcome::Survived,
+            )],
+        };
+        let (stats, c) = evaluate_mutation(40, &r, &[own], &sym, &POLICY, &none()).unwrap();
+        assert!(c.detail.ends_with("; and 5 more"), "{}", c.detail);
+        let all = missed_list(&stats);
+        assert_eq!(all.len(), 13, "{all:?}");
+        assert_eq!(all[0], "line 1 in f: the number 1 made 2");
+        assert!(all.contains(&"line 5 in w: `+` made `-`".to_string()));
+        assert_eq!(all[12], "line 21 in w: `<` made `<=`");
+        assert_eq!(
+            without_missed(&c.detail),
+            c.detail.split("; missed: ").next().unwrap()
+        );
+        assert!(without_missed(&c.detail).ends_with("its places tried: 3 missed)"));
+        assert_eq!(without_missed("caught 1 of 1"), "caught 1 of 1");
+        assert!(missed_list(&MutationStats::default()).is_empty());
+    }
+
+    /// A bug ruled out and missed is not counted, kept with its reason, and
+    /// said in the line, whose rule is the same over what is left; one
+    /// ruled out and caught is caught, and the line says the decision was
+    /// not needed.
+    #[test]
+    fn a_bug_ruled_out_is_not_counted_and_always_said() {
+        let sym = vec!["f".to_string()];
+        let mut r = results(14, 9, 0);
+        let fill = planted("src/a.c", 241, "f", "literal", "1", "2");
+        let caught = planted("src/a.c", 220, "f", "relational", "<", "<=");
+        r.push((caught.clone(), MutantOutcome::Killed));
+        r.push((fill.clone(), MutantOutcome::Survived));
+        let (_, c) = evaluate_mutation(200, &r, &[], &sym, &POLICY, &none()).unwrap();
+        assert!(!c.detail.contains("ruled out"), "{}", c.detail);
+        r[24].1 = MutantOutcome::RuledOut;
+        let rulings = ruled_out(&[&fill, &caught], "a filler nothing reads");
+        let (stats, c) = evaluate_mutation(200, &r, &[], &sym, &POLICY, &rulings).unwrap();
+        assert!(c.passed, "{}", c.detail);
+        assert_eq!(
+            c.detail,
+            "caught 15 of 24 planted bugs; 1 more was ruled out by you as changing nothing a \
+             test can see — 200 places a bug could go, 25 tried: 1 ruled out by you, 24 counted; \
+             the rule asks at least 15 (600 in 1000, without the 1 you ruled out); you ruled out \
+             line 220 in f, but this test program catches it"
+        );
+        assert_eq!((stats.sampled, stats.compiled, stats.killed), (25, 24, 15));
+        assert_eq!(stats.survivors.len(), 9, "a ruled-out bug is not missed");
+        assert_eq!(
+            stats.ruled_out,
+            [RuledOutBug {
+                bug: Survivor::of(&fill),
+                reason: "a filler nothing reads".into()
+            }]
+        );
+        assert_eq!(stats.ruled_out_but_caught[0].bug, Survivor::of(&caught));
+        let text = serde_json::to_string(&stats).unwrap();
+        assert!(
+            text.contains(r#""reason":"a filler nothing reads"}"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<MutationStats>(&text).unwrap(), stats);
+
+        // Under ten counted, the other rule, said the same way; a failed
+        // check's list never names a ruled-out bug.
+        let mut few = results(3, 2, 0);
+        few.push((fill.clone(), MutantOutcome::RuledOut));
+        let (_, c) = evaluate_mutation(9, &few, &[], &sym, &POLICY, &rulings).unwrap();
+        assert!(!c.passed);
+        assert!(
+            c.detail.contains(
+                "; the rule asks at least 4 (all but one, as fewer than 10 counted, without the \
+                 1 you ruled out); missed: line 1 in f"
+            ) && !c.detail.contains("line 241"),
+            "{}",
+            c.detail
+        );
+        // Nothing left to count: not measured, and the line says whose
+        // decision that was.
+        let all = vec![
+            (fill, MutantOutcome::RuledOut),
+            (m("f", 1, "arith"), MutantOutcome::Equivalent),
+        ];
+        let (_, c) = evaluate_mutation(2, &all, &[], &sym, &POLICY, &rulings).unwrap();
+        assert!(c.passed);
+        assert_eq!(
+            c.detail,
+            "not measured: no planted bug is left to count, 1 was ruled out by you as changing \
+             nothing a test can see (2 places a bug could go, 2 tried: 1 compiled to the same \
+             code as the original (thrown out), 1 ruled out by you, 0 counted)"
+        );
+    }
+
+    /// The rule of one catch in every function counts a ruled-out bug as
+    /// little: a function left with one counted is not refused, and a
+    /// function's own draw says how many of its tries were ruled out.
+    #[test]
+    fn the_rule_for_every_function_leaves_ruled_out_bugs_out() {
+        let sym = vec!["f".to_string(), "w".to_string()];
+        let mut main = wrapper_main_draw();
+        assert_eq!(uncaught_functions(&main, &sym), ["w"]);
+        let one = main[23].0.clone();
+        main[23].1 = MutantOutcome::RuledOut;
+        assert!(uncaught_functions(&main, &sym).is_empty());
+        let rulings = ruled_out(&[&one], "both flags write the same bytes");
+        let (_, c) = evaluate_mutation(695, &main, &[], &sym, &POLICY, &rulings).unwrap();
+        assert!(c.passed, "{}", c.detail);
+
+        // Drawn on: its own ruled-out tries are said where its tries are.
+        let own = planted("src/a.c", 337, "w", "arith", "+", "-");
+        let rulings = ruled_out(&[&own], "nothing reads it");
+        let mut drawn = DrawnOn {
+            function: "w".into(),
+            places: 9,
+            results: vec![
+                (own.clone(), MutantOutcome::RuledOut),
+                (m("w", 72, "arith"), MutantOutcome::Killed),
+            ],
+        };
+        let main = wrapper_main_draw();
+        let (stats, c) =
+            evaluate_mutation(695, &main, &[drawn.clone()], &sym, &POLICY, &rulings).unwrap();
+        assert!(c.passed, "{}", c.detail);
+        assert!(
+            c.detail.ends_with(
+                "; caught one in w after trying 2 more of its places (1 of them ruled out by you)"
+            ),
+            "{}",
+            c.detail
+        );
+        assert!(stats.ruled_out.is_empty(), "the main draw's alone");
+        assert_eq!(stats.all_ruled_out()[0].bug, Survivor::of(&own));
+        assert_eq!(stats.drawn_on[0].compiled, 1);
+        assert!(stats.changes_kept());
+        drawn.results.pop();
+        let (_, c) = evaluate_mutation(695, &main, &[drawn], &sym, &POLICY, &rulings).unwrap();
+        assert!(!c.passed);
+        assert!(
+            c.detail
+                .contains("w (3 of its 9 places tried: 1 ruled out by you, 2 missed)"),
+            "{}",
+            c.detail
+        );
     }
 }

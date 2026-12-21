@@ -403,9 +403,13 @@ fn planted_line(target: &TargetArg, unit: &str) -> Result<String> {
     let m = record
         .mutation
         .ok_or_else(|| anyhow!("{unit}'s test program has no record of planted bugs"))?;
+    let ruled_out = match m.all_ruled_out().len() {
+        0 => String::new(),
+        n => format!(", without {n} you ruled out"),
+    };
     Ok(format!(
-        "it caught {} of the {} bugs the judge planted in the C (one small change each): it can \
-         tell a right Rust from a wrong one",
+        "it caught {} of the {} bugs the judge planted in the C (one small change each{ruled_out}): \
+         it can tell a right Rust from a wrong one",
         m.killed, m.compiled
     ))
 }

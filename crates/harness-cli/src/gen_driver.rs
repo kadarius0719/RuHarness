@@ -436,7 +436,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
                     failed.join(", ")
                 ));
             }
-            if let Some(line) = planted_line(&v) {
+            for line in planted_lines(&v, true) {
                 out(line);
             }
         }
@@ -498,46 +498,120 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     Ok(0)
 }
 
+/// A piece as the commands on its test program in place read it
+/// (`--measure-again`, `--missed`, `--rule-out`, `--take-back`).
+pub(crate) struct Piece {
+    pub ctx: TargetContext,
+    pub ledger: Ledger,
+    pub plan: Plan,
+    pub facts: harness_core::Facts,
+    /// The hash of the piece's C as it is now.
+    pub unit_source: String,
+}
+
+impl Piece {
+    /// The piece `unit_id` of the project `ctx` opened (a command that
+    /// writes takes the ledger's lock before it asks).
+    pub fn load(ctx: TargetContext, unit_id: &str) -> Result<Piece> {
+        let ledger = Ledger::of(&ctx);
+        let plan = Plan::load(&ledger.plan_path())?;
+        let facts = crate::load_facts(&ctx, &ledger)?;
+        let closure = facts.include_closure(&plan.unit(unit_id)?.files);
+        let unit_source = hash::file_set_hash_on_disk(&ctx.root, &closure)?;
+        Ok(Piece {
+            ctx,
+            ledger,
+            plan,
+            facts,
+            unit_source,
+        })
+    }
+
+    /// Refuse a piece whose C changed since the plan was made.
+    pub fn must_be_planned_on_todays_c(&self, unit: &harness_core::Unit) -> Result<()> {
+        if self.unit_source == unit.source_hash {
+            return Ok(());
+        }
+        Err(harness_core::Error::Stale {
+            subject: format!("unit `{}`", unit.id),
+            hint: format!(
+                "source changed since planning; run `{}`, then `{}`",
+                crate::hint(&self.ctx, "scan"),
+                crate::hint(&self.ctx, "plan")
+            ),
+        }
+        .into())
+    }
+
+    /// Refuse a piece with no promoted, recorded test program of the
+    /// harness's.
+    pub fn must_have_a_test_program(&self, unit_id: &str) -> Result<()> {
+        if self.ledger.driver_path(unit_id).exists()
+            && self.ledger.driver_validation_path(unit_id).exists()
+        {
+            return Ok(());
+        }
+        bail!(no_test_program_to_measure(
+            unit_id,
+            &crate::model_hint(&self.ctx, &format!("gen-driver {unit_id}"))
+        ))
+    }
+
+    /// Whether a measure describes the piece as it is now: its C, its test
+    /// program in place, and the pieces it calls
+    /// ([`DriverValidation::is_fresh`]).
+    pub fn freshness(
+        &self,
+        unit: &harness_core::Unit,
+    ) -> Result<impl Fn(&DriverValidation) -> bool + '_> {
+        let driver = hash::file_hash(&self.ledger.driver_path(&unit.id))?;
+        let dependencies = harness_core::deps::now_or_none(
+            &self.ctx,
+            &self.facts,
+            unit,
+            harness_core::deps::Stand::OriginalC,
+        );
+        let streams = harness_core::grants::driver_grant(&self.facts, unit)
+            == harness_core::grants::DriverGrant::Streams;
+        Ok(move |v: &DriverValidation| {
+            v.is_fresh(&self.unit_source, &driver, dependencies.as_deref(), streams)
+        })
+    }
+}
+
 /// `harness gen-driver <UNIT> --measure-again`: the piece's promoted test
 /// program checked once more where it lives, under today's rules (its
 /// planted bugs drawn on, `#if` code included), and no model asked. A
 /// record made before those rules stays good; this is how a user measures
-/// one again, piece by piece, when they ask. Green: the new record replaces
-/// the old. Not green: the old record is kept, and still counts; what the
-/// check found is said, and the way to a stronger test program.
+/// one again, piece by piece, when they ask ([`measure_in_place`]).
 pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: bool) -> Result<u8> {
     require_sandbox(allow_unsandboxed, "harness gen-driver --measure-again")?;
     let ctx = target.load()?;
-    let ledger = Ledger::of(&ctx);
-    let _lock = lock_ledger(&ledger, &format!("gen-driver {unit_id} --measure-again"))?;
-    let plan_doc = Plan::load(&ledger.plan_path())?;
-    let unit = plan_doc.unit(unit_id)?;
-    let facts = crate::load_facts(&ctx, &ledger)?;
-    let closure = facts.include_closure(&unit.files);
-    if hash::file_set_hash_on_disk(&ctx.root, &closure)? != unit.source_hash {
-        return Err(harness_core::Error::Stale {
-            subject: format!("unit `{unit_id}`"),
-            hint: format!(
-                "source changed since planning; run `{}`, then `{}`",
-                crate::hint(&ctx, "scan"),
-                crate::hint(&ctx, "plan")
-            ),
-        }
-        .into());
-    }
-    let dest = ledger.driver_path(unit_id);
+    let _lock = lock_ledger(
+        &Ledger::of(&ctx),
+        &format!("gen-driver {unit_id} --measure-again"),
+    )?;
+    let piece = Piece::load(ctx, unit_id)?;
+    let unit = piece.plan.unit(unit_id)?;
+    piece.must_be_planned_on_todays_c(unit)?;
+    piece.must_have_a_test_program(unit_id)?;
+    measure_in_place(&piece, unit)
+}
+
+/// Measure the test program in place, under the ledger's lock the caller
+/// holds. The measure is kept whatever it says (`driver-measure.json`).
+/// Green: it replaces the record that counts too. Not green: that record is
+/// kept, and still counts; what the check found is said, every missed bug
+/// named, and the ways on.
+pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Result<u8> {
+    let (ctx, ledger, unit_id) = (&piece.ctx, &piece.ledger, unit.id.as_str());
     let validation_path = ledger.driver_validation_path(unit_id);
-    if !dest.exists() || !validation_path.exists() {
-        bail!(no_test_program_to_measure(
-            unit_id,
-            &crate::model_hint(&ctx, &format!("gen-driver {unit_id}"))
-        ));
-    }
     out(checking_line().to_string());
-    let (v, times) = harness_oracle::validate_driver_timed(&ctx, unit, &dest)?;
-    tell_times(&ledger, unit_id, &times);
+    let (v, times) =
+        harness_oracle::validate_driver_timed(ctx, unit, &ledger.driver_path(unit_id))?;
+    tell_times(ledger, unit_id, &times);
     if v.green {
-        v.store(&validation_path)?;
+        store_in_place(ledger, unit_id, &v)?;
         out(format!(
             "gen-driver: measured {unit_id}'s test program again and recorded {}",
             validation_path.display()
@@ -547,24 +621,70 @@ pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: b
         }
         return Ok(0);
     }
+    v.store(&ledger.driver_measure_path(unit_id))?;
+    out(format!("gen-driver: {}", stopped_words(&v)));
+    for line in planted_lines(&v, true) {
+        out(line);
+    }
+    if v.mutation
+        .as_ref()
+        .is_some_and(|m| !m.all_missed().is_empty())
+    {
+        out(format!(
+            "gen-driver: `{}` shows each with its line of C, and how to rule out one that no \
+             test could see",
+            crate::hint(ctx, &format!("gen-driver {unit_id} --missed"))
+        ));
+    }
+    out(kept_record_line(&crate::model_hint(
+        ctx,
+        &format!("gen-driver {unit_id} --promote"),
+    )));
+    // The record that still counts may lean on a decision taken back since.
+    let kept = DriverValidation::load(&validation_path)?;
+    let standing = harness_core::ruled_out::standing(
+        &harness_core::ruled_out::load(ledger, unit_id)?,
+        &piece.unit_source,
+    );
+    let taken_back = kept.mutation.as_ref().map_or(0, |m| {
+        m.all_ruled_out()
+            .iter()
+            .filter(|r| !standing.contains_key(&r.bug.key))
+            .count()
+    });
+    if taken_back > 0 {
+        out(leans_on_line(taken_back));
+    }
+    Ok(EXIT_ORACLE_RED)
+}
+
+/// What is said when the record that still counts left out planted bugs the
+/// person no longer rules out.
+fn leans_on_line(taken_back: usize) -> String {
+    format!(
+        "gen-driver: that earlier record left out {taken_back} planted {} you ruled out then and \
+         have taken back since",
+        if taken_back == 1 { "bug" } else { "bugs" }
+    )
+}
+
+/// Keep a green check of the test program where it lives: the record that
+/// counts, and the newest measure.
+fn store_in_place(ledger: &Ledger, unit_id: &str, v: &DriverValidation) -> Result<()> {
+    v.store(&ledger.driver_validation_path(unit_id))?;
+    v.store(&ledger.driver_measure_path(unit_id))?;
+    Ok(())
+}
+
+/// `the test program did not pass: <the failed checks>`.
+pub(crate) fn stopped_words(v: &DriverValidation) -> String {
     let failed: Vec<&str> = v
         .checks
         .iter()
         .filter(|c| !c.passed)
         .map(|c| c.name.as_str())
         .collect();
-    out(format!(
-        "gen-driver: the test program did not pass: {}",
-        failed.join(", ")
-    ));
-    if let Some(line) = planted_line(&v) {
-        out(line);
-    }
-    out(kept_record_line(&crate::model_hint(
-        &ctx,
-        &format!("gen-driver {unit_id} --promote"),
-    )));
-    Ok(EXIT_ORACLE_RED)
+    format!("the test program did not pass: {}", failed.join(", "))
 }
 
 /// The refusal of `--measure-again` for a piece with no promoted test
@@ -610,6 +730,32 @@ fn planted_line(validation: &DriverValidation) -> Option<String> {
         "gen-driver: planted bugs: {}",
         harness_core::text::safe_line(&check.detail)
     ))
+}
+
+/// [`planted_line`] for a check whose missed bugs are said in full: the
+/// check's own line without the few it names (it is also quoted to a model,
+/// within a size, so it stops at eight), then, with `list`, every missed bug
+/// on a line of its own, from the stored bugs. A record that did not keep
+/// what each bug changed gives the check's own line as it is.
+pub(crate) fn planted_lines(validation: &DriverValidation, list: bool) -> Vec<String> {
+    let Some(line) = planted_line(validation) else {
+        return Vec::new();
+    };
+    let missed = match &validation.mutation {
+        Some(m) if m.changes_kept() => harness_core::driver::missed_list(m),
+        _ => return vec![line],
+    };
+    let mut lines = vec![harness_core::driver::without_missed(&line).to_string()];
+    if list && !missed.is_empty() {
+        lines.push(format!("gen-driver: missed ({}):", missed.len()));
+        lines.extend(
+            missed
+                .iter()
+                .enumerate()
+                .map(|(i, m)| format!("{:>3}. {m}", i + 1)),
+        );
+    }
+    lines
 }
 
 /// [`strength_line`]'s words for a piece whose C has no place a bug could
@@ -690,7 +836,7 @@ fn promote_driver(
             Ok((harness_oracle::InPlace::Same, times)) => {
                 out(same_in_place_line().to_string());
                 tell_times(ledger, &unit.id, &times);
-                validation.store(&ledger.driver_validation_path(&unit.id))?;
+                store_in_place(ledger, &unit.id, validation)?;
                 return Ok(());
             }
             // Something differs where it now lives: the full check says.
@@ -707,7 +853,7 @@ fn promote_driver(
             .map(|(validation, times)| say_times(ledger, &unit.id, &times, validation));
     match validation {
         Ok(v) if v.green => {
-            v.store(&ledger.driver_validation_path(&unit.id))?;
+            store_in_place(ledger, &unit.id, &v)?;
             Ok(())
         }
         Ok(v) => {
@@ -800,8 +946,7 @@ mod tests {
                 compiled: 0,
                 equivalent: 0,
                 killed: 0,
-                survivors: Vec::new(),
-                drawn_on: Vec::new(),
+                ..harness_core::driver::MutationStats::default()
             });
             v
         };

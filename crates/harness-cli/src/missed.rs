@@ -1,0 +1,593 @@
+//! The planted bugs a piece's test program missed, and the person's say on
+//! them: `harness gen-driver <UNIT> --missed | --rule-out | --take-back`.
+//!
+//! A bug planted in the C can change the code and nothing any test could
+//! observe. The tool cannot tell and does not guess: `--missed` shows every
+//! missed bug with its line of C, `--rule-out` keeps the person's decision
+//! that one changes nothing a test can see, with their reason
+//! ([`harness_core::ruled_out`]), and `--take-back` undoes it. No model is
+//! asked by any of them.
+
+use anyhow::{bail, Result};
+use harness_core::driver::{DriverValidation, Survivor};
+use harness_core::ruled_out::{self, Action, Ruling, Standing, KEY_CHARS};
+use harness_core::text::safe_line;
+use harness_core::Unit;
+use std::collections::BTreeSet;
+
+use crate::gen_driver::{measure_in_place, planted_lines, stopped_words, Piece};
+use crate::{lock_ledger, out, require_sandbox, TargetArg};
+
+/// How much of a key is shown and asked for at least.
+const SHORT_KEY: usize = 8;
+
+/// The newest measure of the test program in place: `driver-measure.json`
+/// when it describes today's C and test program, else the record that
+/// counts, whatever it describes.
+struct Newest {
+    measure: DriverValidation,
+    /// It describes today's C and test program.
+    fresh: bool,
+}
+
+impl Newest {
+    fn of(piece: &Piece, unit: &Unit) -> Result<Newest> {
+        piece.must_have_a_test_program(&unit.id)?;
+        let fresh = piece.freshness(unit)?;
+        let newest = piece.ledger.driver_measure_path(&unit.id);
+        if newest.exists() {
+            let measure = DriverValidation::load(&newest)?;
+            if fresh(&measure) {
+                return Ok(Newest {
+                    measure,
+                    fresh: true,
+                });
+            }
+        }
+        let measure = DriverValidation::load(&piece.ledger.driver_validation_path(&unit.id))?;
+        let fresh = fresh(&measure);
+        Ok(Newest { measure, fresh })
+    }
+
+    fn missed(&self) -> Vec<&Survivor> {
+        self.measure
+            .mutation
+            .as_ref()
+            .map(|m| m.all_missed())
+            .unwrap_or_default()
+    }
+
+    /// Whether every missed bug says what it changed ([`Survivor::key`]).
+    fn changes_kept(&self) -> bool {
+        self.measure
+            .mutation
+            .as_ref()
+            .is_none_or(|m| m.changes_kept())
+    }
+}
+
+/// The three commands as a person types them for this piece.
+struct Commands {
+    missed: String,
+    measure_again: String,
+    rule_out: String,
+    take_back: String,
+}
+
+impl Commands {
+    fn of(piece: &Piece, unit_id: &str) -> Commands {
+        let hint = |flags: &str| crate::hint(&piece.ctx, &format!("gen-driver {unit_id} {flags}"));
+        Commands {
+            missed: hint("--missed"),
+            measure_again: hint("--measure-again"),
+            rule_out: hint("--rule-out <key> --because \"<why no test can see it>\""),
+            take_back: hint("--take-back <key>"),
+        }
+    }
+}
+
+/// `--missed`: every planted bug the newest measure missed, then the
+/// person's decisions, then what to do next. Reads only.
+pub fn cmd_missed(unit_id: &str, target: &TargetArg) -> Result<u8> {
+    let piece = Piece::load(target.load()?, unit_id)?;
+    let unit = piece.plan.unit(unit_id)?;
+    let newest = Newest::of(&piece, unit)?;
+    let rulings = ruled_out::load(&piece.ledger, unit_id)?;
+    let commands = Commands::of(&piece, unit_id);
+    for line in missed_lines(&piece, unit, &newest, &rulings, &commands) {
+        out(line);
+    }
+    Ok(0)
+}
+
+fn missed_lines(
+    piece: &Piece,
+    unit: &Unit,
+    newest: &Newest,
+    rulings: &[Ruling],
+    commands: &Commands,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    match planted_lines(&newest.measure, false).into_iter().next() {
+        Some(line) => lines.push(line),
+        None => lines.push(format!(
+            "gen-driver: the newest measure stopped before any bug was planted: {}",
+            stopped_words(&newest.measure)
+        )),
+    }
+    if !newest.fresh {
+        lines.push(format!(
+            "gen-driver: this measure is of other C or another test program than today's; `{}` \
+             measures today's",
+            commands.measure_again
+        ));
+    }
+    if !newest.changes_kept() {
+        lines.push(format!(
+            "gen-driver: this measure was made before what each planted bug changed was kept, so \
+             none can be ruled out yet; `{}` measures it again, with no model",
+            commands.measure_again
+        ));
+    }
+    let standing = ruled_out::standing(rulings, &piece.unit_source);
+    let lapsed = ruled_out::lapsed(rulings, &piece.unit_source);
+    let missed = newest.missed();
+    let short = short_keys(
+        missed
+            .iter()
+            .map(|s| s.key.as_str())
+            .chain(rulings.iter().map(|r| r.key.as_str())),
+    );
+    let with_file = unit.files.iter().filter(|f| f.ends_with(".c")).count() > 1;
+    let words = |s: &Survivor| format!("{}: {}", s.place_words(with_file), s.change_words());
+
+    if !missed.is_empty() {
+        lines.push(format!("Missed ({}):", missed.len()));
+    }
+    // The line of C is shown only of the C the measure was made on.
+    let same_c = newest.measure.inputs.unit_source == piece.unit_source;
+    for (i, bug) in missed.iter().enumerate() {
+        let key = if bug.key.is_empty() {
+            String::new()
+        } else {
+            format!("{}  ", short(&bug.key))
+        };
+        let said = words(bug);
+        let c = same_c.then(|| c_line(piece, unit, bug)).flatten();
+        // Two of one line that say the same are told apart by their column.
+        let twin = missed.iter().filter(|other| words(other) == said).count() > 1;
+        let column = match &c {
+            Some((_, column)) if twin => format!(" (at column {column})"),
+            _ => String::new(),
+        };
+        lines.push(format!("{:>3}. {key}{said}{column}", i + 1));
+        if let Some((text, _)) = c {
+            lines.push(format!("       {text}"));
+        }
+    }
+
+    // Each decision under what became of it in the newest measure.
+    let (mut left_out, mut caught) = (Vec::new(), Vec::new());
+    let stats = newest.measure.mutation.as_ref();
+    let was_left_out: BTreeSet<&str> = stats
+        .map(|m| m.all_ruled_out())
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.bug.key.as_str())
+        .collect();
+    let was_caught: BTreeSet<&str> = stats
+        .into_iter()
+        .flat_map(|m| &m.ruled_out_but_caught)
+        .map(|r| r.bug.key.as_str())
+        .collect();
+    let was_missed: BTreeSet<&str> = missed.iter().map(|s| s.key.as_str()).collect();
+    for ruling in by_place(standing.values().collect()) {
+        if was_caught.contains(ruling.key.as_str()) {
+            caught.push(ruling_line(&short(&ruling.key), ruling, &words, ""));
+        } else {
+            let note = if was_left_out.contains(ruling.key.as_str())
+                || was_missed.contains(ruling.key.as_str())
+            {
+                ""
+            } else {
+                " (this measure did not come to it)"
+            };
+            left_out.push(ruling_line(&short(&ruling.key), ruling, &words, note));
+        }
+    }
+    let lapsed: Vec<String> = by_place(lapsed)
+        .into_iter()
+        .map(|r| ruling_line(&short(&r.key), r, &words, ""))
+        .collect();
+    for (title, group) in [
+        ("Ruled out by you, not counted", left_out),
+        (
+            "Ruled out by you, but this test program catches them, so they count as caught",
+            caught,
+        ),
+        (
+            "Ruled out by you on C that has changed since, so they count for nothing now",
+            lapsed,
+        ),
+    ] {
+        if !group.is_empty() {
+            lines.push(format!("{title} ({}):", group.len()));
+            lines.extend(group);
+        }
+    }
+    // A decision made or taken back whose measure never finished.
+    let undone = was_left_out.iter().any(|key| !standing.contains_key(*key));
+    if undone || was_missed.iter().any(|key| standing.contains_key(*key)) {
+        lines.push(format!(
+            "Your decisions changed since this measure; `{}` counts them.",
+            commands.measure_again
+        ));
+    }
+    lines.push(if !newest.fresh || !newest.changes_kept() {
+        format!(
+            "Next: `{}`, then `{}`.",
+            commands.measure_again, commands.missed
+        )
+    } else if newest.measure.mutation.is_none() {
+        "Next: nothing to rule out until the test program passes that check.".to_string()
+    } else if missed.is_empty() {
+        "Next: nothing to rule out here: no planted bug was missed.".to_string()
+    } else {
+        format!(
+            "Next: if a missed bug changes nothing any test could see, `{}` rules it out; `{}` \
+             undoes that.",
+            commands.rule_out, commands.take_back
+        )
+    });
+    lines
+}
+
+fn by_place(mut rulings: Vec<&Ruling>) -> Vec<&Ruling> {
+    rulings.sort_by(|a, b| (&a.file, a.line, &a.key).cmp(&(&b.file, b.line, &b.key)));
+    rulings
+}
+
+/// One decision: its key, its place and change, the day and the reason.
+fn ruling_line(
+    key: &str,
+    ruling: &Ruling,
+    words: &dyn Fn(&Survivor) -> String,
+    note: &str,
+) -> String {
+    format!(
+        "     {key}  {}{note} — {}: \"{}\"",
+        words(&ruling.bug()),
+        safe_line(&ruling.on),
+        safe_line(ruling.reason.as_deref().unwrap_or_default())
+    )
+}
+
+/// How each of `keys` is shown: its first [`SHORT_KEY`] characters, more
+/// when another of them starts the same.
+fn short_keys<'k>(keys: impl Iterator<Item = &'k str>) -> impl Fn(&str) -> String {
+    let all: BTreeSet<String> = keys.map(str::to_string).collect();
+    move |key: &str| {
+        let long = (SHORT_KEY..key.len())
+            .find(|n| {
+                all.iter()
+                    .filter(|k| k.as_str() != key)
+                    .all(|k| k.get(..*n) != key.get(..*n))
+            })
+            .unwrap_or(key.len());
+        key.get(..long).unwrap_or(key).to_string()
+    }
+}
+
+/// The line of the piece's own C a missed bug sits on, as a terminal may
+/// show it, and the changed text's column in it (from 1); `None` when it
+/// cannot be read there (the record names the file: only one of the piece's
+/// own is opened).
+fn c_line(piece: &Piece, unit: &Unit, bug: &Survivor) -> Option<(String, usize)> {
+    if !unit.files.contains(&bug.file) {
+        return None;
+    }
+    let bytes = harness_core::ledger::read_regular(
+        &piece.ctx.root.join(&bug.file),
+        harness_core::sources::MAX_SOURCE_BYTES,
+    )
+    .ok()?;
+    let index = usize::try_from(bug.line).ok()?.checked_sub(1)?;
+    let mut start = 0;
+    for (i, line) in bytes.split(|&b| b == b'\n').enumerate() {
+        if i == index {
+            let column = bug.start.map_or(0, |at| at.saturating_sub(start));
+            let shown = harness_oracle::source_line_shown(line, column);
+            return (!shown.is_empty()).then_some((shown, column + 1));
+        }
+        start += line.len() + 1;
+    }
+    None
+}
+
+/// `key` as the person typed it, checked: at least [`SHORT_KEY`] of the
+/// characters `--missed` prints.
+fn key_typed(key: &str, commands: &Commands) -> Result<String> {
+    let typed = key.trim().to_ascii_lowercase();
+    if typed.len() < SHORT_KEY
+        || typed.len() > KEY_CHARS
+        || !typed.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        bail!(
+            "`{}` is not a planted bug's key: give at least {SHORT_KEY} of the characters `{}` \
+             prints before it",
+            safe_line(key),
+            commands.missed
+        );
+    }
+    Ok(typed)
+}
+
+/// The reason a decision needs, or the refusal with the way out.
+fn reason_given(because: Option<&str>) -> Result<String> {
+    const HOW: &str = "say in one line why no test could see this bug: --because \"<why>\" (at \
+                       most 400 bytes; it is kept with your decision)";
+    let Some(reason) = because else {
+        bail!("ruling a planted bug out needs your reason; {HOW}");
+    };
+    if let Some(why) = ruled_out::reason_problem(reason) {
+        bail!("the reason {why}; {HOW}");
+    }
+    Ok(reason.trim().to_string())
+}
+
+/// The one bug of `missed` whose key starts with `typed`, or the refusal
+/// with the way out.
+fn missed_bug<'m>(
+    typed: &str,
+    missed: &[&'m Survivor],
+    standing: &Standing,
+    unit_id: &str,
+    commands: &Commands,
+) -> Result<&'m Survivor> {
+    let found: Vec<&'m Survivor> = missed
+        .iter()
+        .copied()
+        .filter(|s| s.key.starts_with(typed))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] => {
+            if let Some(r) = standing.values().find(|r| r.key.starts_with(typed)) {
+                bail!(
+                    "{} is ruled out already; `{}` lists your decisions, and `{}` undoes one",
+                    r.bug().place_words(false),
+                    commands.missed,
+                    commands.take_back
+                );
+            }
+            bail!(
+                "no planted bug that {unit_id}'s test program missed has a key starting with \
+                 `{typed}`; `{}` lists them with their keys",
+                commands.missed
+            )
+        }
+        many => {
+            let short = short_keys(many.iter().map(|s| s.key.as_str()));
+            let named: Vec<String> = many
+                .iter()
+                .map(|s| format!("`{}` ({})", short(&s.key), s.place_words(false)))
+                .collect();
+            bail!(
+                "{} missed bugs have a key starting with `{typed}`; give more of the one you \
+                 mean: {}",
+                many.len(),
+                named.join(", ")
+            )
+        }
+    }
+}
+
+/// `--rule-out <key> --because "<reason>"`: keep the person's decision that
+/// a missed bug changes nothing a test can see, then measure again.
+pub fn cmd_rule_out(
+    unit_id: &str,
+    key: &str,
+    because: Option<&str>,
+    target: &TargetArg,
+    allow_unsandboxed: bool,
+) -> Result<u8> {
+    require_sandbox(allow_unsandboxed, "harness gen-driver --rule-out")?;
+    let reason = reason_given(because)?;
+    let ctx = target.load()?;
+    let _lock = lock_ledger(
+        &harness_core::ledger::Ledger::of(&ctx),
+        &format!("gen-driver {unit_id} --rule-out"),
+    )?;
+    let piece = Piece::load(ctx, unit_id)?;
+    let unit = piece.plan.unit(unit_id)?;
+    let commands = Commands::of(&piece, unit_id);
+    let typed = key_typed(key, &commands)?;
+    piece.must_be_planned_on_todays_c(unit)?;
+    let newest = Newest::of(&piece, unit)?;
+    if !newest.fresh {
+        bail!(
+            "the newest measure of {unit_id}'s test program is of other C or another test \
+             program than today's, so no bug in it can be ruled out; `{}` measures today's",
+            commands.measure_again
+        );
+    }
+    if !newest.changes_kept() {
+        bail!(
+            "{unit_id}'s test program was measured before what each planted bug changed was \
+             kept, so none can be ruled out yet; `{}` measures it again, with no model",
+            commands.measure_again
+        );
+    }
+    let standing = ruled_out::standing(
+        &ruled_out::load(&piece.ledger, unit_id)?,
+        &piece.unit_source,
+    );
+    let missed = newest.missed();
+    let bug = missed_bug(&typed, &missed, &standing, unit_id, &commands)?;
+    let ruling = Ruling {
+        key: bug.key.clone(),
+        file: bug.file.clone(),
+        line: bug.line,
+        function: bug.function.clone(),
+        operator: bug.operator.clone(),
+        was: bug.was.clone(),
+        replacement: bug.replacement.clone(),
+        source: piece.unit_source.clone(),
+        action: Action::RuleOut,
+        reason: Some(reason),
+        on: today(),
+    };
+    ruled_out::append(&piece.ledger, unit_id, &ruling)?;
+    out(format!(
+        "gen-driver: ruled out {}: {}; your decision and its reason are kept in {}",
+        bug.place_words(false),
+        bug.change_words(),
+        piece.ledger.ruled_out_path(unit_id).display()
+    ));
+    measure_in_place(&piece, unit)
+}
+
+/// `--take-back <key>`: undo a decision, then measure again.
+pub fn cmd_take_back(
+    unit_id: &str,
+    key: &str,
+    because: Option<&str>,
+    target: &TargetArg,
+    allow_unsandboxed: bool,
+) -> Result<u8> {
+    require_sandbox(allow_unsandboxed, "harness gen-driver --take-back")?;
+    let reason = because.map(|b| reason_given(Some(b))).transpose()?;
+    let ctx = target.load()?;
+    let _lock = lock_ledger(
+        &harness_core::ledger::Ledger::of(&ctx),
+        &format!("gen-driver {unit_id} --take-back"),
+    )?;
+    let piece = Piece::load(ctx, unit_id)?;
+    let unit = piece.plan.unit(unit_id)?;
+    let commands = Commands::of(&piece, unit_id);
+    let typed = key_typed(key, &commands)?;
+    piece.must_be_planned_on_todays_c(unit)?;
+    piece.must_have_a_test_program(unit_id)?;
+    let rulings = ruled_out::load(&piece.ledger, unit_id)?;
+    let standing = ruled_out::standing(&rulings, &piece.unit_source);
+    let found: Vec<&Ruling> = standing
+        .values()
+        .filter(|r| r.key.starts_with(&typed))
+        .collect();
+    let ruling = match found.as_slice() {
+        [one] => *one,
+        [] => {
+            let lapsed = ruled_out::lapsed(&rulings, &piece.unit_source);
+            if lapsed.iter().any(|r| r.key.starts_with(&typed)) {
+                bail!(
+                    "that decision was made on C that has changed since, so it counts for \
+                     nothing now and there is nothing to take back; `{}` lists your decisions",
+                    commands.missed
+                );
+            }
+            bail!(
+                "you have ruled out no planted bug of {unit_id} with a key starting with \
+                 `{typed}`; `{}` lists your decisions",
+                commands.missed
+            )
+        }
+        many => bail!(
+            "{} of your decisions have a key starting with `{typed}`; give more of the one you \
+             mean, as `{}` prints it",
+            many.len(),
+            commands.missed
+        ),
+    };
+    let back = Ruling {
+        action: Action::TakeBack,
+        reason,
+        on: today(),
+        ..ruling.clone()
+    };
+    ruled_out::append(&piece.ledger, unit_id, &back)?;
+    out(format!(
+        "gen-driver: {}: {} is no longer ruled out; it counts again",
+        ruling.bug().place_words(false),
+        ruling.bug().change_words()
+    ));
+    measure_in_place(&piece, unit)
+}
+
+/// Today, `YYYY-MM-DD` (UTC).
+fn today() -> String {
+    harness_core::ledger::now_utc().chars().take(10).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bug(key: &str, line: u32) -> Survivor {
+        Survivor {
+            key: key.into(),
+            line,
+            function: "f".into(),
+            ..Survivor::default()
+        }
+    }
+
+    fn commands() -> Commands {
+        Commands {
+            missed: "MISSED".into(),
+            measure_again: "AGAIN".into(),
+            rule_out: "RULE".into(),
+            take_back: "BACK".into(),
+        }
+    }
+
+    /// Eight characters, and more only where two keys start the same.
+    #[test]
+    fn a_key_is_shown_as_short_as_it_can_be_told_apart() {
+        let keys = ["0123456789ab", "0123456799ab", "fedcba987654"];
+        let short = short_keys(keys.into_iter());
+        assert_eq!(short(keys[0]), "012345678");
+        assert_eq!(short(keys[1]), "012345679");
+        assert_eq!(short(keys[2]), "fedcba98");
+        assert_eq!(short(""), "");
+    }
+
+    /// The refusals say what is wrong and what to type.
+    #[test]
+    fn a_key_or_a_reason_that_will_not_do_is_refused_with_the_way_out() {
+        let c = commands();
+        for bad in ["0123456", "0123456g", ""] {
+            let e = key_typed(bad, &c).unwrap_err().to_string();
+            assert!(e.contains("at least 8") && e.contains("`MISSED`"), "{e}");
+        }
+        assert_eq!(key_typed(" 0123ABCD ", &c).unwrap(), "0123abcd");
+        for (because, says) in [
+            (None, "needs your reason"),
+            (Some("  "), "the reason is empty"),
+            (Some("a\nb"), "the reason contains a control character"),
+            (Some("[TASK]"), "the reason has a line that looks like"),
+        ] {
+            let e = reason_given(because).unwrap_err().to_string();
+            assert!(e.contains(says) && e.contains("--because"), "{e}");
+        }
+        let e = reason_given(Some(&"x".repeat(401)))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("longer than 400 bytes"), "{e}");
+        assert_eq!(reason_given(Some(" why ")).unwrap(), "why");
+
+        let (a, b) = (bug("0123456789", 3), bug("0123456780", 4));
+        let missed = [&a, &b];
+        let find = |typed: &str| missed_bug(typed, &missed, &Standing::new(), "u-a", &c);
+        assert_eq!(find("0123456789").unwrap().line, 3);
+        let e = find("01234567").unwrap_err().to_string();
+        assert!(
+            e.contains("2 missed bugs") && e.contains("`0123456789` (line 3 in f)"),
+            "{e}"
+        );
+        let e = find("ffffffff").unwrap_err().to_string();
+        assert!(
+            e.contains("no planted bug") && e.contains("`MISSED`"),
+            "{e}"
+        );
+    }
+}

@@ -16,6 +16,7 @@ mod features;
 mod gen_driver;
 mod hand_edit;
 mod inputs;
+mod missed;
 mod perf;
 mod project;
 mod project_accept;
@@ -414,6 +415,32 @@ enum Cmd {
             "provider", "model", "promote", "retry", "attempt", "requester", "answer"
         ])]
         measure_again: bool,
+        /// Show every planted bug the piece's test program missed, each with
+        /// its key, what it changed and its line of C, then the ones you
+        /// ruled out; runs nothing and asks no model
+        #[arg(long, conflicts_with_all = [
+            "provider", "model", "promote", "retry", "attempt", "requester", "answer",
+            "measure_again"
+        ])]
+        missed: bool,
+        /// Rule out a missed planted bug that changes nothing any test could
+        /// see (its key, as --missed prints it): it is no longer counted.
+        /// Needs --because; then measures again
+        #[arg(long, value_name = "KEY", group = "ruling", conflicts_with_all = [
+            "provider", "model", "promote", "retry", "attempt", "requester", "answer",
+            "measure_again", "missed"
+        ])]
+        rule_out: Option<String>,
+        /// Undo a --rule-out (the bug's key); then measures again
+        #[arg(long, value_name = "KEY", group = "ruling", conflicts_with_all = [
+            "provider", "model", "promote", "retry", "attempt", "requester", "answer",
+            "measure_again", "missed"
+        ])]
+        take_back: Option<String>,
+        /// Why no test could see the bug, in one line, kept with the
+        /// decision (--take-back takes one too, if you like)
+        #[arg(long, value_name = "REASON", requires = "ruling")]
+        because: Option<String>,
     },
     /// One piece: ask a model for its Rust; the judge checks it against the C
     ///
@@ -1340,6 +1367,28 @@ fn run(cmd: Cmd) -> Result<u8> {
         Cmd::GenDriver {
             unit,
             target,
+            missed: true,
+            ..
+        } => missed::cmd_missed(&unit, &target),
+        Cmd::GenDriver {
+            unit,
+            target,
+            allow_unsandboxed,
+            rule_out: Some(key),
+            because,
+            ..
+        } => missed::cmd_rule_out(&unit, &key, because.as_deref(), &target, allow_unsandboxed),
+        Cmd::GenDriver {
+            unit,
+            target,
+            allow_unsandboxed,
+            take_back: Some(key),
+            because,
+            ..
+        } => missed::cmd_take_back(&unit, &key, because.as_deref(), &target, allow_unsandboxed),
+        Cmd::GenDriver {
+            unit,
+            target,
             provider,
             model,
             promote,
@@ -1351,6 +1400,10 @@ fn run(cmd: Cmd) -> Result<u8> {
             answer_key,
             answer_bytes,
             measure_again: false,
+            missed: false,
+            rule_out: None,
+            take_back: None,
+            because: _,
         } => gen_driver::cmd_gen_driver(gen_driver::GenDriverArgs {
             unit,
             target,
@@ -3676,6 +3729,10 @@ mod tests {
             answer_key,
             answer_bytes,
             measure_again,
+            missed,
+            rule_out,
+            take_back,
+            because,
         } = cli.cmd
         else {
             panic!("{hint}: not gen-driver");
@@ -3694,7 +3751,8 @@ mod tests {
         );
         assert_eq!(target.tool.as_deref(), Some("l-x"), "{hint}");
         assert!(promote && allow_unsandboxed && retry, "{hint}");
-        assert!(!measure_again, "{hint}");
+        assert!(!measure_again && !missed, "{hint}");
+        assert_eq!((rule_out, take_back, because), (None, None, None), "{hint}");
         assert_eq!(attempt.as_deref(), Some("d-0123456789ab"));
     }
 
@@ -3738,5 +3796,48 @@ mod tests {
                 "{flag}"
             );
         }
+    }
+
+    /// The commands on missed planted bugs ask no model either, go one at a
+    /// time, and a reason goes with a decision only.
+    #[test]
+    fn the_commands_on_missed_bugs_go_one_at_a_time() {
+        let parses = |flags: &[&str]| {
+            let mut args = vec!["harness", "gen-driver", "u-lib"];
+            args.extend(flags);
+            Cli::try_parse_from(args).is_ok()
+        };
+        for good in [
+            &["--missed"][..],
+            &["--rule-out", "0123abcd", "--because", "why"],
+            // The missing reason is refused in our own words, with the way out.
+            &["--rule-out", "0123abcd"],
+            &["--take-back", "0123abcd"],
+            &["--take-back", "0123abcd", "--because", "why"],
+        ] {
+            assert!(parses(good), "{good:?}");
+            for flag in [
+                "--provider=external",
+                "--model=m",
+                "--promote",
+                "--retry",
+                "--attempt=d-0123456789ab",
+                "--measure-again",
+            ] {
+                let mut with = good.to_vec();
+                with.push(flag);
+                assert!(!parses(&with), "{with:?}");
+            }
+        }
+        assert!(!parses(&["--missed", "--rule-out", "0123abcd"]));
+        assert!(!parses(&["--missed", "--take-back", "0123abcd"]));
+        assert!(!parses(&[
+            "--rule-out",
+            "0123abcd",
+            "--take-back",
+            "0123abcd"
+        ]));
+        assert!(!parses(&["--because", "why"]));
+        assert!(!parses(&["--missed", "--because", "why"]));
     }
 }

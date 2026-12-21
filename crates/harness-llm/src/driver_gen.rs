@@ -1086,9 +1086,10 @@ return 0;\n}\n";
                     line: u32::try_from(3 + i).unwrap(),
                     function: if i == 1 { String::new() } else { "add".into() },
                     operator: "relational".into(),
+                    ..Survivor::default()
                 })
                 .collect(),
-            drawn_on: Vec::new(),
+            ..MutationStats::default()
         }
     }
 

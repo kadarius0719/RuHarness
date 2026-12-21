@@ -31,6 +31,7 @@ pub mod plan_run;
 pub mod planner;
 pub mod program;
 pub mod risk;
+pub mod ruled_out;
 pub mod runtime_view;
 pub mod sources;
 pub mod status;
