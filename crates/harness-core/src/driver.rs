@@ -42,8 +42,10 @@ pub const OBSERVABLE_FILES_TOOLCHAIN_ENTRY: &str = "observable: stdout+stderr+fi
 /// counted planted bugs and none caught is drawn on, in its own places,
 /// before it is said to be untested ([`FUNCTION_DRAW_BUDGET`], 2026-12-19);
 /// 6: a planted bug the person ruled out as changing nothing a test can see
-/// is not counted when it is missed ([`crate::ruled_out`], 2026-12-21).
-pub const DRIVER_RULES: u32 = 6;
+/// is not counted when it is missed ([`crate::ruled_out`], 2026-12-21);
+/// 7: bugs are planted in all the code of a file the parser gave up on, not
+/// only outside its parse errors (2026-12-21).
+pub const DRIVER_RULES: u32 = 7;
 /// How many planted bugs one validation may build, as a multiple of the
 /// policy's `max_mutants` (24 by default, so 96): the draw goes on past the
 /// first `max_mutants` while too few of them changed the compiled code
@@ -447,6 +449,14 @@ pub struct MutationStats {
     /// own ([`FunctionDrawn::ruled_out`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ruled_out: Vec<RuledOutBug>,
+    /// No place was found (`sites` is 0) and a second reading of the C,
+    /// without a grammar, agrees that no code this build compiles holds one
+    /// ([`crate::c_code::plantable_lines`]). Absent in every record with a
+    /// place, and in one made before 2026-12-21, whose word that there was
+    /// none is not taken where that reading finds one
+    /// ([`crate::ruled_out::leaning`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nothing_to_plant: bool,
     /// The planted bugs, of every draw, the person ruled out and this test
     /// program catches: counted as caught, the decision not needed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -566,9 +576,53 @@ pub fn uncaught_functions(results: &[(Mutant, MutantOutcome)], symbols: &[String
         .collect()
 }
 
+/// Why the planted-bug check cannot be trusted on the C file `file`, or
+/// `None` when it can: `places` are the lines where the place-finder found a
+/// place for a bug, `source` the file, read once more without a grammar
+/// ([`crate::c_code::plantable_lines`]), and `compiled(line)` whether this
+/// build compiles that line. The finder must have seen a place on at least
+/// half of the compiled lines that hold one by that reading. It misses
+/// next to none of them when it reads a file (at most 1 in 40, over the 305
+/// files of cJSON, cmark, liblzg, lz4 and zstd), and most where it does not
+/// (before 2026-12-21, all of zstd's cover.c and 4 in 5 of its fileio.c), so
+/// what is under half is a fault of the tool.
+///
+/// Nothing to plant in (declarations, `return x;`, code this build leaves
+/// out) is no fault.
+pub fn unread_code(
+    file: &str,
+    source: &[u8],
+    places: &std::collections::BTreeSet<u32>,
+    compiled: impl Fn(u32) -> bool,
+) -> Option<String> {
+    let lines: Vec<u32> = crate::c_code::plantable_lines(source)
+        .into_iter()
+        .filter(|l| compiled(*l))
+        .collect();
+    let seen = lines.iter().filter(|l| places.contains(l)).count();
+    if seen * 2 >= lines.len() {
+        return None;
+    }
+    let missed = lines.iter().find(|l| !places.contains(l))?;
+    Some(format!(
+        "the harness could not read {}: it found a place to plant a bug on {seen} of the {} {} \
+         of its code that hold one (line {missed} has one it missed); this is a fault of the \
+         harness, not of the test program, whose strength cannot be measured \
+         until it is mended",
+        crate::text::safe_line(file),
+        lines.len(),
+        plural(
+            u32::try_from(lines.len()).unwrap_or(u32::MAX),
+            "line",
+            "lines"
+        ),
+    ))
+}
+
 /// Apply the mutation gate (docs/SCHEMAS.md "M4 additions") to `results`,
 /// the mutants tried in [`draw_order`] with what each came to:
-/// - `sites == 0` → passes, detail `not measured: …`;
+/// - `sites == 0` → passes, detail `not measured: …` (the caller made sure
+///   that the C truly has none, [`unread_code`]);
 /// - no tried mutant counted because the person ruled out every one that
 ///   changed the code → refused: nothing shows what the test program catches;
 /// - no tried mutant counted, some compiled to the original's code → passes,
@@ -689,6 +743,9 @@ pub fn evaluate_mutation(
             })
             .collect(),
         ruled_out: ruled(results, MutantOutcome::RuledOut),
+        // The caller asked the second reader first, and stops with an
+        // error where it disagrees.
+        nothing_to_plant: sites == 0,
         ruled_out_but_caught,
     };
     if sites == 0 {
@@ -1110,7 +1167,8 @@ impl DriverValidation {
     /// Whether this record is green AND [`Self::is_fresh`]. Whoever lets a
     /// test program count asks [`crate::ruled_out::leaning`] too: a record
     /// made while planted bugs were ruled out rests on those decisions,
-    /// which these digests do not hold.
+    /// and one that planted none on the C having no place for one, which
+    /// these digests do not hold.
     pub fn is_fresh_green(
         &self,
         unit_source: &str,
@@ -1618,13 +1676,45 @@ mod tests {
 
     #[test]
     fn zero_sites_passes_flagged_and_zero_compiled_is_harness_error() {
-        let (_, c) = evaluate_mutation(0, &[], &[], &[], &POLICY, &none()).unwrap();
-        assert!(c.passed);
+        let (stats, c) = evaluate_mutation(0, &[], &[], &[], &POLICY, &none()).unwrap();
+        assert!(c.passed && stats.nothing_to_plant);
         assert_eq!(
             c.detail,
             "not measured: its C has no place a bug could be planted"
         );
         assert!(evaluate_mutation(5, &results(0, 0, 5), &[], &[], &POLICY, &none()).is_err());
+        // A record with places says nothing new, so it reads as it did.
+        let (stats, _) =
+            evaluate_mutation(181, &results(4, 2, 2), &[], &[], &POLICY, &none()).unwrap();
+        let text = serde_json::to_string(&stats).unwrap();
+        assert!(!text.contains("nothing_to_plant"), "{text}");
+    }
+
+    /// The run of 2026-12-21: no place in cover.c, and the test program
+    /// passed. Code the place-finder missed is a fault of the tool, said
+    /// with the file; what holds nothing, or is left out by this build, is
+    /// not.
+    #[test]
+    fn code_with_places_the_finder_missed_is_a_fault_of_the_tool() {
+        let c = b"int f(int x) {\n  x = x + 1;\n  if (x == 2)\n    x = 3;\n  return x;\n}\n";
+        let places = |lines: &[u32]| lines.iter().copied().collect();
+        let all = |_| true;
+        let words = unread_code("src/a.c", c, &places(&[]), all).unwrap();
+        assert!(
+            words.starts_with(
+                "the harness could not read src/a.c: it found a place to plant a bug on 0 of the \
+                 3 lines of its code that hold one (line 2 has one it missed); this is a fault of \
+                 the harness"
+            ),
+            "{words}"
+        );
+        assert!(unread_code("a.c", c, &places(&[3]), all).is_some());
+        assert_eq!(unread_code("a.c", c, &places(&[2, 4]), all), None);
+        // Found only where the build compiles nothing: still not read.
+        assert!(unread_code("a.c", c, &places(&[2, 3]), |l| l == 4).is_some());
+        assert_eq!(unread_code("a.c", c, &places(&[]), |l| l > 4), None);
+        let nothing = b"int f(int x) { return x; }\nint t = 4;\n";
+        assert_eq!(unread_code("a.c", nothing, &places(&[]), all), None);
     }
 
     /// The zstd run of 2026-12-19: u-zstd_preSplit was judged on 6 of 181

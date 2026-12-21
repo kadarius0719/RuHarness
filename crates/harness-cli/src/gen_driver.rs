@@ -655,7 +655,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     // stand.
     let kept = DriverValidation::load(&validation_path)?;
     out(
-        match harness_core::ruled_out::leaning(ledger, unit_id, &kept, ctx.tool.as_deref()) {
+        match harness_core::ruled_out::leaning(ledger, unit, &kept, ctx.tool.as_deref()) {
             Some(l) => leaning_record_line(&l.why, &ask),
             None => kept_record_line(&ask),
         },

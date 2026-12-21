@@ -1538,7 +1538,8 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   since a quoted include may climb with `..` to one of the piece's own headers, 2026-12-19;
   5 since a function the main draw of planted bugs left uncaught is drawn on in its own
   places, 2026-12-19; 6 since a planted bug the person ruled out is not counted when it is
-  missed, 2026-12-21),
+  missed, 2026-12-21; 7 since bugs are planted in all the code of a file the parser gave up on,
+  2026-12-21),
   recorded when the record is first written (a resumed attempt keeps
   it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
   Not an input of the id. A `blocked` answer given after a refused turn binds only under
@@ -1647,7 +1648,11 @@ differs from the pinned run, or it fails/times out).
 
 **Mutation adequacy.** Sites: every operator site in function bodies of the unit's
 `.c` files (inside the branches of `#if` groups too, since 2026-12-19; never a directive,
-a group's condition or a `#define`) — `arith relational logical bitwise
+a group's condition or a `#define`; inside what the parser could not read too, since
+2026-12-21: a function whose head stands in each branch of an `#if` opens two braces for the
+one that closes, and the parser then put the whole rest of the file, or all of it, in one
+parse error, where nothing was planted. Whose body the code left loose there lies in is told
+by a reader without a grammar, `harness_core::c_code`) — `arith relational logical bitwise
 shift literal literal-zero not-delete cast-delete signedness string-literal` — plus
 `table-element`: an integer literal that is an entry of an initializer list, at file
 scope or in a function's own table, with every bit of its value flipped (`0` → `255`,
@@ -1670,6 +1675,17 @@ are built at a time. Gate over the counted (compiled,
 non-equivalent) mutants n: n ≥ 10 → killed ≥ ratio·n; 1 ≤ n < 10 → killed ≥ n − 1;
 every unit symbol with ≥ 2 counted mutants in its own body has ≥ 1 kill. 0 sites or
 all equivalent → passes, `not measured: …`. Sites but nothing compiles → harness error.
+**C the harness cannot read** (2026-12-21) is a harness error too, never a pass and never a
+failed check a model would be asked to mend: the reader without a grammar names the lines of
+function bodies that hold something to change (`harness_core::c_code::plantable_lines`), and
+of those this build compiles, at least half must have a place in each `.c` file
+(`harness_core::driver::unread_code`): `the harness could not read src/a.c: it found a place to
+plant a bug on 0 of the 221 lines of its code that hold one (line 157 has one it missed); this
+is a fault of the harness, not of the test program, whose strength cannot be measured until it
+is mended`. The check before a model is asked says it first, so no model is paid
+(`TestLink::CannotBeMeasured`). C with nothing to change in what the build compiles passes as
+before, and its record says that both readings agree: `mutation.nothing_to_plant: true`
+(additive, omitted otherwise).
 **Drawing on in a function** (2026-12-19): a unit symbol the main draw left with ≥ 2
 counted and no kill (`harness_core::driver::uncaught_functions`) is drawn on in its own
 remaining places before the rule refuses it: `compiled_first` over its places alone (the
@@ -1750,6 +1766,13 @@ piece out as needing attention first when its Rust is accepted, when a green try
 only a measure is missing. Ruled out again, the record counts again with no new measure: the
 same bugs of the same C are left out, so a measure would find the same. A record that left no
 bug out never reads the decisions.
+**A record that planted nothing** (2026-12-21) is held to the same question: with `sites` 0 and
+no `nothing_to_plant`, it was made before the harness asked twice, and it stops counting when a
+`.c` file of the piece has a line to change by the reader without a grammar. The words are `its
+strength was never measured: an earlier harness could not read lib/dictBuilder/cover.c and
+planted no bug in it`, and the way out is `--measure-again`, which asks no model. Every other
+record made before stays exactly as good as it was, those of a file only part of which was read
+included (`sites` is then what was found).
 
 ### driver-measure.json (2026-12-21)
 

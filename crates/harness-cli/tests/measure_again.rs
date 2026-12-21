@@ -572,3 +572,41 @@ fn a_pass_that_rests_on_a_decision_taken_back_stops_counting() {
     assert!(!status().contains("test-program="), "{}", status());
     assert!(list().ends_with(" — its Rust"), "{}", list());
 }
+
+/// A record that says there was no place for a bug, of C that has many
+/// (zstd's cover.c, 2026-12-21): it no longer counts, wherever that is
+/// asked, and measuring again, with no model, makes one that does.
+#[test]
+fn a_record_that_planted_nothing_in_c_with_code_stops_counting() {
+    let t = case("nowhere");
+    let record = t.join("migration/units/u-lib/driver-validation.json");
+    assert!(!status_line(&t).contains("test-program="));
+    let mut v = DriverValidation::load(&record).unwrap();
+    v.mutation = Some(harness_core::driver::MutationStats::default());
+    v.store(&record).unwrap();
+    let line = status_line(&t);
+    assert!(
+        line.contains(
+            " test-program=out-of-date(its strength was never measured: an earlier harness could \
+             not read "
+        ) && line.contains("measure it again: `harness gen-driver u-lib --measure-again"),
+        "{line}"
+    );
+    let list = harness(&["run", "--list", "--target", t.to_str().unwrap()]);
+    assert!(
+        list.stdout.contains("its strength was never measured"),
+        "{}",
+        list.stdout
+    );
+    let r = measure_again(&t);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        DriverValidation::load(&record)
+            .unwrap()
+            .mutation
+            .unwrap()
+            .sites
+            > 0
+    );
+    assert!(!status_line(&t).contains("test-program="));
+}

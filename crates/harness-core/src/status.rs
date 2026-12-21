@@ -220,7 +220,8 @@ pub struct UnitReport {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_program_before_streams: bool,
     /// The recorded check of its test program in place rests on a planted
-    /// bug the person no longer rules out, so it does not count
+    /// bug the person no longer rules out, or planted none in C that has
+    /// places for them, so it does not count
     /// ([`crate::ruled_out::leaning`]): why, and the way out. A marker as
     /// the one above; omitted for every other piece.
     #[serde(skip_serializing_if = "Option::is_none")]

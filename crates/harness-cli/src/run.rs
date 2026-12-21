@@ -205,8 +205,8 @@ fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String
 }
 
 /// What a taken piece will go through, for `--list`. `why`: why its test
-/// program in place is out of date, when a planted bug no longer ruled out
-/// is the reason.
+/// program in place is out of date, when what its record rests on is the
+/// reason ([`harness_core::ruled_out::leaning`]).
 fn list_words(t: &Taken, why: Option<&str>) -> String {
     let what = match t.step {
         Step::TestProgram { again: true, .. } => format!(

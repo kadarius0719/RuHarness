@@ -19,7 +19,7 @@ use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
 use harness_core::driver::{
-    draw_order, evaluate_mutation, uncaught_functions, DrawnOn, DriverValidation,
+    draw_order, evaluate_mutation, uncaught_functions, unread_code, DrawnOn, DriverValidation,
     DriverValidationInputs, MutantOutcome, MutationStats, DRAW_BUDGET_FACTOR, FUNCTION_DRAW_BUDGET,
 };
 use harness_core::error::Error;
@@ -129,7 +129,8 @@ pub fn with_trial_seam<R>(seam: TrialSeam, f: impl FnOnce() -> R) -> R {
 /// A driver that does not compile, misbehaves, or is too weak yields a
 /// NON-green record (evidence for a repair turn); `Err` is reserved for
 /// harness failures — a hostile config, missing facts, a tool that cannot
-/// run, or mutation sites none of whose sampled mutants compile.
+/// run, mutation sites none of whose sampled mutants compile, or a C file
+/// the place-finder could not read ([`unread_code`]).
 pub fn validate_driver(
     target: &TargetContext,
     unit: &Unit,
@@ -636,6 +637,48 @@ fn compiled_lines(output: &[u8], file: &Path) -> Option<std::collections::BTreeS
     (!lines.is_empty()).then_some(lines)
 }
 
+/// The lines this build compiles ([`compiled_lines`]) of each of a unit's C
+/// files `(repo-relative, canonical)`; a file nothing is known of is left
+/// out.
+fn kept_lines(
+    base: &Base,
+    runner: &Runner,
+    unit_c: &[(String, PathBuf)],
+) -> Result<KeptLines, Error> {
+    let mut kept = KeptLines::new();
+    for (rel, path) in unit_c {
+        if let Some(lines) =
+            directive_pass_of(base, runner, path)?.and_then(|out| compiled_lines(&out, path))
+        {
+            kept.insert(rel.clone(), lines);
+        }
+    }
+    Ok(kept)
+}
+
+/// What [`kept_lines`] gives, by repo-relative path.
+type KeptLines = std::collections::BTreeMap<String, std::collections::BTreeSet<u32>>;
+
+/// The first of `unit_c` (`(repo-relative, bytes)`) that `sites`, the places
+/// found in all of them, show the place-finder could not read
+/// ([`unread_code`]): the words that say so. Lines this build leaves out
+/// (`kept`) never count against it; in a file nothing is known of, all do.
+fn unread_file(
+    unit_c: &[(String, Vec<u8>)],
+    sites: &[harness_core::driver::Mutant],
+    kept: &KeptLines,
+) -> Option<String> {
+    unit_c.iter().find_map(|(rel, bytes)| {
+        let places = sites
+            .iter()
+            .filter(|m| m.file == *rel)
+            .map(|m| m.line)
+            .collect();
+        let compiled = |line: u32| kept.get(rel).is_none_or(|k| k.contains(&line));
+        unread_code(rel, bytes, &places, compiled)
+    })
+}
+
 /// A line marker of the compiler's output, `# <n> "<file>" [flags]` (or
 /// `#line <n> "<file>"`): its line number and file.
 fn line_marker(line: &str) -> Option<(u32, &str)> {
@@ -690,6 +733,10 @@ pub enum TestLink {
     /// The link failed and no name could be read: the linker's first
     /// meaningful line, machine paths scrubbed.
     DoesNotLink(String),
+    /// It links, but the harness cannot read one of its C files well enough
+    /// to plant bugs in it ([`unread_code`]'s words): the measure every
+    /// test program must pass would stop with an error, whatever is written.
+    CannotBeMeasured(String),
 }
 
 impl TestLink {
@@ -712,6 +759,9 @@ impl TestLink {
                 "`{unit_id}` cannot be tested yet: its C does not link with the pieces it calls or needs \
                  — {line}"
             ),
+            TestLink::CannotBeMeasured(words) => {
+                format!("`{unit_id}` cannot be tested yet: {words}")
+            }
         };
         Some(
             sentence
@@ -800,6 +850,10 @@ fn bounded(line: &str) -> String {
 /// that does not compile is [`TestLink::DoesNotCompile`] (no test program
 /// could build either); `Err` is kept for harness failures, as
 /// [`validate_driver`]'s.
+///
+/// What links is then read as the planted-bug check will read it: C that
+/// check cannot read is [`TestLink::CannotBeMeasured`], so that no model is
+/// paid for an answer the harness could not judge.
 pub fn test_link(target: &TargetContext, unit: &Unit) -> Result<TestLink, Error> {
     let scrubber = Scrubber::from_env(&target.root);
     match link_empty_program(target, unit) {
@@ -846,9 +900,25 @@ fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, E
     match crate::perf::build::build_program(&compile, &prep.base, &[], &out, &inputs, &|c| {
         prep.base.file_args(c)
     })? {
-        Ok(()) => Ok(TestLink::Links),
+        Ok(()) => can_be_measured(&prep),
         Err(words) => Ok(read_link_failure(&words)),
     }
+}
+
+/// Whether the planted-bug check will be able to read the unit's C.
+fn can_be_measured(prep: &Prep) -> Result<TestLink, Error> {
+    let mut unit_c = Vec::with_capacity(prep.unit_c.len());
+    let mut sites = Vec::new();
+    for (rel, path) in &prep.unit_c {
+        let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+        sites.extend(harness_scan::mutants(rel, &bytes)?);
+        unit_c.push((rel.clone(), bytes));
+    }
+    let kept = kept_lines(&prep.base, &prep.runner, &prep.unit_c)?;
+    Ok(match unread_file(&unit_c, &sites, &kept) {
+        Some(words) => TestLink::CannotBeMeasured(words),
+        None => TestLink::Links,
+    })
 }
 
 /// Every mutation site of the unit's `.c` files (`(repo-relative, bytes)`),
@@ -1280,13 +1350,12 @@ impl Ctx<'_> {
         // Bugs are planted in `#if` code too: the compiler's directive pass
         // says which lines this build drops, and those come last (they can
         // only compile to the original's code).
-        let mut kept = std::collections::BTreeMap::new();
-        for (rel, path) in self.unit_c {
-            if let Some(lines) = directive_pass_of(self.base, self.runner, path)?
-                .and_then(|out| compiled_lines(&out, path))
-            {
-                kept.insert(rel.as_str(), lines);
-            }
+        let kept = kept_lines(self.base, self.runner, self.unit_c)?;
+        // A file the place-finder could not read is the harness's fault: an
+        // error, as when no planted bug compiles, and never a pass, nor a
+        // failed check a model would be asked to mend.
+        if let Some(words) = unread_file(&unit_c, &all, &kept) {
+            return Err(Error::Invariant(words));
         }
         let order = compiled_first(
             &all,

@@ -1397,3 +1397,73 @@ fn a_ruled_out_bug_that_is_caught_counts_and_one_of_other_c_lapses() {
     let e = measure(GOOD_DRIVER).unwrap_err().to_string();
     assert!(e.contains("ruled-out.jsonl") && e.contains("line 3"), "{e}");
 }
+
+/// The score unit with `source` as its C, and its good test program where
+/// a candidate is.
+fn score_with(tag: &str, source: &str) -> (TempDir, TargetContext, Unit, PathBuf) {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = score_target(tmp.path());
+    write(&tmp.path().join("src/score/unit.c"), source);
+    let path = tmp.path().join(CANDIDATE);
+    write(&path, GOOD_DRIVER);
+    (tmp, target, unit, path)
+}
+
+/// zstd's cover.c (the run of 2026-12-21): a function's head once in each
+/// branch of an `#if`. No bug was planted in such a file and its test
+/// program passed unmeasured; now it is measured, every function of it.
+#[test]
+fn a_file_with_a_head_in_each_branch_of_an_if_is_measured() {
+    let source = "#include \"unit.h\"\n\
+                  #if defined(WIDE)\nint unit_score(int x, int y) {\n\
+                  #else /* the common one */\nint unit_score(int x, int y) {\n#endif\n  \
+                  return x * 3 - y;\n}\nint unit_twice(int x) { return x * 2 + 1; }\n";
+    let (_tmp, target, unit, path) = score_with("dv-split-head", source);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = mutation(&v);
+    assert!(v.green, "{}", describe(&v));
+    assert_eq!((m.sites, m.nothing_to_plant), (10, false), "{m:?}");
+    assert!(m.killed >= 6, "{m:?}");
+}
+
+/// Functions that hold nothing to change: truly not measured, a pass, and
+/// the record says that it was asked twice.
+#[test]
+fn c_with_nothing_to_plant_in_still_passes_and_says_so() {
+    let source = "#include \"unit.h\"\nint unit_score(int x, int y) { return x; }\n\
+                  int unit_twice(int x) { return x; }\n#ifdef NEVER\n\
+                  int unit_other(int x) {\n  int o;\n  o =\n#ifndef WIDE\n  x |\n#endif\n  x;\n  \
+                  return o;\n}\n#endif\n";
+    let (_tmp, target, unit, path) = score_with("dv-nothing", source);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = mutation(&v);
+    assert!(v.green, "{}", describe(&v));
+    assert_eq!((m.sites, m.nothing_to_plant), (0, true), "{m:?}");
+    assert_eq!(
+        v.checks.last().unwrap().detail,
+        "not measured: its C has no place a bug could be planted"
+    );
+}
+
+/// Code this build compiles, with a place for a bug the finder does not
+/// see (an operator split from its other side by an `#endif`): an error
+/// that names the file and says whose fault it is, never a pass. The check
+/// before a model is asked says the same.
+#[test]
+fn code_the_harness_cannot_read_is_its_own_error_never_a_pass() {
+    let source = "#include \"unit.h\"\n\
+                  int unit_score(int x, int y) {\n  int o;\n  o =\n#ifndef WIDE\n  y |\n\
+                  #endif\n  x;\n  return o;\n}\nint unit_twice(int x) { return x; }\n";
+    let (_tmp, target, unit, path) = score_with("dv-unread", source);
+    let words = "the harness could not read src/score/unit.c: it found a place to plant a bug on \
+                 0 of the 1 line of its code that hold one (line 6 has one it missed); this is a \
+                 fault of the harness, not of the test program, whose strength cannot be measured \
+                 until it is mended";
+    let err = validate_driver(&target, &unit, &path).expect_err("not a verdict");
+    assert_eq!(err.to_string(), words);
+    let link = harness_oracle::test_link(&target, &unit).expect("it links");
+    assert_eq!(
+        link.refusal("u-score").as_deref(),
+        Some(format!("`u-score` cannot be tested yet: {words}").as_str())
+    );
+}

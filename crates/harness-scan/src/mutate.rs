@@ -35,8 +35,16 @@
 //!   the judge of "made no difference" (zstd's pool.c, zstd_lazy.c: whole
 //!   pieces inside `#if` groups, their test programs never measured
 //!   before);
-//! - nothing inside a tree-sitter `ERROR` node is mutated (a function whose
-//!   head is split across branches parses as one).
+//! - what the parser could not read (a tree-sitter `ERROR` node) is walked as
+//!   everything else is (since 2026-12-21): the parser puts whole functions it
+//!   did read inside one, at worst the whole file (zstd's cover.c, whose
+//!   function head stands once in each branch of an `#if`, and
+//!   zstd_compress.c: no place found in either). Whose body the code it left
+//!   loose there lies in is told without the grammar
+//!   (`harness_core::c_code`); a condition or a `#define` it spread out is
+//!   still a directive line, and never mutated.
+//!   A site read wrong costs nothing: what is planted is a change of the
+//!   text, and the compiler and the compare judge it.
 //!
 //! Integer literals: the unsigned digit part is incremented, keeping any
 //! sign token tree-sitter folded into the literal, the `0x`/`0X` prefix, the
@@ -62,6 +70,12 @@ pub fn mutants(rel_path: &str, source: &[u8]) -> Result<Vec<Mutant>, Error> {
         file: rel_path,
         src: source,
         line_starts: line_starts(source),
+        directives: harness_core::c_code::directive_spans(source),
+        bodies: if tree.root_node().has_error() {
+            harness_core::c_code::function_bodies(source)
+        } else {
+            Vec::new()
+        },
         out: Vec::new(),
     };
     sites.visit(tree.root_node(), None);
@@ -90,11 +104,26 @@ fn line_starts(src: &[u8]) -> Vec<usize> {
     starts
 }
 
+/// Whether `node`, at file scope as the parser read it, can only be code of
+/// a function whose head it could not read. An expression statement is
+/// not: a macro call on a line of its own (`DECLARE(3);`) is one.
+fn is_loose_code(node: tree_sitter::Node) -> bool {
+    let kind = node.kind();
+    kind.ends_with("_statement") && kind != "expression_statement"
+}
+
 /// The site collector for one file.
 struct Sites<'a> {
     file: &'a str,
     src: &'a [u8],
     line_starts: Vec<usize>,
+    /// The file's directives ([`harness_core::c_code::directive_spans`]):
+    /// no site is ever inside one.
+    directives: Vec<std::ops::Range<usize>>,
+    /// The bodies of its functions as a reader without a grammar finds them
+    /// ([`harness_core::c_code::function_bodies`]), for a file the parser
+    /// did not read cleanly; none for one it did, whose tree says it all.
+    bodies: Vec<harness_core::c_code::Body>,
     out: Vec<Mutant>,
 }
 
@@ -139,6 +168,10 @@ impl Sites<'_> {
         operator: &str,
         function: &str,
     ) {
+        let next = self.directives.partition_point(|d| d.end <= start);
+        if self.directives.get(next).is_some_and(|d| d.start < end) {
+            return;
+        }
         self.out.push(Mutant {
             file: self.file.to_string(),
             start,
@@ -155,11 +188,44 @@ impl Sites<'_> {
         node.utf8_text(self.src).unwrap_or("")
     }
 
+    /// The name of the function whose body `node` lies in, as the reader
+    /// without a grammar says; `None` when it lies in none.
+    fn enclosing(&self, node: tree_sitter::Node) -> Option<String> {
+        self.bodies
+            .iter()
+            .find(|b| b.span.start <= node.start_byte() && node.end_byte() <= b.span.end)
+            .map(|b| b.name.clone())
+    }
+
+    /// The code between the head and the body of a definition not read
+    /// cleanly. Macro calls with no `;` on the lines above a function run
+    /// together with it and with the next one (zstd_opt.c's
+    /// `GEN_ZSTD_BT_GET_ALL_MATCHES(noDict)`): the parser takes the first
+    /// for a head, the last function's body for its body, and all the code
+    /// between for the declarations of old-style parameters.
+    fn run_together(
+        &mut self,
+        definition: tree_sitter::Node,
+        body: Option<tree_sitter::Node>,
+        name: &str,
+    ) {
+        let mut cursor = definition.walk();
+        let between: Vec<tree_sitter::Node> = definition
+            .children(&mut cursor)
+            .filter(|c| Some(*c) != body)
+            .filter(|c| c.kind() == "declaration" || c.is_error())
+            .collect();
+        for node in between {
+            let own = self.enclosing(node);
+            self.visit(node, Some(own.as_deref().unwrap_or(name)));
+        }
+    }
+
     /// Walk `node`; `function` is the enclosing function's name inside a
     /// body, `None` at file scope.
     fn visit(&mut self, node: tree_sitter::Node, function: Option<&str>) {
         let kind = node.kind();
-        if node.is_error() || node.is_missing() {
+        if node.is_missing() {
             return;
         }
         if kind.starts_with("preproc_") {
@@ -173,12 +239,28 @@ impl Sites<'_> {
         if kind == "function_definition" {
             // The signature and parameter list are never mutated; only the
             // body is, attributed to this function.
-            let name = crate::function_name(node, self.src).unwrap_or_default();
-            if let Some(body) = node.child_by_field_name("body") {
+            let body = node.child_by_field_name("body");
+            let name = crate::function_name(node, self.src)
+                .or_else(|| self.enclosing(body?))
+                .unwrap_or_default();
+            if node.has_error() {
+                self.run_together(node, body, &name);
+            }
+            if let Some(body) = body {
                 self.visit(body, Some(&name));
             }
             return;
         }
+        // Code the parser left at file scope, its function never closed or
+        // never recognised: it is still a function's.
+        let mut loose = None;
+        if function.is_none() && !node.is_error() {
+            loose = self.enclosing(node);
+            if loose.is_none() && is_loose_code(node) {
+                loose = Some(String::new());
+            }
+        }
+        let function = function.or(loose.as_deref());
         match function {
             None => {
                 if kind == "declaration" {
@@ -342,7 +424,7 @@ impl Sites<'_> {
 
     fn table_literals(&mut self, node: tree_sitter::Node) {
         let kind = node.kind();
-        if node.is_error() || node.is_missing() || kind.ends_with("_designator") {
+        if node.is_missing() || kind.ends_with("_designator") {
             return;
         }
         if kind.starts_with("preproc_") {
@@ -423,7 +505,8 @@ fn is_table_element(node: tree_sitter::Node) -> bool {
                     return false;
                 }
             }
-            "unary_expression" | "parenthesized_expression" | "cast_expression" => {}
+            // `{ 16 KB }`: the parser cannot place the number beside a macro.
+            "unary_expression" | "parenthesized_expression" | "cast_expression" | "ERROR" => {}
             _ => return false,
         }
         at = parent;
@@ -909,17 +992,128 @@ mod tests {
         assert_eq!(got, want, "{found:?}");
     }
 
-    /// A function whose head is split across the branches of an `#if`
-    /// parses as an error and gets no site; a `#define` inside a branch is
-    /// a directive and gets none either.
+    /// `(line, function, text)` of every site but the zero mutants, which
+    /// repeat their number's.
+    fn places(src: &str) -> Vec<(u32, String, String)> {
+        describe(src)
+            .into_iter()
+            .filter(|d| d.0 != "literal-zero")
+            .map(|d| (d.1, d.2, d.3))
+            .collect()
+    }
+
+    fn at(want: &[(u32, &str, &str)]) -> Vec<(u32, String, String)> {
+        want.iter()
+            .map(|(l, f, t)| (*l, (*f).to_string(), (*t).to_string()))
+            .collect()
+    }
+
+    /// The smallest text of zstd's cover.c that had no place at all (the
+    /// run of 2026-12-21): a function's head once in each branch of an
+    /// `#if`, each opening a brace, and one brace that closes. The parser
+    /// reads every branch, so one brace is never closed and it gives up: all
+    /// it read, whatever it is, is inside one parse error.
     #[test]
-    fn a_split_head_and_a_define_in_a_branch_get_no_site() {
-        let src = "#ifdef WIDE\nlong f(long a) {\n#else\nint f(int a) {\n#endif\n  return a;\n}\n\
-                   #ifdef X\n#define Y (3 + 4)\n#endif\nint g(int b) { return b; }\n";
-        let found = describe(src);
-        assert!(
-            found.iter().all(|d| d.3 != "+" && d.3 != "3" && d.3 != "4"),
-            "{found:?}"
+    fn a_head_in_each_branch_of_an_if_hides_nothing() {
+        let src = "#if A\nint f(long a) {\n#else\nint f(int a) {\n#endif\n  return a + 1;\n}\n";
+        assert_eq!(places(src), at(&[(6, "f", "+"), (6, "f", "1")]));
+    }
+
+    /// The same with functions around it, all in the one parse error; the
+    /// condition the error spreads out, the `#define` in a branch and the
+    /// head's own numbers still get no site.
+    #[test]
+    fn a_parse_error_hides_no_function_before_or_after_it() {
+        let src = "static const int t[] = {7};\nint e(int b) { return b - 2; }\n\
+                   #if (A == 1) || (B > 2)\nstatic int CDECL f(int a[8]) {\n#elif C + 3\n\
+                   static int f(long a) {\n#else\n#define D (3 + 4)\nstatic int f(char a) {\n\
+                   #endif\n  int r = g(a);\n  if (r == 5) {\n    r = 6;\n  }\n  return r;\n}\n\
+                   int h(int b) { return b * 9; }\nstatic const int u[] = {8};\n";
+        assert_eq!(
+            places(src),
+            at(&[
+                (1, "", "7"),
+                (2, "e", "-"),
+                (2, "e", "2"),
+                (12, "f", "=="),
+                (12, "f", "5"),
+                (13, "f", "6"),
+                (17, "h", "*"),
+                (17, "h", "9"),
+                (18, "", "8"),
+            ])
         );
+    }
+
+    /// The other ways a file of zstd's lost some of its places: a brace
+    /// opened in both branches of an `#if` inside a body (fileio.c: 1,870
+    /// places of 2,230), macro calls with no `;` that run together with the
+    /// functions after them (zstd_opt.c), and a macro after a number
+    /// (`16 KB`, in most of the others).
+    #[test]
+    fn code_the_parser_left_loose_belongs_to_its_function() {
+        let split = "int f(int a) {\n  a = a + 1;\n#ifdef W\n  if (a) {\n#else\n  if (!a) {\n\
+                     #endif\n    a = 2;\n  }\n  return a - 3;\n}\nint g(int b) { return b * 4; }\n";
+        assert_eq!(
+            places(split),
+            at(&[
+                (2, "f", "+"),
+                (2, "f", "1"),
+                (6, "f", "!"),
+                (8, "f", "2"),
+                (10, "f", "-"),
+                (10, "f", "3"),
+                (12, "g", "*"),
+                (12, "g", "4"),
+            ])
+        );
+        let run = "GEN(a)\nGEN(b)\n#define ARRAY(x) \\\n  { x, 3 }\nstatic fn\npick(int m)\n{\n  \
+                   fn const all[3] = { ARRAY(a) };\n  return all[m - 5];\n}\n\
+                   static int g(int b)\n{\n  return b * 4;\n}\n";
+        let found = places(run);
+        for want in at(&[(8, "pick", "3"), (9, "pick", "-"), (9, "pick", "5")]) {
+            assert!(found.contains(&want), "{want:?} in {found:?}");
+        }
+        assert!(found.iter().any(|p| p.0 == 13), "{found:?}");
+        assert!(found.iter().all(|p| p.0 != 4), "a `#define`: {found:?}");
+        let sized = "static const int t[] = { 16 KB };\nint f(int a) { return a > (8 KB); }\n";
+        assert_eq!(
+            places(sized),
+            at(&[(1, "", "16"), (2, "f", ">"), (2, "f", "8")])
+        );
+    }
+
+    /// The two readers agree on this repository's real C: no line that holds
+    /// something to change, as the one without a grammar reads it, is left
+    /// without a site.
+    #[test]
+    fn every_line_the_plain_reader_names_has_a_site() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../targets/zopfli/src/zopfli");
+        let mut read = 0;
+        for entry in std::fs::read_dir(dir).expect("zopfli's folder") {
+            let path = entry.expect("entry").path();
+            if path.extension().is_none_or(|e| e != "c") {
+                continue;
+            }
+            let src = std::fs::read(&path).expect("a file");
+            let lines: std::collections::BTreeSet<u32> = mutants("x.c", &src)
+                .expect("parses")
+                .iter()
+                .map(|m| m.line)
+                .collect();
+            let named = harness_core::c_code::plantable_lines(&src);
+            let without: Vec<&u32> = named.difference(&lines).collect();
+            assert!(without.is_empty(), "{}: {without:?}", path.display());
+            read += named.len();
+        }
+        assert!(read > 500, "{read} lines");
+    }
+
+    /// A `#define` inside a branch is a directive and gets no site.
+    #[test]
+    fn a_define_in_a_branch_gets_no_site() {
+        let src = "#ifdef X\n#define Y (3 + 4)\n#endif\nint g(int b) { return b; }\n";
+        assert_eq!(describe(src), vec![]);
     }
 }

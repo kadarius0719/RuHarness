@@ -340,7 +340,8 @@ pub enum TestProgramState {
     /// validation record and no generation attempts — `migrate`'s own rule).
     Ready,
     /// A generated driver whose validation is missing, red, of other
-    /// inputs, or resting on a planted bug no longer ruled out
+    /// inputs, or resting on a planted bug no longer ruled out or on none
+    /// planted where there are places for them
     /// ([`crate::ruled_out::leaning`]): `migrate` refuses it until it is
     /// made or measured again.
     OutOfDate,
@@ -379,7 +380,7 @@ pub fn test_program_state(
     match validation {
         Some(v)
             if v.is_fresh_green(unit_source, driver, dependencies, streams)
-                && crate::ruled_out::leaning(ledger, &unit.id, v, None).is_none() =>
+                && crate::ruled_out::leaning(ledger, unit, v, None).is_none() =>
         {
             TestProgramState::Ready
         }

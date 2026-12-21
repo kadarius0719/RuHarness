@@ -12,7 +12,9 @@
 //! a bug's key is built on a byte offset, which means nothing on other text.
 //!
 //! A record of a test program made while bugs were ruled out rests on those
-//! decisions: it counts only while each of them stands ([`leaning`]).
+//! decisions: it counts only while each of them stands ([`leaning`]). The
+//! same question finds a record that rests on the tool's own mistake: one
+//! that says its C has no place for a bug where it has.
 
 use crate::attempts::{note_problem, MAX_HUMAN_NOTE_BYTES};
 use crate::driver::{DriverValidation, Survivor};
@@ -237,8 +239,65 @@ impl Leaning {
     }
 }
 
-/// Whether `record`, a check of `unit`'s test program, rests on a decision
-/// that no longer stands: `None` while every bug it left out of the count
+/// Whether the test program was measured again since `record` was made, on
+/// the same C, test program and callees, and did not pass.
+fn not_passed_since(ledger: &Ledger, unit: &str, record: &DriverValidation) -> bool {
+    DriverValidation::load(&ledger.driver_measure_path(unit)).is_ok_and(|newest| {
+        !newest.green
+            && newest.inputs.unit_source == record.inputs.unit_source
+            && newest.inputs.driver == record.inputs.driver
+            && newest.inputs.dependencies == record.inputs.dependencies
+    })
+}
+
+/// The way out of a record that no longer counts: another measure, or a
+/// stronger test program once that was tried ([`Leaning::not_passed_since`]).
+fn way_out(cmd: &dyn Fn(&str) -> String, not_passed_since: bool) -> String {
+    if not_passed_since {
+        format!(
+            "measured again since, it did not pass: `{}` shows what it misses, and `{}` asks for \
+             a stronger test program",
+            cmd("--missed"),
+            cmd("--promote")
+        )
+    } else {
+        format!("measure it again: `{}`", cmd("--measure-again"))
+    }
+}
+
+/// The first of `unit`'s C files that has code a bug can be planted in,
+/// though `record` says there was no place for one: a harness before
+/// 2026-12-21 found none in a file its parser gave up on, and passed the
+/// test program as "not measured". `None` for a record that planted one,
+/// for one made since (it asked this itself,
+/// [`crate::driver::MutationStats::nothing_to_plant`]), and for C that truly
+/// has none. A file that cannot be read says nothing here: the piece is out
+/// of date first.
+fn never_measured<'a>(
+    ledger: &Ledger,
+    unit: &'a crate::Unit,
+    record: &DriverValidation,
+) -> Option<&'a str> {
+    let stats = record.mutation.as_ref()?;
+    if stats.sites > 0 || stats.nothing_to_plant {
+        return None;
+    }
+    unit.files
+        .iter()
+        .filter(|f| f.ends_with(".c"))
+        .find(|f| {
+            let path = ledger.root().join(f);
+            crate::ledger::read_regular(&path, crate::sources::MAX_SOURCE_BYTES)
+                .is_ok_and(|c| !crate::c_code::plantable_lines(&c).is_empty())
+        })
+        .map(String::as_str)
+}
+
+/// Whether `record`, a check of `unit`'s test program, rests on something
+/// that no longer stands: that the C has no place for a bug, when it has
+/// ([`never_measured`]), or a decision of the person's.
+///
+/// `None` while every bug it left out of the count
 /// (ruled out and missed, [`crate::driver::MutationStats::all_ruled_out`])
 /// is still ruled out, by the last line for its key and on the C the record
 /// was made on. One it caught mattered to nothing, so it is not asked
@@ -250,17 +309,30 @@ impl Leaning {
 /// Decisions that cannot be read do not stand: the words say so.
 pub fn leaning(
     ledger: &Ledger,
-    unit: &str,
+    unit: &crate::Unit,
     record: &DriverValidation,
     tool: Option<&str>,
 ) -> Option<Leaning> {
+    let id = unit.id.as_str();
+    let cmd =
+        |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {id} {flag}"), tool);
+    if let Some(file) = never_measured(ledger, unit, record) {
+        let not_passed_since = not_passed_since(ledger, id, record);
+        return Some(Leaning {
+            why: format!(
+                "its strength was never measured: an earlier harness could not read {} and \
+                 planted no bug in it",
+                crate::text::safe_line(file)
+            ),
+            way_out: way_out(&cmd, not_passed_since),
+            not_passed_since,
+        });
+    }
     let left_out = record.mutation.as_ref()?.all_ruled_out();
     if left_out.is_empty() {
         return None;
     }
-    let cmd =
-        |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {unit} {flag}"), tool);
-    let rulings = match load(ledger, unit) {
+    let rulings = match load(ledger, id) {
         Ok(rulings) => rulings,
         Err(e) => {
             return Some(Leaning {
@@ -298,25 +370,10 @@ pub fn leaning(
         0 => String::new(),
         n => format!(", and {n} more"),
     };
-    let not_passed_since =
-        DriverValidation::load(&ledger.driver_measure_path(unit)).is_ok_and(|newest| {
-            !newest.green
-                && newest.inputs.unit_source == record.inputs.unit_source
-                && newest.inputs.driver == record.inputs.driver
-                && newest.inputs.dependencies == record.inputs.dependencies
-        });
+    let not_passed_since = not_passed_since(ledger, id, record);
     Some(Leaning {
         why: format!("its measure rests on {what} ({place}{more})"),
-        way_out: if not_passed_since {
-            format!(
-                "measured again since, it did not pass: `{}` shows what it misses, and `{}` asks \
-                 for a stronger test program",
-                cmd("--missed"),
-                cmd("--promote")
-            )
-        } else {
-            format!("measure it again: `{}`", cmd("--measure-again"))
-        },
+        way_out: way_out(&cmd, not_passed_since),
         not_passed_since,
     })
 }
@@ -335,7 +392,7 @@ pub fn leaning_in_place(
     if !record.green || record.inputs.unit_source != unit_source {
         return None;
     }
-    let leaning = leaning(ledger, &unit.id, &record, ctx.tool.as_deref())?;
+    let leaning = leaning(ledger, unit, &record, ctx.tool.as_deref())?;
     let driver = ctx.root.join(unit.oracle_param_str("driver")?);
     (crate::hash::file_hash(&driver).ok()? == record.inputs.driver).then_some(leaning)
 }
@@ -485,11 +542,59 @@ mod tests {
                 detail: "caught 15 of 24".into(),
             }],
             Some(crate::driver::MutationStats {
+                sites: 40,
                 ruled_out: bugs(out),
                 ruled_out_but_caught: bugs(caught),
                 ..crate::driver::MutationStats::default()
             }),
         )
+    }
+
+    fn unit() -> crate::Unit {
+        toml::from_str(
+            "id = \"u-a\"\nstatus = \"pending\"\nfiles = [\"src/a.h\", \"src/a.c\"]\n\
+             symbols = [\"f\"]\n",
+        )
+        .unwrap()
+    }
+
+    /// A pass that says "no place for a bug" holds only for C that has
+    /// none; one made since the tool asks itself is taken at its word.
+    #[test]
+    fn a_record_that_planted_nothing_counts_only_for_c_with_nothing_to_plant() {
+        let (tmp, ledger) = ledger("nowhere");
+        let unit = unit();
+        let mut v = record(&[], &[]);
+        v.mutation.as_mut().unwrap().sites = 0;
+        let src = tmp.0.join("src/a.c");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        let lean = |v: &DriverValidation| leaning(&ledger, &unit, v, Some("t-x"));
+        assert_eq!(lean(&v), None, "a file that cannot be read says nothing");
+        std::fs::write(
+            &src,
+            "#include \"all.h\"\nint t = 4;\nint f(int x) { return x; }\n",
+        )
+        .unwrap();
+        assert_eq!(lean(&v), None);
+
+        std::fs::write(&src, "int f(int x) { return x + 1; }\n").unwrap();
+        let l = lean(&v).unwrap();
+        assert_eq!(
+            l.words(),
+            "its strength was never measured: an earlier harness could not read src/a.c and \
+             planted no bug in it; measure it again: `harness gen-driver u-a --measure-again \
+             --tool t-x`"
+        );
+        assert!(!l.not_passed_since);
+        let mut red = v.clone();
+        red.green = false;
+        red.store(&ledger.driver_measure_path("u-a")).unwrap();
+        assert!(lean(&v).unwrap().not_passed_since);
+
+        let mut asked = v.clone();
+        asked.mutation.as_mut().unwrap().nothing_to_plant = true;
+        assert_eq!(lean(&asked), None);
+        assert_eq!(lean(&record(&[], &[])), None, "one with places");
     }
 
     /// A record counts while every bug it left out is still ruled out on
@@ -507,7 +612,8 @@ mod tests {
         let b = rule('b', C_NOW, Action::RuleOut);
         let c = rule('c', C_NOW, Action::RuleOut);
         let v = record(&[&a, &b], &[&c]);
-        let lean = |v: &DriverValidation| leaning(&ledger, "u-a", v, None);
+        let unit = unit();
+        let lean = |v: &DriverValidation| leaning(&ledger, &unit, v, None);
         assert_eq!(lean(&v), None);
         rule('c', C_NOW, Action::TakeBack);
         assert_eq!(lean(&v), None, "one it caught mattered to nothing");
