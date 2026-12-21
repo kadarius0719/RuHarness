@@ -136,6 +136,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-18 — **`harness run`: the whole plan from one command** — the command line could only move one piece at a time; one rule (`harness_core::plan_run`) now says which pieces a run takes, read by `plan`, `harness run`, the cockpit's run and the start screen; what stops a run and what does not; where the command's run and the cockpit's differ on purpose
 - 2026-12-18 — **`harness demo`: a first minute with no model** — a newcomer could see nothing move without a model and an account; one command now writes a small made-up C program, lets the judge catch a wrong Rust written beforehand and pass the right one, and ends with the program in Rust; who answers is a writer no other command can reach; the story fits one screen.
 - 2026-12-19 — **zstd: the first program over a hundred files, and what it made us fix** — 150 C files, 30 pieces, 23 in Rust with nothing written by hand; the same result as the all-C program on 5,752 runs over 719 real files; the walls it met in the tool (reading a large project, questions too large, threads, the planted-bug measure, the memory-checker comparison, what the questions said) and what was decided at each; what is left to design before a program this size can be finished whole
+- 2026-12-21 — **zstd again: a large circle of files is cut, a piece's Rust reaches what its C calls, and the person rules out a planted bug** — 32 of zstd's 38 pieces in Rust, nine more in one day, each on its first Rust answer; the three changes behind it, their limits, and a fault of our own design caught before the push; what the writers showed about the questions; naming the model that really answers; the rule for deleting builders' build folders; what is left, in order
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -7901,3 +7902,198 @@ ask about, and the list of what it cannot ask about is short and named below.
 **Revisit when** the plan can cut a large piece, or the file and environment grants are
 designed: zstd is then the program to finish whole, and `docs/STATUS.md` the page to
 update.
+
+## 2026-12-21 — zstd again: a large circle of files is cut, a piece's Rust reaches what its C calls, and the person rules out a planted bug
+
+**Why.** The entry of 2026-12-19 ended with a list of what zstd needed and the tool did not
+have. This day took the first three points of that list: a piece too large for one question,
+what a file piece needs from C's library, and a planted bug that no test can see. Opus agents
+built each change from a written brief, the main session reviewed it, and the full checks
+(`devtools/gates.sh`) ran clean three times (`q24` to `q26`). All of it is on main. Then the
+pieces that had been waiting were asked for again.
+
+**The result.** zstd stands at 32 of 38 pieces in Rust. It was 23 of 30: the plan has more
+pieces because three of them were cut into eleven, not because the program grew. The 32 are
+25,537 lines of C, 56 in every 100 of the program's 45,395, and 26,787 lines of Rust (the two
+modules the tool writes itself are not counted), with no `unsafe` in any `logic.rs`. As on the
+first day nothing was written by hand: Opus wrote every test program and every line of Rust
+through the hand-off, from the tool's question alone, with no hint from the main session.
+
+**Decided: a circle of files too large for one question is cut into its files.**
+- *What it was.* Files that call each other in a circle were always one piece, whatever their
+  size. Six of zstd's files, 596,933 bytes, made one piece that no model could be asked about.
+- *The rule.* A circle of more than 100,000 bytes of C is now cut, and each file is a piece of
+  its own. `[plan] cut_cycles_above_bytes` in `harness.toml` changes the size; `0` never cuts.
+- *The order.* In a circle no order is perfect: some piece must be moved before another that it
+  calls. The pieces are ordered so that few calls go to a piece that moves later. Such a call is
+  written down as "needs" (the later piece is linked into the earlier one's test) and not as a
+  dependency, so the plan's own order never runs in a circle.
+- *What is never cut, or never joined again.* A circle that someone already worked on as one
+  piece stays one, so no work is lost. The circle holding `main` is never cut, because that
+  piece is never linked into another piece's test. A cut the plan already holds stays cut,
+  whatever the setting says later: joining the pieces again would have lost the work on all of
+  them but one. A piece set aside because its files no longer form a circle now says so; before,
+  the plan said its files were gone, which was false.
+- *On zstd.* Three circles were cut: six files around the compressor (596,933 bytes), two of
+  the decompressor (119,602) and three of the dictionary builder (119,746). They became eleven
+  pieces, and seven of the eleven are in Rust today.
+- *Its limit.* It cuts between files, never inside one. Three of the eleven are single files
+  still too large for one answer.
+
+**Decided: what a piece's C calls in C's library, its Rust may reach too.**
+- *The principle.* The Rust of a piece should be able to do what its C does, and no more. Two
+  pieces had been declined on 2026-12-19 because their C asks things of C's library that the
+  Rust had no allowed way to ask.
+- *What was built.* `src/sys.rs`, the module the tool writes into a piece's crate, had nine safe
+  functions. It now also covers a stream (C's word for an open file, or for the program's input
+  and output) that a caller hands in: read, write, move in it, ask the position, flush, close,
+  the end-of-file and error flags, its descriptor (the system's number for it), its buffering,
+  and whether it is the standard input, output or error. It also covers opening a stream to hand
+  out, asking whether something is the terminal, C's error number (read and set), a file's
+  times, the time, `perror`, and on Apple systems a system value by its name.
+- *Who gets it.* A piece whose C opens files, as before, or whose C calls one of the names the
+  module covers. Its question gains a section, `[C LIBRARY]`, that lists exactly the items that
+  stand for the calls its C makes.
+- *A fault of our own design, caught before the push.* The main session had designed the stream
+  so that it could be copied. Safe Rust could then close one copy and go on using the other,
+  which reads or writes memory that is no longer the stream's. Safe Rust is meant to make that
+  impossible. Now a stream cannot be copied and closing uses it up, and a test shows that code
+  which uses a closed stream does not compile.
+- *Two more holes of the same kind*, found by looking for them: a descriptor that Rust and C
+  could both close, and C's `strerror`, which may keep its words in one place shared by all
+  threads (`strerror_r` is used now).
+- *What stays a written rule.* Some things no Rust type can enforce, such as C closing a stream
+  that the Rust still holds. C itself leaves them undefined. The module's notes say each one
+  where it applies.
+
+**Decided: the person sees every planted bug a test program missed, and may rule one out.**
+- *Why it is theirs.* The tool plants small bugs in the C to see whether a test program catches
+  them. Some change the code and nothing any test could observe. The tool cannot tell such a bug
+  from one the test program should have caught, and it must not guess.
+- *How.* `harness gen-driver <piece> --missed` lists every missed bug with a short key and its
+  line of C. `--rule-out <key> --because "<reason>"` keeps the decision and its reason in
+  `units/<piece>/ruled-out.jsonl`. `--take-back <key>` undoes it. A decision is about the C it
+  was made on, and lapses when that C changes.
+- *What it changes in the count.* A bug ruled out is still planted and run. If the test program
+  misses it, it is not counted and another is drawn in its place; if the test program catches
+  it, it counts. The words always say how many were ruled out. The pass rule is the same, 15 of
+  24.
+- *Why taking one back unseats the pass.* A pass reached with a bug left out is true only while
+  that decision stands. When the person takes it back, the pass stops counting, and the tool
+  says why and what to do. Otherwise a decision nobody holds any more would go on holding up an
+  accepted test program.
+- *Ruling out every counted bug is a refusal, not a pass:* nothing would be left to show that
+  the test program can catch anything.
+- *The newest measure is kept even when it fails* (`driver-measure.json`), so what was missed
+  can be looked at without running it again.
+- *Proved on a copy* of zstd's `u-dibio`: 14 of 24 caught, and with one bug ruled out 15 of 24.
+  On the real run no bug has been ruled out. That is the person's decision, bug by bug.
+
+**What the zstd run showed.** Nine pieces went into Rust, each accepted on its first Rust
+answer.
+
+| Piece | Lines of C | Test program (planted bugs caught) | Note |
+|---|---|---|---|
+| `u-zstd_ddict` | 276 | 23 of 24, first try | |
+| `u-zstd_opt` | 1,578 | 20 of 24, first try | the answer was about 48,000 bytes, close to the limit |
+| `u-zstd_ldm` | 745 | 19 of 24, first try | |
+| `u-zstd_compress_superblock` | 697 | 21 of 24, second try | the first was refused with no more than "sanitizer reported errors" |
+| `u-zstdcli_trace` | 173 | not measured, rightly | its functions are switched off in this build, so all 51 places for a bug compile to the original's code; the first piece with the larger module in its crate |
+| `u-fileio_asyncio` | 664 | 17 of 24, first try | declined on 2026-12-19; the writer put Rust's own lock in the space the C's lock has inside the struct |
+| `u-zdict` | 1,137 | 17 of 24, first try | |
+| `u-fastcover` | 772 | 17 of 24, second try | the first missed bugs that only change messages on the error stream |
+| `u-util` | 1,977 | 21 of 24, first try | declined on 2026-12-19 for the terminal check, the error number, a file's times and the processor count |
+
+`u-dibio` and `u-benchzstd` are tested together with pieces that were cut, so they were checked
+again after the cut: both green. The check on real files (719 inputs, 8 ways, 5,752 runs)
+agreed with the all-C program on every run after 27 pieces, after 29 and after 32.
+
+What it does not show is on `docs/STATUS.md`. One point is new. Three of the nine
+(`u-zstd_compress_superblock`, `u-zdict`, `u-fastcover`) are never reached by those runs, and
+two more (`u-zstd_ldm`, `u-zstd_ddict`) are barely touched, because they serve options and
+modes that no named way uses. For these the agreement on 5,752 runs says almost nothing; what
+speaks for them is their own test programs.
+
+**Still in C, and why.**
+- `u-cover` (1,347 lines): parked. The planted-bug measure said "no bug could be planted" in it,
+  which cannot be right for that much ordinary C, and so its test program was accepted without
+  being measured. That is a fault of the tool, and its cause is being looked for. The piece's
+  Rust is not asked for until it is fixed.
+- `u-zstd_decompress` (108,862 bytes, and it shares a large struct), `u-zstdmt_compress` (85,657
+  bytes) and `u-zstd_compress` (370,532 bytes, 8,404 lines): too large for one answer, and
+  nothing cuts inside a file yet.
+- `u-fileio`: its C calls `raise` (it sends itself a signal), which the tool cannot move.
+- `u-zstdcli`: it holds `main` and reads the environment. It moves last.
+
+**What the writers' reports showed about the tool's questions.** Each point comes from at least
+one writer's own words. The order is the main session's, the most serious first. None is fixed
+yet.
+1. *A section can describe code that this build switches off.* `[C LIBRARY]`, `[FILES]` and the
+   lists of helpers go by the source text. So `u-zstdcli_trace` was told that its C opens files,
+   which it does not in this build, and `u-util` was told of three calls the Mac build never
+   makes. This is the one that could lead to wrong Rust.
+2. *A test program has no approved way to capture what a piece prints to the error stream.* Four
+   writers said the question does not say whether that text is compared. It cost `u-fastcover` a
+   try.
+3. *No sizes or field positions from the C compiler.* Three writers took a lock's size from
+   memory, and two worked out the layout of a large struct by hand. A wrong one would still
+   build, and would read the wrong memory.
+4. *A refusal by the memory checker carries no message, file or line.*
+5. *Whether a test program may call other pieces' functions, or whether they are linked in, is
+   never said.* Every writer of a test program asked.
+6. *The model is shown only ten of the bugs it missed.*
+7. *Only read-only streams in memory are allowed*, so what a piece writes after moving in a
+   stream cannot be tested.
+8. *Places where C leaves the result undefined are not named* (a shift by more than 32, content
+   larger than its space). The Rust must choose a behaviour there, and the person should be told
+   which.
+9. *Smaller:* memory functions supplied by a caller that take one more argument than the memory
+   module allows for; a helper that is really a macro for a private function; two rules about
+   where a header's helpers live that pull against each other; lists of callable functions that
+   name many the C never uses; and `exit_program` called from two threads at once is undefined,
+   which the model is not told.
+
+**Decided: name the model that really answers.** The builders and the writers reported their
+own model as Opus 5.6 (`claude-opus-5-6`). The briefs had told builders to sign their commits
+as Opus 5.5, and zstd's answers of 2026-12-19 were recorded with `--model claude-opus-5-5`.
+Which Opus wrote those cannot be told now. From this day a commit is signed with, and an answer
+recorded under, the model that the session doing the work names: the builders' commits and the
+answers of this day say 5.6. `CLAUDE.md` still names `claude-opus-5-5` for hand-off answers.
+The person was asked whether to change that line and has not answered.
+
+**Decided: what may be deleted without asking.** The disk had 65 GB free. With the person's yes,
+47 build folders were deleted, 330 GB: 45 builders' build folders, an old build copy
+(`target/debug-old-2026-12-16`) and the tests' folder (`target/tmp`), each by its exact, checked
+path. The person then gave one standing yes: a builder's build folder goes without asking once
+its work is on `main` and the full checks have passed, and only through
+`devtools/clean-builder-builds.sh --delete agent-<id>`, which checks each folder first.
+Everything else is asked first. The rule is in `CLAUDE.md`. So is a second one: six background
+waits had run for eleven days, because each searched for a command by its text and so found
+itself. They were stopped, and a wait now never searches that way.
+
+**What the main session records about its own work.**
+- Check that an answer file's name is free before handing it to a writer. One kept answer was
+  overwritten; its text was restored from the tool's own record.
+- Never tell a builder to delete its scratch folders: the person's rule allows the checked
+  script and nothing else. Two builders refused, and were right.
+- Never copy fresh programs into the test folder while a run is using them.
+- A builder signs with the model its own session names, not with one the brief names.
+
+**Left, and the session's to design, in this order:**
+1. Repair the planted-bug measure, then move `u-cover`.
+2. Ask the C compiler for struct sizes and field positions, give them to the writer, and check
+   them when the Rust is built.
+3. Fix the questions, by the list above, the first two points first.
+4. A file too large for one answer: cut a file into parts, or raise the reply limit by an
+   estimate of what the piece needs.
+5. The environment, signals, and the module for the piece holding `main`, so that zstd can be
+   finished whole in Rust.
+6. The cockpit's actions for missed bugs (measure again, ask for a stronger test program, see
+   the bugs it missed); and the question for a stronger test program shows every miss.
+
+Also owed: the person's rulings on the bugs that `u-dibio`'s test program missed, each shown to
+them with its line of C. The smaller points of the 2026-12-19 list that this day did not touch
+are still open.
+
+**Revisit when** a file can be cut into parts, or the environment and signals can be moved: zstd
+is still the program to finish whole, and `docs/STATUS.md` the page to update.
