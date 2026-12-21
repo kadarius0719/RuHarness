@@ -41,9 +41,10 @@ fn write_crate(crate_dir: &Path, name: &str, logic: &str, ffi: &str) {
 /// does with C's library.
 const ALL_LOGIC: &str = r#"use crate::sys::{self, Buffering, SeekFrom, Stream};
 use std::ffi::CStr;
+use std::os::fd::OwnedFd;
 
 /// Write, move, read back; bit by bit what went as C says it goes.
-pub fn round_trip(stream: Stream) -> i32 {
+pub fn round_trip(stream: &Stream) -> i32 {
     let mut ok = stream.write(b"hello world") == 11 && stream.write(&[]) == 0;
     ok &= stream.flush() && stream.position() == Ok(11);
     ok &= stream.seek(6, SeekFrom::Start).is_ok() && stream.position() == Ok(6);
@@ -63,7 +64,7 @@ pub fn round_trip(stream: Stream) -> i32 {
 }
 
 /// Reading a stream opened only for writing fails, and says so.
-pub fn failing_read(stream: Stream) -> i32 {
+pub fn failing_read(stream: &Stream) -> i32 {
     let mut ok = !stream.failed() && stream.read(&mut [0u8; 4]) == 0;
     ok &= stream.failed() && !stream.at_end() && stream.read_byte().is_none();
     stream.clear_error();
@@ -72,7 +73,7 @@ pub fn failing_read(stream: Stream) -> i32 {
 }
 
 /// Where a stream that has no place says so: C's error number.
-pub fn no_place(stream: Stream) -> i32 {
+pub fn no_place(stream: &Stream) -> i32 {
     let moved = stream.seek(0, SeekFrom::Start);
     let place = stream.position();
     match (moved, place) {
@@ -81,11 +82,11 @@ pub fn no_place(stream: Stream) -> i32 {
     }
 }
 
-pub fn descriptor(stream: Stream) -> i32 {
+pub fn descriptor(stream: &Stream) -> i32 {
     stream.descriptor()
 }
 
-pub fn buffering(stream: Stream, mode: i32) -> i32 {
+pub fn buffering(stream: &Stream, mode: i32) -> i32 {
     let mode = match mode {
         0 => Buffering::Full,
         1 => Buffering::Line,
@@ -94,7 +95,7 @@ pub fn buffering(stream: Stream, mode: i32) -> i32 {
     stream.set_buffering(mode, 4096) as i32
 }
 
-pub fn put(stream: Stream, bytes: &[u8]) -> i32 {
+pub fn put(stream: &Stream, bytes: &[u8]) -> i32 {
     stream.write(bytes) as i32
 }
 
@@ -103,7 +104,7 @@ pub fn close(stream: Stream) -> i32 {
 }
 
 /// Which of C's three streams: 1 input, 2 output, 4 error.
-pub fn which(stream: Stream) -> i32 {
+pub fn which(stream: &Stream) -> i32 {
     (stream.is_standard_input() as i32)
         | (stream.is_standard_output() as i32) << 1
         | (stream.is_standard_error() as i32) << 2
@@ -121,12 +122,38 @@ pub fn open(path: &CStr, mode: &CStr) -> Option<Stream> {
     sys::open_stream(path, mode)
 }
 
-/// A stream may be used from another thread, as C's may.
-pub fn on_descriptor(descriptor: i32, mode: &CStr) -> Option<Stream> {
-    let stream = sys::stream_on_descriptor(descriptor, mode)?;
+/// A stream may be used from another thread, as C's may, and handed to it.
+/// A descriptor no stream could be made on comes back, still open: closed
+/// here without losing `errno`, as C does it.
+pub fn on_descriptor(descriptor: OwnedFd, mode: &CStr) -> Option<Stream> {
+    let stream = match sys::stream_on_descriptor(descriptor, mode) {
+        Ok(stream) => stream,
+        Err(descriptor) => {
+            let code = sys::errno();
+            drop(descriptor);
+            sys::set_errno(code);
+            return None;
+        }
+    };
     let start = std::thread::Builder::new().stack_size(1 << 16);
-    let wrote = start.spawn(move || stream.write(b"thread ") == 7);
-    wrote.ok()?.join().ok()?.then_some(stream)
+    let wrote = start.spawn(move || (stream.write(b"thread ") == 7).then_some(stream));
+    wrote.ok()?.join().ok()?
+}
+
+/// The system's words for `code`, asked by four threads at once: each gets
+/// its own, not another's.
+pub fn words(code: i32) -> String {
+    std::thread::scope(|scope| {
+        for other in 1..4 {
+            let start = std::thread::Builder::new().stack_size(1 << 16);
+            let _ = start.spawn_scoped(scope, move || {
+                (0..500).for_each(|n| drop(sys::error_text(n % 40 + other * 1000)));
+            });
+        }
+        let first = sys::error_text(code);
+        let same = (0..500).all(|_| sys::error_text(code) == first);
+        same.then_some(first).unwrap_or_default()
+    })
 }
 
 pub fn terminal(descriptor: i32) -> i32 {
@@ -159,16 +186,17 @@ pub fn complain(prefix: &CStr) {
 const ALL_FFI: &str = r#"use crate::logic;
 use crate::sys::Stream;
 use std::ffi::{c_char, c_void, CStr};
+use std::os::fd::{FromRawFd, OwnedFd};
 
-unsafe fn with(stream: *mut c_void, f: impl Fn(Stream) -> i32) -> i32 {
+unsafe fn with(stream: *mut c_void, f: impl Fn(&Stream) -> i32) -> i32 {
     match unsafe { Stream::from_raw(stream) } {
-        Some(stream) => f(stream),
+        Some(stream) => f(&stream),
         None => -99,
     }
 }
 
 fn out(stream: Option<Stream>) -> *mut c_void {
-    stream.map_or(std::ptr::null_mut(), Stream::as_raw)
+    stream.map_or(std::ptr::null_mut(), |s| s.as_raw())
 }
 
 #[no_mangle]
@@ -198,7 +226,7 @@ pub unsafe extern "C" fn rs_put(stream: *mut c_void, bytes: *const c_char) -> i3
 }
 #[no_mangle]
 pub unsafe extern "C" fn rs_close(stream: *mut c_void) -> i32 {
-    unsafe { with(stream, logic::close) }
+    unsafe { Stream::from_raw(stream) }.map_or(-99, logic::close)
 }
 #[no_mangle]
 pub unsafe extern "C" fn rs_which(stream: *mut c_void) -> i32 {
@@ -214,7 +242,13 @@ pub unsafe extern "C" fn rs_open(path: *const c_char, mode: *const c_char) -> *m
 }
 #[no_mangle]
 pub unsafe extern "C" fn rs_on_descriptor(descriptor: i32, mode: *const c_char) -> *mut c_void {
+    let descriptor = unsafe { OwnedFd::from_raw_fd(descriptor) };
     out(logic::on_descriptor(descriptor, unsafe { CStr::from_ptr(mode) }))
+}
+/// Whether the Rust's words for `code` are `words`.
+#[no_mangle]
+pub unsafe extern "C" fn rs_same_words(code: i32, words: *const c_char) -> i32 {
+    (logic::words(code).as_bytes() == unsafe { CStr::from_ptr(words) }.to_bytes()) as i32
 }
 #[no_mangle]
 pub extern "C" fn rs_terminal(descriptor: i32) -> i32 {
@@ -277,6 +311,7 @@ int rs_which(FILE *f);
 FILE *rs_standard(int which);
 FILE *rs_open(const char *path, const char *mode);
 FILE *rs_on_descriptor(int fd, const char *mode);
+int rs_same_words(int code, const char *words);
 int rs_terminal(int fd);
 int rs_errno(void);
 void rs_set_errno(int code);
@@ -364,9 +399,11 @@ int main(int argc, char **argv) {
   CHECK(read(ends[0], back, sizeof(back)) == 11 && memcmp(back, "thread both", 11) == 0);
   CHECK(read(ends[0], back, sizeof(back)) == 0);
   CHECK(rs_terminal(ends[0]) == 0);
-  close(ends[0]);
+  /* No stream can be made: the descriptor is given back, and closed. */
   errno = 0;
-  CHECK(rs_on_descriptor(-1, "wb") == NULL && errno == EBADF);
+  CHECK(rs_on_descriptor(ends[0], "no mode") == NULL && errno == EINVAL);
+  errno = 0;
+  CHECK(close(ends[0]) == -1 && errno == EBADF);
 
   /* Terminals: a pipe and /dev/null are none, a pseudo-terminal is one. */
   CHECK(!isatty(0) && rs_terminal(0) == 0);
@@ -388,6 +425,13 @@ int main(int argc, char **argv) {
   CHECK(errno == 17);
   rs_set_errno(0);
   CHECK(errno == 0);
+
+  /* The words for an error number, known or not, are strerror's. */
+  int codes[] = {0, 1, ENOENT, EINVAL, ESPIPE, 9999, -1};
+  for (int i = 0; i < 7; i++) {
+    snprintf(back, sizeof(back), "%s", strerror(codes[i]));
+    CHECK(rs_same_words(codes[i], back) == 1);
+  }
 
   /* A file's times, by its name. */
   struct stat st;
@@ -517,6 +561,48 @@ fn every_item_does_what_the_c_call_it_names_does() {
     assert!(lines[0].starts_with("piece: "), "{err}");
 }
 
+/// Safe code cannot use a stream it closed, nor keep a copy of one: the
+/// compiler refuses both. The same code without the last use compiles.
+#[test]
+fn a_closed_stream_cannot_be_used_from_safe_code() {
+    let tmp = TempDir::new("library-piece-closed");
+    write(&tmp.path().join("sys.rs"), harness_llm::SYS_RS);
+    let compile = |after: &str| {
+        let lib = tmp.path().join("lib.rs");
+        write(
+            &lib,
+            &format!(
+                "#![deny(unsafe_code)]\n#[allow(unsafe_code)] mod sys;\n\
+                 pub fn f() -> bool {{\n    \
+                 let Some(stream) = sys::open_stream(c\"x\", c\"rb\") else {{ return false }};\n    \
+                 {after}\n}}\n"
+            ),
+        );
+        let out = std::process::Command::new("rustc")
+            .args(["--edition", "2021", "--crate-type", "lib"])
+            .args(["--emit", "metadata", "--out-dir"])
+            .arg(tmp.path())
+            .arg(&lib)
+            .output()
+            .expect("rustc runs");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), said)
+    };
+    let (compiled, said) = compile("stream.close() == 0");
+    assert!(compiled, "{said}");
+    for (after, code) in [
+        ("stream.close(); stream.at_end()", "E0382"),
+        (
+            "let kept = stream; stream.close() == 0 && kept.at_end()",
+            "E0382",
+        ),
+        ("let kept = stream.clone(); kept.at_end()", "E0599"),
+    ] {
+        let (compiled, said) = compile(after);
+        assert!(!compiled && said.contains(code), "{after}: {said}");
+    }
+}
+
 // ---------- judged as a piece ----------
 
 const UNIT_H: &str = "#include <stdio.h>\nint finish(FILE* f, const char* text, long at);\n";
@@ -555,11 +641,11 @@ const FFI_RS: &str = "use core::ffi::{c_char, c_long, c_void, CStr};\n\n\
 pub unsafe extern \"C\" fn finish(f: *mut c_void, text: *const c_char, at: c_long) -> i32 {\n    \
 let text = unsafe { CStr::from_ptr(text) }.to_bytes();\n    \
 match unsafe { crate::sys::Stream::from_raw(f) } {\n        \
-Some(stream) => crate::logic::finish(stream, text, at as i64),\n        \
+Some(stream) => crate::logic::finish(&stream, text, at as i64),\n        \
 None => -1,\n    }\n}\n";
 
 const LOGIC_RS: &str = "use crate::sys::{self, SeekFrom, Stream};\n\n\
-pub fn finish(stream: Stream, text: &[u8], at: i64) -> i32 {\n    \
+pub fn finish(stream: &Stream, text: &[u8], at: i64) -> i32 {\n    \
 if stream.write(text) != text.len() {\n        sys::exit_program(3);\n    }\n    \
 sys::set_errno(0);\n    \
 if stream.seek(at, SeekFrom::Start).is_err() {\n        return -sys::errno();\n    }\n    \
@@ -680,7 +766,8 @@ fn the_modules_files_and_clock_are_refused_when_the_c_does_not_call_them() {
         ),
         (
             "on",
-            "sys::stream_on_descriptor(-1, c\"rb\").is_none() as i32 & 0",
+            "std::os::fd::AsFd::as_fd(&std::io::stdin()).try_clone_to_owned().ok()\
+             .is_some_and(|fd| sys::stream_on_descriptor(fd, c\"rb\").is_err()) as i32 & 0",
             "fdopen (fs)",
         ),
         ("now", "sys::now_seconds() as i32 & 0", "time (time)"),

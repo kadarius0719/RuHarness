@@ -733,7 +733,9 @@ shadowing forging green — all fixed below).
   `crates/harness-oracle/tests/library_piece.rs`). Beside the nine items the file grant
   always had (`grants::FILE_GRANT_ITEMS`), the module holds `Stream` (a C `FILE *` that
   crosses the piece's C interface, held by its address: made in `ffi.rs` with the one
-  `pub unsafe fn`, `Stream::from_raw`, given back with `as_raw`; `read`, `read_byte`,
+  `pub unsafe fn`, `Stream::from_raw`, as often as C passes the pointer, given back with
+  `as_raw`; neither `Copy` nor `Clone`, every method takes `&self` but `close`, which takes
+  the stream, so safe code cannot use one it closed; `read`, `read_byte`,
   `write`, `flush`, `seek`, `position`, `at_end`, `failed`, `clear_error`, `descriptor`,
   `set_buffering`, `close`, `is_standard_input`/`_output`/`_error`), `SeekFrom`,
   `Buffering`, `standard_input`/`_output`/`_error`, `open_stream`, `stream_on_descriptor`,

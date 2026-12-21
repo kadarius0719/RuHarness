@@ -739,9 +739,12 @@ const LIBRARY_STREAMS_RULE: &str = "\
 A `FILE *` crosses the C interface in src/ffi.rs alone. For one a caller passes, src/ffi.rs \
 makes the Stream, `unsafe { crate::sys::Stream::from_raw(pointer) }` (the pointer as \
 `*mut c_void`; None when it is null), and hands it to src/logic.rs, which does with it what the \
-C does. Where the C returns or stores a `FILE *`, src/ffi.rs gives the C side \
-`stream.as_raw()`. Read and write in the same sizes and the same order as the C does. Never use \
-a Stream, or a copy of it, after close.";
+C does. Making the Stream again each time C passes the same pointer is the normal way. Where the \
+C returns or stores a `FILE *`, src/ffi.rs gives the C side `stream.as_raw()`. Read and write in \
+the same sizes and the same order as the C does. A Stream cannot be copied: a function that uses \
+one takes `&Stream`, and only one that closes it takes the Stream itself, since `close` takes \
+it. A closed stream is gone for the whole program: keep no second Stream of the same pointer \
+past it, and close one of C's three standard streams only where the C does.";
 
 /// The rule of `[C LIBRARY]` for a unit whose C uses `errno`.
 const LIBRARY_ERRNO_RULE: &str = "\
@@ -9704,27 +9707,28 @@ int add(int a, int b) { return a + b; }\n";
                 "pub enum SeekFrom { Start, Current, End }",
                 "pub enum Buffering { Full, Line, None }",
                 "pub unsafe fn Stream::from_raw(stream: *mut c_void) -> Option<Stream>",
-                "pub fn Stream::as_raw(self) -> *mut c_void",
-                "pub fn Stream::read(self, buf: &mut [u8]) -> usize",
-                "pub fn Stream::read_byte(self) -> Option<u8>",
-                "pub fn Stream::write(self, bytes: &[u8]) -> usize",
-                "pub fn Stream::flush(self) -> bool",
-                "pub fn Stream::seek(self, offset: i64, from: SeekFrom) -> Result<(), i32>",
-                "pub fn Stream::position(self) -> Result<i64, i32>",
-                "pub fn Stream::at_end(self) -> bool",
-                "pub fn Stream::failed(self) -> bool",
-                "pub fn Stream::clear_error(self)",
-                "pub fn Stream::descriptor(self) -> i32",
-                "pub fn Stream::set_buffering(self, mode: Buffering, size: usize) -> bool",
+                "pub fn Stream::as_raw(&self) -> *mut c_void",
+                "pub fn Stream::read(&self, buf: &mut [u8]) -> usize",
+                "pub fn Stream::read_byte(&self) -> Option<u8>",
+                "pub fn Stream::write(&self, bytes: &[u8]) -> usize",
+                "pub fn Stream::flush(&self) -> bool",
+                "pub fn Stream::seek(&self, offset: i64, from: SeekFrom) -> Result<(), i32>",
+                "pub fn Stream::position(&self) -> Result<i64, i32>",
+                "pub fn Stream::at_end(&self) -> bool",
+                "pub fn Stream::failed(&self) -> bool",
+                "pub fn Stream::clear_error(&self)",
+                "pub fn Stream::descriptor(&self) -> i32",
+                "pub fn Stream::set_buffering(&self, mode: Buffering, size: usize) -> bool",
                 "pub fn Stream::close(self) -> i32",
-                "pub fn Stream::is_standard_input(self) -> bool",
-                "pub fn Stream::is_standard_output(self) -> bool",
-                "pub fn Stream::is_standard_error(self) -> bool",
+                "pub fn Stream::is_standard_input(&self) -> bool",
+                "pub fn Stream::is_standard_output(&self) -> bool",
+                "pub fn Stream::is_standard_error(&self) -> bool",
                 "pub fn standard_input() -> Stream",
                 "pub fn standard_output() -> Stream",
                 "pub fn standard_error() -> Stream",
                 "pub fn open_stream(path: &CStr, mode: &CStr) -> Option<Stream>",
-                "pub fn stream_on_descriptor(descriptor: i32, mode: &CStr) -> Option<Stream>",
+                "pub fn stream_on_descriptor(descriptor: OwnedFd, mode: &CStr) \
+                 -> Result<Stream, OwnedFd>",
                 "pub fn is_terminal(descriptor: i32) -> bool",
                 "pub fn errno() -> i32",
                 "pub fn set_errno(code: i32)",
@@ -9785,6 +9789,17 @@ int add(int a, int b) { return a + b; }\n";
             CANDIDATE_LIB_RS_WITH_SYS,
             format!("{CANDIDATE_LIB_RS}#[allow(unsafe_code)] mod sys;\n")
         );
+        // A stream cannot be copied, and only `close` takes one, so safe code
+        // cannot use one it closed.
+        let stream = SYS_RS.split("pub struct Stream(").next().unwrap();
+        assert!(stream.ends_with("#[derive(PartialEq, Eq, Debug)]\n"));
+        assert!(!SYS_RS.contains("Clone for Stream") && !SYS_RS.contains("Copy for Stream"));
+        let takes_the_stream: Vec<&str> = signatures
+            .iter()
+            .copied()
+            .filter(|s| s.contains("(self"))
+            .collect();
+        assert_eq!(takes_the_stream, ["pub fn Stream::close(self) -> i32"]);
         // Every `unsafe` block says why it is right.
         let lines: Vec<&str> = SYS_RS.lines().map(str::trim).collect();
         for (at, line) in lines.iter().enumerate() {

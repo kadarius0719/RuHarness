@@ -11,13 +11,17 @@
 //! leave it unbuffered, so `eprint!` is right.
 //!
 //! A `Stream` is a C stream (`FILE *`) that crosses the piece's C interface:
-//! one its caller hands in, or one it opens to hand out. The compiler cannot
-//! check that no copy of one is used after `close`: the Rust keeps to it
-//! exactly as the C does with its pointer. `errno` is one place per thread,
-//! shared by C and Rust.
+//! one its caller hands in, or one it opens to hand out. It cannot be copied,
+//! and `close` takes it, so the compiler refuses any use of it afterwards.
+//! What the compiler cannot see is the same stream reached another way: a
+//! second `Stream` made of the same pointer, one of C's three standard
+//! streams asked for again, or the C side closing what it was handed. There
+//! the Rust keeps to what the C keeps to: a closed stream is not used again.
+//! `errno` is one place per thread, shared by C and Rust.
 #![allow(dead_code)]
 
 use std::ffi::{c_char, c_int, c_void, CStr};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 
 /// C's `FILE`: only ever handled through a pointer, never looked into.
 #[repr(C)]
@@ -107,8 +111,9 @@ unsafe extern "C" {
     fn exit(code: c_int) -> !;
     /// C's `clock`.
     fn clock() -> ClockTicks;
-    /// C's `strerror`.
-    fn strerror(code: c_int) -> *const c_char;
+    /// C's `strerror_r`, POSIX's own (glibc keeps that name for a function of another shape, and has this one, as musl does, as `__xpg_strerror_r`).
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "__xpg_strerror_r")]
+    fn strerror_r(code: c_int, buffer: *mut c_char, size: usize) -> c_int;
 }
 
 /// Write `bytes` to C's standard output stream; the count written, as C's `fwrite(bytes, 1, len, stdout)` returns it.
@@ -157,8 +162,13 @@ pub fn stdin_byte() -> Option<u8> {
 }
 
 /// End the program with `code`, as C's `exit(code)` does: C's buffers are flushed and C's exit handlers run; never returns.
+///
+/// As in C, one thread ends the program, once: two threads in `exit` at the
+/// same time, or a call of it from an exit handler, are undefined. Called
+/// only where the C calls `exit`.
 pub fn exit_program(code: i32) -> ! {
-    // SAFETY: C's `exit` may be called at any point of the program.
+    // SAFETY: C's `exit` may be called at any point of the program, by one
+    // thread (the rule above, which no type can hold: the C calls it too).
     unsafe { exit(code) }
 }
 
@@ -174,20 +184,20 @@ pub const CLOCKS_PER_SEC: u64 = 1_000_000;
 
 /// The system's own words for the error number `code`, as C's `strerror(code)` gives them (`code` is `std::io::Error::raw_os_error()`, C's `errno`).
 pub fn error_text(code: i32) -> String {
-    // SAFETY: `strerror` returns a pointer to a NUL-terminated string that
-    // stays valid at least until the next call; it is copied at once.
-    let text = unsafe { strerror(code) };
-    if text.is_null() {
-        return String::new();
-    }
-    // SAFETY: not null, and NUL-terminated as above.
-    unsafe { CStr::from_ptr(text) }
-        .to_string_lossy()
-        .into_owned()
+    // `strerror` itself may keep its text in one place for all threads, which
+    // another call overwrites; `strerror_r` writes the same words here.
+    let mut text = [0u8; 1024];
+    // SAFETY: the pointer and size come from a live array, which C writes a
+    // NUL-terminated string into, cut to fit; for a number it does not know
+    // it returns an error too, and writes `strerror`'s words for that.
+    unsafe { strerror_r(code, text.as_mut_ptr().cast(), text.len()) };
+    CStr::from_bytes_until_nul(&text)
+        .map(|text| text.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
-/// A C stream (`FILE *`) this piece was handed by its caller, or opened to hand out: held by its address only, never looked into; a copy is the same stream.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A C stream (`FILE *`) this piece was handed by its caller, or opened to hand out: held by its address only, never looked into. It cannot be copied (pass `&Stream`), and dropping it closes nothing. As C requires, a `flush` or a `seek` stands between a write and a read of the same stream, and a `seek` between a read and a write unless the read met the end.
+#[derive(PartialEq, Eq, Debug)]
 pub struct Stream(*mut CFile);
 
 // SAFETY: a `Stream` is an address. Everything done with it is one call of
@@ -207,7 +217,7 @@ pub enum SeekFrom { Start, Current, End }
 pub enum Buffering { Full, Line, None }
 
 impl Stream {
-    /// The stream behind the `FILE *` a C caller passes, `None` for a null pointer; the caller promises that C opened this stream and has not closed it, and that no copy of the `Stream` is used after `close`.
+    /// The stream behind the `FILE *` a C caller passes, `None` for a null pointer; the caller promises that it is a stream C opened and has not closed, and that this piece makes no second `Stream` of the same pointer that is used after one of them is closed. Making a `Stream` again each time C passes the pointer is the normal way.
     pub unsafe fn from_raw(stream: *mut c_void) -> Option<Stream> {
         if stream.is_null() {
             return None;
@@ -215,13 +225,13 @@ impl Stream {
         Some(Stream(stream.cast()))
     }
 
-    /// The stream as the `FILE *` the C side takes back.
-    pub fn as_raw(self) -> *mut c_void {
+    /// The stream as the `FILE *` the C side takes back or a C struct holds; once the C side has closed it, this `Stream` is not used again.
+    pub fn as_raw(&self) -> *mut c_void {
         self.0.cast()
     }
 
     /// Read up to `buf.len()` bytes into `buf`; the count read, as C's `fread(buf, 1, len, stream)` returns it (fewer at the end of the stream or on an error: `at_end` and `failed` say which).
-    pub fn read(self, buf: &mut [u8]) -> usize {
+    pub fn read(&self, buf: &mut [u8]) -> usize {
         if buf.is_empty() {
             return 0;
         }
@@ -231,14 +241,14 @@ impl Stream {
     }
 
     /// The next byte, as C's `fgetc(stream)` (and `getc`) reads it; `None` at the end of the stream or on an error (C's `EOF`).
-    pub fn read_byte(self) -> Option<u8> {
+    pub fn read_byte(&self) -> Option<u8> {
         // SAFETY: the stream is open.
         let c = unsafe { fgetc(self.0) };
         u8::try_from(c).ok()
     }
 
     /// Write `bytes`; the count written, as C's `fwrite(bytes, 1, len, stream)` returns it.
-    pub fn write(self, bytes: &[u8]) -> usize {
+    pub fn write(&self, bytes: &[u8]) -> usize {
         if bytes.is_empty() {
             return 0;
         }
@@ -248,13 +258,13 @@ impl Stream {
     }
 
     /// Write out what C still holds in the stream's buffer, as C's `fflush(stream)`; false when it failed.
-    pub fn flush(self) -> bool {
+    pub fn flush(&self) -> bool {
         // SAFETY: the stream is open.
         unsafe { fflush(self.0) == 0 }
     }
 
     /// Move the stream's place by `offset` bytes from `from`, as C's `fseek(stream, offset, from)` and `fseeko` do; `Err` holds C's error number (`errno`).
-    pub fn seek(self, offset: i64, from: SeekFrom) -> Result<(), i32> {
+    pub fn seek(&self, offset: i64, from: SeekFrom) -> Result<(), i32> {
         let whence = match from {
             SeekFrom::Start => 0,
             SeekFrom::Current => 1,
@@ -268,7 +278,7 @@ impl Stream {
     }
 
     /// The stream's place in bytes from its start, as C's `ftell(stream)` and `ftello` return it; `Err` holds C's error number (`errno`) where they return -1.
-    pub fn position(self) -> Result<i64, i32> {
+    pub fn position(&self) -> Result<i64, i32> {
         // SAFETY: the stream is open.
         let place = unsafe { ftello(self.0) };
         if place == -1 {
@@ -278,31 +288,31 @@ impl Stream {
     }
 
     /// Whether a read has met the end of the stream, as C's `feof(stream) != 0`.
-    pub fn at_end(self) -> bool {
+    pub fn at_end(&self) -> bool {
         // SAFETY: the stream is open.
         unsafe { feof(self.0) != 0 }
     }
 
     /// Whether a read or a write of the stream has failed, as C's `ferror(stream) != 0`.
-    pub fn failed(self) -> bool {
+    pub fn failed(&self) -> bool {
         // SAFETY: the stream is open.
         unsafe { ferror(self.0) != 0 }
     }
 
     /// Forget the stream's end and its failure, as C's `clearerr(stream)`.
-    pub fn clear_error(self) {
+    pub fn clear_error(&self) {
         // SAFETY: the stream is open.
         unsafe { clearerr(self.0) }
     }
 
     /// The number of the file descriptor under the stream, as C's `fileno(stream)` returns it.
-    pub fn descriptor(self) -> i32 {
+    pub fn descriptor(&self) -> i32 {
         // SAFETY: the stream is open.
         unsafe { fileno(self.0) }
     }
 
-    /// Set how the stream is buffered, in a buffer of `size` bytes that C takes itself, as C's `setvbuf(stream, NULL, mode, size)`; false when it failed. Right only before the stream's first read or write.
-    pub fn set_buffering(self, mode: Buffering, size: usize) -> bool {
+    /// Set how the stream is buffered, in a buffer of `size` bytes that C takes itself, as C's `setvbuf(stream, NULL, mode, size)`; false when it failed. Called only before anything else is done with the stream: C leaves a later call undefined.
+    pub fn set_buffering(&self, mode: Buffering, size: usize) -> bool {
         let mode = match mode {
             Buffering::Full => 0,
             Buffering::Line => 1,
@@ -313,42 +323,42 @@ impl Stream {
         unsafe { setvbuf(self.0, std::ptr::null_mut(), mode, size) == 0 }
     }
 
-    /// Close the stream, as C's `fclose(stream)`: what it returns, 0, or C's `EOF` (-1) when it failed (`errno` says why); the stream is closed either way, and no copy of it is used again.
+    /// Close the stream, as C's `fclose(stream)`: what it returns, 0, or C's `EOF` (-1) when it failed (`errno` says why). The stream is gone either way, for the whole program, the C included; `close` takes the `Stream`, so it cannot be used again.
     pub fn close(self) -> i32 {
-        // SAFETY: the stream is open, and by `from_raw`'s promise no copy of
-        // it is used after this.
+        // SAFETY: the stream is open; this `Stream` ends here, and by
+        // `from_raw`'s promise no other one of the same pointer is used.
         unsafe { fclose(self.0) }
     }
 
     /// Whether this is the very stream C calls `stdin`, as C's `stream == stdin`.
-    pub fn is_standard_input(self) -> bool {
-        self == standard_input()
+    pub fn is_standard_input(&self) -> bool {
+        *self == standard_input()
     }
 
     /// Whether this is the very stream C calls `stdout`, as C's `stream == stdout`.
-    pub fn is_standard_output(self) -> bool {
-        self == standard_output()
+    pub fn is_standard_output(&self) -> bool {
+        *self == standard_output()
     }
 
     /// Whether this is the very stream C calls `stderr`, as C's `stream == stderr`.
-    pub fn is_standard_error(self) -> bool {
-        self == standard_error()
+    pub fn is_standard_error(&self) -> bool {
+        *self == standard_error()
     }
 }
 
-/// The stream C calls `stdin`.
+/// The stream C calls `stdin`; never closed by Rust code unless the C closes it at that place.
 pub fn standard_input() -> Stream {
     // SAFETY: the value of C's own variable, set before the program's `main`.
     Stream(unsafe { stdin })
 }
 
-/// The stream C calls `stdout`.
+/// The stream C calls `stdout`; never closed by Rust code unless the C closes it at that place, and nothing is written to it afterwards.
 pub fn standard_output() -> Stream {
     // SAFETY: the value of C's own variable, set before the program's `main`.
     Stream(unsafe { stdout })
 }
 
-/// The stream C calls `stderr`.
+/// The stream C calls `stderr`; never closed by Rust code unless the C closes it at that place, and nothing is written to it afterwards.
 pub fn standard_error() -> Stream {
     // SAFETY: the value of C's own variable, set before the program's `main`.
     Stream(unsafe { stderr })
@@ -361,12 +371,17 @@ pub fn open_stream(path: &CStr, mode: &CStr) -> Option<Stream> {
     (!stream.is_null()).then_some(Stream(stream))
 }
 
-/// Make a stream on the open file descriptor `descriptor`, as C's `fdopen(descriptor, mode)`; `None` when it failed (`errno` says why). Only for a stream the C itself hands to another part of the program: closing it closes the descriptor.
-pub fn stream_on_descriptor(descriptor: i32, mode: &CStr) -> Option<Stream> {
-    // SAFETY: `mode` is a NUL-terminated string that lives through the call;
-    // C refuses a number that is no open descriptor.
-    let stream = unsafe { fdopen(descriptor, mode.as_ptr()) };
-    (!stream.is_null()).then_some(Stream(stream))
+/// Make a stream on the open file descriptor `descriptor`, as C's `fdopen(descriptor, mode)`: the stream owns the descriptor from then on, and closing it closes that too. `Err` gives the descriptor back, still open, when it failed (`errno` says why; dropping the descriptor closes it). An `int` from the C side becomes an `OwnedFd` in `src/ffi.rs` (`std::os::fd::OwnedFd::from_raw_fd`). Only for a stream the C itself hands to another part of the program.
+pub fn stream_on_descriptor(descriptor: OwnedFd, mode: &CStr) -> Result<Stream, OwnedFd> {
+    // SAFETY: `mode` is a NUL-terminated string that lives through the call,
+    // and the descriptor is open and owned by nothing else.
+    let stream = unsafe { fdopen(descriptor.as_raw_fd(), mode.as_ptr()) };
+    if stream.is_null() {
+        return Err(descriptor);
+    }
+    // The stream has it now: Rust no longer closes it.
+    let _ = descriptor.into_raw_fd();
+    Ok(Stream(stream))
 }
 
 /// Whether the file descriptor `descriptor` is a terminal, as C's `isatty(descriptor) != 0`.
