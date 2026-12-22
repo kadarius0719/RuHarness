@@ -542,11 +542,20 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         bail!("candidate driver digest does not match the attempt record; not promoting");
     }
     if dest.exists() {
-        if std::fs::read(&dest).context("reading the current driver")? == bytes {
+        let same = std::fs::read(&dest).context("reading the current driver")? == bytes;
+        let lookup = harness_core::deps::Lookup::new(&plan_doc);
+        let counts = || {
+            harness_core::test_program::check_now(&ctx, &ledger, &facts, &lookup, unit)
+                .map(|c| c.out_of_date.is_none())
+        };
+        // The same text, whose check on record is of other C (or does not
+        // count for another reason), is recorded anew below: left as it is,
+        // it would be asked for again and again.
+        if same && counts()? {
             out("gen-driver: this driver is already the unit's driver".into());
             return Ok(0);
         }
-        if !promote {
+        if !same && !promote {
             out(
                 "gen-driver: green attempt recorded; not promoted (unit already has a \
                  generated driver — pass --promote to replace it; a piece already in Rust is \
