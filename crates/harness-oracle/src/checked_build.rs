@@ -459,7 +459,11 @@ fn against_the_rust(check: Option<&Check>) -> Option<&str> {
     check
         .filter(|c| !c.passed)
         .map(|c| c.detail.as_str())
-        .filter(|d| !d.starts_with(BUILD_DEPENDENT_LEAD_IN) && !says_test_varies(d))
+        .filter(|d| {
+            !d.starts_with(BUILD_DEPENDENT_LEAD_IN)
+                && !d.starts_with(crate::repeat::C_SIDE_FAILED)
+                && !says_test_varies(d)
+        })
 }
 
 /// What the C says of the checker, as far as the words need it.

@@ -1516,6 +1516,14 @@ impl CAbiDifferential {
         }
         let steady_runs = c_runs.len();
         let c_run = c_runs.remove(0);
+        if let Some(words) = repeat::c_cut_off(&c_run) {
+            checks.push(Check {
+                name: "differential-driver".into(),
+                passed: false,
+                detail: words,
+            });
+            return Ok(finish(inputs, checks));
+        }
         watch.part("run the Rust side");
         let drv_rs = build.join("drv_rs");
         let mut rs_runs =
@@ -1603,7 +1611,8 @@ impl CAbiDifferential {
         let san_bin = build.join("drv_c_san");
         watch.check("sanitizers");
         watch.part("build");
-        // Whether the C-linked build gave one result there on every run.
+        // Whether the C-linked build ended there, with one result on every
+        // run.
         let mut c_san_steady = true;
         // How it ended there; nothing when it did not build.
         let mut c_san_end = sanitizers_rust::End::Failed;
@@ -1614,9 +1623,9 @@ impl CAbiDifferential {
                 let (check, run, _) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
                 c_san_end = sanitizers_rust::End::of(&run);
                 c_san_fault = other_pieces::memory_fault(&run);
-                let steady = !harness_core::verdict::says_test_varies(&check.detail);
+                c_san_steady = !harness_core::verdict::says_test_varies(&check.detail)
+                    && repeat::c_cut_off(&run).is_none();
                 checks.push(check);
-                c_san_steady = steady;
                 true
             }
             Err(e) => {
@@ -1637,27 +1646,36 @@ impl CAbiDifferential {
         // Rust side with step 7's flags, run as step 5 runs it, and held to
         // step 7's C-linked build run the same way (the C can print
         // differently under the sanitizers: `sanitizers_rust`'s docs).
-        // Skipped when that build does not give one result on every run:
-        // there is nothing to hold the Rust to, and the check above is red.
-        if let Some(plain) = san_plain.as_ref().filter(|_| c_san_steady) {
+        // Skipped when that build does not end, or not with one result on
+        // every run: there is nothing to hold the Rust to, and the check
+        // above is red.
+        let san_plain = san_plain.filter(|_| c_san_steady);
+        let mut env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
+            .iter()
+            .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
+            .collect();
+        let run_with = |env: &[(&str, &std::ffi::OsStr)], bin: &Path| {
+            let extras = confine::Extras { env, collect: None };
+            Ok(confined.run_driver_with(bin, &[], &extras)?.0)
+        };
+        let mut reference = None;
+        if san_plain.is_some() && c_san_built {
+            watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
+            watch.part("run the C side");
+            reference = Some(repeat::to_hold_to(&|| run_with(&env, &san_bin))?);
+        }
+        if let Some(words) = reference.as_ref().and_then(repeat::c_cut_off) {
+            checks.push(Check {
+                name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),
+                passed: false,
+                detail: words,
+            });
+        } else if let Some(plain) = &san_plain {
             let san_rs_bin = build.join("drv_rs_san");
             watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
             watch.part("build");
             match cc(&san_rs_bin, &drv_rs_inputs, &san_flags) {
                 Ok(()) => {
-                    let mut env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
-                        .iter()
-                        .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
-                        .collect();
-                    let run_with = |env: &[(&str, &std::ffi::OsStr)], bin: &Path| {
-                        let extras = confine::Extras { env, collect: None };
-                        Ok(confined.run_driver_with(bin, &[], &extras)?.0)
-                    };
-                    let mut reference = None;
-                    if c_san_built {
-                        watch.part("run the C side");
-                        reference = Some(run_with(&env, &san_bin)?);
-                    }
                     watch.part("run the Rust side");
                     // One run without threads: the plain runs above already
                     // showed whether its result can vary.
@@ -1679,10 +1697,12 @@ impl CAbiDifferential {
                         let (name, value) = signals::OFF;
                         let mut off = env.clone();
                         off.push((name, std::ffi::OsStr::new(value)));
-                        let quiet = Some(run_with(&off, &san_bin)?);
+                        let quiet = repeat::to_hold_to(&|| run_with(&off, &san_bin))?;
+                        let ended = repeat::c_cut_off(&quiet).is_none();
+                        let quiet = Some(quiet);
                         let again = repeats.runs(1, &|| run_with(&off, &san_rs_bin))?;
                         let silent = judge(&quiet, &again);
-                        if silent.iter().all(|check| check.passed) {
+                        if ended && silent.iter().all(|check| check.passed) {
                             held = silent
                                 .into_iter()
                                 .map(sanitizers_rust::not_compared)
@@ -2417,7 +2437,7 @@ fn run_failure_check(
 ) -> Check {
     let mut parts: Vec<String> = Vec::new();
     if let Some(e) = c_side {
-        parts.push(format!("C-side run failed: {e}"));
+        parts.push(format!("{}{e}", repeat::C_SIDE_FAILED));
     }
     if let Some(e) = candidate {
         parts.push(format!("candidate run failed: {e}"));

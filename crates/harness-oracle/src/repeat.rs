@@ -140,8 +140,33 @@ fn on_the_c(runs: &[Run], checked: bool, rust: bool) -> Option<String> {
     test_varies(runs, checked).filter(|_| !(rust && only_cut_off))
 }
 
+/// One run of the C for the Rust to be held to. One that was cut off
+/// ([`cut_off`]) is made once more: a busy machine does that too, and
+/// nothing can be held to a run that did not end.
+pub(crate) fn to_hold_to(once: &dyn Fn() -> Result<Run, Error>) -> Result<Run, Error> {
+    let run = once()?;
+    if cut_off(&run) {
+        return once();
+    }
+    Ok(run)
+}
+
+/// How the words of a run of the C that did not end well begin.
+pub(crate) const C_SIDE_FAILED: &str = "C-side run failed: ";
+
+/// The words of a run of the C that was cut off ([`cut_off`]); `None` for
+/// any other. No Rust is held to such a run: every good one would differ
+/// from it, and one that was cut off too would match.
+pub(crate) fn c_cut_off(c: &Run) -> Option<String> {
+    c.as_ref()
+        .err()
+        .filter(|_| cut_off(c))
+        .map(|e| format!("{C_SIDE_FAILED}{e}"))
+}
+
 /// Whether one of `runs` that did not pass was not merely cut off: it gave
-/// something else, or ended badly by itself.
+/// something else, or ended badly by itself. The C they are held to ended
+/// by itself ([`c_cut_off`]).
 pub(crate) fn failed_for_certain(runs: &[Run], passed: &[bool]) -> bool {
     (runs.iter().zip(passed)).any(|(run, passed)| !passed && !cut_off(run))
 }
@@ -286,12 +311,13 @@ pub(crate) enum Together {
 /// `runs` judged together: `passed[i]` says whether run `i` passed.
 pub(crate) fn together(runs: &[Run], passed: &[bool]) -> Together {
     let failed = passed.iter().filter(|p| !**p).count();
-    let Some(example) = passed.iter().position(|p| !p) else {
+    let Some(first) = passed.iter().position(|p| !p) else {
         return Together::Passed;
     };
     if failed == runs.len() && runs.iter().all(|r| same(r, &runs[0])) {
         return Together::FailedAlike;
     }
+    let example = first;
     Together::Varies { failed, example }
 }
 
@@ -527,6 +553,38 @@ mod tests {
         assert!(!blamed(&[x(), stopped()], &[true, false]));
         // The C itself gave two results: no Rust is to blame.
         assert!(on_the_c(&[x(), printed("y\n")], false, true).is_some());
+    }
+
+    /// A run of the C that was cut off is made once more, and no Rust is held
+    /// to one that did not end: a good Rust would be blamed for it.
+    #[test]
+    fn no_rust_is_held_to_a_run_of_the_c_that_was_cut_off() {
+        let unstarted = || Err(RunFailure::NotStarted("cannot spawn: busy".into()));
+        for cut_off in [stopped, unstarted] {
+            let made = AtomicUsize::new(0);
+            let busy_once = || {
+                Ok(match made.fetch_add(1, Ordering::SeqCst) {
+                    0 => cut_off(),
+                    _ => printed("x\n"),
+                })
+            };
+            let c = to_hold_to(&busy_once).unwrap();
+            assert!(c.is_ok() && c_cut_off(&c).is_none());
+            assert_eq!(made.load(Ordering::SeqCst), 2);
+            let c = to_hold_to(&|| Ok(cut_off())).unwrap();
+            let words = c_cut_off(&c).expect("cut off both times");
+            assert!(words.starts_with(C_SIDE_FAILED), "{words}");
+        }
+        let made = AtomicUsize::new(0);
+        let steady = || {
+            made.fetch_add(1, Ordering::SeqCst);
+            Ok(printed("x\n"))
+        };
+        assert!(to_hold_to(&steady).unwrap().is_ok());
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+        // One that ended badly by itself is what it is.
+        let too_much = Err(RunFailure::Failed("`drv` produced too much".into()));
+        assert_eq!(c_cut_off(&too_much), None);
     }
 
     /// Runs that took too long are a note only when they all gave the same.
