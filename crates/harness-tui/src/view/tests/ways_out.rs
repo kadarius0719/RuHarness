@@ -205,7 +205,11 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     // The judge could say nothing of its answer: kept, never offered to be
     // dropped, and the card says why.
     let dir = traces.parent().unwrap().join("attempts").join(id);
-    harness_core::not_judged::keep(&dir, "the C alone\nprints otherwise").unwrap();
+    let answer = harness_core::not_judged::Answer {
+        request: "0badf00d".into(),
+        response_hash: "blake3:answer".into(),
+    };
+    harness_core::not_judged::keep(&dir, "the C alone\nprints otherwise", answer.clone()).unwrap();
     assert!(app.reload(true));
     let kept = app.advice(&unit).unwrap();
     assert_eq!(
@@ -214,8 +218,16 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
          `harness migrate u-cache` in a terminal judges it, and asks no model"
     );
     assert_eq!(kept.card.as_deref(), Some("the C alone prints otherwise"));
-    std::fs::remove_file(dir.join(harness_core::not_judged::NOT_JUDGED_FILE)).unwrap();
+    // Judged since: the note is moved away, and no screen shows its reason.
+    let ledger = app.config.ledger();
+    harness_core::not_judged::settle(&ledger, "u-cache", &dir, &answer, false).unwrap();
     assert!(app.reload(true));
+    let judged = app.advice(&unit).unwrap();
+    assert!(
+        judged.text == next.text && judged.card.is_none_or(|c| !c.contains("prints otherwise")),
+        "{}",
+        judged.text
+    );
     show(
         "an unfinished try: the piece, 80 columns",
         &text(&render(&mut app, 80, 30)),

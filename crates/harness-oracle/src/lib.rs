@@ -1187,7 +1187,11 @@ impl CAbiDifferential {
             for check in &mut checks {
                 scrubber.scrub_check(check);
             }
-            Verdict::new(unit.id.clone(), inputs, checks)
+            Verdict {
+                // Step 7c is this judge's.
+                c_asked_first: true,
+                ..Verdict::new(unit.id.clone(), inputs, checks)
+            }
         };
 
         watch.part("ask the tools their versions");

@@ -5856,6 +5856,71 @@ int add(int a, int b) { return a + b; }\n";
         assert_ne!(done.record.id, record.id);
         assert_eq!(results(&done.record), [("translate", "green")]);
         assert!(seen.borrow().is_empty());
+        // The answer is judged now: the earlier try says no longer that it
+        // waits, and what was said is kept beside it.
+        assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), []);
+        let dir = fx.attempts_dir().join(&record.id);
+        assert!(!dir.join("not-judged.json").exists());
+        assert!(dir.join("withdrawn/not-judged.json").exists());
+    }
+
+    /// Judged red counts as judged: the note goes, and nothing shows the old
+    /// reason beside the question for a repair.
+    #[test]
+    fn the_note_of_a_kept_answer_is_put_away_when_it_is_judged_red() {
+        let fx = fixture("not-judged-red");
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![]);
+        judge.not_judged.set(true);
+        run_with(&fx, &provider, &judge, 3, &[]).unwrap_err();
+        let ledger = Ledger::new(fx.target.root.clone());
+        // The one call left is the repair, which nobody answers here.
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        run_with(&fx, &provider, &oracle(vec![diff_failure()]), 3, &[]).unwrap_err();
+        assert_eq!(seen.borrow().len(), 1);
+        assert!(seen.borrow()[0].user.contains("[EVIDENCE]"));
+        let waiting = harness_core::waiting::waiting_tries(&ledger, UNIT).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(results(&waiting[0].record), [("translate", "oracle")]);
+        assert_eq!(waiting[0].not_judged, None);
+        assert!(waiting[0].dir.join("withdrawn/not-judged.json").exists());
+    }
+
+    /// `harness run` passes `--retry` as soon as the piece has a finished
+    /// try: a new sample whose answer the judge could say nothing of is gone
+    /// on with, and no model is asked for what it answered already.
+    #[test]
+    fn a_kept_answer_is_used_when_the_run_says_retry() {
+        let fx = fixture("not-judged-retry");
+        let (provider, _) = scripted("anthropic", true, vec![reply("<blocked>no</blocked>")]);
+        let first = run_with(&fx, &provider, &oracle(vec![]), 0, &[]).unwrap();
+        let retry = |provider: &ResolvedProvider, judge: &FakeOracle| {
+            run_opts(&fx, provider, judge, 0, &[], true, None)
+        };
+        let (provider, seen) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![]);
+        judge.not_judged.set(true);
+        retry(&provider, &judge).unwrap_err();
+        assert_eq!(seen.borrow().len(), 1);
+        // Again, and not judged again; then judged.
+        for (not_judged, verdicts) in [(true, vec![]), (false, vec![green()])] {
+            let (provider, seen) = scripted("anthropic", true, vec![]);
+            let judge = oracle(verdicts);
+            judge.not_judged.set(not_judged);
+            let ran = retry(&provider, &judge);
+            assert!(seen.borrow().is_empty(), "no model is asked");
+            match ran {
+                Err(e) => assert_eq!(e.to_string(), "the C alone prints otherwise"),
+                Ok(done) => {
+                    assert_eq!(done.record.id, format!("{}.r2", first.record.id));
+                    assert_eq!(done.record.outcome, "green");
+                }
+            }
+        }
+        // Its answer judged, a further sample is a new call.
+        let (provider, seen) = scripted("anthropic", true, vec![reply("<blocked>no</blocked>")]);
+        retry(&provider, &oracle(vec![])).unwrap();
+        assert_eq!(seen.borrow().len(), 1);
     }
 
     #[test]

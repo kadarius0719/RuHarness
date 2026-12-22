@@ -250,6 +250,12 @@ pub struct Verdict {
     pub inputs: VerdictInputs,
     /// Individual check outcomes.
     pub checks: Vec<Check>,
+    /// Made by a judge that asks the C before it blames the Rust for a
+    /// failure with the memory checker on (since 2026-12-22): such a failure
+    /// is then the Rust's, whatever the words say of the C beside it
+    /// ([`crate::not_judged::withdraw`]). Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub c_asked_first: bool,
 }
 
 impl Verdict {
@@ -263,6 +269,7 @@ impl Verdict {
             green,
             inputs,
             checks,
+            c_asked_first: false,
         }
     }
 
@@ -302,7 +309,10 @@ impl Verdict {
             kept = true;
         }
         if kept {
-            Verdict::new(self.unit, self.inputs, checks)
+            Verdict {
+                c_asked_first: self.c_asked_first,
+                ..Verdict::new(self.unit, self.inputs, checks)
+            }
         } else {
             Verdict { checks, ..self }
         }

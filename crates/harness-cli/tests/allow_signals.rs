@@ -485,6 +485,113 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
     assert_eq!(r.code, 0, "{}", r.all());
 }
 
+/// [`SAVE_C`] with one more handler, which it leaves out when it is built
+/// with the memory checker, as zstd's does, and with a block of C's
+/// allocator, so that its Rust is run under the checker as well.
+fn save_c_that_knows_it_is_checked() -> String {
+    let c = SAVE_C
+        .replace(
+            "int save(const char *path, int n) {\n",
+            "#if defined(__has_feature)\n#  if __has_feature(address_sanitizer)\n\
+             #    define CHECKED 1\n#  endif\n#endif\n\
+             static void on_end(int sig) { (void)sig; exit(3); }\n\
+             void start(void) {\n#ifdef CHECKED\n  (void)on_end;\n#else\n  \
+             signal(SIGTERM, on_end);\n#endif\n}\n\
+             int save(const char *path, int n) {\n  char *block = malloc(16);\n",
+        )
+        .replace(
+            "  unfinished = NULL;\n  return",
+            "  unfinished = NULL;\n  free(block);\n  return",
+        )
+        .replace("if (!f) return -1;", "if (!f) { free(block); return -1; }");
+    assert!(c.contains("signal(SIGTERM") && c.matches("free(block)").count() == 2);
+    c
+}
+
+/// A real fault in the Rust of a piece whose C prints otherwise when it is
+/// checked, for its signals alone: the judge asked the C, so the question
+/// for a repair is right, and stays through every further `migrate`.
+#[test]
+fn a_repair_rightly_asked_of_a_signals_piece_is_never_taken_back() {
+    let tmp = TempDir::new("cli-signals-repair");
+    let root = tmp.path();
+    write(
+        &root.join("harness.toml"),
+        "schema_version = 1\n\n[target]\nname = \"save\"\nsource_dir = \"src\"\n\n\
+         [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+    );
+    write(
+        &root.join("src/save.h"),
+        &format!("void start(void);\n{SAVE_H}"),
+    );
+    write(&root.join("src/save.c"), &save_c_that_knows_it_is_checked());
+    write(&root.join("src/main.c"), MAIN_C);
+    harness_core::adopt::testing::adopt(root);
+    for args in [
+        &["scan"][..],
+        &["plan"],
+        &["allow", "u-save", "signals", "--yes"],
+    ] {
+        let r = harness(root, args);
+        assert_eq!(r.code, 0, "{args:?}: {}", r.all());
+    }
+    ask(root, "gen-driver");
+    let (stem, _) = question(root, "driver-traces");
+    let driver = DRIVER_C.replace(
+        "int main(void) {\n",
+        "int main(void) {\n  start();\n  printf(\"start\\n%s\", ruharness_signal_record());\n",
+    );
+    assert_ne!(driver, DRIVER_C);
+    answer(
+        &stem,
+        &format!("```c driver.c\n{driver}```\n{END_SENTINEL}\n"),
+    );
+    let r = ask(root, "gen-driver");
+    assert_eq!(r.code, 0, "{}", r.all());
+
+    // The handler reads past a block, which only the checker sees.
+    let logic = format!(
+        "{LOGIC_RS}\npub fn ended() {{\n    sys::exit_program(3)\n}}\n\npub fn start() {{\n    \
+         let _ = sys::set_signal(15, SignalAction::Call(crate::ffi::on_end));\n}}\n"
+    );
+    let ffi = FFI_RS.replace(
+        "    logic::interrupted(signal)\n}\n",
+        "    let block = Box::new([7u8; 32]);\n    let mut copy = [0u8; 64];\n    \
+         let long = core::hint::black_box(40usize);\n    unsafe {\n        \
+         core::ptr::copy_nonoverlapping(\n            core::hint::black_box(block.as_ptr()),\n            \
+         core::hint::black_box(copy.as_mut_ptr()),\n            long,\n        );\n    }\n    \
+         core::hint::black_box(&copy);\n    logic::interrupted(signal)\n}\n\n\
+         pub(crate) extern \"C\" fn on_end(_signal: i32) {\n    logic::ended()\n}\n\n\
+         #[no_mangle]\npub extern \"C\" fn start() {\n    logic::start()\n}\n",
+    );
+    assert_ne!(ffi, FFI_RS);
+    ask(root, "migrate");
+    let (stem, _) = question(root, "traces");
+    answer(
+        &stem,
+        &format!("{}{END_SENTINEL}\n", render_files(&logic, &ffi)),
+    );
+    let r = ask(root, "migrate");
+    assert!(r.stderr.contains("awaiting response"), "{}", r.all());
+    let (asked, user) = question(root, "traces");
+    for words in [
+        "memory was read or written outside its block",
+        "the C itself prints differently with the memory checker on",
+    ] {
+        assert!(user.contains(words), "no {words:?} in:\n{user}");
+    }
+    for _ in 0..2 {
+        let r = ask(root, "migrate");
+        assert!(r.stderr.contains("awaiting response"), "{}", r.all());
+        assert!(
+            !r.all().contains("should not have been asked for"),
+            "{}",
+            r.all()
+        );
+        assert_eq!(question(root, "traces").0, asked);
+    }
+}
+
 /// A piece whose C also starts a program: a yes to signals would not move it,
 /// so the reason is said before the card and nothing is recorded.
 #[test]

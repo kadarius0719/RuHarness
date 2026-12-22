@@ -95,7 +95,7 @@ use crate::providers::{
 use crate::slim::{too_large_refusal, SourceView, DEFAULT_MAX_QUESTION_TOKENS};
 use crate::triage::{encode_slice, is_clean_relative_path};
 use harness_core::attempts::{
-    schema_version_for, AttemptRecord, Turn, ATTEMPT_SCHEMA_NAME, EXTERNAL_KIND,
+    sample_base, schema_version_for, AttemptRecord, Turn, ATTEMPT_SCHEMA_NAME, EXTERNAL_KIND,
 };
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
@@ -1966,6 +1966,7 @@ impl Run<'_> {
                 texts.spec,
             );
             let mut outcome: Option<&'static str> = None;
+            let mut judged_now = false;
             // Only a judged turn stores a verdict; any other kind of turn
             // leaves none for this turn.
             last_verdict = None;
@@ -2016,7 +2017,11 @@ impl Run<'_> {
                         Err(e @ Error::NotJudged { .. }) if self.verifying.is_none() => {
                             // Not a turn: the answer is kept, and judged
                             // again by the next run.
-                            harness_core::not_judged::keep(self.work_dir, &e.to_string())?;
+                            let answer = harness_core::not_judged::Answer {
+                                request: request_key,
+                                response_hash,
+                            };
+                            harness_core::not_judged::keep(self.work_dir, &e.to_string(), answer)?;
                             return Err(e);
                         }
                         judged => judged?,
@@ -2037,6 +2042,7 @@ impl Run<'_> {
                         &mut varied,
                         &mut last_verdict,
                     )?;
+                    judged_now = true;
                     match failure {
                         None => {
                             outcome = Some("green");
@@ -2067,11 +2073,16 @@ impl Run<'_> {
             if outcome.is_none() && index + 1 >= self.max_turns {
                 outcome = Some(exhausted_outcome(&record.turns));
             }
-            if let Some(outcome) = outcome {
-                self.finish(record, outcome)?;
+            match outcome {
+                Some(outcome) => self.finish(record, outcome)?,
+                None => self.store(record)?,
+            }
+            if judged_now {
+                self.settle_kept(record)?;
+            }
+            if outcome.is_some() {
                 return Ok((wrote_candidate, last_verdict));
             }
-            self.store(record)?;
             index += 1;
         }
     }
@@ -2176,24 +2187,54 @@ impl Run<'_> {
         Ok(Some(failure))
     }
 
+    /// The last turn of `record`, a try at the piece's Rust, was judged and
+    /// is stored: an answer kept without a verdict that is this one is kept
+    /// no longer ([`harness_core::not_judged::settle`]). After the record, so
+    /// that a run cut short between the two still finds the answer.
+    fn settle_kept(&self, record: &AttemptRecord) -> Result<(), Error> {
+        let (None, None, Some(turn)) = (
+            self.verifying,
+            self.job.stage.texts().stage,
+            record.turns.last(),
+        ) else {
+            return Ok(());
+        };
+        let answer = harness_core::not_judged::Answer {
+            request: turn.request_key.clone(),
+            response_hash: turn.response_hash.clone(),
+        };
+        harness_core::not_judged::settle(
+            self.job.ledger,
+            &record.unit,
+            self.work_dir,
+            &answer,
+            record.outcome != IN_PROGRESS,
+        )
+    }
+
     /// The answer to the question `key` that an earlier try of the piece
     /// paid for and the judge could say nothing of
     /// ([`harness_core::not_judged`]): used in place of a new call. Only for
     /// a live provider (another reads its answers from the traces anyway),
-    /// at the piece's Rust, and never when a new sample is asked for.
+    /// at the piece's Rust. A new sample of a question another try answered
+    /// is a new call, but one whose own answer waits for a verdict has been
+    /// answered: going on with it (`--retry` again, as `harness run` passes
+    /// it) asks for nothing new.
     fn kept_answer(
         &self,
         record: &AttemptRecord,
         key: &str,
     ) -> Result<Option<harness_core::traits::CompletionResponse>, Error> {
         let params = self.job.params;
-        if !self.provider.live || params.retry || self.job.stage.texts().stage.is_some() {
+        if !self.provider.live || self.job.stage.texts().stage.is_some() {
             return Ok(None);
         }
+        let new_sample = params.retry && sample_base(&record.id) != record.id;
         let kept = harness_core::not_judged::kept(self.job.ledger, &record.unit)?;
         Ok(kept
             .iter()
             .filter(|(r, _)| r.provider == record.provider && r.model == record.model)
+            .filter(|(r, _)| !new_sample || r.id == record.id)
             .find_map(|(r, _)| {
                 let dir = params.traces_dir.join(&r.id);
                 TraceAdapter::load_recorded(&dir, key).ok()
