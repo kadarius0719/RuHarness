@@ -262,12 +262,18 @@ impl JudgedUnder {
         })
     }
 
-    /// What the piece's list keeps of the Rust `files` judged under this.
-    fn listed<'a>(&'a self, files: &'a str) -> harness_core::rust_varied::Of<'a> {
+    /// What the piece's list keeps of the Rust `files` judged under this, its
+    /// runs given `limit_secs`.
+    pub(crate) fn listed<'a>(
+        &'a self,
+        files: &'a str,
+        limit_secs: u64,
+    ) -> harness_core::rust_varied::Of<'a> {
         harness_core::rust_varied::Of {
             files,
             inputs: &self.inputs,
             modules: &self.modules,
+            limit_secs,
         }
     }
 
@@ -410,7 +416,7 @@ impl Varied {
 
     /// The entry of the reply's files that holds for a check under `now`.
     /// One of Rust whose runs were only cut off holds nothing by itself: the
-    /// piece's list says when it was seen a second time.
+    /// piece's list says when it was seen twice in a row.
     fn of(&self, reply: Reply<'_>, now: Option<&JudgedUnder>) -> Option<&VariedTurn> {
         let now = now?;
         (self.turns.iter()).find(|t| t.is_of(reply) && t.holds(now) && !t.only_cut_off())
@@ -536,7 +542,7 @@ fn words_of_a_note(note: &str) -> &str {
 
 /// The judge's words in the `note` of a repair, where they hold against the
 /// files they were said of: not those of Rust whose runs were only cut off,
-/// for the piece's list says when that was seen a second time.
+/// for the piece's list says when that was seen twice in a row.
 fn words_that_hold(note: &str) -> Option<&str> {
     let words = words_of_a_note(note);
     let detail = words.split_once(": ").map_or(words, |(_, detail)| detail);
@@ -609,6 +615,13 @@ fn rust_only_cut_off(evidence: &str) -> bool {
         && failed_check_that(evidence, says_rust_varies_for_certain).is_none()
 }
 
+/// Whether every failed check `evidence` quotes says no more than that: seen
+/// once, nothing certain is wrong with the Rust.
+fn nothing_but_cut_off(evidence: &str) -> bool {
+    let mut quoted = quoted_checks(evidence).peekable();
+    quoted.peek().is_some() && quoted.all(|(_, words)| says_rust_only_cut_off(words))
+}
+
 /// The words of `evidence`, a failure kept because it varied, that say so,
 /// `<check>: <words>`: another check may have failed before that one. The
 /// first failed check's where the evidence quotes none that says it.
@@ -641,31 +654,22 @@ pub(crate) fn failure_found(found: &harness_core::rust_varied::Finding) -> Failu
 pub(crate) fn list_what_varies(
     ledger: &Ledger,
     record: &AttemptRecord,
-    files: &str,
+    of: harness_core::rust_varied::Of<'_>,
     failure: &Failure,
-    under: &JudgedUnder,
 ) -> Result<bool, Error> {
     let saw = failed_check_that(&failure.evidence, says_rust_varies_for_certain)
         .or_else(|| failed_check_that(&failure.evidence, says_rust_varies));
     let Some(saw) = saw else {
         return Ok(true);
     };
-    let of = under.listed(files);
     harness_core::rust_varied::add(ledger, &record.unit, of, saw, Some(&record.id))
 }
 
-/// What the piece's list knows of the Rust `files` of `unit` judged `under`
-/// these inputs ([`harness_core::rust_varied::known`]).
-pub(crate) fn known_to_vary(
-    ledger: &Ledger,
-    unit: &str,
-    files: &str,
-    under: Option<&JudgedUnder>,
-) -> Result<Option<harness_core::rust_varied::Finding>, Error> {
-    let Some(now) = under else {
-        return Ok(None);
-    };
-    harness_core::rust_varied::known(ledger, unit, now.listed(files))
+/// Whether `failure`, of a new answer or a hand edit, says nothing certain of
+/// it: all that is wrong is that runs were cut off, which `holds` says does
+/// not count yet ([`list_what_varies`]). Then what the judge said.
+pub(crate) fn says_nothing_yet(failure: &Failure, holds: bool) -> Option<String> {
+    (!holds && nothing_but_cut_off(&failure.evidence)).then(|| what_varied_in(&failure.evidence))
 }
 
 /// Whether a failed check in `evidence` says that the test program printed
@@ -684,22 +688,23 @@ fn failed_checks(evidence: &str) -> impl Iterator<Item = &str> {
 /// The first failed check in `evidence` whose detail, as far as it is
 /// quoted, answers `says`: its name and its words.
 fn failed_check_that(evidence: &str, says: fn(&str) -> bool) -> Option<(&str, &str)> {
+    quoted_checks(evidence).find(|(_, words)| says(words))
+}
+
+/// The failed checks `evidence` quotes, each by its name and the first line of
+/// its words: what follows that may quote what a program printed.
+fn quoted_checks(evidence: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut lines = evidence.lines();
-    while let Some(line) = lines.next() {
-        let Some(name) = line
+    std::iter::from_fn(move || loop {
+        let name = lines
+            .next()?
             .strip_prefix("check `")
-            .and_then(|l| l.strip_suffix("` failed:"))
-        else {
-            continue;
-        };
-        // Only the check's own first words: what follows may quote what a
-        // program printed.
-        let words = lines.next().and_then(|l| l.strip_prefix("| "));
-        if let Some(words) = words.filter(|w| says(w)) {
-            return Some((name, words));
+            .and_then(|l| l.strip_suffix("` failed:"));
+        if let Some(name) = name {
+            let words = lines.next().and_then(|l| l.strip_prefix("| "));
+            return Some((name, words.unwrap_or_default()));
         }
-    }
-    None
+    })
 }
 
 /// `<check>: <words>` of the failed check in `evidence` that says the test
@@ -932,6 +937,9 @@ pub(crate) struct Job<'a> {
     pub(crate) root: &'a Path,
     /// The target root as the caller gave it (scrubbed too).
     pub(crate) target_root: &'a Path,
+    /// How long the judge gives a run
+    /// ([`harness_core::config::TargetConfig::run_limit_secs`]).
+    pub(crate) run_limit_secs: u64,
     /// The sections every turn shares verbatim.
     pub(crate) pinned: &'a str,
     /// File-set digest of the sources in `pinned`.
@@ -3108,19 +3116,22 @@ impl Run<'_> {
                             judged
                         }),
                     };
+                    // Not a turn: the answer is kept, and judged again by the
+                    // next run; one that answers a later question of the same
+                    // try waits with it.
+                    let keep = |why: &Error| -> Result<(), Error> {
+                        let answer = match self.last_answer_after(index)? {
+                            Some(answer) => answer,
+                            None => harness_core::not_judged::Answer {
+                                request: request_key.clone(),
+                                response_hash: response_hash.clone(),
+                            },
+                        };
+                        harness_core::not_judged::keep(self.work_dir, &why.to_string(), answer)
+                    };
                     let judged = match judged {
                         Err(e @ Error::NotJudged { .. }) if self.verifying.is_none() => {
-                            // Not a turn: the answer is kept, and judged
-                            // again by the next run; one that answers a
-                            // later question of the same try waits with it.
-                            let answer = match self.last_answer_after(index)? {
-                                Some(answer) => answer,
-                                None => harness_core::not_judged::Answer {
-                                    request: request_key,
-                                    response_hash,
-                                },
-                            };
-                            harness_core::not_judged::keep(self.work_dir, &e.to_string(), answer)?;
+                            keep(&e)?;
                             return Err(e);
                         }
                         judged => judged?,
@@ -3174,7 +3185,11 @@ impl Run<'_> {
                         &answered,
                         &mut varied,
                         &mut last_verdict,
-                    )?;
+                    );
+                    if let (Err(e @ Error::CannotMeasure(_)), None) = (&failure, self.verifying) {
+                        keep(e)?;
+                    }
+                    let failure = failure?;
                     judged_now = true;
                     match failure {
                         None => {
@@ -3243,8 +3258,10 @@ impl Run<'_> {
     ///   explained as what it is; so is a test program that printed otherwise
     ///   on another run or in another build, in the words its check has. Any
     ///   other is kept in `varied.seen`, and so is Rust that varies only
-    ///   because runs were cut off: once, that says nothing certain, and
-    ///   when it was seen twice the piece's list says so;
+    ///   because runs were cut off: whether that holds is the list's to say;
+    /// - a new answer whose runs were only cut off, for the first time, is
+    ///   neither: [`Error::CannotMeasure`], and nothing is asked. Not where
+    ///   the question that asks its repair is answered already;
     /// - a test program that varies on the C while a Rust is judged is no
     ///   failure of the Rust: an error naming the test program;
     /// - while verifying, a turn recorded green that varies now is
@@ -3277,10 +3294,17 @@ impl Run<'_> {
         let was_green = was.is_some_and(|was| was.result == "green");
         let of_the_rust = self.job.stage.texts().stage.is_none();
         let ledger = self.job.ledger;
-        let listed = match of_the_rust {
-            true => known_to_vary(ledger, &record.unit, reply.files, under)?,
-            false => None,
+        let of = (under.filter(|_| of_the_rust))
+            .map(|under| under.listed(reply.files, self.job.run_limit_secs));
+        let listed = match of {
+            Some(of) => harness_core::rust_varied::known(ledger, &record.unit, of)?,
+            None => None,
         };
+        // A replay looks, and writes nothing.
+        let of = of.filter(|_| self.provider.kind != REPLAY_KIND);
+        if let (None, Some(of)) = (&failure, of) {
+            harness_core::rust_varied::passed(ledger, &record.unit, of)?;
+        }
         if was_green {
             // The piece's list knows it; or, from before there was one, its
             // repair was asked for because it was seen to vary.
@@ -3374,10 +3398,11 @@ impl Run<'_> {
                 return Ok(Some(failure));
             }
         };
-        let holds = match (of_the_rust, under) {
-            (true, Some(under)) => list_what_varies(ledger, record, reply.files, &failure, under)?,
-            _ => true,
+        let holds = match of {
+            Some(of) => list_what_varies(ledger, record, of, &failure)?,
+            None => !(of_the_rust && rust_only_cut_off(&failure.evidence)),
         };
+        let nothing_yet = says_nothing_yet(&failure, holds);
         // A test program accepted before it was held to what it prints with
         // the memory checker on.
         if was_green && self.job.stage.texts().stage.is_some() {
@@ -3419,13 +3444,13 @@ impl Run<'_> {
             match was {
                 // Runs of it were cut off, for the first time: no repair of
                 // accepted Rust is asked for because of that.
-                Some(was) if was.result == "green" && !holds => {
+                Some(was) if was.result == "green" && nothing_yet.is_some() => {
                     let unit = &self.job.unit.id;
                     return Err(Error::CannotMeasure(
                         harness_core::rust_varied::while_judging_again(unit, &said),
                     ));
                 }
-                Some(was) if was.result == "green" => {
+                Some(was) if was.result == "green" && holds => {
                     return Err(Error::Varies {
                         attempt: record.id.clone(),
                         words: said,
@@ -3459,10 +3484,17 @@ impl Run<'_> {
         let earlier = (varied.turns.iter().rev()).filter(|t| t.is_of(reply));
         for kept in first_seen.into_iter().chain(earlier) {
             let first = as_kept(kept)?;
-            if kept.describes(&failure, under) || answered(&first)? {
+            let describes = nothing_yet.is_none() && kept.describes(&failure, under);
+            if describes || answered(&first)? {
                 asked = Some(first);
                 break;
             }
+        }
+        if let (Some(said), None) = (nothing_yet, &asked) {
+            let unit = &self.job.unit.id;
+            return Err(Error::CannotMeasure(
+                harness_core::rust_varied::while_judging(unit, &said),
+            ));
         }
         // What the piece's list alone knows to hold is kept as any other
         // failure is.

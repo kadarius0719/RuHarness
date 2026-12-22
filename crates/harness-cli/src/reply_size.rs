@@ -83,21 +83,25 @@ pub(crate) struct Setting {
     pub file: String,
 }
 
+/// The project's `harness.toml`, as [`Setting::file`] names it.
+pub(crate) fn config_file(ctx: &TargetContext) -> String {
+    if ctx.tool.is_none() {
+        return CONFIG_FILE.to_string();
+    }
+    let path = ctx.ledger.join(CONFIG_FILE);
+    path.strip_prefix(&ctx.root)
+        .unwrap_or(&path)
+        .display()
+        .to_string()
+}
+
 /// Where `section`'s (`migrate`, `driver`) reply limit is set for `ctx`.
 pub(crate) fn setting(
     ctx: &TargetContext,
     section: &str,
     stage: Option<&MigrateSection>,
 ) -> Setting {
-    let file = if ctx.tool.is_some() {
-        let path = ctx.ledger.join(CONFIG_FILE);
-        path.strip_prefix(&ctx.root)
-            .unwrap_or(&path)
-            .display()
-            .to_string()
-    } else {
-        CONFIG_FILE.to_string()
-    };
+    let file = config_file(ctx);
     let table = if stage.and_then(|m| m.max_tokens).is_some() {
         format!("[llm.{section}]")
     } else {

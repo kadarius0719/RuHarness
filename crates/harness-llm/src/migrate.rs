@@ -1631,6 +1631,7 @@ pub fn run_migration(
         ledger: &ledger,
         root: &root,
         target_root: &target.root,
+        run_limit_secs: target.config.run_limit_secs(),
         pinned: &pinned,
         unit_source,
         driver,
@@ -2029,14 +2030,21 @@ pub fn record_human_attempt(
     };
     // What a check once saw of these files stands, as for a model's reply.
     let files = harness_core::rust_varied::files_digest(edit.logic, edit.ffi);
-    match (&judged.failure, &judged.under) {
-        (Some(failure), Some(under)) => {
-            crate::trajectory::list_what_varies(&ledger, &record, &files, failure, under)?;
+    let of = (judged.under.as_ref()).map(|u| u.listed(&files, target.config.run_limit_secs()));
+    match (&judged.failure, of) {
+        (Some(failure), Some(of)) => {
+            let holds = crate::trajectory::list_what_varies(&ledger, &record, of, failure)?;
+            if let Some(said) = crate::trajectory::says_nothing_yet(failure, holds) {
+                // Not an outcome of the edit either.
+                let _ = remove_path(&work_dir);
+                return Err(Error::CannotMeasure(
+                    harness_core::rust_varied::while_judging_an_edit(&unit.id, &said),
+                ));
+            }
         }
-        (None, under) => {
-            let known =
-                crate::trajectory::known_to_vary(&ledger, &unit.id, &files, under.as_ref())?;
-            if let Some(found) = known {
+        (None, Some(of)) => {
+            harness_core::rust_varied::passed(&ledger, &unit.id, of)?;
+            if let Some(found) = harness_core::rust_varied::known(&ledger, &unit.id, of)? {
                 judged.failure = Some(crate::trajectory::failure_found(&found));
                 if let Some(passed) = judged.verdict.take() {
                     let red = found.stands_against(passed);
@@ -7928,7 +7936,7 @@ int add(int a, int b) { return a + b; }\n";
             let candidate = seed.attempt_dir.join("candidate");
             let held = |verdict| {
                 harness_core::rust_varied::held_to_what_varied(
-                    &ledger, UNIT, &candidate, None, verdict,
+                    &ledger, UNIT, &candidate, None, 120, verdict,
                 )
                 .unwrap()
                 .verdict
@@ -8021,34 +8029,105 @@ int add(int a, int b) { return a + b; }\n";
         verdict(&checks)
     }
 
-    /// Runs that were only cut off say nothing certain once: the check is
-    /// red, the next try with the same files is judged, and only a second
-    /// time does it hold. A run that ended and differs holds at once.
+    /// What the piece's list says of each finding, whether it was seen twice,
+    /// and how many notes of a first time there are.
+    fn listed(fx: &Fx) -> (Vec<bool>, usize) {
+        let ledger = Ledger::new(fx.target.root.clone());
+        let list = std::fs::read_to_string(ledger.rust_found_to_vary_path(UNIT));
+        let marked = (list.unwrap_or_default().lines())
+            .map(|line| line.contains("\"seen_twice\":true"))
+            .collect();
+        let notes = std::fs::read_dir(ledger.rust_not_ended_dir(UNIT));
+        let notes = (notes.into_iter().flatten())
+            .filter(|e| e.as_ref().unwrap().path().is_file())
+            .count();
+        (marked, notes)
+    }
+
+    /// Runs of a new answer that were only cut off say nothing certain once:
+    /// the answer is kept, no repair is asked of a connected model, and the
+    /// same command judges it again. Twice in a row it is red, listed, and
+    /// its repair is asked for.
+    #[test]
+    fn a_new_answer_cut_off_once_is_kept_and_not_repaired() {
+        let fx = fixture("cut-off-new");
+        let mended = reply(emit(LOGIC, &format!("{FFI}\n")));
+        let (provider, asked) = scripted("anthropic", true, vec![good(), mended]);
+        let run = |judge| run_with(&fx, &provider, &oracle(judge), 1, &[]);
+        let err = run(vec![rust_cut_off(&[])]).unwrap_err();
+        assert!(
+            matches!(&err, Error::CannotMeasure(words)
+                if words.contains("The answer is kept, and no repair is asked for")
+                    && words.contains("the same command judges it again")
+                    && words.contains("A second time in a row it counts")),
+            "{err}"
+        );
+        let ledger = Ledger::new(fx.target.root.clone());
+        let kept = harness_core::not_judged::kept(&ledger, UNIT).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].0.turns.is_empty() && kept[0].1.step.is_some());
+        assert_eq!((asked.borrow().len(), listed(&fx)), (1, (vec![], 1)));
+        let done = run(vec![rust_cut_off(&[]), green()]).unwrap();
+        let turns = [("translate", "crash-timeout"), ("repair", "green")];
+        assert_eq!(results(&done.record), turns);
+        assert_eq!((asked.borrow().len(), listed(&fx)), (2, (vec![true], 0)));
+        assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), []);
+
+        // A pass in between, and nothing was ever asked for it. The same of a
+        // new sample, which begins at a first time again.
+        let fx = fixture("cut-off-passed");
+        let (provider, asked) = scripted("anthropic", true, vec![good(), good()]);
+        let run = |judge, retry| run_repairing(&fx, &provider, &oracle(judge), 4096, retry, 1);
+        run(vec![rust_cut_off(&[])], false).unwrap_err();
+        // The kept answer comes before a new sample.
+        let done = run(vec![green()], true).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert_eq!((asked.borrow().len(), listed(&fx)), (1, (vec![], 0)));
+        run(vec![rust_cut_off(&[])], true).unwrap_err();
+        assert_eq!((asked.borrow().len(), listed(&fx)), (2, (vec![], 1)));
+
+        // Something else is wrong with it too: that is asked about at once.
+        let fx = fixture("cut-off-and-wrong");
+        let (provider, asked) = scripted("anthropic", true, vec![good(), good()]);
+        let wrong = rust_cut_off(&[("symbol-set", false, "missing: add")]);
+        let done = run_with(&fx, &provider, &oracle(vec![wrong, green()]), 1, &[]).unwrap();
+        assert_eq!(done.record.turns.len(), 2);
+        assert_eq!((asked.borrow().len(), listed(&fx)), (2, (vec![], 0)));
+    }
+
+    /// Rust whose runs were only cut off is held to it once that was seen
+    /// twice in a row, by every later try, while a run is given no more time.
+    /// A run that ended and differs holds at once.
     #[test]
     fn rust_only_cut_off_holds_once_it_was_seen_twice() {
-        let fx = fixture("cut-off-once");
-        let ledger = Ledger::new(fx.target.root.clone());
-        let list = || -> Vec<bool> {
-            (std::fs::read_to_string(ledger.rust_found_to_vary_path(UNIT)).unwrap_or_default())
-                .lines()
-                .map(|line| line.contains("\"seen_twice\":true"))
-                .collect()
-        };
+        let mut fx = fixture("cut-off-twice");
         let ask = |fx: &Fx, judge, size| {
             let (provider, _) = scripted("anthropic", true, vec![good()]);
-            let done = run_repairing(fx, &provider, &oracle(vec![judge]), size, true, 0).unwrap();
-            done.record.outcome
+            run_repairing(fx, &provider, &oracle(vec![judge]), size, true, 0)
+                .map(|done| done.record.outcome)
         };
-        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096), "red");
-        assert_eq!(list(), [false]);
-        assert_eq!(ask(&fx, green(), 4096), "green");
-        assert_eq!(ask(&fx, green(), 2048), "green");
-        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096), "red");
-        assert_eq!(list(), [false, true]);
-        assert_eq!(ask(&fx, green(), 4096), "red");
-        assert_eq!(ask(&fx, green(), 1024), "red");
-        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096), "red");
-        assert_eq!(list(), [false, true]);
+        let is = |outcome: &str| Some(outcome.to_string());
+        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096).ok(), None);
+        assert_eq!(ask(&fx, green(), 4096).ok(), is("green"));
+        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096).ok(), None);
+        assert_eq!(listed(&fx), (vec![], 1), "a pass in between");
+        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096).ok(), is("red"));
+        assert_eq!(listed(&fx), (vec![true], 0));
+        assert_eq!(ask(&fx, green(), 4096).ok(), is("red"));
+        assert_eq!(ask(&fx, green(), 1024).ok(), is("red"));
+        // The default is 120 seconds.
+        let mut limit = |secs: i64| {
+            let oracle = &mut fx.target.config.oracle;
+            oracle.insert("timeout_secs".into(), secs.into());
+        };
+        limit(121);
+        assert_eq!(ask(&fx, green(), 4096).ok(), is("green"));
+        let mut limit = |secs: i64| {
+            let oracle = &mut fx.target.config.oracle;
+            oracle.insert("timeout_secs".into(), secs.into());
+        };
+        limit(119);
+        assert_eq!(ask(&fx, green(), 4096).ok(), is("red"));
 
         // What another check saw on runs that ended holds at once.
         let fx = fixture("cut-off-beside");
@@ -8058,32 +8137,90 @@ int add(int a, int b) { return a + b; }\n";
             harness_core::verdict::RUST_VARIES_LEAD_IN
         );
         let judge = rust_cut_off(&[("sanitizers-rust", false, &certain)]);
-        assert_eq!(ask(&fx, judge, 4096), "red");
+        assert_eq!(ask(&fx, judge, 4096).ok(), is("red"));
         let list = std::fs::read_to_string(ledger.rust_found_to_vary_path(UNIT)).unwrap();
         assert!(
             list.lines().count() == 1 && list.contains("\"check\":\"sanitizers-rust\""),
             "{list}"
         );
-        assert_eq!(ask(&fx, green(), 4096), "red");
+        assert_eq!(ask(&fx, green(), 4096).ok(), is("red"));
+    }
+
+    /// A hand edit whose runs were only cut off is not recorded the first
+    /// time, so that the same command can judge it again; a pass takes the
+    /// first time away, and twice in a row it is recorded, red.
+    #[test]
+    fn a_hand_edit_cut_off_once_is_judged_again() {
+        let fx = fixture("cut-off-edit");
+        let edit = |ffi: &str, judge| {
+            let edit = HumanEdit {
+                logic: LOGIC,
+                ffi,
+                note: None,
+                recorded_without_cmem: false,
+                recorded_without_sys: false,
+                layout_rs: None,
+                in_build: None,
+            };
+            let judge = oracle(vec![judge]);
+            record_human_attempt(&judge, &fx.target, &fx.facts, &fx.plan, fx.unit(), &edit)
+        };
+        let err = edit(FFI, rust_cut_off(&[])).unwrap_err();
+        assert!(
+            matches!(&err, Error::CannotMeasure(words) if words.contains("nothing was recorded")),
+            "{err}"
+        );
+        assert_eq!(listed(&fx), (vec![], 1));
+        assert_eq!(edit(FFI, green()).unwrap().record.outcome, "green");
+        assert_eq!(listed(&fx), (vec![], 0));
+        let other = format!("{FFI}\n");
+        edit(&other, rust_cut_off(&[])).unwrap_err();
+        let red = edit(&other, rust_cut_off(&[])).unwrap();
+        assert_eq!(red.record.outcome, "red");
+        assert_eq!(listed(&fx), (vec![true], 0));
+    }
+
+    /// A replay (`bench check --replay`) judges what is recorded and adds
+    /// nothing to it: no finding, no note, and none is moved away.
+    #[test]
+    fn a_replay_writes_nothing_of_what_it_sees_vary() {
+        let fx = fixture("replay-writes-nothing");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let done = run_with(&fx, &external, &oracle(vec![green()]), 0, &[]).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        let before = snapshot(&fx.unit_dir());
+        let replay = |v| run_with(&fx, &replay_provider(&fx), &oracle(vec![v]), 0, &[]);
+        assert!(matches!(replay(rust_varies()), Err(Error::Varies { .. })));
+        assert!(replay(rust_cut_off(&[])).is_err());
+        assert_eq!(snapshot(&fx.unit_dir()), before);
+        run_with(&fx, &external, &oracle(vec![rust_cut_off(&[])]), 0, &[]).unwrap_err();
+        assert_eq!(listed(&fx), (vec![], 1));
+        let before = snapshot(&fx.unit_dir());
+        assert!(replay(rust_cut_off(&[])).is_err());
+        assert_eq!(replay(green()).unwrap().record, done.record);
+        assert_eq!(snapshot(&fx.unit_dir()), before);
     }
 
     /// A finished green try whose runs are cut off when it is judged again:
-    /// the first time no repair is due, and it is judged again; the second
-    /// time it is one that varies. And a red turn that was cut off stays the
-    /// turn it was when its try is judged again.
+    /// the first time no repair is due, and it is judged again; twice in a row
+    /// it is one that varies. And a red turn that was cut off stays the turn it
+    /// was when its try is judged again.
     #[test]
     fn a_finished_try_cut_off_once_is_judged_again() {
         let fx = fixture("cut-off-finished");
         let (external, _) = handoff(&fx, vec![good()]);
         let run = |verdict| run_with(&fx, &external, &oracle(vec![verdict]), 0, &[]);
         assert_eq!(run(green()).unwrap().record.outcome, "green");
-        let err = run(rust_cut_off(&[])).unwrap_err();
-        assert!(
-            matches!(&err, Error::CannotMeasure(words)
-                if words.contains("The same command judges it again")),
-            "{err}"
-        );
-        assert_eq!(run(green()).unwrap().record.outcome, "green");
+        for _ in 0..2 {
+            let err = run(rust_cut_off(&[])).unwrap_err();
+            assert!(
+                matches!(&err, Error::CannotMeasure(words)
+                    if words.contains("The same command judges it again")),
+                "{err}"
+            );
+            assert_eq!(run(green()).unwrap().record.outcome, "green");
+        }
+        run(rust_cut_off(&[])).unwrap_err();
         let err = run(rust_cut_off(&[])).unwrap_err();
         assert!(matches!(err, Error::Varies { .. }), "{err}");
         let err = run(green()).unwrap_err();
@@ -8105,6 +8242,8 @@ int add(int a, int b) { return a + b; }\n";
         let (fx, external) = answered_once("cut-off-repaired");
         let run = |verdicts| run_with(&fx, &external, &oracle(verdicts), 1, &[]);
         run(vec![rust_cut_off(&[])]).unwrap_err();
+        assert!(unanswered_keys(&fx.traces).is_empty(), "nothing is asked");
+        run(vec![rust_cut_off(&[])]).unwrap_err();
         answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
         let done = run(vec![rust_cut_off(&[]), green()]).unwrap();
         let turns = [("translate", "crash-timeout"), ("repair", "green")];
@@ -8116,6 +8255,7 @@ int add(int a, int b) { return a + b; }\n";
         // Replayed on a better day, a red try is what it was.
         let fx = fixture("cut-off-replayed");
         let (provider, _) = handoff(&fx, vec![good()]);
+        run_with(&fx, &provider, &oracle(vec![rust_cut_off(&[])]), 0, &[]).unwrap_err();
         let red = run_with(&fx, &provider, &oracle(vec![rust_cut_off(&[])]), 0, &[]).unwrap();
         assert_eq!(red.record.outcome, "red");
         let replayed = run_with(&fx, &replay_provider(&fx), &oracle(vec![green()]), 0, &[]);

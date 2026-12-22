@@ -16,7 +16,7 @@
 
 use crate::sandbox;
 use harness_core::error::Error;
-use harness_core::verdict::SPAWNING;
+use harness_core::verdict::{SPAWNING, WAITING_FOR};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -181,7 +181,7 @@ pub(crate) fn missing_toolchain(stderr: &[u8]) -> Option<String> {
 }
 
 /// Default `[oracle] timeout_secs`.
-pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = 120;
+pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = harness_core::config::DEFAULT_RUN_LIMIT_SECS;
 
 /// Default cap on captured bytes per stream (the M0 driver prints ~180KB).
 pub(crate) const DEFAULT_MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -1173,7 +1173,7 @@ fn run_with_timeout_to(
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(Error::Invariant(format!("waiting for `{shown}`: {e}")));
+                return Err(Error::Invariant(format!("{WAITING_FOR}{shown}`: {e}")));
             }
         }
         let overflowed = overflow.load(Ordering::SeqCst);
@@ -2143,7 +2143,10 @@ mod tests {
             ending: String::new(),
             by_line: true,
         };
-        for cut_off in [&failure, &slow] {
+        // As this module says it when the end of a run cannot be waited for.
+        let unknown = Error::Invariant(format!("{WAITING_FOR}drv`: no child"));
+        let unknown = RunFailure::NotStarted(unknown.to_string());
+        for cut_off in [&failure, &slow, &unknown] {
             assert!(said(&format!("candidate run failed: {cut_off}")));
             assert!(said(&format!("C-side run failed: {cut_off}")));
         }

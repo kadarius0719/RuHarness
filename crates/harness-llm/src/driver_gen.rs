@@ -803,6 +803,7 @@ pub fn run_driver_generation_checked(
         ledger: &ledger,
         root: &root,
         target_root: &target.root,
+        run_limit_secs: target.config.run_limit_secs(),
         pinned: &pinned,
         unit_source,
         driver: String::new(),

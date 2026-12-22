@@ -100,6 +100,9 @@ pub const TEST_VARIES_LEAD_IN: &str =
 /// `exec`), after what each check says before them.
 pub const SPAWNING: &str = "spawning `";
 
+/// How they begin when it was started and its end could not be waited for.
+pub const WAITING_FOR: &str = "waiting for `";
+
 /// How [`RUST_VARIES_LEAD_IN`]'s words go on to the one run they quote
 /// (harness-oracle's `repeat`): one that was not merely cut off, where there
 /// is one.
@@ -150,7 +153,8 @@ fn run_was_cut_off(run: &str) -> bool {
     }
     let end = (PLAIN.iter().find_map(|side| run.strip_prefix(side)))
         .or_else(|| run.strip_prefix("the run with the memory checker on "));
-    end.is_some_and(|end| end.starts_with("timed out after ") || end.starts_with(SPAWNING))
+    let began = ["timed out after ", SPAWNING, WAITING_FOR];
+    end.is_some_and(|end| began.iter().any(|words| end.starts_with(words)))
 }
 
 /// Whether a check's `detail` says that the Rust's result varies
@@ -448,7 +452,7 @@ impl Verdict {
     /// Rust, another test program, other pieces beside it or another way of
     /// checking clears it. Runs that were only cut off are not held against
     /// either: a busy machine does it too ([`says_only_cut_off`]), and the
-    /// piece's own lists say when they were seen a second time. Every other
+    /// piece's own lists say when that was seen twice in a row. Every other
     /// verdict comes back as it is.
     pub fn keeping_what_varied(self, earlier: &Verdict) -> Verdict {
         let (now, then) = (&self.inputs, &earlier.inputs);

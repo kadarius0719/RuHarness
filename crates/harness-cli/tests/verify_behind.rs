@@ -167,7 +167,7 @@ fn two_pieces(tag: &str) -> common::Scratch {
     // and the command says that.
     assert!(
         r.stdout
-            .contains("verify: u-util's Rust has no src/logic.rs and src/ffi.rs"),
+            .contains("verify: u-util's Rust is not in the two files the harness writes"),
         "{}",
         r.stdout
     );

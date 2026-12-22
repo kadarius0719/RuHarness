@@ -23,12 +23,13 @@ use std::path::{Path, PathBuf};
 const MARKER_PREFIX: &str = ".promote-";
 
 /// How a promotion ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Promotion {
     /// Verified in place; the unit is `verified`.
     Verified,
-    /// The in-place verdict was red; everything was rolled back.
-    RolledBack,
+    /// The in-place verdict was red; everything was rolled back. With what to
+    /// do when that was for runs cut off for the first time.
+    RolledBack(Option<String>),
 }
 
 /// The preconditions `migrate` establishes before running a unit and
@@ -466,6 +467,7 @@ pub(crate) fn promote_attempt(
     let earlier = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
     // The judge again, the Rust now in its place: its time said in its own
     // line, as the first check's is (at a terminal only).
+    let mut cut_off_once = false;
     let in_place = oracle
         .verify_timed(ctx, unit, features)
         .map(|(verdict, times)| {
@@ -487,6 +489,7 @@ pub(crate) fn promote_attempt(
                 &unit.id,
                 &p.crate_dir,
                 id,
+                ctx.config.run_limit_secs(),
                 verdict,
             )
         })
@@ -494,6 +497,7 @@ pub(crate) fn promote_attempt(
             if let Some(words) = &held.not_asked {
                 out(format!("promote: {words}"));
             }
+            cut_off_once = held.cut_off_once;
             held.verdict
         });
     // And, from before there was a list of that, what a check of the try, of
@@ -564,7 +568,11 @@ pub(crate) fn promote_attempt(
                 .into());
             }
             other?; // a harness error surfaces as such; a red verdict falls through
-            return Ok(Promotion::RolledBack);
+                    // `promote` in either command: it asks no model.
+            let again = crate::hint(ctx, &format!("promote {} {}", unit.id, record.id));
+            return Ok(Promotion::RolledBack(cut_off_once.then(|| {
+                harness_core::rust_varied::while_putting_in_place(&again)
+            })));
         }
     };
     finish(ledger, unit, &verdict, record, &p)?;
@@ -680,10 +688,13 @@ pub(crate) fn cmd_promote(
             );
             Ok(0)
         }
-        Promotion::RolledBack => {
+        Promotion::RolledBack(again) => {
             out(format!(
                 "promote: {unit_id} attempt {attempt_id} did not verify in place — rolled back"
             ));
+            if let Some(words) = again {
+                out(format!("promote: {words}"));
+            }
             Ok(EXIT_ORACLE_RED)
         }
     }

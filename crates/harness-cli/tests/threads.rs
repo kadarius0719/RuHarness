@@ -1175,14 +1175,11 @@ fn rust_on_the_list_and_its_repair_are_repaired_with_one_question() {
     }
 }
 
-/// Accepted Rust one run of which does not end while others match the C: a
-/// busy machine does that too. The check is red that time, and says to check
-/// again; no repair is asked for, and a pass counts. The second time on the
-/// same files it is what it says, for good.
-#[test]
-fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
-    // The C opens a file, so that its Rust may: a pipe that is there only
-    // while the machine is busy.
+/// A project whose runs may take [`TIME_LIMIT`] with a question for the Rust of
+/// `u-work` out, a Rust for it that waits at a pipe while the machine is busy,
+/// and the file that pipe is beside ([`one_run_ends`]).
+fn rust_that_can_be_busy(tag: &str) -> (TempDir, PathBuf, String) {
+    // The C opens a file, so that its Rust may.
     let c = WORK_C.replace(
         "#include <time.h>\n",
         "#include <time.h>\n#include <stdio.h>\n",
@@ -1191,13 +1188,9 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
         "  given = n;\n",
         "  given = n;\n  FILE* f = fopen(\"/nonexistent/f\", \"r\");\n  if (f) fclose(f);\n",
     );
-    let tmp = with_a_test_program_of("cli-threads-rust-busy", &c);
-    let root = tmp.path();
-    let unit = root.join("migration/units/u-work");
-    let toml = root.join("harness.toml");
-    let text = std::fs::read_to_string(&toml).unwrap();
-    common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
-    let busy = std::env::temp_dir().join(format!("ruharness-rust-busy-{}", std::process::id()));
+    let tmp = with_a_test_program_of(tag, &c);
+    run_limit(tmp.path(), TIME_LIMIT);
+    let busy = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
     let logic = LOGIC.replace(
         "pub fn sum(n: i32) -> Option<i32> {\n",
         &format!(
@@ -1210,56 +1203,141 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
             turn(&busy).display().to_string()
         ),
     );
-    let r = ask(root, &["migrate", "u-work"]);
+    let r = ask(tmp.path(), &["migrate", "u-work"]);
     assert!(r.said.contains("awaiting response"), "{}", r.said);
+    (tmp, busy, logic)
+}
+
+/// Give a run `secs` seconds.
+fn run_limit(root: &Path, secs: u32) {
+    let toml = root.join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let text = text.split("timeout_secs").next().unwrap();
+    common::write(&toml, &format!("{text}timeout_secs = {secs}\n"));
+}
+
+/// Of each finding in the list of the piece's Rust, whether it was seen twice.
+fn marked(root: &Path) -> Vec<bool> {
+    let list = root.join("migration/units/u-work/rust-found-to-vary.jsonl");
+    (std::fs::read_to_string(list).unwrap_or_default().lines())
+        .map(|line| line.contains("\"seen_twice\":true"))
+        .collect()
+}
+
+/// Accepted Rust one run of which does not end while others match the C: a
+/// busy machine does that too. The check is red that time, and says to check
+/// again; no repair is asked for, and a pass takes it away. Twice in a row it
+/// is what it says, for good, unless a run is given longer.
+#[test]
+fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
+    let (tmp, busy, logic) = rust_that_can_be_busy("cli-threads-rust-busy");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
     answer_rust(&question(&unit.join("traces")).0, &logic);
     let r = ask(root, &["migrate", "u-work"]);
     assert_eq!(r.code, 0, "{}", r.said);
 
     let verify = || harness(root, &["verify", "u-work", "--target", "."]);
-    let marked = || -> Vec<bool> {
-        (std::fs::read_to_string(unit.join("rust-found-to-vary.jsonl")).unwrap_or_default())
-            .lines()
-            .map(|line| line.contains("\"seen_twice\":true"))
-            .collect()
-    };
     let asks = "asks for a repair of the Rust, told what varied";
-    one_run_ends(&busy);
-    let r = verify();
-    calm(&busy);
-    assert_eq!(r.code, 10, "{}", r.said);
-    assert!(
-        r.said.contains("candidate run failed: timed out after")
-            && r.said.contains("`harness verify u-work` checks it again")
-            && !r.said.contains(asks),
-        "{}",
+    let cut_off = || {
+        one_run_ends(&busy);
+        let r = verify();
+        calm(&busy);
+        assert_eq!(r.code, 10, "{}", r.said);
         r.said
-    );
-    assert_eq!(marked(), [false]);
-    // No model is asked for it either.
+    };
+    // Twice, with a pass in between: each is a first time.
+    for _ in 0..2 {
+        let said = cut_off();
+        assert!(
+            said.contains("candidate run failed: timed out after")
+                && said.contains("checks it again, best when the machine has little else to do")
+                && !said.contains(asks),
+            "{said}"
+        );
+        assert!(marked(root).is_empty());
+        let r = verify();
+        assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
+    }
+    cut_off();
+    // No model is asked for it either, and that check passes too.
     let r = ask(root, &["migrate", "u-work"]);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(!r.said.contains("awaiting"), "{}", r.said);
-    let r = verify();
-    assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
 
-    one_run_ends(&busy);
-    let r = verify();
-    calm(&busy);
-    assert!(r.code == 10 && r.said.contains(asks), "{}", r.said);
-    assert_eq!(marked(), [false, true]);
+    cut_off();
+    let said = cut_off();
+    assert!(
+        said.contains(asks) && said.contains("twice in a row") && said.contains("`timeout_secs`"),
+        "{said}"
+    );
+    assert_eq!(marked(root), [true]);
     let r = verify();
     assert!(
-        r.code == 10 && r.said.contains("stays red until") && r.said.contains(asks),
+        r.code == 10 && r.said.contains("or a run is given longer") && r.said.contains(asks),
         "{}",
         r.said
     );
+    run_limit(root, TIME_LIMIT + 1);
+    let r = verify();
+    assert_eq!(r.code, 0, "{}", r.said);
+    run_limit(root, TIME_LIMIT);
+    assert_eq!(verify().code, 10);
     let r = ask(root, &["migrate", "u-work"]);
     assert!(
         r.said.contains("so a repair is asked for") && r.said.contains("awaiting response"),
         "{}",
         r.said
     );
+}
+
+/// The same of a new answer: a run says the piece is not moved, keeps the
+/// answer and asks nothing. And of a green try that is put in its place: it is
+/// rolled back, and the command that tries again asks no model.
+#[test]
+fn a_new_answer_or_a_try_put_in_place_that_is_cut_off_once_is_tried_again() {
+    let (tmp, busy, logic) = rust_that_can_be_busy("cli-threads-new-busy");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    answer_rust(&question(&unit.join("traces")).0, &logic);
+    one_run_ends(&busy);
+    let r = ask(root, &["run"]);
+    calm(&busy);
+    assert!(
+        r.said
+            .contains("not moved — the Rust of `u-work` could not be judged yet")
+            && r.said.contains("no repair is asked for")
+            && !r.said.contains("awaiting"),
+        "{}",
+        r.said
+    );
+    let r = harness(root, &["state", "status", "--target", "."]);
+    assert!(r.said.contains("is kept, not judged yet"), "{}", r.said);
+    let r = ask(root, &["migrate", "u-work", "--no-promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+
+    let tries = std::fs::read_dir(unit.join("attempts")).unwrap();
+    let tries: Vec<String> = tries
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let [id] = tries.as_slice() else {
+        panic!("one try: {tries:?}")
+    };
+    let promote = || harness(root, &["promote", "u-work", id, "--target", "."]);
+    one_run_ends(&busy);
+    let r = promote();
+    calm(&busy);
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains("rolled back")
+            && r.said.contains(&format!("harness promote u-work {id}"))
+            && r.said.contains("puts it in place and checks it again"),
+        "{}",
+        r.said
+    );
+    let r = promote();
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(marked(root).is_empty());
 }
 
 /// A text a model hands over that does not end is the model's to mend: a

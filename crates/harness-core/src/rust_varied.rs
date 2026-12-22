@@ -6,24 +6,27 @@
 //! answered, its question asked in other words since.
 //!
 //! One kind says nothing certain the first time: runs that did not end in
-//! time, or could not be started, which a busy machine does too. Such a
-//! finding is written down and holds nothing; seen a second time, it is
-//! written down once more, marked, and holds like every other
-//! ([`Finding::holds`]).
+//! time, or could not be started, which a busy machine does too. The first
+//! time is a note beside the list, `units/<piece>/rust-not-ended/<key>.json`,
+//! one for each Rust and what it was judged with, and holds nothing. A check
+//! of the same that passes moves it away ([`passed`]); a second time in a row
+//! goes on the list, marked, and holds while runs are given no more time than
+//! they had then ([`Finding::limit_secs`]).
 //!
 //! `units/<piece>/rust-found-to-vary.jsonl` is only ever added to, at the
-//! moment a check sees it. [`known`] is the one place that asks it, and
-//! everything that may accept Rust asks that. A project an earlier harness
-//! made has no such file: there the tries' own records are all that is known.
+//! moment a check sees it, so what is in it holds. [`known`] is the one place
+//! that asks it, and everything that may accept Rust asks that. A project an
+//! earlier harness made has no such file: there the tries' own records are all
+//! that is known.
 
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::verdict::{
-    says_only_cut_off, says_rust_varies, says_rust_varies_for_certain, Check, Verdict,
-    VerdictInputs,
+    says_only_cut_off, says_rust_only_cut_off, says_rust_varies, says_rust_varies_for_certain,
+    Check, Verdict, VerdictInputs,
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The largest file read or written.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -32,7 +35,8 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// their path in its crate; the harness writes every other.
 const FILES: [&str; 2] = ["src/logic.rs", "src/ffi.rs"];
 
-/// One line of the file: what was seen, of which Rust, judged with what.
+/// One line of the file, and what a note holds: what was seen, of which Rust,
+/// judged with what.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
@@ -52,10 +56,16 @@ pub struct Finding {
     pub check: String,
     /// What it said.
     pub detail: String,
-    /// It was seen in two checks of these files. Asked of one that came from
-    /// runs cut off alone ([`says_only_cut_off`]), which once proves nothing.
+    /// It was seen in two checks of these files in a row. Asked of one that
+    /// came from runs cut off alone ([`says_only_cut_off`]), which once proves
+    /// nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seen_twice: bool,
+    /// How long a run was given then, in seconds; only of one that came from
+    /// runs cut off alone. With more time the same Rust may end well, so it
+    /// says nothing under a longer limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_secs: Option<u64>,
     /// The day, `YYYY-MM-DD` (UTC).
     pub on: String,
     /// The try whose files they were, where the check knew it.
@@ -72,6 +82,10 @@ pub struct Of<'a> {
     pub inputs: &'a str,
     /// [`Finding::modules`].
     pub modules: &'a str,
+    /// How long a run of it is given now
+    /// ([`crate::config::TargetConfig::run_limit_secs`]). No part of which
+    /// Rust it is: it decides what runs that were cut off say of it.
+    pub limit_secs: u64,
 }
 
 /// The digest of the modules the harness itself wrote into the crate in
@@ -112,11 +126,17 @@ fn digest_of_crate(dir: &Path) -> Option<String> {
 }
 
 impl Finding {
-    /// It holds against the files it was made on. One made of runs that did
-    /// not end or could not be started holds once it was seen twice: until
-    /// then a busy machine may be all there was to it.
-    pub fn holds(&self) -> bool {
-        self.seen_twice || !says_only_cut_off(&self.detail)
+    /// It holds where runs are given `limit_secs`. One made of runs that did
+    /// not end or could not be started holds once it was seen twice (until
+    /// then a busy machine may be all there was to it), and not once they are
+    /// given longer.
+    fn holds(&self, limit_secs: u64) -> bool {
+        !says_only_cut_off(&self.detail) || self.seen_twice && self.counts_under(limit_secs)
+    }
+
+    /// Runs are given no more time than when it was seen.
+    fn counts_under(&self, limit_secs: u64) -> bool {
+        self.limit_secs.is_none_or(|then| limit_secs <= then)
     }
 
     /// Whether `of` is not accepted for it: one that names no module of the
@@ -126,7 +146,7 @@ impl Finding {
             true => "",
             false => of.modules,
         };
-        self.is_of(Of { modules, ..of })
+        self.is_of(Of { modules, ..of }) && self.holds(of.limit_secs)
     }
 
     fn is_of(&self, of: Of<'_>) -> bool {
@@ -153,21 +173,22 @@ impl Finding {
     }
 }
 
-/// What was seen to vary of the Rust `of` of `unit`, and holds
-/// ([`Finding::holds`]). A list that cannot be read is an error: a finding is
-/// never dropped in silence.
+/// What was seen to vary of the Rust `of` of `unit`, and holds. A list that
+/// cannot be read is an error: a finding is never dropped in silence.
 pub fn known(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<Option<Finding>, Error> {
     let (_, found) = read(&ledger.rust_found_to_vary_path(unit))?;
-    Ok((found.into_iter()).find(|f| f.holds() && f.holds_for(of)))
+    Ok((found.into_iter()).find(|f| f.holds_for(of)))
 }
 
-/// [`known`] of the Rust in the crate `dir`, judged with `inputs`; nothing
-/// when the crate does not hold the two files it is known by.
+/// [`known`] of the Rust in the crate `dir`, judged with `inputs`, its runs
+/// given `limit_secs`; nothing when the crate does not hold the two files it
+/// is known by.
 pub fn known_of_crate(
     ledger: &Ledger,
     unit: &str,
     dir: &Path,
     inputs: &VerdictInputs,
+    limit_secs: u64,
 ) -> Result<Option<Finding>, Error> {
     let Some(files) = digest_of_crate(dir) else {
         return Ok(None);
@@ -176,15 +197,16 @@ pub fn known_of_crate(
         files: &files,
         inputs: &inputs.judged_by(),
         modules: &modules_digest(dir)?,
+        limit_secs,
     };
     known(ledger, unit, of)
 }
 
 /// Add that `check` (its name and its words) saw the Rust `of` of `unit`
 /// vary; nothing when the list holds that against it already. One made of runs
-/// that were only cut off is added twice, the second time marked
-/// ([`Finding::seen_twice`]). The answer is whether what was seen holds now.
-/// The caller holds the writer lock.
+/// that were only cut off is a note the first time, and is added, marked
+/// ([`Finding::seen_twice`]), when the note of the check before is there. The
+/// answer is whether what was seen holds now. The caller holds the writer lock.
 pub fn add(
     ledger: &Ledger,
     unit: &str,
@@ -194,25 +216,34 @@ pub fn add(
 ) -> Result<bool, Error> {
     let path = ledger.rust_found_to_vary_path(unit);
     let (mut text, found) = read(&path)?;
-    if found.iter().any(|f| f.is_of(of) && f.holds()) {
+    if (found.iter()).any(|f| f.is_of(of) && f.holds(of.limit_secs)) {
         return Ok(true);
     }
-    let seen_twice = says_only_cut_off(detail) && found.iter().any(|f| f.is_of(of) && !f.holds());
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
+    let cut_off = says_only_cut_off(detail);
+    let note = note_path(ledger, unit, of);
     let new = Finding {
         files: of.files.to_string(),
         inputs: of.inputs.to_string(),
         modules: of.modules.to_string(),
         check: check.to_string(),
         detail: detail.to_string(),
-        seen_twice,
+        seen_twice: cut_off && seen_before(&note, of),
+        limit_secs: cut_off.then_some(of.limit_secs),
         on: crate::ledger::now_utc().chars().take(10).collect(),
         attempt: attempt.map(str::to_string),
     };
     let line = serde_json::to_string(&new)
         .map_err(|e| Error::Invariant(format!("serialize what a check saw vary: {e}")))?;
+    if cut_off && !new.seen_twice {
+        if let Some(dir) = note.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        }
+        crate::ledger::write_atomic(&note, format!("{line}\n").as_bytes())?;
+        return Ok(false);
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
     text.push_str(&line);
     text.push('\n');
     if text.len() as u64 > MAX_BYTES {
@@ -222,19 +253,82 @@ pub fn add(
         )));
     }
     crate::ledger::write_atomic(&path, text.as_bytes())?;
-    Ok(new.holds())
+    crate::not_judged::move_away(&note)?;
+    Ok(true)
 }
+
+/// The judge passed the Rust `of` of `unit` in every check: runs of it that
+/// were cut off in the check before no longer count as a first time. Their
+/// note moves to the `withdrawn/` beside it. The caller holds the writer lock.
+pub fn passed(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<(), Error> {
+    crate::not_judged::move_away(&note_path(ledger, unit, of))
+}
+
+/// The note that runs of the Rust `of` were cut off in its last check.
+fn note_path(ledger: &Ledger, unit: &str, of: Of<'_>) -> PathBuf {
+    // Strings: nothing here can fail to serialize.
+    let of = serde_json::to_vec(&[of.files, of.inputs, of.modules]).unwrap_or_default();
+    let digest = crate::hash::bytes_hash(&of);
+    let key: String = (digest.chars().skip_while(|c| *c != ':').skip(1))
+        .take(16)
+        .collect();
+    (ledger.rust_not_ended_dir(unit)).join(format!("{key}.json"))
+}
+
+/// Whether the note at `path` says it of `of`, under no shorter a limit. One
+/// that cannot be read is none.
+fn seen_before(path: &Path, of: Of<'_>) -> bool {
+    let note = crate::ledger::read_regular(path, MAX_BYTES).ok();
+    note.and_then(|bytes| serde_json::from_slice::<Finding>(&bytes).ok())
+        .is_some_and(|note| note.is_of(of) && note.counts_under(of.limit_secs))
+}
+
+/// What runs of the Rust that were only cut off say, for the first time.
+const CUT_OFF_ONCE: &str =
+    "a run of its test program with this Rust did not end in time or could not be started, and \
+     nothing else was wrong with it. A busy machine does that too, so it says nothing certain";
+const WHEN_CALM: &str = "best when the machine has little else to do";
+const IF_IT_NEEDS_LONGER: &str =
+    "if it only needs longer, raise `timeout_secs` under [oracle] in harness.toml first";
 
 /// The refusal to judge a finished green try at the Rust of `unit` again, when
 /// runs of it were only cut off this time, as `said`: nothing is said against
 /// it yet, and nothing was changed.
 pub fn while_judging_again(unit: &str, said: &str) -> String {
     format!(
-        "the Rust of `{unit}` could not be judged again: a run of its test program with this Rust \
-         did not end in time or could not be started, where the others matched the C. A busy \
-         machine does that too, so it says nothing certain, and the attempt was left as it was. \
-         The same command judges it again, best when the machine has little else to do; a second \
-         time on the same files, it counts. The judge said: {said}"
+        "the Rust of `{unit}` could not be judged again: {CUT_OFF_ONCE}, and the attempt was left \
+         as it was. The same command judges it again, {WHEN_CALM}; a second time in a row, it \
+         counts, so {IF_IT_NEEDS_LONGER}. The judge said: {said}"
+    )
+}
+
+/// The refusal to go on with a new answer, the Rust of `unit`, when runs of it
+/// were only cut off, as `said`: the answer is kept, and no repair is asked
+/// for.
+pub fn while_judging(unit: &str, said: &str) -> String {
+    format!(
+        "the Rust of `{unit}` could not be judged yet: {CUT_OFF_ONCE}. The answer is kept, and no \
+         repair is asked for: the same command judges it again, {WHEN_CALM}. A second time in a \
+         row it counts, and a repair is asked for: {IF_IT_NEEDS_LONGER}. The judge said: {said}"
+    )
+}
+
+/// The refusal to record a hand edit of the Rust of `unit` when runs of it were
+/// only cut off, as `said`.
+pub fn while_judging_an_edit(unit: &str, said: &str) -> String {
+    format!(
+        "the edit of `{unit}` could not be judged yet: {CUT_OFF_ONCE}, and nothing was recorded. \
+         The same command judges it again, {WHEN_CALM}. A second time in a row, it counts: \
+         {IF_IT_NEEDS_LONGER}. The judge said: {said}"
+    )
+}
+
+/// What to do about a try at the Rust of a piece that was put in its place and
+/// back again because runs of it were only cut off: `again` does it once more.
+pub fn while_putting_in_place(again: &str) -> String {
+    format!(
+        "{CUT_OFF_ONCE}: `{again}` puts it in place and checks it again, {WHEN_CALM}. A second \
+         time in a row, it counts: {IF_IT_NEEDS_LONGER}"
     )
 }
 
@@ -248,27 +342,34 @@ pub struct Held {
     /// files it is known by there: the verdict is then no proof that nothing
     /// was seen to vary.
     pub not_asked: Option<String>,
+    /// All that is wrong with it is that runs of the Rust were cut off, for
+    /// the first time.
+    pub cut_off_once: bool,
 }
 
 /// `verdict`, a check of the crate in `dir` as the Rust of `unit`, as it is
 /// to be taken: what it saw vary is added to the list, and one that passes is
-/// red when the list knows better. `attempt` is the try the crate came from.
-/// The caller says [`Held::not_asked`].
+/// red when the list knows better. `attempt` is the try the crate came from,
+/// `limit_secs` what a run was given ([`Of::limit_secs`]). The caller says
+/// [`Held::not_asked`].
 pub fn held_to_what_varied(
     ledger: &Ledger,
     unit: &str,
     dir: &Path,
     attempt: Option<&str>,
+    limit_secs: u64,
     verdict: Verdict,
 ) -> Result<Held, Error> {
     let Some(files) = digest_of_crate(dir) else {
         let not_asked = Some(format!(
-            "{unit}'s Rust has no {} and {} that can be read, the two files it is known by in the \
-             list of what an earlier check saw change from run to run \
-             (rust-found-to-vary.jsonl): the list was not asked, and nothing is added to it",
-            FILES[0], FILES[1]
+            "{unit}'s Rust is not in the two files the harness writes, so nobody looked whether \
+             an earlier check saw it change from run to run"
         ));
-        return Ok(Held { verdict, not_asked });
+        return Ok(Held {
+            verdict,
+            not_asked,
+            cut_off_once: false,
+        });
     };
     let modules = modules_digest(dir)?;
     let inputs = verdict.inputs.judged_by();
@@ -276,14 +377,21 @@ pub fn held_to_what_varied(
         files: &files,
         inputs: &inputs,
         modules: &modules,
+        limit_secs,
     };
     let failed = |says: fn(&str) -> bool| {
         (verdict.checks.iter()).find(move |c| !c.passed && says(&c.detail))
     };
     let saw = failed(says_rust_varies_for_certain).or_else(|| failed(says_rust_varies));
-    if let Some(saw) = saw {
-        add(ledger, unit, of, (&saw.name, &saw.detail), attempt)?;
+    let holds = match saw {
+        Some(saw) => add(ledger, unit, of, (&saw.name, &saw.detail), attempt)?,
+        None => true,
+    };
+    if verdict.green {
+        passed(ledger, unit, of)?;
     }
+    let cut_off_once =
+        !holds && (verdict.checks.iter()).all(|c| c.passed || says_rust_only_cut_off(&c.detail));
     let found = match verdict.green {
         true => known(ledger, unit, of)?,
         false => None,
@@ -294,6 +402,7 @@ pub fn held_to_what_varied(
             None => verdict,
         },
         not_asked: None,
+        cut_off_once,
     })
 }
 
@@ -369,8 +478,10 @@ mod tests {
                 ],
             )
         };
+        let limit = std::cell::Cell::new(5);
         let held = |v: Verdict| {
-            let held = held_to_what_varied(&ledger, "u", &dir, Some("a-1"), v).expect("v");
+            let limit = limit.get();
+            let held = held_to_what_varied(&ledger, "u", &dir, Some("a-1"), limit, v).expect("v");
             assert_eq!(held.not_asked, None);
             held.verdict
         };
@@ -393,27 +504,57 @@ mod tests {
         assert!(held(verdict("same", true, "c")).green);
         write("// one\n");
         assert!(!held(verdict("same", true, "c")).green);
-        // Runs only cut off: written down and red that time, and no more,
-        // until they are seen again on the same inputs.
+        // Runs only cut off: noted and red that time, and no more, until they
+        // are seen again on the same inputs with no pass in between.
+        let lines = || -> (usize, usize) {
+            let list = std::fs::read_to_string(ledger.rust_found_to_vary_path("u")).expect("list");
+            let marked = list.lines().filter(|l| l.contains("\"seen_twice\":true"));
+            (list.lines().count(), marked.count())
+        };
+        let notes = || -> usize {
+            let all = std::fs::read_dir(ledger.rust_not_ended_dir("u")).expect("notes");
+            all.filter(|e| e.as_ref().expect("note").path().is_file())
+                .count()
+        };
         let cut = format!(
             "{RUST_VARIES_LEAD_IN}1 of 2 runs did not match the C.{ONE_RUN_THAT_DID_NOT_MATCH}\
              candidate run failed: timed out after 5s; none of its output had arrived by then"
         );
         write("// slow\n");
         assert!(!held(verdict(&cut, false, "c")).green);
-        assert!(held(verdict("same", true, "c")).green);
+        assert_eq!((lines(), notes()), ((1, 0), 1));
         held(verdict(&cut, false, "other c"));
+        assert_eq!((lines(), notes()), ((1, 0), 2), "each its own");
         assert!(held(verdict("same", true, "c")).green);
+        assert_eq!((lines(), notes()), ((1, 0), 1), "a pass takes it away");
         held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((1, 0), 2), "a first time again");
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((2, 1), 1), "twice in a row");
         assert!(!held(verdict("same", true, "c")).green);
         held(verdict(&cut, false, "c"));
-        let list = std::fs::read_to_string(ledger.rust_found_to_vary_path("u")).expect("list");
-        let marked = list.lines().filter(|l| l.contains("\"seen_twice\":true"));
-        assert_eq!((list.lines().count(), marked.count()), (4, 1), "{list}");
-        // A run that ended and differs needs no second time.
+        assert_eq!((lines(), notes()), ((2, 1), 1));
+        // It holds for runs given as long, or shorter; with more time it is a
+        // first time again.
+        limit.set(4);
+        assert!(!held(verdict("same", true, "c")).green);
+        limit.set(6);
+        assert!(held(verdict("same", true, "c")).green);
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((2, 1), 2));
+        limit.set(7);
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((2, 1), 2), "that was with less time");
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((3, 2), 1));
+        assert!(!held(verdict("same", true, "c")).green);
+        // A run that ended and differs needs no second time, and lapses under
+        // no limit.
         write("// slow, and wrong\n");
         held(verdict(&cut, false, "c"));
         held(verdict(&words, false, "c"));
+        assert_eq!((lines(), notes()), ((4, 2), 1));
+        limit.set(700);
         assert!(!held(verdict("same", true, "c")).green);
         write("// one\n");
         // With a module of the harness's beside them it is another program,
@@ -432,14 +573,14 @@ mod tests {
         // that is said.
         std::fs::rename(dir.join("src/ffi.rs"), dir.join("src/lib.rs")).expect("rename");
         let v = verdict("same", true, "c");
-        let other = held_to_what_varied(&ledger, "u", &dir, None, v).expect("v");
+        let other = held_to_what_varied(&ledger, "u", &dir, None, 5, v).expect("v");
         let said = other.not_asked.expect("said");
-        assert!(other.verdict.green && said.contains("the list was not asked"));
+        assert!(other.verdict.green && said.contains("nobody looked"));
         std::fs::rename(dir.join("src/lib.rs"), dir.join("src/ffi.rs")).expect("rename");
         // A list that cannot be read stops the command, and says the way out.
         std::fs::write(ledger.rust_found_to_vary_path("u"), "{}\n").expect("write");
         let v = verdict("same", true, "c");
-        let err = held_to_what_varied(&ledger, "u", &dir, None, v).expect_err("unreadable");
+        let err = held_to_what_varied(&ledger, "u", &dir, None, 5, v).expect_err("unreadable");
         let err = err.to_string();
         assert!(err.contains("line 1: "), "{err}");
         assert!(err.ends_with("Put that file back as it was (git)"), "{err}");

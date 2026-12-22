@@ -2386,6 +2386,7 @@ fn verify_outcome(
             unit_id,
             &dir,
             made_by.as_deref(),
+            ctx.config.run_limit_secs(),
             now,
         )?;
         if let Some(words) = &held.not_asked {
@@ -2397,10 +2398,18 @@ fn verify_outcome(
         now = now.keeping_what_varied(earlier);
     }
     if verdict.green && !now.green {
+        // Runs that were only cut off say nothing where they are given longer.
+        let longer = (now.what_varies())
+            .is_some_and(|c| harness_core::verdict::says_rust_only_cut_off(&c.detail));
         out(format!(
             "verify: this time every run gave the same result, but an earlier check of these \
              same files found a result that is not the same on every run. One steady check does \
-             not take that back: {unit_id} stays red until its Rust or its test program changes"
+             not take that back: {unit_id} stays red until its Rust or its test program changes{}",
+            if longer {
+                ", or a run is given longer (`timeout_secs` under [oracle])"
+            } else {
+                ""
+            }
         ));
     }
     // What was found of the test program is held against it the same way,
@@ -4154,8 +4163,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 attempt_event(true, &format!("promoted: {reason}"));
                 Ok(0)
             }
-            promote::Promotion::RolledBack => {
+            promote::Promotion::RolledBack(again) => {
                 out("migrate: promoted candidate did not verify in place — rolled back".into());
+                if let Some(words) = again {
+                    out(format!("migrate: {words}"));
+                }
                 attempt_event(false, "not promoted: red in place — rolled back");
                 Ok(EXIT_ORACLE_RED)
             }

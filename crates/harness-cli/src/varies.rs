@@ -115,7 +115,7 @@ fn last_verdict_says(
             // Runs only cut off count once the piece's list says they were
             // seen twice; one that cannot be read is said by what judges.
             let holds = !says_only_cut_off(&check.detail)
-                || rust_holds(ledger, unit, inputs).unwrap_or_default();
+                || rust_holds(ctx, ledger, unit, inputs).unwrap_or_default();
             says_rust_varies(&check.detail) && now == inputs.rust_crate && holds
         }
         Of::TestProgram => says_test_varies(&check.detail) && !says_only_cut_off(&check.detail),
@@ -125,12 +125,18 @@ fn last_verdict_says(
 
 /// Whether the piece's list holds what it knows of the Rust of `unit` in its
 /// place against it, judged with `inputs`.
-fn rust_holds(ledger: &Ledger, unit: &Unit, inputs: &VerdictInputs) -> Result<bool> {
+fn rust_holds(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &Unit,
+    inputs: &VerdictInputs,
+) -> Result<bool> {
     let Some(krate) = unit.oracle_param_str("rust_crate") else {
         return Ok(false);
     };
     let dir = ledger.unit_dir(&unit.id).join(krate);
-    let known = harness_core::rust_varied::known_of_crate(ledger, &unit.id, &dir, inputs)?;
+    let limit = ctx.config.run_limit_secs();
+    let known = harness_core::rust_varied::known_of_crate(ledger, &unit.id, &dir, inputs, limit)?;
     Ok(known.is_some())
 }
 
@@ -520,14 +526,23 @@ pub(crate) fn next_step(
         .map(|d| d.unit.clone())
         .collect();
     if says_rust_only_cut_off(&check.detail) {
-        if !rust_holds(ledger, unit, &verdict.inputs)? {
+        let verify = crate::hint(ctx, &format!("verify {}", unit.id));
+        if !rust_holds(ctx, ledger, unit, &verdict.inputs)? {
             return Ok(Some(format!(
                 "verify: next: a run of the test program with this Rust did not end in time or \
-                 could not be started, which a busy machine does too: `{}` checks it again, best \
-                 when the machine has little else to do; a second time on the same files, it counts",
-                crate::hint(ctx, &format!("verify {}", unit.id))
+                 could not be started, which a busy machine does too: `{verify}` checks it again, \
+                 best when the machine has little else to do; a second time in a row, it counts"
             )));
         }
+        return Ok(Some(format!(
+            "verify: next: twice in a row a run of the test program with this Rust did not end \
+             within {} seconds or could not be started. If it only needs longer, raise \
+             `timeout_secs` under [oracle] in {}, and `{verify}` checks it again; else `{}` asks \
+             for a repair of the Rust, told what varied",
+            ctx.config.run_limit_secs(),
+            crate::reply_size::config_file(ctx),
+            model_hint(ctx, &format!("migrate {}", unit.id))
+        )));
     } else if says_only_cut_off(&check.detail) {
         let [verify, measure] = ["verify {}", "gen-driver {} --measure-again"]
             .map(|c| crate::hint(ctx, &c.replace("{}", &unit.id)));

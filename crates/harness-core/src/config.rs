@@ -677,7 +677,20 @@ fn resolves_inside(root: &Path, rel: &str) -> bool {
     }
 }
 
+/// How long the judge gives a run, in seconds, unless `[oracle] timeout_secs`
+/// says otherwise.
+pub const DEFAULT_RUN_LIMIT_SECS: u64 = 120;
+
 impl TargetConfig {
+    /// How long the judge gives a run, in seconds (`[oracle] timeout_secs`).
+    /// It refuses a value that is no whole number of them, before it runs
+    /// anything; that reads as the default here.
+    pub fn run_limit_secs(&self) -> u64 {
+        (self.oracle.get("timeout_secs"))
+            .and_then(|v| u64::try_from(v.as_integer()?).ok())
+            .unwrap_or(DEFAULT_RUN_LIMIT_SECS)
+    }
+
     /// Load and validate `harness.toml` from a target root.
     pub fn load(target_root: &Path) -> Result<TargetConfig, Error> {
         TargetConfig::load_file(&target_root.join(CONFIG_FILE), target_root)

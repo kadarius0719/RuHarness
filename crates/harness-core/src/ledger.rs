@@ -239,6 +239,11 @@ impl Ledger {
     pub fn rust_found_to_vary_path(&self, unit_id: &str) -> PathBuf {
         self.unit_dir(unit_id).join("rust-found-to-vary.jsonl")
     }
+    /// The notes that runs of the piece's Rust did not end in time in its last
+    /// check, one for each Rust ([`crate::rust_varied`]).
+    pub fn rust_not_ended_dir(&self, unit_id: &str) -> PathBuf {
+        self.unit_dir(unit_id).join("rust-not-ended")
+    }
     /// Gitignored scratch/build directory for oracle runs.
     pub fn build_dir(&self) -> PathBuf {
         self.dir().join("build")

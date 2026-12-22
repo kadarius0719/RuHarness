@@ -1927,7 +1927,10 @@ one with more judged turns; of two with as many, the one whose question is out a
 judged last). A try left for the other is closed with the turns it has (`red`) only when it is not
 the one further along and its own question is not out: so what its repairs brought is not begun
 again, and an answer somebody is writing for it is still read. When its question is out the command
-ends waiting for that one, and later commands do too, in the words it was put in. `gen-driver` judges an
+ends waiting for that one, and later commands do too, in the words it was put in. Two limits are
+known. The try with more judged turns is gone back to only within the command that judged the
+answers, or while its question is out. And when the words of that question would be others today, a
+second question can be put beside the one that is out; an answer to the older one is still found. `gen-driver` judges an
 answer to the question for a stronger test program too when it would put the ordinary question
 today; the other way round it does not, so that an answer that was to be a first test program
 never takes the place of the one in use.
@@ -2786,26 +2789,50 @@ modules beside them (`src/sys.rs`, `src/cmem.rs`, `src/layout.rs`: those the cra
 when it holds none, and such a line holds beside any). A line holds for the three together: with another compiler, another linked
 piece, or a module a later harness mended, another program runs, and the Rust is judged anew.
 `check`, `detail`: the check that
-saw it and its words. `on`: the day (UTC). `attempt`: the try, where the check knew it. The same
-three digests are listed once, or twice for runs that were cut off (below).
+saw it and its words. `on`: the day (UTC). `attempt`: the try, where the check knew it.
+`seen_twice`, `limit_secs`: only on a line about runs that were cut off (below). The same
+three digests are listed once, or once more when such a line has lapsed.
 
 **Runs that were only cut off hold nothing the first time.** Where the only runs that did not match
 the C did not end within the time limit, or could not be started, nothing certain is said, since a
 busy machine does that too (`harness_core::verdict::says_only_cut_off`, which reads the words of a
-test program's runs too). The check is red that time. Its line has no `seen_twice` and refuses
-nothing: the same files are judged again in the next try, `verify` names itself, and a finished green
-try that `migrate` was checking again ends with `Error::CannotMeasure`, with no repair asked for.
-The second time on the same three digests another line is added, with `"seen_twice":true`, and that
-one holds for good. A pass in between takes nothing away. A run that ended and did not match is
-certain at once, whatever was cut off beside it; so is a memory fault. The words quote one run that
-did not match, and are read by that one.
+test program's runs too). A run that ended and did not match is certain at once, whatever was cut
+off beside it; so is a memory fault. The words quote one run that did not match, and are read by
+that one.
+
+The first time is a note beside the list, never a line of it, so that every line of the list is one
+that was held against the Rust: `units/<id>/rust-not-ended/<16 hex>.json`, one line's object, its
+name taken from the three digests, so that two texts judged in turn do not take each other's place.
+What happens to the Rust that time:
+
+- a reply `migrate` was judging: `Error::CannotMeasure`; the answer is kept
+  (`attempts/<id>/not-judged.json`), no repair is asked for, and the same command judges it again
+  before anything new is asked, with `--retry` too. A run says the piece is not moved. When another
+  check found something certainly wrong beside it, the turn is red for that, and its repair is asked;
+- a finished green try that is judged again: `Error::CannotMeasure`, and no repair is asked for;
+- a hand edit: `Error::CannotMeasure`, and no attempt is recorded, so that the same command can
+  record it later;
+- the Rust in place (`verify`): red, and the line under it names `verify` itself;
+- a try put in place (`promote`, `migrate`): red, rolled back, and the words name `promote` for that
+  try, which asks no model.
+
+A fully green verdict of the judge on the same three digests takes the first time away: the note
+moves to `rust-not-ended/withdrawn/`, as `driver-not-measured.json` does. **So only twice in a row
+counts, and that has a price:** Rust that hangs once in very many runs can turn red and green again
+without ever being held to it; each red says so. The second time in a row the finding goes on the
+list with `"seen_twice":true` and `"limit_secs"`, the time limit of one run it was seen with (of the
+two times, the longer); the note is moved away the same way; the turn is red, and its repair is
+asked for. **Such a line holds while a run is given no more time than that.** With a higher
+`timeout_secs` under `[oracle]` it has lapsed, and the Rust is judged anew; put back, it holds
+again. A note lapses the same way. Every other line holds under any limit.
 
 Written at the moment it is seen: by `migrate` for a reply it judges and for a finished try it
 checks again (one recorded green too: its record is never rewritten), by `verify` for the Rust in
 place, by `promote` for a try it puts in place, by `override` for a hand edit. Asked by the same four
 before they accept anything, through one function (`harness_core::rust_varied::known`). Where a
 try's own `varied.json` would answer the same question, the list answers; `varied.json` stays what
-the try's repair is asked with. `bench --recheck` accepts nothing and neither reads nor writes it. A
+the try's repair is asked with. `bench --recheck` accepts nothing and neither reads nor writes it.
+A replay (`bench check --replay`) reads it, and writes nothing: no line, no note, and none is moved. A
 project an earlier harness made has no list: there the tries' own files and the notes of their
 repairs are all that is known, as before. The reader is strict, as that of `found-to-vary.jsonl`, and
 its error says the way out: put that file back as it was (git). A crate without `src/logic.rs` and
@@ -3034,6 +3061,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 | `units/<id>/driver-not-measured.json` | `gen-driver` (`--measure-again`, `--rule-out`, `--take-back`; a pass moves it to `withdrawn/`) |
 | `units/<id>/found-to-vary.jsonl` | `gen-driver` (every check of a test program that finds it varies), and `migrate`, `promote`, `override`, `verify` where every linked piece was C; append only |
 | `units/<id>/rust-found-to-vary.jsonl` | `migrate`, `verify`, `promote`, `override` (every check that sees the Rust vary; append only) |
+| `units/<id>/rust-not-ended/**` | `migrate`, `verify`, `promote`, `override` (runs of the Rust that were only cut off, the first time; a pass, or the second time in a row, moves the note to `withdrawn/`) |
 | `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |
 | `suite.toml` `[[case]]`/`[[excluded]]`, `corpus.lock` | `bench vendor` |
@@ -3429,7 +3457,7 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
     an answer. Otherwise it is asked about as it fails now, and the entry is replaced. A turn of the
     Rust that varied only because runs were cut off is here and not in `turns`, and one an earlier
     harness put in `turns` holds nothing there: `rust-found-to-vary.jsonl` says when it was seen
-    twice. When a finished attempt is verified, such a turn stays what it was recorded as.
+    twice in a row, and under which time limit. When a finished attempt is verified, such a turn stays what it was recorded as.
   - **Verifying a finished attempt**, a turn in `seen` that fails in another way with nothing
     changed (it timed out, then it did not) keeps its recorded result; where a rule refused the
     reply, then or now (`check`), it does not, for the rule is what changed. The same failure in
