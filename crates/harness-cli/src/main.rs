@@ -1819,11 +1819,13 @@ fn cmd_plan(target: TargetArg, cut_again: Option<&str>) -> Result<u8> {
 /// its builds are given ([`harness_core::memory_checker`]); nothing for a
 /// program that does neither.
 fn say_memory_checker_note(ctx: &TargetContext, facts: &Facts, plan_doc: &Plan) {
-    use harness_core::memory_checker::{config_rel, notice, Switches, SETTING};
+    use harness_core::memory_checker::{
+        config_rel, defined_by_the_project, notice, Switches, SETTING,
+    };
     let Ok(switches) = Switches::of(&ctx.config) else {
         return;
     };
-    let lines = match notice(ctx, facts, plan_doc) {
+    let mut lines = match notice(ctx, facts, plan_doc) {
         Some(notice) => notice.lines(ctx, &switches),
         None if switches.is_empty() => Vec::new(),
         None => vec![format!(
@@ -1833,6 +1835,7 @@ fn say_memory_checker_note(ctx: &TargetContext, facts: &Facts, plan_doc: &Plan) 
             config_rel(ctx)
         )],
     };
+    lines.extend(defined_by_the_project(ctx, facts, plan_doc, &switches));
     for line in lines {
         out(format!("plan: {line}"));
     }

@@ -844,20 +844,19 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
 
 /// The other way on when a test program prints something else with the memory
 /// checker on: the switch the C this piece reads seems to offer against
-/// that, when none is set.
+/// that, when it is not given yet.
 pub(crate) fn switch_offered(
     ctx: &harness_core::TargetContext,
     facts: &harness_core::Facts,
     unit: &harness_core::Unit,
 ) -> Option<String> {
     use harness_core::memory_checker::{config_rel, notice_of_unit, Switches};
-    if !Switches::of(&ctx.config).ok()?.is_empty() {
-        return None;
-    }
-    let line = notice_of_unit(ctx, facts, unit)?.setting_line()?;
+    let switches = Switches::of(&ctx.config).ok()?;
+    let line = notice_of_unit(ctx, facts, unit)?.setting_line(&switches)?;
     Some(format!(
         "or, when it is the C that does something else there, it seems to offer a switch against \
-         that: add {line} under [oracle] in {} (`{}` says where it was read, and what it costs), \
+         that: have {line} under [oracle] in {} (`{}` says where it was read, and what it may \
+         cost), \
          then measure again with `{}`; no model is asked",
         config_rel(ctx),
         crate::hint(ctx, "plan"),

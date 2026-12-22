@@ -245,7 +245,7 @@ fn words(
     let switches = Switches::of(&target.config).map_err(Error::InvalidPlan)?;
     let setting = (notice.as_ref())
         .filter(|_| switches.is_empty())
-        .and_then(memory_checker::Notice::setting_line)
+        .and_then(|n| n.setting_line(&switches))
         .map(|line| {
             format!(
                 "The C seems to offer a switch against that: add {line} under [oracle] in {} \

@@ -130,7 +130,9 @@ fn name_of(switch: &str) -> &str {
 
 /// A switch is `NAME` or `NAME=<integer>`, so that nothing else can be
 /// passed to the compiler through it: no option, no file, no other name for
-/// a function.
+/// a function. Nor may it be `NDEBUG`, which turns the C's own assertions
+/// off, or a name that belongs to the compiler and the C library (it begins
+/// with an underscore; the checker's own do).
 fn check_switch(given: &str) -> Result<(), String> {
     let (name, value) = match given.split_once('=') {
         Some((name, value)) => (name, Some(value)),
@@ -146,22 +148,34 @@ fn check_switch(given: &str) -> Result<(), String> {
             None => !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()),
         }
     };
-    if given.len() <= MAX_SWITCH_CHARS
-        && crate::config::flags::is_identifier(name)
-        && value.is_none_or(integer)
+    let why = if given.len() > MAX_SWITCH_CHARS
+        || !crate::config::flags::is_identifier(name)
+        || !value.is_none_or(integer)
     {
+        "which is not one it takes: write a C name alone, like \"NO_POISON\", or a C name and a \
+         whole number, like \"NO_POISON=1\" (letters, digits and _, no digit first; no compiler \
+         option, no other value)"
+    } else if name == NO_ASSERTIONS {
+        "which it does not take: that name turns the C's own assertions off, and it would do so in \
+         the builds with the memory checker alone; leave it out"
+    } else if name.starts_with('_') {
+        "which it does not take: a name that begins with an underscore belongs to the compiler and \
+         the C library, the memory checker's own names among them; use a name the project's C \
+         asks for, or leave it out"
+    } else {
         return Ok(());
-    }
+    };
     Err(format!(
-        "[oracle] {SETTING} holds `{}`, which is not one it takes: write a C name alone, like \
-         \"NO_POISON\", or a C name and a whole number, like \"NO_POISON=1\" (letters, digits and \
-         _, no digit first; no compiler option, no other value)",
+        "[oracle] {SETTING} holds `{}`, {why}",
         crate::text::safe_line(given)
             .chars()
             .take(80)
             .collect::<String>()
     ))
 }
+
+/// The name that turns C's `assert` off.
+const NO_ASSERTIONS: &str = "NDEBUG";
 
 /// Whether the switches a verdict was made under are not today's: its
 /// checked builds were of C built otherwise.
@@ -242,6 +256,19 @@ pub struct Offered {
     pub at: Place,
 }
 
+/// A name an `#if` around the checker's lines asks not to be defined, while
+/// the checker's own `#if` line offers none: it may be a switch, and it may
+/// be something else, such as the name of a platform (`WIN32`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Around {
+    /// The name.
+    pub name: String,
+    /// The first line that asks for it.
+    pub at: Place,
+    /// That line, as the C has it, safe to show.
+    pub text: String,
+}
+
 /// C that names the memory checker's interface.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Notice {
@@ -252,8 +279,13 @@ pub struct Notice {
     /// declare (every piece that reads one, when none does), in the plan's
     /// order.
     pub pieces: Vec<String>,
-    /// The switches it seems to offer.
+    /// `pieces` read C that seems to do more than ask or declare.
+    pub seems_to_do: bool,
+    /// The switches it seems to offer, on the very `#if` lines that ask for
+    /// the checker.
     pub offered: Vec<Offered>,
+    /// When it offers none there: the names the lines around ask for.
+    pub around: Vec<Around>,
     /// Every line is about a checker the judge does not build with.
     pub another_only: bool,
 }
@@ -271,22 +303,32 @@ struct Hit {
 #[derive(Default)]
 struct Read {
     hits: Vec<Hit>,
-    /// Names its `#if` lines hold as switched off by, with the line; `true`:
-    /// that very line names the checker too.
-    guards: Vec<(String, u32, bool)>,
+    /// Names its `#if` lines hold as switched off by.
+    guards: Vec<Guard>,
     /// What it `#define`s where the checker is on (or off, in the same
     /// chain): the project's own names for it.
     derived: BTreeMap<String, Of>,
-    /// Everything it `#define`s.
-    defined: BTreeSet<String>,
+    /// Everything it `#define`s, with the first line that does.
+    defined: BTreeMap<String, u32>,
+}
+
+/// A name an `#if` line asks not to be defined.
+#[derive(Clone)]
+struct Guard {
+    name: String,
+    line: u32,
+    /// The line, on one line and cut short.
+    text: String,
+    /// That very line names the checker too.
+    names_the_checker: bool,
 }
 
 /// One open `#if`: what its conditions so far name, and the names they ask
-/// not to be defined, with the line and whether that line names the checker.
+/// not to be defined.
 #[derive(Default, Clone)]
 struct Open {
     of: Option<Of>,
-    guards: Vec<(String, u32, bool)>,
+    guards: Vec<Guard>,
     /// The hits of its own `#if` and `#elif` lines, by their place in the
     /// list.
     hits: Vec<usize>,
@@ -325,6 +367,20 @@ fn words_of(text: &[u8]) -> (Vec<String>, Vec<String>) {
     }
     (words, not_defined)
 }
+
+/// A directive on one line, its spaces single, cut at [`SHOWN_CHARS`].
+fn on_one_line(directive: &[u8]) -> String {
+    let text = String::from_utf8_lossy(directive).replace("\\\n", " ");
+    let mut line = crate::text::safe_line(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+    if let Some((at, _)) = line.char_indices().nth(SHOWN_CHARS) {
+        line.truncate(at);
+        line.push_str("...");
+    }
+    line
+}
+
+/// Most characters of a line of C that is shown.
+const SHOWN_CHARS: usize = 100;
 
 /// Read one file's text; `own` are the names the project defines from the
 /// checker, as known so far.
@@ -373,7 +429,12 @@ fn read(text: &[u8], own: &BTreeMap<String, Of>) -> Read {
                         hit = words.iter().filter_map(|w| checker_of(w, own)).min();
                         let found: Vec<_> = not_defined
                             .into_iter()
-                            .map(|n| (n, line, hit.is_some()))
+                            .map(|name| Guard {
+                                name,
+                                line,
+                                text: on_one_line(bytes),
+                                names_the_checker: hit.is_some(),
+                            })
                             .collect();
                         asks = true;
                         if word.starts_with("if") {
@@ -401,7 +462,7 @@ fn read(text: &[u8], own: &BTreeMap<String, Of>) -> Read {
                     "define" => {
                         let (words, _) = words_of(rest);
                         if let Some(name) = words.first() {
-                            out.defined.insert(name.clone());
+                            out.defined.entry(name.clone()).or_insert(line);
                             // The innermost `#if` alone: what is defined
                             // further in is defined for another reason.
                             if let Some(of) = open.last().and_then(|o| o.of) {
@@ -477,37 +538,38 @@ fn read_files(
     }
 }
 
-/// The names the `#if` lines around the checker's lines ask not to be
-/// defined: those on a line that names the checker itself, else those of an
-/// outer `#if` that nothing in the project defines (an include guard and a
-/// default are defined right there). Never the project's own name for the
-/// checker, nor a name the compiler or the C library keeps for itself.
+/// The names the `#if` lines of the checker ask not to be defined: those on
+/// a line that names the checker itself, which are offered; when there is
+/// none, those of an `#if` around such a line that nothing in the project
+/// defines (an include guard and a default are defined right there), which
+/// may be anything. Never the project's own name for the checker, nor a name
+/// no switch may have ([`check_switch`]), nor one the project's flags give.
 fn offered(
     reads: &BTreeMap<String, Read>,
     own: &BTreeMap<String, Of>,
     given: &dyn Fn(&str) -> bool,
-) -> Vec<Offered> {
-    let kept = |name: &str| name.starts_with('_') || name == "NDEBUG";
+) -> (Vec<Offered>, Vec<Around>) {
     let of = |on_the_line: bool| {
-        let mut found: BTreeMap<&str, Offered> = BTreeMap::new();
+        let mut found: BTreeMap<&str, Around> = BTreeMap::new();
         for (file, read) in reads {
-            for (name, line, names_it) in &read.guards {
-                let defined = || reads.values().any(|r| r.defined.contains(name));
-                if *names_it != on_the_line
+            for guard in &read.guards {
+                let name = guard.name.as_str();
+                let defined = || reads.values().any(|r| r.defined.contains_key(name));
+                if guard.names_the_checker != on_the_line
                     || own.contains_key(name)
-                    || kept(name)
+                    || check_switch(name).is_err()
                     || given(name)
                     || (!on_the_line && defined())
                 {
                     continue;
                 }
-                let at = Place {
-                    file: file.clone(),
-                    line: *line,
-                };
-                found.entry(name).or_insert(Offered {
-                    name: name.clone(),
-                    at,
+                found.entry(name).or_insert(Around {
+                    name: name.to_string(),
+                    at: Place {
+                        file: file.clone(),
+                        line: guard.line,
+                    },
+                    text: guard.text.clone(),
                 });
             }
         }
@@ -515,10 +577,13 @@ fn offered(
     };
     let on_the_line = of(true);
     if on_the_line.is_empty() {
-        of(false)
-    } else {
-        on_the_line
+        return (Vec::new(), of(false));
     }
+    let offered = on_the_line.into_iter().map(|a| Offered {
+        name: a.name,
+        at: a.at,
+    });
+    (offered.collect(), Vec::new())
 }
 
 /// `place` in the file a part was cut from: the same line of its text, by
@@ -539,6 +604,18 @@ fn in_the_original(root: &Path, original: Option<&String>, place: Place) -> Plac
         })
     });
     found.unwrap_or(place)
+}
+
+/// Whether the project's own compiler flags define `name`.
+fn in_the_projects_flags(ctx: &TargetContext, name: &str) -> bool {
+    let flags: &[String] = match &ctx.config.target.form {
+        Form::FileList(list) => &list.configuration.flags,
+        Form::Folder(_) => &[],
+    };
+    flags
+        .iter()
+        .filter_map(|f| f.strip_prefix("-D"))
+        .any(|d| name_of(d) == name)
 }
 
 /// The files `unit` reads: its own C, and the project's headers.
@@ -577,16 +654,7 @@ fn notice_of(ctx: &TargetContext, facts: &Facts, units: &[&Unit]) -> Option<Noti
         return None;
     }
     // A name the project's own flags already define is no switch to add.
-    let flags: &[String] = match &ctx.config.target.form {
-        Form::FileList(list) => &list.configuration.flags,
-        Form::Folder(_) => &[],
-    };
-    let given = |name: &str| {
-        flags
-            .iter()
-            .filter_map(|f| f.strip_prefix("-D"))
-            .any(|d| name_of(d) == name)
-    };
+    let given = |name: &str| in_the_projects_flags(ctx, name);
     let cut_from: BTreeMap<&String, &String> = units
         .iter()
         .filter(|u| !u.cut_from.is_empty())
@@ -619,21 +687,24 @@ fn notice_of(ctx: &TargetContext, facts: &Facts, units: &[&Unit]) -> Option<Noti
         })
         .map(|(u, _)| u.id.clone())
         .collect();
-    let offered = if another_only {
-        Vec::new()
-    } else {
-        offered(&reads, &own, &given)
-            .into_iter()
-            .map(|o| Offered {
-                at: original(o.at),
-                name: o.name,
-            })
-            .collect()
+    let (offered, around) = match another_only {
+        true => Default::default(),
+        false => offered(&reads, &own, &given),
     };
+    let offered = offered.into_iter().map(|o| Offered {
+        at: original(o.at),
+        ..o
+    });
+    let around = around.into_iter().map(|a| Around {
+        at: original(a.at),
+        ..a
+    });
     Some(Notice {
         places,
         pieces,
-        offered,
+        seems_to_do: some_does,
+        offered: offered.collect(),
+        around: around.collect(),
         another_only,
     })
 }
@@ -647,6 +718,45 @@ pub fn notice(ctx: &TargetContext, facts: &Facts, plan: &Plan) -> Option<Notice>
 /// [`notice`] of the C one piece reads.
 pub fn notice_of_unit(ctx: &TargetContext, facts: &Facts, unit: &Unit) -> Option<Notice> {
     notice_of(ctx, facts, &[unit])
+}
+
+/// [`notice`] of the C the pieces `units` read.
+pub fn notice_of_units(ctx: &TargetContext, facts: &Facts, units: &[&Unit]) -> Option<Notice> {
+    notice_of(ctx, facts, units)
+}
+
+/// What `harness plan` says of a switch that is given and that the project
+/// defines itself: it is taken, and the project's own value may be the one
+/// that counts.
+pub fn defined_by_the_project(
+    ctx: &TargetContext,
+    facts: &Facts,
+    plan: &Plan,
+    switches: &Switches,
+) -> Vec<String> {
+    if switches.is_empty() {
+        return Vec::new();
+    }
+    let files: BTreeSet<String> = plan.units.iter().flat_map(|u| files_of(facts, u)).collect();
+    let (reads, _) = read_files(&ctx.root, &files);
+    let mut lines = Vec::new();
+    for name in switches.0.iter().map(|s| name_of(s)) {
+        let found = (reads.iter()).find_map(|(file, r)| Some((file, r.defined.get(name)?)));
+        if let Some((file, line)) = found {
+            lines.push(format!(
+                "{name}, given to the builds with the memory checker, is a name the project's C \
+                 defines itself ({} line {line}): where it does, its own value may be the one \
+                 that counts",
+                crate::text::safe_line(file)
+            ));
+        } else if in_the_projects_flags(ctx, name) {
+            lines.push(format!(
+                "{name}, given to the builds with the memory checker, is a name the project's own \
+                 compiler flags give to every build already"
+            ));
+        }
+    }
+    lines
 }
 
 /// Most files, lines of one file, and pieces a line names.
@@ -697,25 +807,56 @@ impl Notice {
     }
 
     /// The line of `harness.toml` that gives the switches the C seems to
-    /// offer; `None` when it seems to offer none.
-    pub fn setting_line(&self) -> Option<String> {
-        let names: Vec<String> = self
-            .offered
+    /// offer, beside those given already (`switches`); `None` when it seems
+    /// to offer none, or none that is not given.
+    pub fn setting_line(&self, switches: &Switches) -> Option<String> {
+        let given = |name: &str| switches.0.iter().any(|s| name_of(s) == name);
+        let mut names: Vec<&str> = switches.0.iter().map(String::as_str).collect();
+        let before = names.len();
+        names.extend(
+            self.offered
+                .iter()
+                .map(|o| o.name.as_str())
+                .filter(|n| !given(n)),
+        );
+        let quoted: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
+        (names.len() > before).then(|| format!("{SETTING} = [{}]", quoted.join(", ")))
+    }
+
+    /// When the C offers no switch on the checker's own lines: what the
+    /// lines around them ask for, shown as the C has it, with no advice to
+    /// give any of it. `None` when they ask for nothing either.
+    pub fn around_words(&self) -> Option<String> {
+        let shown: Vec<String> = self
+            .around
             .iter()
-            .map(|o| format!("\"{}\"", o.name))
+            .map(|a| {
+                format!(
+                    "`{}` ({} line {})",
+                    a.text,
+                    crate::text::safe_line(&a.at.file),
+                    a.at.line
+                )
+            })
             .collect();
-        (!names.is_empty()).then(|| format!("{SETTING} = [{}]", names.join(", ")))
+        (!shown.is_empty()).then(|| {
+            format!(
+                "it stands inside {}, which may be such a switch and may be something else, such \
+                 as the name of a platform: read the C there before you give it",
+                some_of(&shown, NAMED.0)
+            )
+        })
     }
 
     /// What `harness plan` says, in plain words, one entry a line.
     pub fn lines(&self, ctx: &TargetContext, switches: &Switches) -> Vec<String> {
+        let what = match self.seems_to_do {
+            true => "the C there that seems to do more than ask is read by",
+            false => "it is read by",
+        };
         let read_by = match self.pieces.as_slice() {
-            [one] => format!("what does more than ask there is read by {one}"),
-            many => format!(
-                "what does more than ask there is read by {} pieces: {}",
-                many.len(),
-                some_of(many, NAMED.2)
-            ),
+            [one] => format!("{what} {one}"),
+            many => format!("{what} {} pieces: {}", many.len(), some_of(many, NAMED.2)),
         };
         let places = self.places_words();
         if self.another_only {
@@ -737,14 +878,21 @@ impl Notice {
                 switches.words(),
                 config_rel(ctx)
             ));
-            return lines;
         }
-        let Some(setting) = self.setting_line() else {
-            lines.push(
-                "it seems to offer no switch for it: where a test program prints what that build \
-                 changes (a size, an address), it is refused and asked not to"
-                    .into(),
-            );
+        let Some(setting) = self.setting_line(switches) else {
+            if switches.is_empty() {
+                let refused = "where a test program prints what that build changes (a size, an \
+                               address), it is refused and asked not to";
+                lines.push(match self.around_words() {
+                    Some(around) => format!(
+                        "it offers no switch for it on the lines that ask for the checker; \
+                         {around}. {}{}",
+                        refused[..1].to_uppercase(),
+                        &refused[1..]
+                    ),
+                    None => format!("it seems to offer no switch for it: {refused}"),
+                });
+            }
             return lines;
         };
         let names: Vec<String> = (self.offered.iter())
@@ -759,13 +907,17 @@ impl Notice {
             .collect();
         lines.push(format!(
             "it seems to offer a switch against that: {}. To give it to the builds with the \
-             memory checker, and to no others, add this line under [oracle] in {}: {setting}",
+             memory checker, and to no others, {} under [oracle] in {}: {setting}",
             some_of(&names, names.len()),
+            match switches.is_empty() {
+                true => "add this line",
+                false => "have this line",
+            },
             config_rel(ctx)
         ));
         lines.push(
-            "what that costs: the checker no longer sees what the C marked for it itself. The \
-             harness never sets it: it is yours to decide"
+            "what that may cost: the checker may no longer see what the C marks for it itself, so \
+             a fault there may go unseen. The harness never sets it: it is yours to decide"
                 .into(),
         );
         lines
@@ -953,8 +1105,8 @@ static inline int padded(int n) {
             "this C names the memory checker the judge builds it with, itself or through a \
              name of its own for it, so it may do something \
              else in that build, which is then not the program the Rust replaces: src/pad.h \
-             (lines 4, 6, 9 and 2 more); what does more than ask there is read by 2 pieces: \
-             u-a and u-b"
+             (lines 4, 6, 9 and 2 more); the C there that seems to do more than ask is read by \
+             2 pieces: u-a and u-b"
         );
         assert_eq!(
             said[1],
@@ -962,7 +1114,7 @@ static inline int padded(int n) {
              give it to the builds with the memory checker, and to no others, add this line \
              under [oracle] in harness.toml: memory_checker_defines = [\"PAD_NOT_CHECKED\"]"
         );
-        assert!(said[2].starts_with("what that costs: the checker no longer sees"));
+        assert!(said[2].starts_with("what that may cost: the checker may no longer see"));
         let unit = plan.unit("u-c").expect("unit");
         assert_eq!(notice_of_unit(&ctx, &facts, unit), None);
 
@@ -1010,16 +1162,98 @@ static inline int padded(int n) {
             said("#ifndef NO_MSAN\nvoid f(void *p) { __msan_poison(p, 8); }\n#endif\n"),
             Some((1, true, Vec::new()))
         );
-        // An outer `#ifndef` is offered when nothing in the project defines
-        // it.
+        // An outer `#ifndef` is shown when nothing in the project defines
+        // it, and never offered.
         let outer = |more: &str| {
             said(&format!(
                 "{more}#ifndef NO_MARKS\nvoid f(void *p) {{ __asan_poison_memory_region(p, 8); \
                  }}\n#endif\n"
             ))
-            .map(|(_, _, o)| o.into_iter().map(|o| o.name).collect::<Vec<_>>())
         };
-        assert_eq!(outer(""), Some(vec!["NO_MARKS".to_string()]));
-        assert_eq!(outer("#define NO_MARKS 1\n"), Some(Vec::new()));
+        assert_eq!(outer(""), Some((1, false, Vec::new())));
+        assert_eq!(outer("#define NO_MARKS 1\n"), Some((1, false, Vec::new())));
+    }
+
+    /// A name found only on a line around the checker's may be the name of a
+    /// platform: its line is shown, and nothing is ready to paste.
+    #[test]
+    fn a_name_on_a_line_around_is_shown_and_not_offered() {
+        let c = "#if !defined(WIN32) \\\n   && defined(USE_IT)\n# ifdef __SANITIZE_ADDRESS__\n\
+                 void f(void *p) { __asan_poison_memory_region(p, 8); }\n# endif\n#endif\n";
+        let (_tmp, ctx, facts, plan) = project(&[("src/a.c", c)], "");
+        let notice = notice(&ctx, &facts, &plan).expect("named");
+        assert_eq!(notice.offered, Vec::new());
+        assert_eq!(
+            notice.around_words().as_deref(),
+            Some(
+                "it stands inside `#if !defined(WIN32) && defined(USE_IT)` (src/a.c line 1), \
+                 which may be such a switch and may be something else, such as the name of a \
+                 platform: read the C there before you give it"
+            )
+        );
+        let none = Switches::default();
+        assert_eq!(notice.setting_line(&none), None);
+        let said = notice.lines(&ctx, &none).join("\n");
+        assert!(
+            said.contains("offers no switch for it on the lines that ask for the checker")
+                && said.contains("#if !defined(WIN32)")
+                && !said.contains(SETTING),
+            "{said}"
+        );
+    }
+
+    /// Names no switch may have, and names the project defines itself.
+    #[test]
+    fn a_switch_is_no_name_of_the_compilers_and_leaves_assertions_on() {
+        let of =
+            |name: &str| Switches::of(&config(&format!("memory_checker_defines = [\"{name}\"]")));
+        for (bad, why) in [
+            ("NDEBUG", "turns the C's own assertions off"),
+            ("NDEBUG=1", "turns the C's own assertions off"),
+            ("__SANITIZE_ADDRESS__", "begins with an underscore"),
+            ("_FORTIFY_SOURCE=0", "begins with an underscore"),
+            ("_x", "begins with an underscore"),
+        ] {
+            let said = of(bad).expect_err(bad);
+            assert!(
+                said.contains(why) && said.contains("leave it out"),
+                "{said}"
+            );
+        }
+        let files = [
+            (
+                "src/a.c",
+                "#ifndef DEPTH\n#define DEPTH 3\n#endif\nint a(void) { return DEPTH; }\n",
+            ),
+            ("src/b.c", "int b(void) { return 1; }\n"),
+        ];
+        let (_tmp, ctx, facts, plan) =
+            project(&files, "memory_checker_defines = [\"DEPTH=1\", \"OTHER\"]");
+        let switches = Switches::of(&ctx.config).expect("taken");
+        assert_eq!(
+            defined_by_the_project(&ctx, &facts, &plan, &switches),
+            [
+                "DEPTH, given to the builds with the memory checker, is a name the project's C \
+              defines itself (src/a.c line 2): where it does, its own value may be the one that \
+              counts"
+            ]
+        );
+    }
+
+    /// With one switch given and another offered, the line holds both.
+    #[test]
+    fn a_switch_not_given_yet_is_offered_beside_the_given_ones() {
+        let c = "#if defined(__SANITIZE_ADDRESS__) && !defined(NO_A) && !defined(NO_B)\n\
+                 void f(void *p) { __asan_poison_memory_region(p, 8); }\n#endif\n";
+        let (_tmp, ctx, facts, plan) =
+            project(&[("src/a.c", c)], "memory_checker_defines = [\"NO_B=1\"]");
+        let notice = notice(&ctx, &facts, &plan).expect("named");
+        let switches = Switches::of(&ctx.config).expect("switches");
+        assert_eq!(
+            notice.setting_line(&switches).as_deref(),
+            Some("memory_checker_defines = [\"NO_B=1\", \"NO_A\"]")
+        );
+        let both = Switches(vec!["NO_A".into(), "NO_B".into()]);
+        assert_eq!(notice.setting_line(&both), None);
     }
 }
