@@ -193,6 +193,19 @@ fn a_file_piece_and_a_piece_that_stays_c_say_so_on_the_card() {
         "{plain}"
     );
 
+    // What the person allowed it, with what the checks see of it; not while
+    // it waits for the yes, which the line under its state says.
+    let mut allowed = unit.clone();
+    allowed.report.permissions = vec!["reads the program's environment (getenv), which".into()];
+    let card = summary_text(&app, &allowed, 300).join("\n");
+    assert!(
+        card.contains("Reads the program's environment (getenv)"),
+        "{card}"
+    );
+    allowed.cannot_move = Some("u-cache stays in C until you allow".into());
+    let card = summary_text(&app, &allowed, 300).join("\n");
+    assert!(!card.contains("Reads the program's environment"), "{card}");
+
     // A file piece with no test program yet: the file line, no line
     // about a test program it does not have.
     unit.file_grant = true;

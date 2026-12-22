@@ -1,0 +1,328 @@
+//! `harness allow`: the person's yes to what a piece's Rust may do beyond
+//! what follows from its C. On the oracle's two-piece fixture, whose program
+//! here reads a variable (`TWO_LEVEL`), through the `external` hand-off (the
+//! answers are written by the test; no model is called). Not allowed, the
+//! piece holding `main` is refused before anything is asked, with the
+//! command that allows it. Allowed, it moves, and a scenario that sets the
+//! variable catches a Rust that ignores it; with no such scenario the same
+//! Rust passes, which is what the status line says of the piece.
+
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::{two, TempDir};
+use harness_llm::emission::{render_files, END_SENTINEL};
+use std::path::Path;
+use std::process::Command;
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn all(&self) -> String {
+        format!("{}\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// `harness <args> --target <root>`, the test's own person having adopted
+/// the project.
+fn harness(root: &Path, args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(args)
+        .args(["--target", root.to_str().unwrap()])
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// The program's `main.c`: the fixture's, with a line of its own when
+/// `TWO_LEVEL` is set. The variable's name comes through a macro.
+const MAIN_C: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include \"caller.h\"\n\
+#include \"callee.h\"\n#define ENV_LEVEL \"TWO_LEVEL\"\n\
+int main(int argc, char** argv) {\n\
+  int count = 0, c;\n\
+  const char* level = getenv(ENV_LEVEL);\n\
+  FILE* f = argc > 2 ? fopen(argv[2], \"rb\") : NULL;\n\
+  if (!f) return 2;\n\
+  while ((c = fgetc(f)) != EOF) count++;\n\
+  fclose(f);\n\
+  if (level) printf(\"level %s\\n\", level);\n\
+  printf(\"%d %d\\n\", caller_sum(count % 50), callee_mix(count));\n\
+  return 0;\n\
+}\n";
+
+/// The fixture under `root` with both other pieces in Rust and the main
+/// piece reading the environment, as a scan records it.
+fn lay_out(root: &Path) {
+    two::lay_out(root);
+    two::write_piece_crate(root, "u-callee", "callee_rs", two::CALLEE_RS);
+    two::write_piece_crate(root, "u-caller", "caller_rs", two::CALLER_RS);
+    common::write(&root.join("src/two/main.c"), MAIN_C);
+    let ledger = harness_core::ledger::Ledger::new(root);
+    let mut facts = harness_core::Facts::load(&ledger.facts_path()).unwrap();
+    for f in &mut facts.files {
+        f.hash = harness_core::hash::file_hash(&root.join(&f.path)).unwrap();
+    }
+    facts.refs.push(harness_core::facts::RefRecord {
+        from: "main".into(),
+        file: "src/two/main.c".into(),
+        to: "getenv".into(),
+        refkind: "call".into(),
+        resolved: false,
+    });
+    facts.store(&ledger.facts_path()).unwrap();
+    let mut plan = two::plan_with_main("verified", "verified", "pending", None);
+    for file in ["main.c", "caller.c", "callee.c"] {
+        let files = format!("files = [\"src/two/{file}\"]\n");
+        let closure = facts.include_closure(&[format!("src/two/{file}")]);
+        let hash = harness_core::hash::file_set_hash_on_disk(root, &closure).unwrap();
+        plan = plan.replace(&files, &format!("{files}source_hash = \"{hash}\"\n"));
+    }
+    common::write(&ledger.plan_path(), &plan);
+}
+
+/// A scenario of the person's that sets the variable, beside one that does
+/// not.
+const FEATURES: &str = "schema_version = 1\n\n[[feature]]\nid = \"sum\"\nname = \"Sum a file\"\n\n\
+[[scenario]]\nfeature = \"sum\"\nid = \"plain\"\nargs = [\"-c\", \"{input}\"]\n\
+input = \"sample:text\"\n\n\
+[[scenario]]\nfeature = \"sum\"\nid = \"level\"\nargs = [\"-c\", \"{input}\"]\n\
+input = \"sample:text\"\nenv = { TWO_LEVEL = \"3\" }\n";
+
+/// The model's answer: the program's two files, the door printing the level
+/// only when `reads` the variable.
+fn answer_text(reads: bool) -> String {
+    let line = "let mut out = std::io::stdout().lock();\n";
+    let ffi = two::main_ffi_rs();
+    assert!(ffi.contains(line), "{ffi}");
+    let ffi = if reads {
+        ffi.replace(
+            line,
+            &format!(
+                "{line}    if let Some(level) = crate::sys::env_var(c\"TWO_LEVEL\") {{\n        \
+                 let said = [b\"level \", level.as_bytes(), b\"\\n\"].concat();\n        \
+                 if out.write_all(&said).is_err() {{\n            return 1;\n        }}\n    }}\n"
+            ),
+        )
+    } else {
+        ffi
+    };
+    format!("{}{END_SENTINEL}\n", render_files(two::MAIN_LOGIC_RS, &ffi))
+}
+
+/// The key and the text of the one request in `u-main`'s traces with no
+/// answer.
+fn question(root: &Path) -> (String, String) {
+    let dir = root.join("migration/units/u-main/traces");
+    let mut open: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let key = name.strip_suffix(".request.json")?.to_string();
+            (!dir.join(format!("{key}.response.json")).exists()).then_some(key)
+        })
+        .collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    let key = open.remove(0);
+    let text = std::fs::read_to_string(dir.join(format!("{key}.request.json"))).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let user = json["user"].as_str().unwrap().to_string();
+    (key, user)
+}
+
+fn answer(root: &Path, key: &str, text: &str) {
+    let body = serde_json::json!({
+        "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    std::fs::write(
+        root.join(format!("migration/units/u-main/traces/{key}.response.json")),
+        body.to_string(),
+    )
+    .unwrap();
+}
+
+fn migrate(root: &Path) -> Run {
+    harness(
+        root,
+        &[
+            "migrate",
+            "u-main",
+            "--promote",
+            "--provider=external",
+            "--model=fixture-model",
+        ],
+    )
+}
+
+/// The status line of `u-main` that says what of it needs a yes, or what
+/// was allowed.
+fn status_line(root: &Path) -> String {
+    let r = harness(root, &["state", "status"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    r.stdout
+        .lines()
+        .find(|l| l.contains("the program's environment"))
+        .unwrap_or_else(|| panic!("{}", r.stdout))
+        .to_string()
+}
+
+#[test]
+fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
+    let tmp = TempDir::new("cli-allow-environment");
+    let root = tmp.path();
+    lay_out(root);
+    common::write(&root.join("migration/features/features.toml"), FEATURES);
+    let target = root.to_str().unwrap();
+    let ask = format!("harness allow u-main environment --target {target}");
+
+    // Not allowed: refused before anything is asked, the way out named.
+    let r = migrate(root);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(
+            "u-main stays in C until you allow what its C does: it reads the program's \
+             environment (getenv). `harness allow u-main environment"
+        ),
+        "{}",
+        r.stderr
+    );
+    assert!(!root.join("migration/units/u-main/traces").exists());
+    let line = status_line(root);
+    assert!(
+        line.contains(&format!(
+            "its C reads the program's environment (getenv): it stays in C until you allow it, \
+             with `{ask}`"
+        )),
+        "{line}"
+    );
+    let r = harness(root, &["allow"]);
+    assert!(
+        r.stdout.starts_with("allow: u-main: its C reads"),
+        "{}",
+        r.all()
+    );
+    assert_eq!(r.stdout.lines().count(), 1, "{}", r.stdout);
+
+    // The card, with the variable's name; nothing is recorded by reading it.
+    let plan = || std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
+    let before = plan();
+    let r = harness(root, &["allow", "u-main", "environment"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    for words in [
+        "u-main's C reads the program's environment: TWO_LEVEL.",
+        "It may not set, change or remove one.",
+        "compared only where a scenario of your features sets it",
+        "nothing is recorded yet",
+    ] {
+        assert!(r.stdout.contains(words), "{words}: {}", r.stdout);
+    }
+    assert_eq!(plan(), before);
+    // What it does not need, and what cannot be allowed, are refused.
+    let r = harness(root, &["allow", "u-callee", "environment", "--yes"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(r.stderr.contains("does not need that"), "{}", r.stderr);
+    let r = harness(root, &["allow", "u-main", "network", "--yes"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert_eq!(plan(), before);
+
+    // The yes changes the piece's one line of the plan.
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert_eq!(plan().replace("allowed = [\"environment\"]\n", ""), before);
+    let line = status_line(root);
+    assert!(
+        line.contains(
+            "reads the program's environment (getenv), which you allowed: what a variable \
+             changes is compared only where a scenario sets it"
+        ),
+        "{line}"
+    );
+
+    // Asked, with the one function that reads a variable. A Rust that
+    // ignores the variable is caught by the scenario that sets it alone.
+    let r = migrate(root);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(r.stderr.contains("awaiting response"), "{}", r.stderr);
+    let (key, user) = question(root);
+    assert!(user.contains("pub fn env_var(name: &CStr)"), "{user}");
+    assert!(user.contains("#[allow(unsafe_code)] mod sys;"), "{user}");
+    answer(root, &key, &answer_text(false));
+    let r = migrate(root);
+    assert_eq!(r.code, 1, "{}", r.all());
+    let (key, user) = question(root);
+    let evidence = &user[user.find("\n[EVIDENCE]\n").expect("evidence")..];
+    assert!(
+        evidence.contains("check `feature:sum/level` failed:"),
+        "{evidence}"
+    );
+    assert!(!evidence.contains("feature:sum/plain"), "{evidence}");
+
+    // The faithful one is accepted, and the program is all Rust.
+    answer(root, &key, &answer_text(true));
+    let r = migrate(root);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("-> GREEN"), "{}", r.stdout);
+    let crate_dir = root.join("migration/units/u-main/u_main_rs");
+    assert!(crate_dir.join("src/sys.rs").is_file());
+    let r = harness(root, &["verify", "u-main"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let line = status_line(root);
+    assert!(line.contains("which you allowed"), "{line}");
+
+    // A hand edit of it is judged with the harness's module too, the edit's
+    // own copy of it never used.
+    let edit = root.join("edit");
+    common::copy_dir(&crate_dir, &edit);
+    common::write(&edit.join("src/sys.rs"), "fn mine() {}\n");
+    let logic = std::fs::read_to_string(edit.join("src/logic.rs")).unwrap();
+    common::write(&edit.join("src/logic.rs"), &format!("{logic}\n"));
+    let r = harness(root, &["override", "u-main", edit.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("-> GREEN"), "{}", r.stdout);
+
+    // Taken back, the accepted Rust stays where it is and says no more than
+    // that it waits for the yes.
+    let r = harness(root, &["allow", "u-main", "environment", "--take-back"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert_eq!(plan().matches("allowed").count(), 0, "{}", plan());
+}
+
+/// With no scenario that sets the variable, a Rust that ignores it passes:
+/// what the card and the status line say of the piece.
+#[test]
+fn without_a_scenario_that_sets_it_a_variable_is_not_compared() {
+    let tmp = TempDir::new("cli-allow-unseen");
+    let root = tmp.path();
+    lay_out(root);
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    // The harness's own environment never reaches a run: the C and the Rust
+    // would differ if it did.
+    let r = migrate(root);
+    assert_eq!(r.code, 1, "{}", r.all());
+    let (key, _) = question(root);
+    answer(root, &key, &answer_text(false));
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(["migrate", "u-main", "--promote", "--provider=external"])
+        .args(["--model=fixture-model", "--target", root.to_str().unwrap()])
+        .env("TWO_LEVEL", "9")
+        .output()
+        .expect("spawn harness");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("-> GREEN"), "{said}");
+    assert!(
+        status_line(root).contains("compared only where a scenario sets it"),
+        "{}",
+        status_line(root)
+    );
+}

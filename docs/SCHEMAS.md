@@ -162,6 +162,10 @@ built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C lib
                           # of a capability class, the memory list or what src/sys.rs stands
                           # for that the unit's compiled files call and the scan does not see
                           # (a call through a macro)
+allowed = ["environment"]  # present only when non-empty: what the person allowed this unit's
+                          # Rust to do beyond what follows from its C ("What the person
+                          # allows", below); written only by `harness allow`, kept by every
+                          # re-plan
 cut_with = ["u-cover", "u-zdict"]  # present only when non-empty: the other pieces of the call
                           # circle this unit was cut from ("A call circle that is too large",
                           # below); unit ids, for the reader: it orders and links nothing
@@ -397,7 +401,8 @@ replaces = ["src/zopfli/katajainen.c"]
   must be a C name. The grants read it together with the facts (`grants::unit_classes`,
   `class_calls`, `memory_calls`: a union, so no piece loses a grant), so the judge's
   `capabilities` check, the refusal before any question (`cannot_move_refusal`: a piece
-  whose compiled C reads the environment stays in C even when the scan never saw it) and
+  whose compiled C reads the environment waits for the person's yes even when the scan never
+  saw it) and
   the requests read one list. No freshness rule reads `built_calls`: a verdict and a test
   program are bound to digests of sources, crates and tools, so a plan made again whose
   `built_calls` grew leaves a verified unit verified and fresh.
@@ -524,6 +529,9 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   read. A folder it cannot read fails the scan. A tool in the file-list form has no
   `source_dir`: its scan reads the listed files (see "Every reader reads the file-list form",
   under "harness.toml, file-list form").
+- `harness allow [<UNIT> [environment]] [--yes|--take-back] [--target DIR] [--tool ID]` — what
+  a piece's Rust may do only with the person's yes ("What the person allows"); without
+  `--yes` it only shows.
 - `harness plan [--target DIR]` — reconcile plan.toml against facts. Refuses
   (exit 1) when facts.jsonl is stale vs the tree — run `harness scan` first — and
   validates the reconciled plan (order, deps, ids) *before* writing it to disk.
@@ -821,10 +829,29 @@ shadowing forging green — all fixed below).
   diverges). The `[FILES]` prompt tells the model to answer blocked, naming the C call,
   when the C does something to stdout or stdin the module has no function for. A piece
   without the grant keeps the four files and the three-line `lib.rs` above, byte for
-  byte. A piece whose C uses a class the rules cannot grant (`process`, `net`, `env`,
-  `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
+  byte. A piece whose C uses a class the rules cannot grant (`process`, `net`, `env` but
+  for `getenv`, `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
   (`grants::cannot_move_refusal`: "<unit> stays in C for now: its C … — nothing else is
   affected").
+- **What the person allows** (2026-12-21; `harness_core::allowed`; additive): one thing follows
+  not from the C alone but from a yes, because the checks see only part of it: reading the
+  program's environment (`getenv`). `harness allow [<UNIT> [environment]] [--target] [--tool]`
+  shows which pieces need one, or for one piece what the yes means, with the variables its
+  text names (a `getenv` of a quoted text, or of a macro that is one, in the unit's files or
+  the project's files they include), and records nothing; `--yes` writes the unit's
+  `allowed = ["environment"]` into the plan and `--take-back` takes it out. Only that key of
+  that unit changes: no map, scan or plan is made again, no verdict and no other unit moves.
+  Refused: a word that is no permission, a permission the unit's C does not need. A word the
+  harness does not know in `allowed` refuses the plan. It is no act of the chat nor of the
+  agent server. Without the yes `migrate`, `gen-driver` and `harness run` leave the piece out
+  before any request ("<unit> stays in C until you allow what its C does: it reads the
+  program's environment (getenv). `harness allow <unit> environment …` shows what that means
+  and what the checks see of it — nothing else is affected"). With it `capabilities` lets the
+  piece's Rust import `getenv` and no other name of the class, `src/sys.rs` serves it
+  (`env_var(&CStr) -> Option<CString>`, a copy), and `std::env` stays refused in a reply.
+  `state status` prints one line under a unit that needs one, `status:   <what waits, or what
+  was allowed and what is compared of it>`; its `unit` event and `UnitReport` carry the lines
+  as `permissions` (absent when none). `project accept` and `plan` say it too.
 - **What a piece's C calls in C's library** (2026-12-21): its Rust may reach too, through
   safe items of the same `src/sys.rs` (`harness_llm::SYS_RS`, its text since then in
   `crates/harness-llm/src/harness_files/sys.rs`, compiled and run for real by
@@ -841,7 +868,7 @@ shadowing forging green — all fixed below).
   on Apple's systems only, `system_number`. `grants::LIBRARY_NAMES` lists the C names they
   stand for, each with its items: `fopen fdopen fclose fread fgetc getc fwrite fflush fseek
   fseeko ftell ftello feof ferror clearerr fileno setvbuf getchar isatty utime time clock
-  sysctlbyname errno strerror perror exit`. `grants::library_calls` = the names the unit
+  sysctlbyname errno strerror perror exit getenv`. `grants::library_calls` = the names the unit
   uses (its files' unresolved refs and its plan's `built_calls`), in that order; none when
   other sections serve them all: a stream-reading function the scan sees called is
   `[STREAMS]`'s; an `fwrite` it sees called is `[STDOUT]`'s for a unit without the file
@@ -850,7 +877,8 @@ shadowing forging green — all fixed below).
   of a constant text), so it is never the reason for the section and is named only beside
   another call that works on a stream. `grants::sys_module` =
   the file grant or any such name: that unit's new candidate gets `src/sys.rs` and the `mod
-  sys;` line; never the piece holding `main`. Its request gets a pinned `[C LIBRARY]`
+  sys;` line; the piece holding `main` only for a name a permission covers
+  (`grants::program_library_calls`: the rest it asks of std). Its request gets a pinned `[C LIBRARY]`
   section after `[STREAMS]`, before `[TABLES]`: the names, how `crate::sys` reaches them,
   exactly the items that stand for them (read from the module's text; with the file grant,
   only those `[FILES]` does not list, whose text is unchanged; with any item on a stream,
@@ -2734,7 +2762,7 @@ verdicts, attempt records, `state status`, harness-mcp's reports, the events.
 ## `migration/features/features.toml` (`ruharness-features` v1, hand-written)
 
 `schema_version = 1`; `[[feature]]` (`id`, `name`) and `[[scenario]]` (`feature`, `id`, `args`,
-`input`, `stdout`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
+`input`, `stdout`, `env`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
 display-only (never in a check name, verdict, event or prompt); args 0–8, each `{input}`, a flag
 `^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$` or a word `^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$`, 1–64
 bytes, never `/` or `..`; input one of `sample:text`, `sample:rand`, `sample:empty` (the
@@ -2752,7 +2780,11 @@ file in the run's temp dir, outside its folder, `.ruharness-stdout`, read back a
 at most the output cap, more is too much output — and rewritten as a pipe's; stderr stays a
 pipe; any other value is refused naming the two choices; added 2026-11-29 without a
 `schema_version` bump: absent, the file and its `features` digest are what they were, and an
-older harness refuses the key as unknown); ≤ 16 features, ≤ 8 scenarios per feature, ≤ 32 in
+older harness refuses the key as unknown); `env` optional, a table of variables the scenario's
+runs get, the C's and the Rust's alike (added 2026-12-21, in the digest only when non-empty): at
+most 8, names `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, never `PATH`, `TMPDIR`, `RUHARNESS_*`, nor what the
+system's loader, its allocator or the sanitizers read (`DYLD_*`, `LD_*`, `Malloc*`,
+`*SAN_OPTIONS`); values strings of at most 256 printable bytes, may be empty; ≤ 16 features, ≤ 8 scenarios per feature, ≤ 32 in
 all (16 before 2026-11-29), every feature ≥ 1 scenario; ≤ 64 KiB. **Strict**: an unknown key, a
 wrong type, a duplicate or unknown id is refused with its key path — so a new key that changes
 what an existing file means bumps `schema_version` (an exception to the pass-over-unknown-fields
@@ -4885,7 +4917,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::inputs_check::pieces_now` gives it, taken after the builds) and what the program linked for it (`rust`, or `c` when its crate did not build); the piece holding `main` is listed once accepted |
 | `mixed_link` | the linker's words when the program as it stands does not link, else null |
 | `run_timeout_secs` | `10` |
-| `shapes` | `[{args, stdout, from, one_output}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `from` `whole-program` and/or `feature/scenario`; `one_output` (optional, added 2026-12-14, no version bump): `true` when more than one input's C run was compared this way and every one gave the C program the same stdout and exit code, `false` otherwise; absent when not known (a report written before it, or nothing run), which is never read as `true` |
+| `shapes` | `[{args, stdout, env, from, one_output}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `env` the variables its scenario sets (absent when none, 2026-12-21; a scenario with the same arguments and other variables is a way of its own); `from` `whole-program` and/or `feature/scenario`; `one_output` (optional, added 2026-12-14, no version bump): `true` when more than one input's C run was compared this way and every one gave the C program the same stdout and exit code, `false` otherwise; absent when not known (a report written before it, or nothing run), which is never read as `true` |
 | `shapes_left_out` | ways from the features past 33 |
 | `counts` | `inputs_found` (not too large, samples included), `inputs_run`, `inputs_left_out`, `inputs_too_large`, `inputs_count_stopped` (a walk stopped counting at 100,000 files: the counts are lower bounds), `runs` (ways × inputs run), `identical`, `identical_both_error`, `skipped` (`{reason: n}`, the tokens above), `different` |
 | `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |
@@ -4932,6 +4964,7 @@ both before anything is built.
 | `Cargo.toml` | the harness, fresh before every cargo run (written only when it differs): `[[bin]] name` = the program's name, one path dependency per accepted piece except `main` in the plan's order, paths relative to the crate's folder, `panic = "abort"`, its own `[workspace]` |
 | `src/main.rs` | the harness, fresh likewise: `#![no_main]`, `mod logic; mod ffi;` (and `mod tables;` when the piece's C carries tables), one `use <piece crate> as _;` per piece |
 | `src/tables.rs` | the harness, only when the C carries tables |
+| `src/sys.rs` | the harness, only when the person allowed the piece something that module serves (`getenv`, 2026-12-21); `src/main.rs` then has `mod sys;` after `mod ffi;` |
 | `src/logic.rs`, `src/ffi.rs` | the model, or a person by hand; `ffi.rs` exports `main` C-shaped (`#[no_mangle] extern "C" fn main(argc, argv) -> c_int`) |
 | `Cargo.lock`, `target/**` | cargo, during `verify` and `inputs check` |
 
@@ -4980,7 +5013,7 @@ block may declare only the other pieces' functions.
 |---|---|
 | `driver` | `""` (`harness_core::program::NO_DRIVER_DIGEST`): there is no test program, and a `driver.c` lying in its folder is never read. The id is `attempt_id_with(unit, unit_source, "", …)`; an ordinary piece always binds its driver's digest, never empty, so its ids are unchanged |
 | `candidate_digest` | the crate's closed file list without `Cargo.toml` and `src/main.rs` (`harness_core::program::candidate_digest`): both are the harness's, and the manifest's paths to the pieces depend on where the crate stands, so the digest holds for the candidate, its replay copy and the accepted crate alike |
-| `candidate/` | `Cargo.toml` and `src/main.rs` as the harness writes them for that place, `src/logic.rs`, `src/ffi.rs`, `src/tables.rs` when the harness carries tables; no `src/lib.rs`, no `src/sys.rs` |
+| `candidate/` | `Cargo.toml` and `src/main.rs` as the harness writes them for that place, `src/logic.rs`, `src/ffi.rs`, `src/tables.rs` when the harness carries tables; `src/sys.rs` when the person allowed what it serves; no `src/lib.rs` |
 
 The candidate's judge is `verify` above, its package named by the plan's `rust_crate`. A red
 verdict's failed checks (`rust-build`, `whole-program:*`, `feature:*`, `real-inputs`) are the

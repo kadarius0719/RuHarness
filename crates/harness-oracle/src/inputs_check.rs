@@ -722,6 +722,7 @@ fn run_on(
         Some((input.run_name.as_str(), bytes)),
         None,
         shape.stdout(),
+        &shape.variables(),
     )
 }
 

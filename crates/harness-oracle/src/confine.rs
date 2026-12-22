@@ -357,6 +357,7 @@ impl Confinement<'_> {
         input: Option<(&str, &[u8])>,
         notes: Option<NotesFile>,
         stdout: Stdout,
+        variables: &[(&str, &str)],
     ) -> Result<ScenarioRun, Error> {
         let tmp = RunTmp::create()?;
         // The program's own folder, inside the run's temp dir: `$TMPDIR`
@@ -418,7 +419,13 @@ impl Confinement<'_> {
             })?),
             None => None,
         };
-        let env: Vec<(&str, &std::ffi::OsStr)> = vec![("TMPDIR", tmp.path().as_os_str())];
+        // The scenario's own variables, then the harness's: a run has PATH,
+        // its TMPDIR and nothing else of this process's environment.
+        let env: Vec<(&str, &std::ffi::OsStr)> = variables
+            .iter()
+            .map(|(name, value)| (*name, std::ffi::OsStr::new(*value)))
+            .chain(std::iter::once(("TMPDIR", tmp.path().as_os_str())))
+            .collect();
         let (stdout_path, child_stdout, ours) = match stdout_file {
             Some((path, child, ours)) => (Some(path), Some(child), Some(ours)),
             None => (None, None, None),
@@ -1279,7 +1286,7 @@ int main(int argc, char **argv) {
         let c = scenario_confinement(&r, None, &root);
         let input = Some(("in.txt", &b"abc"[..]));
         let piped = c
-            .run_scenario(&bin, &["write"], input, None, Stdout::Pipe)
+            .run_scenario(&bin, &["write"], input, None, Stdout::Pipe, &[])
             .expect("runs");
         assert_eq!(piped.end, ScenarioEnd::Exited(0));
         let out = text(&piped.stdout);
@@ -1292,7 +1299,7 @@ int main(int argc, char **argv) {
         assert_eq!(names(&piped.before), ["in.txt"]);
         assert_eq!(names(&piped.after), ["in.txt", "out.txt"]);
         let filed = c
-            .run_scenario(&bin, &["write"], input, None, Stdout::File)
+            .run_scenario(&bin, &["write"], input, None, Stdout::File, &[])
             .expect("runs");
         assert_eq!(filed.end, ScenarioEnd::Exited(0));
         let out = text(&filed.stdout);
@@ -1305,7 +1312,7 @@ int main(int argc, char **argv) {
         assert!(piped.same_result(&piped.clone()));
         assert!(!piped.same_result(&filed));
         let big = c
-            .run_scenario(&bin, &["big"], None, None, Stdout::File)
+            .run_scenario(&bin, &["big"], None, None, Stdout::File, &[])
             .expect("runs");
         assert_eq!(big.end, ScenarioEnd::Overflow);
         assert!(big.stdout.is_empty());
@@ -1324,10 +1331,24 @@ int main(int argc, char **argv) {
         let c = scenario_confinement(&r, host.as_ref(), &root);
         let input = Some(("sample_text.txt", &b"twelve bytes"[..]));
         let first = c
-            .run_scenario(&bin, &["in:sample_text.txt"], input, None, Stdout::Pipe)
+            .run_scenario(
+                &bin,
+                &["in:sample_text.txt"],
+                input,
+                None,
+                Stdout::Pipe,
+                &[],
+            )
             .expect("runs");
         let second = c
-            .run_scenario(&bin, &["in:sample_text.txt"], input, None, Stdout::Pipe)
+            .run_scenario(
+                &bin,
+                &["in:sample_text.txt"],
+                input,
+                None,
+                Stdout::Pipe,
+                &[],
+            )
             .expect("runs");
         assert_eq!(first.end, ScenarioEnd::Exited(0));
         assert!(
@@ -1362,21 +1383,28 @@ int main(int argc, char **argv) {
         let patient = runner(&root);
         let warm = scenario_confinement(&patient, host.as_ref(), &root);
         let first = warm
-            .run_scenario(&bin, &["exit:3"], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &["exit:3"], None, None, Stdout::Pipe, &[])
             .expect("runs");
         assert_eq!(first.end, ScenarioEnd::Exited(3));
         let mut r = runner(&root);
         r.timeout = Duration::from_secs(2);
         let c = scenario_confinement(&r, host.as_ref(), &root);
         let exit3 = c
-            .run_scenario(&bin, &["exit:3"], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &["exit:3"], None, None, Stdout::Pipe, &[])
             .expect("runs");
         assert_eq!(exit3.end, ScenarioEnd::Exited(3));
         // sandbox-exec's own codes, from the program: its exit, not a
         // refused exec — only sandbox-exec's words make that (§4.1 step 6).
         for code in [65, 71] {
             let run = c
-                .run_scenario(&bin, &[&format!("exit:{code}")], None, None, Stdout::Pipe)
+                .run_scenario(
+                    &bin,
+                    &[&format!("exit:{code}")],
+                    None,
+                    None,
+                    Stdout::Pipe,
+                    &[],
+                )
                 .expect("runs");
             assert_eq!(run.end, ScenarioEnd::Exited(code));
         }
@@ -1385,7 +1413,7 @@ int main(int argc, char **argv) {
             "streams kept on a non-zero exit"
         );
         let aborted = c
-            .run_scenario(&bin, &["abort"], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &["abort"], None, None, Stdout::Pipe, &[])
             .expect("runs");
         assert_eq!(
             aborted.end,
@@ -1394,13 +1422,13 @@ int main(int argc, char **argv) {
         );
         assert!(text(&aborted.stdout).contains("argv0"));
         let slow = c
-            .run_scenario(&bin, &["sleep"], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &["sleep"], None, None, Stdout::Pipe, &[])
             .expect("runs");
         assert_eq!(slow.end, ScenarioEnd::TimedOut);
         assert!(slow.stdout.is_empty());
         let missing = build.join("f/missing");
         let gone = c
-            .run_scenario(&missing, &[], None, None, Stdout::Pipe)
+            .run_scenario(&missing, &[], None, None, Stdout::Pipe, &[])
             .expect("data");
         assert_eq!(gone.end, ScenarioEnd::ExecFailed);
     }
@@ -1421,7 +1449,7 @@ int main(int argc, char **argv) {
         let host = HostDirs::from_env().expect("host dirs");
         let c = scenario_confinement(&r, Some(&host), &root);
         let run = c
-            .run_scenario(&bin, &[], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &[], None, None, Stdout::Pipe, &[])
             .expect("data");
         assert_eq!(
             run.end,
@@ -1443,7 +1471,7 @@ int main(int argc, char **argv) {
         let r = runner(&root);
         // Unconfined, both work — so the denials below are real.
         let open = scenario_confinement(&r, None, &root)
-            .run_scenario(&bin, &["fork", "signal"], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &["fork", "signal"], None, None, Stdout::Pipe, &[])
             .expect("runs");
         let open = text(&open.stdout);
         assert!(
@@ -1452,7 +1480,7 @@ int main(int argc, char **argv) {
         );
         let host = HostDirs::from_env().expect("host dirs");
         let run = scenario_confinement(&r, Some(&host), &root)
-            .run_scenario(&bin, &["fork", "signal"], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &["fork", "signal"], None, None, Stdout::Pipe, &[])
             .expect("runs");
         let out = text(&run.stdout);
         assert!(out.contains("fork denied"), "{out}");
@@ -1472,7 +1500,7 @@ int main(int argc, char **argv) {
         // is the guard.
         let arg = format!("late:{}", marker.display());
         let run = scenario_confinement(&r, None, &root)
-            .run_scenario(&bin, &[arg.as_str()], None, None, Stdout::Pipe)
+            .run_scenario(&bin, &[arg.as_str()], None, None, Stdout::Pipe, &[])
             .expect("runs");
         assert_eq!(run.end, ScenarioEnd::Exited(0));
         std::thread::sleep(Duration::from_secs(3));

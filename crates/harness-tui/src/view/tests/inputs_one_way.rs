@@ -56,6 +56,7 @@ fn two_ways(tag: &str) -> App {
             args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
             stdout: "pipe".into(),
             from: vec!["compress/zlib".into()],
+            env: Default::default(),
             one_output: None,
         });
         r.counts.runs = 1662;

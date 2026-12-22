@@ -13,6 +13,7 @@
 use crate::config::TargetConfig;
 use crate::error::Error;
 use crate::hash;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The detail of every feature check when the mixed program did not link
@@ -298,6 +299,10 @@ pub struct Scenario {
     /// What the program's stdout is: a pipe (absent from the file), or a
     /// regular file when the file says `stdout = "file"`.
     pub stdout: Stdout,
+    /// The environment variables its runs get, the C's and the Rust's alike,
+    /// beside the ones every run has (`env = { NAME = "value" }`); empty when
+    /// the key is absent. Every other run has none of them.
+    pub env: BTreeMap<String, String>,
 }
 
 /// What a scenario's program gets as its stdout.
@@ -314,7 +319,101 @@ pub enum Stdout {
 /// The one value `stdout` may take in a features file.
 pub const STDOUT_FILE: &str = "file";
 
+/// Most environment variables of one scenario.
+pub const MAX_ENV: usize = 8;
+/// Longest value of a scenario's environment variable, in bytes.
+pub const MAX_ENV_VALUE_BYTES: usize = 256;
+
+/// Why a scenario may not set the variable `name` to `value`, or `None`: the
+/// name is a plain one; the harness gives every run its own `PATH` and
+/// `TMPDIR`; and a variable the system's loader or the sanitizers read would
+/// change how the program is started or checked, not what it does. The value
+/// is printable, so what a person reads of it is what the program gets.
+fn env_problem(name: &str, value: &str) -> Option<String> {
+    let mut bytes = name.bytes();
+    let plain = matches!(bytes.next(), Some(b) if b.is_ascii_alphabetic() || b == b'_')
+        && name.len() <= 64
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !plain {
+        return Some(
+            "a variable's name is 1 to 64 letters, digits and _, not starting with a digit"
+                .to_string(),
+        );
+    }
+    if matches!(name, "PATH" | "TMPDIR") {
+        return Some("the harness sets it itself for every run".to_string());
+    }
+    if ["DYLD_", "LD_", "Malloc", "RUHARNESS_"]
+        .iter()
+        .any(|p| name.starts_with(p))
+        || name.ends_with("SAN_OPTIONS")
+    {
+        return Some(
+            "it changes how the system starts or checks a program, not what the program does"
+                .to_string(),
+        );
+    }
+    if value.len() > MAX_ENV_VALUE_BYTES || value.chars().any(crate::text::unsafe_to_show) {
+        return Some(format!(
+            "a value is at most {MAX_ENV_VALUE_BYTES} bytes, all of them printable"
+        ));
+    }
+    None
+}
+
+/// A scenario's `env`, checked ([`env_problem`]); `what` names the scenario
+/// in a refusal.
+fn parse_env(t: &toml::Table, what: &str) -> Result<BTreeMap<String, String>, Error> {
+    let vars = match t.get("env") {
+        None => return Ok(BTreeMap::new()),
+        Some(toml::Value::Table(vars)) => vars,
+        Some(v) => {
+            return Err(rule(format!(
+                "{what}: `env` must be a table of variables and their values, as env = \
+                 {{ LEVEL = \"3\" }}, got {v}"
+            )))
+        }
+    };
+    if vars.len() > MAX_ENV {
+        return Err(rule(format!(
+            "{what}: {} variables; at most {MAX_ENV}",
+            vars.len()
+        )));
+    }
+    let mut out = BTreeMap::new();
+    for (name, value) in vars {
+        let Some(value) = value.as_str() else {
+            return Err(rule(format!(
+                "{what}: env {name} must be a string, got {value} (write it in quotes)"
+            )));
+        };
+        if let Some(why) = env_problem(name, value) {
+            return Err(rule(format!("{what}: env {name:?} is not allowed — {why}")));
+        }
+        out.insert(name.clone(), value.to_string());
+    }
+    Ok(out)
+}
+
 impl Scenario {
+    /// Its environment variables as a run takes them.
+    pub fn variables(&self) -> Vec<(&str, &str)> {
+        self.env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect()
+    }
+
+    /// The run as a person reads it: its variables as a shell writes them
+    /// before a command (`LEVEL=3`), then its arguments ([`Scenario::argv`]).
+    pub fn shown(&self) -> Vec<String> {
+        self.env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .chain(self.argv())
+            .collect()
+    }
+
     /// Its check's name: `feature:<feature>/<scenario>` (ids only).
     pub fn check_name(&self) -> String {
         format!("{CHECK_PREFIX}{}/{}", self.feature, self.id)
@@ -655,10 +754,13 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
     for (i, t) in items.into_iter().enumerate() {
         let what = format!("scenario[{i}]");
         for key in t.keys() {
-            if !matches!(key.as_str(), "feature" | "id" | "args" | "input" | "stdout") {
+            if !matches!(
+                key.as_str(),
+                "feature" | "id" | "args" | "input" | "stdout" | "env"
+            ) {
                 return Err(rule(format!(
-                    "{what}: unknown key {key:?} (a scenario has feature, id, args, input and \
-                     stdout)"
+                    "{what}: unknown key {key:?} (a scenario has feature, id, args, input, \
+                     stdout and env)"
                 )));
             }
         }
@@ -768,6 +870,7 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
             args,
             input,
             stdout,
+            env: parse_env(t, &what)?,
         });
     }
     Ok(out)
@@ -808,7 +911,8 @@ pub fn program_name(config: &TargetConfig) -> String {
 /// The `features` digest (§2.4): what the scenarios run — for each feature
 /// by id, each scenario by id, its args and its input's name and bytes —
 /// plus the program's file name as it runs and `[oracle] timeout_secs` as
-/// written. A scenario's `stdout = "file"` is in it only when written. Names are not in it; neither is the order of the file, nor a
+/// written. A scenario's `stdout = "file"` and its `env` are in it only when
+/// written. Names are not in it; neither is the order of the file, nor a
 /// file input's path (§14.1). A file input's bytes are the ones
 /// [`Features::read_inputs`] read: call it first.
 pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
@@ -842,6 +946,9 @@ pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
                     // digest it had before the key existed.
                     if s.stdout == Stdout::File {
                         one["stdout"] = serde_json::json!(STDOUT_FILE);
+                    }
+                    if !s.env.is_empty() {
+                        one["env"] = serde_json::json!(s.env);
                     }
                     one
                 }).collect::<Vec<_>>(),
@@ -1679,7 +1786,8 @@ pub fn starter(config: &TargetConfig) -> String {
          # a plain name. Commit it with the project, so a fresh clone can run it.\n\
          # Arguments: flags (-c, --level=3) or words (9, compress); none may contain\n\
          # \"/\" or \"..\". \"{{input}}\" stands for the input's file name. The program\n\
-         # runs in an empty folder of its own.\n\
+         # runs in an empty folder of its own, with none of your own environment\n\
+         # variables; a scenario sets one with env={{LEVEL=\"3\"}}.\n\
          {whole_program}\
          \n\
          schema_version = 1\n\
@@ -2399,7 +2507,7 @@ args = ["-h"]
             "name = \"x\"\ndescription = \"y\""
         ))
         .contains("unknown key \"description\""));
-        assert!(refused(&with_scenario("env = []")).contains("unknown key \"env\""));
+        assert!(refused(&with_scenario("envs = []")).contains("unknown key \"envs\""));
         assert!(refused(&with_scenario("args = \"-c\"")).contains("must be an array"));
         assert!(refused(&with_scenario("args = [1]")).contains("args[0] must be a string"));
         assert!(
@@ -2585,6 +2693,67 @@ args = ["-h"]
         );
     }
 
+    /// `env` (2026-12-21): the variables a scenario's runs get. Absent
+    /// leaves the digest every file had before the key existed; a variable
+    /// changes it; what would change how the program is started is refused.
+    #[test]
+    fn a_scenario_may_set_environment_variables() {
+        let good = p(GOOD).expect("good");
+        assert!(good.scenarios.iter().all(|s| s.env.is_empty()));
+        let with = p(&with_scenario(
+            "args = [\"-c\"]\nenv = { LEVEL = \"3\", _EMPTY = \"\" }",
+        ))
+        .expect("env");
+        let s = with.scenarios.last().expect("the added one");
+        assert_eq!(s.variables(), [("LEVEL", "3"), ("_EMPTY", "")]);
+        assert_eq!(s.shown(), ["LEVEL=3", "_EMPTY=", "-c"]);
+        let config: TargetConfig =
+            toml::from_str("schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n")
+                .expect("config");
+        let digest =
+            |extra: &str| features_digest(&p(&with_scenario(extra)).expect("reads"), &config);
+        let plain = digest("args = [\"-c\"]");
+        assert_eq!(plain, digest("args = [\"-c\"]\nenv = {}"));
+        let three = digest("args = [\"-c\"]\nenv = { LEVEL = \"3\" }");
+        assert_ne!(plain, three);
+        assert_ne!(three, digest("args = [\"-c\"]\nenv = { LEVEL = \"4\" }"));
+        for (bad, words) in [
+            (
+                "env = \"LEVEL=3\"",
+                "`env` must be a table of variables and their values",
+            ),
+            (
+                "env = { LEVEL = 3 }",
+                "env LEVEL must be a string, got 3 (write it in quotes)",
+            ),
+            (
+                "env = { \"A-B\" = \"3\" }",
+                "a variable's name is 1 to 64 letters",
+            ),
+            (
+                "env = { PATH = \"/x\" }",
+                "the harness sets it itself for every run",
+            ),
+            (
+                "env = { DYLD_INSERT_LIBRARIES = \"x\" }",
+                "it changes how the system starts or checks a program",
+            ),
+            (
+                "env = { ASAN_OPTIONS = \"x\" }",
+                "it changes how the system starts",
+            ),
+            ("env = { A = \"a\\nb\" }", "all of them printable"),
+        ] {
+            let said = refused(&with_scenario(bad));
+            assert!(said.contains(words), "{bad}: {said}");
+        }
+        let nine: Vec<String> = (0..9).map(|i| format!("V{i} = \"\"")).collect();
+        assert!(
+            refused(&with_scenario(&format!("env = {{ {} }}", nine.join(", "))))
+                .contains("9 variables; at most 8")
+        );
+    }
+
     /// `stdout = "file"` (2026-11-29): the one value allowed; absent is a
     /// pipe and leaves the digest exactly as it was before the key existed
     /// (the pin above, made before the key); present, it is in the digest.
@@ -2612,7 +2781,7 @@ args = ["-h"]
             assert!(words.contains("leave it out for a pipe"), "{words}");
         }
         assert!(refused(&with_scenario("stdin = \"x\""))
-            .contains("a scenario has feature, id, args, input and stdout"));
+            .contains("a scenario has feature, id, args, input, stdout and env"));
     }
 
     /// A map made before files were compared has no `files_left`: it loads

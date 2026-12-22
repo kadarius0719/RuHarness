@@ -23,6 +23,7 @@ const ORDER: &[&str] = &[
     "features",
     "perf",
     "override",
+    "allow",
     "drop-try",
     "detect",
     "observe",

@@ -36,7 +36,8 @@ pub(crate) fn cmd_override(
     let tables_rs = harness_llm::unit_tables_rs(&ctx, &facts, unit)?;
     // The piece holding `main`: its crate is the program, whose Cargo.toml
     // and src/main.rs are the harness's (no file grant: its Rust uses the
-    // standard library's files and streams).
+    // standard library's files and streams; the harness's module over C's
+    // library only where the person allowed it something of it).
     let program = unit.holds_main();
     let memory = !program && harness_core::grants::memory_grant(&facts, unit);
     let file = !program && harness_core::grants::file_grant(&facts, unit);
@@ -45,9 +46,7 @@ pub(crate) fn cmd_override(
         true => None,
         false => harness_oracle::in_build(&ctx, unit)?,
     };
-    let library = !program
-        && !file
-        && harness_llm::library_module(&facts, &plan_doc, unit, in_build.as_ref());
+    let library = !file && harness_llm::library_module(&facts, &plan_doc, unit, in_build.as_ref());
     // The C compiler's numbers for the types its C uses, as a model's
     // attempt gets them.
     let layout_rs = match program {
@@ -453,7 +452,7 @@ fn check_entries(
             // harness's, written anew into the candidate; only whether this
             // copy is the current text is noted (a symlink or an unreadable
             // file counts as different, and is never followed into the edit).
-            "sys.rs" if (grants.file || grants.library) && !program => {
+            "sys.rs" if grants.file || grants.library => {
                 entries.sys_differs = read_edit_file(&src.join("sys.rs"))
                     .map_or(true, |text| text != harness_llm::SYS_RS);
             }
@@ -694,8 +693,11 @@ mod tests {
             let src = edit_src("library-sys", &[("sys.rs", text)]);
             let entries = check_entries(&src, library, None, false).unwrap();
             assert_eq!(entries.sys_differs, differs);
-            // The piece holding `main` has no such module.
-            assert!(check_entries(&src, library, None, true).is_err());
+            // The piece holding `main` has the module only where the person
+            // allowed it something of it.
+            let entries = check_entries(&src, library, None, true).unwrap();
+            assert_eq!(entries.sys_differs, differs);
+            assert!(check_entries(&src, Grants::default(), None, true).is_err());
             std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
         }
     }

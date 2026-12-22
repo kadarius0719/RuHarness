@@ -1070,6 +1070,7 @@ mod tests {
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_leaning: None,
+            permissions: Vec::new(),
         };
         assert!(report(&r).get("features").is_none());
         r.features = Some(Coverage::Current);

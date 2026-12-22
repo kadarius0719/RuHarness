@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod allow;
 mod bench;
 mod build;
 mod demo;
@@ -160,6 +161,7 @@ impl Cmd {
             | Cmd::GenDriver { target, .. }
             | Cmd::Run { target, .. }
             | Cmd::DropTry { target, .. }
+            | Cmd::Allow { target, .. }
             | Cmd::SyncRuntime { target, .. } => project(&target.target),
             Cmd::Features { cmd } => match cmd {
                 FeaturesCmd::Init { target }
@@ -210,6 +212,7 @@ impl Cmd {
             | Cmd::GenDriver { target, .. }
             | Cmd::Run { target, .. }
             | Cmd::DropTry { target, .. }
+            | Cmd::Allow { target, .. }
             | Cmd::SyncRuntime { target, .. } => target,
             Cmd::Features { cmd } => match cmd {
                 FeaturesCmd::Init { target }
@@ -661,6 +664,27 @@ enum Cmd {
         /// Run target/model-derived code even though no sandbox is available
         #[arg(long)]
         allow_unsandboxed: bool,
+    },
+    /// Say yes to something a piece's Rust may do only with your word
+    ///
+    /// A few things a piece's C does, its Rust may do only once you allow
+    /// it, one piece at a time, because the checks see only part of it: to
+    /// read the program's environment. Without a unit, lists the pieces that
+    /// need your yes. With one, shows what the yes means and what the checks
+    /// see of it; nothing is recorded until --yes
+    Allow {
+        /// Unit id from plan.toml; without one, every piece that needs a yes
+        unit: Option<String>,
+        /// What to allow: environment
+        what: Option<String>,
+        /// Record your yes in the plan
+        #[arg(long, conflicts_with = "take_back")]
+        yes: bool,
+        /// Take an earlier yes back
+        #[arg(long)]
+        take_back: bool,
+        #[command(flatten)]
+        target: TargetArg,
     },
     /// Set aside a try that waits for an answer nobody will write
     ///
@@ -1340,6 +1364,13 @@ fn run(cmd: Cmd) -> Result<u8> {
             allow_unsandboxed,
         } => promote::cmd_promote(unit, attempt, target, replace, allow_unsandboxed),
         Cmd::SyncRuntime { target, check } => cmd_sync_runtime(target, check),
+        Cmd::Allow {
+            unit,
+            what,
+            yes,
+            take_back,
+            target,
+        } => allow::cmd_allow(unit, what, yes, take_back, target),
         Cmd::DropTry {
             unit,
             attempt,
@@ -1768,6 +1799,9 @@ fn cmd_plan(target: TargetArg, cut_again: Option<&str>) -> Result<u8> {
     // The plan was just made from these facts: they load.
     if let Ok(facts) = Facts::load(&ledger.facts_path()) {
         say_start_gap(&ctx, &facts, &plan_doc, "plan");
+        for line in allow::waiting_lines(&ctx, &plan_doc, &facts) {
+            out(format!("plan: {line}"));
+        }
         if let Some(next) = plan_next_step(&ctx, &plan_doc, &facts).filter(|_| !demo::running()) {
             out(format!("plan: next, {next}"));
         }
@@ -2466,6 +2500,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         if let Some(line) = r.render_attempts_line() {
             out(line);
         }
+        for line in &r.permissions {
+            out(format!("status:   {line}"));
+        }
         if r.made_elsewhere {
             elsewhere.push(r.id.clone());
         }
@@ -3074,16 +3111,19 @@ pub(crate) fn unfollowed_names_first(plan: &Plan, unit: &harness_core::Unit) -> 
 }
 
 /// Refuse, before any request is written, a unit whose C uses what the rules
-/// cannot grant (starting programs, the network, the environment, loading
-/// code, raw system calls): the one plain line of
+/// cannot grant (starting programs, the network, changing the environment,
+/// loading code, raw system calls) or what waits for the person's yes: the one plain line of
 /// [`harness_core::grants::cannot_move_refusal`], which says the way out.
 /// `migrate` and `gen-driver` both ask; harness-llm refuses the same again
 /// for every other caller.
 pub(crate) fn cannot_move_first(
+    ctx: &TargetContext,
     facts: &harness_core::Facts,
     unit: &harness_core::Unit,
 ) -> Result<()> {
-    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+    if let Some(why) =
+        harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref())
+    {
         bail!(why);
     }
     Ok(())
@@ -3197,7 +3237,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     promote::recover_promotion(&ctx, &ledger, unit)?;
 
     let facts = crate::load_facts(&ctx, &ledger)?;
-    cannot_move_first(&facts, unit)?;
+    cannot_move_first(&ctx, &facts, unit)?;
     // A test program seen to vary judges no Rust: said before the plain
     // "its test program's check is `failed`".
     varies::test_program_first(&ctx, &ledger, &facts, unit)?;

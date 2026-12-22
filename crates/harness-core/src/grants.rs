@@ -14,10 +14,15 @@
 //!   `fs` class) may use Rust's own `std::fs`, and gets the harness-owned
 //!   `src/sys.rs` for what it shares with the C around it;
 //! - the classes **that cannot be granted** ([`CANNOT_GRANT`]): a unit whose
-//!   C starts programs, uses the network, reads the environment, loads code
-//!   or makes raw system calls stays in C, refused before any question
+//!   C starts programs, uses the network, changes the environment, loads
+//!   code or makes raw system calls stays in C, refused before any question
 //!   ([`cannot_move_refusal`]). The other classes (`time`, `thread`, `os`,
 //!   `mem`, `signal`) are left exactly as the judge treats them.
+//!
+//! Since 2026-12-21 a few names of such classes can be allowed by the person,
+//! one piece at a time ([`crate::allowed`]: `getenv`, which reads the
+//! environment): with their yes the piece's Rust gets the item of
+//! `src/sys.rs` that stands for the name, and nothing else of the class.
 //!
 //! Version 2 of the grants adds the **memory grant** ([`memory_grant`]): a
 //! unit whose C takes memory from C's allocator or gives memory back to it
@@ -300,6 +305,11 @@ fn unit_library_names<'a>(facts: &'a Facts, unit: &'a Unit) -> impl Iterator<Ite
         .chain(unit.built_calls.iter().map(move |n| base(n)))
 }
 
+/// [`unit_library_names`], each once.
+pub fn library_names<'a>(facts: &'a Facts, unit: &'a Unit) -> BTreeSet<&'a str> {
+    unit_library_names(facts, unit).collect()
+}
+
 /// Whether a C library name is one the grants read: in a capability class
 /// ([`CLASSES`]), in the memory list ([`MEMORY_FNS`]) or in the list of what
 /// `src/sys.rs` stands for ([`LIBRARY_NAMES`]), after stripping a `$…`
@@ -318,6 +328,9 @@ pub fn granted_name(name: &str) -> bool {
 /// opted into the boundary check (`[unit.oracle] boundary = true`) is never
 /// granted `mem` or `signal`, whatever its C uses: the guard pages and the
 /// runtime's fault handler are the check (docs/ORACLE-HARDENING.md §B.8).
+/// A class whose names the person allows one piece at a time (`env`) is in
+/// the list only with their yes ([`crate::allowed::holds`]); the judge then
+/// lets those names through and no other of the class.
 pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
     let mut out = BTreeSet::new();
     for name in unit_library_names(facts, unit) {
@@ -327,6 +340,10 @@ pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
     }
     if ["fs", "process", "net"].iter().any(|c| out.contains(c)) {
         out.insert("os");
+    }
+    let environment = crate::allowed::Permission::Environment;
+    if !crate::allowed::holds(facts, unit, environment) {
+        out.remove("env");
     }
     if unit.oracle_param_bool("boundary") == Some(true) {
         out.remove("mem");
@@ -450,6 +467,7 @@ pub const LIBRARY_NAMES: &[LibraryName] = &[
     library("strerror", &[], &["error_text"]),
     library("perror", &[], &["print_error"]),
     library("exit", &[], &["exit_program"]),
+    library("getenv", &[], &["env_var"]),
 ];
 
 /// One line of [`LIBRARY_NAMES`].
@@ -532,6 +550,20 @@ pub fn library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
                     || (!file_grant(facts, unit)
                         && !calls_in(&["fwrite"], facts, &closure).is_empty())))
     })
+}
+
+/// What the request of the piece holding the program's `main` says of C's
+/// library: only the names the person allowed ([`crate::allowed`]), each with
+/// the items of `src/sys.rs` that stand for it. Everything else that piece's
+/// C asks of its library, its Rust asks of Rust's own. Empty without such a
+/// yes, and its crate is then what it always was.
+pub fn program_library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
+    let used = library_names(facts, unit);
+    let mut calls = named_in_library(&used, false);
+    calls.retain(|call| {
+        crate::allowed::covered(call.name).is_some_and(|p| crate::allowed::holds(facts, unit, p))
+    });
+    calls
 }
 
 /// [`library_calls`] of a unit whose compiled C is known: `used` holds the
@@ -625,8 +657,8 @@ fn unless_served(
 /// Whether a candidate of the unit gets the harness-owned `src/sys.rs`: it
 /// has the file grant ([`file_grant`]), or its request names calls of C's
 /// library that the module stands for ([`library_calls`]). As with the file
-/// grant, the piece holding the program's `main` never has it (its caller
-/// decides that).
+/// grant, the piece holding the program's `main` has it by another rule (its
+/// caller decides that): [`program_library_calls`].
 pub fn sys_module(facts: &Facts, unit: &Unit) -> bool {
     file_grant(facts, unit) || !library_calls(facts, unit).is_empty()
 }
@@ -768,15 +800,23 @@ pub fn driver_grant(facts: &Facts, unit: &Unit) -> DriverGrant {
     }
 }
 
-/// The classes of [`CANNOT_GRANT`] the unit's C uses, in that order. Empty
-/// for a unit that can move.
+/// The classes of [`CANNOT_GRANT`] the unit's C uses a name of that the
+/// person cannot allow either ([`crate::allowed::covered`]), in that order.
+/// Empty for a unit that can move, and for one that waits for the person's
+/// yes only.
 pub fn cannot_grant(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
-    let used = unit_classes(facts, unit);
     CANNOT_GRANT
         .iter()
         .copied()
-        .filter(|c| used.contains(c))
+        .filter(|c| !never_allowed(facts, unit, c).is_empty())
         .collect()
+}
+
+/// The names of `class` the unit's C calls that no permission covers.
+fn never_allowed(facts: &Facts, unit: &Unit, class: &str) -> Vec<&'static str> {
+    let mut names = class_calls(facts, unit, class);
+    names.retain(|n| crate::allowed::covered(n).is_none());
+    names
 }
 
 /// What a class the rules cannot grant does, in words a person reads.
@@ -784,40 +824,79 @@ fn cannot_grant_words(class: &str) -> &'static str {
     match class {
         "process" => "starts or signals other programs",
         "net" => "uses the network",
-        "env" => "reads or sets the environment",
+        "env" => "changes the environment or walks all of it",
         "dl" => "loads code while it runs",
         _ => "makes raw system calls",
     }
 }
 
-/// The one plain line that refuses a unit whose C uses a class the rules
-/// cannot grant, with the way out — `None` for a unit that can move. Said by
+/// [`cannot_move_refusal_in`] for a project with no mapped tool, or a caller
+/// that knows of none.
+pub fn cannot_move_refusal(facts: &Facts, unit: &Unit) -> Option<String> {
+    cannot_move_refusal_in(facts, unit, None)
+}
+
+/// The one plain line that refuses a unit whose C does what its Rust may
+/// not, with the way out — `None` for a unit that can move. Said by
 /// `harness migrate` and `harness gen-driver` before any request is written,
 /// by the cockpit's menu (the model acts greyed with it) and its card, and
-/// by the chat's ask: "u-x stays in C for now: its C starts or signals other
-/// programs (system, popen), which the harness cannot yet move — nothing
-/// else is affected".
-pub fn cannot_move_refusal(facts: &Facts, unit: &Unit) -> Option<String> {
-    let classes = cannot_grant(facts, unit);
-    if classes.is_empty() {
-        return None;
-    }
-    let parts: Vec<String> = classes
-        .iter()
-        .map(|class| {
-            let calls = class_calls(facts, unit, class);
-            format!("{} ({})", cannot_grant_words(class), calls.join(", "))
-        })
-        .collect();
-    let what = match parts.as_slice() {
+/// by the chat's ask. Two kinds:
+/// - what cannot be allowed: "u-x stays in C for now: its C starts or signals
+///   other programs (system, popen), which the harness cannot yet move —
+///   nothing else is affected";
+/// - what waits for the person's yes ([`crate::allowed::waiting`]): "u-x
+///   stays in C until you allow what its C does: it reads the program's
+///   environment (getenv). `harness allow u-x environment` shows what that
+///   means and what the checks see of it — nothing else is affected". `tool` is the
+///   mapped tool open, for that command.
+///
+/// The first kind wins: a yes would not move such a unit.
+pub fn cannot_move_refusal_in(facts: &Facts, unit: &Unit, tool: Option<&str>) -> Option<String> {
+    let id = &unit.id;
+    let and = |parts: &[String]| match parts {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
         [] => String::new(),
     };
+    let never: Vec<String> = cannot_grant(facts, unit)
+        .iter()
+        .map(|class| {
+            let calls = never_allowed(facts, unit, class).join(", ");
+            let note = match *class {
+                "env" => "; reading one variable with getenv is all that can be allowed",
+                _ => "",
+            };
+            format!("{} ({calls}{note})", cannot_grant_words(class))
+        })
+        .collect();
+    if !never.is_empty() {
+        return Some(format!(
+            "{id} stays in C for now: its C {}, which the harness cannot yet move — nothing else \
+             is affected",
+            and(&never)
+        ));
+    }
+    let waiting = crate::allowed::waiting(facts, unit);
+    if waiting.is_empty() {
+        return None;
+    }
+    let does: Vec<String> = waiting
+        .iter()
+        .map(|(p, names)| format!("{} ({})", p.does(), names.join(", ")))
+        .collect();
+    let asks: Vec<String> = waiting
+        .iter()
+        .map(|(p, _)| {
+            let command = format!("allow {id} {}", p.word());
+            format!("`{}`", crate::runtime_view::command_line(&command, tool))
+        })
+        .collect();
+    let show = if asks.len() == 1 { "shows" } else { "show" };
     Some(format!(
-        "{} stays in C for now: its C {what}, which the harness cannot yet move — nothing else \
-         is affected",
-        unit.id
+        "{id} stays in C until you allow what its C does: it {}. {} {show} what that means and \
+         what the checks see of it — nothing else is affected",
+        and(&does),
+        and(&asks)
     ))
 }
 
@@ -896,14 +975,15 @@ mod tests {
         // With the facts: one list, each name once.
         let both = facts(vec![call("src/u.c", "free", false)]);
         assert_eq!(memory_calls(&both, &pool), ["calloc", "free"]);
-        // A class that cannot be granted, seen only by the build, refuses.
+        // What waits for the person's yes, seen only by the build, refuses.
         let cli = unit("built_calls = [\"getenv\"]");
-        assert_eq!(cannot_grant(&none, &cli), ["env"]);
+        assert!(cannot_grant(&none, &cli).is_empty());
         assert_eq!(
             cannot_move_refusal(&none, &cli).as_deref(),
             Some(
-                "u-x stays in C for now: its C reads or sets the environment (getenv), which \
-                 the harness cannot yet move — nothing else is affected"
+                "u-x stays in C until you allow what its C does: it reads the program's \
+                 environment (getenv). `harness allow u-x environment` shows what that means and \
+                 what the checks see of it — nothing else is affected"
             )
         );
         assert!(granted_name("pthread_create") && granted_name("realloc$DARWIN_EXTSN"));
@@ -1118,11 +1198,17 @@ mod tests {
                 ("fopen", "fs"),
                 ("fdopen", "fs"),
                 ("time", "time"),
-                ("clock", "time")
+                ("clock", "time"),
+                ("getenv", "env")
             ]
         );
         for (name, class) in in_a_class {
-            let built = unit(&format!("built_calls = [\"{name}\"]"));
+            // Reading the environment is given only with the person's yes.
+            let mut built = unit(&format!("built_calls = [\"{name}\"]"));
+            if let Some(p) = crate::allowed::covered(name) {
+                assert!(!unit_classes(&facts(Vec::new()), &built).contains(class));
+                built.allowed.push(p.word().to_string());
+            }
             assert!(unit_classes(&facts(Vec::new()), &built).contains(class));
         }
     }
@@ -1233,12 +1319,54 @@ mod tests {
             call("src/u.c", "dlopen", false),
             call("src/u.c", "syscall", false),
         ]);
-        assert_eq!(cannot_grant(&many, &u), ["net", "env", "dl", "syscall"]);
+        // Reading the environment could be allowed: it is not what stops it.
+        assert_eq!(cannot_grant(&many, &u), ["net", "dl", "syscall"]);
         assert_eq!(
             cannot_move_refusal(&many, &u).unwrap(),
-            "u-x stays in C for now: its C uses the network (socket), reads or sets the \
-             environment (getenv), loads code while it runs (dlopen) and makes raw system calls \
-             (syscall), which the harness cannot yet move — nothing else is affected"
+            "u-x stays in C for now: its C uses the network (socket), loads code while it runs \
+             (dlopen) and makes raw system calls (syscall), which the harness cannot yet move — \
+             nothing else is affected"
+        );
+    }
+
+    /// Reading the environment waits for the person's yes; changing it stays
+    /// impossible, and its refusal says what is possible.
+    #[test]
+    fn reading_the_environment_needs_a_yes_and_changing_it_cannot_have_one() {
+        let reads = facts(vec![call("src/u.c", "getenv", false)]);
+        assert!(cannot_grant(&reads, &unit("")).is_empty());
+        assert_eq!(
+            cannot_move_refusal_in(&reads, &unit(""), Some("t-x")).unwrap(),
+            "u-x stays in C until you allow what its C does: it reads the program's environment \
+             (getenv). `harness allow u-x environment --tool t-x` shows what that means and what \
+             the checks see of it — nothing else is affected"
+        );
+        let yes = unit("allowed = [\"environment\"]");
+        assert_eq!(cannot_move_refusal(&reads, &yes), None);
+        assert!(crate::allowed::holds(
+            &reads,
+            &yes,
+            crate::allowed::Permission::Environment
+        ));
+        // A yes the C no longer needs gives nothing.
+        let none = facts(Vec::new());
+        assert!(!crate::allowed::holds(
+            &none,
+            &yes,
+            crate::allowed::Permission::Environment
+        ));
+        assert!(!sys_module(&none, &yes));
+
+        let sets = facts(vec![
+            call("src/u.c", "getenv", false),
+            call("src/u.c", "setenv", false),
+        ]);
+        assert_eq!(cannot_grant(&sets, &yes), ["env"]);
+        assert_eq!(
+            cannot_move_refusal(&sets, &yes).unwrap(),
+            "u-x stays in C for now: its C changes the environment or walks all of it (setenv; \
+             reading one variable with getenv is all that can be allowed), which the harness \
+             cannot yet move — nothing else is affected"
         );
     }
 }

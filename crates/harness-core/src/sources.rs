@@ -1123,7 +1123,7 @@ impl Head {
 /// (newlines inside a block comment kept), string and character literals
 /// passed through as they are, and an include's `<name>` passed through
 /// whole (`<sys//types.h>` holds no comment).
-fn strip_comments(src: &[u8]) -> Vec<u8> {
+pub(crate) fn strip_comments(src: &[u8]) -> Vec<u8> {
     struct Out {
         bytes: Vec<u8>,
         head: Head,

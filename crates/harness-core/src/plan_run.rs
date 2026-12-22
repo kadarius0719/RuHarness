@@ -440,7 +440,7 @@ fn piece_now(
     Ok(Piece {
         id: unit.id.clone(),
         now,
-        cannot_move: grants::cannot_move_refusal(facts, unit),
+        cannot_move: grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref()),
         start,
     })
 }

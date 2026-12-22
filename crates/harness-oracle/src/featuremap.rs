@@ -635,7 +635,14 @@ fn map_inner(
                 len: notes_len,
                 read,
             };
-            confined.run_scenario(&run_path, &args, input, Some(notes), scenario.stdout)
+            confined.run_scenario(
+                &run_path,
+                &args,
+                input,
+                Some(notes),
+                scenario.stdout,
+                &scenario.variables(),
+            )
         };
         let first = run(&plain, false)?;
         let noted = run(&probed, true)?;

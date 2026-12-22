@@ -56,16 +56,24 @@ pub(crate) fn check_baseline_crate(crate_dir: &Path) -> Result<(), Error> {
 /// and before cargo: the folder holds only `Cargo.toml`, an optional
 /// `Cargo.lock`, `src/` and the harness-made `target/` (a real folder;
 /// `.DS_Store` ignored), and `src/` only `main.rs`, `logic.rs`, `ffi.rs`
-/// and — when the harness carries tables of the C (`tables`) — `tables.rs`.
+/// and — when the person allowed the piece something of C's library (`sys`) —
+/// `sys.rs`, and — when the harness carries tables of the C (`tables`) —
+/// `tables.rs`.
 /// The manifest is the harness's own, written just before. Refused in
 /// [`check_unit_crate`]'s words.
-pub(crate) fn check_program_crate(unit: &str, crate_dir: &Path, tables: bool) -> Result<(), Error> {
+pub(crate) fn check_program_crate(
+    unit: &str,
+    crate_dir: &Path,
+    sys: bool,
+    tables: bool,
+) -> Result<(), Error> {
     let refuse = |what: String| {
         Error::InvalidPlan(format!(
             "unit `{unit}`: its crate folder {} {what}; a program crate holds only Cargo.toml, \
-             Cargo.lock, src/main.rs, src/logic.rs, src/ffi.rs{} and the harness's target/, so \
+             Cargo.lock, src/main.rs, src/logic.rs, src/ffi.rs{}{} and the harness's target/, so \
              cargo is not run on it",
             crate_dir.display(),
+            if sys { ", src/sys.rs" } else { "" },
             if tables { ", src/tables.rs" } else { "" }
         ))
     };
@@ -80,6 +88,7 @@ pub(crate) fn check_program_crate(unit: &str, crate_dir: &Path, tables: bool) ->
     }
     for (name, kind) in entries(&crate_dir.join("src"))? {
         let allowed = matches!(name.as_str(), "main.rs" | "logic.rs" | "ffi.rs")
+            || (sys && name == "sys.rs")
             || (tables && name == "tables.rs");
         match kind {
             _ if name == DS_STORE => {}

@@ -1306,7 +1306,14 @@ impl Work<'_> {
                 .map(|(i, bytes)| (i.file_name(), bytes));
             let run = |bin: &Path| {
                 place(bin, &run_path)?;
-                confined.run_scenario(&run_path, &args, input, None, scenario.stdout)
+                confined.run_scenario(
+                    &run_path,
+                    &args,
+                    input,
+                    None,
+                    scenario.stdout,
+                    &scenario.variables(),
+                )
             };
             let first = run(&bench.program)?;
             if c_side_problem(&first, &first).is_some() {

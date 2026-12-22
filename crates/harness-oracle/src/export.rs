@@ -642,7 +642,9 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
     }
     let tables = std::fs::symlink_metadata(main_dir.join(core_program::TABLES_PATH))
         .is_ok_and(|m| m.file_type().is_file());
-    crate::unit_crate::check_program_crate(&a.main.id, &main_dir, tables)?;
+    // Its own crate, as accepted: the module over C's library goes with it.
+    let sys = core_program::has_sys_module(&main_dir);
+    crate::unit_crate::check_program_crate(&a.main.id, &main_dir, sys, tables)?;
     let crates: Vec<String> = a.pieces.iter().map(|p| p.crate_name.clone()).collect();
     let manifest = match ex::program_manifest(a.name, &crates) {
         Ok(text) => text,
@@ -652,9 +654,12 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
     files.push((program("Cargo.toml"), manifest.into_bytes()));
     files.push((
         program(core_program::ROOT_PATH),
-        core_program::root_text(a.pieces, tables)?.into_bytes(),
+        core_program::root_text(a.pieces, sys, tables)?.into_bytes(),
     ));
     let mut copied = vec![core_program::LOGIC_PATH, core_program::FFI_PATH];
+    if sys {
+        copied.push(core_program::SYS_PATH);
+    }
     if tables {
         copied.push(core_program::TABLES_PATH);
     }

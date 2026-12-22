@@ -38,6 +38,21 @@ stdout = "file"
 
 The harness gives the program a regular file outside its folder as its stdout, and compares what it holds as it compares a pipe's bytes. Any other value is refused.
 
+## An environment variable
+
+A run has none of your own environment variables, so a program that reads one behaves as if it were not set. To compare what it does with a value, set the variable in a scenario:
+
+```toml
+[[scenario]]
+feature = "compress"
+id = "level-from-environment"
+args = ["-c", "{input}"]
+input = "sample:text"
+env = { PACK_LEVEL = "9" }
+```
+
+The C program and the Rust one both get it, for this scenario only; the check on real inputs runs your files with it too. Up to 8 variables, each value in quotes (it may be empty: `""` is not the same as not set). `PATH` and `TMPDIR` are the harness's own for every run, and names that change how the system starts or checks a program (such as `DYLD_...` or `ASAN_OPTIONS`) are refused.
+
 ## A real file as the input
 
 A decoder needs data it can decode, and the samples are only text, random bytes and nothing. So a scenario's `input` can also name a small file in your project, by its path from the project's top: `input = "tests/small.lzg"`. The run copies it into the program's own empty folder under its own name, so `{input}` is `small.lzg` and a program that looks at the extension sees it. The rules are the workloads file's: a real file (not a link), at most 8 MiB, not under `migration/` or `.git`, no part of its path starting with `.` or `-`, and a plain name (letters, digits, `_`, `.`, `-`). Commit the file with the project, or a fresh clone cannot run the scenario. The file's name and bytes are part of what your features are, so editing it makes every verdict that ran the scenario "not checked since you changed them", as editing the scenario does. If the file is missing (or is a link, a folder, too big), the scenario cannot run and says why — `its input tests/small.lzg is not here — put the file back or change the scenario` — and every other scenario still runs.

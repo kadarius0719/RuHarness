@@ -110,8 +110,9 @@ impl Uses {
     /// What the facts and the plan say of `unit`, whose request shows
     /// `closure`: what the piece's Rust is allowed, and, when the compiler
     /// was not asked, what the request tells. The piece holding `main`
-    /// (`program`) gets none of the harness's modules, and reads and prints
-    /// through Rust's own streams.
+    /// (`program`) reads and prints through Rust's own streams, and gets of
+    /// the harness's modules only what the person allowed it of C's library
+    /// ([`grants::program_library_calls`]).
     pub(crate) fn from_source(facts: &Facts, unit: &Unit, closure: &[&str], program: bool) -> Uses {
         let threads = Grant::told(grants::class_calls(facts, unit, "thread"));
         let locks = grants::lock_calls_in(facts, &unit.files);
@@ -119,6 +120,7 @@ impl Uses {
             return Uses {
                 threads,
                 locks,
+                library: grants::program_library_calls(facts, unit),
                 ..Uses::default()
             };
         }
@@ -163,9 +165,12 @@ impl Uses {
         let threads = self.threads.in_build(class("thread"));
         let locks = have(&grants::LOCK_FNS);
         if program {
+            let mut library = self.library.clone();
+            library.retain(|call| used.contains(call.name));
             return Uses {
                 threads,
                 locks,
+                library,
                 ..Uses::default()
             };
         }

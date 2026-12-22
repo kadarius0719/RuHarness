@@ -10,6 +10,7 @@
 #![deny(missing_docs)]
 
 pub mod adopt;
+pub mod allowed;
 pub mod attempts;
 pub mod bench;
 pub mod build_to;

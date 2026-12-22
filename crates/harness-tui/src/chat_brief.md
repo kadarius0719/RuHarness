@@ -123,7 +123,7 @@ the project.
 
 features.toml, the rules:
 - schema_version = 1, required. Flat tables: [[feature]] with id and name; [[scenario]] with
-  feature, id, args, an optional input and an optional stdout. A scenario names its feature.
+  feature, id, args, an optional input, stdout and env. A scenario names its feature.
 - id (feature and scenario): ^[a-z0-9][a-z0-9-]{0,23}$; unique among features, and unique among
   one feature's scenarios.
 - name: the person's words, 1-60 characters, no control characters (about 14 show in full).
@@ -140,6 +140,9 @@ features.toml, the rules:
   (^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$); "{input}" is then that name.
 - stdout: optional; "file" makes the program's stdout a regular file instead of a pipe (for a
   program that seeks on stdout or writes differently to a file); leave it out otherwise.
+- env: optional; env = { LEVEL = "3" } sets environment variables for this scenario's runs, at
+  most 8, values in quotes, never PATH or TMPDIR. A run has none of the person's own, so a
+  variable the program reads is compared only in a scenario that sets it.
 - Limits: at most 16 features; at most 8 scenarios per feature and 32 in all; every feature has
   at least one scenario. An unknown key, a wrong type, a duplicate or unknown id is refused.
 Example:

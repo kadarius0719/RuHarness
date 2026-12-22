@@ -271,6 +271,10 @@ pub struct Shape {
     /// What its stdout is: `pipe`, or `file` (a scenario's `stdout =
     /// "file"`).
     pub stdout: String,
+    /// The environment variables a scenario sets for it
+    /// ([`crate::features::Scenario::env`]); omitted when it sets none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
     /// Where it comes from: [`WHOLE_PROGRAM_FROM`], or `feature/scenario`
     /// for each scenario that runs it so.
     pub from: Vec<String>,
@@ -307,14 +311,23 @@ impl Shape {
         }
     }
 
-    /// The arguments as a person reads them: the flags without `{input}`,
-    /// or `no flags`.
-    pub fn words(&self) -> String {
-        let flags: Vec<&str> = self
-            .args
+    /// Its environment variables as a run takes them.
+    pub fn variables(&self) -> Vec<(&str, &str)> {
+        self.env
             .iter()
-            .filter(|a| *a != INPUT_ARG)
-            .map(String::as_str)
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect()
+    }
+
+    /// The arguments as a person reads them: the variables it sets, as a
+    /// shell writes them (`LEVEL=3`), and the flags without `{input}`, or
+    /// `no flags`.
+    pub fn words(&self) -> String {
+        let flags: Vec<String> = self
+            .env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .chain(self.args.iter().filter(|a| *a != INPUT_ARG).cloned())
             .collect();
         if flags.is_empty() {
             "no flags".to_string()
@@ -327,7 +340,7 @@ impl Shape {
 /// The ways the program is run, at most [`MAX_SHAPES`], and how many were
 /// left out past that: the whole-program flags followed by `{input}`
 /// first, then every scenario whose `args` hold `{input}`, in file order;
-/// the same arguments and stdout are one shape (each scenario named in its
+/// the same arguments, stdout and variables are one shape (each scenario named in its
 /// `from`).
 pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, usize) {
     let mut out: Vec<Shape> = Vec::new();
@@ -339,6 +352,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             .chain(std::iter::once(INPUT_ARG.to_string()))
             .collect(),
         stdout: "pipe".to_string(),
+        env: BTreeMap::new(),
         from: vec![WHOLE_PROGRAM_FROM.to_string()],
         one_output: None,
     };
@@ -354,7 +368,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
         let from = format!("{}/{}", s.feature, s.id);
         if let Some(same) = out
             .iter_mut()
-            .find(|shape| shape.args == s.args && shape.stdout == stdout)
+            .find(|shape| shape.args == s.args && shape.stdout == stdout && shape.env == s.env)
         {
             same.from.push(from);
             continue;
@@ -366,6 +380,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
         out.push(Shape {
             args: s.args.clone(),
             stdout: stdout.to_string(),
+            env: s.env.clone(),
             from: vec![from],
             one_output: None,
         });
@@ -962,6 +977,7 @@ mod tests {
                     },
                     stdout: "pipe".into(),
                     from: vec![],
+                    env: Default::default(),
                     one_output: *o,
                 })
                 .collect(),
@@ -1188,7 +1204,26 @@ mod tests {
             args: args.iter().map(|s| (*s).to_string()).collect(),
             input: None,
             stdout,
+            env: BTreeMap::new(),
         }
+    }
+
+    /// A scenario that sets a variable is a way of its own, said with it;
+    /// the same arguments without one stay the whole program's way.
+    #[test]
+    fn a_scenarios_variables_make_a_way_of_their_own() {
+        let mut leveled = scenario("level", "nine", &["-c", "{input}"], Stdout::Pipe);
+        leveled.env.insert("LEVEL".into(), "9".into());
+        let same = scenario("level", "none", &["-c", "{input}"], Stdout::Pipe);
+        let (ways, left_out) = shapes(&["-c".to_string()], &[leveled, same]);
+        assert_eq!((ways.len(), left_out), (2, 0));
+        assert_eq!(ways[0].from, [WHOLE_PROGRAM_FROM, "level/none"]);
+        assert_eq!(ways[1].words(), "LEVEL=9 -c");
+        assert_eq!(ways[1].variables(), [("LEVEL", "9")]);
+        // A report without the key reads, and writes, as it did.
+        let json = serde_json::to_string(&ways[0]).expect("json");
+        assert!(!json.contains("env"), "{json}");
+        assert_eq!(serde_json::from_str::<Shape>(&json).expect("read"), ways[0]);
     }
 
     #[test]
@@ -1366,6 +1401,7 @@ mod tests {
                 args: vec![format!("-{i}"), "{input}".into()],
                 stdout: "pipe".into(),
                 from: vec![],
+                env: Default::default(),
                 one_output: None,
             })
             .collect();
@@ -1430,6 +1466,7 @@ mod tests {
             args: vec!["{input}".into()],
             stdout: "pipe".into(),
             from: vec![],
+            env: Default::default(),
             one_output: None,
         }];
         let finished = "inputs check: 20 runs (10 inputs, 1 way): the Rust program and the C \

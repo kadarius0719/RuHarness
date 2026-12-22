@@ -210,7 +210,14 @@ pub(crate) fn prepare_crate(
         .filter(|planned| Path::new(planned).components().count() == 1)
         .unwrap_or(crate_name);
     let manifest = core_program::manifest_text(&crate_dir, package, &name, &pieces)?;
-    let root_rs = core_program::root_text(&pieces, tables.is_some())?;
+    // The module over C's library, where the person allowed the piece
+    // something of it: without a yes that still holds it is not admitted.
+    let sys = !harness_core::grants::program_library_calls(facts, unit).is_empty();
+    let root_rs = core_program::root_text(
+        &pieces,
+        sys && core_program::has_sys_module(&crate_dir),
+        tables.is_some(),
+    )?;
     core_program::write_harness_files(
         &unit.id,
         &crate_dir,
@@ -218,7 +225,7 @@ pub(crate) fn prepare_crate(
         &root_rs,
         tables.as_deref(),
     )?;
-    crate::unit_crate::check_program_crate(&unit.id, &crate_dir, tables.is_some())?;
+    crate::unit_crate::check_program_crate(&unit.id, &crate_dir, sys, tables.is_some())?;
     let target_dir = prepare_target_dir(&crate_dir)?;
     Ok(ProgramCrate {
         crate_dir,
@@ -651,6 +658,7 @@ mod tests {
                 args: vec!["-c".into(), "{input}".into()],
                 stdout: "pipe".into(),
                 from: vec![ic::WHOLE_PROGRAM_FROM.into()],
+                env: Default::default(),
                 one_output: None,
             }],
             shapes_left_out: 0,

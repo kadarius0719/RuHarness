@@ -5,10 +5,10 @@
 //! buffers in its own library: Rust's `std::io::stdout` and `std::io::stdin`
 //! keep buffers of their own that the C never flushes or sees, so output
 //! would be lost or reordered and input misread. These functions go through
-//! C's own streams instead, and end the program, read the clocks and name an
-//! error as C does. Files the piece opens and closes itself are Rust's own
-//! (`std::fs`). Writing to standard error needs nothing here: both sides
-//! leave it unbuffered, so `eprint!` is right.
+//! C's own streams instead, and end the program, read the clocks, read the
+//! environment and name an error as C does. Files the piece opens and closes
+//! itself are Rust's own (`std::fs`). Writing to standard error needs nothing
+//! here: both sides leave it unbuffered, so `eprint!` is right.
 //!
 //! A `Stream` is a C stream (`FILE *`) that crosses the piece's C interface:
 //! one its caller hands in, or one it opens to hand out. It cannot be copied,
@@ -20,7 +20,7 @@
 //! `errno` is one place per thread, shared by C and Rust.
 #![allow(dead_code)]
 
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 
 /// C's `FILE`: only ever handled through a pointer, never looked into.
@@ -107,6 +107,8 @@ unsafe extern "C" {
     fn errno_place() -> *mut c_int;
     /// C's `getchar`.
     fn getchar() -> c_int;
+    /// C's `getenv`.
+    fn getenv(name: *const c_char) -> *mut c_char;
     /// C's `exit`.
     fn exit(code: c_int) -> !;
     /// C's `clock`.
@@ -418,6 +420,18 @@ pub fn now_seconds() -> i64 {
     // SAFETY: a null place is allowed: the time is only returned.
     let now = unsafe { time(std::ptr::null_mut()) };
     now as i64
+}
+
+/// The value of the environment variable `name`, as C's `getenv(name)` finds it: a copy, since C's own pointer is good only until the environment changes; `None` where `getenv` returns NULL, the variable is not set. C leaves it undefined to read the environment while another thread changes it: as the C does, call it only where nothing can be changing it.
+pub fn env_var(name: &CStr) -> Option<CString> {
+    // SAFETY: a NUL-terminated name that lives through the call; what C
+    // returns is null or a NUL-terminated string that stays as it is until
+    // the environment is changed (the rule above, which no type can hold: the
+    // C of the program could change it), and it is copied here at once.
+    unsafe {
+        let value = getenv(name.as_ptr());
+        (!value.is_null()).then(|| CStr::from_ptr(value).to_owned())
+    }
 }
 
 /// Write `prefix`, `: ` and the system's words for `errno` as one line to C's standard error stream, as C's `perror(prefix)`.

@@ -90,7 +90,15 @@ pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, Str
                 .map(|(i, s)| {
                     (
                         safe_line(&format!("{}/{}", s.feature, s.id)),
-                        what_it_does(comments.get(i), &s.args),
+                        what_it_does(
+                            comments.get(i),
+                            // Its variables as a shell writes them.
+                            &s.env
+                                .iter()
+                                .map(|(name, value)| format!("{name}={value}"))
+                                .chain(s.args.iter().cloned())
+                                .collect::<Vec<_>>(),
+                        ),
                     )
                 })
                 .collect();

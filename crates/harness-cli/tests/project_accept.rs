@@ -1541,3 +1541,33 @@ fn copy_dir(src: &Path, dst: &Path, skip: &[&str]) {
     }
     walk(src, dst, "", skip);
 }
+
+/// Accepting a program whose C reads its environment says so, with the
+/// variables its text names (one through a header's macro) and the file,
+/// and where the yes is asked; a program that reads none says nothing.
+#[test]
+fn accepting_a_program_that_reads_its_environment_names_the_variables() {
+    let tmp = Tmp::new("reads-environment");
+    tmp.write("names.h", "#define ENV_LEVEL \"T_LEVEL\"\n");
+    tmp.write(
+        "main.c",
+        "#include <stdlib.h>\n#include \"names.h\"\n\
+         int main(void) { return getenv(ENV_LEVEL) != NULL && getenv(\"T_THREADS\") != NULL; }\n",
+    );
+    tmp.write("other/main.c", "int main(void) { return 0; }\n");
+    harness_core::adopt::testing::adopt(&tmp.0);
+    map(&tmp);
+    let run = accept(&tmp, "t-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    let said = format!(
+        "project accept t-main: its C reads the program's environment: T_LEVEL, T_THREADS (in \
+         main.c). A piece that does stays in C until you allow it; once there is a plan, \
+         `harness allow --target {} --tool t-main` says which piece, what the yes means and what \
+         the checks see of it",
+        tmp.arg()
+    );
+    assert!(run.stdout.contains(&said), "{said}\n{}", run.stdout);
+    let run = accept(&tmp, "t-other-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    assert!(!run.stdout.contains("its C reads"), "{}", run.stdout);
+}

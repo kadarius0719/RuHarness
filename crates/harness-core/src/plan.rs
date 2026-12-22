@@ -158,6 +158,12 @@ pub struct Unit {
     /// harness. Absent when empty.
     #[serde(default)]
     pub cut_from: String,
+    /// What the person allowed this unit's Rust beyond what follows from its
+    /// C ([`crate::allowed::Permission`], by its word: `environment`).
+    /// Written by `harness allow` alone ([`allow`]); a new plan keeps it.
+    /// Absent when empty.
+    #[serde(default)]
+    pub allowed: Vec<String>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -352,6 +358,19 @@ impl Plan {
                     return Err(Error::InvalidPlan(format!(
                         "unit `{}`: built_calls entry {:?} is not a C name",
                         u.id, name
+                    )));
+                }
+            }
+            for word in &u.allowed {
+                if crate::allowed::Permission::from_word(word).is_none() {
+                    return Err(Error::InvalidPlan(format!(
+                        "unit `{}`: allowed entry {:?} is not something that can be allowed \
+                         (written by `harness allow`: {})",
+                        u.id,
+                        word,
+                        crate::allowed::PERMISSIONS
+                            .map(crate::allowed::Permission::word)
+                            .join(", ")
                     )));
                 }
             }
@@ -1362,6 +1381,47 @@ pub fn set_status(path: &Path, unit_id: &str, status: UnitStatus) -> Result<(), 
         .ok_or_else(|| Error::UnknownUnit(unit_id.to_string()))?;
     t["status"] = toml_edit::value(status.as_str());
     crate::ledger::write_atomic(path, doc.to_string().as_bytes())
+}
+
+/// Record the person's yes to `permission` for a unit (`harness allow`), or
+/// take it back when `yes` is false. Returns whether the plan changed.
+/// Surgical edit; everything else in the file is preserved, and the key goes
+/// when nothing is allowed any more.
+pub fn allow(
+    path: &Path,
+    unit_id: &str,
+    permission: crate::allowed::Permission,
+    yes: bool,
+) -> Result<bool, Error> {
+    let text = std::fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| Error::parse(path, format!("{e}")))?;
+    let units = doc
+        .get_mut("unit")
+        .and_then(|i| i.as_array_of_tables_mut())
+        .ok_or_else(|| Error::parse(path, "`unit` is not an array of tables"))?;
+    let t = units
+        .iter_mut()
+        .find(|t| t.get("id").and_then(|v| v.as_str()) == Some(unit_id))
+        .ok_or_else(|| Error::UnknownUnit(unit_id.to_string()))?;
+    let mut words = list_in(t, "allowed");
+    let before = words.clone();
+    words.retain(|w| w != permission.word());
+    if yes {
+        words.push(permission.word().to_string());
+        words.sort();
+    }
+    if words == before {
+        return Ok(false);
+    }
+    if words.is_empty() {
+        t.remove("allowed");
+    } else {
+        t["allowed"] = toml_edit::value(str_array(&words));
+    }
+    crate::ledger::write_atomic(path, doc.to_string().as_bytes())?;
+    Ok(true)
 }
 
 /// The `[unit.oracle]` writer used by `harness bench init` (docs/SCHEMAS.md

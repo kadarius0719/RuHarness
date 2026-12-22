@@ -191,7 +191,7 @@ pub fn more_ways(report: &Report, features: &FeatureSnapshot) -> Option<usize> {
         report
             .shapes
             .iter()
-            .any(|r| r.args == s.args && r.stdout == s.stdout)
+            .any(|r| r.args == s.args && r.stdout == s.stdout && r.env == s.env)
     };
     now.iter().any(|s| !ran(s)).then_some(now.len() + left_out)
 }

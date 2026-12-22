@@ -644,7 +644,7 @@ pub fn build(
             .scenarios_of(&f.id)
             .map(|s| ScenarioView {
                 id: s.id.clone(),
-                argv: s.argv(),
+                argv: s.shown(),
                 input: s.input.as_ref().map(|i| match i {
                     features::Input::Sample(_) => format!("the sample: {}", i.words()),
                     features::Input::File(_) => i.words(),

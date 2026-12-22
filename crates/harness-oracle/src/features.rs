@@ -174,8 +174,14 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
             .map(|(i, bytes)| (i.file_name(), bytes));
         let run = |bin: &Path| -> Result<ScenarioRun, Error> {
             place(bin, &run_path)?;
-            ctx.confined
-                .run_scenario(&run_path, &args, input, None, scenario.stdout)
+            ctx.confined.run_scenario(
+                &run_path,
+                &args,
+                input,
+                None,
+                scenario.stdout,
+                &scenario.variables(),
+            )
         };
         tampered = tampered || c_changed();
         if tampered {
@@ -721,6 +727,7 @@ mod tests {
                 harness_core::features::Sample::Text,
             )),
             stdout: harness_core::features::Stdout::Pipe,
+            env: Default::default(),
         }
     }
 

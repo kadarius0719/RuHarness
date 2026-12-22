@@ -853,6 +853,17 @@ const LIBRARY_ERRNO_RULE: &str = "\
 Where the C reads errno, call sys::errno() right after the call that failed, before another \
 call can change it; where the C sets errno, call sys::set_errno at the same place.";
 
+/// The rule of `[C LIBRARY]` for a unit the person allowed to read the
+/// environment ([`harness_core::allowed::Permission::Environment`]).
+const LIBRARY_ENVIRONMENT_RULE: &str = "\
+Where the C calls getenv(NAME), call sys::env_var(NAME) at the same place: the variable's bytes, \
+copied, or None where getenv returns NULL. They need not be UTF-8: keep them as bytes, as the C \
+does. The person allowed this unit to read variables and nothing more: std::env stays banned, \
+and nothing sets, changes or removes one. Translate every path the C has for a variable that is \
+not set, one that is empty and one whose text it refuses: each run the judge compares has the \
+same environment for the C and the Rust, with none of these variables in it unless a scenario of \
+the person's sets it, so a path left out may be caught by no test and still be wrong.";
+
 /// The fixed close of the `[C LIBRARY]` section.
 const LIBRARY_RULES: &str = "\
 src/ffi.rs still declares no C library function itself, beyond those another section of this \
@@ -912,9 +923,52 @@ fn library_section(calls: &[harness_core::grants::LibraryCall], file_grant: bool
         out.push_str(LIBRARY_ERRNO_RULE);
         out.push('\n');
     }
+    for rule in library_rules(&names) {
+        out.push_str(rule);
+        out.push('\n');
+    }
     out.push_str(LIBRARY_RULES);
     out.push('\n');
     out
+}
+
+/// The `[C LIBRARY]` section of the piece holding the program's `main`:
+/// present ONLY when the person allowed it something of C's library
+/// ([`harness_core::grants::program_library_calls`], `calls`), so its request
+/// is otherwise byte for byte what it was. The same marker as every other
+/// piece's section, which decides the shape of its candidate.
+fn program_library_section(calls: &[harness_core::grants::LibraryCall]) -> String {
+    let names: Vec<&str> = calls.iter().map(|c| c.name).collect();
+    let wanted: Vec<&str> = calls.iter().flat_map(|c| c.items.iter().copied()).collect();
+    let mut out = format!(
+        "{LIBRARY_MARKER}{}. For these names alone your Rust calls crate::sys (src/sys.rs), a \
+         module the harness owns and declares in the root above, of safe functions over C's own \
+         library that src/logic.rs may call directly. Everything else the C asks of its library, \
+         the Rust asks of std, as [PROGRAM] says. The items for this unit:\n",
+        names.join(", ")
+    );
+    for item in sys_items_named(&wanted) {
+        out.push_str(&format!("- {item}\n"));
+    }
+    for rule in library_rules(&names) {
+        out.push_str(rule);
+        out.push('\n');
+    }
+    out.push_str(
+        "The harness writes src/sys.rs and the root: never emit them, and never define a module \
+         named sys.\n",
+    );
+    out
+}
+
+/// The rules of `[C LIBRARY]` that go with one name of C's library, in the
+/// order the section gives them.
+fn library_rules(names: &[&str]) -> Vec<&'static str> {
+    [("getenv", LIBRARY_ENVIRONMENT_RULE)]
+        .into_iter()
+        .filter(|(name, _)| names.contains(name))
+        .map(|(_, rule)| rule)
+        .collect()
 }
 
 /// Whether a request (its user text) holds the `[C LIBRARY]` section. An
@@ -1350,7 +1404,7 @@ pub fn run_migration(
     // The piece holding `main`: its crate is the program, and its request
     // has `[PROGRAM]` where every other's speaks of a test program and of
     // the C streams it shares (so none of those, and no file grant).
-    let program = match pre.driver {
+    let mut program = match pre.driver {
         None => Some(program_parts(
             target,
             &ledger,
@@ -1374,6 +1428,9 @@ pub fn run_migration(
         Some(built) => allowed.in_build(facts, plan, unit, built, program.is_some()),
         None => allowed.clone(),
     };
+    if let (Some(program), false) = (&mut program, told.library.is_empty()) {
+        program.with_sys(!tables.is_empty())?;
+    }
     let callees = Callees::of(facts, plan, unit, &sources, built)?;
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let used = UsedNames::of(facts, plan, unit, &callees.shown);
@@ -1659,17 +1716,18 @@ pub fn human_edit_hash(logic: &str, ffi: &str) -> String {
     hash::bytes_hash(&bytes)
 }
 
-/// Whether a hand edit of `unit` (not the piece holding `main`) may use the
-/// harness's module over C's library because of what its C calls: the plan
-/// and the facts say so, or the compiler does (`built`), either of which may
-/// have given it to the attempt being edited.
+/// Whether a hand edit of `unit` may use the harness's module over C's
+/// library because of what its C calls: the plan and the facts say so, or the
+/// compiler does (`built`), either of which may have given it to the attempt
+/// being edited. For the piece holding `main`: what the person allowed it.
 pub fn library_module(facts: &Facts, plan: &Plan, unit: &Unit, built: Option<&InBuild>) -> bool {
     let closure = facts.include_closure(&unit.files);
     let closure: Vec<&str> = closure.iter().map(|f| f.as_ref()).collect();
-    let allowed = Uses::from_source(facts, unit, &closure, false);
+    let program = unit.holds_main();
+    let allowed = Uses::from_source(facts, unit, &closure, program);
     !allowed.library.is_empty()
         || built.is_some_and(|built| {
-            let told = allowed.in_build(facts, plan, unit, built, false);
+            let told = allowed.in_build(facts, plan, unit, built, program);
             !told.library.is_empty()
         })
 }
@@ -1712,7 +1770,7 @@ pub fn record_human_attempt(
     let unit_source = unit_source_hash(&sources);
     let driver = pre.driver_digest(&root)?;
     let tables_rs = tables_rs_of(&sources);
-    let program = match pre.driver {
+    let mut program = match pre.driver {
         None => Some(program_parts(
             target,
             &ledger,
@@ -1724,7 +1782,10 @@ pub fn record_human_attempt(
     };
     let closure: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
     let allowed = Uses::from_source(facts, unit, &closure, program.is_some());
-    let library_calls = program.is_none() && library_module(facts, plan, unit, edit.in_build);
+    let library_calls = library_module(facts, plan, unit, edit.in_build);
+    if let (Some(program), true) = (&mut program, library_calls) {
+        program.with_sys(tables_rs.is_some())?;
+    }
     let file_grant = allowed.files.held();
     let memory_grant = allowed.memory.held();
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
@@ -1995,12 +2056,21 @@ fn program_parts(
     tables: bool,
 ) -> Result<ProgramParts, Error> {
     let pieces = core_program::pieces(ledger, plan, unit)?;
-    let root = core_program::root_text(&pieces, tables)?;
+    let root = core_program::root_text(&pieces, false, tables)?;
     Ok(ProgramParts {
         pieces,
         name: harness_core::features::program_name(&target.config),
         root,
     })
+}
+
+impl ProgramParts {
+    /// The same crate with the harness's module over C's library, which its
+    /// root then declares.
+    fn with_sys(&mut self, tables: bool) -> Result<(), Error> {
+        self.root = core_program::root_text(&self.pieces, true, tables)?;
+        Ok(())
+    }
 }
 
 /// The foreign C library functions `src/ffi.rs` may declare for a unit
@@ -2137,8 +2207,13 @@ impl Stage for MigrateStage<'_> {
             ));
         }
         if sys && emission::emits_sys_file(ctx.reply) {
+            let root = if self.program.is_some() {
+                core_program::ROOT_PATH
+            } else {
+                "src/lib.rs"
+            };
             harness_files.push(format!(
-                "{SYS_PATH}: the harness owns this file (and src/lib.rs) and writes it \
+                "{SYS_PATH}: the harness owns this file (and {root}) and writes it \
                  itself — emit only src/logic.rs and src/ffi.rs, and call crate::sys as it is"
             ));
         }
@@ -2207,7 +2282,10 @@ impl Stage for MigrateStage<'_> {
                 program,
                 logic,
                 ffi,
-                self.tables_rs.as_deref(),
+                [
+                    (core_program::SYS_PATH, sys_rs.as_deref()),
+                    (core_program::TABLES_PATH, self.tables_rs.as_deref()),
+                ],
             )?,
             None => write_candidate(
                 ctx.work_dir,
@@ -2369,7 +2447,8 @@ fn program_preconditions<'u>(
             unit, blocked_by,
         ));
     }
-    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+    let tool = target.tool.as_deref();
+    if let Some(why) = harness_core::grants::cannot_move_refusal_in(facts, unit, tool) {
         return Err(refuse(why));
     }
     if unit.oracle.is_none() {
@@ -2451,7 +2530,8 @@ fn preconditions<'u>(
     // A piece whose C uses what the rules cannot grant (starting programs,
     // the network, the environment, …) stays C: refused before any question,
     // at no cost (DECISIONS 2026-11-28).
-    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+    let tool = target.tool.as_deref();
+    if let Some(why) = harness_core::grants::cannot_move_refusal_in(facts, unit, tool) {
         return Err(refuse(why));
     }
     // Asked for its test program, the model answered that none can check
@@ -3074,7 +3154,10 @@ fn pinned_sections(
         out.push_str(&streams_section(&uses.reads, file_grant));
     }
     if !uses.library.is_empty() {
-        out.push_str(&library_section(&uses.library, file_grant));
+        out.push_str(&match program {
+            Some(_) => program_library_section(&uses.library),
+            None => library_section(&uses.library, file_grant),
+        });
     }
     if !tables.is_empty() {
         out.push_str(&tables_section(tables, built));
@@ -3544,7 +3627,7 @@ fn write_candidate(
 
 /// Write a FRESH program crate at `<work_dir>/candidate` for the piece
 /// holding `main` (`unit`): the two model-written files and, when given,
-/// the harness's tables (`create_new`, as [`write_candidate`] writes them),
+/// the harness's own `modules`, each at its path (`create_new`, as [`write_candidate`] writes them),
 /// then the harness's `Cargo.toml` and `src/main.rs` for that place
 /// ([`core_program::write_harness_files`]: the manifest reaches every
 /// piece's crate from where the candidate stands). The judge writes those
@@ -3556,15 +3639,17 @@ fn write_program_candidate(
     program: &ProgramParts,
     logic: &str,
     ffi: &str,
-    tables_rs: Option<&str>,
+    modules: [(&str, Option<&str>); 2],
 ) -> Result<PathBuf, Error> {
     let dir = fresh_candidate_dir(work_dir)?;
     let src = dir.join("src");
     std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
     write_new(&dir.join(core_program::LOGIC_PATH), logic)?;
     write_new(&dir.join(core_program::FFI_PATH), ffi)?;
-    if let Some(tables_rs) = tables_rs {
-        write_new(&dir.join(core_program::TABLES_PATH), tables_rs)?;
+    for (path, text) in modules {
+        if let Some(text) = text {
+            write_new(&dir.join(path), text)?;
+        }
     }
     let manifest = core_program::manifest_text(&dir, crate_name, &program.name, &program.pieces)?;
     core_program::write_harness_files(unit, &dir, &manifest, &program.root, None)?;
@@ -3581,6 +3666,8 @@ const PAST_SYS_RS_DIGESTS: &[&str] = &[
     // 2026-11-29, the second: what a piece that opens files shares with the
     // C, and no `Stream`, `errno` or other item for what its C calls.
     "blake3:d568ad809e573c7c12e7222a4e25c1fb3a5eb7d453d357778342d5ba997a4c33",
+    // 2026-12-21, the third: without `env_var`.
+    "blake3:ec9406f78b1a0bda939a0ea3c3ab43b2b3b793efc5fb33e9255786cd3ef9bb18",
 ];
 
 /// The module a replay of a recorded attempt is judged on: the one in the
@@ -3704,6 +3791,10 @@ int add(int a, int b) { return a + b; }\n";
         }
         fn attempts_dir(&self) -> PathBuf {
             self.unit_dir().join("attempts")
+        }
+        /// The person allows the unit `what` ([`harness_core::allowed`]).
+        fn allow(&mut self, what: &str) {
+            self.plan.units[0].allowed.push(what.into());
         }
     }
 
@@ -7423,6 +7514,17 @@ int add(int a, int b) { return a + b; }\n";
             &crate::trajectory::fixture_text(&r[0]),
         );
 
+        // A unit the person allowed to read the environment.
+        let mut fx = fixture("pf-environment");
+        fx.allow("environment");
+        let mut reads = fx.facts.clone();
+        reads.refs = vec![call_ref("src/unit.c", "getenv", false)];
+        let r = requests_of(&fx, &reads, &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-environment.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+
         // A unit whose C holds a constant table the harness carries:
         // [TABLES], and the table's values not shown in [C SOURCE].
         let fx = fixture("pf-tables");
@@ -7665,6 +7767,7 @@ int add(int a, int b) { return a + b; }\n";
             ("LIBRARY_FILES_CLAUSE", LIBRARY_FILES_CLAUSE),
             ("LIBRARY_STREAMS_RULE", LIBRARY_STREAMS_RULE),
             ("LIBRARY_ERRNO_RULE", LIBRARY_ERRNO_RULE),
+            ("LIBRARY_ENVIRONMENT_RULE", LIBRARY_ENVIRONMENT_RULE),
             ("LIBRARY_RULES", LIBRARY_RULES),
             ("TRANSLATE_TASK", TRANSLATE_TASK),
             ("REPAIR_TASK", REPAIR_TASK),
@@ -9844,15 +9947,20 @@ int add(int a, int b) { return a + b; }\n";
     /// more than files hold it.
     const SECOND_SYS_RS: &str = include_str!("../tests/fixtures/sys-second.rs");
 
-    /// The two texts before today's are the past texts the harness knows,
+    /// Its third text (2026-12-21), as crates accepted before a piece could
+    /// be allowed to read the environment hold it.
+    const THIRD_SYS_RS: &str = include_str!("../tests/fixtures/sys-third.rs");
+
+    /// The three texts before today's are the past texts the harness knows,
     /// oldest first, and the current one is not among them.
     #[test]
     fn the_older_modules_are_the_known_past_texts() {
         assert!(!FIRST_SYS_RS.contains("stdout_seek"));
         assert!(SECOND_SYS_RS.contains("stdout_seek") && !SECOND_SYS_RS.contains("Stream"));
+        assert!(THIRD_SYS_RS.contains("Stream") && !THIRD_SYS_RS.contains("env_var"));
         assert_eq!(
             PAST_SYS_RS_DIGESTS,
-            [FIRST_SYS_RS, SECOND_SYS_RS]
+            [FIRST_SYS_RS, SECOND_SYS_RS, THIRD_SYS_RS]
                 .map(|text| hash::bytes_hash(text.as_bytes()))
                 .each_ref()
                 .map(String::as_str)
@@ -9861,12 +9969,16 @@ int add(int a, int b) { return a + b; }\n";
     }
 
     /// An attempt recorded while the harness's module was an older text —
-    /// its candidate's `src/sys.rs` is the first or the second — still verifies:
+    /// its candidate's `src/sys.rs` is one of the three — still verifies:
     /// the replay is judged on the module the attempt was recorded with,
     /// so its digest reproduces, and nothing is written.
     #[test]
     fn an_attempt_recorded_with_an_older_module_still_verifies() {
-        for (name, older) in [("first", FIRST_SYS_RS), ("second", SECOND_SYS_RS)] {
+        for (name, older) in [
+            ("first", FIRST_SYS_RS),
+            ("second", SECOND_SYS_RS),
+            ("third", THIRD_SYS_RS),
+        ] {
             an_attempt_recorded_with_this_module_still_verifies(name, older);
         }
     }
@@ -10056,6 +10168,7 @@ int add(int a, int b) { return a + b; }\n";
                 "pub fn set_file_times(path: &CStr, access_seconds: i64, \
                  modification_seconds: i64) -> i32",
                 "pub fn now_seconds() -> i64",
+                "pub fn env_var(name: &CStr) -> Option<CString>",
                 "pub fn print_error(prefix: &CStr)",
                 "pub fn system_number(name: &CStr) -> Result<i32, i32>",
             ]
@@ -12814,6 +12927,70 @@ let _ = out.flush();\n    \
             "{}",
             requests[1].user
         );
+    }
+
+    /// The piece holding `main`, allowed to read the environment: its request
+    /// has the item and the root that declares the module, its candidate the
+    /// module itself, and the attempt replays. Without the person's yes it is
+    /// refused before any question, with the command that asks for it.
+    #[test]
+    fn the_piece_holding_main_may_be_allowed_to_read_the_environment() {
+        let mut fx = program_fixture("pf-program-environment");
+        fx.facts.refs.push(call_ref("src/main.c", "getenv", false));
+        let (provider, seen) = scripted("anthropic", false, vec![]);
+        let refused = run_program(&fx, &provider, &program_oracle(vec![]), 0)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains(&format!(
+                "{UNIT} stays in C until you allow what its C does: it reads the program's \
+                 environment (getenv). `harness allow {UNIT} environment"
+            )),
+            "{refused}"
+        );
+        assert!(seen.borrow().is_empty());
+
+        fx.allow("environment");
+        let logic = format!(
+            "{PROGRAM_LOGIC}pub fn level() -> bool {{\n    \
+             crate::sys::env_var(c\"LEVEL\").is_some()\n}}\n"
+        );
+        let (provider, seen) = scripted("anthropic", false, vec![reply(emit(&logic, PROGRAM_FFI))]);
+        let fake = program_oracle(vec![program_verdict(None)]);
+        let outcome = run_program(&fx, &provider, &fake, 0).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        check_prompt_fixture_named(
+            "migrate-program-translate-environment.txt",
+            &seen.borrow()[0],
+        );
+        let call = &fake.calls.borrow()[0];
+        assert_eq!(
+            call.files,
+            [
+                "Cargo.toml",
+                "src/ffi.rs",
+                "src/logic.rs",
+                "src/main.rs",
+                "src/sys.rs"
+            ]
+        );
+        assert!(
+            call.root.contains("#[allow(unsafe_code)] mod sys;\n"),
+            "{}",
+            call.root
+        );
+        // Rust's own way stays refused, and so is writing the module.
+        let fx2 = {
+            let mut fx = program_fixture("program-environment-std");
+            fx.facts.refs.push(call_ref("src/main.c", "getenv", false));
+            fx.allow("environment");
+            fx
+        };
+        let own = PROGRAM_LOGIC.to_string()
+            + "pub fn level() -> bool { std::env::var(\"LEVEL\").is_ok() }\n";
+        let (provider, _) = scripted("anthropic", false, vec![reply(emit(&own, PROGRAM_FFI))]);
+        let outcome = run_program(&fx2, &provider, &program_oracle(vec![]), 0).unwrap();
+        assert_ne!(outcome.record.outcome, "green");
     }
 
     /// The attempt binds what an ordinary attempt binds, with the fixed

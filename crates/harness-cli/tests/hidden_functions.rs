@@ -207,6 +207,15 @@ fn library_calls_a_macro_makes_count_for_what_a_piece_may_use() {
     assert_eq!(scan.code, 0, "{}{}", scan.stdout, scan.stderr);
     let plan = run(&["plan"]);
     assert_eq!(plan.code, 0, "{}{}", plan.stdout, plan.stderr);
+    // The person hears of the yes a piece waits for when the plan is made.
+    assert!(
+        plan.stdout.contains(&format!(
+            "plan: u-conf: its C reads the program's environment (getenv): it stays in C until \
+             you allow it, with `harness allow u-conf environment --tool l-lib --target {target}`"
+        )),
+        "{}",
+        plan.stdout
+    );
     let ledger = root.join("migration/tools/l-lib");
     let plan_doc = harness_core::plan::Plan::load(&ledger.join("plan.toml")).unwrap();
     let facts = harness_core::facts::Facts::load(&ledger.join("facts.jsonl")).unwrap();
@@ -239,10 +248,12 @@ fn library_calls_a_macro_makes_count_for_what_a_piece_may_use() {
     ]);
     assert_ne!(refused.code, 0, "{}{}", refused.stdout, refused.stderr);
     assert!(
-        refused.stderr.contains(
-            "u-conf stays in C for now: its C reads or sets the environment (getenv), which the \
-             harness cannot yet move — nothing else is affected"
-        ),
+        refused.stderr.contains(&format!(
+            "u-conf stays in C until you allow what its C does: it reads the program's \
+             environment (getenv). `harness allow u-conf environment --tool l-lib --target \
+             {target}` shows what that means and what the checks see of it — nothing else is \
+             affected"
+        )),
         "{}{}",
         refused.stdout,
         refused.stderr

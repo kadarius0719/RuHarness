@@ -78,8 +78,7 @@ fn a_piece_whose_c_starts_programs_is_refused_before_any_question() {
     let t = zopfli_where_hash_starts_programs("refuse");
     let target = t.to_str().unwrap();
     let words = "error: u-hash stays in C for now: its C starts or signals other programs \
-                 (popen) and reads or sets the environment (getenv), which the harness cannot \
-                 yet move — nothing else is affected";
+                 (popen), which the harness cannot yet move — nothing else is affected";
     for command in ["gen-driver", "migrate"] {
         let r = harness(&[
             command,

@@ -288,6 +288,19 @@ fn accept_stated(
         }
         out(trial_line(id, s, &again_command(request, target)));
     }
+    let files: Vec<String> = prepared
+        .shape
+        .files
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    for line in crate::allow::accept_lines(root, &files) {
+        out(format!(
+            "project accept {id}: {line}; once there is a plan, `harness allow --target {} \
+             --tool {id}` says which piece, what the yes means and what the checks see of it",
+            report::shell_quote(&target.to_string_lossy())
+        ));
+    }
     Ok(closing_line(&prepared, target, settled.as_ref(), &recheck))
 }
 

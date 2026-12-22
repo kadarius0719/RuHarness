@@ -1198,7 +1198,7 @@ fn unit_view(
         no_test_reason,
         file_grant: harness_core::grants::file_grant(facts, unit),
         test_program_files: validation.as_ref().is_some_and(|v| v.looked_at_files()),
-        cannot_move: harness_core::grants::cannot_move_refusal(facts, unit),
+        cannot_move: harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref()),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),
         worth_knowing: crate_dir

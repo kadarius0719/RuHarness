@@ -245,13 +245,19 @@ const THREAD_RULE_EXCUSED: &str =
 ///    right after `.stack_size(…)`, the round brackets balanced, white space
 ///    between the tokens and no comment or quote inside.
 ///
+/// A piece allowed to read the environment (`reads_environment`) writes the
+/// name of the harness's own item for it, `env_var`: that word is no breach
+/// of (1).
+///
 /// With all five, every thread start has a size, so std's read is code that
 /// never runs. `None` = excused; otherwise the first breach, in plain words
 /// with the way out. A file that cannot be read fails closed.
-pub(crate) fn thread_rule_breach(src: &Path) -> Option<String> {
+pub(crate) fn thread_rule_breach(src: &Path, reads_environment: bool) -> Option<String> {
     let mut files: Vec<(&str, String)> = Vec::new();
     for rel in ["logic.rs", "ffi.rs"] {
         match std::fs::read_to_string(src.join(rel)) {
+            // As long as the word it stands for: a line is named by offset.
+            Ok(text) if reads_environment => files.push((rel, text.replace("env_var", "sys_var"))),
             Ok(text) => files.push((rel, text)),
             Err(_) => {
                 return Some(format!(
@@ -665,7 +671,9 @@ pub(crate) fn capabilities_check(
             .or_else(|| libc_class(name))
             .or_else(|| is_mach_trap(name).then_some("signal"));
         if let Some(class) = class {
-            if !allowed.contains(class) {
+            // Of a class the person allows by name, those names alone.
+            let by_name = class != "env" || harness_core::allowed::covered(name).is_some();
+            if !(allowed.contains(class) && by_name) {
                 offending.insert(name.to_string(), class);
                 if is_std_var_os(name) {
                     var_os = Some(name.to_string());
@@ -686,7 +694,7 @@ pub(crate) fn capabilities_check(
     let mut excused = false;
     let mut thread_breach: Option<String> = None;
     if let (Some(name), true) = (&var_os, allowed.contains("thread")) {
-        match thread_rule_breach(&crate_dir.join("src")) {
+        match thread_rule_breach(&crate_dir.join("src"), allowed.contains("env")) {
             None => {
                 offending.remove(name);
                 excused = true;
@@ -1244,7 +1252,7 @@ mod tests {
         let breach = |logic: &str, ffi: &str| {
             std::fs::write(src.join("logic.rs"), logic).expect("logic");
             std::fs::write(src.join("ffi.rs"), ffi).expect("ffi");
-            thread_rule_breach(&src)
+            thread_rule_breach(&src, false)
         };
         let ok = "pub fn go() -> bool {\n    std::thread::Builder::new()\n        \
                   .stack_size((1 << 20) * (2 + 0))\n        .spawn(|| ())\n        .is_ok()\n}\n\
@@ -1366,11 +1374,24 @@ mod tests {
             starts(ok, unchecked).starts_with("line 2 of src/ffi.rs starts a thread another way"),
             "{unchecked}"
         );
+        // A piece allowed to read the environment names the harness's item
+        // for it; std's own way, and any other mention, stays a breach.
+        let reads = |logic: &str| {
+            std::fs::write(src.join("logic.rs"), logic).expect("logic");
+            std::fs::write(src.join("ffi.rs"), ffi_ok).expect("ffi");
+            thread_rule_breach(&src, true)
+        };
+        let item = "pub fn v() -> bool {\n    crate::sys::env_var(c\"A\").is_some()\n}\n";
+        assert_eq!(reads(item), None);
+        assert!(breach(item, ffi_ok).is_some());
+        assert!(
+            reads("pub fn v() -> bool {\n    std::env::var(\"A\").is_ok()\n}\n")
+                .is_some_and(|b| b.starts_with("line 2 of src/logic.rs holds the letters `env`"))
+        );
         // A file that cannot be read fails closed.
         std::fs::remove_file(src.join("ffi.rs")).expect("rm");
-        assert!(
-            thread_rule_breach(&src).is_some_and(|b| b.starts_with("src/ffi.rs could not be read"))
-        );
+        assert!(thread_rule_breach(&src, false)
+            .is_some_and(|b| b.starts_with("src/ffi.rs could not be read")));
     }
 
     /// Only std's `std::env::_var_os` can be excused, in either mangling.

@@ -2051,6 +2051,17 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
             Style::default(),
         ));
     }
+    // What the person allowed it, and what the checks see of that
+    // (`harness allow`); one still to allow is the line under its state.
+    if unit.cannot_move.is_none() {
+        for line in &unit.report.permissions {
+            let mut words = line.clone();
+            if let Some(first) = words.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            piece.extend(wrapped(&words, inner, Style::default()));
+        }
+    }
     lines.extend(indented(piece));
 
     // Where it stands: its Rust, its features, its speed, its tries.

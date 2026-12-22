@@ -179,6 +179,13 @@ pub fn now() -> i64 {
 pub fn complain(prefix: &CStr) {
     sys::print_error(prefix);
 }
+
+/// The copy of a variable's value outlives a change of the environment.
+pub fn variable(name: &CStr, change: impl Fn()) -> Option<std::ffi::CString> {
+    let value = sys::env_var(name);
+    change();
+    value
+}
 "#;
 
 /// The wrapper: every `FILE *` becomes a `Stream` here, and one the Rust
@@ -274,6 +281,21 @@ pub extern "C" fn rs_now() -> i64 {
 pub unsafe extern "C" fn rs_complain(prefix: *const c_char) {
     logic::complain(unsafe { CStr::from_ptr(prefix) });
 }
+/// Whether the variable `name` is `value` (null: not set), and the copy of
+/// it stays so once `change` has set it to something else.
+#[no_mangle]
+pub unsafe extern "C" fn rs_variable(
+    name: *const c_char,
+    value: *const c_char,
+    change: extern "C" fn(),
+) -> i32 {
+    let found = logic::variable(unsafe { CStr::from_ptr(name) }, || change());
+    match (found, value.is_null()) {
+        (None, true) => 1,
+        (Some(found), false) => (found.as_c_str() == unsafe { CStr::from_ptr(value) }) as i32,
+        _ => 0,
+    }
+}
 "#;
 
 /// What only Apple's systems have.
@@ -318,6 +340,9 @@ void rs_set_errno(int code);
 int rs_times(const char *path, int64_t access, int64_t modification);
 int64_t rs_now(void);
 void rs_complain(const char *prefix);
+int rs_variable(const char *name, const char *value, void (*change)(void));
+
+static void change(void) { setenv("RS_NAME", "another value, and a longer one", 1); }
 
 static int failures = 0;
 static int checks = 0;
@@ -453,6 +478,16 @@ int main(int argc, char **argv) {
   CHECK(rs_number("hw.physicalcpu") >= 1 && rs_number("hw.physicalcpu") == cores);
   CHECK(rs_number("hw.no.such.name") == -ENOENT);
 #endif
+
+  /* An environment variable: its value whatever its bytes, an empty one,
+     one that is not set. */
+  setenv("RS_NAME", "one \xff two", 1);
+  CHECK(rs_variable("RS_NAME", "one \xff two", change) == 1);
+  CHECK(strcmp(getenv("RS_NAME"), "another value, and a longer one") == 0);
+  setenv("RS_EMPTY", "", 1);
+  CHECK(rs_variable("RS_EMPTY", "", change) == 1);
+  unsetenv("RS_NOT_SET");
+  CHECK(rs_variable("RS_NOT_SET", NULL, change) == 1);
 
   /* The system's words for errno, on standard error. */
   rs_set_errno(ENOENT);

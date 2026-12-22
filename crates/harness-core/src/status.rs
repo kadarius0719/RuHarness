@@ -230,6 +230,12 @@ pub struct UnitReport {
     /// the one above; omitted for every other piece.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_program_leaning: Option<crate::ruled_out::Leaning>,
+    /// What its C does that its Rust may do only with the person's yes, one
+    /// line each ([`crate::allowed::status_lines`]): what waits and the
+    /// command that asks, or what was allowed and what the checks do not see
+    /// of it. Omitted for every other piece.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
 }
 
 /// What the line says of a piece whose test program was made before a
@@ -916,6 +922,9 @@ fn compute(
         no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
         test_program_leaning: crate::ruled_out::leaning_in_place(ctx, ledger, unit, &source_now),
+        permissions: crate::allowed::status_lines(facts, unit, |c| {
+            crate::runtime_view::command_line(c, ctx.tool.as_deref())
+        }),
     })
 }
 
@@ -1492,6 +1501,7 @@ mod tests {
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_leaning: None,
+            permissions: Vec::new(),
         }
     }
 
