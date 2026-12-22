@@ -621,7 +621,7 @@ fn full_pipeline_on_zopfli() {
     // 7. status reports the divergence; plan (without a rescan) refuses too.
     let r = harness(&["state", "status", "--target", target]);
     assert_eq!(r.code, 0);
-    assert!(r.stdout.contains("SOURCE-STALE"), "{}", r.stdout);
+    assert!(r.stdout.contains("plan=out-of-date"), "{}", r.stdout);
     let r = harness(&["plan", "--target", target]);
     assert_eq!(r.code, 1, "plan must refuse stale facts: {}", r.stdout);
     assert!(r.stderr.contains("harness scan"), "{}", r.stderr);

@@ -77,6 +77,7 @@ pub const STALE_INPUTS: &[&str] = &[
     "source",
     "rust-crate",
     "driver",
+    harness_core::status::DRIVER_MISSING,
     "exports",
     "configuration",
     "dependencies",

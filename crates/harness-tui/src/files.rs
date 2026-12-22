@@ -305,17 +305,31 @@ pub fn exports_changed(gained: bool) -> &'static str {
 /// "a piece it is checked with changed: u-checksum" — which one, when known
 /// (docs/BEYOND-LEAVES-DESIGN.md §5: the hint and the card say which). A
 /// piece is checked with the pieces it calls and with those its C needs for
-/// a variable or a function, so "calls" is not always true. The one name
-/// [`harness_core::status::ONE_RUN`] stands for no piece: its check was made
-/// on single runs, and that is what is said.
+/// a variable or a function, so "calls" is not always true. A name that is
+/// one of [`harness_core::status::VerdictReport::stale`]'s reasons stands for
+/// no piece: its check is out of date for that reason, which is said in the
+/// status line's words.
 pub fn callee_changed(changed: &[String]) -> String {
-    match changed {
-        [] => harness_core::status::CHECKED_WITH_CHANGED.into(),
-        // No piece changed: its check was made on single runs.
-        [one] if one == harness_core::status::ONE_RUN => harness_core::status::ONE_RUN_WORDS.into(),
-        [one] => format!("{}: {one}", harness_core::status::CHECKED_WITH_CHANGED),
-        many => format!("pieces it is checked with changed: {}", many.join(", ")),
+    let reason = |c: &&String| crate::fence::STALE_INPUTS.contains(&c.as_str());
+    let pieces: Vec<&str> = (changed.iter().filter(|c| !reason(c)))
+        .map(String::as_str)
+        .collect();
+    let mut said: Vec<String> = (changed.iter().filter(reason))
+        .map(|c| harness_core::status::stale_words(c).to_string())
+        .collect();
+    match pieces.as_slice() {
+        [] if said.is_empty() => said.push(harness_core::status::CHECKED_WITH_CHANGED.into()),
+        [] => {}
+        [one] => said.push(format!(
+            "{}: {one}",
+            harness_core::status::CHECKED_WITH_CHANGED
+        )),
+        many => said.push(format!(
+            "pieces it is checked with changed: {}",
+            many.join(", ")
+        )),
     }
+    said.join(", ")
 }
 
 /// "a piece it calls is out of date itself (u-checksum)": said beside a
@@ -1156,18 +1170,19 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         });
     }
     if present && !r.verdict.stale.is_empty() {
-        // Out of date only because a piece it is checked with changed: said
-        // so — calmly on an accepted green piece, where nothing is the
-        // person's to fix (a Re-check, or a plan run's end, brings it up to
-        // date).
-        // The same for one checked on single runs of a test program that
-        // runs threads.
-        if r.only_a_recheck_is_due() {
-            let changed = if r.only_callees_changed() || !r.changed_callees.is_empty() {
-                r.changed_callees.clone()
-            } else {
-                vec![harness_core::status::ONE_RUN.into()]
-            };
+        // Only a re-check is due, and nothing its Rust answers for changed (a
+        // piece it is checked with did, its test program was replaced, it was
+        // checked on single runs): said so — calmly on an accepted green
+        // piece, where nothing is the person's to fix (a Re-check, or a plan
+        // run's end, brings it up to date).
+        if r.a_quiet_recheck_is_due() {
+            let mut changed = r.changed_callees.clone();
+            let named = !changed.is_empty() || r.only_callees_changed();
+            changed.extend(
+                (r.verdict.stale.iter())
+                    .filter(|s| !(named && *s == "dependencies"))
+                    .cloned(),
+            );
             if matches!(status, "verified" | "merged") && r.verdict.green == Some(true) {
                 return UnitState::RecheckDue(changed);
             }

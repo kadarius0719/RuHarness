@@ -378,6 +378,62 @@ fn a_threaded_piece_checked_on_single_runs_is_checked_again_without_a_model() {
     let r = harness(root, &["verify", "--behind", "--target", "."]);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(status().contains("verdict=green (fresh)"), "{}", status());
+
+    // A new test program accepted for the piece, now in Rust: the command
+    // names what comes next, the status line says what happened and the same
+    // command, and `verify --behind` takes the piece by itself.
+    let stronger = |root| {
+        harness(
+            root,
+            &[
+                "gen-driver",
+                "u-work",
+                "--promote",
+                "--target",
+                ".",
+                "--provider",
+                "external",
+                "--model",
+                "another",
+            ],
+        )
+    };
+    let r = stronger(root);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let longer = STEADY_DRIVER.replace("i < 9", "i < 11");
+    answer(
+        &question(&unit.join("driver-traces")).0,
+        &[("driver.c", "c", &longer)],
+    );
+    let r = stronger(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(
+        r.said.contains(
+            "gen-driver: u-work is in Rust, and its Rust was checked with the test program this \
+             one replaces; next, `harness verify u-work"
+        ),
+        "{}",
+        r.said
+    );
+    let said = status();
+    assert!(
+        said.contains(
+            "verdict=green (out of date: its test program was replaced since it was last \
+             checked)  << `harness verify u-work` checks it again"
+        ) && !said.contains("CONTRADICTION"),
+        "{said}"
+    );
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(
+        r.said.contains(
+            "verify: u-work (1 of 1)\nverify: taken because its test program was replaced since \
+             it was last checked\n"
+        ),
+        "{}",
+        r.said
+    );
+    assert!(status().contains("verdict=green (fresh)"), "{}", status());
 }
 
 /// A test program that prints what timing decides, accepted before it was

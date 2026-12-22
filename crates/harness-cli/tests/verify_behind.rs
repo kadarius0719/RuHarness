@@ -599,13 +599,18 @@ fn behind_re_checks_a_piece_whose_partner_changed_without_features() {
     std::fs::write(&latest, serde_json::to_string_pretty(&v).unwrap()).unwrap();
     let line = status_line(target, "u-util");
     assert!(
-        line.contains("verdict=green (out of date: a piece it is checked with changed)"),
+        line.contains(
+            "verdict=green (out of date: a piece it is checked with changed (u001-katajainen))"
+        ),
         "{line}"
     );
     let r = harness(&["verify", "--behind", "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
-        r.stdout.starts_with("verify: u-util (1 of 1)\n"),
+        r.stdout.starts_with(
+            "verify: u-util (1 of 1)\nverify: taken because a piece it is checked with changed \
+             (u001-katajainen)\n"
+        ),
         "{}",
         r.stdout
     );

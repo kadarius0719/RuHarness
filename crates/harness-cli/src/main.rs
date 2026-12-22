@@ -552,8 +552,9 @@ enum Cmd {
         unit: Option<String>,
         /// Verify, in plan order, every piece in Rust whose check is not
         /// yet made on the program as it stands (your features not yet
-        /// checked on it, or a piece it is checked with changed since);
-        /// stop at the first that is not green
+        /// checked on it, or its test program, its C, how it is built or a
+        /// piece it is checked with changed since); stop at the first that
+        /// is not green
         #[arg(long)]
         behind: bool,
         /// Verify, in plan order, every piece whose last check was made on
@@ -2053,10 +2054,25 @@ fn pieces(n: usize) -> String {
 /// The pieces `verify --behind` re-checks, in plan order: each one
 /// [`harness_core::status::needs_recheck`] picks — every piece in Rust whose
 /// check is not yet made on the program as it stands (your features not yet
-/// checked on it, or a piece it is checked with changed since), the rule the
-/// cockpit counts with. Works without a features file.
-fn behind_units(target: &TargetArg) -> Result<(Vec<String>, Vec<String>)> {
-    let (ctx, picked) = pieces_where(target, harness_core::status::needs_recheck)?;
+/// checked on it, or its test program, its C, how it is built or a piece it
+/// is checked with changed since), the rule the cockpit counts with — each
+/// with why it is taken. Works without a features file.
+///
+/// Second: why each of them the judge would not check now is passed over
+/// ([`allow::stops_a_check`]), with its way out.
+type Behind = (Vec<(String, String)>, Vec<String>);
+
+/// See [`Behind`].
+fn behind_units(target: &TargetArg) -> Result<Behind> {
+    let taken = std::cell::RefCell::new(Vec::new());
+    let (ctx, _) = pieces_where(target, |ledger, unit, report| {
+        let due = harness_core::status::needs_recheck(ledger, unit, report);
+        if due {
+            (taken.borrow_mut()).push((unit.id.clone(), report.recheck_words()));
+        }
+        due
+    })?;
+    let picked = taken.into_inner();
     if picked.is_empty() {
         return Ok((picked, Vec::new()));
     }
@@ -2065,7 +2081,7 @@ fn behind_units(target: &TargetArg) -> Result<(Vec<String>, Vec<String>)> {
     let facts = crate::load_facts(&ctx, &ledger)?;
     let mut checked = Vec::new();
     let mut passed_over = Vec::new();
-    for id in picked {
+    for (id, taken_because) in picked {
         let unit = plan_doc.unit(&id)?;
         match allow::stops_a_check(&ctx, &ledger, &facts, unit) {
             Some(mut why) => {
@@ -2083,7 +2099,7 @@ fn behind_units(target: &TargetArg) -> Result<(Vec<String>, Vec<String>)> {
                 }
                 passed_over.push(why);
             }
-            None => checked.push(id),
+            None => checked.push((id, taken_because)),
         }
     }
     Ok((checked, passed_over))
@@ -2134,7 +2150,7 @@ fn piece_of(unit: &str, i: usize, n: usize) -> String {
 
 /// `harness verify --behind`: [`cmd_verify`] on each piece
 /// [`behind_units`] picks, one after the other, each preceded by its
-/// "(1 of 3)" line; it stops at the first that does not end green, with
+/// "(1 of 3)" line and why it is taken; it stops at the first that does not end green, with
 /// that verify's own exit (or error).
 fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
     require_sandbox(allow_unsandboxed, "harness verify")?;
@@ -2162,8 +2178,9 @@ fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
         );
         return Ok(0);
     }
-    for (i, unit) in picked.iter().enumerate() {
+    for (i, (unit, why)) in picked.iter().enumerate() {
         out(piece_of(unit, i, n));
+        out(format!("verify: taken because {why}"));
         let ended = cmd_verify(unit.clone(), target.clone(), allow_unsandboxed);
         if !matches!(ended, Ok(0)) {
             let left = n - i - 1;
@@ -2569,7 +2586,7 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
             unit,
             features_now.as_ref(),
         )?;
-        out(r.render_line());
+        out(r.render_line(ctx.tool.as_deref()));
         if let Some(line) = r.render_attempts_line() {
             out(line);
         }

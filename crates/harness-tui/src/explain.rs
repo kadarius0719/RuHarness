@@ -1003,6 +1003,13 @@ fn unit(app: &App, id: &str) -> Explained {
                         [one] if one == harness_core::status::ONE_RUN => {
                             "its test program was run only once".to_string()
                         }
+                        [one] if one == "driver" => "its test program was replaced".to_string(),
+                        some if some
+                            .iter()
+                            .any(|c| crate::fence::STALE_INPUTS.contains(&c.as_str())) =>
+                        {
+                            "what it was checked on changed".to_string()
+                        }
                         names => format!("{} changed", names.join(", ")),
                     }
                 ),

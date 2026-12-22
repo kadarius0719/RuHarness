@@ -539,7 +539,7 @@ fn the_status_words_for_the_piece_holding_main() {
             harness_core::status::unit_report(&target, &ledger, &facts, &plan, &unit, None)
                 .expect("report");
         (
-            report.render_line(),
+            report.render_line(None),
             harness_core::status::program_line(&ledger, &plan, &[]),
         )
     };

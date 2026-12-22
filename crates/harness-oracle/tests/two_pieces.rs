@@ -184,9 +184,9 @@ fn accepting_the_callees_rust_makes_the_callers_verdict_out_of_date() {
     assert_eq!(stale.verdict.stale, ["dependencies"]);
     // In the cockpit's words, and no contradiction marker: the caller is
     // out of date, not in contradiction (the live proof's fourth gap).
-    let line = stale.render_line();
+    let line = stale.render_line(None);
     assert!(
-        line.contains("verdict=green (out of date: a piece it is checked with changed)"),
+        line.contains("verdict=green (out of date: a piece it is checked with changed (u-callee))"),
         "{line}"
     );
     assert!(!line.contains("CONTRADICTION"), "{line}");

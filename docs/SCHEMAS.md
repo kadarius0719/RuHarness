@@ -542,11 +542,15 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   not yet made on the program as it stands, in plan order: a piece whose Rust is accepted
   (verified or merged, its crate present) and either its features coverage is behind (what
   `state status` prints as `features=behind(…)`) for reasons other than `skipped` alone (a skip
-  comes back on the next verify, so a re-check would never clear it), or its verdict is out of
-  date only because a piece it is checked with changed (`verdict=… (out of date: a piece it is
-  checked with changed)`, green or red). The second needs no features file, so `--behind` works
-  in a project without one. Each piece's verify is exactly `harness verify <UNIT>`, preceded by
-  `verify: <unit> (1 of 3)`. At the first piece that does not end GREEN it stops, with that
+  comes back on the next verify, so a re-check would never clear it), or its verdict, green or
+  red, is out of date only for reasons a re-check clears with no model
+  (`harness_core::status::UnitReport::only_a_recheck_is_due`: `source` once planned again,
+  `driver`, `exports`, `configuration`, `dependencies`, `single-run`; a replaced test program
+  since 2026-12-21; never `rust-crate`, which is the person's to settle). The second needs no
+  features file, so `--behind` works in a project without one. Each piece's verify is exactly
+  `harness verify <UNIT>`, preceded by `verify: <unit> (1 of 3)` and `verify: taken because its
+  test program was replaced since it was last checked` (every reason, in the status line's
+  words). At the first piece that does not end GREEN it stops, with that
   verify's own exit code (or its error), after `verify: stopped at <unit> — 2 pieces not
   re-checked` (`— it was the last piece to re-check` when none is left); all green ends with
   `verify: 3 pieces re-checked on the program as it stands — all green` (`1 piece … — green`),
@@ -1631,9 +1635,15 @@ that fails is said in one line and never fails the promotion.
   [--retry] [--attempt ID] [--allow-unsandboxed]` — exit 0 green · 10 red/blocked/truncated/format · 1 harness
   error (incl. awaiting external responses, stale refusals, truncated-by-server).
 - `harness verify` gains `--allow-unsandboxed` (see Trust boundaries).
-- `harness state status` additionally flags a done-claiming status whose verdict is
-  STALE as a CONTRADICTION (on the human line, not when it is out of date only because a
-  piece it calls changed: "Beyond the leaves"), and prints a per-unit attempts summary.
+- `harness state status` prints a per-unit attempts summary, and says on the human line what a
+  done-claiming status without fresh green evidence needs (the report's `contradiction` is true
+  for all of them, as ever). Merely out of date (2026-12-21): `verdict=green (out of date: its
+  test program was replaced since it was last checked)  << `harness verify u-dibio --tool t`
+  checks it again`, and, when the C changed since the plan, `plan=out-of-date … << its C changed
+  since the plan was made: `harness scan …`, then `harness plan …`, then `harness verify …``.
+  Records that truly disagree: `<< CONTRADICTION: status and verdict evidence disagree: `, what
+  they say (a red or missing verdict under a done status, a green one the plan never took up,
+  Rust that is not the Rust that was checked, a test program that is gone), and what to do.
 
 ---
 
@@ -2308,6 +2318,9 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   `attempt` event (`promotion` "promoted: the unit's test program" when the driver was
   promoted, "not promoted: not green" when red), and a red run's last message names the failed
   checks: "gen-driver: the test program did not pass: <check>, …".
+  A new test program accepted for a piece already in Rust ends with the next command:
+  `gen-driver: u-dibio is in Rust, and its Rust was checked with the test program this one
+  replaces; next, `harness verify u-dibio --tool t` checks it with this one`.
   **A stronger test program** (2026-12-21): `--promote` on a piece whose test program has a
   measure of today's C and test program that missed a planted bug asks with three more sections
   before `[TASK]`, on every turn: `[DRIVER IN USE]` (the whole file), `[PLANTED BUGS IT MISSED]`
@@ -2554,7 +2567,7 @@ bump the version. Every value is the ledger's own, verbatim.
 |---|---|
 | `message` | `text` — every human line the command prints, but the line that says where a judge's time went (`verify: took …`, `migrate: took …`, `gen-driver: took …`), which is for a terminal only |
 | `facts` | `files`, `stale` (`state status`) |
-| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|exports\|configuration\|dependencies\|single-run]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
+| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|driver-missing\|exports\|configuration\|dependencies\|single-run]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
 | `turn-start` | `unit`, `attempt`, `index` (1-based), `kind`, `request_key` (HEAD's rendering) |
 | `turn-end` | `unit`, `attempt`, `index`, and the Turn verbatim: `kind`, `result` (the closed set `green \| format \| check \| build \| oracle \| crash-timeout \| truncated \| blocked`, treated as open), `request_key`, `response_hash`, `input_tokens`, `output_tokens` |
 | `attempt` | `unit`, `id`, `outcome`, `provider`, `model`, `promoted`, `promotion` (the reason, courtesy) |
@@ -4685,10 +4698,9 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
 - **Freshness.** `state status` recomputes the list as the program stands; a mismatch adds
   `dependencies` to the verdict's stale inputs, so accepting a callee's Rust makes its
   callers' verdicts out of date until a Re-check tests them against that Rust. The human line
-  says it in the cockpit's words (pass B): `verdict=green (out of date: a piece it calls
-  changed)` when it is the only reason, with no `<< CONTRADICTION` marker on that line (the
-  `contradiction` field is unchanged); among other reasons `(STALE: rust-crate, a piece it
-  calls changed)`. The report (and the `--json` `unit` event) gains `changed_callees` (the
+  says it in the cockpit's words (pass B): `verdict=green (out of date: a piece it is checked
+  with changed (u-hash))`, with no `<< CONTRADICTION` marker on that line (the `contradiction`
+  field is unchanged); other reasons stand beside it in words (`status::stale_words`). The report (and the `--json` `unit` event) gains `changed_callees` (the
   unit ids whose entry differs, today's order first; omitted when empty) and `holds_main`
   (true for the piece holding `main`; omitted when false), whose line reads `status: u-lzg
   [pending] holds main — moves last, when every other piece is in Rust plan=… verdict=…`
@@ -4714,8 +4726,9 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   from the unit's today, compared as sets (a variable gained, lost or renamed; another order
   is no change): a green check made before the plan listed a variable says nothing of it. A
   verdict that judged no Rust (driver validation: C against C) never gets it, so a validated
-  test program stays valid when the plan gains a variable. The human line names it raw like
-  its neighbours (`(STALE: exports)`); the MCP report passes it as a closed value. The
+  test program stays valid when the plan gains a variable. The human line says it in words
+  (`the plan's list of the shared variables it must define changed since it was last checked`);
+  the MCP report passes it as a closed value. The
   cockpit words it alone as "the plan now lists a shared variable its last check never looked
   at — Re-check it" (or "no longer lists a shared variable its last check expected"), with
   Re-check as its step; among other reasons as "the plan's shared variables changed". The

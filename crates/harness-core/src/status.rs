@@ -34,9 +34,10 @@ pub struct VerdictReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub green: Option<bool>,
     /// Which of its inputs no longer match the tree: `source`, `rust-crate`,
-    /// `driver`, `configuration`, `dependencies` (a piece it is checked with
-    /// changed, or its accepted Rust replaced its C — docs/BEYOND-LEAVES-DESIGN.md
-    /// §4), [`ONE_RUN`] (present only; empty = fresh).
+    /// `driver` (or [`DRIVER_MISSING`]), `exports`, `configuration`,
+    /// `dependencies` (a piece it is checked with changed, or its accepted
+    /// Rust replaced its C — docs/BEYOND-LEAVES-DESIGN.md §4), [`ONE_RUN`]
+    /// (present only; empty = fresh). [`stale_words`] says each in words.
     pub stale: Vec<String>,
 }
 
@@ -257,13 +258,9 @@ pub const TEST_PROGRAM_BEFORE_STREAMS_WORDS: &str =
 pub const TEST_PROGRAM_BEFORE_SIGNALS_WORDS: &str =
     "test-program=out-of-date(made before signals were compared)";
 
-/// What the line says of a verdict out of date only because a piece the
-/// unit is checked with changed (a piece it calls, or one its C needs for
-/// a variable or a function, linked as the program stands) — the cockpit's
-/// words (the live proof's fourth gap).
-pub const CALLEE_CHANGED_WORDS: &str = "out of date: a piece it is checked with changed";
-
-/// [`CALLEE_CHANGED_WORDS`]'s reason alone, among other reasons.
+/// What the line says of a verdict made when a piece the unit is checked
+/// with (a piece it calls, or one its C needs for a variable or a function,
+/// linked as the program stands) was other than it is now.
 pub const CHECKED_WITH_CHANGED: &str = "a piece it is checked with changed";
 
 /// The reason in [`VerdictReport::stale`] of a green verdict of a piece
@@ -274,6 +271,42 @@ pub const ONE_RUN: &str = "single-run";
 /// [`ONE_RUN`] in words.
 pub const ONE_RUN_WORDS: &str = "its test program runs threads and was run only once, where the \
                                  judge now runs it many times";
+
+/// The reason in [`VerdictReport::stale`] of a verdict whose test program
+/// is no longer there: a re-check has nothing to run.
+pub const DRIVER_MISSING: &str = "driver-missing";
+
+/// A reason of [`VerdictReport::stale`] in plain words; one this harness
+/// does not know, as it is.
+pub fn stale_words(reason: &str) -> &str {
+    match reason {
+        "source" => "its C changed since it was last checked",
+        "rust-crate" => "its Rust is not the Rust that was checked",
+        "driver" => "its test program was replaced since it was last checked",
+        DRIVER_MISSING => "its test program is no longer there",
+        "exports" => {
+            "the plan's list of the shared variables it must define changed since it was \
+                      last checked"
+        }
+        "configuration" => "how the program is built changed since it was last checked",
+        "dependencies" => CHECKED_WITH_CHANGED,
+        ONE_RUN => ONE_RUN_WORDS,
+        other => other,
+    }
+}
+
+/// The reasons a re-check clears with no model and nothing for a person to
+/// put right first. Not among them: Rust that is not the Rust that was
+/// checked (whether it is wanted is the person's to say), and a test
+/// program that is gone.
+const RECHECK_CLEARS: [&str; 6] = [
+    "source",
+    "driver",
+    "exports",
+    "configuration",
+    "dependencies",
+    ONE_RUN,
+];
 
 /// What the line says after the status of the piece holding `main`, while
 /// it is not accepted.
@@ -511,20 +544,128 @@ impl UnitReport {
     }
 
     /// Its verdict is out of date only for reasons a re-check clears without
-    /// any model, and that nobody has to put right first: a piece it is
-    /// checked with changed, or it was made on single runs ([`ONE_RUN`]).
+    /// any model, and that nobody has to put right first
+    /// ([`RECHECK_CLEARS`]): its test program was replaced, its C changed and
+    /// the plan was made again on it, a piece it is checked with changed, and
+    /// the like. Until 2026-12-21 a replaced test program was not one of
+    /// them: `verify --behind` said there was nothing to do.
     pub fn only_a_recheck_is_due(&self) -> bool {
         self.verdict.state == VerdictState::Present
+            && self.source_fresh
             && !self.verdict.stale.is_empty()
-            && self
-                .verdict
-                .stale
-                .iter()
-                .all(|s| s == "dependencies" || s == ONE_RUN)
+            && (self.verdict.stale.iter()).all(|s| RECHECK_CLEARS.contains(&s.as_str()))
+    }
+
+    /// [`UnitReport::only_a_recheck_is_due`], and what its Rust answers for
+    /// did not change: its C, how it is built and what it must define are
+    /// what they were. Such a piece still counts as in Rust while it waits
+    /// for its re-check; any other is for a person to look at.
+    pub fn a_quiet_recheck_is_due(&self) -> bool {
+        self.only_a_recheck_is_due()
+            && (self.verdict.stale.iter())
+                .all(|s| matches!(s.as_str(), "driver" | "dependencies" | ONE_RUN))
+    }
+
+    /// Why its verdict is out of date, every reason in words, the pieces
+    /// that changed named: `its test program was replaced since it was last
+    /// checked, a piece it is checked with changed (u-hash)`.
+    pub fn stale_in_words(&self) -> String {
+        let reasons: Vec<String> = self
+            .verdict
+            .stale
+            .iter()
+            .map(|s| match (s.as_str(), self.changed_callees.as_slice()) {
+                ("dependencies", ids) if !ids.is_empty() => format!(
+                    "{CHECKED_WITH_CHANGED} ({})",
+                    crate::text::safe_line(&ids.join(", "))
+                ),
+                (s, _) => stale_words(s).to_string(),
+            })
+            .collect();
+        reasons.join(", ")
+    }
+
+    /// Why `harness verify --behind` takes the piece ([`needs_recheck`]).
+    pub fn recheck_words(&self) -> String {
+        let mut why = Vec::new();
+        if self.only_a_recheck_is_due() {
+            why.push(self.stale_in_words());
+        }
+        if (self.features.as_ref()).is_some_and(crate::features::Coverage::recheck_helps) {
+            why.push("your features are not all checked on it as the program stands".to_string());
+        }
+        why.join("; ")
+    }
+
+    /// What follows the facts on the line of a piece whose records ask for
+    /// something: the command that brings it up to date, or, for records
+    /// that truly disagree, what they say and what to do.
+    fn asks_words(&self, tool: Option<&str>) -> Option<String> {
+        let id = &self.id;
+        let cmd = |c: &str| crate::runtime_view::command_line(c, tool);
+        let verify = cmd(&format!("verify {id}"));
+        let done = matches!(self.status.as_str(), "verified" | "merged");
+        if !self.source_fresh {
+            return Some(format!(
+                "its C changed since the plan was made: `{}`, then `{}`{}",
+                cmd("scan"),
+                cmd("plan"),
+                if done {
+                    format!(", then `{verify}`")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        if !self.contradiction {
+            return None;
+        }
+        if self.only_a_recheck_is_due() {
+            return Some(format!("`{verify}` checks it again"));
+        }
+        let status = &self.status;
+        let is = |reason: &str| self.verdict.stale.iter().any(|s| s == reason);
+        let (said, to_do) = match self.verdict.state {
+            VerdictState::Missing => (
+                format!("the plan calls it {status}, but there is no record of its last check"),
+                format!("`{verify}` checks it again"),
+            ),
+            VerdictState::Unreadable => (
+                format!(
+                    "the plan calls it {status}, but the record of its last check cannot be read"
+                ),
+                format!("`{verify}` checks it again and writes a new one"),
+            ),
+            VerdictState::Present if !done => (
+                format!("its last check is green, but the plan calls it {status}"),
+                format!("`{verify}` checks it again and puts the plan right"),
+            ),
+            VerdictState::Present if is(DRIVER_MISSING) => (
+                format!("the plan calls it {status}, but its test program is no longer there"),
+                format!(
+                    "put its driver.c back (git), or `{}` asks for a new one",
+                    cmd(&format!("gen-driver {id}"))
+                ),
+            ),
+            VerdictState::Present if is("rust-crate") => (
+                format!(
+                    "the plan calls it {status}, but its Rust is not the Rust that was checked"
+                ),
+                format!("put that Rust back (git), or `{verify}` checks this one"),
+            ),
+            VerdictState::Present => (
+                format!("the plan calls it {status}, but its last check is red"),
+                format!("`{verify}` checks it again"),
+            ),
+        };
+        Some(format!(
+            "CONTRADICTION: status and verdict evidence disagree: {said}; {to_do}"
+        ))
     }
 
     /// The human status line, exactly as `harness state status` prints it.
-    pub fn render_line(&self) -> String {
+    /// `tool` is the mapped tool open, spelled into the commands.
+    pub fn render_line(&self, tool: Option<&str>) -> String {
         let desc = match self.verdict.state {
             VerdictState::Present => {
                 let color = if self.verdict.green == Some(true) {
@@ -534,27 +675,8 @@ impl UnitReport {
                 };
                 if self.verdict.stale.is_empty() {
                     format!("{color} (fresh)")
-                } else if self.only_callees_changed() {
-                    format!("{color} ({CALLEE_CHANGED_WORDS})")
                 } else {
-                    // With other reasons, the dependency change is named in
-                    // the same words among them.
-                    let reasons: Vec<&str> = self
-                        .verdict
-                        .stale
-                        .iter()
-                        .map(|s| match s.as_str() {
-                            "dependencies" => CHECKED_WITH_CHANGED,
-                            ONE_RUN => ONE_RUN_WORDS,
-                            s => s,
-                        })
-                        .collect();
-                    let word = if self.only_a_recheck_is_due() {
-                        "out of date"
-                    } else {
-                        "STALE"
-                    };
-                    format!("{color} ({word}: {})", reasons.join(", "))
+                    format!("{color} (out of date: {})", self.stale_in_words())
                 }
             }
             VerdictState::Missing => "no verdict".to_string(),
@@ -569,13 +691,10 @@ impl UnitReport {
                 Some(id) => format!(
                     "  << promotion of {id} interrupted — the next writing command recovers it"
                 ),
-                // A verified piece whose callee changed is out of date, not
-                // in contradiction: its words already say what to do. The
-                // same for one accepted on single runs.
-                None if self.contradiction && !self.only_a_recheck_is_due() => {
-                    "  << CONTRADICTION: status and verdict evidence disagree".to_string()
-                }
-                None => String::new(),
+                None => match self.asks_words(tool) {
+                    Some(words) => format!("  << {words}"),
+                    None => String::new(),
+                },
             },
         };
         let desc = match &self.features {
@@ -619,7 +738,7 @@ impl UnitReport {
             if self.source_fresh {
                 "fresh"
             } else {
-                "SOURCE-STALE"
+                "out-of-date"
             },
         )
     }
@@ -834,9 +953,11 @@ fn compute(
             }
             if !v.inputs.driver.is_empty() {
                 if let Some(driver) = unit.oracle_param_str("driver") {
-                    let now = hash::file_hash(&ctx.root.join(driver))
-                        .unwrap_or_else(|_| "blake3:unreadable".into());
-                    if now != v.inputs.driver {
+                    let path = ctx.root.join(driver);
+                    let now = hash::file_hash(&path).unwrap_or_else(|_| "blake3:unreadable".into());
+                    if !path.exists() {
+                        stale.push(DRIVER_MISSING.into());
+                    } else if now != v.inputs.driver {
                         stale.push("driver".into());
                     }
                 }
@@ -990,11 +1111,11 @@ pub fn needs_features_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport)
 /// on the program as it stands, so `harness verify --behind` re-checks it.
 /// Either the person's features are not yet checked on it
 /// ([`needs_features_recheck`]), or its Rust is accepted and its verdict is
-/// out of date only because a piece it is checked with changed or because it
-/// was made on single runs of a test program that runs threads
+/// out of date only for what a re-check clears
 /// ([`UnitReport::only_a_recheck_is_due`]) — the second needs no features
-/// file. A red verdict counts too: re-checked, it stops the pass and says
-/// so. The cockpit counts the same pieces with this same rule.
+/// file; [`UnitReport::recheck_words`] says why. A red verdict counts too:
+/// re-checked, it stops the pass and says so. The cockpit counts the same
+/// pieces with this same rule.
 pub fn needs_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport) -> bool {
     needs_features_recheck(ledger, unit, report)
         || (report.only_a_recheck_is_due() && crate::deps::accepted_crate(ledger, unit).is_some())
@@ -1549,9 +1670,9 @@ mod tests {
         r.contradiction = true;
         r.changed_callees = vec!["u-checksum".into()];
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [verified] plan=fresh verdict=green (out of date: a piece it is \
-             checked with changed)"
+             checked with changed (u-checksum))  << `harness verify u1` checks it again"
         );
         let mut r = report(
             VerdictState::Present,
@@ -1560,9 +1681,12 @@ mod tests {
         );
         r.contradiction = true;
         assert_eq!(
-            r.render_line(),
-            "status: u1 [verified] plan=fresh verdict=green (STALE: rust-crate, a piece it is \
-             checked with changed)  << CONTRADICTION: status and verdict evidence disagree"
+            r.render_line(None),
+            "status: u1 [verified] plan=fresh verdict=green (out of date: its Rust is not the \
+             Rust that was checked, a piece it is checked with changed)  << CONTRADICTION: status \
+             and verdict evidence disagree: the plan calls it verified, but its Rust is not the \
+             Rust that was checked; put that Rust back (git), or `harness verify u1` checks this \
+             one"
         );
         // Accepted on single runs, alone or with a callee's change: a
         // re-check is all that is due, and no contradiction.
@@ -1577,15 +1701,18 @@ mod tests {
             r.contradiction = true;
             assert!(r.only_a_recheck_is_due());
             assert_eq!(
-                r.render_line(),
-                format!("status: u1 [verified] plan=fresh verdict=green (out of date: {said})")
+                r.render_line(None),
+                format!(
+                    "status: u1 [verified] plan=fresh verdict=green (out of date: {said})  << \
+                     `harness verify u1` checks it again"
+                )
             );
         }
         let mut r = report(VerdictState::Missing, None, &[]);
         r.status = "pending".into();
         r.holds_main = true;
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [pending] holds main — moves last, when every other piece is in Rust \
              plan=fresh verdict=no verdict"
         );
@@ -1595,7 +1722,7 @@ mod tests {
         // Accepted, it no longer waits: the words go, the field stays.
         r.status = "verified".into();
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [verified] plan=fresh verdict=no verdict"
         );
         assert!(serde_json::to_string(&r)
@@ -1674,7 +1801,7 @@ mod tests {
     fn the_human_line_keeps_its_bytes() {
         let r = report(VerdictState::Present, Some(true), &[]);
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [verified] plan=fresh verdict=green (fresh)"
         );
         let mut r = report(
@@ -1685,9 +1812,11 @@ mod tests {
         r.source_fresh = false;
         r.contradiction = true;
         assert_eq!(
-            r.render_line(),
-            "status: u1 [verified] plan=SOURCE-STALE verdict=red (STALE: rust-crate, driver)  \
-             << CONTRADICTION: status and verdict evidence disagree"
+            r.render_line(None),
+            "status: u1 [verified] plan=out-of-date verdict=red (out of date: its Rust is not the \
+             Rust that was checked, its test program was replaced since it was last checked)  << \
+             its C changed since the plan was made: `harness scan`, then `harness plan`, then \
+             `harness verify u1`"
         );
         r.write_in_flight = Some(Holder {
             pid: 7,
@@ -1695,23 +1824,101 @@ mod tests {
             started: "t".into(),
         });
         assert!(r
-            .render_line()
+            .render_line(None)
             .contains("write in flight (pid 7, `verify u1`)"));
-        assert!(!r.render_line().contains("CONTRADICTION"));
+        assert!(!r.render_line(None).contains("CONTRADICTION"));
         r.write_in_flight = None;
         r.promotion_interrupted = Some("a-0123456789ab".into());
-        assert!(r.render_line().ends_with(
+        assert!(r.render_line(None).ends_with(
             "<< promotion of a-0123456789ab interrupted — the next writing command recovers it"
         ));
-        assert!(!r.render_line().contains("CONTRADICTION"));
+        assert!(!r.render_line(None).contains("CONTRADICTION"));
         assert_eq!(
-            report(VerdictState::Missing, None, &[]).render_line(),
+            report(VerdictState::Missing, None, &[]).render_line(None),
             "status: u1 [verified] plan=fresh verdict=no verdict"
         );
         assert_eq!(
-            report(VerdictState::Unreadable, None, &[]).render_line(),
+            report(VerdictState::Unreadable, None, &[]).render_line(None),
             "status: u1 [verified] plan=fresh verdict=verdict UNREADABLE (corrupt?)"
         );
+    }
+
+    /// A piece whose test program was replaced is out of date, never in
+    /// contradiction: its line says what happened and what to run, with the
+    /// mapped tool open; so it is for whatever a re-check clears.
+    #[test]
+    fn a_replaced_test_program_is_said_in_plain_words() {
+        let mut r = report(VerdictState::Present, Some(true), &["driver"]);
+        r.contradiction = true;
+        assert!(r.only_a_recheck_is_due());
+        assert_eq!(
+            r.render_line(Some("t-cli")),
+            "status: u1 [verified] plan=fresh verdict=green (out of date: its test program was \
+             replaced since it was last checked)  << `harness verify u1 --tool t-cli` checks it \
+             again"
+        );
+        for reason in RECHECK_CLEARS {
+            r.verdict.stale = vec![reason.into()];
+            let line = r.render_line(None);
+            assert!(
+                r.only_a_recheck_is_due()
+                    && line.ends_with("<< `harness verify u1` checks it again")
+                    && !line.contains("CONTRADICTION")
+                    && !line.contains("STALE"),
+                "{line}"
+            );
+            assert_ne!(stale_words(reason), reason);
+            assert_eq!(
+                r.a_quiet_recheck_is_due(),
+                !["source", "exports", "configuration"].contains(&reason)
+            );
+        }
+        // What a re-check cannot clear is a real disagreement, and says so.
+        r.verdict.stale = vec![DRIVER_MISSING.into()];
+        assert!(!r.only_a_recheck_is_due());
+        assert!(
+            r.render_line(None).ends_with(
+                "<< CONTRADICTION: status and verdict evidence disagree: the plan calls it \
+                 verified, but its test program is no longer there; put its driver.c back (git), \
+                 or `harness gen-driver u1` asks for a new one"
+            ),
+            "{}",
+            r.render_line(None)
+        );
+        for (state, green, status, said) in [
+            (
+                VerdictState::Present,
+                Some(true),
+                "in-progress",
+                "its last check is green, but the plan calls it in-progress; `harness verify u1` \
+                 checks it again and puts the plan right",
+            ),
+            (
+                VerdictState::Present,
+                Some(false),
+                "verified",
+                "the plan calls it verified, but its last check is red; `harness verify u1` \
+                 checks it again",
+            ),
+            (
+                VerdictState::Missing,
+                None,
+                "merged",
+                "the plan calls it merged, but there is no record of its last check; `harness \
+                 verify u1` checks it again",
+            ),
+        ] {
+            let mut r = report(state, green, &[]);
+            r.status = status.into();
+            r.contradiction = true;
+            let line = r.render_line(None);
+            assert!(
+                line.ends_with(&format!(
+                    "  << CONTRADICTION: status and verdict evidence disagree: {said}"
+                )),
+                "{line}"
+            );
+        }
     }
 
     #[test]
@@ -1751,7 +1958,7 @@ mod tests {
         r.status = "pending".into();
         r.test_program_before_streams = true;
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [pending] plan=fresh verdict=no verdict \
              test-program=out-of-date(made before test programs could make streams)"
         );
@@ -1765,7 +1972,7 @@ mod tests {
         // The same for one made before the piece's signals were allowed.
         r.test_program_before_signals = true;
         assert!(r
-            .render_line()
+            .render_line(None)
             .ends_with(" test-program=out-of-date(made before signals were compared)"));
         assert!(serde_json::to_string(&r)
             .unwrap()
@@ -1780,7 +1987,7 @@ mod tests {
         r.made_elsewhere = true;
         assert!(r.fresh_green());
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [verified] plan=fresh verdict=green (fresh) made-elsewhere"
         );
         assert!(serde_json::to_string(&r)
@@ -1833,6 +2040,18 @@ mod tests {
         );
         let fresh = report(VerdictState::Present, Some(true), &[]);
         assert!(!needs_recheck(&ledger, u1, &fresh));
+        // Its test program replaced, or its C changed and planned again.
+        let replaced = report(VerdictState::Present, Some(true), &["driver"]);
+        assert!(needs_recheck(&ledger, u1, &replaced));
+        assert_eq!(
+            replaced.recheck_words(),
+            "its test program was replaced since it was last checked"
+        );
+        let mut changed = report(VerdictState::Present, Some(true), &["source"]);
+        assert!(needs_recheck(&ledger, u1, &changed));
+        // Not planned again yet: verify would refuse it.
+        changed.source_fresh = false;
+        assert!(!needs_recheck(&ledger, u1, &changed));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1855,7 +2074,7 @@ mod tests {
         r.features = Some(Coverage::Behind(vec!["changed".into(), "program".into()]));
         assert!(r.fresh_green(), "coverage never enters freshness");
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [verified] plan=fresh verdict=green (fresh) features=behind(changed, program)"
         );
         let json = serde_json::to_string(&r).unwrap();
@@ -1868,7 +2087,7 @@ mod tests {
             .unwrap()
             .ends_with(",\"features\":\"current\"}"));
         assert!(r
-            .render_line()
+            .render_line(None)
             .ends_with("verdict=green (fresh) features=current"));
     }
 
@@ -2222,7 +2441,7 @@ mod tests {
         r.status = "pending".into();
         r.no_test_possible = true;
         assert_eq!(
-            r.render_line(),
+            r.render_line(None),
             "status: u1 [pending] stays C — asked for its test program, the model answered that \
              none can check it plan=fresh verdict=no verdict"
         );

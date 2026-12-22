@@ -538,8 +538,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         if !promote {
             out(
                 "gen-driver: green attempt recorded; not promoted (unit already has a \
-                 generated driver — pass --promote to replace it; a verified unit's verdict \
-                 then goes stale until re-verified)"
+                 generated driver — pass --promote to replace it; a piece already in Rust is \
+                 then checked again with `harness verify`)"
                     .to_string(),
             );
             return Ok(0);
@@ -567,6 +567,9 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         .ok()
         .and_then(|v| strength_line(&unit_id, &v))
     {
+        out(line);
+    }
+    if let Some(line) = rust_checked_with_the_old_one(&ctx, &ledger, unit) {
         out(line);
     }
     attempt_event(true, "promoted: the unit's test program");
@@ -653,6 +656,23 @@ impl Piece {
             v.is_fresh(&self.unit_source, &driver, dependencies.as_deref(), under)
         })
     }
+}
+
+/// What comes next when a new test program is accepted for a piece already
+/// in Rust: that Rust was checked with the one just replaced, and nobody
+/// checks it with this one until asked. `None` for a piece still C.
+fn rust_checked_with_the_old_one(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &harness_core::Unit,
+) -> Option<String> {
+    let id = &unit.id;
+    harness_core::deps::accepted_crate(ledger, unit)?;
+    Some(format!(
+        "gen-driver: {id} is in Rust, and its Rust was checked with the test program this one \
+         replaces; next, `{}` checks it with this one",
+        crate::hint(ctx, &format!("verify {id}"))
+    ))
 }
 
 /// `harness gen-driver <UNIT> --measure-again`: the piece's promoted test
