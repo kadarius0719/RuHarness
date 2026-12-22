@@ -2910,7 +2910,7 @@ fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
         "{}",
         next.text
     );
-    a.chat_migrate_argv("u-cache", MODEL).expect("allowed");
+    let pending = a.chat_migrate_argv("u-cache", MODEL).expect("allowed");
     // Scan and Refresh the plan wait for it all the same, since its answer
     // would have no home: the piece's card says where to answer, and its menu
     // drops it.
@@ -2992,6 +2992,27 @@ fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
             && !said[0].contains("nobody"),
         "{said:#?}"
     );
+    // While it answers, nothing is said of it here (the Next line says it),
+    // nor is it to be asked while its reply waits for a yes of the person's.
+    a.chat.turn = true;
+    assert!(a.chat_answering("u-cache"));
+    assert_eq!(of_question(&a), Vec::<String>::new());
+    a.asks.requests.push_back(Request {
+        pending,
+        shown_at: None,
+        words: "Migrate u-cache".into(),
+        continue_asks: false,
+    });
+    assert!(!a.chat_answering("u-cache") && a.chat.turn);
+    let said = of_question(&a);
+    assert!(
+        said.len() == 1
+            && said[0].contains("its reply still goes on, so there is no need to ask it")
+            && !said[0].contains("Ask the chat"),
+        "{said:#?}"
+    );
+    a.asks.requests.clear();
+    a.chat.turn = false;
     a.asks.table.clear();
     a.chat_on = false;
     // A model connected directly has no file to answer in.

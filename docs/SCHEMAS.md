@@ -2575,10 +2575,10 @@ It is never a pass and holds nothing up. While it is the newest thing said of th
 print the same on every run on, one JSON object per line. Written by `gen-driver` wherever a check
 of a test program finds it: the check of a model's answer, the check where a promoted one lives, and
 every measure of the one in place (`--measure-again`, `--rule-out`, `--take-back`); and by the
-judge, below. Only ever added to; the same files are listed once. Absent until the first finding, as in a project an earlier
-harness made: there the two records are all that is known, and what they had found is added before
-they are replaced. A record that cannot be read stops nothing, since a new measure is the way out of it:
-one line says that what it had found is not kept.
+judge, below. Only ever added to; the same files are listed once. Absent until the first finding, as
+in a project an earlier harness made: there the two records are all that is known, and what they had
+found is added before they are replaced. A record that cannot be read stops nothing, since a new
+measure is the way out of it: one line says that what it had found is not kept.
 
 ```json
 {"unit_source":"blake3:…","driver":"blake3:…","dependencies":[{"unit":"u-a","kind":"c","digest":"blake3:…"}],"check":"determinism","detail":"the test program does not give the same result on every run with the C itself: …","on":"2026-12-22"}

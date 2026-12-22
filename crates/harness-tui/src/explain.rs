@@ -738,6 +738,18 @@ fn open_question_lines(app: &App, u: &UnitView) -> Vec<String> {
                 w.goes_on_with(app.config.tool.as_deref())
             );
             match w.response_path().filter(|_| by_hand) {
+                Some(_)
+                    if app.chat_can_answer(&u.unit.id, &w.record.id)
+                        && app.chat.turn
+                        && !app.chat.stopping() =>
+                {
+                    // Its reply goes on, held by something that waits for the
+                    // person: once it is wholly the chat's, nothing is said.
+                    "The chat asked for another test program and has not answered its question \
+                     yet: its reply still goes on, so there is no need to ask it, and the piece \
+                     goes on without it."
+                        .into()
+                }
                 Some(_) if app.chat_can_answer(&u.unit.id, &w.record.id) => format!(
                     "The chat asked for another test program and has not answered its question \
                      yet; the piece goes on without it. Ask the chat to answer it. Or {drop}, on \
