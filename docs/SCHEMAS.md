@@ -3313,7 +3313,9 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
     switch or another linked piece the turn is judged anew, and can pass; the entry stays, for the
     inputs it is of. Other features change nothing: they have no part in whether a result varies
     (they, and `beside`, are for the words of a `seen` entry). A turn recorded green that an entry
-    holds is `Error::Varies`: the entries of every sample of the attempt are read when one is
+    holds is `Error::Varies`; one recorded red reproduces, and `migrate` and `gen-driver` then say in one
+    line that this reply is not judged again, and what asks for something new (`--from=<id>
+    --steer=…`; another model for a test program). The entries of every sample of the attempt are read when one is
     verified, for an earlier sample never learns what a later one saw. `harness promote` reads
     them too, before it accepts a try on one more check.
   - **`seen` gives words, never a result.** A turn that passes now passes. One that fails is asked

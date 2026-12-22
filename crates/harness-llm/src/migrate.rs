@@ -1396,6 +1396,10 @@ pub struct MigrationOutcome {
     /// render differently from the recorded one (empty = conformant; see
     /// [`crate::conformance`]). `None` when nothing was verified.
     pub drifted: Option<Vec<usize>>,
+    /// After a verification of a try that ended red: its last reply is not
+    /// judged on its merits any more, because a check of the same files, the
+    /// same tools and the same C saw their result vary.
+    pub held: bool,
     /// The final turn's stored oracle verdict (`<attempt_dir>/
     /// attempt-verdict.json`) when the final turn was judged by the oracle
     /// in this run; `None` otherwise, and after a verification.
@@ -1642,6 +1646,7 @@ pub fn run_migration(
         attempt_dir: outcome.attempt_dir,
         candidate_dir: outcome.candidate,
         drifted: outcome.drifted,
+        held: outcome.held,
         verdict: outcome.verdict,
         failure_evidence: None,
         features,
@@ -2047,6 +2052,7 @@ pub fn record_human_attempt(
         record,
         attempt_dir: work_dir,
         drifted: None,
+        held: false,
         verdict: judged.verdict,
         features,
         check_times: stage.check_times.take(),
@@ -7582,7 +7588,9 @@ int add(int a, int b) { return a + b; }\n";
         let red = run_with(&fx, &external, &judge, 0, &[]).unwrap();
         assert!(red.attempt_dir.join("varied.json").is_file());
         let replay = |verdict| run_with(&fx, &replay_provider(&fx), &oracle(vec![verdict]), 0, &[]);
-        assert_eq!(replay(green()).unwrap().record, red.record);
+        let again = replay(green()).unwrap();
+        assert_eq!(again.record, red.record);
+        assert!(again.held && !red.held, "it says that it is not judged");
         let mut others = green();
         others.inputs.toolchain[0] = "rustc 2".into();
         let err = replay(others).unwrap_err();

@@ -633,6 +633,8 @@ pub struct DriverOutcome {
     /// After a verification: the drifted turns (see
     /// [`crate::migrate::MigrationOutcome::drifted`]).
     pub drifted: Option<Vec<usize>>,
+    /// As [`crate::migrate::MigrationOutcome::held`].
+    pub held: bool,
 }
 
 /// Run one driver-generation attempt for `unit`: a `generate` turn, then
@@ -817,6 +819,7 @@ pub fn run_driver_generation_checked(
         attempt_dir: outcome.attempt_dir,
         candidate_driver: outcome.candidate,
         drifted: outcome.drifted,
+        held: outcome.held,
     })
 }
 

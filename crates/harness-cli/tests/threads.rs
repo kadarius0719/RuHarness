@@ -350,6 +350,49 @@ fn a_rust_that_varies_is_never_accepted_and_leads_to_a_repair_told_so() {
     assert!(plan.contains("status = \"in-progress\""), "{plan}");
 }
 
+/// A red try whose Rust was seen to vary, its answer handed off: running its
+/// command again judges that answer no more, and says so with the way on,
+/// `--retry` too.
+#[test]
+fn a_red_try_seen_to_vary_names_the_way_on() {
+    let tmp = with_a_test_program("cli-threads-held");
+    let root = tmp.path();
+    let traces = root.join("migration/units/u-work/traces");
+    let config = root.join("harness.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text + "\n[llm.migrate]\nmax_repairs = 0\n").unwrap();
+    ask(root, &["migrate", "u-work"]);
+    let (asked, _) = question(&traces);
+    answer_rust(&asked, &varying_logic());
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(!r.said.contains("is not judged again"), "{}", r.said);
+    for command in [
+        &["migrate", "u-work"][..],
+        &["migrate", "u-work", "--retry"],
+    ] {
+        let r = ask(root, command);
+        assert_eq!(r.code, 10, "{}", r.said);
+        assert!(
+            r.said
+                .contains("migrate: this reply is not judged again: a check of the same files saw")
+                && r.said
+                    .contains("Ask for a change with `harness migrate u-work --from=a-")
+                && r.said.contains(" --steer=\"what to change\" --provider "),
+            "{}",
+            r.said
+        );
+    }
+    let entry = std::fs::read_dir(traces.with_file_name("attempts"))
+        .unwrap()
+        .next();
+    let id = entry.unwrap().unwrap().file_name();
+    let from = format!("--from={}", id.to_str().unwrap());
+    let steer = ["migrate", "u-work", &from, "--steer=what to change"];
+    let r = ask(root, &steer);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+}
+
 /// `harness promote` puts a finished try in its place on one more check: what
 /// a check of the try saw vary, and what its repair was asked for because of,
 /// still counts then.

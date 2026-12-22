@@ -126,6 +126,18 @@ pub(crate) fn what_a_measure_differs(measure: &DriverValidation) -> Option<Strin
         .map(|c| format!("{}: {}", c.name, c.detail))
 }
 
+/// What to do about a finished try that ended red and is checked again: its
+/// last reply is not judged on its merits any more, for a check of the same
+/// files saw their result vary. `way` asks for something new.
+pub(crate) fn held_line(of: Of, way: &str) -> String {
+    format!(
+        "{}: this reply is not judged again: a check of the same files saw their result vary, \
+         which one that passes does not take back while the C, the tools and the pieces beside \
+         it are the same. {way}",
+        of.command()
+    )
+}
+
 /// Which note a repair told `words` (`<check>: <detail>`) carries.
 fn note_by(words: &str) -> &'static str {
     let detail = words.split_once(": ").map_or(words, |(_, detail)| detail);

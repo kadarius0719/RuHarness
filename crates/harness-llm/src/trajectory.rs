@@ -776,6 +776,9 @@ pub(crate) struct Outcome {
     /// After a verification: the 0-based turns whose request HEAD would
     /// render differently (empty = conformant). `None` = nothing verified.
     pub(crate) drifted: Option<Vec<usize>>,
+    /// After a verification: its last reply was not judged on its merits, for
+    /// what was seen to vary of the same files holds ([`Varied::of`]).
+    pub(crate) held: bool,
     /// The final turn's stored oracle verdict (see [`Judged::verdict`]).
     pub(crate) verdict: Option<harness_core::Verdict>,
 }
@@ -996,12 +999,13 @@ impl<'a> Job<'a> {
 
         if provider.kind == REPLAY_KIND {
             let recorded = self.find_recorded(&first_key)?;
-            let drifted = self.verify_recorded(&recorded, first)?;
+            let (drifted, held) = self.verify_recorded(&recorded, first)?;
             return Ok(Outcome {
                 attempt_dir: self.attempts_dir().join(&recorded.id),
                 record: recorded,
                 candidate: None,
                 drifted: Some(drifted),
+                held,
                 verdict: None,
             });
         }
@@ -1042,21 +1046,22 @@ impl<'a> Job<'a> {
                 Some(finished) if finished.outcome != IN_PROGRESS => {
                     // Evidence is never rewritten: the deterministic
                     // trajectory is re-run in scratch and must reproduce it.
-                    let drifted = self
-                        .verify_recorded(&finished, first)
-                        .map_err(|e| match e {
-                            diverged @ Error::Diverged { .. } => Error::Invariant(format!(
-                                "{diverged} — pass --retry to record a new sample (the latest \
+                    let (drifted, held) =
+                        self.verify_recorded(&finished, first)
+                            .map_err(|e| match e {
+                                diverged @ Error::Diverged { .. } => Error::Invariant(format!(
+                                    "{diverged} — pass --retry to record a new sample (the latest \
                                  sample is re-verified first)"
-                            )),
-                            other => other,
-                        })?;
+                                )),
+                                other => other,
+                            })?;
                     let candidate = self.recorded_candidate(&attempt_dir, &finished)?;
                     return Ok(Outcome {
                         record: finished,
                         attempt_dir,
                         candidate,
                         drifted: Some(drifted),
+                        held,
                         verdict: None,
                     });
                 }
@@ -1152,6 +1157,7 @@ impl<'a> Job<'a> {
             candidate: wrote_candidate.then(|| self.stage.candidate_path(&work_dir)),
             attempt_dir: work_dir,
             drifted: None,
+            held: false,
             verdict,
         })
     }
@@ -1505,6 +1511,7 @@ impl<'a> Job<'a> {
             verifying,
             recorded_pairs,
             drifted: std::cell::RefCell::new(Vec::new()),
+            held: std::cell::Cell::new(false),
             record_traces,
             max_turns,
             asked: Vec::new(),
@@ -1601,6 +1608,7 @@ impl<'a> Job<'a> {
                 attempt_dir: latest_dir,
                 candidate,
                 drifted: Some(replay.drifted),
+                held: replay.held,
                 verdict: None,
             })));
         }
@@ -1719,10 +1727,10 @@ impl<'a> Job<'a> {
         &self,
         recorded: &AttemptRecord,
         first: CompletionRequest,
-    ) -> Result<Vec<usize>, Error> {
+    ) -> Result<(Vec<usize>, bool), Error> {
         let replay = self.replay_divergences(recorded, first)?;
         if replay.differences.is_empty() {
-            return Ok(replay.drifted);
+            return Ok((replay.drifted, replay.held));
         }
         Err(Error::Diverged {
             attempt: recorded.id.clone(),
@@ -1903,7 +1911,7 @@ impl<'a> Job<'a> {
             promoted: false,
             ..recorded.clone()
         };
-        let (driven, drifted) = {
+        let (driven, drifted, held) = {
             let run = self.run_in(
                 self.params.provider,
                 &scratch,
@@ -1913,7 +1921,7 @@ impl<'a> Job<'a> {
                 recorded.turns.len(),
             );
             let driven = run.drive(&mut replayed, first);
-            (driven, run.drifted.take())
+            (driven, run.drifted.take(), run.held.get())
         };
         let _ = remove_path(&scratch);
         driven?;
@@ -1977,6 +1985,7 @@ impl<'a> Job<'a> {
             drifted: drifted.into_iter().map(|(index, _)| index).collect(),
             outcome: replayed.outcome,
             other_from,
+            held,
         })
     }
 
@@ -2513,6 +2522,8 @@ struct Replay {
     /// The first turn, from 1, whose result or evidence is another one now;
     /// `usize::MAX` when none is.
     other_from: usize,
+    /// See [`Outcome::held`].
+    held: bool,
 }
 
 /// Most turns a recorded attempt may have to be verified (every turn's pair
@@ -2548,6 +2559,9 @@ struct Run<'a> {
     /// Verifying: the turns whose HEAD-rendered request differs from the
     /// recorded one, each with whether it differs ONLY inside `[EVIDENCE]`.
     drifted: std::cell::RefCell<Vec<(usize, bool)>>,
+    /// Whether the last reply looked at is failed for what was seen to vary
+    /// of its files, whatever the judge said of them ([`Outcome::held`]).
+    held: std::cell::Cell<bool>,
     /// Where each call is recorded as a replayable trace: a live sample's
     /// own trace dir. `None` for trace-backed providers.
     record_traces: Option<PathBuf>,
@@ -2813,6 +2827,7 @@ impl Run<'_> {
                         explanation: self.job.varies_explanation().into(),
                         evidence: VARIES_SEED_EVIDENCE.to_string(),
                     });
+                    self.held.set(of_the_seed.is_some());
                     let judged = match of_the_seed {
                         Some(failure) if texts.stage.is_none() => Ok(Judged {
                             wrote_candidate: false,
@@ -3020,6 +3035,7 @@ impl Run<'_> {
                     }
                 }
             }
+            self.held.set(true);
             let mut failure = as_kept(kept)?;
             // Seen by another sample as another failure: one either way.
             if let Some(class) = was.and_then(|was| failed_class(&was.result)) {

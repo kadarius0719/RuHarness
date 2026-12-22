@@ -4000,6 +4000,17 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 harness_llm::conformance(drifted)
             ));
         }
+        if outcome.held && resolved.kind != "replay" {
+            // The files it handed back are its seed's: then it has none.
+            let files = outcome.attempt_dir.join("candidate").exists();
+            let seed = record.seeded_from.as_ref().filter(|_| !files);
+            let ask = format!(
+                "migrate {unit_id} --from={} --steer=\"what to change\"",
+                seed.unwrap_or(&record.id)
+            );
+            let way = format!("Ask for a change with `{}`", model_hint(&ctx, &ask));
+            out(varies::held_line(varies::Of::Rust, &way));
+        }
         // docs/CLI-HARDENING.md §4: migrate's final verdict — one `check` per
         // check and the `verdict` line — when the last turn was judged by the
         // oracle in this run (a format/truncated/blocked/deny-scan tail stored

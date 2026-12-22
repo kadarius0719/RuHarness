@@ -501,6 +501,13 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             harness_llm::conformance(drifted)
         ));
     }
+    if outcome.held && resolved.kind != "replay" {
+        let way = format!(
+            "Another model's answer is judged: `{}`",
+            crate::model_hint(&ctx, &format!("gen-driver {unit_id}"))
+        );
+        out(varies::held_line(varies::Of::TestProgram, &way));
+    }
     let attempt_event = |promoted: bool, promotion: &str| {
         report::event(&report::AttemptEvent {
             k: "attempt",
