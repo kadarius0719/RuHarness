@@ -171,6 +171,11 @@ pub struct Unit {
     /// that was only parsed.
     #[serde(skip)]
     pub said_here: Vec<crate::allowed::Permission>,
+    /// Those of `allowed` the person said on this computer for another text
+    /// of this unit's C, which do not count ([`crate::allowed::Earlier`]).
+    /// Read with `said_here`.
+    #[serde(skip)]
+    pub said_before: Vec<(crate::allowed::Permission, crate::allowed::Earlier)>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -290,12 +295,14 @@ impl Plan {
     pub fn parse_here(path: &Path, text: &str) -> Result<Plan, Error> {
         let mut plan = Plan::parse(path, text)?;
         if plan.units.iter().any(|u| !u.allowed.is_empty()) {
-            let said = crate::adopt::said_here(path);
-            for u in &mut plan.units {
-                u.said_here = (said.iter())
-                    .filter(|(id, p)| *id == u.id && u.allowed.iter().any(|w| w == p.word()))
-                    .map(|(_, p)| *p)
-                    .collect();
+            for (id, p, counts) in crate::adopt::said_here(path, &plan.units) {
+                let unit = (plan.units.iter_mut())
+                    .find(|u| u.id == id && u.allowed.iter().any(|w| w == p.word()));
+                match (unit, counts) {
+                    (Some(u), Ok(())) => u.said_here.push(p),
+                    (Some(u), Err(earlier)) => u.said_before.push((p, earlier)),
+                    (None, _) => {}
+                }
             }
         }
         Ok(plan)
@@ -1435,6 +1442,21 @@ pub fn allow(
     yes: bool,
 ) -> Result<bool, Error> {
     let text = std::fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
+    match allow_in(path, &text, unit_id, permission, yes)? {
+        Some(new) => crate::ledger::write_atomic(path, new.as_bytes()).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// [`allow`] on the plan's text: what it becomes, `None` when it already
+/// says so.
+fn allow_in(
+    path: &Path,
+    text: &str,
+    unit_id: &str,
+    permission: crate::allowed::Permission,
+    yes: bool,
+) -> Result<Option<String>, Error> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e| Error::parse(path, format!("{e}")))?;
@@ -1454,15 +1476,79 @@ pub fn allow(
         words.sort();
     }
     if words == before {
-        return Ok(false);
+        return Ok(None);
     }
     if words.is_empty() {
         t.remove("allowed");
     } else {
         t["allowed"] = toml_edit::value(str_array(&words));
     }
-    crate::ledger::write_atomic(path, doc.to_string().as_bytes())?;
-    Ok(true)
+    Ok(Some(doc.to_string()))
+}
+
+/// A yes this plan holds that was not for its unit's C as it is now
+/// ([`yeses_for_other_text`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YesGone {
+    /// The unit.
+    pub unit: String,
+    /// What was allowed.
+    pub permission: crate::allowed::Permission,
+}
+
+/// `text`, the plan that is about to be at `path`, without the yeses the
+/// person said on this computer for another text of a unit's C: a part of a
+/// file that was cut again holds other functions now, and nobody was asked
+/// about those. With each yes that went, which the caller takes out of this
+/// computer's record too ([`crate::adopt::say_yes`]) once the plan is
+/// written, and one line for each. A yes of a part whose text the new cut
+/// left alone stays, and so does one the plan alone holds: it never counted.
+/// Nothing for a unit set aside.
+pub fn yeses_for_other_text(
+    path: &Path,
+    text: String,
+    facts: &crate::Facts,
+) -> Result<(String, Vec<YesGone>, Vec<String>), Error> {
+    use crate::allowed::Earlier;
+    let plan = Plan::parse_here(path, &text)?;
+    let (mut text, mut gone, mut lines) = (text, Vec::new(), Vec::new());
+    for unit in plan
+        .units
+        .iter()
+        .filter(|u| u.status != UnitStatus::Blocked)
+    {
+        for (permission, earlier) in &unit.said_before {
+            let (id, word) = (&unit.id, permission.word());
+            if let Some(new) = allow_in(path, &text, id, *permission, false)? {
+                text = new;
+            }
+            let was = match earlier {
+                Earlier::OtherText => {
+                    "was for its C as it was then, and its C is another now that its file was cut \
+                     again"
+                }
+                Earlier::NoText => {
+                    "was recorded before the harness kept which C a yes to a part of a file was \
+                     for, so you are asked once more"
+                }
+            };
+            let needed = (crate::allowed::needed(facts, unit).iter()).any(|(p, _)| p == permission);
+            let now = match (needed, crate::allowed::in_rust(unit)) {
+                (false, _) => "Its C does not do that now",
+                (true, false) => "It stays in C until you allow it too",
+                (true, true) => {
+                    "Its Rust stays in use, and while it does that too it is not checked again \
+                     until you allow it"
+                }
+            };
+            lines.push(format!("unit {id}: the yes it had ({word}) {was}. {now}"));
+            gone.push(YesGone {
+                unit: id.clone(),
+                permission: *permission,
+            });
+        }
+    }
+    Ok((text, gone, lines))
 }
 
 /// The `[unit.oracle]` writer used by `harness bench init` (docs/SCHEMAS.md

@@ -326,6 +326,32 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     );
     assert_eq!(std::fs::read(&latest).unwrap(), verdict);
     assert_eq!(plan(), stood);
+    // The earlier try reads the variable too: it is not put back in place
+    // without the yes, and nothing moves.
+    let attempts = root.join("migration/units/u-main/attempts");
+    let earlier = (std::fs::read_dir(&attempts).unwrap())
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .find(|id| {
+            let record = attempts.join(id).join("attempt.json");
+            let record = std::fs::read_to_string(record).unwrap_or_default();
+            record.contains("\"model\": \"fixture-model\"") && record.contains("\"promoted\": true")
+        })
+        .expect("the model's accepted try");
+    let unit_dir = root.join("migration/units/u-main");
+    let files = files_under(&unit_dir);
+    let r = harness(root, &["promote", "u-main", &earlier, "--replace"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(&format!(
+            "try {earlier} of u-main was not accepted, and nothing changed: its Rust reads the \
+             program's environment, as its C does (getenv), and you have not allowed it. `{ask}` \
+             shows what that means and what the checks see of it"
+        )),
+        "{}",
+        r.stderr
+    );
+    assert!(files_under(&unit_dir) == files, "something of it moved");
+    assert_eq!(plan(), stood);
     let line = status_line(root);
     assert!(
         line.contains("no yes of yours to that is recorded now: its Rust stays in use"),
@@ -360,6 +386,116 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     assert!(r.stdout.contains("allow: recorded"), "{}", r.stdout);
     let r = harness(root, &["verify", "u-main"]);
     assert_eq!(r.code, 0, "{}", r.all());
+    let r = harness(root, &["promote", "u-main", &earlier, "--replace"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("promoted and verified"), "{}", r.stdout);
+}
+
+/// Every file under `dir`, build folders aside, with its bytes.
+fn files_under(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.is_dir() {
+                found.insert(path.clone(), std::fs::read(&path).unwrap());
+            } else if path.file_name().is_some_and(|n| n != "target") {
+                folders.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// A yes to one thing is none to another, for a crate that is not the
+/// accepted one: the harness's file holds every function, so what counts is
+/// what this Rust calls. Where its C does that too, it waits for the
+/// person's yes and is not built; where its C does not, no yes would help,
+/// and it is a red check for whoever wrote it.
+#[test]
+fn a_yes_to_one_thing_is_none_to_another() {
+    let tmp = TempDir::new("cli-allow-one-of-two");
+    let root = tmp.path();
+    lay_out(root);
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+
+    // A try, as the judge meets it: beside the piece's own crate.
+    let candidate = "attempts/a-1/candidate";
+    let src = root
+        .join("migration/units/u-main")
+        .join(candidate)
+        .join("src");
+    let line = "let mut out = std::io::stdout().lock();\n";
+    let both = two::main_ffi_rs().replace(
+        line,
+        &format!(
+            "{line}    if crate::sys::env_var(c\"TWO_LEVEL\").is_some() {{\n        \
+             let _ = crate::sys::set_signal(2, crate::sys::SignalAction::Ignore);\n    }}\n"
+        ),
+    );
+    let write = |ffi: &str| {
+        common::write(&src.join("logic.rs"), two::MAIN_LOGIC_RS);
+        common::write(&src.join("ffi.rs"), ffi);
+        common::write(&src.join("sys.rs"), harness_llm::SYS_RS);
+    };
+    write(&both);
+    let ctx = harness_core::config::TargetContext::open(root, None).unwrap();
+    let judge = || {
+        use harness_core::traits::OracleStrategy;
+        let plan = harness_core::Plan::load(&root.join("migration/plan.toml")).unwrap();
+        let mut unit = plan.unit("u-main").unwrap().clone();
+        let oracle = unit.oracle.as_mut().unwrap();
+        oracle.insert("rust_crate".into(), candidate.into());
+        harness_oracle::ProgramDifferential.verify(&ctx, &unit)
+    };
+    let verdict = judge().expect("judged");
+    let failed: Vec<_> = verdict.checks.iter().filter(|c| !c.passed).collect();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].name, "capabilities");
+    assert_eq!(
+        failed[0].detail,
+        "its Rust says what happens when a signal arrives, or raises one, through src/sys.rs, \
+         and its C does not: a piece's Rust may do only what its C does"
+    );
+
+    // Its C handles signals too: that yes is the person's to give.
+    let facts_path = root.join("migration/facts.jsonl");
+    let mut facts = harness_core::Facts::load(&facts_path).unwrap();
+    facts.refs.push(harness_core::facts::RefRecord {
+        from: "main".into(),
+        file: "src/two/main.c".into(),
+        to: "signal".into(),
+        refkind: "call".into(),
+        resolved: false,
+    });
+    facts.store(&facts_path).unwrap();
+    let manifest = src.parent().unwrap().join("Cargo.toml");
+    std::fs::remove_file(&manifest).unwrap();
+    let refused = judge().expect_err("not built").to_string();
+    assert!(
+        refused.contains(
+            "u-main's program was not built: its Rust says what happens when a signal arrives, \
+             or raises one, as its C does (signal), and you have not allowed it. `harness allow \
+             u-main signals` shows what that means"
+        ),
+        "{refused}"
+    );
+    assert!(!manifest.exists(), "refused before anything is written");
+
+    // Both allowed, or the one it does: judged.
+    let one = both.replace(
+        "let _ = crate::sys::set_signal(2, crate::sys::SignalAction::Ignore);",
+        "",
+    );
+    assert_ne!(one, both);
+    write(&one);
+    assert!(judge().expect("judged").green);
+    write(&both);
+    let r = harness(root, &["allow", "u-main", "signals", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(judge().expect("judged").green);
 }
 
 /// A project whose plan came with a yes: adopting it names the piece, the

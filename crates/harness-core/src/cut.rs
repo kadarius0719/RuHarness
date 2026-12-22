@@ -487,6 +487,55 @@ pub fn made_from(
     })
 }
 
+/// Which text of C a yes to `unit` is for ([`crate::adopt::say_yes`]):
+/// `None` for a unit that is no part of a cut file, whose yes stays through
+/// any edit of its C; for a part, a hash of what is C in its files on disk.
+/// The two things the harness writes into a part that say where the text came
+/// from and not what it does are left out, its first line ("Part 2 of 3 of
+/// …") and the `#line` markers: a cut into more parts, or a line added above
+/// the part's functions, leaves the part's text what it was.
+pub fn text_of_parts(root: &Path, unit: &crate::Unit) -> Result<Option<String>, Error> {
+    if unit.cut_from.is_empty() {
+        return Ok(None);
+    }
+    let mut text = Vec::new();
+    for file in &unit.files {
+        let bytes =
+            crate::ledger::read_regular(&root.join(file), crate::sources::MAX_SOURCE_BYTES)?;
+        for (n, line) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
+            let says_where_from = is_line_marker(line) || n == 0 && is_part_heading(line);
+            if !says_where_from {
+                text.extend_from_slice(line);
+            }
+        }
+        // Where one file ends counts: no C file holds this byte.
+        text.push(0);
+    }
+    Ok(Some(hash::bytes_hash(&text)))
+}
+
+/// Whether `line` is the harness's own first line of a part: one comment and
+/// nothing after it.
+fn is_part_heading(line: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(line);
+    let comment = text.strip_prefix("/* Part ").and_then(|rest| {
+        rest.strip_suffix(" Made by the harness from that file: do not edit it. */\n")
+    });
+    comment.is_some_and(|between| !between.contains("*/"))
+}
+
+/// Whether `line` is a marker as the harness writes them: `#line 12`, or
+/// `#line 1 "src/big.c"`, and nothing else on the line.
+fn is_line_marker(line: &[u8]) -> bool {
+    let Some(rest) = line.strip_prefix(b"#line ") else {
+        return false;
+    };
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let rest = rest[digits..].trim_ascii();
+    let named = rest.len() >= 2 && rest.starts_with(b"\"") && rest.ends_with(b"\"");
+    digits > 0 && (rest.is_empty() || named && !rest[1..rest.len() - 1].contains(&b'"'))
+}
+
 /// Whether the parts of `cut` are on disk as the harness wrote them.
 pub fn intact(root: &Path, cut: &CutFile) -> bool {
     cut.parts

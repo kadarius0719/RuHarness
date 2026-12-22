@@ -131,6 +131,11 @@ pub struct AttemptView {
     /// time of its own; `attempt.json` is rewritten later, by an Accept
     /// for one), else its record's file time. `None` when neither reads.
     pub made: Option<std::time::SystemTime>,
+    /// Why its Rust cannot be accepted now, with the way out: it does
+    /// something that waits for the person's yes
+    /// ([`harness_core::allowed::does_without_a_yes`]), taken back since the
+    /// try was made, say. `harness promote` refuses it with the same words.
+    pub waits_for_a_yes: Option<String>,
 }
 
 /// When the try in `dir` was made ([`AttemptView::made`]).
@@ -642,8 +647,8 @@ impl UnitView {
     }
 
     /// The green try waiting on a piece that already has Rust in use: a
-    /// finished green try, bound to today's inputs, not in use, seeded from
-    /// the try in use — a speed try first (docs/SPEED-BUDGET-DESIGN.md §4).
+    /// finished green try, bound to today's inputs, not in use, whose Rust
+    /// waits for no yes, seeded from the try in use — a speed try first (docs/SPEED-BUDGET-DESIGN.md §4).
     pub fn changed_try(&self) -> Option<&AttemptView> {
         let mut found: Vec<&AttemptView> = self
             .attempts
@@ -653,6 +658,7 @@ impl UnitView {
                     && a.last_result() == "green"
                     && a.bound
                     && !a.record.promoted
+                    && a.waits_for_a_yes.is_none()
                     && self.over_in_use(a)
             })
             .collect();
@@ -1108,6 +1114,12 @@ fn unit_view(
                 .is_some_and(|v| v.inputs.exports_differ(&unit.variables));
             let same_inputs = record.unit_source == unit_source && record.driver == driver;
             AttemptView {
+                waits_for_a_yes: harness_core::allowed::does_without_a_yes(
+                    facts,
+                    unit,
+                    &candidate,
+                    |c| harness_core::runtime_view::command_line(c, ctx.tool.as_deref()),
+                ),
                 bound: same_inputs && !older_plan,
                 older_plan: same_inputs && older_plan,
                 verdict,

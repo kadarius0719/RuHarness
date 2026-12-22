@@ -979,11 +979,10 @@ pub fn cannot_move_refusal_in(facts: &Facts, unit: &Unit, tool: Option<&str>) ->
     } else {
         format!("{id} stays in C until you allow what its C does")
     };
-    let came = if waiting.iter().any(|(p, _)| elsewhere(*p)) {
-        format!(" ({})", crate::allowed::SAID_ELSEWHERE_WORDS)
-    } else {
-        String::new()
-    };
+    let came = (waiting.iter())
+        .find(|(p, _)| elsewhere(*p))
+        .map(|(p, _)| format!(" ({})", crate::allowed::elsewhere_words(unit, *p)))
+        .unwrap_or_default();
     Some(format!(
         "{head}{came}: {}. {} {show} what that means and what the checks see of it — nothing else \
          is affected",

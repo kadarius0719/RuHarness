@@ -15,7 +15,9 @@
 //! and one that came with a download or a pull may hold any word. So
 //! `harness allow` writes it twice, into the plan and into this computer's
 //! own record outside the project ([`crate::adopt::say_yes`]), and a yes the
-//! plan alone holds gives nothing ([`Standing::SaidElsewhere`]).
+//! plan alone holds gives nothing ([`Standing::SaidElsewhere`]). For a part
+//! of a cut file it counts only while the part's text is the one it was said
+//! for ([`Earlier`]): a cut made again can move other functions into it.
 //!
 //! The person's yes changes nothing else: the piece's C, its verdict and
 //! every other piece stay what they were.
@@ -114,11 +116,86 @@ pub enum Standing {
     /// The plan says it and the person said it on this computer
     /// ([`crate::adopt::say_yes`]): the only one that counts.
     Said,
-    /// The plan says it, and nobody said it on this computer: it came with
-    /// the project (an adopted folder, a pulled change). It gives nothing.
+    /// The plan says it, and no yes said on this computer covers it: it came
+    /// with the project (an adopted folder, a pulled change), or was said
+    /// here for another text of a part of a cut file ([`Earlier`]). It gives
+    /// nothing.
     SaidElsewhere,
     /// The plan does not say it.
     NotSaid,
+}
+
+/// A yes the person did say on this computer, that does not cover the piece
+/// as it is: its one file is a part of a cut file ([`crate::cut`]), and a cut
+/// made again can move other functions into it, which nobody was asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Earlier {
+    /// Said for another text of its C.
+    OtherText,
+    /// Said before the harness kept which text a yes was for.
+    NoText,
+}
+
+impl Earlier {
+    /// Why such a yes does not count, where a yes the plan alone holds is
+    /// told of with [`SAID_ELSEWHERE_WORDS`].
+    pub fn words(self) -> &'static str {
+        match self {
+            Earlier::OtherText => {
+                "you allowed this for its C as it was then, before its file was cut again, and \
+                 that yes does not cover its C as it is now"
+            }
+            Earlier::NoText => {
+                "you allowed this before the harness kept which C a yes to a part of a file was \
+                 for, so it asks you once more"
+            }
+        }
+    }
+}
+
+/// Why the yes the plan holds to `permission` does not count
+/// ([`Standing::SaidElsewhere`]), in words a person reads.
+pub fn elsewhere_words(unit: &Unit, permission: Permission) -> &'static str {
+    (unit.said_before.iter())
+        .find(|(p, _)| *p == permission)
+        .map_or(SAID_ELSEWHERE_WORDS, |(_, earlier)| earlier.words())
+}
+
+/// Why a permission that waits does: nobody said yes, or the yes the plan
+/// holds does not count here.
+fn why_it_waits(unit: &Unit, permission: Permission) -> &'static str {
+    match standing(unit, permission) {
+        Standing::SaidElsewhere => elsewhere_words(unit, permission),
+        _ => "you have not allowed it",
+    }
+}
+
+/// What the Rust of the crate at `dir` does that needs a yes the unit does
+/// not have, in a sentence that starts with "its Rust" and ends with the way
+/// out; `None` when it does nothing of the kind. What is asked is what this
+/// Rust really does ([`crate::worth_knowing::needs_a_yes`]), never which of
+/// the harness's functions stand in the crate. `command` spells a command
+/// for this target.
+pub fn does_without_a_yes(
+    facts: &Facts,
+    unit: &Unit,
+    dir: &Path,
+    command: impl Fn(&str) -> String,
+) -> Option<String> {
+    let waiting = waiting(facts, unit);
+    if waiting.is_empty() {
+        return None;
+    }
+    let uses = crate::worth_knowing::needs_a_yes(dir);
+    let (p, names) = waiting.iter().find(|(p, _)| uses.contains(p))?;
+    Some(format!(
+        "its Rust {}, as its C does ({}), and {}. `{}` shows what that means and what the checks \
+         see of it",
+        p.does(),
+        names.join(", "),
+        why_it_waits(unit, *p),
+        command(&format!("allow {} {}", unit.id, p.word()))
+    ))
 }
 
 /// Where the person's yes to `permission` stands for the unit.
@@ -450,23 +527,12 @@ pub fn stops_a_check(
     } else {
         ""
     };
-    let uses = (unit.oracle_param_str("rust_crate"))
+    let does = (unit.oracle_param_str("rust_crate"))
         .map(|name| ledger.unit_dir(id).join(name))
         .filter(|dir| dir.is_dir())
-        .map(|dir| crate::worth_knowing::needs_a_yes(&dir))
-        .unwrap_or_default();
-    if let Some((p, names)) = waiting.iter().find(|(p, _)| uses.contains(p)) {
-        let why = match standing(unit, *p) {
-            Standing::SaidElsewhere => SAID_ELSEWHERE_WORDS,
-            _ => "you have not allowed it",
-        };
-        return Some(format!(
-            "{id} was not checked{stays}: its Rust {}, as its C does ({}), and {why}. `{}` shows \
-             what that means and what the checks see of it",
-            p.does(),
-            names.join(", "),
-            command(&format!("allow {id} {}", p.word()))
-        ));
+        .and_then(|dir| does_without_a_yes(facts, unit, &dir, &command));
+    if let Some(why) = does {
+        return Some(format!("{id} was not checked{stays}: {why}"));
     }
     if !signals {
         return None;
@@ -566,14 +632,15 @@ pub fn status_lines(
         }
         lines.push(match (p, standing, in_rust(unit)) {
             (_, Standing::SaidElsewhere, false) => format!(
-                "{unseen}its C {} ({names}): {SAID_ELSEWHERE_WORDS}, so it stays in C until you \
-                 allow it, with {ask}",
-                p.does()
+                "{unseen}its C {} ({names}): {}, so it stays in C until you allow it, with {ask}",
+                p.does(),
+                elsewhere_words(unit, p)
             ),
             (_, Standing::SaidElsewhere, true) => format!(
-                "{unseen}its C {} ({names}): {SAID_ELSEWHERE_WORDS}. Its Rust stays in use, and \
-                 cannot be checked or changed here until you allow it, with {ask}",
-                p.does()
+                "{unseen}its C {} ({names}): {}. Its Rust stays in use, and cannot be checked \
+                 or changed here until you allow it, with {ask}",
+                p.does(),
+                elsewhere_words(unit, p)
             ),
             (_, Standing::NotSaid, false) => format!(
                 "{unseen}its C {} ({names}): it stays in C until you allow it, with {ask}",

@@ -144,6 +144,29 @@ pub(crate) fn copy_crate_sources(from: &Path, to: &Path) -> Result<()> {
     copy_tree(&from.join("src"), &to.join("src"))
 }
 
+/// Refuse a try whose Rust does something that needs the person's yes and
+/// has none on this computer now ([`harness_core::allowed`]): one taken back
+/// since the try was made, or never said here. Asked by whoever is about to
+/// put a try in place, before anything moves.
+fn refuse_without_a_yes(
+    ctx: &TargetContext,
+    facts: &Facts,
+    unit: &Unit,
+    record: &AttemptRecord,
+    candidate: &Path,
+) -> Result<()> {
+    let why =
+        harness_core::allowed::does_without_a_yes(facts, unit, candidate, |c| crate::hint(ctx, c));
+    match why {
+        Some(why) => bail!(
+            "try {} of {} was not accepted, and nothing changed: {why}",
+            record.id,
+            unit.id
+        ),
+        None => Ok(()),
+    }
+}
+
 /// The paths one promotion touches.
 struct Paths {
     crate_dir: PathBuf,
@@ -376,12 +399,16 @@ pub(crate) fn promote_attempt(
     command: &str,
     ctx: &TargetContext,
     ledger: &Ledger,
+    facts: &Facts,
     oracle: &dyn OracleStrategy,
     unit: &Unit,
     record: &AttemptRecord,
     candidate: &Path,
     features: &harness_core::features::FeatureSnapshot,
 ) -> Result<Promotion> {
+    // Before anything moves: once a try is in place it is the piece's
+    // accepted Rust, which no check asks about again.
+    refuse_without_a_yes(ctx, facts, unit, record, candidate)?;
     let crate_name = unit
         .oracle_param_str("rust_crate")
         .context("unit has no rust_crate oracle param")?;
@@ -547,7 +574,7 @@ pub(crate) fn cmd_promote(
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     crate::announce_features(&features);
     match promote_attempt(
-        "promote", &ctx, &ledger, oracle, unit, &record, &candidate, &features,
+        "promote", &ctx, &ledger, &facts, oracle, unit, &record, &candidate, &features,
     )? {
         Promotion::Verified => {
             out(format!(

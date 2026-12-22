@@ -210,6 +210,60 @@ fn going_back_is_named_go_back() {
     assert_eq!(notice, format!("Go back to {short}: not run"));
 }
 
+/// An earlier Rust, or a changed one, that does what waits for the person's
+/// yes is not put in place: its item is greyed with the reason, which holds
+/// the way out, and no Next step offers it.
+#[test]
+fn a_rust_that_waits_for_a_yes_is_not_gone_back_to() {
+    let base = write_speed_results(&app_of("targets/zopfli", "newcomer-waits"), false);
+    let faster = super::make_faster::FASTER;
+    for (promoted, label) in [(true, "Go back to"), (false, "Accept")] {
+        let app = super::make_faster::add_try(&base, faster, "green", true, promoted);
+        let accept = |app: &crate::app::App| {
+            app.act_argv(Act::Accept, Some(U), Some(faster), None)
+                .map(|p| p.label)
+        };
+        let offered = accept(&app).expect("offered");
+        assert!(offered.starts_with(label), "{offered}");
+        let changed = |app: &App| app.snapshot.unit(U).unwrap().changed_try().is_some();
+        assert_eq!(changed(&app), !promoted);
+
+        // Its C reads a variable, as a scan records it, and so does this
+        // try's Rust; the Rust in use does not.
+        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+        let facts_were = std::fs::read(ledger.facts_path()).unwrap();
+        let mut facts = harness_core::Facts::load(&ledger.facts_path()).unwrap();
+        facts.refs.push(harness_core::facts::RefRecord {
+            from: "ZopfliLengthLimitedCodeLengths".into(),
+            file: "src/zopfli/katajainen.c".into(),
+            to: "getenv".into(),
+            refkind: "call".into(),
+            resolved: false,
+        });
+        facts.store(&ledger.facts_path()).unwrap();
+        let dir = harness_core::attempts::attempt_dir(&ledger, U, faster);
+        let rust = "extern \"C\" {\n    fn getenv(name: *const i8) -> *mut i8;\n}\n";
+        std::fs::write(dir.join("candidate/src/reads.rs"), rust).unwrap();
+        let mut app = super::make_faster::reread(&app);
+        let why = accept(&app).expect_err("it waits");
+        let short = crate::model::short_id(faster);
+        assert!(
+            why.starts_with(&format!(
+                "try {short} cannot be accepted: its Rust reads the program's environment, as \
+                 its C does (getenv), and you have not allowed it. `harness allow {U} environment"
+            )),
+            "{why}"
+        );
+        assert!(!changed(&app));
+        app.select(Selection::Attempt(U.into(), faster.into()));
+        let greyed = (app.menu_items().into_iter())
+            .find(|i| i.action == Action::Act(Act::Accept))
+            .and_then(|i| i.greyed);
+        assert_eq!(greyed, Some(why));
+        std::fs::write(ledger.facts_path(), facts_were).unwrap();
+    }
+}
+
 /// Fix 20: a try that is not the one in use shows no speed or acceptance
 /// lines of the piece's.
 #[test]

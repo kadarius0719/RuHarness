@@ -3367,6 +3367,9 @@ impl App {
                         short_id(&r.id)
                     ));
                 }
+                if let Some(why) = &a.waits_for_a_yes {
+                    return Err(format!("try {} cannot be accepted: {why}", short_id(&r.id)));
+                }
                 let replace =
                     r.promoted || matches!(u.report.status.as_str(), "verified" | "merged");
                 let mut rest = vec![os("promote"), os(&u.unit.id), os(&r.id), self.target_arg()];

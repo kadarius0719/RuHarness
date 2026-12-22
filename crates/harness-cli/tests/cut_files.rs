@@ -1146,3 +1146,247 @@ fn a_yes_to_a_file_does_not_reach_its_parts() {
     plan(root);
     assert_eq!(list(), asks("u-big"));
 }
+
+/// The program with two functions that handle signals: `fold`, which the cut
+/// puts in the second part, and `quiet`, in the third. `quiet` calls `also`.
+fn lay_out_signals(root: &Path, plan: &str, also: &str) -> String {
+    lay_out(root, plan);
+    let header = read(&root.join("include/tool.h"));
+    common::write(
+        &root.join("include/tool.h"),
+        &format!("#include <signal.h>\n{header}void quiet(void);\n"),
+    );
+    let quiet = format!("void quiet(void)\n{{\n    signal(SIGINT, SIG_IGN);\n{also}}}\n");
+    let was = "    calls++;\n    return (a * 31";
+    let text = big(&quiet);
+    assert!(text.contains(was), "{text}");
+    let text = text.replace(
+        was,
+        "    calls++;\n    signal(SIGTERM, SIG_DFL);\n    return (a * 31",
+    );
+    common::write(&root.join("src/big.c"), &text);
+    text
+}
+
+/// A yes to a part is for the text the part had: a new cut that moves a
+/// function the person was never asked about into it takes the yes away,
+/// from the plan and from this computer's record, and says so. One that
+/// leaves the part's text alone keeps it, wherever its lines moved to.
+#[test]
+fn a_new_cut_that_changes_a_part_takes_its_yes_away() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-yes-moves");
+    let root = tmp.path();
+    let text = lay_out_signals(root, CUT, "");
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    let list = || ok(root, &["allow", "--target", "."]).stdout;
+    let who = |words: &str| -> Vec<String> {
+        (list().lines().filter(|l| l.contains(words)))
+            .map(|l| l.split(": ").nth(1).unwrap().to_string())
+            .collect()
+    };
+    let (asks, allowed) = ("until you allow it", "which you allowed");
+    assert_eq!(who(asks), ["u-big-2", "u-big-3"]);
+    ok(
+        root,
+        &["allow", "u-big-3", "signals", "--yes", "--target", "."],
+    );
+    assert_eq!(who(asks), ["u-big-2"]);
+    assert_eq!(who(allowed), ["u-big-3"]);
+    let recorded = || {
+        let plan = root.join("migration/plan.toml");
+        harness_core::adopt::said_here(&plan, &load(root).units)
+    };
+    let signals = harness_core::allowed::Permission::Signals;
+    assert_eq!(recorded(), [("u-big-3".to_string(), signals, Ok(()))]);
+
+    // The first part grows by a line: the third stands lower in the file,
+    // and says what it said.
+    let was = read(&part(root, 3));
+    let longer = text.replace(
+        "    return calls;\n",
+        "    int now = calls;\n    return now;\n",
+    );
+    assert_ne!(longer, text);
+    common::write(&root.join("src/big.c"), &longer);
+    let again = plan(root);
+    line(&again, "src/big.c changed and is cut again, into 3 parts");
+    assert_ne!(read(&part(root, 3)), was);
+    assert!(!again.stdout.contains("the yes it had"), "{}", again.stdout);
+    assert_eq!(who(asks), ["u-big-2"]);
+    assert_eq!(who(allowed), ["u-big-3"]);
+
+    // It grows by a function's size: `fold`, which was in the second part
+    // and was never allowed anything, is in the third now.
+    let padded = longer.replacen("    /* x", &format!("    /* {}x", "x".repeat(2_400)), 1);
+    common::write(&root.join("src/big.c"), &padded);
+    let body = "int fold(int a, int b)\n{";
+    assert!(!read(&part(root, 3)).contains(body));
+    let moved = plan(root);
+    assert!(
+        read(&part(root, 3)).contains(body),
+        "{}{}",
+        moved.stdout,
+        read(&part(root, 3))
+    );
+    line(
+        &moved,
+        "unit u-big-3: the yes it had (signals) was for its C as it was then, and its C is \
+         another now that its file was cut again. It stays in C until you allow it too",
+    );
+    assert!(who(asks).contains(&"u-big-3".to_string()), "{}", list());
+    assert_eq!(who(allowed), Vec::<String>::new());
+    assert!(!read(&root.join("migration/plan.toml")).contains("allowed"));
+    assert_eq!(recorded(), []);
+    // Said once: the next plan has nothing to say of it. The old text back
+    // brings no yes back.
+    assert!(!plan(root).stdout.contains("the yes it had"));
+    common::write(&root.join("src/big.c"), &text);
+    plan(root);
+    assert_eq!(read(&part(root, 3)), was);
+    assert_eq!(who(asks), ["u-big-2", "u-big-3"]);
+}
+
+/// A piece that is a part of a cut file and may handle signals, whose C
+/// calls a file that was cut after its test program was checked. Two rules
+/// say whether that check still stands: the cut's (the parts are the file it
+/// was linked with) and the yes's (its signals were looked at). Each can say
+/// no by itself, and neither answers for the other.
+#[test]
+fn a_part_that_needed_a_yes_is_held_to_the_cut_and_to_the_yes() {
+    use harness_core::deps::{self, Stand};
+    use harness_core::driver::{DriverValidation, DriverValidationInputs, SIGNALS_TOOLCHAIN_ENTRY};
+    use harness_core::grants::{cannot_move_refusal, CheckedUnder};
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-yes-and-cut");
+    let root = tmp.path();
+    let first = "cut_files_above_bytes = 13_000\ncut_part_bytes = 5_000\n";
+    lay_out_signals(root, first, "    wide_a(1);\n");
+    let header = read(&root.join("include/tool.h"));
+    let wide = |b: &str| -> String {
+        let heads = [
+            "int wide_a(int n)",
+            "int wide_b(int n)",
+            "int wide_c(int n)",
+        ];
+        let bodies = ["    return n + wide_b(n);\n", b, "    return n * 3;\n"];
+        let functions = (heads.iter().zip(bodies)).map(|(head, body)| padded(head, body, 3_700));
+        format!("#include \"tool.h\"\n{}", functions.collect::<String>())
+    };
+    let b = "    return n - wide_c(n);\n";
+    common::write(
+        &root.join("include/tool.h"),
+        &format!("{header}int wide_a(int n);\nint wide_b(int n);\nint wide_c(int n);\n"),
+    );
+    common::write(&root.join("src/wide.c"), &wide(b));
+    let listed = "  { path = \"src/main.c\", include_dirs = [\"include\"] },\n";
+    let settle = |limit: &str| {
+        settings(root, limit);
+        let toml = read(&root.join("harness.toml"));
+        let both = format!("{listed}{}", listed.replace("main.c", "wide.c"));
+        common::write(&root.join("harness.toml"), &toml.replace(listed, &both));
+    };
+    settle(first);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    let units = ids(root);
+    assert!(units.contains(&"u-big-3".to_string()), "{units:?}");
+    assert!(units.contains(&"u-wide".to_string()), "{units:?}");
+    let allow = |more: &str| {
+        ok(
+            root,
+            &["allow", "u-big-3", "signals", more, "--target", "."],
+        )
+    };
+    allow("--yes");
+
+    // Checked now, its signals looked at (`looked`) or not.
+    let open = || {
+        let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+        let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
+        (ctx, facts, load(root).unit("u-big-3").unwrap().clone())
+    };
+    let (ctx, facts, unit) = open();
+    assert_eq!(unit.cut_from, "src/big.c");
+    let linked = deps::now_or_none(&ctx, &facts, &unit, Stand::OriginalC).expect("pieces");
+    assert!(linked.iter().any(|d| d.unit == "u-wide"), "{linked:?}");
+    let record = |looked: bool| {
+        let check = harness_core::verdict::Check {
+            name: "driver-build".into(),
+            passed: true,
+            detail: "ok".into(),
+        };
+        let inputs = DriverValidationInputs {
+            unit_source: unit.source_hash.clone(),
+            driver: "blake3:driver".into(),
+            toolchain: (looked.then(|| SIGNALS_TOOLCHAIN_ENTRY.to_string()))
+                .into_iter()
+                .collect(),
+            dependencies: linked.clone(),
+        };
+        let policy = harness_core::config::DriverPolicy {
+            max_mutants: 1,
+            min_kill_permille: 0,
+        };
+        DriverValidation::new("u-big-3", inputs, policy, vec![check], None)
+    };
+    // As every reader of such a record asks.
+    let fresh = |looked: bool| {
+        let (ctx, facts, unit) = open();
+        let recorded = record(looked);
+        let dependencies = deps::as_recorded_or_none(
+            &ctx,
+            &facts,
+            &unit,
+            Stand::OriginalC,
+            &recorded.inputs.dependencies,
+        );
+        recorded.is_fresh_green(
+            &unit.source_hash,
+            "blake3:driver",
+            dependencies.as_deref(),
+            CheckedUnder::of(&facts, &unit),
+        )
+    };
+    assert!(fresh(true));
+    assert!(!fresh(false), "its signals were never looked at");
+
+    // The file it calls is cut: the parts are that file, so the check
+    // stands; and that says nothing of its signals.
+    settle(CUT);
+    ok(root, &["scan", "--target", "."]);
+    plan(root);
+    let units = ids(root);
+    assert!(units.contains(&"u-wide-1".to_string()), "{units:?}");
+    assert!(!units.contains(&"u-wide".to_string()), "{units:?}");
+    let now = deps::now_or_none(&open().0, &open().1, &open().2, Stand::OriginalC);
+    assert_ne!(now, Some(linked.clone()));
+    assert!(fresh(true));
+    assert!(!fresh(false), "the cut does not answer for its signals");
+
+    // That file changes: nothing was checked with what it says now, and
+    // having looked at the signals does not answer for that.
+    common::write(
+        &root.join("src/wide.c"),
+        &wide("    return n - 2 * wide_c(n);\n"),
+    );
+    ok(root, &["scan", "--target", "."]);
+    plan(root);
+    assert!(!fresh(true), "the yes does not answer for the cut");
+    assert!(!fresh(false));
+
+    // The yes taken back: nothing is asked of the record any more, and the
+    // piece waits all the same.
+    allow("--take-back");
+    let (_, facts, unit) = open();
+    let why = cannot_move_refusal(&facts, &unit).expect("it waits");
+    assert!(
+        why.starts_with("u-big-3 stays in C until you allow"),
+        "{why}"
+    );
+}

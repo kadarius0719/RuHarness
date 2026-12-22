@@ -355,6 +355,25 @@ fn behind_passes_over_a_piece_that_waits_for_a_yes_and_checks_the_rest() {
              above says what it waits for\n"
         )
     );
+
+    // Its C changed since the plan too: the same line says so, so that the
+    // yes alone is not expected to do.
+    edit(
+        &t.join("src/zopfli/katajainen.c"),
+        "#include \"katajainen.h\"",
+        "/* mine */\n#include \"katajainen.h\"",
+    );
+    let r = harness(&["verify", "--behind", "--target", target]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains(&format!(
+            "{}. Its C changed since it was planned too: run `harness scan --target {target}`, \
+             then `harness plan --target {target}`, before its next check\n",
+            passed_over.trim_end()
+        )),
+        "{}",
+        r.stdout
+    );
 }
 
 #[test]

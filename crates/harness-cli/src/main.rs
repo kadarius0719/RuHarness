@@ -1907,12 +1907,14 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     }
     // Reconcile in memory, validate, and only then write (a corrupt plan
     // must never reach disk).
-    let (content, changes) = plan::reconcile_to_string(
+    let (content, mut changes) = plan::reconcile_to_string(
         &plan_path,
         existing.as_ref().map(|(_, text)| text.as_str()),
         &ctx.config.target.name,
         &computed,
     )?;
+    let (content, yeses_gone, lines) = plan::yeses_for_other_text(&plan_path, content, &facts)?;
+    changes.extend(lines);
     let reconciled = Plan::parse(&plan_path, &content)?;
     let order = reconciled
         .execution_order()
@@ -1923,6 +1925,19 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
         .collect::<Vec<_>>()
         .join(" -> ");
     harness_core::ledger::write_atomic(&plan_path, content.as_bytes())?;
+    // Out of this computer's record too, after the plan: a yes left there
+    // alone gives nothing. With them the yeses of a piece that was cut apart,
+    // which went with it.
+    for gone in yeses_gone {
+        harness_core::adopt::say_yes(&plan_path, &gone.unit, gone.permission, false)?;
+    }
+    for unit in plan_now.iter().flat_map(|plan| &plan.units) {
+        if reconciled.units.iter().all(|u| u.id != unit.id) {
+            for permission in &unit.said_here {
+                harness_core::adopt::say_yes(&plan_path, &unit.id, *permission, false)?;
+            }
+        }
+    }
     Ok((changes, order_line, computed.len()))
 }
 
@@ -2051,8 +2066,23 @@ fn behind_units(target: &TargetArg) -> Result<(Vec<String>, Vec<String>)> {
     let mut checked = Vec::new();
     let mut passed_over = Vec::new();
     for id in picked {
-        match allow::stops_a_check(&ctx, &ledger, &facts, plan_doc.unit(&id)?) {
-            Some(why) => passed_over.push(why),
+        let unit = plan_doc.unit(&id)?;
+        match allow::stops_a_check(&ctx, &ledger, &facts, unit) {
+            Some(mut why) => {
+                // What waits behind the yes, so that the yes alone is not
+                // expected to do.
+                let closure = facts.include_closure(&unit.files);
+                let now = harness_core::hash::file_set_hash_on_disk(&ctx.root, &closure);
+                if now.is_ok_and(|now| now != unit.source_hash) {
+                    why.push_str(&format!(
+                        ". Its C changed since it was planned too: run `{}`, then `{}`, before \
+                         its next check",
+                        hint(&ctx, "scan"),
+                        hint(&ctx, "plan")
+                    ));
+                }
+                passed_over.push(why);
+            }
             None => checked.push(id),
         }
     }
@@ -3784,6 +3814,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             "migrate",
             &ctx,
             &ledger,
+            &facts,
             oracle,
             unit,
             record,

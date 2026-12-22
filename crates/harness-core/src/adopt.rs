@@ -154,6 +154,30 @@ struct Yes {
     /// project's, or its benchmark suite's): another tree at the same path,
     /// or the same one adopted anew, is asked again.
     token: String,
+    /// For a piece that is a part of a cut file: which text of its C the yes
+    /// was for ([`crate::cut::text_of_parts`]). A cut made again can move
+    /// other functions into the part, and the yes then no longer counts.
+    /// Absent for any other piece, and in a yes recorded before 2026-12-22,
+    /// which counts for a part no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
+impl Yes {
+    /// Whether this is the same yes as `other`, whatever text of the piece
+    /// each was for.
+    fn same_as(&self, other: &Yes) -> bool {
+        let key = |y: &Yes| {
+            (
+                y.path.clone(),
+                y.tool.clone(),
+                y.piece.clone(),
+                y.allowed.clone(),
+                y.token.clone(),
+            )
+        };
+        key(self) == key(other)
+    }
 }
 
 impl Default for AdoptedFile {
@@ -858,20 +882,37 @@ fn covering_token(file: &AdoptedFile, root: &Path) -> Option<String> {
 }
 
 /// The yeses the person said on this computer for the pieces of the plan at
-/// `plan` ([`say_yes`]): piece and permission. Empty when there is none, and
-/// when the record cannot be read (a yes that cannot be shown does not
-/// count).
-pub fn said_here(plan: &Path) -> Vec<(String, crate::allowed::Permission)> {
-    let said = || -> Option<Vec<(String, crate::allowed::Permission)>> {
+/// `plan` ([`say_yes`]): piece and permission, and whether each counts for
+/// the piece as `units` has it. One said for a part of a cut file counts for
+/// that text of it alone ([`crate::cut::text_of_parts`]). Empty when there is
+/// none, and when the record cannot be read (a yes that cannot be shown does
+/// not count).
+pub fn said_here(
+    plan: &Path,
+    units: &[crate::Unit],
+) -> Vec<(
+    String,
+    crate::allowed::Permission,
+    Result<(), crate::allowed::Earlier>,
+)> {
+    use crate::allowed::{Earlier, Permission};
+    let said = || -> Option<Vec<_>> {
         let (root, tool) = plan_place(plan)?;
         let file = read_adopted(&adoption_file().ok()?).ok()?;
         let token = covering_token(&file, &root)?;
+        let ours = |y: &&Yes| y.path == root && y.tool == tool && y.token == token;
         Some(
-            file.yeses
-                .iter()
-                .filter(|y| y.path == root && y.tool == tool && y.token == token)
+            (file.yeses.iter().filter(ours))
                 .filter_map(|y| {
-                    crate::allowed::Permission::from_word(&y.allowed).map(|p| (y.piece.clone(), p))
+                    let unit = units.iter().find(|u| u.id == y.piece)?;
+                    let permission = Permission::from_word(&y.allowed)?;
+                    let now = crate::cut::text_of_parts(&root, unit);
+                    let counts = match (&y.text, now) {
+                        (said, Ok(now)) if *said == now => Ok(()),
+                        (None, _) => Err(Earlier::NoText),
+                        (Some(_), _) => Err(Earlier::OtherText),
+                    };
+                    Some((y.piece.clone(), permission, counts))
                 })
                 .collect(),
         )
@@ -897,6 +938,11 @@ pub fn say_yes(
         )));
     };
     check(&root)?;
+    // A yes to a part of a cut file is for the text the part has now.
+    let text = match yes {
+        true => crate::cut::text_of_parts(&root, Plan::load(plan)?.unit(piece)?)?,
+        false => None,
+    };
     update(|file| {
         let token = match covering_token(file, &root) {
             Some(token) => token,
@@ -913,14 +959,18 @@ pub fn say_yes(
             piece: piece.to_string(),
             allowed: permission.word().to_string(),
             token,
+            text,
         };
-        let had = file.yeses.contains(&said);
-        if yes && !had {
-            file.yeses.push(said);
-        } else if !yes {
-            file.yeses.retain(|y| *y != said);
+        let before = file.yeses.clone();
+        if yes && before.contains(&said) {
+            return Ok(false);
         }
-        Ok(had != yes)
+        // One for another text is replaced, never kept beside it.
+        file.yeses.retain(|y| !y.same_as(&said));
+        if yes {
+            file.yeses.push(said);
+        }
+        Ok(file.yeses != before)
     })
 }
 
@@ -2021,15 +2071,16 @@ mod tests {
     fn a_yes_that_came_with_the_project_is_asked_again_and_one_said_here_counts() {
         use crate::allowed::{standing, Permission, Standing};
         testing::adoption_file();
+        let said = |plan: &Path| said_here(plan, &Plan::load(plan).unwrap().units);
         let root = tmp("yes-came-with-it");
         shipped(&root);
         let plan = plan_with_a_yes(&root);
         // Nothing is recorded for a folder this computer does not trust.
         assert!(say_yes(&plan, "u2", Permission::Signals, true).is_err());
         let done = adopt(&root).unwrap();
-        let said = done.describe(None);
+        let lines = done.describe(None);
         assert_eq!(
-            said.last().unwrap(),
+            lines.last().unwrap(),
             "adopt: u2: no test ever sends a signal; the plan says this was allowed, but no yes of yours is recorded on this computer: its \
              C says what happens when a signal arrives, or raises one. It asks you again: \
              `harness allow u2 signals`"
@@ -2038,11 +2089,14 @@ mod tests {
             standing(&u2(&plan), Permission::Signals),
             Standing::SaidElsewhere
         );
-        assert!(said_here(&plan).is_empty());
+        assert!(said(&plan).is_empty());
 
         assert!(say_yes(&plan, "u2", Permission::Signals, true).unwrap());
         assert!(!say_yes(&plan, "u2", Permission::Signals, true).unwrap());
-        assert_eq!(said_here(&plan), [("u2".to_string(), Permission::Signals)]);
+        assert_eq!(
+            said(&plan),
+            [("u2".to_string(), Permission::Signals, Ok(()))]
+        );
         assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::Said);
         // A plan read from anywhere but where it is kept has no yes.
         let text = std::fs::read_to_string(&plan).unwrap();
@@ -2057,9 +2111,9 @@ mod tests {
         shipped(&other);
         let theirs = plan_with_a_yes(&other);
         adopt(&other).unwrap();
-        assert!(said_here(&theirs).is_empty());
+        assert!(said(&theirs).is_empty());
         // The yes stays when another folder is recorded.
-        assert_eq!(said_here(&plan).len(), 1);
+        assert_eq!(said(&plan).len(), 1);
         // The plan alone is not enough, and neither is the record alone.
         std::fs::write(&plan, text.replace("allowed = [\"signals\"]\n", "")).unwrap();
         assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::NotSaid);
@@ -2074,7 +2128,131 @@ mod tests {
 
         assert!(say_yes(&plan, "u2", Permission::Signals, true).unwrap());
         assert!(say_yes(&plan, "u2", Permission::Signals, false).unwrap());
-        assert!(said_here(&plan).is_empty());
+        assert!(said(&plan).is_empty());
+    }
+
+    /// A yes to a part of a cut file is for the text it had: another text,
+    /// or a yes from before the text was kept, does not count, says why, and
+    /// goes from the plan and the record when the plan is made again. The
+    /// lines that say where the text came from are not its text.
+    #[test]
+    fn a_yes_to_a_part_is_for_the_text_it_had() {
+        use crate::allowed::{standing, status_lines, waiting, Permission, Recorded, Standing};
+        testing::adoption_file();
+        let root = tmp("yes-part");
+        shipped(&root);
+        let plan = root.join("migration/plan.toml");
+        let part = "migration/cut/src/a.c/a-2.c";
+        let write = |status: &str, allowed: &str| {
+            let text = format!(
+                "schema_version = 2\n\n[[unit]]\nid = \"u2\"\nsymbols = [\"b\"]\n\
+                 files = [\"{part}\"]\nstatus = \"{status}\"\ncut_from = \"src/a.c\"\n{allowed}"
+            );
+            std::fs::write(&plan, text).unwrap();
+        };
+        let c = |of: usize, line: usize, more: &str| {
+            let head = "Made by the harness from that file: do not edit it.";
+            let text = format!(
+                "/* Part 2 of {of} of src/a.c. {head} */\n#line 1 \"src/a.c\"\nint a(void);\n\
+                 #line {line}\nvoid b(void) {{ signal(2, 0); }}\n{more}"
+            );
+            std::fs::create_dir_all(root.join(part).parent().unwrap()).unwrap();
+            std::fs::write(root.join(part), text).unwrap();
+        };
+        let facts = crate::Facts {
+            frontend: "t".into(),
+            refs: vec![crate::facts::RefRecord {
+                from: "b".into(),
+                file: part.into(),
+                to: "signal".into(),
+                refkind: "call".into(),
+                resolved: false,
+            }],
+            ..crate::Facts::default()
+        };
+        let yes = "allowed = [\"signals\"]\n";
+        write("pending", yes);
+        c(3, 40, "");
+        adopt(&root).unwrap();
+        assert!(say_yes(&plan, "u2", Permission::Signals, true).unwrap());
+        assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::Said);
+        // Cut into more parts, and standing lower in its file.
+        c(5, 52, "");
+        assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::Said);
+        // Only the harness's own lines are left out.
+        for more in ["#line 9 \"a\" b\"\n", "#line x\n", "void more(void) {}\n"] {
+            c(3, 40, more);
+            let now = standing(&u2(&plan), Permission::Signals);
+            assert_eq!(now, Standing::SaidElsewhere, "{more}");
+        }
+        // Until the plan is made again it waits, and says why.
+        let unit = u2(&plan);
+        assert_eq!(waiting(&facts, &unit).len(), 1);
+        let lines = status_lines(&facts, &unit, &Recorded::default(), str::to_string);
+        assert_eq!(
+            lines.join("\n"),
+            "no test ever sends a signal; its C says what happens when a signal arrives, or \
+             raises one (signal): you allowed this for its C as it was then, before its file was \
+             cut again, and that yes does not cover its C as it is now, so it stays in C until \
+             you allow it, with `allow u2 signals`"
+        );
+        let again = |facts: &crate::Facts| {
+            let text = std::fs::read_to_string(&plan).unwrap();
+            crate::plan::yeses_for_other_text(&plan, text, facts).unwrap()
+        };
+        let (text, gone, said) = again(&facts);
+        assert_eq!(gone.len(), 1);
+        assert!(!text.contains("allowed"), "{text}");
+        assert_eq!(
+            said,
+            [
+                "unit u2: the yes it had (signals) was for its C as it was then, and its C is \
+              another now that its file was cut again. It stays in C until you allow it too"
+            ]
+        );
+        let (_, _, said) = again(&crate::Facts::default());
+        assert!(said[0].ends_with("Its C does not do that now"), "{said:?}");
+        write("verified", yes);
+        let (_, _, said) = again(&facts);
+        assert!(
+            said[0].ends_with(
+                "Its Rust stays in use, and while it does that too it is not checked again until \
+                 you allow it"
+            ),
+            "{said:?}"
+        );
+        // Said again, it is for the text of now, and there is one yes.
+        assert!(say_yes(&plan, "u2", Permission::Signals, true).unwrap());
+        let held = || said_here(&plan, &Plan::load(&plan).unwrap().units);
+        assert_eq!(held().len(), 1);
+        assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::Said);
+
+        // As a harness that did not keep the text recorded it.
+        let ours = root.canonicalize().unwrap();
+        update(|file| {
+            for y in file.yeses.iter_mut().filter(|y| y.path == ours) {
+                y.text = None;
+            }
+            Ok(())
+        })
+        .unwrap();
+        write("pending", yes);
+        assert_eq!(
+            standing(&u2(&plan), Permission::Signals),
+            Standing::SaidElsewhere
+        );
+        let (_, gone, said) = again(&facts);
+        assert_eq!(
+            said,
+            [
+                "unit u2: the yes it had (signals) was recorded before the harness kept which C a \
+              yes to a part of a file was for, so you are asked once more. It stays in C until \
+              you allow it too"
+            ]
+        );
+        let gone = &gone[0];
+        assert!(say_yes(&plan, &gone.unit, gone.permission, false).unwrap());
+        assert!(held().is_empty());
     }
 
     /// The folder is trusted already and its plan changes on disk (a pulled

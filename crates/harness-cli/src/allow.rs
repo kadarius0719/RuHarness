@@ -111,7 +111,7 @@ pub(crate) fn cmd_allow(
         }
         let standing = allowed::standing(unit, p);
         if standing == Standing::SaidElsewhere && !yes {
-            out(format!("allow: {}", allowed::SAID_ELSEWHERE_WORDS));
+            out(format!("allow: {}", allowed::elsewhere_words(unit, p)));
         }
         if held.is_some() {
             out("allow: nothing is recorded".to_string());
@@ -119,6 +119,15 @@ pub(crate) fn cmd_allow(
             out(format!("allow: you have allowed this for {unit_id}"));
         } else if yes {
             let _lock = lock_ledger(&ledger, &format!("allow {unit_id}"))?;
+            // A part's yes is for the text it has now ([`adopt::say_yes`]),
+            // which must be the one the card above was made from.
+            if !unit.cut_from.is_empty() {
+                crate::parts_are_current(&ctx)?;
+                let stale = crate::stale_fact_files(&ctx, &facts);
+                if stale > 0 {
+                    return Err(crate::facts_stale(&ctx, stale).into());
+                }
+            }
             // This computer's record first: a yes in the plan alone would
             // look like one that came with the project.
             adopt::say_yes(&ledger.plan_path(), &unit_id, p, true)?;

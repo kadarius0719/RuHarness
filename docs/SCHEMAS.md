@@ -555,7 +555,8 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   is passed over and the others are checked; at the end `verify: passed over: <why, with its
   command>` for each, then `verify: 1 piece not checked: each line above says what it waits for`
   (`… not checked on the program as it stands: …` when no other was behind), exit 1, unless a piece
-  that did not end GREEN gave its own exit. Nothing behind: `verify: every piece in Rust is checked on the
+  that did not end GREEN gave its own exit. A line passed over also says when the piece's C changed
+  since it was planned, with `harness scan` and `harness plan`. Nothing behind: `verify: every piece in Rust is checked on the
   program as it stands — nothing to do`, exit 0. UNIT and `--behind` together, or neither (nor
   `--made-elsewhere`), is a usage error (exit 2). With `--json` the stream is each verify's usual events, one after the
   other (their `check` and `verdict` events carry `unit`), between one header and one result;
@@ -855,8 +856,20 @@ shadowing forging green — all fixed below).
   signal; "), the cockpit's dialog too. A yes
   is one piece's: a piece replaced by the parts of its file, or by the pieces of a call circle,
   takes it along (`plan`: "unit <unit>: the yes it had (signals) was for its C as one piece and went
-  with it. A piece cut out of it whose C does that stays in C until you allow it too"); a part's own
-  yes stays with the part's id when the cut is made again. A piece whose files are none of the
+  with it. A piece cut out of it whose C does that stays in C until you allow it too"). **A part's
+  yes is for the text the part had** (2026-12-22; `cut::text_of_parts`, the `[[yes]]`'s `text`): a
+  cut made again can move other functions into the part, and nobody was asked about those. It counts
+  only while the part's text is the one it was said for; a new cut that leaves the text alone keeps
+  it, wherever in the file its lines now stand (a header it includes is not its text, and an edit of
+  one changes no yes, as for any other piece). When the text is another, `harness plan`
+  takes the yes out of the plan and out of this computer's record and prints "unit <unit>: the yes
+  it had (signals) was for its C as it was then, and its C is another now that its file was cut
+  again. It stays in C until you allow it too" (accepted Rust: "Its Rust stays in use, and while it
+  does that too it is not checked again until you allow it"; nothing of it is written again). Before that plan is made
+  the refusals say "you allowed this for its C as it was then, before
+  its file was cut again, and that yes does not cover its C as it is now". A part's yes from before
+  2026-12-22 has no text and counts no more: "… was recorded before the harness kept which C a yes
+  to a part of a file was for, so you are asked once more". A piece whose files are none of the
   target's any more asks nothing and is allowed nothing (`allowed::needed`). Where something no yes covers keeps the
   piece in C (`grants::held_whatever_is_allowed`: another call of a refused class, or
   `boundary = true`), `harness allow` says that first, records nothing and exits 1 with `--yes`.
@@ -870,7 +883,13 @@ shadowing forging green — all fixed below).
   hand). Accepted Rust stays in use whatever is allowed now: the crate of the piece holding `main`
   keeps its `src/sys.rs` in `build`, `inputs check` and `export`, and none of its files is written
   again for lack of a yes; a crate that is not the accepted one and holds that file without a yes is
-  refused, naming the yes, before anything is written. Only that key of
+  refused, naming the yes, before anything is written. What is asked of such a crate is what its own
+  Rust calls, one permission at a time (`worth_knowing::needs_a_yes`), never which functions the file
+  holds: a yes to the environment is none to signals. Where its C does not do that either, no yes
+  would help, and the judge's verdict is red with the one check `capabilities` ("its Rust …, through
+  src/sys.rs, and its C does not: …"). A try whose Rust does what waits for a yes is not accepted, by
+  `promote` (`--replace` too) or by `migrate`: "try <attempt> of <unit> was not accepted, and nothing
+  changed: its Rust …", exit 1; the cockpit greys its Accept or Go back with that reason. Only that key of
   that unit changes: no map, scan or plan is made again, no verdict and no other unit moves.
   Refused: a word that is no permission, a permission the unit's C does not need. A word the
   harness does not know in `allowed` refuses the plan. It is no act of the chat nor of the
@@ -1574,7 +1593,8 @@ stripped.
 
 On green, when promotion is due (see "CLI hardening": `--promote` > `--no-promote` >
 `[llm.migrate] promote_on_green` > default; never from a replay run), or on
-`harness promote`: (1) the final attempt record is written first; (2) the candidate's
+`harness promote`, and only when its Rust does nothing that waits for the person's yes ("What the
+person allows"; asked first, nothing moves otherwise): (1) the final attempt record is written first; (2) the candidate's
 closed file list is staged into the marker `units/<id>/.promote-<attempt>/`, whose
 digest must equal the record's `candidate_digest`; (3) two renames: `<crate>` →
 `.<crate>.prev` (when a crate exists), staged → `<crate>` — the marker stays; (4) the
@@ -3386,8 +3406,10 @@ person's `--adopt` or the cockpit's dialog), and for an adopted root `adopted_ms
 adopted, milliseconds since 1970 UTC; absent for a root made here and for an adoption recorded
 before the time was kept). One `[[yes]]` (2026-12-21) per yes of the person's to `harness
 allow`: `path` (the project's canonical root), `tool` (absent for the project's own plan),
-`piece`, `allowed` (`environment` or `signals`) and `token`, that of the root (or suite) covering
-the project when it was said: it goes when no listed root has that token any more, so a folder
+`piece`, `allowed` (`environment` or `signals`), `text` (2026-12-22; only for a piece that is a part
+of a cut file: `blake3:<hex>` of the part's C when it was said, without the harness's own first line
+and `#line` markers; the yes counts for that text alone, and one without the field counts for no
+part) and `token`, that of the root (or suite) covering the project when it was said: it goes when no listed root has that token any more, so a folder
 adopted anew asks again. A harness from before that date leaves them out when it writes the
 file: the pieces ask again. Written atomically (a temp file renamed over it) under an exclusive
 lock on `<file>.lock`; each write drops the entries whose path no longer exists. A newer

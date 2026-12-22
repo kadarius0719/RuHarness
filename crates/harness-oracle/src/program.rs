@@ -106,6 +106,10 @@ pub(crate) struct ProgramCrate {
     pub target_dir: PathBuf,
     /// The binary's name ([`harness_core::features::program_name`]).
     pub name: String,
+    /// What its Rust does through the harness's functions over C's library
+    /// that its C does not do, in a sentence: the judge's red, for whoever
+    /// wrote the Rust to put right. `None` for an accepted crate.
+    pub beyond_its_c: Option<String>,
 }
 
 impl ProgramCrate {
@@ -191,6 +195,35 @@ pub(crate) fn prepare_crate(
     if holds && !allowed && !accepted {
         return Err(refused(without_the_yes(target, facts, unit)));
     }
+    // The module holds every function whichever of them was allowed, so what
+    // is asked is what this Rust calls, one permission at a time: a yes to
+    // one is none to the other.
+    let mut beyond_its_c = None;
+    if !accepted {
+        let command = |c: &str| harness_core::runtime_view::command_line(c, target.tool.as_deref());
+        if let Some(why) =
+            harness_core::allowed::does_without_a_yes(facts, unit, &crate_dir, command)
+        {
+            return Err(refused(format!(
+                "{}'s program was not built: {why}",
+                unit.id
+            )));
+        }
+        // None of these waits, so its C has no need of one that is not held.
+        let more = harness_core::worth_knowing::needs_a_yes(&crate_dir)
+            .into_iter()
+            .filter(|p| holds && !harness_core::allowed::holds(facts, unit, *p))
+            .map(|p| p.does())
+            .collect::<Vec<_>>();
+        beyond_its_c = (!more.is_empty()).then(|| {
+            format!(
+                "its Rust {}, through {}, and its C does not: a piece's Rust may do only what \
+                 its C does",
+                more.join(" and "),
+                core_program::SYS_PATH
+            )
+        });
+    }
     let sys = allowed || holds;
     // Every piece's crate is compiled by this cargo run: each is held to
     // the rule every piece's crate is held to before any cargo run.
@@ -238,6 +271,7 @@ pub(crate) fn prepare_crate(
         crate_dir,
         target_dir,
         name,
+        beyond_its_c,
     })
 }
 
@@ -256,7 +290,7 @@ fn without_the_yes(target: &TargetContext, facts: &Facts, unit: &Unit) -> String
     match allowed::waiting(facts, unit).first() {
         Some((p, names)) => {
             let why = match allowed::standing(unit, *p) {
-                Standing::SaidElsewhere => allowed::SAID_ELSEWHERE_WORDS,
+                Standing::SaidElsewhere => allowed::elsewhere_words(unit, *p),
                 _ => "you have not allowed it",
             };
             format!(
@@ -448,6 +482,15 @@ fn run_verify(
             return Ok(finish(inputs, checks));
         }
     };
+
+    if let Some(why) = &program.beyond_its_c {
+        let checks = vec![Check {
+            name: "capabilities".into(),
+            passed: false,
+            detail: why.clone(),
+        }];
+        return Ok(finish(inputs, checks));
+    }
 
     // 4. The all-C program; the cargo-built one placed beside it, as the
     // whole-program check places its mixed program.
