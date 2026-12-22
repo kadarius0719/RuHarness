@@ -28,7 +28,8 @@ use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
 use harness_core::test_program::{known_to_vary, Now};
 use harness_core::verdict::{
-    says_checked_differs, says_only_cut_off, says_rust_varies, says_test_varies,
+    says_another_run_differs, says_checked_differs, says_only_cut_off, says_rust_varies,
+    says_test_varies,
 };
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 
@@ -138,10 +139,14 @@ pub(crate) fn held_line(of: Of, way: &str) -> String {
     )
 }
 
+/// `<detail>` of `<check>: <detail>`.
+fn detail_of(words: &str) -> &str {
+    words.split_once(": ").map_or(words, |(_, detail)| detail)
+}
+
 /// Which note a repair told `words` (`<check>: <detail>`) carries.
 fn note_by(words: &str) -> &'static str {
-    let detail = words.split_once(": ").map_or(words, |(_, detail)| detail);
-    if says_checked_differs(detail) {
+    if says_checked_differs(detail_of(words)) {
         attempts::NOTE_BY_MEMORY_CHECKER
     } else {
         attempts::NOTE_BY_VARIES
@@ -465,6 +470,13 @@ fn note(of: Of, words: &str) -> String {
              Find what in these files makes the difference, follow the C there, and change \
              nothing else."
         ),
+        Of::TestProgram if says_another_run_differs(detail_of(words)) => format!(
+            "This test program was accepted once. Run again with nothing changed, linked with \
+             the unit's own C, it did not do the same. The judge said:\n{plain}\nTake out, or \
+             make the same on every run, everything it prints or leaves in a file that can \
+             change from run to run (not only what is shown): an address, memory nobody set, \
+             the time, a random name. Keep the rest."
+        ),
         Of::TestProgram => format!(
             "This test program was accepted once. Run many times with nothing changed, linked \
              with the unit's own C, it did not give the same result on every run. The judge \
@@ -579,6 +591,17 @@ mod tests {
         assert!(
             note.contains("plain: \"made=1\" with the memory checker: \"made=0\"")
                 && note.contains("the sizes of contexts"),
+            "{note}"
+        );
+        // What a piece without threads varies by is no thread's timing.
+        let printed = format!(
+            "determinism: run 2 {} (lens 9 vs 9)",
+            harness_core::verdict::ANOTHER_RUN_PRINTS_OTHERWISE
+        );
+        assert_eq!(note_by(&printed), attempts::NOTE_BY_VARIES);
+        let note = super::note(Of::TestProgram, &printed);
+        assert!(
+            note.contains("an address") && !note.contains("threads"),
             "{note}"
         );
         for of in [Of::Rust, Of::TestProgram] {

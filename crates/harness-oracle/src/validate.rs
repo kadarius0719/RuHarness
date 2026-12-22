@@ -36,7 +36,9 @@ use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::ruled_out::{self, Standing};
 use harness_core::timings::{RunTimes, Stopwatch};
-use harness_core::verdict::{Check, ANOTHER_RUN_PRINTS_OTHERWISE, O0_PRINTS_OTHERWISE};
+use harness_core::verdict::{
+    Check, ANOTHER_RUN_LEFT_OTHERWISE, ANOTHER_RUN_PRINTS_OTHERWISE, O0_PRINTS_OTHERWISE,
+};
 use harness_core::Unit;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -2519,7 +2521,7 @@ fn left_determinism(lefts: &[Left]) -> Option<Check> {
     Some(fail(
         "determinism",
         format!(
-            "run {} left other files than run 1: {} — what the test program leaves depends on \
+            "run {} {ANOTHER_RUN_LEFT_OTHERWISE}: {} — what the test program leaves depends on \
              the time, addresses or other run state",
             i + 1,
             left::two_run_differences(first, other).join("; ")

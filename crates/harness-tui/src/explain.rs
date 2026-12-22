@@ -731,10 +731,8 @@ fn open_question_lines(app: &App, u: &UnitView) -> Vec<String> {
         .map(|w| {
             let by_hand = w.record.provider_kind == harness_core::attempts::EXTERNAL_KIND;
             let chats = w.record.requester.is_some();
-            // The command does not say whether the try was asked for with
-            // `--promote`, and that is part of its question.
             let again = format!(
-                "`{}` in a terminal (with `--promote` as well, if it was asked with that)",
+                "`{}` in a terminal",
                 w.goes_on_with(app.config.tool.as_deref())
             );
             match w.response_path().filter(|_| by_hand) {

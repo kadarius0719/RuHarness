@@ -1759,6 +1759,15 @@ return 0;\n}\n";
                 && !said.contains("does not reproduce"),
             "{said}"
         );
+        // A piece without threads: its check has other words for the same.
+        let printed = "run 2 printed something else than run 1 (lens 9 vs 9, first diff at byte 3)";
+        let judge = FakeJudge::with(vec![failing_at(Some("determinism"), printed)]);
+        let err = run_with(&fx, &external, &judge, 1).unwrap_err();
+        assert!(
+            matches!(&err, Error::Varies { words, .. }
+                if *words == format!("determinism: {printed}")),
+            "{err}"
+        );
         assert_eq!(snapshot(&fx.unit_dir()), before, "nothing was rewritten");
 
         let from = first.record.id.as_str();

@@ -598,7 +598,7 @@ fn why_not(
             .map(measured_first);
         }
         let varies = (record.checks.iter())
-            .any(|c| !c.passed && crate::verdict::says_test_varies(&c.detail));
+            .any(|c| !c.passed && crate::verdict::says_test_changes_from_run_to_run(&c.detail));
         // A check that did not pass says nothing of other files than its own:
         // of those in place now, the measure is made first, which asks no
         // model. One made with the memory checker says nothing of what other

@@ -3009,8 +3009,7 @@ fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
         said[0].contains("the piece goes on without it. Its answer goes in ")
             && said[0].contains("/units/u-cache/driver-traces/0badf00d.response.json: write it")
             && said[0].contains("then run `harness gen-driver u-cache --provider ")
-            && said[0]
-                .contains("` in a terminal (with `--promote` as well, if it was asked with that)")
+            && said[0].contains("` in a terminal. ")
             && said[0].ends_with("Or Drop the waiting try, on this piece's menu."),
         "{said:#?}"
     );

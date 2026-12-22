@@ -181,9 +181,15 @@ fn edit_json(path: &Path, change: impl Fn(&mut serde_json::Value)) {
 
 /// A project with the test program of `u-work` accepted.
 fn with_a_test_program(tag: &str) -> TempDir {
+    with_a_test_program_of(tag, WORK_C)
+}
+
+/// The same with `c` as the piece's C.
+fn with_a_test_program_of(tag: &str, c: &str) -> TempDir {
     let tmp = TempDir::new(tag);
     let root = tmp.path();
     lay_out(root);
+    common::write(&root.join("src/work.c"), c);
     ok(root, &["--adopt", "scan", "--target", "."]);
     ok(root, &["plan", "--target", "."]);
     let r = ask(root, &["gen-driver", "u-work"]);
@@ -713,6 +719,50 @@ fn what_cannot_be_read_of_earlier_findings_is_said() {
     let said = ok(root, &measure);
     assert_eq!(said.matches(lost).count(), 1, "{said}");
     assert!(!ok(root, &measure).contains(lost));
+}
+
+/// The same piece without a thread: its test program is run a few times, not
+/// many, and its check says what it found in other words.
+const PLAIN_C: &str = "#include \"work.h\"\nstatic int last;\n\
+int work_sum(int n) {\n  int sum = n * 3 + 1;\n  last = n;\n\
+  for (int i = 0; i < 5; i++) sum += (n + i) * (i + 2);\n\
+  if (n > 3) sum -= 7;\n  return sum;\n}\n\
+int work_seen(void) { return last; }\n";
+
+/// What varies is known of a piece without threads too: a test program that
+/// prints an address is on the list, and the edit that brings it back brings
+/// that back.
+#[test]
+fn what_varies_without_a_thread_is_known_for_good_too() {
+    let tmp = with_a_test_program_of("cli-no-threads-undone", PLAIN_C);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let driver = unit.join("driver.c");
+    let measure = || {
+        harness(
+            root,
+            &["gen-driver", "u-work", "--measure-again", "--target", "."],
+        )
+    };
+    let varying = STEADY_DRIVER.replace(
+        "return 0;",
+        "printf(\"at %lu\\n\", (unsigned long)&seen);\n  return 0;",
+    );
+    std::fs::write(&driver, &varying).unwrap();
+    let r = measure();
+    assert_eq!(r.code, 10, "{}", r.said);
+    let list = found(&unit);
+    assert!(
+        list.len() == 1 && list[0].contains("\"run 2 printed something else than run 1"),
+        "{list:?}\n{}",
+        r.said
+    );
+    std::fs::write(&driver, STEADY_DRIVER).unwrap();
+    let r = measure();
+    assert_eq!(r.code, 0, "{}", r.said);
+    std::fs::write(&driver, &varying).unwrap();
+    known_to_vary(root);
+    assert_eq!(found(&unit), list);
 }
 
 /// A text a model hands back is held to the same list, whether it is the one

@@ -2697,10 +2697,12 @@ malformed line is an error that names the file and the line, and the piece's tes
 not count until the file is put back. `migrate`, `gen-driver` and a `verify` that would go by it stop
 with that error and `Put that file back as it was (git)`, the first two before a model is asked.
 
-Such a finding is recognised by its words (`harness_core::verdict::says_test_varies`), and today
-only the check of a piece whose test may run threads uses them. For every other piece the same fault
-reads `run 2 printed something else than run 1 …`: the check does not pass, and nothing is added to
-the list.
+Such a finding is recognised by its words
+(`harness_core::verdict::says_test_changes_from_run_to_run`): those of a piece whose test may run
+threads (`the test program does not give the same result on every run with the C itself: …`), and
+those of every other piece, `run 2 printed something else than run 1 …` and `run 2 left other files
+than run 1: …`. `the -O0 build prints something else than -O2` is not one: that is a difference
+between two builds, and each of them may do the same on every run.
 
 The judge finds the same fault while it judges Rust. When every piece the test program was linked with
 there was C (`dependencies` of the verdict's `inputs` holds no `rust`), it ran as it does in its own
@@ -3302,7 +3304,7 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
     here: in a repair of the same try, in a new sample, in a steer attempt. An entry without it is
     an older one, found by its `response_hash`.
   - **What an entry is tied to.** `inputs`: the digest of the C, the test program, the toolchain
-    (its entries name the memory checker's switches) and the linked pieces
+    (its entries name the memory checker's switches) and the linked pieces, in any order
     (`harness_core::verdict::judged_by`, which `Verdict::keeping_what_varied` compares too);
     `features`: the features' digest; `beside`: the rest of the program's C, or the planted bugs
     the person ruled out. Each is absent when empty. They do not depend on how far a check got,
@@ -3313,7 +3315,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   - **`turns` holds while `inputs` are the same**, whatever the judge says that day: the turn
     stays failed, for a resumed, a new and a verified sample. With another compiler, another
     switch or another linked piece the turn is judged anew, and can pass; the entry stays, for the
-    inputs it is of. Other features change nothing: they have no part in whether a result varies
+    inputs it is of. (That speaks of the Rust. What was found of a test program is in
+    `found-to-vary.jsonl` as well, and holds for good, under any compiler.) Other features change nothing: they have no part in whether a result varies
     (they, and `beside`, are for the words of a `seen` entry). A turn recorded green that an entry
     holds is `Error::Varies`; one recorded red reproduces, and `migrate` and `gen-driver` then say
     in one line that this reply is not judged again, and what asks for something new (`--from=<id>

@@ -15,7 +15,8 @@ use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::memory_checker::{Switches, COMPARED_ENTRY};
 use crate::verdict::{
-    says_only_cut_off, says_test_varies, Check, Verdict, SANITIZERS_CHECK, SANITIZERS_RUST_CHECK,
+    says_only_cut_off, says_test_changes_from_run_to_run, Check, Verdict, SANITIZERS_CHECK,
+    SANITIZERS_RUST_CHECK,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -89,7 +90,8 @@ impl Finding {
         dependencies: &[Dependency],
         checked_under: impl Fn() -> String,
     ) -> Option<Finding> {
-        let check = (checks.iter()).find(|c| !c.passed && says_test_varies(&c.detail))?;
+        let check =
+            (checks.iter()).find(|c| !c.passed && says_test_changes_from_run_to_run(&c.detail))?;
         Some(Finding {
             unit_source: unit_source.clone(),
             driver: driver.clone(),

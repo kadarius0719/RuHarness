@@ -109,8 +109,9 @@ use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
 use harness_core::verdict::{
-    judged_by, says_checked_differs, says_it_varies, says_test_prints_otherwise, says_test_varies,
-    TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS,
+    judged_by, says_another_run_differs, says_checked_differs, says_it_varies,
+    says_test_prints_otherwise, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS,
+    TIMED_OUT_SOME_ENDS,
 };
 use std::path::{Path, PathBuf};
 
@@ -3070,6 +3071,17 @@ impl Run<'_> {
             (of_the_test, only_cut_off, format!("{check}: {words}"))
         });
         let varies = said.is_some();
+        // A test program accepted once that does otherwise from run to run,
+        // in the words of a piece without threads.
+        if was_green {
+            let differs = failed_check_that(&failure.evidence, says_another_run_differs);
+            if let Some((check, words)) = differs {
+                return Err(Error::Varies {
+                    attempt: record.id.clone(),
+                    words: format!("{check}: {words}"),
+                });
+            }
+        }
         if let Some((of_the_test, only_cut_off, said)) = said {
             if self.job.stage.texts().stage.is_none() && of_the_test {
                 // How each is followed up, with the commands, is the caller's

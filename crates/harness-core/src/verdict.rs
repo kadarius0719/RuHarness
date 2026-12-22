@@ -130,6 +130,10 @@ pub fn says_only_cut_off(detail: &str) -> bool {
 /// printed follow.
 pub const ANOTHER_RUN_PRINTS_OTHERWISE: &str = "printed something else than run 1";
 
+/// The same when a later run left other files in its own folder. The
+/// oracle's `validate_driver` writes it; which files differ follows.
+pub const ANOTHER_RUN_LEFT_OTHERWISE: &str = "left other files than run 1";
+
 /// How a failed `opt-levels` check's detail begins when the test program
 /// prints otherwise built at `-O0`. The lines the two builds printed follow.
 pub const O0_PRINTS_OTHERWISE: &str = "the -O0 build prints something else than -O2";
@@ -160,15 +164,33 @@ pub fn before_printed_lines(detail: &str) -> &str {
     &detail[..cut]
 }
 
-/// Whether a check's `detail` says that the test program printed otherwise
-/// on another run or in another build of it, and shows the lines.
+/// Whether a check's `detail` says that the test program did otherwise on
+/// another run or in another build of it, and shows what.
 pub fn says_test_prints_otherwise(detail: &str) -> bool {
-    detail.starts_with(O0_PRINTS_OTHERWISE)
-        || detail
-            .strip_prefix("run ")
-            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
-            .and_then(|rest| rest.strip_prefix(' '))
-            .is_some_and(|rest| rest.starts_with(ANOTHER_RUN_PRINTS_OTHERWISE))
+    detail.starts_with(O0_PRINTS_OTHERWISE) || says_another_run_differs(detail)
+}
+
+/// Whether a check's `detail` says that a later run of the same test program
+/// printed otherwise, or left other files, than the first
+/// ([`ANOTHER_RUN_PRINTS_OTHERWISE`], [`ANOTHER_RUN_LEFT_OTHERWISE`]): what
+/// the check of a test program that runs no threads says of one that varies.
+pub fn says_another_run_differs(detail: &str) -> bool {
+    detail
+        .strip_prefix("run ")
+        .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+        .and_then(|rest| rest.strip_prefix(' '))
+        .is_some_and(|rest| {
+            rest.starts_with(ANOTHER_RUN_PRINTS_OTHERWISE)
+                || rest.starts_with(ANOTHER_RUN_LEFT_OTHERWISE)
+        })
+}
+
+/// Whether the `detail` of a test program's own check says that it does not
+/// do the same on every run of one build, in the words for a piece that runs
+/// threads ([`says_test_varies`]) or in those for every other
+/// ([`says_another_run_differs`]).
+pub fn says_test_changes_from_run_to_run(detail: &str) -> bool {
+    says_test_varies(detail) || says_another_run_differs(detail)
 }
 
 /// Whether a check's `detail` says a result that is not the same on every
@@ -294,16 +316,21 @@ pub struct VerdictInputs {
 
 /// Digest of what a result rests on beside the Rust (or the test program)
 /// that was judged: the piece's C, its test program, the tools (which name
-/// the memory checker's switches) and the linked pieces, as they are
-/// recorded. While it is the same, a result once seen to vary is not undone
+/// the memory checker's switches) and the linked pieces, in any order. While it is the same, a result once seen to vary is not undone
 /// by another check. The one place that names the four.
 pub fn judged_by(
     (unit_source, driver): (&str, &str),
     toolchain: &[String],
     dependencies: &[crate::deps::Dependency],
 ) -> String {
+    // The program linked from the same pieces is the same in any order.
+    let mut pieces: Vec<&crate::deps::Dependency> = dependencies.iter().collect();
+    pieces.sort_by_key(|d| {
+        let rust = d.kind == crate::deps::DependencyKind::Rust;
+        (&d.unit, rust, &d.digest)
+    });
     // Strings and lists of strings: nothing here can fail to serialize.
-    let inputs = serde_json::to_vec(&(unit_source, driver, toolchain, dependencies));
+    let inputs = serde_json::to_vec(&(unit_source, driver, toolchain, pieces));
     crate::hash::bytes_hash(&inputs.unwrap_or_default())
 }
 
@@ -556,6 +583,28 @@ mod varying_tests {
         )
     }
 
+    /// A plan may list the same linked pieces in another order: the program
+    /// is the same, and so is what was seen of it.
+    #[test]
+    fn what_a_result_rests_on_does_not_depend_on_the_order_of_the_pieces() {
+        use crate::deps::{Dependency, DependencyKind};
+        let piece = |unit: &str, kind| Dependency {
+            unit: unit.into(),
+            kind,
+            digest: format!("blake3:{unit}"),
+        };
+        let (a, b) = (
+            piece("u-a", DependencyKind::Rust),
+            piece("u-b", DependencyKind::C),
+        );
+        let of = |pieces: &[Dependency]| judged_by(("c", "d"), &["cc".into()], pieces);
+        assert_eq!(of(&[a.clone(), b.clone()]), of(&[b.clone(), a.clone()]));
+        assert_ne!(
+            of(&[a.clone(), b]),
+            of(&[a, piece("u-b", DependencyKind::Rust)])
+        );
+    }
+
     /// A result that varied once stays red on the same files, in the same
     /// words however often it is checked, and is cleared by what could have
     /// mended it: another Rust, another test program.
@@ -650,8 +699,16 @@ mod varying_tests {
         assert!(says_test_prints_otherwise(&format!(
             "{O0_PRINTS_OTHERWISE} (lens 1 vs 1)"
         )));
-        assert!(says_test_prints_otherwise(&format!(
-            "run 3 {ANOTHER_RUN_PRINTS_OTHERWISE} (lens 1 vs 1)"
+        assert!(!says_test_changes_from_run_to_run(&format!(
+            "{O0_PRINTS_OTHERWISE} (lens 1 vs 1)"
+        )));
+        for run in [ANOTHER_RUN_PRINTS_OTHERWISE, ANOTHER_RUN_LEFT_OTHERWISE] {
+            let words = format!("run 3 {run} (lens 1 vs 1)");
+            assert!(says_test_prints_otherwise(&words) && !says_test_varies(&words));
+            assert!(says_test_changes_from_run_to_run(&words), "{words}");
+        }
+        assert!(says_test_changes_from_run_to_run(&format!(
+            "{TEST_VARIES_LEAD_IN}1 of 20 runs"
         )));
         for other in [
             "run 3 failed: timed out after 5s",
