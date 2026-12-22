@@ -179,11 +179,50 @@ pub struct Check {
     /// Why its check does not count, and what to do: there exactly when
     /// `state` is [`TestProgramState::OutOfDate`].
     pub out_of_date: Option<Leaning>,
-    /// Its check counts, and says that its strength could not be measured,
-    /// and why ([`crate::driver::MutationStats::could_not_be_measured`]): a
-    /// fault of the harness that another measure would only meet again, so
-    /// none is asked for.
-    pub unmeasured: Option<String>,
+    /// Its check counts, and how strong it is could not be measured, or not
+    /// for all of the piece's code: a fault of the harness that another
+    /// measure would only meet again, so none is asked for.
+    pub unmeasured: Option<Unmeasured>,
+}
+
+/// What the measure of a test program whose check counts says nothing of.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Unmeasured {
+    /// Why, in a sentence.
+    pub why: String,
+    /// The command that tries again, for once the harness can.
+    pub way_out: String,
+    /// The rest of the piece's code was measured: only what a header it
+    /// left out holds was not
+    /// ([`crate::driver::MutationStats::headers_left_out`]). Else nothing
+    /// was ([`crate::driver::MutationStats::could_not_be_measured`]).
+    pub in_part: bool,
+}
+
+impl Unmeasured {
+    /// Of `record`'s, a check of `unit`'s test program that counts.
+    fn of(record: &DriverValidation, unit: &str, tool: Option<&str>) -> Option<Unmeasured> {
+        let stats = record.mutation.as_ref()?;
+        let (why, in_part) = match &stats.could_not_be_measured {
+            Some(why) => (why.clone(), false),
+            None if stats.headers_left_out.is_empty() => return None,
+            None => (crate::driver::left_out_words(&stats.headers_left_out), true),
+        };
+        let again = format!("gen-driver {unit} --measure-again");
+        Some(Unmeasured {
+            why,
+            way_out: format!(
+                "`{}` tries again",
+                crate::runtime_view::command_line(&again, tool)
+            ),
+            in_part,
+        })
+    }
+
+    /// Why and what to do, in one sentence.
+    pub fn words(&self) -> String {
+        format!("{}; {}", self.why, self.way_out)
+    }
 }
 
 /// The test program of `unit` as `now` finds it, by its recorded check
@@ -214,9 +253,7 @@ pub fn check(
     }
     match why_not(ledger, unit, now, record, recorded, tool) {
         None => Check {
-            unmeasured: record
-                .and_then(|r| r.mutation.as_ref())
-                .and_then(|m| m.could_not_be_measured.clone()),
+            unmeasured: record.and_then(|r| Unmeasured::of(r, &unit.id, tool)),
             ..of(TestProgramState::Ready)
         },
         why => Check {
@@ -243,6 +280,23 @@ pub fn check_now(
         record.as_ref(),
         ctx.tool.as_deref(),
     ))
+}
+
+/// Whether a measure that could not plant one bug may take the place of what
+/// is recorded of `unit`'s test program ([`crate::driver::not_measurable`]).
+/// Only for a piece that is in Rust and whose record does not count
+/// (`check`, [`check_now`]), and never over a measure that did not pass, nor
+/// over one that planted bugs: those say more than it does. A piece still C
+/// stays C, as one whose test program is not made yet.
+pub fn may_be_settled(ledger: &Ledger, unit: &Unit, check: &Check) -> bool {
+    let says_nothing = |path: std::path::PathBuf| {
+        DriverValidation::load(&path)
+            .map_or(true, |v| v.green && v.mutation.is_none_or(|m| m.sites == 0))
+    };
+    crate::allowed::in_rust(unit)
+        && check.out_of_date.is_some()
+        && says_nothing(ledger.driver_validation_path(&unit.id))
+        && says_nothing(ledger.driver_measure_path(&unit.id))
 }
 
 /// Why the recorded check of a generated test program does not count, `None`
@@ -311,6 +365,18 @@ fn why_not(
             crate::ruled_out::way_out(&cmd, not_passed_since),
             not_passed_since,
         );
+    }
+    // Settled while the piece was in Rust; C again, its next Rust would be
+    // accepted by a test program nobody measured.
+    if let Some(u) = Unmeasured::of(record, id, tool) {
+        if !u.in_part && !crate::allowed::in_rust(unit) {
+            return Some(Leaning {
+                why: u.why,
+                way_out: u.way_out,
+                not_passed_since: false,
+                of_other_inputs: false,
+            });
+        }
     }
     crate::ruled_out::leaning(ledger, unit, &now.in_headers, record, &of_today, tool)
 }
@@ -494,10 +560,62 @@ mod tests {
         fault.mutation = Some(stats);
         let c = check(&ledger, &unit, &now, Some(&fault), None);
         assert_eq!(c.state, TestProgramState::Ready);
+        let words = |c: &Check| c.unmeasured.as_ref().map(Unmeasured::words);
+        let again = "`harness gen-driver u --measure-again` tries again";
         assert_eq!(
-            c.unmeasured.as_deref(),
-            Some("the harness could not read a.c")
+            words(&c),
+            Some(format!("the harness could not read a.c; {again}"))
         );
+        // Of a piece that is C again it does not count: nobody measured the
+        // test program its next Rust would be accepted by.
+        let mut still_c = unit.clone();
+        still_c.status = crate::UnitStatus::Pending;
+        let c = check(&ledger, &still_c, &now, Some(&fault), None);
+        assert_eq!(
+            c.out_of_date.map(|l| l.words()),
+            Some(format!("the harness could not read a.c; {again}"))
+        );
+        // Only a header was left out: said too, of a check that counts.
+        let mut part = good.clone();
+        part.mutation.as_mut().unwrap().headers_left_out = vec![crate::driver::HeaderLeftOut {
+            file: "a.h".into(),
+            why: "why".into(),
+        }];
+        for unit in [&unit, &still_c] {
+            let c = check(&ledger, unit, &now, Some(&part), None);
+            assert_eq!(c.state, TestProgramState::Ready);
+            assert!(c.unmeasured.as_ref().unwrap().in_part);
+            assert_eq!(
+                words(&c),
+                Some(format!(
+                    "no bug was planted in its code in a.h (why), so nothing is known of how \
+                     well that code is tested; {again}"
+                ))
+            );
+        }
+        // What may take the place of a record: only of a piece in Rust, whose
+        // record does not count, planted nothing and was not red.
+        let settled = |unit: &Unit, record: &DriverValidation, measure: &DriverValidation| {
+            record.store(&path).expect("stored");
+            (measure.store(&ledger.driver_measure_path("u"))).expect("stored");
+            may_be_settled(
+                &ledger,
+                unit,
+                &check(&ledger, unit, &now, Some(record), None),
+            )
+        };
+        let mut old = fault.clone();
+        old.inputs.unit_source = "blake3:other".into();
+        let mut red = old.clone();
+        red.green = false;
+        let mut real = old.clone();
+        real.mutation = good.mutation.clone();
+        assert!(settled(&unit, &old, &old));
+        assert!(!settled(&still_c, &old, &old));
+        assert!(!settled(&unit, &fault, &fault), "it counts already");
+        for kept in [&red, &real] {
+            assert!(!settled(&unit, kept, &old) && !settled(&unit, &old, kept));
+        }
         // Measured on today's inputs and red: a measure more helps nothing.
         let mut red = good.clone();
         red.green = false;

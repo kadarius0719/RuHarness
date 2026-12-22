@@ -207,7 +207,7 @@ pub(crate) fn stops_a_check(
     ledger: &Ledger,
     facts: &Facts,
     unit: &Unit,
-) -> Option<String> {
+) -> Option<allowed::Stops> {
     allowed::stops_a_check(
         &ctx.root,
         ledger,

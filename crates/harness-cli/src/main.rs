@@ -2197,8 +2197,8 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         .into());
     }
 
-    if let Some(why) = allow::stops_a_check(&ctx, &ledger, &facts, unit) {
-        bail!(why);
+    if let Some(stops) = allow::stops_a_check(&ctx, &ledger, &facts, unit) {
+        bail!(stops.why);
     }
 
     // The person's features, loaded once for this run (docs/FEATURES-DESIGN.md

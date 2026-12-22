@@ -384,6 +384,47 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
     );
     let after = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
     assert_eq!(after, plan);
+    let r = harness(root, &["verify", "--behind"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stdout
+            .contains("it to handle signals, and looks at none of them.")
+            && !r.stdout.contains("It needs this too"),
+        "{}",
+        r.stdout
+    );
+    // Its C and its Rust read a variable too: that yes is named first, and
+    // the test program beside it, since the yes alone would not do.
+    let facts_path = root.join("migration/facts.jsonl");
+    let lib = root.join("migration/units/u-save/u_save_rs/src/ffi.rs");
+    let stood = [&facts_path, &lib].map(|p| std::fs::read(p).unwrap());
+    let mut facts = harness_core::Facts::load(&facts_path).unwrap();
+    facts.refs.push(harness_core::facts::RefRecord {
+        from: "save".into(),
+        file: "src/save.c".into(),
+        to: "getenv".into(),
+        refkind: "call".into(),
+        resolved: false,
+    });
+    facts.store(&facts_path).unwrap();
+    let rust = std::fs::read_to_string(&lib).unwrap();
+    write(
+        &lib,
+        &format!("{rust}\npub fn set() -> bool {{\n    std::env::var(\"X\").is_ok()\n}}\n"),
+    );
+    let r = harness(root, &["verify", "--behind"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    let said = (r.stdout.lines())
+        .find(|l| l.starts_with("verify: passed over: u-save was not checked"))
+        .unwrap_or_else(|| panic!("{}", r.all()));
+    let (yes, more) = said.split_once(". It needs this too: ").expect(said);
+    assert!(yes.contains("`harness allow u-save environment"), "{said}");
+    assert!(
+        more.contains("its test program is out of date: made before signals were compared"),
+        "{said}"
+    );
+    std::fs::write(&facts_path, &stood[0]).unwrap();
+    std::fs::write(&lib, &stood[1]).unwrap();
     let r = harness(root, &["allow", "u-save", "signals", "--take-back"]);
     assert_eq!(r.code, 0, "{}", r.all());
     let r = harness(root, &["state", "status"]);

@@ -970,6 +970,41 @@ pub struct UnitInfo {
     /// stored verdict's `rust_crate` (what the oracle last judged). Only
     /// then is Re-check offered.
     pub known_code: bool,
+    /// It is done, and how strong its test program is could not be measured
+    /// ([`harness_core::test_program::Unmeasured`], not one measured in
+    /// part): shown as a piece that needs attention wherever pieces are
+    /// listed. It is in Rust all the same, so nothing waits for it: only
+    /// another harness can clear it.
+    pub not_measured: bool,
+}
+
+/// Why a piece [`UnitInfo::not_measured`] is listed as needing attention,
+/// for its state line.
+pub const NOT_MEASURED: &str = "how strong its test program is could not be measured";
+
+/// The same with what to do, for a list of pieces.
+pub const NOT_MEASURED_SHORT: &str =
+    "how strong its test program is could not be measured, by a fault of the harness — a newer \
+     one may: Measure its test program again";
+
+impl UnitInfo {
+    /// Its state's glyph and word, as every list of pieces shows them.
+    pub fn label(&self) -> (&'static str, String) {
+        if self.not_measured {
+            ("⚠", "needs attention".into())
+        } else {
+            (self.state.glyph(), self.state.word())
+        }
+    }
+
+    /// [`Self::label`]'s word where a row is narrow.
+    pub fn short_word(&self) -> String {
+        if self.not_measured {
+            "attention".into()
+        } else {
+            self.state.short_word()
+        }
+    }
 }
 
 /// Non-zero counts of the action states and the migrated share of a subtree.
@@ -1123,6 +1158,9 @@ impl Files {
                 FileState::NotInPlan => r.migratable += 1,
                 FileState::Owned(u) => {
                     r.migratable += 1;
+                    if self.units.get(*u).is_some_and(|i| i.not_measured) {
+                        r.attention += 1;
+                    }
                     match self.units.get(*u).map(|i| &i.state) {
                         Some(UnitState::Failing) => r.failing += 1,
                         Some(UnitState::Attention(_)) => r.attention += 1,
@@ -1451,6 +1489,8 @@ pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
         .iter()
         .zip(unit_states(snapshot))
         .map(|(u, state)| UnitInfo {
+            not_measured: matches!(state, UnitState::Migrated(_) | UnitState::OriginUnknown)
+                && (u.report.test_program_unmeasured.as_ref()).is_some_and(|m| !m.in_part),
             state,
             known_code: known_code(u),
         })
@@ -1597,7 +1637,7 @@ pub fn file_label(files: &Files, state: &FileState) -> (&'static str, String) {
         FileState::NotInPlan => ("○", "not in the plan".into()),
         FileState::NotInTool => (NOT_IN_TOOL, "not part of this tool".into()),
         FileState::Owned(u) => match files.units.get(*u) {
-            Some(info) => (info.state.glyph(), info.state.word()),
+            Some(info) => info.label(),
             None => ("·", "owned".into()),
         },
     }

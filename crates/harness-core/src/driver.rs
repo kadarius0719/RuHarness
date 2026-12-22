@@ -561,15 +561,20 @@ pub fn say_left_out(stats: &mut MutationStats, check: &mut Check, left_out: Vec<
     if left_out.is_empty() {
         return;
     }
-    let said = format!(
-        "; no bug was planted in its code in {}, so nothing is known of how well that code is \
-         tested",
-        left_out_names(&left_out)
-    );
+    let said = format!("; {}", left_out_words(&left_out));
     // Before the list of missed bugs, which some places cut away.
     let at = check.detail.find(MISSED_LEAD).unwrap_or(check.detail.len());
     check.detail.insert_str(at, &said);
     stats.headers_left_out = left_out;
+}
+
+/// What a measure that left out the headers `left_out` says nothing of.
+pub fn left_out_words(left_out: &[HeaderLeftOut]) -> String {
+    format!(
+        "no bug was planted in its code in {}, so nothing is known of how well that code is \
+         tested",
+        left_out_names(left_out)
+    )
 }
 
 /// The words for a unit whose code is all in headers that had to be left

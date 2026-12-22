@@ -929,12 +929,17 @@ impl App {
             items.push(recheck);
         }
         // Its Rust was accepted by a test program whose check does not count
-        // today, and measuring that again is what clears it.
+        // today, and measuring that again is what clears it; or how strong
+        // it is could not be measured, and this harness may do better.
         if self.files.units.get(u).is_some_and(|i| {
-            matches!(
-                i.state,
-                UnitState::Attention(crate::files::Cause::TestProgramCheck { measure: true, .. })
-            )
+            i.not_measured
+                || matches!(
+                    i.state,
+                    UnitState::Attention(crate::files::Cause::TestProgramCheck {
+                        measure: true,
+                        ..
+                    })
+                )
         }) {
             items.push(self.act_item(
                 of(Act::MeasureTestProgram.label()),

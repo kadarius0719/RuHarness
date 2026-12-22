@@ -25,7 +25,7 @@ pub(crate) struct Behind {
     /// ([`UnitReport::needs_a_person`]).
     pub left: Vec<(String, String)>,
     /// Those that ask for nothing and are still named: how strong their test
-    /// program is could not be measured, and why
+    /// program is could not be measured, or not for all their code, and why
     /// ([`UnitReport::test_program_unmeasured`]).
     pub unmeasured: Vec<(String, String)>,
 }
@@ -72,15 +72,16 @@ pub(crate) fn read(target: &TargetArg) -> Result<Behind> {
         let in_rust = harness_core::allowed::in_rust(unit);
         if let Some(why) = report.test_program_unmeasured.as_ref().filter(|_| in_rust) {
             let mut found = found.borrow_mut();
-            found.unmeasured.push((unit.id.clone(), why.clone()));
+            found.unmeasured.push((unit.id.clone(), why.words()));
         }
         if !due && needs.is_empty() {
             return false;
         }
         let mut found = found.borrow_mut();
-        if let Some(why) = allow::stops_a_check(&ctx, ledger, &facts, unit) {
-            let more = beside(&ctx, &facts, unit, report, needs);
-            found.passed_over.push((unit.id.clone(), why + &more));
+        if let Some(stops) = allow::stops_a_check(&ctx, ledger, &facts, unit) {
+            let said = stops.for_its_test_program;
+            let more = beside(&ctx, &facts, unit, report, said, needs);
+            found.passed_over.push((unit.id.clone(), stops.why + &more));
         } else if due {
             found.due.push(Due {
                 unit: unit.id.clone(),
@@ -95,13 +96,16 @@ pub(crate) fn read(target: &TargetArg) -> Result<Behind> {
     Ok(found.into_inner())
 }
 
-/// What a piece passed over waits for beside the yes, so that the yes alone
-/// is not expected to do. `needs`: [`UnitReport::needs_a_person`].
+/// What a piece passed over waits for beside the reason given, so that this
+/// alone is not expected to do. `for_its_test_program`: that reason is its
+/// test program ([`harness_core::allowed::Stops`]). `needs`:
+/// [`UnitReport::needs_a_person`].
 fn beside(
     ctx: &TargetContext,
     facts: &Facts,
     unit: &Unit,
     report: &UnitReport,
+    for_its_test_program: bool,
     mut needs: Vec<String>,
 ) -> String {
     let now = hash::file_set_hash_on_disk(&ctx.root, &facts.include_closure(&unit.files));
@@ -112,7 +116,7 @@ fn beside(
             hint(ctx, "plan")
         );
     }
-    if report.test_program_before_signals {
+    if for_its_test_program && report.test_program_before_signals {
         // That is what the piece is passed over for: said already.
         let said = report.test_program_words();
         needs.retain(|n| Some(n) != said.as_ref());

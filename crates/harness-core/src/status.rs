@@ -252,10 +252,11 @@ pub struct UnitReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_program_leaning: Option<crate::ruled_out::Leaning>,
     /// The check of its test program counts, and its strength could not be
-    /// measured: why, in a sentence ([`crate::test_program::Check`]). Said,
-    /// and nothing is asked for. Omitted for every other piece.
+    /// measured, or not for all of its code: why
+    /// ([`crate::test_program::Unmeasured`]). Said, and nothing is asked
+    /// for. Omitted for every other piece.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_program_unmeasured: Option<String>,
+    pub test_program_unmeasured: Option<crate::test_program::Unmeasured>,
     /// What its C does that its Rust may do only with the person's yes, one
     /// line each ([`crate::allowed::status_lines`]): what waits and the
     /// command that asks, or what was allowed and what the checks do not see
@@ -639,11 +640,11 @@ impl UnitReport {
     }
 
     /// [`Self::test_program_words`], or else why its strength could not be
-    /// measured: what a command that calls the program done still says of
-    /// the piece.
+    /// measured, or not for all of its code: what a command that calls the
+    /// program done still says of the piece.
     pub fn test_program_attention(&self) -> Option<String> {
         self.test_program_words()
-            .or_else(|| self.test_program_unmeasured.clone())
+            .or_else(|| self.test_program_unmeasured.as_ref().map(|u| u.words()))
     }
 
     /// Records that truly disagree, which no re-check alone puts right: what
@@ -809,7 +810,8 @@ impl UnitReport {
             None => desc,
         };
         let desc = match &self.test_program_unmeasured {
-            Some(why) => format!("{desc} test-program=not-measured({why})"),
+            Some(u) if u.in_part => format!("{desc} test-program=measured-in-part({})", u.words()),
+            Some(u) => format!("{desc} test-program=not-measured({})", u.words()),
             None => desc,
         };
         let accepted = matches!(self.status.as_str(), "verified" | "merged");

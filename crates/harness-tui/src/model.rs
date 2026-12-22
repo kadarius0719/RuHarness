@@ -1181,7 +1181,8 @@ fn unit_view(
             unit,
             |c| harness_core::runtime_view::command_line(c, ctx.tool.as_deref()),
             |c| harness_core::runtime_view::command_line(c, ctx.tool.as_deref()),
-        ),
+        )
+        .map(|stops| stops.why),
         waits_for_a_yes: !harness_core::allowed::waiting(facts, unit).is_empty()
             && harness_core::grants::held_whatever_is_allowed(facts, unit).is_none(),
         in_use,

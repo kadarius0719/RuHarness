@@ -407,6 +407,66 @@ fn a_check_that_no_longer_counts_is_measured_again_from_here() {
     code(&mut app, KeyCode::Esc);
 }
 
+/// How strong its test program is could not be measured, by the harness's
+/// fault: every list shows the piece as one that needs attention, its menu
+/// tries again, and nothing waits for it, since the person cannot clear it:
+/// it counts as in Rust and the next step is not about it.
+#[test]
+fn a_piece_that_could_not_be_measured_asks_for_attention_and_holds_nothing_up() {
+    use crate::app::{Act, Mode};
+    let first = app("strength-not-measured");
+    let before = first.next_step();
+    let (stats, _) = harness_core::driver::not_measurable(
+        "the strength of its test program could not be measured: the harness could not read \
+         src/a.c",
+    );
+    let mut app = record_changed(&first, |v| v.mutation = Some(stats));
+    let info = &app.files.units[0];
+    assert!(info.not_measured && info.state.in_rust(), "{info:?}");
+    assert_eq!(app.next_step(), before);
+    let label = ("⚠", "needs attention".to_string());
+    assert_eq!(app.node_label(&Selection::Unit(PIECE.into())), label);
+    let file = app.snapshot.units[0].unit.files[0].clone();
+    assert_eq!(app.node_label(&Selection::File(file)), label);
+    assert_eq!(crate::explain::piece_counts(&app).1, 1);
+
+    app.select(Selection::Project);
+    let screen = text(&render(&mut app, 100, 50));
+    show("the summary, one test program not measured", &screen);
+    let all = words(&screen);
+    assert!(all.contains("Needs attention:"), "{screen}");
+    assert!(
+        all.contains("how strong its test program is could not be measured, by a fault"),
+        "{screen}"
+    );
+    app.select(Selection::Unit(PIECE.into()));
+    let screen = text(&render(&mut app, 100, 30));
+    show("its row and its lines", &screen);
+    assert!(
+        words(&screen).contains("needs attention: how strong its test program is"),
+        "{screen}"
+    );
+    let card = words(&card_at_80(&mut app));
+    assert!(
+        card.contains("How strong its test program is could not be measured: the harness could")
+            && card.contains("Measure its test program again, on its menu, tries once more"),
+        "{card}"
+    );
+
+    // Its menu has the act.
+    app.select(Selection::Unit(PIECE.into()));
+    app.open_menu();
+    let Mode::Menu(menu) = &app.mode else {
+        panic!("{:?}", app.mode);
+    };
+    assert!(
+        (menu.items.iter())
+            .any(|i| i.label.contains(Act::MeasureTestProgram.label()) && i.greyed.is_none()),
+        "{:?}",
+        menu.items
+    );
+}
+
 /// The same for a plan written as version 2, which one that holds a part of
 /// a file too large for one question is: the cockpit reads and offers what
 /// it does for version 1.

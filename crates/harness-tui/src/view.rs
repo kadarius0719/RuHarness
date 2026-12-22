@@ -984,17 +984,14 @@ fn tree_row(app: &App, row: &Row, width: usize) -> Line<'static> {
             .feature(id)
             .map(|f| f.state.short_word().to_string()),
         Selection::Unit(_) | Selection::File(_) => {
-            let state = match sel {
+            let info = match sel {
                 Selection::File(p) => match app.files.file(p).map(|f| &f.state) {
-                    Some(FileState::Owned(u)) => app.files.units.get(*u).map(|i| &i.state),
+                    Some(FileState::Owned(u)) => app.files.units.get(*u),
                     _ => None,
                 },
-                _ => app
-                    .owning_unit(sel)
-                    .and_then(|u| app.files.units.get(u))
-                    .map(|i| &i.state),
+                _ => app.owning_unit(sel).and_then(|u| app.files.units.get(u)),
             };
-            state.map(|s| s.short_word())
+            info.map(files::UnitInfo::short_word)
         }
         _ => None,
     };
@@ -1503,12 +1500,15 @@ fn view_title_forms(app: &App) -> Vec<String> {
 }
 
 fn unit_state<'a>(app: &'a App, unit: &UnitView) -> Option<&'a UnitState> {
+    unit_info(app, unit).map(|i| &i.state)
+}
+
+fn unit_info<'a>(app: &'a App, unit: &UnitView) -> Option<&'a files::UnitInfo> {
     app.snapshot
         .units
         .iter()
         .position(|u| u.unit.id == unit.unit.id)
         .and_then(|i| app.files.units.get(i))
-        .map(|i| &i.state)
 }
 
 /// The lines above a unit's pairs: its state (and cause), its crate's
@@ -1523,21 +1523,22 @@ fn unit_header(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
 fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let state = unit_state(app, unit);
-    if let Some(s) = state {
+    if let Some(info) = unit_info(app, unit) {
+        let (s, (glyph, word)) = (&info.state, info.label());
         let mut spans = vec![
             Span::styled(
-                if s.glyph().is_empty() {
+                if glyph.is_empty() {
                     String::new()
                 } else {
-                    format!("{} ", s.glyph())
+                    format!("{glyph} ")
                 },
-                glyph_style(s.glyph()),
+                glyph_style(glyph),
             ),
             Span::styled(format!("{} ", unit.unit.id), bold()),
             // A piece being written says what is happening, in full here.
             Span::raw(match s {
                 UnitState::Busy(b) => b.lead(),
-                _ => s.word(),
+                _ => word,
             }),
         ];
         // One state per unit: needing attention leads, with its cause; the
@@ -1545,6 +1546,8 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         // finding 7).
         if let UnitState::Attention(cause) = &s {
             spans.push(Span::raw(format!(": {}", cause.lead())));
+        } else if info.not_measured {
+            spans.push(Span::raw(format!(": {}", files::NOT_MEASURED)));
         }
         // A re-check due says which piece it is checked with changed,
         // plainly: nothing is wrong.
@@ -1566,7 +1569,7 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         if width_of(&text) <= width {
             lines.push(Line::from(spans));
         } else {
-            let style = if matches!(s, UnitState::Attention(_)) {
+            let style = if info.not_measured || matches!(s, UnitState::Attention(_)) {
                 attention()
             } else {
                 Style::default()
@@ -2996,8 +2999,8 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
     if !app.snapshot.units.is_empty() {
         let mut counts: Vec<(String, usize)> = Vec::new();
         for info in &app.files.units {
-            let word = info.state.word();
-            let key = format!("{} {word}", info.state.glyph()).trim().to_string();
+            let (glyph, word) = info.label();
+            let key = format!("{glyph} {word}").trim().to_string();
             match counts.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, n)) => *n += 1,
                 None => counts.push((key, 1)),
@@ -3035,19 +3038,20 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
     // No in-pane "Last:" line: the status line holds it (fix pass, item 14).
     // A failing unit, or one that needs attention: one item per unit, a
     // jump to its row in the Units list (its one place in the tree).
-    type UnitPick = fn(&UnitState) -> bool;
+    type UnitPick = fn(&files::UnitInfo) -> bool;
     let unit_groups: [(&str, UnitPick); 2] = [
-        ("Failing", |s| matches!(s, UnitState::Failing)),
-        ("Needs attention", |s| matches!(s, UnitState::Attention(_))),
+        ("Failing", |i| matches!(i.state, UnitState::Failing)),
+        ("Needs attention", |i| {
+            i.not_measured || matches!(i.state, UnitState::Attention(_))
+        }),
     ];
     for (title, pick) in unit_groups {
-        let picked: Vec<(&UnitView, &UnitState)> = app
+        let picked: Vec<(&UnitView, &files::UnitInfo)> = app
             .snapshot
             .units
             .iter()
             .zip(&app.files.units)
-            .filter(|(_, info)| pick(&info.state))
-            .map(|(u, info)| (u, &info.state))
+            .filter(|(_, info)| pick(info))
             .collect();
         if picked.is_empty() {
             continue;
@@ -3058,18 +3062,22 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
         // wait for the same thing: said once, the pieces named briefly (the
         // checker's walk of 2026-12-15 read the same line under each of
         // cmark's 18 pieces). One piece keeps its own line.
-        let elsewhere =
-            |s: &UnitState| matches!(s, UnitState::Attention(files::Cause::MadeElsewhere { .. }));
+        let elsewhere = |i: &files::UnitInfo| {
+            matches!(
+                i.state,
+                UnitState::Attention(files::Cause::MadeElsewhere { .. })
+            )
+        };
         let ids: Vec<String> = picked
             .iter()
             .filter(|(_, s)| elsewhere(s))
             .map(|(u, _)| u.unit.id.clone())
             .collect();
-        let picked: Vec<(&UnitView, &UnitState)> = if ids.len() >= 2 {
+        let picked: Vec<(&UnitView, &files::UnitInfo)> = if ids.len() >= 2 {
             let glyph = picked
                 .iter()
                 .find(|(_, s)| elsewhere(s))
-                .map_or("⚠", |(_, s)| s.glyph());
+                .map_or("⚠", |(_, i)| i.label().0);
             lines.push(Line::from(clipped(
                 vec![
                     Span::raw("  "),
@@ -3091,9 +3099,11 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
         } else {
             picked
         };
-        for (unit, state) in picked {
+        for (unit, info) in picked {
+            let (glyph, _) = info.label();
             // Each item says why and what to do, not its state again.
-            let word = match state {
+            let word = match &info.state {
+                _ if info.not_measured => files::NOT_MEASURED_SHORT.into(),
                 UnitState::Attention(cause) => cause.short().to_string(),
                 _ => "its last check was red — open it, Show the checks".into(),
             };
@@ -3101,7 +3111,7 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
             lines.push(Line::from(clipped(
                 vec![
                     Span::raw("  "),
-                    Span::styled(format!("{} ", state.glyph()), glyph_style(state.glyph())),
+                    Span::styled(format!("{glyph} "), glyph_style(glyph)),
                     Span::raw(unit.unit.id.clone()),
                     Span::styled(format!(" · {}", unit.unit.files.join(", ")), label_role()),
                 ],
@@ -4496,7 +4506,7 @@ fn feature_view(
             .iter()
             .position(|u| u.unit.id == row.unit)
             .and_then(|i| app.files.units.get(i))
-            .map(|i| (i.state.glyph(), i.state.word()))
+            .map(files::UnitInfo::label)
             .unwrap_or(("", String::new()));
         let (result, style) = result_words(row);
         links.push((lines.len(), Selection::Unit(row.unit.clone())));
@@ -4722,14 +4732,12 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
             let mut lines = next_lines(app, &Selection::Units, width);
             for (u, info) in app.snapshot.units.iter().zip(&app.files.units) {
                 links.push((lines.len(), Selection::Unit(u.unit.id.clone())));
+                let (glyph, word) = info.label();
                 lines.push(Line::from(clipped(
                     vec![
-                        Span::styled(
-                            format!("{:<2} ", info.state.glyph()),
-                            glyph_style(info.state.glyph()),
-                        ),
+                        Span::styled(format!("{glyph:<2} "), glyph_style(glyph)),
                         Span::raw(u.unit.id.clone()),
-                        Span::styled(format!("  {}", info.state.word()), label_role()),
+                        Span::styled(format!("  {word}"), label_role()),
                     ],
                     width,
                 )));

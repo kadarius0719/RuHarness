@@ -534,6 +534,50 @@ fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
         ["verify: every piece in Rust is checked on the program as it stands — nothing to do"]
     );
 
+    // A header of its own got no planted bug: its check counts, and what it
+    // says nothing of is said, once, by whoever calls the program done.
+    let record = root.join("migration/units/u-twist/driver-validation.json");
+    let stood = std::fs::read(&record).unwrap();
+    let mut v = harness_core::driver::DriverValidation::load(&record).unwrap();
+    v.mutation.as_mut().unwrap().headers_left_out = vec![harness_core::driver::HeaderLeftOut {
+        file: "src/big.h".into(),
+        why: "the harness could not read it".into(),
+    }];
+    v.store(&record).unwrap();
+    let why = "no bug was planted in its code in src/big.h (the harness could not read it), so \
+               nothing is known of how well that code is tested";
+    let words = format!("{why}; `harness gen-driver u-twist --measure-again` tries again");
+    let both = built.path().join("both-again");
+    let handed = built.path().join("handed-over-again");
+    for (args, said) in [
+        (vec!["run", "--list"], format!("run: u-twist: {words}\n")),
+        (
+            vec!["build", "--to", both.to_str().unwrap()],
+            format!("build: u-twist: {words}\n"),
+        ),
+        (
+            vec!["export", "--name", "demo", "--to", handed.to_str().unwrap()],
+            format!("export: u-twist: {words}\n"),
+        ),
+    ] {
+        let out = ok(&args);
+        assert!(out.contains(&said), "{out}");
+        assert_eq!(out.matches("no bug was planted").count(), 1, "{out}");
+    }
+    let readme = std::fs::read_to_string(handed.join("README.md")).unwrap();
+    assert!(
+        readme.contains(&format!(
+            "/`: how well its test program catches mistakes is known only in part: {why}\n"
+        )),
+        "{readme}"
+    );
+    let line = status_line(root, "u-twist");
+    assert!(
+        line.contains(&format!("test-program=measured-in-part({words})")),
+        "{line}"
+    );
+    std::fs::write(&record, stood).unwrap();
+
     // Its Rust edited, or its test program gone: for a person to put right,
     // said the same everywhere.
     let rust = std::fs::read_to_string(&lib).unwrap();

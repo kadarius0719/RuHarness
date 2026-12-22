@@ -2169,14 +2169,22 @@ header alone) is left out the same way, its `why` starting `the harness could no
 `.c` file it cannot read still stops the measure. Only a piece left with no place at all stops
 it for its headers, with a harness error; the check before a model is asked tries the same
 copies (`places_for_bugs`) and says it first, so no model is paid
-(`TestLink::CannotBeMeasured`). A test program **already in use** is measured again all the same
-(`measure_again`: `--measure-again`, `--rule-out`, `--take-back`): its other checks are made,
-its `mutation` check passes with those words as its detail, and
-`mutation.could_not_be_measured` holds them (additive, omitted otherwise). Such a record counts
-and asks for no other measure: `state status` shows `test-program=not-measured(<why>)` (the
-report's `test_program_unmeasured`, omitted when absent), `run`, `build` and `export` name the
-piece with those words, and `run` and `verify --behind` end as if nothing were due. It can be
-measured again once the harness is mended. Every measure says that headers were looked in:
+(`TestLink::CannotBeMeasured`). A test program measured again (`measure_again`:
+`--measure-again`, `--rule-out`, `--take-back`) meets the same fault. It is recorded only where
+that hides nothing (`harness_core::test_program::may_be_settled`): the piece is in Rust, its
+record does not count today, and neither that record nor the newest measure
+(`driver-measure.json`) is red or planted a bug. Then its other checks are made, its `mutation`
+check passes with those words as its detail, and `mutation.could_not_be_measured` holds them
+(additive, omitted otherwise). In every other case the command stops with the harness error and
+both files stay as they are; a piece still C is refused before anything runs, in the words
+`--promote` refuses it with. Such a record counts and asks for no other measure while the piece
+is in Rust (of a piece that is C again it does not count, so `migrate` refuses it): `state
+status` shows `test-program=not-measured(<why>; <the command that tries again>)`, `run`, `build`
+and `export` name the piece with those words, and `run` and `verify --behind` end as if nothing
+were due. The cockpit lists the piece as one that needs attention, and nothing waits for it. A
+check that counts and left a header out (`headers_left_out`) is said in the same places, as
+`test-program=measured-in-part(…)`, and not listed. Both are the report's
+`test_program_unmeasured`: `{"why":…,"way_out":…,"in_part":false}`, omitted when absent. Every measure says that headers were looked in:
 `mutation.headers_read: true` (additive; until 2026-12-22 written only when no place was found).
 **Drawing on in a function** (2026-12-19): a unit symbol the main draw left with ≥ 2
 counted and no kill (`harness_core::driver::uncaught_functions`) is drawn on in its own

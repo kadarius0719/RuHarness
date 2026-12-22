@@ -753,14 +753,13 @@ fn a_record_that_planted_nothing_in_c_with_code_stops_counting() {
     assert!(!status_line(&t).contains("test-program="));
 }
 
-/// All of a piece's code in a header no copy can be made of, and an old
-/// record that planted nothing: measuring again settles it. The record says
-/// that its strength could not be measured, and why; nothing asks for one
-/// more measure, and a run ends and names the piece.
-#[test]
-fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
-    let t = case("not-measurable");
+/// The case with all of `u-lib`'s code in a header, scanned and planned. A
+/// copy of that header compiles until a file `flag` is there: what the
+/// harness can measure changes, and the C does not.
+fn code_in_a_header(tag: &str) -> (common::Scratch, std::path::PathBuf) {
+    let t = case(tag);
     let target = t.to_str().unwrap().to_string();
+    let flag = t.canonicalize().unwrap().join("flag");
     let src = t.join("test_case/src");
     let was = std::fs::read_to_string(src.join("lib.c")).unwrap();
     let code = was
@@ -771,7 +770,11 @@ fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
     std::fs::create_dir_all(src.join("deep")).unwrap();
     std::fs::write(
         src.join("deep/code.h"),
-        format!("#if !__has_include(\"notes.txt\")\n#error no notes\n#endif\n{code}"),
+        format!(
+            "#if __has_include(\"{}\") && !__has_include(\"notes.txt\")\n#error no notes\n\
+             #endif\n{code}",
+            flag.display()
+        ),
     )
     .unwrap();
     std::fs::write(src.join("deep/notes.txt"), "").unwrap();
@@ -788,6 +791,37 @@ fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
         let r = harness(&[command, "--target", &target]);
         assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     }
+    (t, flag)
+}
+
+/// Why no bug can be planted in [`code_in_a_header`] once its flag is there.
+const FAULT: &str = "the strength of its test program could not be measured: the only code of the \
+                     piece a bug can be planted in is in test_case/src/deep/code.h (a copy of \
+                     test_case/src/lib.c with the files it includes does not compile (no \
+                     notes)), where the harness could not plant one; this is a fault of the \
+                     harness, not of the test program";
+
+/// The record of `u-lib` made one that planted nothing, of other C than the
+/// piece has now: it does not count, and says nothing.
+fn planted_nothing(t: &Path) {
+    let record = t.join("migration/units/u-lib/driver-validation.json");
+    let mut v = DriverValidation::load(&record).unwrap();
+    v.mutation = Some(harness_core::driver::MutationStats::default());
+    v.inputs.unit_source = "blake3:other".into();
+    v.store(&record).unwrap();
+}
+
+/// All of a piece's code in a header no copy can be made of, and an old
+/// record that planted nothing: measuring again settles it. The record says
+/// that its strength could not be measured, and why; nothing asks for one
+/// more measure, a run ends and names the piece, and how to try again is
+/// said.
+#[test]
+fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
+    let (t, flag) = code_in_a_header("not-measurable");
+    let target = t.to_str().unwrap().to_string();
+    std::fs::write(flag, "").unwrap();
+    planted_nothing(&t);
     let line = status_line(&t);
     assert!(
         line.contains("measure it again: `harness gen-driver u-lib --measure-again"),
@@ -795,20 +829,17 @@ fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
     );
     let r = measure_again(&t);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
-    let words = "the strength of its test program could not be measured: the only code of the \
-                 piece a bug can be planted in is in test_case/src/deep/code.h (a copy of \
-                 test_case/src/lib.c with the files it includes does not compile (no notes)), \
-                 where the harness could not plant one; this is a fault of the harness, not of \
-                 the test program";
     assert!(
-        r.stdout.contains(&format!("gen-driver: u-lib: {words}\n")),
+        r.stdout.contains(&format!("gen-driver: u-lib: {FAULT}\n")),
         "{}",
         r.stdout
     );
+    let words = format!(
+        "{FAULT}; `harness gen-driver u-lib --measure-again --target {target}` tries again"
+    );
     let line = status_line(&t);
     assert!(
-        line.contains(&format!(" test-program=not-measured({words})"))
-            && !line.contains("--measure-again"),
+        line.contains(&format!(" test-program=not-measured({words})")),
         "{line}"
     );
 
@@ -829,10 +860,92 @@ fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
     let r = harness(&["run", "--target", &target]);
     assert!(
         r.stdout.starts_with(&format!(
-            "run: every piece is in Rust and accepted — nothing to move\nrun: u-lib: {words}\n"
+            "run: every piece is in Rust and accepted — nothing to move\nrun: u-lib: \
+             {words}\n"
         )),
         "{}\n{}",
         r.stdout,
+        r.stderr
+    );
+}
+
+/// The same fault never takes the place of what says more, and never lets a
+/// piece that is still C move: a measure of planted bugs, a red measure and
+/// the record of a piece in C stay byte for byte, and the command stops.
+#[test]
+fn a_fault_of_the_harness_never_replaces_a_measure() {
+    let (t, flag) = code_in_a_header("fault");
+    let target = t.to_str().unwrap().to_string();
+    let unit = t.join("migration/units/u-lib");
+    let (record, newest) = (
+        unit.join("driver-validation.json"),
+        unit.join("driver-measure.json"),
+    );
+    let read = |p: &Path| std::fs::read(p).ok();
+    let stops = |words: &str| {
+        let before = (read(&record), read(&newest));
+        let r = measure_again(&t);
+        assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+        assert!(r.stderr.contains(words), "{}", r.stderr);
+        assert!((read(&record), read(&newest)) == before, "{words}");
+    };
+    let kept = format!("{FAULT}; what is recorded of the test program of `u-lib` stays as it is");
+
+    // Measured well, then no copy can be made any more (another compiler
+    // could do that too): the good record stays, and counts.
+    let r = measure_again(&t);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let good = DriverValidation::load(&record).unwrap();
+    assert!(good.mutation.as_ref().unwrap().killed > 0);
+    assert!(!status_line(&t).contains("test-program="));
+    std::fs::write(&flag, "").unwrap();
+    stops(&kept);
+    assert!(!status_line(&t).contains("test-program="));
+
+    // Its newest measure was red: that stays too.
+    planted_nothing(&t);
+    let mut red = good.clone();
+    red.green = false;
+    red.store(&newest).unwrap();
+    stops(&kept);
+
+    // Still C: refused as a new test program is, in the same words, and no
+    // Rust is made for it.
+    let nothing = DriverValidation::load(&record).unwrap();
+    nothing.store(&newest).unwrap();
+    let plan = t.join("migration/plan.toml");
+    let text = std::fs::read_to_string(&plan).unwrap();
+    assert_eq!(text.matches("status = \"verified\"").count(), 1);
+    std::fs::write(
+        &plan,
+        text.replace("status = \"verified\"", "status = \"pending\""),
+    )
+    .unwrap();
+    let still_c = format!(
+        "`u-lib` cannot be tested yet: {FAULT}, and the piece can stay C until it is mended"
+    );
+    stops(&still_c);
+    let ask = |args: &[&str]| {
+        let mut all = args.to_vec();
+        all.extend([
+            "--target",
+            &target,
+            "--provider",
+            "external",
+            "--model",
+            "m",
+        ]);
+        harness(&all)
+    };
+    let r = ask(&["gen-driver", "u-lib", "--promote"]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(r.stderr.contains(&still_c), "{}", r.stderr);
+    let r = ask(&["migrate", "u-lib"]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr
+            .contains("it was checked on other C than the piece has now"),
+        "{}",
         r.stderr
     );
 }

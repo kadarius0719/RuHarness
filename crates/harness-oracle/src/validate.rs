@@ -172,7 +172,8 @@ pub fn validate_driver_pinned(
 /// a piece no bug can be planted in, a new test program is refused before a
 /// model is asked; this one is there and was accepted, so its other checks
 /// are made and the record says that its strength could not be measured, and
-/// why ([`harness_core::driver::not_measurable`]).
+/// why ([`harness_core::driver::not_measurable`]). Whether that may be kept
+/// is the caller's to ask ([`harness_core::test_program::may_be_settled`]).
 pub fn measure_again(
     target: &TargetContext,
     unit: &Unit,

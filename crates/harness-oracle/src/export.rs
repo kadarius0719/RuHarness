@@ -35,7 +35,8 @@ use crate::{
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::export::{
-    self as ex, Marker, MarkerCrate, ReadmeFacts, ReadmeNotes, ReadmePiece, RecordCrate,
+    self as ex, Marker, MarkerCrate, ReadmeFacts, ReadmeNotes, ReadmePiece, ReadmeTestProgram,
+    RecordCrate,
 };
 use harness_core::features::FeatureSnapshot;
 use harness_core::inputs_check as ic;
@@ -115,9 +116,9 @@ pub struct Exported {
     pub worth_knowing: usize,
     /// The sample checks it passed.
     pub checks: Vec<Check>,
-    /// The pieces whose test program's own check does not count today
-    /// (`(piece, words)`,
-    /// [`harness_core::status::UnitReport::test_program_words`]): said, and
+    /// The pieces whose test program's own check does not count today, or
+    /// left code unmeasured (`(piece, words)`,
+    /// [`harness_core::status::UnitReport::test_program_attention`]): said, and
     /// noted in the README, never a refusal.
     pub attention: Vec<(String, String)>,
 }
@@ -463,6 +464,8 @@ struct TestProgram {
     unit: String,
     /// Why, alone: for a reader who may not have this harness.
     why: String,
+    /// It is of some of the piece's code only.
+    in_part: bool,
     /// Why, and the command that clears it.
     words: String,
 }
@@ -502,13 +505,17 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
             out.behind.push(unit.id.clone());
         }
         if let Some(words) = report.test_program_attention() {
-            let why = match report.test_program_leaning {
-                Some(leaning) => leaning.why,
-                None => words.clone(),
+            let (why, in_part) = match report.test_program_unmeasured {
+                Some(unmeasured) => (unmeasured.why, unmeasured.in_part),
+                None => (
+                    (report.test_program_leaning).map_or_else(|| words.clone(), |l| l.why),
+                    false,
+                ),
             };
             out.test_programs.push(TestProgram {
                 unit: unit.id.clone(),
                 why,
+                in_part,
                 words,
             });
         }
@@ -832,7 +839,11 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             digest: core_program::crate_digest_of(unit, &dir)?,
         });
         for t in a.test_programs.iter().filter(|t| t.unit == piece.unit) {
-            test_programs.push((folder.clone(), t.why.clone()));
+            test_programs.push(ReadmeTestProgram {
+                folder: folder.clone(),
+                why: t.why.clone(),
+                in_part: t.in_part,
+            });
         }
         readme_pieces.push(ReadmePiece {
             folder,

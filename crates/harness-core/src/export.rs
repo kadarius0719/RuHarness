@@ -419,10 +419,23 @@ pub struct ReadmeFacts {
     /// order (the start first, then the pieces); none for the others.
     pub worth_knowing: Vec<ReadmeNotes>,
     /// The pieces whose test program's own check does not count today, by
-    /// their folder, each with why ([`crate::ruled_out::Leaning::why`]).
-    pub test_programs: Vec<(String, String)>,
+    /// their folder, each with why ([`crate::ruled_out::Leaning::why`]), and
+    /// those whose strength could not be measured, or not for all their code
+    /// ([`crate::test_program::Unmeasured::why`]).
+    pub test_programs: Vec<ReadmeTestProgram>,
     /// The licence files copied beside the README.
     pub licence_files: Vec<String>,
+}
+
+/// What the README says of a piece's test program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadmeTestProgram {
+    /// The piece's folder.
+    pub folder: String,
+    /// Why how well it catches mistakes is not known.
+    pub why: String,
+    /// It is not known of some of the piece's code only.
+    pub in_part: bool,
 }
 
 /// `text` safe inside a code span: no backtick, no control character.
@@ -529,11 +542,16 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
     }
     list(&mut text, false);
     if !facts.test_programs.is_empty() {
-        for (folder, why) in &facts.test_programs {
+        for t in &facts.test_programs {
             text.push_str(&format!(
-                "- `{}/`: how well its test program catches mistakes is not known today: {}\n",
-                code_span(folder),
-                crate::text::safe_line(why)
+                "- `{}/`: how well its test program catches mistakes is {}: {}\n",
+                code_span(&t.folder),
+                if t.in_part {
+                    "known only in part"
+                } else {
+                    "not known today"
+                },
+                crate::text::safe_line(&t.why)
             ));
         }
         text.push('\n');
@@ -1180,10 +1198,11 @@ This is a translation of the original program, and its licence terms apply. The 
         f.real_inputs = None;
         f.worth_knowing.clear();
         // A test program whose own check does not count is said there too.
-        f.test_programs = vec![(
-            "pieces/callee_rs".into(),
-            "it was checked on other C".into(),
-        )];
+        f.test_programs = vec![ReadmeTestProgram {
+            folder: "pieces/callee_rs".into(),
+            why: "it was checked on other C".into(),
+            in_part: false,
+        }];
         assert!(
             readme_text(&f).contains(
                 "\n## Worth knowing\n\n- `pieces/callee_rs/`: how well its test program catches \
@@ -1192,6 +1211,11 @@ This is a translation of the original program, and its licence terms apply. The 
             "{}",
             readme_text(&f)
         );
+        f.test_programs[0].in_part = true;
+        assert!(readme_text(&f).contains(
+            "- `pieces/callee_rs/`: how well its test program catches mistakes is known only in \
+             part: it was checked on other C\n"
+        ));
         f.test_programs.clear();
         f.licence_files.clear();
         f.pieces.truncate(1);

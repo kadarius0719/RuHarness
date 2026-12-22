@@ -554,7 +554,13 @@ pub fn stops_a_check(
     unit: &Unit,
     command: impl Fn(&str) -> String,
     asks_a_model: impl Fn(&str) -> String,
-) -> Option<String> {
+) -> Option<Stops> {
+    let stops = |why, for_its_test_program| {
+        Some(Stops {
+            why,
+            for_its_test_program,
+        })
+    };
     let id = &unit.id;
     let waiting = waiting(facts, unit);
     let signals = holds(facts, unit, Permission::Signals) && !unit.holds_main();
@@ -571,31 +577,46 @@ pub fn stops_a_check(
         .filter(|dir| dir.is_dir())
         .and_then(|dir| does_without_a_yes(facts, unit, &dir, &command));
     if let Some(why) = does {
-        return Some(format!("{id} was not checked{stays}: {why}"));
+        return stops(format!("{id} was not checked{stays}: {why}"), false);
     }
     if !signals {
         return None;
     }
     if let TestProgram::ByHand { path, looks } = TestProgram::of(root, ledger, unit) {
-        return (!looks).then(|| {
-            format!(
-                "{id} was not checked{stays}: you allowed it to handle signals, and its test \
-                 program, {path}, was written by hand and never asks what the piece did with \
-                 them. No test ever sends a signal; to have compared what can be, \
-                 {HAND_WRITTEN_MUST}, then run `{}`",
-                command(&format!("verify {id}"))
-            )
-        });
+        if looks {
+            return None;
+        }
+        let why = format!(
+            "{id} was not checked{stays}: you allowed it to handle signals, and its test \
+             program, {path}, was written by hand and never asks what the piece did with them. \
+             No test ever sends a signal; to have compared what can be, {HAND_WRITTEN_MUST}, \
+             then run `{}`",
+            command(&format!("verify {id}"))
+        );
+        return stops(why, true);
     }
     let before = crate::driver::DriverValidation::load(&ledger.driver_validation_path(id))
         .is_ok_and(|v| !v.looked_at_signals());
-    before.then(|| {
-        format!(
-            "{id} was not checked{stays}: its test program was made before you allowed it to \
-             handle signals, and looks at none of them. Make it again first: `{}`",
-            asks_a_model(&format!("gen-driver {id} --promote"))
-        )
-    })
+    if !before {
+        return None;
+    }
+    let why = format!(
+        "{id} was not checked{stays}: its test program was made before you allowed it to \
+         handle signals, and looks at none of them. Make it again first: `{}`",
+        asks_a_model(&format!("gen-driver {id} --promote"))
+    );
+    stops(why, true)
+}
+
+/// Why `harness verify` does not check a unit now ([`stops_a_check`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stops {
+    /// In a sentence, with the way out.
+    pub why: String,
+    /// It is for what its test program does not look at; else for a yes of
+    /// the person's that is missing, which is named first: the test program
+    /// may need something too.
+    pub for_its_test_program: bool,
 }
 
 /// What stands recorded of a unit, for what [`status_lines`] says of it.

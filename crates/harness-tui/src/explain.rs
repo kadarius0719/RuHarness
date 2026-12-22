@@ -971,7 +971,13 @@ fn unit(app: &App, id: &str) -> Explained {
     // A callee whose own check is out of date: said with the state (the
     // live proof's first gap).
     let unsure_ids = crate::files::unsure_callees(&u.stale_callees, &state);
-    let unsure = crate::files::stale_callees_words(&unsure_ids);
+    // Listed as needing attention, though it is done: why, said there too.
+    let not_measured = (app.snapshot.units.iter())
+        .position(|x| x.unit.id == id)
+        .and_then(|i| app.files.units.get(i))
+        .is_some_and(|i| i.not_measured);
+    let unsure = crate::files::stale_callees_words(&unsure_ids)
+        .or_else(|| not_measured.then(|| crate::files::NOT_MEASURED.to_string()));
     let hint = match &state {
         UnitState::MovesLast => fit(&[
             format!(
@@ -1192,6 +1198,13 @@ fn unit(app: &App, id: &str) -> Explained {
         // the test program in place only (the read model's rule).
         if let Some(line) = u.test_program_strength.as_ref().and_then(strength_words) {
             card.push(line);
+            if not_measured {
+                card.push(
+                    "Measure its test program again, on its menu, tries once more: a newer \
+                     harness may be able to."
+                        .into(),
+                );
+            }
             if u.test_program_measured_the_old_way {
                 card.push(old_measure_words(&u.unit.id));
             }

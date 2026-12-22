@@ -4202,9 +4202,17 @@ impl App {
                             ", all in the sandbox"
                         }
                     ),
-                    "If it passes, its check counts again. If it does not, the piece's card \
-                     says what to do."
-                        .into(),
+                    if (self.snapshot.units.iter().zip(&self.files.units))
+                        .any(|(u, i)| i.not_measured && u.unit.id == *unit)
+                    {
+                        "If the harness still cannot plant a bug in its code, it says so and \
+                         nothing changes."
+                            .into()
+                    } else {
+                        "If it passes, its check counts again. If it does not, the piece's card \
+                         says what to do."
+                            .into()
+                    },
                     "Writes the record of that check; asks no model and changes no code.".into(),
                 ],
             ),
@@ -8174,16 +8182,13 @@ impl App {
                 let in_unit = f.functions.iter().any(|x| &x.name == name && x.in_unit);
                 match (in_unit, f.owner.and_then(|u| self.files.units.get(u))) {
                     // It takes its unit's state (§2.3), whatever its file's.
-                    (true, Some(info)) => (info.state.glyph(), info.state.word()),
+                    (true, Some(info)) => info.label(),
                     _ => ("", "internal".into()),
                 }
             }
             Selection::Unit(id) => {
                 match self.snapshot.units.iter().position(|u| &u.unit.id == id) {
-                    Some(u) => {
-                        let s: &UnitState = &self.files.units[u].state;
-                        (s.glyph(), s.word())
-                    }
+                    Some(u) => self.files.units[u].label(),
                     None => ("", String::new()),
                 }
             }

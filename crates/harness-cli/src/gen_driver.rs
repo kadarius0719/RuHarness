@@ -695,13 +695,41 @@ pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: b
 /// holds. The measure is kept whatever it says (`driver-measure.json`).
 /// Green: it replaces the record that counts too. Not green: that record is
 /// kept, and still counts; what the check found is said, every missed bug
-/// named, and the ways on.
+/// named, and the ways on. When no bug could be planted, the fault is the
+/// harness's: it is recorded only where that hides nothing
+/// ([`harness_core::test_program::may_be_settled`]), and else the command
+/// stops with it and every record stays.
 pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Result<u8> {
     let (ctx, ledger, unit_id) = (&piece.ctx, &piece.ledger, unit.id.as_str());
     let validation_path = ledger.driver_validation_path(unit_id);
+    if !harness_core::allowed::in_rust(unit) {
+        // Refused as a new one is, in the same words, before anything runs.
+        let link = harness_oracle::test_link(ctx, unit)?;
+        if matches!(link, harness_oracle::TestLink::CannotBeMeasured(_)) {
+            let why = link.refusal(unit_id).unwrap_or_default();
+            return Err(harness_core::Error::Invariant(why).into());
+        }
+    }
     out(checking_line().to_string());
     let (v, times) = harness_oracle::measure_again(ctx, unit, &ledger.driver_path(unit_id))?;
     tell_times(ledger, unit_id, &times);
+    let faulty = (v.mutation.as_ref()).and_then(|m| m.could_not_be_measured.as_ref());
+    if let Some(why) = faulty {
+        let now = piece.lookup();
+        let check = harness_core::test_program::check(
+            ledger,
+            unit,
+            &piece.now(unit, &now)?,
+            DriverValidation::load(&validation_path).ok().as_ref(),
+            ctx.tool.as_deref(),
+        );
+        if !harness_core::test_program::may_be_settled(ledger, unit, &check) {
+            return Err(harness_core::Error::Invariant(format!(
+                "{why}; what is recorded of the test program of `{unit_id}` stays as it is"
+            ))
+            .into());
+        }
+    }
     if v.green {
         store_in_place(ledger, unit_id, &v)?;
         out(format!(
