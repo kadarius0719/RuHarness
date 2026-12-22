@@ -2587,7 +2587,7 @@ measure is the way out of it: one line says that what it had found is not kept.
 `unit_source`, `driver`, `dependencies`: the piece's C, the test program's text and the pieces it
 was linked with, as `driver-validation.json`'s `inputs` give them (`dependencies` left out when
 empty; compared without regard to order). `memory_checker`: only for a finding of the `sanitizers`
-check, what those builds were given, as `inputs.toolchain` says it; such a finding counts only under
+or `sanitizers-rust` check, what those builds were given, as `inputs.toolchain` says it; such a finding counts only under
 the same. `check`, `detail`: the check that found it and its words. `seen_twice` (when true): it was
 seen in two measures of these files. `on`: the day (UTC). A finding whose words show only a run that
 timed out or could not be started, beside runs that ended well, holds only with `seen_twice`

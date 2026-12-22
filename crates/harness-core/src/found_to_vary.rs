@@ -14,7 +14,9 @@ use crate::driver::DriverValidation;
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::memory_checker::{Switches, COMPARED_ENTRY};
-use crate::verdict::{says_only_cut_off, says_test_varies, Check, Verdict};
+use crate::verdict::{
+    says_only_cut_off, says_test_varies, Check, Verdict, SANITIZERS_CHECK, SANITIZERS_RUST_CHECK,
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -91,7 +93,9 @@ impl Finding {
             unit_source: unit_source.clone(),
             driver: driver.clone(),
             dependencies: dependencies.to_vec(),
-            memory_checker: (check.name == crate::verdict::SANITIZERS_CHECK).then(checked_under),
+            memory_checker: [SANITIZERS_CHECK, SANITIZERS_RUST_CHECK]
+                .contains(&check.name.as_str())
+                .then(checked_under),
             check: check.name.clone(),
             detail: check.detail.clone(),
             seen_twice: false,
@@ -396,6 +400,18 @@ mod tests {
         assert_eq!(lines(), 1, "what the verdict before it had found is kept");
         add(&of(c, &varies), None);
         assert_eq!(lines(), 1, "the same files once");
+        // Seen on runs with the memory checker, of either build: other
+        // switches make it another program.
+        for check in ["sanitizers", "sanitizers-rust"] {
+            let mut seen = of(c, &varies);
+            seen.checks[0].name = check.into();
+            let found = Finding::of_verdict(&seen).expect("found");
+            assert_eq!(
+                found.memory_checker.as_deref(),
+                Some(COMPARED_ENTRY),
+                "{check}"
+            );
+        }
         std::fs::remove_dir_all(&root).ok();
     }
 }
