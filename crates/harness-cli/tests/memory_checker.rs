@@ -1233,18 +1233,16 @@ fn a_measure_whose_runs_do_not_end_stops_no_run() {
     );
 }
 
+/// C the memory checker stops, once the file it names is there.
+const OUT_OF_BOUNDS: &str = "#if __has_include(\"FLAG\")\n  int two[2] = {1, 2};\n  \
+                             volatile int third = 2;\n  s += two[third] & 0;\n#endif\n";
+
 /// The same when the measure is made and does not pass, as after a change in
 /// a header they share: a result, which says nothing against the set-up. What
 /// else it could be is said once.
 #[test]
 fn three_measures_that_do_not_pass_stop_no_run() {
-    let said = three_measured_then_one(
-        "red-measures",
-        "",
-        "#if __has_include(\"FLAG\")\n  int two[2] = {1, 2};\n  volatile int third = 2;\n  \
-         s += two[third] & 0;\n#endif\n",
-        "",
-    );
+    let said = three_measured_then_one("red-measures", "", OUT_OF_BOUNDS, "");
     let line = "run: the test programs of 3 pieces in a row did not pass when measured again. A \
                 change in something they share, such as a header, explains that; if nothing they \
                 share was changed, `harness doctor` checks the set-up";
@@ -1262,29 +1260,64 @@ fn three_measures_that_do_not_pass_stop_no_run() {
     }
 }
 
-/// What a run says of three pieces in a row whose test programs are measured
-/// again, and of a fourth it must reach. The header of each of the three has
-/// `on_top` before its function and `inside` in it, which say something else
-/// once the file they name `FLAG` is there: it is, for the run alone. With it
-/// what a run would take after that one, each line after `LISTED`. `set_too`:
-/// one more setting.
+/// The same line is said once in a run, however many such rows it has: a
+/// measure that ended otherwise is between the first three and the next.
+#[test]
+fn a_second_row_of_measures_that_do_not_pass_says_nothing_more() {
+    let no_notes =
+        "#if __has_include(\"FLAG\") && !__has_include(\"notes.txt\")\n#error no notes\n#endif\n";
+    let said = measured_then_one(
+        "red-rows",
+        &["a", "b", "c", "d", "e", "f", "g"],
+        &|name| match name {
+            "d" => [no_notes, ""],
+            _ => ["", OUT_OF_BOUNDS],
+        },
+        "",
+    );
+    assert_eq!(
+        said.matches("not pass the checks against the C").count(),
+        6,
+        "{said}"
+    );
+    assert_eq!(
+        said.matches("piece 4 of 8, u-d: not moved — `u-d` cannot be tested")
+            .count(),
+        1
+    );
+    assert_eq!(said.matches("doctor").count(), 1, "{said}");
+}
+
+/// [`measured_then_one`] of three pieces that are all alike.
 fn three_measured_then_one(tag: &str, on_top: &str, inside: &str, set_too: &str) -> String {
+    let alike = |_: &str| [on_top, inside];
+    measured_then_one(tag, &["one", "three", "two"], &alike, set_too)
+}
+
+/// What a run says of the pieces `names`, in a row, whose test programs are
+/// measured again, and of one more, `u-z`, it must reach. `headers` says what
+/// the header of each has before its function and in it, which is something
+/// else once the file it names `FLAG` is there: it is, for the run alone.
+/// With it what a run would take after that one, each line after `LISTED`.
+/// `set_too`: one more setting.
+fn measured_then_one<'t>(
+    tag: &str,
+    names: &[&str],
+    headers: &dyn Fn(&str) -> [&'t str; 2],
+    set_too: &str,
+) -> String {
     let flag = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
-    let [on_top, inside] = [on_top, inside].map(|c| c.replace("FLAG", &flag.to_string_lossy()));
-    let names = ["one", "three", "two"];
+    let functions = (names.iter().chain(&["z"])).map(|name| format!("int {name}_go(int n);\n"));
     let mut files: Vec<(String, String)> = vec![
         ("src/deep/notes.txt".into(), String::new()),
-        (
-            "src/goes.h".into(),
-            "int one_go(int n);\nint three_go(int n);\nint two_go(int n);\nint z_go(int n);\n"
-                .into(),
-        ),
+        ("src/goes.h".into(), functions.collect()),
         (
             "src/z.c".into(),
             "#include \"goes.h\"\nint z_go(int n) { return n > 3 ? n * 2 : n + 1; }\n".into(),
         ),
     ];
     for name in names {
+        let [on_top, inside] = headers(name).map(|c| c.replace("FLAG", &flag.to_string_lossy()));
         files.push((
             format!("src/deep/{name}.h"),
             format!(
@@ -1323,7 +1356,10 @@ fn three_measured_then_one(tag: &str, on_top: &str, inside: &str, set_too: &str)
     has(
         &r.said,
         &[
-            "run: piece 4 of 4, u-z: its test program",
+            &format!(
+                "run: piece {n} of {n}, u-z: its test program",
+                n = names.len() + 1
+            ),
             "awaiting response",
         ],
     );
