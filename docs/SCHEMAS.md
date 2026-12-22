@@ -2308,6 +2308,20 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   `attempt` event (`promotion` "promoted: the unit's test program" when the driver was
   promoted, "not promoted: not green" when red), and a red run's last message names the failed
   checks: "gen-driver: the test program did not pass: <check>, …".
+  **A stronger test program** (2026-12-21): `--promote` on a piece whose test program has a
+  measure of today's C and test program that missed a planted bug asks with three more sections
+  before `[TASK]`, on every turn: `[DRIVER IN USE]` (the whole file), `[PLANTED BUGS IT MISSED]`
+  (every one, numbered, `| `-quoted: place, change and line of C as `--missed` prints them, at
+  most 24 KB, then how many were left out) and, when there are any, `[RULED OUT]` (the same with
+  the person's reason, at most 12 KB); the task asks to keep what the old one tests, add what
+  catches these, and print nothing that changes from run to run. A question too large to read is
+  asked with the headers' comments shortened further, then without the file, which its section
+  says. The command says in one line that the question shows them; when the newest measure is of
+  other C or another test program it says so, names `--measure-again` and asks the ordinary
+  question. `--provider replay --attempt` asks with the sections the attempt recorded. The
+  `[EVIDENCE]` of a repair after a red `mutation` check lists every missed and ruled-out bug the
+  same way (before: ten at most, by kind alone; an attempt recorded so reads as drifted, never as
+  a judge that changed).
 - `harness gen-driver <UNIT> --measure-again [--target] [--tool] [--allow-unsandboxed]`
   (2026-12-19) — the piece's promoted, recorded test program checked once more where it
   lives under today's rules; no model is asked (refused together with `--provider`,

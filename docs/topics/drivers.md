@@ -61,6 +61,8 @@ Each missed bug has a short key, the place, what was changed, and under it the l
 
 Read the C around that line and ask one question: *if this line were wrong in this way, could anything the program prints, returns or writes come out different?* If yes, the test program should have caught it, and a stronger one is the answer. If no, or if you are not sure, read on.
 
+**Ask for a stronger one** with `harness gen-driver u-dibio --promote`. The question then shows the model the test program you have and every bug in this list, with its line of C, so that it knows exactly what to add; the bugs you ruled out are named with your reason, so that it does not chase them.
+
 **2. Rule one out**, only when the answer is a clear no. Say why, in one line; the reason is kept, so that you (or someone else) can check it later:
 
 ```bash

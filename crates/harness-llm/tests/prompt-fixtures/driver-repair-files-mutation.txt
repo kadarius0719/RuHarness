@@ -108,9 +108,10 @@ oracle — the driver is valid but too weak: it cannot tell deliberately mutated
 [EVIDENCE]
 check `mutation` failed:
 | killed 8/20 compiled (24 sampled of 40 sites; needs >= 0.600)
-surviving mutants — the driver's output did not change when the unit was mutated here (2 of 2 shown):
-| line 3 in add: relational
-| line 4 at file scope: relational
+planted bugs this driver missed (2): with each of them in the unit it printed exactly what it prints for the C as it is; the line of C stands under each
+| 1. line 3 in add: a planted bug of the kind relational
+|     int add(int a, int b) { return a + b; }
+| 2. line 4 at file scope: a planted bug of the kind relational
 
 [HISTORY]
 1. generate -> oracle

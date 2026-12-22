@@ -475,11 +475,13 @@ pub(crate) struct Job<'a> {
     /// How `[C SOURCE]` shows the files (`pinned` holds it): its sizes
     /// name the largest files of a question too large to read.
     pub(crate) shown: &'a SourceView,
-    /// The strictest shortening ([`crate::slim`]'s level 3): `pinned` and
-    /// `shown` again with it, asked with instead when the first request
-    /// would be too large to read ([`Job::readable`]). `None` when it would
-    /// show nothing different.
-    pub(crate) strict: Option<(&'a str, &'a SourceView)>,
+    /// `pinned` and `shown` again, each smaller than the one before: what is
+    /// asked with instead, in this order, while the first request would be
+    /// too large to read ([`Job::readable`]) or for the provider's window
+    /// ([`preflight`]). First the strictest shortening of the headers
+    /// ([`crate::slim`]'s level 3) when it shows something different; the
+    /// driver stage adds its own. Empty: nothing smaller to ask.
+    pub(crate) smaller: &'a [(&'a str, &'a SourceView)],
 }
 
 impl<'a> Job<'a> {
@@ -590,17 +592,21 @@ impl<'a> Job<'a> {
         }
         let first = self.first_request()?;
         // Before any record exists; `checked_complete` repeats it per call.
-        // A first request too large to read with the headers' comments on
-        // what the piece names is asked with the strictest shortening
-        // instead, when that one differs: decided by the first request
+        // A first request too large to read is asked with the next smaller
+        // one instead, while there is one: decided by the first request
         // alone, so every turn and every later run asks the same.
-        if let Err(e) = self.readable(&first) {
-            match self.strict {
-                Some((pinned, shown)) if crate::slim::is_too_large(&e) => {
+        let fits = self
+            .readable(&first)
+            .and_then(|()| preflight(provider, &first));
+        if let Err(e) = fits {
+            match self.smaller.split_first() {
+                Some((&(pinned, shown), smaller))
+                    if crate::slim::is_too_large(&e) || is_context_error(&e) =>
+                {
                     return Job {
                         pinned,
                         shown,
-                        strict: None,
+                        smaller,
                         unit_source: self.unit_source.clone(),
                         driver: self.driver.clone(),
                         program: self.program.clone(),
@@ -611,7 +617,6 @@ impl<'a> Job<'a> {
                 _ => return Err(e),
             }
         }
-        preflight(provider, &first)?;
         let first_key = TraceAdapter::request_key(&first)?;
 
         if provider.kind == REPLAY_KIND {
@@ -1832,6 +1837,9 @@ impl Run<'_> {
                         // A steer first turn carries evidence like a repair.
                         let evidence_only = (index > 0 || self.job.steer().is_some())
                             && same_but_evidence(&request, recorded_request)
+                            // Missed planted bugs named the older, shorter
+                            // way: other words for the same check.
+                            && !crate::missed_bugs::lists_the_older_way(&recorded_request.user)
                             // The words of a result that varies are not the
                             // same twice: a drift, never a changed judge.
                             && state

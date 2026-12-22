@@ -21,12 +21,12 @@
 //! closure — the driver writer sees the body on purpose, docs/M4-DESIGN.md
 //! §2) travels as nonce-delimited JSON strings, confined to `[target]
 //! source_dir` (R2); only harness-authored text sits outside those blocks;
-//! validator output comes back bounded, scrubbed and `| `-quoted; surviving
-//! mutants are reported as harness-generated `line N in <fn>: <operator>`
-//! lines — never source bytes.
+//! validator output comes back bounded, scrubbed and `| `-quoted, and so do
+//! the lines of C a missed planted bug sits on ([`crate::missed_bugs`]).
 
 use crate::emission::{DRIVER_PATH, DRIVER_SPEC};
 use crate::migrate::{unit_in_build, MigrateParams};
+use crate::missed_bugs::{self, InUse};
 use crate::trajectory::{
     abi_section, c_source_section, fresh_candidate_dir, printable, quote, read_sources,
     scrub_paths, unit_section, unit_source_hash, write_new, Failure, FirstTurn, Job, Judged,
@@ -36,7 +36,7 @@ use crate::trajectory::{
 use crate::uses::{Grant, Uses, LEFT_OUT};
 use harness_core::attempts::{self, AttemptRecord, DRIVER_STAGE};
 use harness_core::config::TargetContext;
-use harness_core::driver::{DriverValidation, MutationStats};
+use harness_core::driver::DriverValidation;
 use harness_core::error::Error;
 use harness_core::facts::Facts;
 use harness_core::grants::DriverGrant;
@@ -46,9 +46,6 @@ use harness_core::plan::{is_clean_segment, Plan, Unit};
 use harness_core::verdict::Check;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-
-/// Most surviving mutants listed in one `[EVIDENCE]` section.
-const MAX_SURVIVORS: usize = 10;
 
 /// The driver contract, stated once per request: in the system prompt,
 /// which every turn (the repair turns too) sends whole. Until 2026-12-16 a
@@ -553,6 +550,16 @@ const GENERATE_TASK: &str = "\
 Write the driver now. Reply in the emission contract layout, or with \
 <blocked>reason</blocked>.";
 
+/// The `[TASK]` line of the first turn when the unit has a driver whose
+/// newest measure missed planted bugs, and a stronger one is asked for in
+/// its place ([`InUse`]).
+const STRONGER_TASK: &str = "\
+Write a stronger driver, to take the place of the one under [DRIVER IN USE]. Keep every input and \
+every printed value that one has, as far as it is shown; add inputs and printed observations that \
+change the output when any one of the bugs under [PLANTED BUGS IT MISSED] is in the unit; and \
+print nothing that can change from run to run. Reply in the emission contract layout, or with \
+<blocked>reason</blocked>.";
+
 /// The `[TASK]` lines of a repair turn.
 const DRIVER_REPAIR_TASK: &str = "\
 Fix the driver so that it passes validation. Reply with the whole file in the emission \
@@ -582,6 +589,13 @@ static DRIVER_TEXTS: LazyLock<StageTexts> = LazyLock::new(|| StageTexts {
     no_current: "(none: no reply so far could be parsed into driver.c)\n",
     earlier: "The file under [CURRENT DRIVER] is from your last parseable reply; it had",
     prompt_inputs: "the unit's sources and plan entry",
+});
+
+/// The same texts when a stronger driver is asked for in the place of one
+/// the unit has.
+static STRONGER_TEXTS: LazyLock<StageTexts> = LazyLock::new(|| StageTexts {
+    first_task: STRONGER_TASK,
+    ..*DRIVER_TEXTS
 });
 
 /// What one driver-generation run produced (mirrors
@@ -635,7 +649,7 @@ pub fn run_driver_generation(
     plan: &Plan,
     unit: &Unit,
 ) -> Result<DriverOutcome, Error> {
-    run_driver_generation_checked(params, judge, &|| Ok(()), target, facts, plan, unit)
+    run_driver_generation_checked(params, judge, &|| Ok(()), None, target, facts, plan, unit)
 }
 
 /// [`run_driver_generation`] with `before_asking` called once right before
@@ -644,10 +658,19 @@ pub fn run_driver_generation(
 /// waiting for its answer. Its `Err` ends the run before any attempt is
 /// written (`harness gen-driver`'s check that the piece links as its test
 /// program will be linked).
+///
+/// With `in_use` the question asks for a stronger driver in the place of the
+/// one the unit has: it shows that one whole (unless the question would then
+/// be too large to read, which it says), every planted bug its newest
+/// measure missed, and the ones a person ruled out. A steer attempt ignores
+/// it: its question is about the driver it repairs. A pinned replay needs
+/// none: it asks with the sections its attempt recorded.
+#[allow(clippy::too_many_arguments)]
 pub fn run_driver_generation_checked(
     params: &MigrateParams,
     judge: &dyn Fn(&Path) -> Result<DriverValidation, Error>,
     before_asking: &dyn Fn() -> Result<(), Error>,
+    in_use: Option<&InUse>,
     target: &TargetContext,
     facts: &Facts,
     plan: &Plan,
@@ -703,11 +726,37 @@ pub fn run_driver_generation_checked(
             &build,
         )
     };
-    let pinned = pinned_with(&views.main)?;
+    let recorded = recorded_sections(params, &ledger, unit)?;
+    let in_use = in_use.filter(|_| params.steer.is_none());
+    // The last sections of a question for a stronger driver: with the one in
+    // use shown, and without it.
+    let stronger = |shown| match (&recorded, in_use) {
+        (Some(sections), _) => sections.clone(),
+        (None, Some(in_use)) => in_use.sections(&unit.files, &sources, shown),
+        (None, None) => String::new(),
+    };
+    let asks_stronger = recorded.is_some() || in_use.is_some();
+    let plain = pinned_with(&views.main)?;
     let strict = match &views.strict {
         Some(view) => Some((pinned_with(view)?, view)),
         None => None,
     };
+    let pinned = format!("{plain}{}", stronger(true));
+    // What is asked instead when the first request is too large to read, in
+    // this order: the headers shortened further, then the driver in use left
+    // out, which its section says.
+    let mut smaller: Vec<(String, &crate::slim::SourceView)> = Vec::new();
+    if let Some((text, view)) = &strict {
+        smaller.push((format!("{text}{}", stronger(true)), *view));
+    }
+    if recorded.is_none() && in_use.is_some() {
+        let (text, view) = strict
+            .as_ref()
+            .map_or((&plain, &views.main), |(t, v)| (t, *v));
+        smaller.push((format!("{text}{}", stronger(false)), view));
+    }
+    let smaller: Vec<(&str, &crate::slim::SourceView)> =
+        smaller.iter().map(|(t, v)| (t.as_str(), *v)).collect();
     // What the test program is linked with, recorded with the attempt: an
     // answer that none can be written holds only for this link.
     let linked = harness_core::deps::transitive(plan, unit)?
@@ -719,7 +768,9 @@ pub fn run_driver_generation_checked(
     let stage = DriverStage {
         judge,
         before_asking,
-        multi_file: unit.files.len() > 1,
+        asks_stronger,
+        files: &unit.files,
+        sources: &sources,
         linked,
     };
     let outcome = Job {
@@ -737,7 +788,7 @@ pub fn run_driver_generation_checked(
         features: &crate::trajectory::NO_FEATURES,
         program: String::new(),
         shown: &views.main,
-        strict: strict.as_ref().map(|(p, v)| (p.as_str(), *v)),
+        smaller: &smaller,
     }
     .run()?;
     Ok(DriverOutcome {
@@ -746,6 +797,37 @@ pub fn run_driver_generation_checked(
         candidate_driver: outcome.candidate,
         drifted: outcome.drifted,
     })
+}
+
+/// The sections of a question for a stronger driver that the attempt a
+/// replay pins was asked with, out of its recorded first request; `None`
+/// for any other run and any other attempt. A record or a trace that cannot
+/// be read says nothing here: the replay names what is wrong with it.
+fn recorded_sections(
+    params: &MigrateParams,
+    ledger: &Ledger,
+    unit: &Unit,
+) -> Result<Option<String>, Error> {
+    let (true, Some(id)) = (params.provider.kind == REPLAY_KIND, params.attempt) else {
+        return Ok(None);
+    };
+    let Some(record) = attempts::load_pinned_driver(ledger, &unit.id, id)? else {
+        return Ok(None);
+    };
+    let Some(first) = record.turns.first() else {
+        return Ok(None);
+    };
+    let own = params.traces_dir.join(&record.id);
+    let dir = if own.is_dir() {
+        own.as_path()
+    } else {
+        params.traces_dir
+    };
+    Ok(
+        crate::adapters::TraceAdapter::load_recorded(dir, &first.request_key)
+            .ok()
+            .and_then(|(request, _)| missed_bugs::sections_of(&request.user).map(str::to_string)),
+    )
 }
 
 /// How the attempt's first turn is posed: from the RECORD of a pinned
@@ -940,8 +1022,13 @@ struct DriverStage<'a> {
     judge: &'a dyn Fn(&Path) -> Result<DriverValidation, Error>,
     /// The caller's check before the first question ([`Stage::before_asking`]).
     before_asking: &'a dyn Fn() -> Result<(), Error>,
-    /// Survivors name their file only when the unit has several.
-    multi_file: bool,
+    /// A stronger driver is asked for in the place of the unit's own.
+    asks_stronger: bool,
+    /// The unit's files: a missed bug names its own when it must.
+    files: &'a [String],
+    /// What the question reads of the unit's C: the line a missed bug sits
+    /// on is shown out of it.
+    sources: &'a [SourceFile],
     /// The ids of the other pieces the driver is linked with, recorded
     /// with the attempt ([`Stage::linked`]).
     linked: Vec<String>,
@@ -949,7 +1036,11 @@ struct DriverStage<'a> {
 
 impl Stage for DriverStage<'_> {
     fn texts(&self) -> &StageTexts {
-        &DRIVER_TEXTS
+        if self.asks_stronger {
+            &STRONGER_TEXTS
+        } else {
+            &DRIVER_TEXTS
+        }
     }
 
     fn attempt_id(
@@ -1000,7 +1091,7 @@ impl Stage for DriverStage<'_> {
             Failure {
                 class,
                 explanation: explanation(class, &validation),
-                evidence: evidence(ctx.scrub, &validation, self.multi_file),
+                evidence: evidence(ctx.scrub, &validation, self.files, self.sources),
             }
         });
         Ok(Judged {
@@ -1093,9 +1184,15 @@ fn explanation(class: &str, validation: &DriverValidation) -> &'static str {
 }
 
 /// Bounded `[EVIDENCE]` of a red validation: every failed check's name and
-/// scrubbed, quoted detail (a build log up to the build bound), and — for a
-/// failed `mutation` check — the surviving mutants.
-fn evidence(scrub: &[(String, String)], validation: &DriverValidation, multi_file: bool) -> String {
+/// scrubbed, quoted detail (a build log up to the build bound), and, for a
+/// failed `mutation` check, every planted bug it missed
+/// ([`missed_bugs::evidence`]).
+fn evidence(
+    scrub: &[(String, String)],
+    validation: &DriverValidation,
+    files: &[String],
+    sources: &[SourceFile],
+) -> String {
     let failed: Vec<&Check> = validation.checks.iter().filter(|c| !c.passed).collect();
     if failed.is_empty() {
         return "the driver validation was red without a failed check\n".to_string();
@@ -1107,9 +1204,16 @@ fn evidence(scrub: &[(String, String)], validation: &DriverValidation, multi_fil
         } else {
             DETAIL_MAX_BYTES
         };
+        // The planted-bug check's own line names the first few it missed:
+        // all of them are listed under it.
+        let missed = (validation.mutation.as_ref()).filter(|_| check.name == "mutation");
+        let detail = match missed {
+            Some(_) => harness_core::driver::without_missed(&check.detail),
+            None => &check.detail,
+        };
         // The mutation gate's own detail says `≥`; quoting keeps printable
         // ASCII only, so spell it out rather than lose it.
-        let detail = scrub_paths(scrub, &check.detail)
+        let detail = scrub_paths(scrub, detail)
             .replace('≥', ">=")
             .replace('≤', "<=");
         out.push_str(&format!(
@@ -1117,49 +1221,14 @@ fn evidence(scrub: &[(String, String)], validation: &DriverValidation, multi_fil
             printable(&check.name, 64),
             quote(&detail, bound)
         ));
-        if check.name == "mutation" {
-            if let Some(stats) = &validation.mutation {
-                out.push_str(&survivors(stats, multi_file));
-            }
+        if let Some(stats) = missed {
+            out.push_str(&missed_bugs::evidence(stats, files, sources));
         }
     }
     if failed.len() > MAX_FAILED_CHECKS {
         out.push_str(&format!(
             "({} more failed checks not shown)\n",
             failed.len() - MAX_FAILED_CHECKS
-        ));
-    }
-    out
-}
-
-/// Up to [`MAX_SURVIVORS`] surviving mutants, one harness-generated
-/// `| line N in <fn>: <operator>` line each (`| <file> line N …` when the
-/// unit has several files; `at file scope` for a static table).
-fn survivors(stats: &MutationStats, multi_file: bool) -> String {
-    let total = stats.survivors.len();
-    if total == 0 {
-        return String::new();
-    }
-    let mut out = format!(
-        "surviving mutants — the driver's output did not change when the unit was mutated \
-         here ({} of {total} shown):\n",
-        total.min(MAX_SURVIVORS)
-    );
-    for survivor in stats.survivors.iter().take(MAX_SURVIVORS) {
-        let file = if multi_file {
-            format!("{} ", printable(&survivor.file, 256))
-        } else {
-            String::new()
-        };
-        let place = if survivor.function.is_empty() {
-            "at file scope".to_string()
-        } else {
-            format!("in {}", printable(&survivor.function, 128))
-        };
-        out.push_str(&format!(
-            "| {file}line {} {place}: {}\n",
-            survivor.line,
-            printable(&survivor.operator, 64)
         ));
     }
     out
@@ -1173,7 +1242,7 @@ mod tests {
     use crate::providers::ResolvedProvider;
     use crate::trajectory::prompt_digest;
     use harness_core::config::DriverPolicy;
-    use harness_core::driver::{DriverValidationInputs, Survivor};
+    use harness_core::driver::{DriverValidationInputs, MutationStats, Survivor};
     use harness_core::facts::FileRecord;
     use harness_core::in_build::InBuild;
     use harness_core::traits::{
@@ -3035,33 +3104,270 @@ return 0;\n}\n";
             evidence.starts_with("check `mutation` failed:\n| killed 8/20 compiled"),
             "{evidence}"
         );
-        assert!(evidence.contains("(10 of 12 shown):\n"), "{evidence}");
+        // Every one it missed, not the first ten, each with the line of C it
+        // sits on where the file has that line.
+        assert!(
+            evidence.contains("planted bugs this driver missed (12): "),
+            "{evidence}"
+        );
         let listed: Vec<&str> = evidence
             .lines()
-            .filter(|l| l.starts_with("| line "))
+            .filter(|l| l.contains(": a planted bug of the kind relational"))
             .collect();
-        assert_eq!(listed.len(), 10, "{evidence}");
-        assert_eq!(listed[0], "| line 3 in add: relational");
-        assert_eq!(listed[1], "| line 4 at file scope: relational");
-        assert!(!evidence.contains("line 13 "), "{evidence}");
+        assert_eq!(listed.len(), 12, "{evidence}");
+        assert_eq!(
+            listed[0],
+            "| 1. line 3 in add: a planted bug of the kind relational"
+        );
+        assert!(
+            evidence.contains(&format!(
+                "{}\n|     int add(int a, int b) {{ return a + b; }}\n",
+                listed[0]
+            )),
+            "{evidence}"
+        );
+        assert_eq!(
+            listed[1],
+            "| 2. line 4 at file scope: a planted bug of the kind relational"
+        );
         // Every line is quoted tool output or harness text.
         for line in evidence.lines() {
             assert!(
                 line.starts_with("| ")
                     || line.starts_with("check `")
-                    || line.starts_with("surviving mutants"),
+                    || line.starts_with("planted bugs this driver missed"),
                 "{line}"
             );
         }
 
         // The gate's `≥` survives quoting (printable ASCII only) as `>=`.
         assert!(evidence.contains("needs >= 0.600)"), "{evidence}");
-        // A multi-file unit names the file too.
-        let text = survivors(&stats(1), true);
-        assert!(
-            text.ends_with("| src/unit.c line 3 in add: relational\n"),
-            "{text}"
+    }
+
+    /// The driver in place, its newest measure and a person's decision, as
+    /// `harness gen-driver --promote` hands them over.
+    fn in_use() -> InUse {
+        let mut measure = weak(2);
+        let stats = measure.mutation.as_mut().unwrap();
+        for (i, bug) in stats.survivors.iter_mut().enumerate() {
+            bug.key = format!("{i:064x}");
+            bug.line = 3;
+            bug.function = "add".into();
+            bug.operator = "arith".into();
+            bug.start = Some(C_SOURCE.rfind('+').unwrap());
+            bug.was = "+".into();
+            bug.replacement = ["-", "*"][i].into();
+        }
+        let ruled = stats.survivors[1].clone();
+        let ruling = harness_core::ruled_out::Ruling {
+            key: ruled.key.clone(),
+            file: ruled.file,
+            line: ruled.line,
+            function: ruled.function,
+            operator: ruled.operator,
+            was: ruled.was,
+            replacement: ruled.replacement,
+            source: "blake3:unit".into(),
+            action: harness_core::ruled_out::Action::RuleOut,
+            reason: Some("the caller never passes that".into()),
+            on: "2026-12-21".into(),
+        };
+        InUse {
+            program: format!("/* the one in use */\n{DRIVER}"),
+            measure,
+            rulings: [(ruled.key, ruling)].into(),
+        }
+    }
+
+    fn run_stronger(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        judge: &FakeJudge,
+        in_use: &InUse,
+        attempt: Option<&str>,
+    ) -> Result<DriverOutcome, Error> {
+        let params = MigrateParams {
+            as_built: None,
+            layouts: None,
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt,
+            steer: None,
+        };
+        let f = |path: &Path| judge.judge(path);
+        run_driver_generation_checked(
+            &params,
+            &f,
+            &|| Ok(()),
+            Some(in_use).filter(|_| attempt.is_none()),
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+        )
+    }
+
+    /// The question for a stronger driver shows the one in use whole, every
+    /// planted bug it missed with its line of C, and the ones a person ruled
+    /// out with the reason; the task says to keep the old, catch the missed
+    /// and print nothing that changes from run to run. A repair turn says it
+    /// all again. A replay of the attempt asks the same, when the driver in
+    /// use has long been replaced.
+    #[test]
+    fn a_stronger_driver_is_asked_for_with_the_old_one_and_what_it_missed() {
+        let fx = fixture("stronger");
+        let in_use = in_use();
+        let (provider, seen) = scripted("external", false, vec![good(), good()]);
+        let judge = FakeJudge::with(vec![weak(3), green()]);
+        let outcome = run_stronger(&fx, &provider, &judge, &in_use, None).unwrap();
+        assert_eq!(
+            results(&outcome.record),
+            [("generate", "oracle"), ("repair", "green")]
         );
+        let (first, repair) = (seen.borrow()[0].clone(), seen.borrow()[1].clone());
+        crate::trajectory::check_prompt_fixture(
+            "driver-generate-stronger.txt",
+            &crate::trajectory::fixture_text(&first),
+        );
+        let shown = section(&first.user, "DRIVER IN USE");
+        assert!(
+            shown.contains(&format!("driver.c\n```c\n{}```\n", in_use.program)),
+            "{shown}"
+        );
+        assert_eq!(
+            section(&first.user, "PLANTED BUGS IT MISSED")
+                .lines()
+                .filter(|l| l.starts_with("| "))
+                .collect::<Vec<_>>(),
+            [
+                "| 1. line 3 in add: `+` made `-`",
+                "|     int add(int a, int b) { return a + b; }"
+            ]
+        );
+        assert!(
+            section(&first.user, "RULED OUT").ends_with(
+                "| line 3 in add: `+` made `*`\n\
+                 |     int add(int a, int b) { return a + b; }\n\
+                 |     because: the caller never passes that\n"
+            ),
+            "{}",
+            first.user
+        );
+        assert!(first
+            .user
+            .ends_with(&format!("\n[TASK]\n{STRONGER_TASK}\n")));
+        for header in ["DRIVER IN USE", "PLANTED BUGS IT MISSED", "RULED OUT"] {
+            assert_eq!(section(&repair.user, header), section(&first.user, header));
+        }
+
+        // Without one in use, the question is what it always was.
+        let plain = fixture("stronger-plain");
+        let (provider, seen) = scripted("external", false, vec![good()]);
+        run_with(&plain, &provider, &FakeJudge::with(vec![green()]), 0).unwrap();
+        let before = seen.borrow()[0].user.clone();
+        assert!(!before.contains("[DRIVER IN USE]"));
+        assert!(before.ends_with(&format!("\n[TASK]\n{GENERATE_TASK}\n")));
+
+        // Recorded as a hand-off records it, it is verified as asked.
+        std::fs::create_dir_all(&fx.traces).unwrap();
+        for (request, response) in seen_pairs(&first, &repair) {
+            TraceAdapter::record(&fx.traces, &request, &response).unwrap();
+        }
+        let replayed = run_stronger(
+            &fx,
+            &resolved(
+                Box::new(TraceAdapter::new(&fx.traces, false)),
+                "replay",
+                false,
+            ),
+            &FakeJudge::with(vec![weak(3), green()]),
+            &in_use,
+            Some(&outcome.record.id),
+        )
+        .unwrap();
+        assert_eq!(replayed.drifted, Some(vec![]));
+    }
+
+    /// The two turns of a scripted attempt as a hand-off's files hold them.
+    fn seen_pairs(
+        first: &CompletionRequest,
+        repair: &CompletionRequest,
+    ) -> [(CompletionRequest, CompletionResponse); 2] {
+        [first, repair].map(|request| (request.clone(), good().unwrap()))
+    }
+
+    /// The driver in use is shown whole while the question can be read with
+    /// it; left out otherwise, which the question says, and the missed bugs
+    /// stay.
+    #[test]
+    fn a_driver_in_use_too_long_to_show_is_left_out_and_that_is_said() {
+        let fx = fixture("stronger-large");
+        let mut in_use = in_use();
+        in_use.program = format!(
+            "{DRIVER}/* {} */\n",
+            "x".repeat(3 * usize::try_from(crate::slim::DEFAULT_MAX_QUESTION_TOKENS).unwrap())
+        );
+        let (provider, seen) = scripted("external", false, vec![good()]);
+        run_stronger(
+            &fx,
+            &provider,
+            &FakeJudge::with(vec![green()]),
+            &in_use,
+            None,
+        )
+        .unwrap();
+        let user = seen.borrow()[0].user.clone();
+        let shown = section(&user, "DRIVER IN USE");
+        assert!(
+            shown.contains("It is not shown here") && !shown.contains("```c"),
+            "{shown}"
+        );
+        assert!(section(&user, "PLANTED BUGS IT MISSED").contains("| 1. line 3 in add"));
+    }
+
+    /// An attempt whose repair listed ten missed bugs by kind alone, as a
+    /// harness before 2026-12-21 did, is still the same evidence: its
+    /// question is said to have drifted, never the judge to have changed.
+    #[test]
+    fn a_repair_that_named_ten_bugs_the_older_way_still_verifies() {
+        let fx = fixture("older-list");
+        let (provider, seen) = scripted("external", false, vec![good(), good()]);
+        let judge = FakeJudge::with(vec![weak(2), green()]);
+        let outcome = run_with(&fx, &provider, &judge, 1).unwrap();
+        let (first, repair) = (seen.borrow()[0].clone(), seen.borrow()[1].clone());
+        let evidence = section(&repair.user, "EVIDENCE").to_string();
+        let start = evidence.find("planted bugs this driver missed").unwrap();
+        let older = CompletionRequest {
+            user: repair.user.replace(
+                &evidence[start..],
+                "surviving mutants — the driver's output did not change when the unit was \
+                 mutated here (2 of 2 shown):\n| line 3 in add: relational\n\
+                 | line 4 at file scope: relational\n",
+            ),
+            ..repair.clone()
+        };
+        assert_ne!(older.user, repair.user);
+        std::fs::create_dir_all(&fx.traces).unwrap();
+        let mut record = outcome.record.clone();
+        record.turns[1].request_key = TraceAdapter::request_key(&older).unwrap();
+        record.store(&outcome.attempt_dir).unwrap();
+        for (request, response) in seen_pairs(&first, &older) {
+            TraceAdapter::record(&fx.traces, &request, &response).unwrap();
+        }
+        let replay = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, false)),
+            "replay",
+            false,
+        );
+        let judge = FakeJudge::with(vec![weak(2), green()]);
+        let verified = run_opts(&fx, &replay, &judge, 1, false, Some(&record.id)).unwrap();
+        assert_eq!(verified.drifted, Some(vec![1]));
     }
 
     #[test]
@@ -3420,6 +3726,7 @@ return 0;\n}\n";
             &params,
             &f,
             before_asking,
+            None,
             &fx.target,
             &fx.facts,
             &fx.plan,

@@ -50,6 +50,7 @@ pub mod emission;
 pub mod layouts;
 mod locks;
 pub mod migrate;
+mod missed_bugs;
 mod openai_compat;
 pub mod progress;
 pub mod projectask;
@@ -71,6 +72,7 @@ pub use migrate::{
     EXPORTED_STATIC_FORM, MAX_HUMAN_NOTE_BYTES, MAX_STEER_NOTE_BYTES, SYS_PATH, SYS_RS,
     TABLES_LIB_LINE, TABLES_PATH,
 };
+pub use missed_bugs::InUse;
 pub use progress::Progress;
 pub use providers::{checked_complete, ProviderProfile, ResolvedProvider};
 pub use slim::{is_too_large, DirectivePass};

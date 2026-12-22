@@ -5,14 +5,8 @@
 //! judge says it after its byte position, which alone tells nobody what to
 //! look for.
 
-/// At most this many characters of one shown line, escapes counted as
-/// written; a longer line is cut, and `…` marks each cut end.
-pub(crate) const LINE_CHARS: usize = 120;
-
-/// When a differing line is too long to show whole, its window starts this
-/// many bytes before the first differing one (escaped, at most four
-/// characters each: always inside [`LINE_CHARS`]).
-pub(crate) const LEAD_BYTES: usize = 24;
+pub use harness_core::text::source_line_shown;
+use harness_core::text::{escape_bytes, line_window};
 
 /// At most this many lines before the differing one are shown with it.
 pub(crate) const CONTEXT_LINES: usize = 2;
@@ -116,105 +110,18 @@ fn context_lines(before: &[u8]) -> Vec<&[u8]> {
     lines
 }
 
-/// `line` escaped and cut to [`LINE_CHARS`]: whole when it fits, else
-/// from [`LEAD_BYTES`] before byte `column` on (from its start for a column
-/// that near it), `…` at each cut end.
+/// `line` escaped and cut to [`harness_core::text::LINE_CHARS`]: whole when
+/// it fits, else from [`harness_core::text::LINE_LEAD_BYTES`] before byte
+/// `column` on (from its start for a column that near it), `…` at each cut
+/// end.
 fn window(line: &[u8], column: usize) -> String {
-    window_with(line, column, escape)
-}
-
-/// [`window`], each byte written by `escape`.
-fn window_with(line: &[u8], column: usize, escape: fn(&[u8]) -> String) -> String {
-    let whole = escape(line);
-    if whole.chars().count() <= LINE_CHARS {
-        return whole;
-    }
-    let from = column.saturating_sub(LEAD_BYTES).min(line.len());
-    let mut out = String::new();
-    if from > 0 {
-        out.push('…');
-    }
-    let mut used = out.chars().count();
-    for (i, &byte) in line[from..].iter().enumerate() {
-        let piece = escape(&[byte]);
-        // Room is kept for the closing `…` while more bytes follow.
-        let more = from + i + 1 < line.len();
-        if used + piece.len() + usize::from(more) > LINE_CHARS {
-            out.push('…');
-            return out;
-        }
-        used += piece.len();
-        out.push_str(&piece);
-    }
-    out
-}
-
-/// One line of a person's own C as a terminal shows it: the spaces around it
-/// left out, at most 120 characters, a longer one cut around byte
-/// `column` with `…` at each cut end, and every byte that does not print
-/// escaped as in the lines above. It stands alone, never between quotes, so
-/// `"` and `\` stay as the C has them.
-pub fn source_line_shown(line: &[u8], column: usize) -> String {
-    let line = line.trim_ascii_end();
-    let text = line.trim_ascii_start();
-    window_with(text, column.saturating_sub(line.len() - text.len()), bare)
-}
-
-/// `bytes` as printable ASCII: a byte from space to `~` as it is (`"` and
-/// `\` escaped with `\`), tab and carriage return as `\t` and `\r`, every
-/// other byte as `\xNN`.
-fn escape(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for &b in bytes {
-        match b {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\t' => out.push_str("\\t"),
-            b'\r' => out.push_str("\\r"),
-            b' '..=b'~' => out.push(char::from(b)),
-            _ => out.push_str(&format!("\\x{b:02x}")),
-        }
-    }
-    out
-}
-
-/// [`escape`], with `"` and `\` as they are.
-fn bare(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|&b| match b {
-            b'"' | b'\\' => char::from(b).to_string(),
-            _ => escape(&[b]),
-        })
-        .collect()
+    line_window(line, column, escape_bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A line of C stands alone: its quotes and backslashes as written, its
-    /// indent left out, its odd bytes escaped, a long one cut around the
-    /// changed text.
-    #[test]
-    fn a_line_of_the_persons_c_is_shown_as_written() {
-        assert_eq!(
-            source_line_shown(b"\t  if (c == '\\n') puts(\"x\\ty\");  \r", 6),
-            "if (c == '\\n') puts(\"x\\ty\");"
-        );
-        assert_eq!(
-            source_line_shown("a\tb\x1b[2J \u{202e}".as_bytes(), 0),
-            "a\\tb\\x1b[2J \\xe2\\x80\\xae"
-        );
-        assert_eq!(source_line_shown(b"   ", 9), "");
-        let long = format!("    {}HERE{}", "a".repeat(200), "b".repeat(200));
-        let shown = source_line_shown(long.as_bytes(), 204);
-        assert_eq!(shown.chars().count(), LINE_CHARS);
-        assert!(
-            shown.starts_with("…aaa") && shown.contains("HERE") && shown.ends_with("b…"),
-            "{shown}"
-        );
-    }
+    use harness_core::text::{LINE_CHARS, LINE_LEAD_BYTES};
 
     fn w(a: &str, b: &str) -> String {
         words(a.as_bytes(), b.as_bytes(), C_AND_RUST)
@@ -300,8 +207,8 @@ mod tests {
         let shown = |c: char| {
             format!(
                 "\"…{}{c}{}…\"",
-                "h".repeat(LEAD_BYTES),
-                "t".repeat(LINE_CHARS - 2 - LEAD_BYTES - 1)
+                "h".repeat(LINE_LEAD_BYTES),
+                "t".repeat(LINE_CHARS - 2 - LINE_LEAD_BYTES - 1)
             )
         };
         assert_eq!(

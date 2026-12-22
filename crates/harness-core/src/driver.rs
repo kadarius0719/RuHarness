@@ -424,6 +424,36 @@ impl Survivor {
     pub fn place_words(&self, with_file: bool) -> String {
         place_words(&self.file, self.line, &self.function, with_file)
     }
+
+    /// The bug in words, its place and its change (`line 220 in f: the
+    /// number 1 made 2`), as a person and a model are both told it. The file
+    /// is named unless it is the one C file of the piece, whose files are
+    /// `files`.
+    pub fn words(&self, files: &[String]) -> String {
+        let mut c = files.iter().filter(|f| f.ends_with(".c"));
+        let only = c.next().filter(|_| c.next().is_none());
+        let with_file = only != Some(&self.file);
+        format!("{}: {}", self.place_words(with_file), self.change_words())
+    }
+
+    /// The line of C the bug sits on, out of the text of its file
+    /// (`source`, the one the measure was made on), as a terminal may show
+    /// it ([`crate::text::source_line_shown`]), and the changed text's
+    /// column in it (from 1). `None` past the file's end, and for a line
+    /// with nothing on it.
+    pub fn c_line(&self, source: &[u8]) -> Option<(String, usize)> {
+        let index = usize::try_from(self.line).ok()?.checked_sub(1)?;
+        let mut start = 0;
+        for (i, line) in source.split(|&b| b == b'\n').enumerate() {
+            if i == index {
+                let column = self.start.map_or(0, |at| at.saturating_sub(start));
+                let shown = crate::text::source_line_shown(line, column);
+                return (!shown.is_empty()).then_some((shown, column + 1));
+            }
+            start += line.len() + 1;
+        }
+        None
+    }
 }
 
 /// A planted bug a person ruled out, as the measure that met it keeps it.
@@ -507,6 +537,40 @@ impl MutationStats {
             .collect();
         all.sort_by_key(|r| by_place(&r.bug));
         all
+    }
+
+    /// What this measure has to say to whoever writes the next test
+    /// program: the bugs it missed that a test program should catch, and
+    /// the ones the person ruled out, each with their reason, both by file
+    /// and line. `now` holds the person's decisions as they stand today: one
+    /// made since the measure moves its bug to the second list, one taken
+    /// back moves it to the first. `None` takes the measure at its word.
+    pub fn told<'s>(
+        &'s self,
+        now: Option<&'s Standing>,
+    ) -> (Vec<&'s Survivor>, Vec<(&'s Survivor, &'s str)>) {
+        let reason = |bug: &Survivor| {
+            let ruling = now?.get(&bug.key)?;
+            Some(ruling.reason.as_deref().unwrap_or_default())
+        };
+        let mut missed = Vec::new();
+        let mut ruled_out = Vec::new();
+        for bug in self.all_missed() {
+            match reason(bug) {
+                Some(why) => ruled_out.push((bug, why)),
+                None => missed.push(bug),
+            }
+        }
+        for left_out in self.all_ruled_out() {
+            match (now, reason(&left_out.bug)) {
+                (None, _) => ruled_out.push((&left_out.bug, left_out.reason.as_str())),
+                (Some(_), Some(why)) => ruled_out.push((&left_out.bug, why)),
+                (Some(_), None) => missed.push(&left_out.bug),
+            }
+        }
+        missed.sort_by_key(|s| by_place(s));
+        ruled_out.sort_by_key(|(s, _)| by_place(s));
+        (missed, ruled_out)
     }
 
     /// Whether the record says of every missed bug what it changed: false

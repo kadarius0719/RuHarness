@@ -442,6 +442,71 @@ fn a_person_sees_every_missed_bug_and_rules_one_out() {
     refused(&on_missed(&t, &["--missed"]), "ruled-out.jsonl", "line 1");
 }
 
+/// Asked for a stronger test program, the question shows the one in use and
+/// every bug it missed, and the command says so; before a measure of today's
+/// test program it says what to run first.
+#[test]
+fn the_question_for_a_stronger_test_program_shows_what_the_old_one_missed() {
+    let t = case("stronger-question");
+    let unit = t.join("migration/units/u-lib");
+    assert_eq!(measure_again(&t).code, 0);
+    let ask = || {
+        on_missed(
+            &t,
+            &["--promote", "--provider", "external", "--model", "nobody"],
+        )
+    };
+    let question = |r: &Run| {
+        let words = format!("{}{}", r.stdout, r.stderr);
+        let path = words
+            .lines()
+            .find_map(|l| l.strip_prefix("awaiting response: "))
+            .unwrap_or_else(|| panic!("no hand-off in {words}"))
+            .replace(".response.json", ".request.json");
+        let text = std::fs::read_to_string(path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["user"].as_str().unwrap().to_string()
+    };
+    let r = ask();
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    let user = question(&r);
+    let measure = DriverValidation::load(&unit.join("driver-measure.json")).unwrap();
+    let stats = measure.mutation.unwrap();
+    let missed = stats.all_missed();
+    assert!(!missed.is_empty());
+    assert!(
+        r.stdout.contains(&format!(
+            "u-lib has a test program, which caught {} of {} planted bugs; the question for a \
+             stronger one shows it, and the {} planted bug",
+            stats.killed,
+            stats.compiled,
+            missed.len()
+        )),
+        "{}",
+        r.stdout
+    );
+    let driver = std::fs::read_to_string(unit.join("driver.c")).unwrap();
+    assert!(user.contains("\n[DRIVER IN USE]\n") && user.contains(driver.trim_end()));
+    for bug in missed {
+        let words = format!(". {}: {}", bug.place_words(false), bug.change_words());
+        assert!(user.contains(&words), "{words}");
+    }
+
+    // The test program changed by hand and not measured: the question is the
+    // ordinary one, and the line says what makes it say more.
+    std::fs::write(unit.join("driver.c"), WEAK_TEST_PROGRAM).unwrap();
+    let r = ask();
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains("is of other C or another test program")
+            && r.stdout.contains("--measure-again"),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+    assert!(!question(&r).contains("[DRIVER IN USE]"));
+}
+
 /// `harness <words> --target <t>`, one line of its output: the one that
 /// starts with `start`.
 fn line_of(t: &Path, words: &[&str], start: &str) -> String {

@@ -8,11 +8,12 @@
 //! ([`harness_core::ruled_out`]), and `--take-back` undoes it. No model is
 //! asked by any of them.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use harness_core::driver::{DriverValidation, Survivor};
+use harness_core::ledger::Ledger;
 use harness_core::ruled_out::{self, Action, Ruling, Standing, KEY_CHARS};
 use harness_core::text::safe_line;
-use harness_core::Unit;
+use harness_core::{TargetContext, Unit};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -65,6 +66,68 @@ impl Newest {
             .as_ref()
             .is_none_or(|m| m.changes_kept())
     }
+}
+
+/// What the question for a stronger test program is asked with: the one
+/// `unit` has, whole, with its newest measure and the person's decisions.
+/// `None`, and the ordinary question, when the piece has none of the
+/// harness's, or its newest measure is of other C or another test program,
+/// stopped before any bug was planted, or missed none: the lines said here
+/// tell which, and what would show more.
+pub(crate) fn in_use(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &Unit,
+) -> Result<Option<harness_llm::InUse>> {
+    let id = unit.id.as_str();
+    if !ledger.driver_path(id).exists() || !ledger.driver_validation_path(id).exists() {
+        return Ok(None);
+    }
+    let piece = Piece::load(ctx.clone(), id)?;
+    let newest = Newest::of(&piece, unit)?;
+    let again = crate::hint(ctx, &format!("gen-driver {id} --measure-again"));
+    if !newest.fresh {
+        out(format!(
+            "gen-driver: the newest measure of {id}'s test program is of other C or another test \
+             program than today's, so the question cannot say what it missed; `{again}` first \
+             makes it say that"
+        ));
+        return Ok(None);
+    }
+    let Some(stats) = newest.measure.mutation.clone() else {
+        return Ok(None);
+    };
+    let program = std::fs::read_to_string(ledger.driver_path(id))
+        .with_context(|| format!("reading {id}'s test program"))?;
+    let changes_kept = newest.changes_kept();
+    let in_use = harness_llm::InUse {
+        program,
+        measure: newest.measure,
+        rulings: ruled_out::standing(&ruled_out::load(ledger, id)?, &piece.unit_source),
+    };
+    let (missed, ruled_out) = in_use.told();
+    if missed == 0 {
+        return Ok(None);
+    }
+    let bugs = |n: usize| format!("{n} planted bug{}", if n == 1 { "" } else { "s" });
+    out(format!(
+        "gen-driver: {id} has a test program, which caught {} of {}; the question for a stronger \
+         one shows it, and the {} it missed{}",
+        stats.killed,
+        bugs(usize::try_from(stats.compiled).unwrap_or(usize::MAX)),
+        bugs(missed),
+        match ruled_out {
+            0 => String::new(),
+            n => format!(", and the {} you ruled out", bugs(n)),
+        }
+    ));
+    if !changes_kept {
+        out(format!(
+            "gen-driver: that measure was made before what each bug changed was kept, so the \
+             question names only its kind; `{again}` first makes it say more"
+        ));
+    }
+    Ok(Some(in_use))
 }
 
 /// The three commands as a person types them for this piece.
@@ -134,7 +197,7 @@ fn missed_lines(
     let lapsed = ruled_out::lapsed(rulings, &piece.unit_source);
     let missed = newest.missed();
     let short = keys_shown(&newest.measure, rulings);
-    let words = |s: &Survivor| bug_words(unit, s);
+    let words = |s: &Survivor| s.words(&unit.files);
     if !missed.is_empty() {
         lines.push(format!("Missed ({}):", missed.len()));
     }
@@ -229,13 +292,6 @@ fn missed_lines(
     lines
 }
 
-/// A missed bug or a decision in words: its place and its change. The file
-/// is named when the piece has several.
-fn bug_words(unit: &Unit, bug: &Survivor) -> String {
-    let with_file = unit.files.iter().filter(|f| f.ends_with(".c")).count() > 1;
-    format!("{}: {}", bug.place_words(with_file), bug.change_words())
-}
-
 /// How each key is shown among the missed bugs of `measure` and the
 /// person's decisions ([`short_keys`]).
 fn keys_shown(measure: &DriverValidation, rulings: &[Ruling]) -> impl Fn(&str) -> String {
@@ -268,7 +324,7 @@ fn listed(
         .map(|m| m.all_missed())
         .unwrap_or_default();
     let short = keys_shown(measure, rulings);
-    let said: Vec<String> = missed.iter().map(|bug| bug_words(unit, bug)).collect();
+    let said: Vec<String> = missed.iter().map(|bug| bug.words(&unit.files)).collect();
     missed
         .iter()
         .enumerate()
@@ -360,17 +416,7 @@ fn c_line(root: &Path, unit: &Unit, bug: &Survivor) -> Option<(String, usize)> {
         harness_core::sources::MAX_SOURCE_BYTES,
     )
     .ok()?;
-    let index = usize::try_from(bug.line).ok()?.checked_sub(1)?;
-    let mut start = 0;
-    for (i, line) in bytes.split(|&b| b == b'\n').enumerate() {
-        if i == index {
-            let column = bug.start.map_or(0, |at| at.saturating_sub(start));
-            let shown = harness_oracle::source_line_shown(line, column);
-            return (!shown.is_empty()).then_some((shown, column + 1));
-        }
-        start += line.len() + 1;
-    }
-    None
+    bug.c_line(&bytes)
 }
 
 /// `key` as the person typed it, checked: at least [`SHORT_KEY`] of the

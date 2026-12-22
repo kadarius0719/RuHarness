@@ -284,6 +284,13 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     if let Some(posed) = &due {
         out(posed.said.clone());
     }
+    // `--promote` on a piece that has a test program asks for a stronger one
+    // in its place: the question shows the one it has and what it missed.
+    let in_use = if promote && due.is_none() && attempt.is_none() && resolved.kind != "replay" {
+        crate::missed::in_use(&ctx, &ledger, unit)?
+    } else {
+        None
+    };
     let mut params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
         layouts: Some(harness_llm::CompilerProbe {
@@ -353,6 +360,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             params,
             &judge,
             &before_asking,
+            in_use.as_ref(),
             &ctx,
             &facts,
             &plan_doc,

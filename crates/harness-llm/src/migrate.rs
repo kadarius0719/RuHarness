@@ -1539,6 +1539,7 @@ pub fn run_migration(
         Some(view) => Some((pinned_with(view)?, view)),
         None => None,
     };
+    let smaller: Vec<_> = strict.iter().map(|(p, v)| (p.as_str(), *v)).collect();
 
     let first_turn = first_turn(params, &ledger, &root, target, unit, &unit_source, &driver)?;
     let stage = MigrateStage {
@@ -1581,7 +1582,7 @@ pub fn run_migration(
         features: &features,
         program,
         shown: &views.main,
-        strict: strict.as_ref().map(|(p, v)| (p.as_str(), *v)),
+        smaller: &smaller,
     }
     .run()?;
     Ok(MigrationOutcome {
@@ -7891,11 +7892,12 @@ int add(int a, int b) { return a + b; }\n";
     /// that would reach a prompt unquoted.
     #[test]
     fn repair_fixture_evidence_is_quoted_or_a_known_lead_in() {
-        const LEAD_INS: [&str; 7] = [
+        const LEAD_INS: [&str; 8] = [
             "check `",
             "- ",
             "emission notes — ",
-            "surviving mutants — ",
+            "planted bugs this driver missed (",
+            "planted bugs a person ruled out (",
             "The files under [CURRENT RUST] are from your last parseable reply",
             "differential driver ",
             "src/logic.rs is missing: ",
