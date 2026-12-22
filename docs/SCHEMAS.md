@@ -1000,9 +1000,37 @@ shadowing forging green — all fixed below).
   Where the two readings agree the request is byte for byte what it was. When the compiler
   refuses the piece's C, the lists are the source's, as before, and `[BUILD AND MACHINE]` says
   that they are; a compiler that could not be run at all stops the step before a model is
-  asked. A test-program request is not asked this way. **Old records stay as they are**: no
+  asked. **Old records stay as they are**: no
   verdict and no attempt goes out of date; a replay builds the crate the recorded first request
   tells of; a piece waiting for an answer to an older text is asked again under a new id.
+- **The test-program request follows the build too** (2026-12-21). `gen-driver` asks the same
+  `harness_oracle::in_build` before its first question, and the two requests of a piece read
+  the one answer through the same code (`uses.rs`, `migrate::unit_in_build`), so neither can
+  state a fact the other denies. What a test program is allowed (`grants::driver_grant`, the
+  memory grant) and what the `driver-shape` check takes are unchanged. Section by section:
+  - `[ABI CONTRACT]`: the "not compiled in this build" list and the signatures are the ones the
+    Rust request shows (the symbols and variables come from the plan, as before).
+  - `[DRIVER FILES]`: there with the file grant, as before. When the build opens no file it says
+    so in one line with the names the source has; its rules stay only while the C still uses
+    C's streams (it may be handed one, which the driver then opens on a file of its own).
+  - `[DRIVER STREAMS]`: there with the stream allowance, as before. When the build reads no
+    stream it says so, and that the `driver-shape` check, which goes by the facts, still wants
+    one stream made with `fmemopen`.
+  - `[DRIVER MEMORY]`: the calls of C's allocator the build makes, one reached through a macro
+    too; one line when it makes none.
+  - `[DRIVER LIMITS]`: new; the calls only the compiler saw, which no grant covers (the ones the
+    Rust request has under `[NO PERMISSION]`, and the stream reads of a unit without the
+    stream allowance or the file grant): no rule of the contract is lifted for them.
+  - `[LINKED VARIABLES]`: from the plan's `uses_variables`, which were always read from the
+    compiled files.
+  - `[BUILD AND MACHINE]`: says that the lists come from the source when the compiler refused,
+    or when `cc` is not on the `[oracle]` allowlist (the question is put all the same, as before;
+    the judge refuses the setting in its own words).
+
+  A repair question shows the same sections, the repair of a test program whose result varied
+  (`note_by = "varies"`) too. Where the source and the build agree the request is byte for byte
+  what it was. A test program validated or accepted before is not asked again and nothing of its record changes;
+  a unit still waiting for an answer to an older text is asked again under a new id.
 - **The C compiler's sizes and offsets** (2026-12-21, the zstd run: five writers worked a
   struct's layout out by hand, or took a lock's size from memory, and nothing compared what
   they wrote with the C). Before a piece's Rust is asked for, `harness_oracle::layouts` asks
@@ -2115,7 +2143,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 |---|---|
 | `units/<id>/driver-attempts/**`, `driver-traces/**` | `gen-driver` |
 | `migration/build/<unit>/test-link/**` (fresh each check, gitignored) | `gen-driver` (the check before the first question) |
-| `migration/build/<unit>/in-build/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (what the piece's C is in this build) |
+| `migration/build/<unit>/in-build/**` (fresh each time, gitignored) | `gen-driver`, `migrate`, `override`, `bench --replay` (what the piece's C is in this build) |
 | `migration/build/<unit>/layouts/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (the C compiler's sizes and offsets) |
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |

@@ -13,7 +13,10 @@ use harness_core::traits::{
     CompletionRequest, CompletionResponse, LanguageFrontend, ProviderAdapter,
 };
 use harness_core::{Error, Facts};
-use harness_llm::{run_migration, CompilerProbe, DirectivePass, MigrateParams, ResolvedProvider};
+use harness_llm::{
+    run_driver_generation, run_migration, CompilerProbe, DirectivePass, MigrateParams,
+    ResolvedProvider,
+};
 use harness_oracle::CAbiDifferential;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -99,6 +102,50 @@ fn request_with(
         (None, Err(e)) => Err(e),
         (None, Ok(_)) => Err(Error::Invariant("the model was never asked".into())),
     }
+}
+
+/// The first request for `piece`'s test program, as `harness gen-driver`
+/// would ask it today; with `built` false, as it was asked before the
+/// compiler was.
+fn driver_request(
+    target: &TargetContext,
+    facts: &Facts,
+    plan: &Plan,
+    piece: &str,
+    built: bool,
+) -> String {
+    let unit = plan.unit(piece).expect("the piece");
+    let seen = Rc::default();
+    let provider = ResolvedProvider {
+        adapter: Box::new(Listener(Rc::clone(&seen))),
+        profile: "listener".into(),
+        kind: "anthropic".into(),
+        context_tokens: None,
+        live: false,
+    };
+    let in_build = || harness_oracle::in_build(target, unit);
+    let traces = Ledger::of(target).unit_dir(piece).join("driver-traces");
+    let params = MigrateParams {
+        as_built: None,
+        layouts: Some(CompilerProbe {
+            layouts: &|| panic!("a test program is asked for no layouts"),
+            in_build: if built { Some(&in_build) } else { None },
+        }),
+        requester: None,
+        answer_key: None,
+        provider: &provider,
+        model: if built { "listener-built" } else { "listener" },
+        max_tokens: 8192,
+        max_repairs: 0,
+        traces_dir: &traces,
+        retry: false,
+        attempt: None,
+        steer: None,
+    };
+    let judge = |_: &Path| panic!("nothing to judge");
+    let ran = run_driver_generation(&params, &judge, target, facts, plan, unit);
+    let first = seen.borrow().first().map(|r| r.user.clone());
+    first.unwrap_or_else(|| panic!("the model was never asked: {:?}", ran.err()))
 }
 
 const TOOL: &str = "t-switch";
@@ -335,6 +382,65 @@ fn a_function_made_private_by_a_flag_is_not_called_absent() {
     };
     assert_eq!(absent(false), ["piece_step", "piece_windows"]);
     assert_eq!(absent(true), ["piece_windows"]);
+}
+
+/// The names under `not compiled in this build` of a request.
+fn absent(user: &str) -> Vec<String> {
+    let contract = section(user, "ABI CONTRACT").expect("contract");
+    let Some(from) = contract.find("kind=\"not_built\"") else {
+        return Vec::new();
+    };
+    let lines = contract[from..].lines().skip(1);
+    lines
+        .take_while(|l| l.starts_with('"'))
+        .map(|l| l.trim_matches('"').to_string())
+        .collect()
+}
+
+/// The question for a piece's test program tells the same facts as the one
+/// for its Rust, from the same answer of the compiler: which functions this
+/// build has nowhere, whether its C opens files, takes memory; and with the
+/// flags that turn the code on, the question is what the source alone gives.
+#[test]
+fn the_two_questions_of_a_piece_tell_the_same_build() {
+    let tmp = TempDir::new("in-build-driver");
+    let (target, facts, plan) = tool(tmp.path(), "\"-DPRIVATE\"");
+    let rust = request(&target, &facts, &plan, "u-piece", true).expect("asked");
+    let test = driver_request(&target, &facts, &plan, "u-piece", true);
+    assert_eq!(absent(&test), ["piece_windows"]);
+    assert_eq!(absent(&test), absent(&rust.user));
+    let files = section(&test, "DRIVER FILES").expect("the grant is held");
+    for words in [
+        "This unit's C opens no file in this build. Its source names fopen, but only in code this \
+         build leaves out",
+        "It does use C's streams",
+        "for that alone the contract's rule against files is lifted",
+    ] {
+        assert!(files.contains(words), "{words}: {files}");
+    }
+    let memory = section(&test, "DRIVER MEMORY").expect("the grant is held");
+    assert!(
+        memory.starts_with(
+            "[DRIVER MEMORY]\nThis unit's C takes no memory from C's allocator in this build and \
+             gives none back. Its source names malloc, free, but only in code this build leaves out"
+        ) && memory.ends_with("So the driver has no block to release for the unit."),
+        "{memory}"
+    );
+    assert!(section(&test, "DRIVER LIMITS").is_none(), "{test}");
+    let old = driver_request(&target, &facts, &plan, "u-piece", false);
+    assert_eq!(absent(&old), ["piece_step", "piece_windows"]);
+    assert!(old.contains("[DRIVER FILES]\nThis unit's C reads and writes files"));
+
+    let tmp = TempDir::new("in-build-driver-on");
+    let (target, facts, plan) = tool(
+        tmp.path(),
+        "\"-DPRIVATE\", \"-DWITH_FILE\", \"-DWITH_MEMORY\"",
+    );
+    let new = driver_request(&target, &facts, &plan, "u-piece", true);
+    let old = driver_request(&target, &facts, &plan, "u-piece", false);
+    let list = "\"piece_step\"\n";
+    assert!(!new.contains(list));
+    assert_eq!(new, old.replacen(list, "", 1));
 }
 
 /// A confirmed hazard is told wherever it lies; one in lines this build

@@ -140,10 +140,12 @@ const RUST_VARIES_EXPLANATION: &str =
 /// The same for a test program that varies on the unit's own C.
 const TEST_VARIES_EXPLANATION: &str =
     "the driver built and ran, but it does not give the same result on every run with the \
-     unit's own C: the unit's work runs on threads, and timing decides part of what is printed. \
+     unit's own C. Where the unit's work runs on threads, timing decides part of what is printed. \
      Print only what is the same whichever thread runs first: wait until the unit's work is \
      done before reading its state, and leave out counts, sizes and orders that depend on how \
-     many threads had started, on how much was waiting, or on how often memory was asked for";
+     many threads had started, on how much was waiting, or on how often memory was asked for. \
+     Where no thread runs in this build, look for what else can change from run to run: an \
+     address, or memory read before it was written";
 /// The `[EVIDENCE]` of the first turn of a repair of files whose result
 /// varied: the judge's words are the note's, shown once.
 const VARIES_SEED_EVIDENCE: &str =

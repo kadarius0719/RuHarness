@@ -1,5 +1,7 @@
-//! What a request for a piece's Rust says its C uses: C's library, files,
-//! memory, streams, threads.
+//! What a piece's two requests, for its test program and for its Rust, say
+//! its C uses: C's library, files, memory, streams, threads. One reading for
+//! both, so that a fact is never told one way in one and another way in the
+//! other.
 //!
 //! Two readings of the same C:
 //! - the **facts and the plan** ([`harness_core::grants`]) read the source
@@ -21,6 +23,12 @@ use harness_core::in_build::InBuild;
 use harness_core::plan::{Plan, Unit};
 use harness_core::Facts;
 use std::collections::BTreeSet;
+
+/// Why a grant's section speaks of calls the build does not make: the words
+/// after the calls the source names, in both requests. (A grant stays as the
+/// person accepted it; what a request says the C does follows the build.)
+pub(crate) const LEFT_OUT: &str =
+    "but only in code this build leaves out (as under an #if that is false here)";
 
 /// The calls of one kind that go with something the piece is allowed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -79,6 +87,11 @@ pub(crate) struct Uses {
     pub(crate) prints: Vec<&'static str>,
     /// The C stream-reading functions, for `[STREAMS]`.
     pub(crate) reads: Vec<&'static str>,
+    /// The stream-reading functions the build calls that the scan saw no
+    /// call of (a macro stands for them). Only the test program's request
+    /// says these on their own: the Rust reaches them through `[C LIBRARY]`,
+    /// and a test program may make no stream for them.
+    pub(crate) reads_unseen: Vec<&'static str>,
     /// The names of C's library `src/sys.rs` stands for, for `[C LIBRARY]`.
     pub(crate) library: Vec<LibraryCall>,
     /// The output functions the C writes to its standard error with, when no
@@ -152,10 +165,9 @@ impl Uses {
         let prints = have(&STDIO_OUTPUT_FNS);
         // `[STREAMS]` lets the Rust declare the reading functions when the
         // scan saw one called; one the scan did not see is `[C LIBRARY]`'s.
-        let reads = if self.reads.is_empty() {
-            Vec::new()
-        } else {
-            have(&STDIO_STREAM_READ_FNS)
+        let (reads, reads_unseen) = match have(&STDIO_STREAM_READ_FNS) {
+            unseen if self.reads.is_empty() => (Vec::new(), unseen),
+            reads => (reads, Vec::new()),
         };
         // The judge refuses a name of a class the unit has no call of in the
         // facts or the plan, reached through `src/sys.rs` or not.
@@ -192,6 +204,7 @@ impl Uses {
                 prints
             },
             reads,
+            reads_unseen,
             library,
             files,
             without_permission,

@@ -26,13 +26,14 @@
 //! lines — never source bytes.
 
 use crate::emission::{DRIVER_PATH, DRIVER_SPEC};
-use crate::migrate::MigrateParams;
+use crate::migrate::{unit_in_build, MigrateParams};
 use crate::trajectory::{
     abi_section, c_source_section, fresh_candidate_dir, printable, quote, read_sources,
     scrub_paths, unit_section, unit_source_hash, write_new, Failure, FirstTurn, Job, Judged,
     RunCtx, SourceFile, Stage, StageTexts, SteerSeed, BUILD_EVIDENCE_MAX_BYTES, DETAIL_MAX_BYTES,
     IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
 };
+use crate::uses::{Grant, Uses, LEFT_OUT};
 use harness_core::attempts::{self, AttemptRecord, DRIVER_STAGE};
 use harness_core::config::TargetContext;
 use harness_core::driver::{DriverValidation, MutationStats};
@@ -170,16 +171,21 @@ The unit also owns these exported variables (a bare name means: read its declara
 does not apply to them: the driver may use them the way the program's own code does — through \
 the unit's headers and their macros, or by name — and it need not use them at all.";
 
-/// The `[DRIVER FILES]` section body: present ONLY for a unit with the file
-/// grant ([`harness_core::grants::file_grant`]: its C opens files), directly
-/// after `[C SOURCE]`, lifting the contract's rule against files for
-/// that driver. The frozen system prompt keeps the rule, and every other
-/// unit's request is byte for byte what it was (as migrate's `[FILES]`).
-static DRIVER_FILES: LazyLock<String> = LazyLock::new(|| {
+/// The first words of `[DRIVER FILES]`, before its rules.
+const DRIVER_FILES_LEAD: &str = "\
+This unit's C reads and writes files, so for this driver the contract's rule against files is \
+lifted, and only as said here.";
+
+/// The rest of the `[DRIVER FILES]` section body: present ONLY for a unit
+/// with the file grant ([`harness_core::grants::file_grant`]: its C opens
+/// files), directly after `[C SOURCE]`, lifting the contract's rule against
+/// files for that driver. The frozen system prompt keeps the rule, and every
+/// other unit's request is byte for byte what it was (as migrate's
+/// `[FILES]`).
+static DRIVER_FILES_RULES: LazyLock<String> = LazyLock::new(|| {
     format!(
         "\
-This unit's C reads and writes files, so for this driver the contract's rule against files is \
-lifted, and only as said here. Each run of the driver starts in an empty folder of its own: \
+Each run of the driver starts in an empty folder of its own: \
 nothing is there until the driver makes it.
 - From the C library you may also use {}, and fwrite, fputc, fputs and fprintf on a \
 file the driver opened. No other file, folder, process or network function, and no header \
@@ -234,6 +240,80 @@ copy of the unit that reads too little, too much or in another order prints some
     )
 });
 
+/// The `[DRIVER FILES]` section of a unit with the file grant, whose calls
+/// `uses` holds. The grant is the person's and stands; what the section says
+/// the C does is what this build does. When the build opens no file the
+/// section says so, and keeps its rules only while the C still works with
+/// C's streams ([`Uses::files_rest`]): it may be handed one, and only a file
+/// of the driver's can stand for it under this grant.
+fn driver_files_section(uses: &Uses) -> String {
+    if !uses.files.calls.is_empty() {
+        return format!(
+            "\n[DRIVER FILES]\n{DRIVER_FILES_LEAD} {}\n",
+            *DRIVER_FILES_RULES
+        );
+    }
+    let lead = format!(
+        "\n[DRIVER FILES]\nThis unit's C opens no file in this build. Its source names {}, \
+         {LEFT_OUT}: no test can reach that code.",
+        uses.files.left_out.join(", ")
+    );
+    if uses.files_rest {
+        format!("{lead} {DRIVER_FILES_STREAMS} {}\n", *DRIVER_FILES_RULES)
+    } else {
+        format!("{lead} {DRIVER_FILES_UNUSED}\n")
+    }
+}
+
+/// The close of `[DRIVER FILES]` for a unit whose build does nothing the
+/// section is for.
+const DRIVER_FILES_UNUSED: &str = "\
+The driver needs no file, so the contract's rule against files stays as it is.";
+
+/// What `[DRIVER FILES]` says before its rules for a unit whose build opens
+/// no file and still works with C's streams.
+const DRIVER_FILES_STREAMS: &str = "\
+It does use C's streams (it prints, reads standard input, or works on a `FILE *` it is handed). \
+Where one of its functions must be handed a `FILE *` to read or to write, the driver opens a file \
+of its own for it: for that alone the contract's rule against files is lifted, and only as said \
+here.";
+
+/// The `[DRIVER STREAMS]` section of a unit with the stream allowance, whose
+/// calls `uses` holds. When the build reads no stream the section says so,
+/// and what the `driver-shape` check asks all the same: it goes by the
+/// facts, which hold every branch of every `#if`.
+fn driver_streams_section(allowed: &Uses, uses: &Uses) -> String {
+    if !uses.reads.is_empty() {
+        return format!("\n[DRIVER STREAMS]\n{}\n", *DRIVER_STREAMS);
+    }
+    format!(
+        "\n[DRIVER STREAMS]\nThis unit's C reads no C stream in this build. Its source names {}, \
+         {LEFT_OUT}: no test can reach that code. {DRIVER_STREAMS_UNUSED}\n",
+        allowed.reads.join(", ")
+    )
+}
+
+/// The close of that section.
+const DRIVER_STREAMS_UNUSED: &str = "\
+The check of the driver's shape goes by the source here, and refuses a driver that makes no \
+stream in memory. So make one, once, with fmemopen(bytes, length, \"rb\") over a short array of \
+fixed bytes, close it with fclose, and use it for nothing: from the C library you may use those \
+two names besides the contract's list. Every other rule of the contract against files stays.";
+
+/// The first words of `[DRIVER LIMITS]`: what this build's C calls that
+/// neither the facts nor the plan know of, so that no rule of the contract
+/// is lifted for it (the request for the unit's Rust says the same under
+/// `[NO PERMISSION]`).
+const DRIVER_LIMITS_LEAD: &str = "In this build this unit's C also calls: ";
+
+/// What follows the calls of `[DRIVER LIMITS]`.
+const DRIVER_LIMITS: &str = "\
+The harness learnt of these calls from the compiler alone (the C reaches them through a macro or \
+a header), and lifts no rule of the contract for them: the driver still opens no file, makes no \
+stream to read and reads no clock, and a driver that does is refused. Test everything the unit \
+does without that. Leave out a call of the unit that can do nothing without a file or a stream \
+the driver may not make, or whose output depends on the time.";
+
 /// `names` as a sentence lists them: `a, b and c`.
 fn listed(names: &[&str]) -> String {
     match names {
@@ -246,6 +326,10 @@ fn listed(names: &[&str]) -> String {
 /// found ([`harness_core::grants::memory_calls`], in the harness's order).
 const DRIVER_MEMORY_LEAD: &str =
     "This unit's C takes memory from C's allocator or gives memory back to it (";
+
+/// The close of `[DRIVER MEMORY]` for a unit whose build calls C's allocator
+/// nowhere.
+const DRIVER_MEMORY_UNUSED: &str = "So the driver has no block to release for the unit.";
 
 /// The `[DRIVER MEMORY]` section body after the calls found: present ONLY
 /// for a unit with the memory grant ([`harness_core::grants::memory_grant`]:
@@ -292,13 +376,30 @@ rule that unit symbols are never passed as callbacks stays.
 - Never print an address, and print nothing that depends on one.";
 
 /// The `[DRIVER MEMORY]` section of a unit with the memory grant, naming
-/// the calls found.
-fn driver_memory_section(memory_calls: &[&str]) -> String {
+/// the calls found. When this build makes none of them, the section says that
+/// and no more.
+fn driver_memory_section(memory: &Grant) -> String {
+    if memory.calls.is_empty() {
+        return format!(
+            "\n[DRIVER MEMORY]\nThis unit's C takes no memory from C's allocator in this build \
+             and gives none back. Its source names {}, {LEFT_OUT}: no test can reach that code. \
+             {DRIVER_MEMORY_UNUSED}\n",
+            memory.left_out.join(", ")
+        );
+    }
     format!(
         "\n[DRIVER MEMORY]\n{DRIVER_MEMORY_LEAD}{}{DRIVER_MEMORY}\n",
-        memory_calls.join(", ")
+        memory.calls.join(", ")
     )
 }
+
+/// What `[BUILD AND MACHINE]` adds when the compiler was asked what the
+/// unit's C is in this build and refused.
+const DRIVER_LISTS_FROM_SOURCE: &str = "\
+The C compiler could not say which of this unit's C this build compiles, so what this request says \
+the C does (the functions it has, the files, streams and memory it uses) was read from the source, \
+every branch of every #if: this build may not compile what it names. Go by the #ifs, and write no \
+test for code that is left out.\n";
 
 /// The `[LINKED VARIABLES]` words after the list of variables other pieces
 /// define ([`linked_variables_section`]): present ONLY for a unit whose
@@ -489,25 +590,36 @@ pub fn run_driver_generation_checked(
     let sources = read_sources(&root, target, facts, unit)?;
     let unit_source = unit_source_hash(&sources);
     let grant = harness_core::grants::driver_grant(facts, unit);
-    // The memory grant, gated as migrate gates it: never the piece holding
-    // `main` (which `preconditions` refuses here anyway).
-    let memory_calls = if unit.holds_main() {
-        Vec::new()
-    } else {
-        harness_core::grants::memory_calls(facts, unit)
+    // What the unit is allowed, from the facts and the plan; and what the
+    // request says its C does, from the compiler when it was asked: the very
+    // answers the request for its Rust tells (`crate::uses`). Never the piece
+    // holding `main`, which `preconditions` refused.
+    let closure: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
+    let allowed = Uses::from_source(facts, unit, &closure, false);
+    let asked = params.layouts.and_then(|probe| probe.in_build);
+    let built = match asked {
+        Some(ask) => ask()?,
+        None => None,
+    };
+    let told = match &built {
+        Some(built) => allowed.in_build(facts, plan, unit, built, false),
+        None => allowed.clone(),
     };
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
-    let build = crate::build_words::build_section(target);
+    let mut build = crate::build_words::build_section(target);
+    if asked.is_some() && built.is_none() {
+        build.push_str(DRIVER_LISTS_FROM_SOURCE);
+    }
+    let shown_unit = unit_in_build(unit, built.as_ref());
     let pinned_with = |shown| {
         pinned_sections(
             plan,
-            unit,
+            &shown_unit,
             &unit_source,
             &sources,
             shown,
-            grant,
-            &memory_calls,
+            (grant, &allowed, &told),
             &build,
         )
     };
@@ -655,19 +767,20 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 /// `[DRIVER FILES]` only for a unit
 /// with the file grant and `[DRIVER STREAMS]` only for a unit with the
 /// stream allowance (`grant`), `[DRIVER MEMORY]` only for a unit with the
-/// memory grant (`memory_calls` not empty), and `[LINKED VARIABLES]` only
+/// memory grant, `[DRIVER LIMITS]` only when the build shows calls no grant
+/// covers, and `[LINKED VARIABLES]` only
 /// for a unit whose C reads variables other pieces define (its
 /// `uses_variables`): each absent, not empty, for every other unit, whose
-/// request is byte for byte what it was.
-#[allow(clippy::too_many_arguments)]
+/// request is byte for byte what it was. Which sections there are follows
+/// what the unit is allowed (`allowed`); what they say its C does follows
+/// `told` ([`crate::uses`]).
 fn pinned_sections(
     plan: &Plan,
     unit: &Unit,
     unit_source: &str,
     sources: &[SourceFile],
     shown: &crate::slim::SourceView,
-    grant: DriverGrant,
-    memory_calls: &[&str],
+    (grant, allowed, told): (DriverGrant, &Uses, &Uses),
     build: &str,
 ) -> Result<String, Error> {
     let mut out = unit_section(unit, unit_source);
@@ -682,13 +795,23 @@ fn pinned_sections(
     out.push_str(&c_source_section(&unit.id, sources, shown)?);
     match grant {
         DriverGrant::Plain => {}
-        DriverGrant::Files => out.push_str(&format!("\n[DRIVER FILES]\n{}\n", *DRIVER_FILES)),
-        DriverGrant::Streams => {
-            out.push_str(&format!("\n[DRIVER STREAMS]\n{}\n", *DRIVER_STREAMS));
-        }
+        DriverGrant::Files => out.push_str(&driver_files_section(told)),
+        DriverGrant::Streams => out.push_str(&driver_streams_section(allowed, told)),
     }
-    if !memory_calls.is_empty() {
-        out.push_str(&driver_memory_section(memory_calls));
+    if told.memory.held() {
+        out.push_str(&driver_memory_section(&told.memory));
+    }
+    // A stream the scan saw no read of: a test program with files may hand
+    // the unit one, no other may.
+    let mut limits = told.without_permission.clone();
+    if grant == DriverGrant::Plain {
+        limits.extend(&told.reads_unseen);
+    }
+    if !limits.is_empty() {
+        out.push_str(&format!(
+            "\n[DRIVER LIMITS]\n{DRIVER_LIMITS_LEAD}{}. {DRIVER_LIMITS}\n",
+            limits.join(", ")
+        ));
     }
     if let Some(section) = linked_variables_section(plan, unit) {
         out.push_str(&section);
@@ -970,6 +1093,7 @@ mod tests {
     use harness_core::config::DriverPolicy;
     use harness_core::driver::{DriverValidationInputs, Survivor};
     use harness_core::facts::FileRecord;
+    use harness_core::in_build::InBuild;
     use harness_core::traits::{
         CompletionRequest, CompletionResponse, OracleStrategy, ProviderAdapter, StopKind,
     };
@@ -1674,6 +1798,11 @@ return 0;\n}\n";
         );
     }
 
+    /// The body of `[DRIVER FILES]` for a unit whose build opens files.
+    fn files_body() -> String {
+        format!("{DRIVER_FILES_LEAD} {}", *DRIVER_FILES_RULES)
+    }
+
     /// The limits `[DRIVER FILES]` states are the judge's own
     /// (`harness_core::features::MAX_LEFT_ENTRIES`, `MAX_LEFT_BYTES`): a
     /// test program told a limit must be told the one it is held to.
@@ -1684,7 +1813,7 @@ return 0;\n}\n";
             "at most {MAX_LEFT_ENTRIES} of them, {} MiB in all",
             MAX_LEFT_BYTES / (1024 * 1024)
         );
-        assert!(DRIVER_FILES.contains(&stated), "{stated}");
+        assert!(DRIVER_FILES_RULES.contains(&stated), "{stated}");
     }
 
     /// A unit with the file grant gets `[DRIVER FILES]` exactly once,
@@ -1692,7 +1821,7 @@ return 0;\n}\n";
     /// every repair request; the system prompt stays the frozen one.
     #[test]
     fn a_file_unit_gets_the_driver_files_section_after_the_contract() {
-        let files = DRIVER_FILES.as_str();
+        let files = files_body();
         let fx = fixture("driver-files");
         let requests = file_unit_requests(
             &fx,
@@ -1704,7 +1833,7 @@ return 0;\n}\n";
             let user = &request.user;
             assert_eq!(request.system, *DRIVER_SYSTEM_PROMPT);
             assert_eq!(user.matches("\n[DRIVER FILES]\n").count(), 1, "{user}");
-            assert_eq!(user.matches(DRIVER_FILES.as_str()).count(), 1, "{user}");
+            assert_eq!(user.matches(&files).count(), 1, "{user}");
             let nonce = source_nonce_of(user);
             assert!(
                 user.contains(&format!(
@@ -1745,7 +1874,7 @@ return 0;\n}\n";
         assert_eq!(prompt_digest(&seen[0]), PINNED_GENERATE_DIGEST);
         for request in seen.iter() {
             assert!(!request.user.contains("DRIVER FILES"), "{}", request.user);
-            assert!(!request.user.contains(DRIVER_FILES.as_str()));
+            assert!(!request.user.contains(DRIVER_FILES_RULES.as_str()));
         }
     }
 
@@ -1945,7 +2074,7 @@ return 0;\n}\n";
     /// request is pinned by the digest and fixture tests above).
     #[test]
     fn the_driver_memory_section_follows_the_file_or_stream_section() {
-        let files = DRIVER_FILES.as_str();
+        let files = files_body();
         let streams = DRIVER_STREAMS.as_str();
         let body = malloc_free_section();
         let fx = fixture("driver-files-memory");
@@ -1984,6 +2113,223 @@ return 0;\n}\n";
         assert_eq!(prompt_digest(&plain[0]), PINNED_GENERATE_DIGEST);
         assert!(!plain[0].user.contains("DRIVER MEMORY"));
         assert!(!plain[0].user.contains(DRIVER_MEMORY));
+    }
+
+    // ---------- what the C is in this build ----------
+
+    /// The compiler's answer: the C takes `names` from elsewhere.
+    fn built_with(names: &[&str]) -> InBuild {
+        InBuild {
+            names: names.iter().map(|n| (*n).to_string()).collect(),
+            files: ["src/unit.c", "src/unit.h"].map(String::from).into(),
+            ..InBuild::default()
+        }
+    }
+
+    /// The outcome and the first request of a run in which the compiler is
+    /// asked what the C is in this build: `answer`, `None` when it refuses.
+    fn built_run(
+        fx: &Fx,
+        facts: &Facts,
+        provider: &ResolvedProvider,
+        answer: Option<&InBuild>,
+        attempt: Option<&str>,
+    ) -> DriverOutcome {
+        built_steer(fx, facts, provider, answer, attempt, None)
+    }
+
+    /// [`built_run`], posing the repair of a finished attempt's driver.
+    fn built_steer(
+        fx: &Fx,
+        facts: &Facts,
+        provider: &ResolvedProvider,
+        answer: Option<&InBuild>,
+        attempt: Option<&str>,
+        steer: Option<crate::SteerArgs>,
+    ) -> DriverOutcome {
+        let in_build = || Ok(answer.cloned());
+        let params = MigrateParams {
+            as_built: None,
+            layouts: Some(crate::migrate::CompilerProbe {
+                layouts: &|| panic!("a test program is asked for no layouts"),
+                in_build: Some(&in_build),
+            }),
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 0,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt,
+            steer,
+        };
+        let judge = |_: &Path| Ok(green());
+        run_driver_generation(&params, &judge, &fx.target, facts, &fx.plan, fx.unit()).unwrap()
+    }
+
+    /// The fixture's facts, its C calling each of `names` in its source.
+    fn calling(fx: &Fx, names: &[&str]) -> Facts {
+        let mut facts = fx.facts.clone();
+        facts.refs = names
+            .iter()
+            .map(|to| harness_core::facts::RefRecord {
+                from: "add".into(),
+                file: "src/unit.c".into(),
+                to: (*to).into(),
+                refkind: "call".into(),
+                resolved: false,
+            })
+            .collect();
+        facts
+    }
+
+    /// The requests a build changes, byte for byte: grants held that this
+    /// build has no use for; a unit that opens no file and works on a stream
+    /// all the same; a stream allowance without a read; calls that only the
+    /// compiler saw; a compiler that refused.
+    #[test]
+    fn the_requests_of_the_build_match_their_fixtures() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        for (name, source, answer) in [
+            (
+                "unused",
+                vec!["fopen", "free", "malloc"],
+                Some(built_with(&[])),
+            ),
+            (
+                "handed-stream",
+                vec!["fopen", "fread"],
+                Some(built_with(&["fread"])),
+            ),
+            (
+                "no-stream",
+                vec!["fread", "feof"],
+                Some(built_with(&["abs"])),
+            ),
+            (
+                "macros",
+                vec![],
+                Some(built_with(&["malloc", "fopen", "time", "fgets"])),
+            ),
+            ("refused", vec!["fopen", "malloc"], None),
+        ] {
+            let fx = fixture(&format!("pf-driver-in-build-{name}"));
+            let facts = calling(&fx, &source);
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            built_run(&fx, &facts, &provider, answer.as_ref(), None);
+            check_prompt_fixture(
+                &format!("driver-generate-in-build-{name}.txt"),
+                &fixture_text(&seen.borrow()[0]),
+            );
+        }
+    }
+
+    /// The repair of a test program whose result varied follows the build
+    /// like the first question: what the two say of the C is the same, byte
+    /// for byte, and neither tells what only the source names.
+    #[test]
+    fn the_repair_of_what_varied_tells_the_same_build() {
+        let mut fx = fixture("driver-in-build-varies");
+        fx.plan = plan("symbols = [\"add\"]\nnot_built = [\"mine\", \"other_system\"]\n");
+        let facts = calling(&fx, &["fopen", "free", "malloc"]);
+        let mut built = built_with(&["malloc", "free"]);
+        built.functions = [("mine".to_string(), "static int mine(int a)".to_string())].into();
+        let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
+        let first = built_run(&fx, &facts, &provider, Some(&built), None);
+        let steer = crate::SteerArgs {
+            from: &first.record.id,
+            note: VARIES_NOTE,
+            note_by: Some(attempts::NOTE_BY_VARIES),
+        };
+        built_steer(&fx, &facts, &provider, Some(&built), None, Some(steer));
+        let seen = seen.borrow();
+        let (asked, repair) = (&seen[0].user, &seen[1].user);
+        assert!(repair.contains("[GUIDANCE]"), "{repair}");
+        let pinned = &asked[..asked.find("\n[TASK]\n").unwrap()];
+        assert!(repair.starts_with(pinned), "{repair}");
+        assert!(section(repair, "DRIVER FILES").contains("opens no file in this build"));
+        assert!(section(repair, "DRIVER MEMORY").contains("(malloc, free)"));
+        assert!(!section(repair, "ABI CONTRACT").contains("\"mine\""));
+    }
+
+    /// Where the compiler and the source agree, the request is the one asked
+    /// before the compiler was, byte for byte; so its question id is too.
+    #[test]
+    fn a_unit_whose_build_does_what_its_source_says_is_asked_as_ever() {
+        for names in [
+            vec![],
+            vec!["malloc", "free"],
+            vec!["fopen", "fclose", "fread", "perror"],
+            vec!["fread", "feof"],
+            vec!["fflush", "fputs"],
+            vec!["pthread_create", "clock"],
+        ] {
+            let fx = fixture("driver-in-build-same");
+            let facts = calling(&fx, &names);
+            let old = requests_under(&fx, &facts, vec![good()], vec![green()]);
+            let fx = fixture("driver-in-build-same-new");
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            built_run(&fx, &facts, &provider, Some(&built_with(&names)), None);
+            assert_eq!(seen.borrow()[0].user, old[0].user, "{names:?}");
+        }
+    }
+
+    /// `[ABI CONTRACT]` is the one the request for the Rust shows: a
+    /// function the C compiles as its file's own is not told to be missing,
+    /// one this build has nowhere is, and a signature is this build's.
+    #[test]
+    fn the_contract_of_the_request_is_the_builds() {
+        let mut fx = fixture("driver-in-build-contract");
+        fx.plan = plan("symbols = [\"add\"]\nnot_built = [\"mine\", \"other_system\"]\n");
+        let mut built = built_with(&[]);
+        built.functions = [
+            ("mine", "static inline int mine(int a)"),
+            ("add", "int add(long a, long b, int c)"),
+        ]
+        .map(|(name, head)| (name.to_string(), head.to_string()))
+        .into();
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        built_run(&fx, &fx.facts, &provider, Some(&built), None);
+        let seen = seen.borrow();
+        let abi = section(&seen[0].user, "ABI CONTRACT");
+        assert!(!abi.contains("\"mine\""), "{abi}");
+        assert!(abi.contains("\"other_system\""), "{abi}");
+        assert!(abi.contains("\"int add(long a, long b, int c)\""), "{abi}");
+    }
+
+    /// A test program recorded before the compiler was asked is verified as
+    /// it was, though its request would be another today, and nothing of its
+    /// record changes.
+    #[test]
+    fn a_recorded_test_program_stays_good_whatever_the_build_says() {
+        let mut fx = fixture("driver-in-build-replay");
+        fx.facts = file_facts(&fx);
+        let handed_off = || {
+            let adapter = TraceAdapter::new(&fx.traces, true);
+            resolved(Box::new(adapter), "external", false)
+        };
+        run_with(&fx, &handed_off(), &FakeJudge::default(), 0).unwrap_err();
+        let asked = std::fs::read_dir(&fx.traces).unwrap().next().unwrap();
+        let asked = std::fs::read_to_string(asked.unwrap().path()).unwrap();
+        let request: CompletionRequest = serde_json::from_str(&asked).unwrap();
+        TraceAdapter::record(&fx.traces, &request, &good().unwrap()).unwrap();
+        let judge = FakeJudge::with(vec![green()]);
+        let old = run_with(&fx, &handed_off(), &judge, 0).unwrap().record;
+        let before = snapshot(&fx.unit_dir());
+
+        let adapter = TraceAdapter::new(&fx.traces, false);
+        let replay = resolved(Box::new(adapter), "replay", false);
+        let answer = built_with(&[]);
+        let again = built_run(&fx, &fx.facts, &replay, Some(&answer), Some(&old.id));
+        assert_eq!(again.record, old);
+        assert_eq!(snapshot(&fx.unit_dir()), before);
+        // Asked anew, its question would be another one today.
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        let new = fixture("driver-in-build-replay-new");
+        built_run(&new, &fx.facts, &provider, Some(&answer), None);
+        assert_ne!(seen.borrow()[0].user, request.user);
     }
 
     /// The piece holding `main` never gets a test program, so never the
@@ -2086,7 +2432,16 @@ return 0;\n}\n";
         for (name, text) in [
             ("DRIVER_SYSTEM_PROMPT", DRIVER_SYSTEM_PROMPT.as_str()),
             ("DRIVER_CONTRACT", DRIVER_CONTRACT.as_str()),
-            ("DRIVER_FILES", DRIVER_FILES.as_str()),
+            ("DRIVER_FILES_LEAD", DRIVER_FILES_LEAD),
+            ("DRIVER_FILES_RULES", DRIVER_FILES_RULES.as_str()),
+            ("DRIVER_FILES_UNUSED", DRIVER_FILES_UNUSED),
+            ("DRIVER_FILES_STREAMS", DRIVER_FILES_STREAMS),
+            ("DRIVER_STREAMS_UNUSED", DRIVER_STREAMS_UNUSED),
+            ("DRIVER_MEMORY_UNUSED", DRIVER_MEMORY_UNUSED),
+            ("DRIVER_LIMITS_LEAD", DRIVER_LIMITS_LEAD),
+            ("DRIVER_LIMITS", DRIVER_LIMITS),
+            ("DRIVER_LISTS_FROM_SOURCE", DRIVER_LISTS_FROM_SOURCE),
+            ("LEFT_OUT", LEFT_OUT),
             ("DRIVER_STREAMS", DRIVER_STREAMS.as_str()),
             ("DRIVER_MEMORY_LEAD", DRIVER_MEMORY_LEAD),
             ("DRIVER_MEMORY", DRIVER_MEMORY),
@@ -2451,7 +2806,7 @@ return 0;\n}\n";
             assert!(told.contains(name), "{name}");
         }
         for (section, calls) in [
-            (DRIVER_FILES.as_str(), DRIVER_FILE_CALLS),
+            (DRIVER_FILES_RULES.as_str(), DRIVER_FILE_CALLS),
             (DRIVER_STREAMS.as_str(), DRIVER_STREAM_CALLS),
         ] {
             let words = format!("From the C library you may also use {}, ", listed(calls));

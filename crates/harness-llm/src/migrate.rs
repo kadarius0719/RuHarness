@@ -32,7 +32,7 @@ use crate::trajectory::{
     FORMAT_EXPLANATION, IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
 };
 use crate::triage::{is_clean_relative_path, is_kebab_token};
-use crate::uses::{head_in_build, Uses};
+use crate::uses::{head_in_build, Uses, LEFT_OUT};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
@@ -539,11 +539,8 @@ crate::sys has no function for, reply with <blocked>reason</blocked> naming that
 write a stand-in that always fails or does nothing. The harness writes src/sys.rs and src/lib.rs (which \
 declares `mod sys;`) for this unit: never emit them, and never define a module named sys.";
 
-/// Why a grant's section speaks of calls the build does not make: the words
-/// after the calls the source names. (A grant stays as the person accepted
-/// it; what the request says the C does follows the build.)
-const LEFT_OUT: &str = "but only in code this build leaves out (as under an #if that is false \
-                        here): write no Rust for that code";
+/// What a section says after [`LEFT_OUT`] to the writer of the Rust.
+const WRITE_NONE: &str = "write no Rust for that code";
 
 /// The close of `[FILES]` for a unit whose build does nothing the section is
 /// for: the module is in its crate all the same.
@@ -562,7 +559,7 @@ fn files_section(uses: &Uses) -> String {
     let mut out = if uses.files.calls.is_empty() {
         let lead = format!(
             "\n[FILES]\nThis unit's C opens no file in this build. Its source names {}, \
-             {LEFT_OUT}, and use std::fs for nothing.\n",
+             {LEFT_OUT}: {WRITE_NONE}, and use std::fs for nothing.\n",
             uses.files.left_out.join(", ")
         );
         if !uses.files_rest {
@@ -720,7 +717,7 @@ never emit them, and never define a module named cmem."
 fn memory_section(memory: &crate::uses::Grant) -> String {
     if memory.calls.is_empty() {
         return format!(
-            "{MEMORY_UNUSED_MARKER}. Its source names {}, {LEFT_OUT}.\n{MEMORY_MODULE_UNUSED}\n",
+            "{MEMORY_UNUSED_MARKER}. Its source names {}, {LEFT_OUT}: {WRITE_NONE}.\n{MEMORY_MODULE_UNUSED}\n",
             memory.left_out.join(", ")
         );
     }
@@ -786,7 +783,7 @@ fn threads_section(threads: &crate::uses::Grant) -> String {
     if threads.calls.is_empty() {
         return format!(
             "\n[THREADS]\nThis unit's C starts no thread in this build. Its source names {}, \
-             {LEFT_OUT}, and start none.\n",
+             {LEFT_OUT}: {WRITE_NONE}, and start none.\n",
             threads.left_out.join(", ")
         );
     }
@@ -1153,16 +1150,18 @@ pub struct MigrateParams<'a> {
     /// them. `None`: never asked; such a request's headers lose their
     /// comments only.
     pub as_built: Option<crate::slim::DirectivePass<'a>>,
-    /// What the C compiler is asked for a piece's Rust, once a run (never
-    /// for a test program): the sizes and field offsets of the types its C
-    /// uses ([`crate::layouts`]; not for the piece holding `main`), and what
-    /// its C is in this build ([`CompilerProbe::in_build`]). `None`: never
-    /// asked, the request has no `[LAYOUTS]`, and its lists of what the C
-    /// does come from the facts and the plan.
+    /// What the C compiler is asked, once a run: for a piece's Rust, the
+    /// sizes and field offsets of the types its C uses ([`crate::layouts`];
+    /// not for the piece holding `main`, and never for a test program, which
+    /// is C and reads the headers themselves); for its Rust and its test
+    /// program alike, what its C is in this build
+    /// ([`CompilerProbe::in_build`]). `None`: never asked, the request has no
+    /// `[LAYOUTS]`, and its lists of what the C does come from the facts and
+    /// the plan.
     pub layouts: Option<CompilerProbe<'a>>,
 }
 
-/// What the C compiler is asked before a piece's Rust is. An error stops the
+/// What the C compiler is asked before a model is. An error stops the
 /// run: a request that sometimes lacked an answer would be another request.
 #[derive(Clone, Copy)]
 pub struct CompilerProbe<'a> {
@@ -2899,7 +2898,7 @@ fn helper_lines(facts: &Facts, unit: &Unit, built: Option<&InBuild>) -> Vec<Stri
 ///   and a macro the scan misread as a function;
 /// - a signature whose function this build defines with other parameters
 ///   (another branch of an `#if`) is this build's.
-fn unit_in_build(unit: &Unit, built: Option<&InBuild>) -> Unit {
+pub(crate) fn unit_in_build(unit: &Unit, built: Option<&InBuild>) -> Unit {
     let mut out = unit.clone();
     let Some(built) = built else {
         return out;
@@ -7671,6 +7670,7 @@ int add(int a, int b) { return a + b; }\n";
             ("TABLES_CLOSE", TABLES_CLOSE),
             ("FILES_STREAMS", FILES_STREAMS),
             ("LEFT_OUT", LEFT_OUT),
+            ("WRITE_NONE", WRITE_NONE),
             ("FILES_MODULE_UNUSED", FILES_MODULE_UNUSED),
             ("MEMORY_UNUSED_MARKER", MEMORY_UNUSED_MARKER),
             ("MEMORY_MODULE_UNUSED", MEMORY_MODULE_UNUSED),

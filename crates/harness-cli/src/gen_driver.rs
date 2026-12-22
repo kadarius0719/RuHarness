@@ -251,6 +251,22 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     // Asked only when the question would be too large to show whole: the
     // piece's C files as this build reads them, from the compiler.
     let as_built = || harness_oracle::directive_pass(&ctx, unit);
+    // What its C is in this build, from the same compiler, as migrate asks
+    // it: the question says what this build's C does, not what every branch
+    // of its source would.
+    let from_source = std::cell::Cell::new(false);
+    // Settings that let the harness run no C compiler are the judge's to
+    // refuse, in its own words, when there is a test program to check: the
+    // question is asked from the source, and says so.
+    let may_ask = ctx.config.oracle_allowlist().iter().any(|a| a == "cc");
+    let in_build = || {
+        if !may_ask {
+            return Ok(None);
+        }
+        let found = harness_oracle::in_build(&ctx, unit)?;
+        from_source.set(found.is_none());
+        Ok(found)
+    };
     // The test program in place gives a result that varies: its repair is
     // asked for by itself, told what varied.
     let asker = crate::speed::Asker {
@@ -269,8 +285,12 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     }
     let mut params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
-        // A test program is C: it reads the headers themselves.
-        layouts: None,
+        layouts: Some(harness_llm::CompilerProbe {
+            // A test program is C and reads the headers themselves: never
+            // asked for one.
+            layouts: &|| Ok(None),
+            in_build: Some(&in_build),
+        }),
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
         provider: &resolved,
@@ -307,18 +327,25 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     // nothing: the flow goes on as before and the judge reports it in its
     // own words; only an interrupt stops here.
     let before_asking = || -> Result<(), harness_core::Error> {
-        let link = match harness_oracle::test_link(&ctx, unit) {
-            Ok(link) => link,
+        let refusal = match harness_oracle::test_link(&ctx, unit) {
+            Ok(link) => link.refusal(&unit_id),
             Err(harness_core::Error::Interrupted) => return Err(harness_core::Error::Interrupted),
-            Err(_) => return Ok(()),
+            Err(_) => None,
         };
-        match link.refusal(&unit_id) {
-            Some(sentence) => {
-                refused.set(true);
-                Err(harness_core::Error::Invariant(sentence))
-            }
-            None => Ok(()),
+        if let Some(sentence) = refusal {
+            refused.set(true);
+            return Err(harness_core::Error::Invariant(sentence));
         }
+        // Said here and not when the compiler answered: C it refuses is most
+        // often refused in the line above too, and then no question is put.
+        if from_source.get() {
+            eprintln!(
+                "gen-driver: the C compiler refused this piece's C when asked what of it this \
+                 build has, so what the question says the C does comes from the source, every \
+                 #if branch of it, and the question says so"
+            );
+        }
+        Ok(())
     };
     let ask = |params: &harness_llm::migrate::MigrateParams| {
         harness_llm::run_driver_generation_checked(
