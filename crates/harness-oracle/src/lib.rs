@@ -106,6 +106,7 @@ mod probecopy;
 mod program;
 pub mod projectmap;
 mod sandbox;
+mod sanitizer_words;
 mod sanitizers_rust;
 mod scrub;
 mod shape;
@@ -1387,9 +1388,7 @@ impl CAbiDifferential {
         let c_san_built = match cc(&san_bin, &drv_c_inputs, &san_flags) {
             Ok(()) => {
                 watch.part("run");
-                checks.push(sanitizer_check(
-                    confined.run_driver(&san_bin)?.map(|run| run.out),
-                ));
+                checks.push(sanitizer_check(&runner, &confined, &san_bin)?);
                 true
             }
             Err(e) => {
@@ -1942,25 +1941,29 @@ pub(crate) fn link_program_with(
         .map_err(|words| link_failure::detail(&words, &sources)))
 }
 
-/// The `sanitizers` check from the instrumented driver's run.
+/// The `sanitizers` check: run `bin`, the test program built with the
+/// sanitizers and linked with the C, and judge it by their report
+/// ([`sanitizer_words`]). What it prints is not compared.
 ///
 /// This instruments the C baseline and driver ONLY. Stable Rust has no
 /// AddressSanitizer, so the candidate crate's `ffi.rs` shim is not
 /// sanitizer-verified here; its safety rests on the compiler-enforced shim
 /// structure and the differential/symbol-set checks (see the crate docs).
-fn sanitizer_check(run: Result<RunOutput, RunFailure>) -> Check {
-    let (passed, detail) = match run {
-        Ok(_) => (true, "asan+ubsan clean".to_string()),
-        Err(timeout @ RunFailure::TimedOut { .. }) => (false, timeout.to_string()),
-        Err(RunFailure::Failed(_) | RunFailure::Exited { .. }) => {
-            (false, "sanitizer reported errors".to_string())
-        }
+pub(crate) fn sanitizer_check(
+    runner: &Runner,
+    confined: &confine::Confinement<'_>,
+    bin: &Path,
+) -> Result<Check, Error> {
+    let env: Vec<(&str, &std::ffi::OsStr)> = sanitizer_words::ENV
+        .iter()
+        .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
+        .collect();
+    let extras = confine::Extras {
+        env: &env,
+        collect: None,
     };
-    Check {
-        name: "sanitizers".into(),
-        passed,
-        detail,
-    }
+    let (run, _) = confined.run_driver_with(bin, &[], &extras)?;
+    sanitizer_words::check(runner, bin, run.map(|run| run.out))
 }
 
 /// A failed check for a run where at least one side did not exit cleanly
@@ -3286,24 +3289,6 @@ mod tests {
              output had arrived by then (its output arrives line by line, so it had printed no \
              complete line)"
         );
-
-        let san = sanitizer_check(Err(RunFailure::TimedOut {
-            secs: 9,
-            stdout_len: 1,
-            ending: String::new(),
-            by_line: true,
-        }));
-        assert!(!san.passed);
-        assert_eq!(
-            san.detail,
-            "timed out after 9s; 1 byte of its output had arrived by then, only blank lines (its \
-             output arrives line by line, so it had printed no complete line after that)"
-        );
-        let san = sanitizer_check(Err(RunFailure::Failed("asan: heap-use-after-free".into())));
-        assert_eq!(san.detail, "sanitizer reported errors");
-        let san = sanitizer_check(Ok(RunOutput::default()));
-        assert!(san.passed);
-        assert_eq!(san.detail, "asan+ubsan clean");
     }
 
     /// A minimal on-disk target for `Prepared::new` (which never spawns).

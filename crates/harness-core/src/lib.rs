@@ -17,6 +17,7 @@ pub mod c_code;
 pub mod config;
 pub mod deps;
 pub mod driver;
+pub mod driver_calls;
 pub mod error;
 pub mod export;
 pub mod facts;

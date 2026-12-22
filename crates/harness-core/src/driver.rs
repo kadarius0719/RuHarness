@@ -90,6 +90,20 @@ macro_rules! max_driver_run_secs {
 /// several times longer, and running into that limit counts as the bug
 /// being caught — true only of a program that finishes far inside it.
 pub const MAX_DRIVER_RUN_SECS: u64 = max_driver_run_secs!();
+/// The most a test program may print to stdout, in bytes.
+pub const MAX_DRIVER_OUTPUT: usize = 256 * 1024;
+/// The warnings a test program is compiled with, beside the settings the
+/// unit's own C gets: each `-Werror=` one refuses it. The question lists
+/// them and the `driver-build` check compiles with them.
+pub const DRIVER_STRICT_FLAGS: [&str; 7] = [
+    "-Wall",
+    "-Werror=implicit-function-declaration",
+    "-Werror=int-conversion",
+    "-Werror=incompatible-pointer-types",
+    "-Werror=format",
+    "-Werror=return-type",
+    "-Werror=uninitialized",
+];
 /// The `inputs.toolchain` entry, after the `observable:` one, of a
 /// validation made under the stream allowance
 /// ([`crate::grants::DriverGrant::Streams`]: the unit reads a stream it is

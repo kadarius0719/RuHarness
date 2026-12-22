@@ -20,7 +20,8 @@ use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
 use harness_core::driver::{
     draw_order, evaluate_mutation, uncaught_functions, unread_code, DrawnOn, DriverValidation,
-    DriverValidationInputs, MutantOutcome, MutationStats, DRAW_BUDGET_FACTOR, FUNCTION_DRAW_BUDGET,
+    DriverValidationInputs, MutantOutcome, MutationStats, DRAW_BUDGET_FACTOR,
+    DRIVER_STRICT_FLAGS as STRICT_FLAGS, FUNCTION_DRAW_BUDGET, MAX_DRIVER_OUTPUT,
 };
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
@@ -38,19 +39,9 @@ use std::time::Duration;
 /// Tools driver validation runs by name.
 const VALIDATE_TOOLS: [&str; 2] = ["cc", "nm"];
 
-/// The strict warning set of the `driver-build` check (driver translation
-/// unit only: the unit's own C is compiled as in `verify`).
-const STRICT_FLAGS: [&str; 7] = [
-    "-Wall",
-    "-Werror=implicit-function-declaration",
-    "-Werror=int-conversion",
-    "-Werror=incompatible-pointer-types",
-    "-Werror=format",
-    "-Werror=return-type",
-    "-Werror=uninitialized",
-];
-
-/// `-c` and [`STRICT_FLAGS`]: how the driver's object is compiled.
+/// `-c` and [`STRICT_FLAGS`]: how the driver's object is compiled (the
+/// driver's own translation unit only: the unit's C is compiled as in
+/// `verify`).
 fn strict_cflags() -> Vec<String> {
     std::iter::once("-c")
         .chain(STRICT_FLAGS)
@@ -60,9 +51,6 @@ fn strict_cflags() -> Vec<String> {
 
 /// Determinism runs.
 const DETERMINISM_RUNS: usize = 3;
-
-/// Largest acceptable driver output.
-const MAX_DRIVER_OUTPUT: usize = 256 * 1024;
 
 /// Wall-clock limit for one mutant's run.
 const MUTANT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1204,7 +1192,7 @@ impl Ctx<'_> {
             Err(stderr) => fail("sanitizers", format!("sanitizer build failed: {stderr}")),
             Ok(()) => {
                 watch.part("run");
-                crate::sanitizer_check(self.confined.run_driver(&san)?.map(|run| run.out))
+                crate::sanitizer_check(self.runner, &self.confined, &san)?
             }
         });
 

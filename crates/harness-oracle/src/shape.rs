@@ -8,11 +8,15 @@
 //! - **object check** — the driver compiled ALONE to an object (`cc -c`,
 //!   the same flags as its real builds) must define exactly `{main}` as
 //!   external symbols; everything it leaves undefined must be a unit symbol
-//!   or on [`DRIVER_LIBC_ALLOWLIST`] (no file, env, time, dl, process or
-//!   syscall function is reachable) — or, for a unit with the file grant, on
-//!   [`DRIVER_FILE_ALLOWLIST`] (a few stdio file functions, used in the run's
-//!   own empty folder), or, for a unit handed a stream without the file
-//!   grant, on [`DRIVER_STREAM_ALLOWLIST`] (streams made in memory, which
+//!   or on the list of [`harness_core::driver_calls`], which the question
+//!   for a test program states from the same place (no file, env, time, dl,
+//!   process or syscall function is reachable, and no function of another
+//!   piece, though it is linked) — or, for a unit with the file grant, on
+//!   [`DRIVER_FILE_CALLS`](harness_core::driver_calls::DRIVER_FILE_CALLS)
+//!   (a few stdio file functions, used in the run's own empty folder), or,
+//!   for a unit handed a stream without the file grant, on
+//!   [`DRIVER_STREAM_CALLS`](harness_core::driver_calls::DRIVER_STREAM_CALLS)
+//!   (streams made in memory, which
 //!   such a test program must make); and it may carry no weak reference or
 //!   definition (a weak ref to a Rust-runtime symbol is the classic
 //!   "which side am I on?" probe);
@@ -21,6 +25,7 @@
 
 use crate::objsyms;
 use crate::projectmap::MAX_OBJECT_BYTES;
+use harness_core::driver_calls::driver_may_name;
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
 use harness_core::verdict::Check;
@@ -33,258 +38,6 @@ pub(crate) const CHECK_NAME: &str = "driver-shape";
 /// How many violations a failure detail lists.
 const DETAIL_LIMIT: usize = 12;
 
-/// The C library surface a driver object may leave undefined (names as C
-/// sees them — the extra leading underscore of Mach-O is stripped first).
-pub(crate) struct LibcAllowlist {
-    /// Names allowed verbatim.
-    pub exact: &'static [&'static str],
-    /// libm functions, each allowed with its `f` and `l` variants too.
-    pub libm: &'static [&'static str],
-}
-
-/// The ONE list of what a driver may call besides the unit's own symbols.
-/// A driver prints to stdout/stderr, computes, allocates — nothing else:
-///
-/// - the stdout/stderr printing family (there is no `fopen`, and `stdin` is
-///   not listed, so the only reachable streams are stdout and stderr);
-/// - pure memory/string/conversion functions, `qsort`/`bsearch`,
-///   `malloc`/`calloc`/`realloc`/`free`, the `abs`/`div` families,
-///   `exit`/`abort`;
-/// - libm with its `f`/`l` variants, the errno accessor, `<ctype.h>` support;
-/// - compiler-emitted helpers: stack protector, `__chkstk_darwin`,
-///   `memset_pattern*`, `bzero`, macOS `__sincos_stret`-style math, glibc's
-///   classification helpers and C23 `strto*` aliases.
-///
-/// Additionally the `_FORTIFY_SOURCE` variant `__<name>_chk` of any listed
-/// name is allowed (the compiler rewrites `sprintf` to `__sprintf_chk`, …).
-pub(crate) const DRIVER_LIBC_ALLOWLIST: LibcAllowlist = LibcAllowlist {
-    exact: &[
-        // stdout / stderr printing
-        "printf",
-        "puts",
-        "putchar",
-        "fputs",
-        "fputc",
-        "putc",
-        "fwrite",
-        "fflush",
-        "fprintf",
-        "snprintf",
-        "sprintf",
-        "vprintf",
-        "vfprintf",
-        "vsnprintf",
-        "vsprintf",
-        "__stdoutp",
-        "__stderrp",
-        "stdout",
-        "stderr",
-        // pure memory / string / conversion
-        "memcpy",
-        "memmove",
-        "memset",
-        "memcmp",
-        "memchr",
-        "bzero",
-        "__bzero",
-        "memset_pattern4",
-        "memset_pattern8",
-        "memset_pattern16",
-        "strlen",
-        "strnlen",
-        "strcmp",
-        "strncmp",
-        "strcpy",
-        "strncpy",
-        "strcat",
-        "strncat",
-        "strchr",
-        "strrchr",
-        "strstr",
-        "strspn",
-        "strcspn",
-        "strpbrk",
-        "strdup",
-        "strndup",
-        "stpcpy",
-        "stpncpy",
-        "strlcpy",
-        "strlcat",
-        "strtol",
-        "strtoul",
-        "strtoll",
-        "strtoull",
-        "strtod",
-        "strtof",
-        "strtold",
-        "__isoc23_strtol",
-        "__isoc23_strtoul",
-        "__isoc23_strtoll",
-        "__isoc23_strtoull",
-        "atoi",
-        "atol",
-        "atoll",
-        "atof",
-        "qsort",
-        "bsearch",
-        // heap
-        "malloc",
-        "calloc",
-        "realloc",
-        "free",
-        // integer helpers, termination
-        "abs",
-        "labs",
-        "llabs",
-        "div",
-        "ldiv",
-        "lldiv",
-        "exit",
-        "abort",
-        // errno
-        "__error",
-        "__errno_location",
-        // <ctype.h>
-        "__maskrune",
-        "__tolower",
-        "__toupper",
-        "_DefaultRuneLocale",
-        "__ctype_b_loc",
-        "__ctype_tolower_loc",
-        "__ctype_toupper_loc",
-        "isalnum",
-        "isalpha",
-        "isblank",
-        "iscntrl",
-        "isdigit",
-        "isgraph",
-        "islower",
-        "isprint",
-        "ispunct",
-        "isspace",
-        "isupper",
-        "isxdigit",
-        "tolower",
-        "toupper",
-        // compiler-emitted
-        "__stack_chk_fail",
-        "__stack_chk_guard",
-        "__chk_fail",
-        "__chkstk_darwin",
-        "__sincos_stret",
-        "__sincosf_stret",
-        "__sincospi_stret",
-        "__sincospif_stret",
-        "__exp10",
-        "__exp10f",
-        "__sinpi",
-        "__sinpif",
-        "__cospi",
-        "__cospif",
-        "__tanpi",
-        "__tanpif",
-        "__isnan",
-        "__isnanf",
-        "__isinf",
-        "__isinff",
-        "__finite",
-        "__finitef",
-        "__fpclassify",
-        "__fpclassifyf",
-        "__signbit",
-        "__signbitf",
-    ],
-    libm: &[
-        "acos",
-        "asin",
-        "atan",
-        "atan2",
-        "cos",
-        "sin",
-        "tan",
-        "acosh",
-        "asinh",
-        "atanh",
-        "cosh",
-        "sinh",
-        "tanh",
-        "exp",
-        "exp2",
-        "expm1",
-        "log",
-        "log10",
-        "log1p",
-        "log2",
-        "logb",
-        "ilogb",
-        "pow",
-        "sqrt",
-        "cbrt",
-        "hypot",
-        "erf",
-        "erfc",
-        "tgamma",
-        "lgamma",
-        "ceil",
-        "floor",
-        "trunc",
-        "round",
-        "lround",
-        "llround",
-        "rint",
-        "lrint",
-        "llrint",
-        "nearbyint",
-        "fmod",
-        "remainder",
-        "remquo",
-        "fdim",
-        "fmax",
-        "fmin",
-        "fma",
-        "fabs",
-        "copysign",
-        "nan",
-        "nextafter",
-        "nexttoward",
-        "frexp",
-        "ldexp",
-        "modf",
-        "scalbn",
-        "scalbln",
-    ],
-};
-
-/// What the test program of a unit with the file grant
-/// ([`harness_core::grants::file_grant`]: its C opens files) may call
-/// besides [`DRIVER_LIBC_ALLOWLIST`]: open, read, seek in, close, remove and
-/// rename files — in its own empty folder, where every run starts and what
-/// it leaves is compared. No `stat`, `open`, `mkdir`, `chmod`, `tmpfile`,
-/// `stdin` or `fscanf`.
-pub(crate) const DRIVER_FILE_ALLOWLIST: LibcAllowlist = LibcAllowlist {
-    exact: &[
-        "fopen", "fclose", "fread", "fseek", "ftell", "rewind", "fgetc", "getc", "fgets", "feof",
-        "ferror", "clearerr", "remove", "rename",
-    ],
-    libm: &[],
-};
-
-/// What the test program of a unit with the stream allowance
-/// ([`DriverGrant::Streams`]: its C reads a stream it is handed, and it has
-/// no file grant) may call besides [`DRIVER_LIBC_ALLOWLIST`]: make a stream
-/// in memory, close it, ask where it stands, and read it with the
-/// functions the unit's own C reads with
-/// ([`harness_core::grants::STDIO_STREAM_READ_FNS`]). No `fopen`,
-/// `tmpfile`, `fdopen`, `freopen`, `open_memstream`, `fseek`, `rewind` or
-/// `stdin`: such a test program reaches no file and no standard input.
-pub(crate) const DRIVER_STREAM_ALLOWLIST: LibcAllowlist = LibcAllowlist {
-    exact: &[
-        "fmemopen", "fclose", "ftell", "fread", "fgetc", "getc", "fgets", "ungetc", "feof",
-        "ferror", "clearerr",
-    ],
-    libm: &[],
-};
-
 /// The one function a stream-allowance test program must call: it makes
 /// the streams the unit reads.
 const STREAM_MAKER: &str = "fmemopen";
@@ -296,23 +49,6 @@ const STREAM_MAKER: &str = "fmemopen";
 pub(crate) const NO_STREAM_MADE: &str = "the unit reads a stream it is handed, and this test \
                                          program never makes one: it must make its input \
                                          streams in memory with fmemopen";
-
-impl LibcAllowlist {
-    /// True when the (normalized) undefined name `name` may be referenced.
-    pub(crate) fn allows(&self, name: &str) -> bool {
-        let listed = |n: &str| {
-            self.exact.contains(&n)
-                || self.libm.contains(&n)
-                || n.strip_suffix(['f', 'l'])
-                    .is_some_and(|base| self.libm.contains(&base))
-        };
-        listed(name)
-            || name
-                .strip_prefix("__")
-                .and_then(|n| n.strip_suffix("_chk"))
-                .is_some_and(listed)
-    }
-}
 
 /// The external symbols of a driver object, read from its own symbol table
 /// ([`objsyms::external`]: no `nm` line to parse, so an `asm` label cannot
@@ -415,8 +151,8 @@ fn as_c_writes(name: &str) -> &str {
 /// The object half of the gate: violations of the `{main}`-only export
 /// rule, the undefined-symbol allowlist and the no-weak rule. With
 /// [`DriverGrant::Files`] (the unit's C opens files) the test program may
-/// call [`DRIVER_FILE_ALLOWLIST`] too; with [`DriverGrant::Streams`] (its C
-/// reads a stream it is handed) it may call [`DRIVER_STREAM_ALLOWLIST`] and
+/// call the file functions too; with [`DriverGrant::Streams`] (its C
+/// reads a stream it is handed) it may call the in-memory stream ones and
 /// must call `fmemopen` ([`NO_STREAM_MADE`]); with [`DriverGrant::Plain`]
 /// every result is what it always was. `unit_symbols` is everything the
 /// unit exports as the link names it ([`harness_core::Unit::link_exports`]):
@@ -466,16 +202,7 @@ pub(crate) fn object_violations(
     let not_allowed: Vec<&str> = syms
         .undefined
         .iter()
-        .filter(|n| {
-            let allowed = unit_symbols.contains(n)
-                || DRIVER_LIBC_ALLOWLIST.allows(n)
-                || match grant {
-                    DriverGrant::Plain => false,
-                    DriverGrant::Files => DRIVER_FILE_ALLOWLIST.allows(n),
-                    DriverGrant::Streams => DRIVER_STREAM_ALLOWLIST.allows(n),
-                };
-            !allowed
-        })
+        .filter(|n| !unit_symbols.contains(n) && !driver_may_name(n, grant))
         .map(|n| as_c_writes(n))
         .fold(Vec::new(), |mut names, n| {
             if !names.contains(&n) {
@@ -549,44 +276,6 @@ mod tests {
 
     fn set(items: &[&str]) -> BTreeSet<String> {
         items.iter().map(|s| (*s).to_string()).collect()
-    }
-
-    #[test]
-    fn allowlist_covers_variants_and_fortify_but_not_capabilities() {
-        let a = &DRIVER_LIBC_ALLOWLIST;
-        for ok in [
-            "printf",
-            "__sprintf_chk",
-            "__memcpy_chk",
-            "sqrt",
-            "sqrtf",
-            "sqrtl",
-            "__stack_chk_fail",
-            "__stdoutp",
-            "_DefaultRuneLocale",
-            "memset_pattern16",
-        ] {
-            assert!(a.allows(ok), "{ok}");
-        }
-        for bad in [
-            "fopen",
-            "open",
-            "getenv",
-            "time",
-            "clock_gettime",
-            "dlsym",
-            "syscall",
-            "system",
-            "rand",
-            "__stdinp",
-            "stdin",
-            "__open_chk",
-            "__readlink_chk",
-            "fread",
-            "fscanf",
-        ] {
-            assert!(!a.allows(bad), "{bad}");
-        }
     }
 
     /// A test program may use the unit's exported variables as the
@@ -908,7 +597,10 @@ mod tests {
             .into_iter()
             .chain(harness_core::grants::STDIO_STREAM_READ_FNS)
             .collect();
-        assert_eq!(DRIVER_STREAM_ALLOWLIST.exact, reading.as_slice());
+        assert_eq!(
+            harness_core::driver_calls::DRIVER_STREAM_CALLS,
+            reading.as_slice()
+        );
         for chk in ["__fread_chk", "__fgets_chk"] {
             assert!(
                 object_violations(&syms(&["fmemopen", chk]), &unit, DriverGrant::Streams)

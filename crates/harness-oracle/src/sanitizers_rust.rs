@@ -28,6 +28,7 @@
 use crate::confine::DriverRun;
 use crate::diff_lines;
 use crate::exec::{stderr_excerpt, RunFailure, RunOutput};
+use crate::sanitizer_words::{is_report_line, stable, strip_pid};
 use harness_core::verdict::{Check, CMEM_PATH, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS};
 use std::path::Path;
 
@@ -284,8 +285,9 @@ const NO_REFERENCE: &str = "the test program linked with the C did not build wit
 
 /// The failed check's words for a sanitizer report in `stderr`: what kind
 /// of fault it was, in plain words, then the report's first lines (the
-/// process id prefix `==123==` taken off, stack frames and separator lines
-/// left out, joined by `; `, capped as a run's stderr is);
+/// process id prefix `==123==` taken off, addresses as `<address>` so the
+/// words are the same on every run, stack frames and separator lines left
+/// out, joined by `; `, capped as a run's stderr is);
 /// `None` when no sanitizer reported anything.
 fn report_words(stderr: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(stderr);
@@ -298,26 +300,8 @@ fn report_words(stderr: &[u8]) -> Option<String> {
         .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("=="))
         .take(REPORT_LINES)
         .collect();
-    let head = stderr_excerpt(head.join("; ").as_bytes());
+    let head = stderr_excerpt(stable(&head.join("; ")).as_bytes());
     Some(format!("{} ({head})", fault_words(lines[start])))
-}
-
-/// A line that starts a sanitizer's report.
-fn is_report_line(line: &str) -> bool {
-    (line.contains("ERROR: ") && line.contains("Sanitizer"))
-        || line.contains(": runtime error: ")
-        || line.starts_with("SUMMARY: ")
-}
-
-/// `line` without a leading `==<pid>==`.
-fn strip_pid(line: &str) -> &str {
-    let Some(rest) = line.strip_prefix("==") else {
-        return line;
-    };
-    match rest.find("==") {
-        Some(end) if end > 0 && rest[..end].bytes().all(|b| b.is_ascii_digit()) => &rest[end + 2..],
-        _ => line,
-    }
 }
 
 /// What kind of fault the report's first line says, in plain words.
@@ -544,7 +528,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         assert_eq!(
             c.detail,
             "a block was given back twice (ERROR: AddressSanitizer: attempting double-free on \
-             0x602000000010 in thread T0:; 0x602000000010 is located 0 bytes inside of 8-byte \
+             <address> in thread T0:; <address> is located 0 bytes inside of 8-byte \
              region; freed by thread T0 here:)"
         );
     }

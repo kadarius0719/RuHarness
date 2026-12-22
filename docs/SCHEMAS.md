@@ -1439,8 +1439,23 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   `[DRIVER FILES]` stands; fixture `driver-generate-streams.txt`); every other unit's request
   is byte for byte what it was. A refusal names the standard streams as C writes them
   (`stdin`, never macOS's `__stdinp`; each once, 2026-12-19), and the contract says
-  beforehand that a test program names only `stdout` and `stderr` (and writes only to
-  `stdout`).
+  beforehand that a test program names only `stdout` and `stderr`. *Since 2026-12-21* the
+  names are one list, `harness_core::driver_calls`, read by this check and written out in
+  the test-program contract (what the check accepts did not change): the contract says that
+  a function or a variable of another piece is refused even though it is linked, that an
+  argument only such a function could make cannot be made by calling it, and gives every C
+  library name by kind. Accepted and not told: `exit` and `abort` (the contract asks the test
+  program to return from `main`) and the names only the compiler writes.
+- **`sanitizers`** (the C side): passes when the run ends well. *Since 2026-12-21* a failed
+  one says what the sanitizer said: `sanitizer reported errors:`, then up to eight lines of
+  the report's own (the kind of fault, the access, the block or variable, a runtime error's
+  file and line), addresses as `<address>` and a thread other than the first as `T<n>`, so
+  the words are the same on every run, and for each stack one line `in f, called from g`. The
+  run has `ASAN_OPTIONS=symbolize=0` and `UBSAN_OPTIONS=symbolize=0` (no symbolizer is ever
+  started); the function names are the harness's own reading of the program's symbol table
+  (`nm`). A run that ends badly with no report says so: `with the sanitizers on the program
+  ended with exit status N, and no sanitizer said why; the last line on its error stream:
+  …`. Whether the check passes did not change.
 - **`sanitizers-rust`** (a candidate crate holding the harness's memory module
   `src/cmem.rs`, which gives memory back through C's own allocator; every other
   verdict is byte for byte what it was): the test program built with the `sanitizers`
@@ -1645,6 +1660,19 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   already accepted exactly that (the object leaves the symbol undefined, a unit symbol; the
   lint lets a unit symbol be prototyped), and refuses as before a definition of it or a
   declaration of a name outside the contract that the program uses.
+- *Since 2026-12-21:* **the contract says what a refusal used to teach** (every
+  `driver-…` prompt fixture changed; a test-program question asked anew, or still waiting for
+  its answer, has a new key; no validated test program goes out of date, and
+  `DRIVER_RULES` is the same, since no rule of a check changed). Beside the names above it now
+  states: that stdout and stderr are each captured and compared on their own, and that the
+  way to test a piece's messages is to call it so that it prints them, with one line of the
+  test program's own written to stderr right before the call to name the case (never an
+  assignment to `stderr` or a redirection: a piece in Rust writes to the error stream, not
+  through C's variable); the project's settings and the warnings the test program is
+  compiled with (`harness_core::driver::DRIVER_STRICT_FLAGS`); how to print a buffer (whole
+  up to 256 bytes; longer: length, first 32 bytes, a 64-bit checksum) within the 256 KiB of
+  stdout; and how to wait for a piece's threads (through the piece, or a loop on a `static
+  _Atomic int`, which the source lint accepts; `_Atomic(int)` it does not).
 - *Since 2026-12-09:* **the check before the first question** (`harness_oracle::test_link`,
   never on a resume, a replay or a re-check) links the unit as its driver will be linked,
   with an empty `main`, in `migration/build/<unit>/test-link/` (made fresh). When that fails,
