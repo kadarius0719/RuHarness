@@ -26,8 +26,7 @@ use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
-use harness_core::memory_checker::Switches;
-use harness_core::test_program::Now;
+use harness_core::test_program::{known_to_vary, Now};
 use harness_core::verdict::{says_checked_differs, says_rust_varies, says_test_varies};
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 
@@ -69,24 +68,35 @@ fn last_check_says(
     facts: &Facts,
     unit: &Unit,
     of: Of,
-    (unit_source, driver): (&str, &str),
-) -> Option<String> {
+    now: (&str, &str),
+) -> Result<Option<String>> {
     if of == Of::TestProgram {
-        // Its own newest measure (`--measure-again`) can say it too, of the
-        // files it was made on.
+        // What its own checks found of these files, and its newest measure.
+        let plan = harness_core::Plan::load(&ledger.plan_path())?;
+        let lookup = harness_core::deps::Lookup::new(&plan);
+        let today = Now::read(ctx, facts, &lookup, unit)?;
+        if let Some(found) = known_to_vary(ledger, &unit.id, &today)? {
+            return Ok(Some(found.words()));
+        }
         let measured = DriverValidation::load(&ledger.driver_measure_path(&unit.id)).ok();
-        let switches = Switches::of(&ctx.config).unwrap_or_default();
-        let said = measured
-            .filter(|m| of_the_same_files(ctx, ledger, facts, unit, m))
-            .and_then(|m| {
-                let of_today = switches.compared(&m.inputs.toolchain);
-                what_a_measure_varies(&m)
-                    .or_else(|| what_a_measure_differs(&m).filter(|_| of_today))
-            });
-        if said.is_some() {
-            return said;
+        let differs = (measured.filter(|m| today.is_of_these_files(m)))
+            .filter(|m| today.switches.compared(&m.inputs.toolchain))
+            .and_then(|m| what_a_measure_differs(&m));
+        if differs.is_some() {
+            return Ok(differs);
         }
     }
+    Ok(last_verdict_says(ctx, ledger, unit, of, now))
+}
+
+/// The same of the piece's last verdict.
+fn last_verdict_says(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &Unit,
+    of: Of,
+    (unit_source, driver): (&str, &str),
+) -> Option<String> {
     let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok()?;
     let inputs = &verdict.inputs;
     if inputs.unit_source != unit_source || inputs.driver != driver {
@@ -104,51 +114,6 @@ fn last_check_says(
         Of::TestProgram => says_test_varies(&check.detail),
     };
     says.then(|| format!("{}: {}", check.name, check.detail))
-}
-
-/// Whether `record` of `unit`'s test program is of the files in place now
-/// ([`Now::same_files`]); not so when they cannot be read.
-fn of_the_same_files(
-    ctx: &TargetContext,
-    ledger: &Ledger,
-    facts: &Facts,
-    unit: &Unit,
-    record: &DriverValidation,
-) -> bool {
-    let Ok(plan) = harness_core::Plan::load(&ledger.plan_path()) else {
-        return false;
-    };
-    let lookup = harness_core::deps::Lookup::new(&plan);
-    Now::read(ctx, facts, &lookup, unit).is_ok_and(|now| now.same_files(record))
-}
-
-/// `<check>: <detail>` of the failed check of `measure` that says the test
-/// program does not print the same on every run.
-pub(crate) fn what_a_measure_varies(measure: &DriverValidation) -> Option<String> {
-    (measure.checks.iter())
-        .find(|c| !c.passed && says_test_varies(&c.detail))
-        .map(|c| format!("{}: {}", c.name, c.detail))
-}
-
-/// What an earlier check of these very files (the piece's C, its test program,
-/// the pieces it is linked with) said of `unit`'s test program, when it said
-/// that it does not print the same on every run: that record, and the words.
-/// One check that passes proves nothing against it, so the same text never
-/// clears it: only other files do, most often a new test program.
-pub(crate) fn known_to_vary(
-    ledger: &Ledger,
-    unit: &str,
-    now: &Now<'_, '_>,
-) -> Option<(DriverValidation, String)> {
-    let records = [
-        ledger.driver_validation_path(unit),
-        ledger.driver_measure_path(unit),
-    ];
-    records.iter().find_map(|path| {
-        let record = DriverValidation::load(path).ok()?;
-        let words = what_a_measure_varies(&record)?;
-        now.same_files(&record).then_some((record, words))
-    })
 }
 
 /// `<check>: <detail>` of the failed check of `measure` that says the test
@@ -192,7 +157,7 @@ pub(crate) fn test_program_first(
 ) -> Result<()> {
     let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
     let now = (unit_source.as_str(), driver.as_str());
-    if let Some(words) = last_check_says(ctx, ledger, facts, unit, Of::TestProgram, now) {
+    if let Some(words) = last_check_says(ctx, ledger, facts, unit, Of::TestProgram, now)? {
         let mend = model_hint(ctx, &format!("gen-driver {} --promote", unit.id));
         if note_by(&words) == attempts::NOTE_BY_MEMORY_CHECKER {
             // Whether that counts against it is not decided here: this only
@@ -268,7 +233,8 @@ pub(crate) fn due(
     let made_it = |r: &&AttemptRecord| {
         r.outcome == "green" && r.candidate_digest == in_place && !in_place.is_empty()
     };
-    let Some(words) = last_check_says(ctx, ledger, facts, unit, of, (&unit_source, &driver)) else {
+    let Some(words) = last_check_says(ctx, ledger, facts, unit, of, (&unit_source, &driver))?
+    else {
         // A repair that is in place stands for the piece: the try it
         // repaired, asked again, would only be found to vary once more.
         if retry {

@@ -6,6 +6,7 @@
 
 use crate::deps::{self, Dependency};
 use crate::driver::DriverValidation;
+use crate::found_to_vary::{checked_under, same_pieces, Finding};
 use crate::ledger::Ledger;
 use crate::memory_checker::{self, Switches};
 use crate::plan::Unit;
@@ -181,17 +182,36 @@ impl<'a, 'p> Now<'a, 'p> {
         })
     }
 
-    /// Whether `record`, green or not, is of these very files: the piece's
-    /// C, its test program's text and the pieces that is linked with. What
-    /// was found to vary on them varies still, whatever a check of them says
-    /// that passes once.
-    pub fn same_files(&self, record: &DriverValidation) -> bool {
-        record.is_fresh(
-            &self.unit_source,
-            &self.driver,
-            self.linked(&record.inputs.dependencies).as_deref(),
-            Default::default(),
-        )
+    /// Whether a check of `source` and `driver`, linked with `pieces`, was
+    /// of these very files: the piece's C, its test program's text and the
+    /// pieces that is linked with, in whatever order a plan lists them.
+    fn same_files(&self, source: &str, driver: &str, pieces: &[Dependency]) -> bool {
+        self.unit_source == source
+            && self.driver == driver
+            && (self.linked(pieces)).is_some_and(|now| same_pieces(&now, pieces))
+    }
+
+    /// Whether `record`, green or not, is of these very files.
+    pub fn is_of_these_files(&self, record: &DriverValidation) -> bool {
+        let i = &record.inputs;
+        self.same_files(&i.unit_source, &i.driver, &i.dependencies)
+    }
+
+    /// What was found of these files in an earlier check: that finding, when
+    /// it is of them.
+    fn found(&self, finding: Finding) -> Option<Finding> {
+        let same = self.same_files(&finding.unit_source, &finding.driver, &finding.dependencies)
+            && finding.holds_under(&self.switches);
+        same.then_some(finding)
+    }
+
+    /// `record` did not pass a check made with the memory checker, of these
+    /// very files, whose builds were given something else than today's: that
+    /// is no more a finding about today's than one about other C.
+    fn failed_under_other_switches(&self, record: &DriverValidation) -> bool {
+        (record.checks.iter()).any(|c| !c.passed && c.name == crate::verdict::SANITIZERS_CHECK)
+            && self.is_of_these_files(record)
+            && checked_under(&record.inputs.toolchain) != self.switches.compared_entry()
     }
 
     /// Whether `record` was made on exactly this, green or not
@@ -414,6 +434,40 @@ pub fn record_gone(ledger: &Ledger, unit: &str, tool: Option<&str>) -> Option<Le
     })
 }
 
+/// What was once found of the test program `now` tells of, on the files it
+/// tells of: that it does not print the same on every run. Asked of the two
+/// records of its checks and of the list of every such finding
+/// ([`crate::found_to_vary`]), here and nowhere else: a check of those files
+/// that passes proves nothing against it, whatever was measured in between.
+/// Only other files clear it, most often a new test program's.
+pub fn known_to_vary(
+    ledger: &Ledger,
+    unit: &str,
+    now: &Now<'_, '_>,
+) -> Result<Option<Finding>, Error> {
+    let record = DriverValidation::load(&ledger.driver_validation_path(unit)).ok();
+    known_with(ledger, unit, now, record.as_ref())
+}
+
+/// [`known_to_vary`] of a reader that holds the `record` already.
+fn known_with(
+    ledger: &Ledger,
+    unit: &str,
+    now: &Now<'_, '_>,
+    record: Option<&DriverValidation>,
+) -> Result<Option<Finding>, Error> {
+    let of = |v: &DriverValidation| Finding::of(v).and_then(|f| now.found(f));
+    if let Some(found) = record.and_then(of) {
+        return Ok(Some(found));
+    }
+    let newest = DriverValidation::load(&ledger.driver_measure_path(unit)).ok();
+    if let Some(found) = newest.as_ref().and_then(of) {
+        return Ok(Some(found));
+    }
+    let listed = crate::found_to_vary::load(ledger, unit)?;
+    Ok(listed.into_iter().find_map(|f| now.found(f)))
+}
+
 /// Why the recorded check of a generated test program does not count, `None`
 /// when it does.
 fn why_not(
@@ -438,15 +492,40 @@ fn why_not(
     // One that failed by other rules for the memory checker says nothing of
     // today's, whether the piece's Rust is in use or not.
     let of_today = |v: &DriverValidation| now.describes(v) && now.held_to_the_checker(v);
-    let Some(record) = record else {
-        return record_gone(ledger, id, tool).or_else(|| {
-            let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
-            of_other_inputs(
-                "the record of its check cannot be read".into(),
-                crate::ruled_out::way_out(&cmd, not_passed_since),
-                not_passed_since,
+    if let (None, Some(gone)) = (record, record_gone(ledger, id, tool)) {
+        return Some(gone);
+    }
+    // Before all that is asked of a record: what was found of these files
+    // stands, whatever it says.
+    match known_with(ledger, id, now, record) {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return of_other_inputs(
+                "it does not print the same on every run".into(),
+                anew(),
+                true,
             )
-        });
+        }
+        Err(e) => {
+            return Some(Leaning {
+                why: format!(
+                    "whether it was once found not to print the same on every run cannot be \
+                     read: {}",
+                    crate::text::safe_line(&e.to_string())
+                ),
+                way_out: "put that file back as it was (git)".into(),
+                not_passed_since: false,
+                of_other_inputs: false,
+            })
+        }
+    }
+    let Some(record) = record else {
+        let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
+        return of_other_inputs(
+            "the record of its check cannot be read".into(),
+            crate::ruled_out::way_out(&cmd, not_passed_since),
+            not_passed_since,
+        );
     };
     if !record.green {
         if let Some(l) = differs_with_the_checker(ledger, unit, now, record, &of_today, tool) {
@@ -456,20 +535,23 @@ fn why_not(
             .any(|c| !c.passed && crate::verdict::says_test_varies(&c.detail));
         // A check that did not pass says nothing of other files than its own:
         // of those in place now, the measure is made first, which asks no
-        // model. Of the same files what it found stands, and other switches
-        // for the memory checker change nothing in it.
-        let since =
-            (now.otherwise(record)).filter(|o| !o.asks_for_a_new_one && !o.only_the_checker);
+        // model. One made with the memory checker says nothing of what other
+        // switches build either; in any other they change nothing.
+        let since = match now.otherwise(record) {
+            Some(o) if o.asks_for_a_new_one => None,
+            Some(o) if !o.only_the_checker => Some(o.why),
+            _ => (now.failed_under_other_switches(record))
+                .then(|| format!("{} was changed since", memory_checker::SETTING)),
+        };
         if let Some(since) = since {
             let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
             return of_other_inputs(
                 format!(
-                    "{}, and {}",
+                    "{}, and {since}",
                     match varies {
                         true => "it did not print the same on every run",
                         false => "its last check did not pass",
-                    },
-                    since.why
+                    }
                 ),
                 crate::ruled_out::way_out(&cmd, not_passed_since),
                 not_passed_since,
@@ -754,7 +836,7 @@ mod tests {
                 (check(&ledger, &unit, now, Some(record), None).out_of_date).expect("no pass")
             };
             let anew = format!("{today}; `harness gen-driver u --promote` asks for a new one");
-            assert!(now.same_files(record));
+            assert!(now.is_of_these_files(record));
             assert_eq!(of(&now).words(), anew);
             assert_eq!(of(&now).comes_first(false), First::NewTestProgram);
             for (other, what) in [
@@ -777,7 +859,7 @@ mod tests {
                     "the pieces it is linked with changed since it was checked: u-b",
                 ),
             ] {
-                assert!(!other.same_files(record));
+                assert!(!other.is_of_these_files(record));
                 assert_eq!(
                     of(&other).words(),
                     format!(
@@ -793,6 +875,75 @@ mod tests {
                 ..now.clone()
             };
             assert_eq!(of(&switched).words(), anew);
+        }
+        // The list of what was found to vary is asked too, whatever the record
+        // says; each set of files stands in it once.
+        crate::found_to_vary::add(&ledger, "u", &varied).expect("added");
+        crate::found_to_vary::add(&ledger, "u", &varied).expect("there already");
+        crate::found_to_vary::add(&ledger, "u", &weak).expect("nothing of the kind");
+        let list = ledger.found_to_vary_path("u");
+        let kept = std::fs::read_to_string(&list).expect("list");
+        assert_eq!(kept.lines().count(), 1, "{kept}");
+        let new_one = "it does not print the same on every run; `harness gen-driver u --promote \
+                       --tool t-cli` asks for a new one";
+        for record in [Some(&good), Some(&weak), None] {
+            assert_eq!(why(&now, record).as_deref(), Some(new_one));
+        }
+        // The same pieces in another order are the same files for that, and
+        // no more than that: a record that passed is still of other inputs.
+        let reordered = Now {
+            dependencies: Some(vec![dep("u-b", "blake3:2"), dep("u-a", "blake3:1")]),
+            ..now.clone()
+        };
+        assert_eq!(why(&reordered, Some(&good)).as_deref(), Some(new_one));
+        std::fs::rename(&list, root.join("aside")).expect("aside");
+        assert_eq!(why(&reordered, Some(&varied)).as_deref(), Some(new_one));
+        assert!(why(&reordered, Some(&good))
+            .expect("strict")
+            .starts_with("the pieces it is linked with changed since"));
+        assert_eq!(why(&now, Some(&good)), None);
+        // What an older harness's record had found is not lost with it.
+        varied.store(&path).expect("stored");
+        crate::found_to_vary::keep(&ledger, "u", &good, true).expect("kept");
+        assert_eq!(why(&now, Some(&good)).as_deref(), Some(new_one));
+        assert!(DriverValidation::load(&path).expect("record").green);
+        // A list that cannot be read is said, and stops at the person.
+        std::fs::write(&list, format!("{kept}not a line\n")).expect("broken");
+        let broken = check(&ledger, &unit, &now, Some(&good), None);
+        let broken = broken.out_of_date.expect("says so");
+        assert!(broken.words().contains("line 2"), "{}", broken.words());
+        assert_eq!(broken.comes_first(false), First::Person);
+        std::fs::rename(&list, root.join("aside")).expect("aside");
+        std::fs::remove_file(&measure).expect("no measure");
+
+        // Checks made with the memory checker speak of its switches too: one
+        // that did not pass is made again under others, with no model, and so
+        // is one that varied there. What varied without it is untouched.
+        for (name, detail) in [
+            ("sanitizers", "sanitizer reported errors: x".to_string()),
+            ("sanitizers", varied.checks[0].detail.clone()),
+        ] {
+            let mut failed = varied.clone();
+            failed.checks[0].name = name.into();
+            failed.checks[0].detail = detail;
+            let of = |now: &Now<'_, '_>| {
+                (check(&ledger, &unit, now, Some(&failed), None).out_of_date).expect("red")
+            };
+            assert_eq!(of(&now).comes_first(false), First::NewTestProgram);
+            let switched = Now {
+                switches: checked_otherwise.clone(),
+                ..now.clone()
+            };
+            let said = of(&switched);
+            assert!(
+                said.words().ends_with(
+                    ", and memory_checker_defines was changed since; measure it again: `harness \
+                     gen-driver u --measure-again`"
+                ),
+                "{}",
+                said.words()
+            );
+            assert_eq!(said.comes_first(false), First::Measure);
         }
         // No test program in place: nothing to say of its check.
         let none = Now {
@@ -1093,7 +1244,9 @@ mod tests {
              was changed since; measure it again: `harness gen-driver u --measure-again`"
         );
         assert_eq!(l.comes_first(false), First::Measure);
-        // A failure of any other kind does not depend on the switches.
+        // A failure of a check made without the memory checker does not depend
+        // on its switches.
+        differs.checks[0].name = "mutation".into();
         differs.checks[0].detail = "missed bugs".into();
         let l = why(&with_set, &differs).expect("it did not pass");
         assert!(l.why == "its last check did not pass" && l.of_other_inputs);

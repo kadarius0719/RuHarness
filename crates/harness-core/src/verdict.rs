@@ -65,6 +65,10 @@ pub fn says_checked_differs(detail: &str) -> bool {
     detail.starts_with(CHECKED_DIFFERS_LEAD_IN)
 }
 
+/// The check that runs the test program and the C built with the memory
+/// checker, in a verdict and in a test program's own check.
+pub const SANITIZERS_CHECK: &str = "sanitizers";
+
 /// How a failed [`SANITIZERS_RUST_CHECK`]'s detail begins when the piece's
 /// own C is what prints otherwise under the checker, and no Rust can match
 /// it.

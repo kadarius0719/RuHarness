@@ -2472,18 +2472,24 @@ A record that is not green speaks of the files it was made on, too. When the C, 
 or the linked pieces are others today, the words are `<what was found>, and <what changed>;
 measure it again: …`, and the measure comes first (`it did not print the same on every run, and it
 was checked on other C than the piece has now`); a pass is recorded in its place. Of the same files
-its answer is a new test program, whatever `memory_checker_defines` gives now; only a print that
-the memory checker changed is measured again under other switches.
+its answer is a new test program. A check made with the memory checker is of its switches too: when
+the `sanitizers` check is what did not pass and `memory_checker_defines` was changed since, the
+measure comes first. In every other check the switches change nothing.
 
-**The same text never clears "varies"** (2026-12-22). While the record or the newest measure says
-that the test program did not print the same on every run, of the same C, the same `driver.c` and
-the same linked pieces, one check that passes proves nothing: `--measure-again` measures nothing,
-says so and exits 10, with both records as they were; and a try whose answer is that text keeps
-the earlier refusal as its result, so the next turn asks for a repair told what varied. The refusal
-names those three things, since a compiler changed since does not make them others. The way on is a
-new test program (`gen-driver <unit> --promote`), or a mended one: once any of the three is another,
-the measure is offered again. The linked pieces are compared as for any record, so a file cut apart
-without a change is the same.
+**What varied once varies for good** (2026-12-22). A test program found not to print the same on
+every run is known to vary on the files it was found on: the same C, the same `driver.c` and the
+same linked pieces, in whatever order a plan lists them (a file cut apart without a change is the
+same). `harness_core::test_program::known_to_vary` is the one place that says so. It asks the
+record, the newest measure and the list of all such findings (`found-to-vary.jsonl`, below), so an
+edit that is undone brings the finding back, whatever was measured in between and whether that
+passed. Of these files one check that passes proves nothing: the test program does not count,
+whatever its record says; `--measure-again` measures nothing, says so, names the three and exits
+10, with both records as they were; and a try whose answer is a text that varied before, the one in
+place or an earlier one, keeps that finding as its result, so the next turn asks for a repair told
+what varied. The way on is a new test program (`gen-driver <unit> --promote`), or a mended one:
+once any of the three is another, the measure is offered again. Any change of their bytes makes
+them others, a comment too. A finding made on runs built with the memory checker is of those builds:
+with other `memory_checker_defines` it is measured again.
 
 **A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The
 bugs a record left out are the ones in its `ruled_out` lists (the main draw's and each
@@ -2525,6 +2531,34 @@ the program in place: a promotion (a first one too) and `--measure-again`, `--ru
 a green measure replaces it, a red one leaves it. Only `--missed`, `--rule-out` and
 `--take-back` read a measure from it, when it is fresh (else from the record); and the words of
 a record that rests on a decision taken back look whether it is red.
+
+### found-to-vary.jsonl (2026-12-22)
+
+`units/<id>/found-to-vary.jsonl`: every set of files a test program of the piece was found not to
+print the same on every run on, one JSON object per line. Written by `gen-driver` wherever a check
+of a test program finds it: the check of a model's answer, the check where a promoted one lives, and
+every measure of the one in place (`--measure-again`, `--rule-out`, `--take-back`). Only ever added
+to; the same files are listed once. Absent until the first finding, as in a project an earlier
+harness made: there the two records are all that is known, and what they had found is added before
+they are replaced.
+
+```json
+{"unit_source":"blake3:…","driver":"blake3:…","dependencies":[{"unit":"u-a","kind":"c","digest":"blake3:…"}],"check":"determinism","detail":"the test program does not give the same result on every run with the C itself: …","on":"2026-12-22"}
+```
+`unit_source`, `driver`, `dependencies`: the piece's C, the test program's text and the pieces it
+was linked with, as `driver-validation.json`'s `inputs` give them (`dependencies` left out when
+empty; compared without regard to order). `memory_checker`: only for a finding of the `sanitizers`
+check, what those builds were given, as `inputs.toolchain` says it; such a finding counts only under
+the same. `check`, `detail`: the check that found it and its words. `on`: the day (UTC). The reader
+(`harness_core::found_to_vary::load`) is strict: a link, a file over 4 MiB, an unknown key or a
+malformed line is an error that names the file and the line, and the piece's test program then does
+not count until the file is put back.
+
+Such a finding is recognised by its words (`harness_core::verdict::says_test_varies`), and today
+only the check of a piece whose test may run threads uses them. For every other piece the same fault
+reads `run 2 printed something else than run 1 …`: the check does not pass, and nothing is added to
+the list. What the judge finds of a test program in a verdict is not added either: the pieces it was
+linked with there may be in Rust, and the fault may be theirs.
 
 ### ruled-out.jsonl (2026-12-21)
 
@@ -2745,6 +2779,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 | `migration/build/<unit>/layouts/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (the C compiler's sizes and offsets) |
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |
+| `units/<id>/found-to-vary.jsonl` | `gen-driver` (every check of a test program that finds it varies; append only) |
 | `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |
 | `suite.toml` `[[case]]`/`[[excluded]]`, `corpus.lock` | `bench vendor` |

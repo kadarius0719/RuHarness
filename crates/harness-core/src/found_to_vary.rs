@@ -1,0 +1,200 @@
+//! What was once found not to print the same on every run
+//! (docs/SCHEMAS.md "found-to-vary.jsonl"): a test program, on the C it was
+//! run with. One check that passes proves nothing against such a finding, so
+//! it stands for those files for good, whatever was measured of others in
+//! between. The two records of a test program's checks hold only the newest,
+//! so an edit that is undone would bring back a text no record knows.
+//!
+//! `units/<piece>/found-to-vary.jsonl` is only ever added to, one line per
+//! set of files. [`crate::test_program::known_to_vary`] is the one place
+//! that asks it.
+
+use crate::deps::Dependency;
+use crate::driver::DriverValidation;
+use crate::error::Error;
+use crate::ledger::Ledger;
+use crate::memory_checker::{Switches, COMPARED_ENTRY};
+use crate::verdict::says_test_varies;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// The largest file read or written.
+pub const MAX_FOUND_TO_VARY_BYTES: u64 = 4 * 1024 * 1024;
+
+/// One line of the file: what was found, and of which files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finding {
+    /// The digest of the piece's C.
+    pub unit_source: String,
+    /// The digest of the test program's text.
+    pub driver: String,
+    /// The pieces it was linked with, as C; their order says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Dependency>,
+    /// Found on runs built with the memory checker: what those builds were
+    /// given ([`Switches::compared_entry`]), since with other switches the
+    /// program that ran is another one. Absent for the plain builds, which
+    /// no switch changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_checker: Option<String>,
+    /// The check that found it.
+    pub check: String,
+    /// What it said.
+    pub detail: String,
+    /// The day, `YYYY-MM-DD` (UTC).
+    pub on: String,
+}
+
+impl Finding {
+    /// What `record`, a check of a test program, found of that kind.
+    pub fn of(record: &DriverValidation) -> Option<Finding> {
+        let check = (record.checks.iter()).find(|c| !c.passed && says_test_varies(&c.detail))?;
+        Some(Finding {
+            unit_source: record.inputs.unit_source.clone(),
+            driver: record.inputs.driver.clone(),
+            dependencies: record.inputs.dependencies.clone(),
+            memory_checker: (check.name == crate::verdict::SANITIZERS_CHECK)
+                .then(|| checked_under(&record.inputs.toolchain)),
+            check: check.name.clone(),
+            detail: check.detail.clone(),
+            on: crate::ledger::now_utc().chars().take(10).collect(),
+        })
+    }
+
+    /// `<check>: <detail>`.
+    pub fn words(&self) -> String {
+        format!("{}: {}", self.check, self.detail)
+    }
+
+    /// Found by a check that `switches` changes nothing in.
+    pub(crate) fn holds_under(&self, switches: &Switches) -> bool {
+        (self.memory_checker.as_ref()).is_none_or(|made| *made == switches.compared_entry())
+    }
+
+    /// `passed`, a check of these very files that passed, as it is to be
+    /// taken: red, with what was found.
+    pub fn stands_against(&self, passed: DriverValidation) -> DriverValidation {
+        let mut checks = passed.checks;
+        let at = (checks.iter().position(|c| c.name == self.check)).unwrap_or(checks.len());
+        checks.truncate(at);
+        checks.push(crate::verdict::Check {
+            name: self.check.clone(),
+            passed: false,
+            detail: self.detail.clone(),
+        });
+        DriverValidation::new(passed.unit, passed.inputs, passed.policy, checks, None)
+    }
+
+    fn same_files(&self, other: &Finding) -> bool {
+        self.unit_source == other.unit_source
+            && self.driver == other.driver
+            && self.memory_checker == other.memory_checker
+            && same_pieces(&self.dependencies, &other.dependencies)
+    }
+}
+
+/// What the builds with the memory checker of the check that recorded
+/// `toolchain` were given, as [`Switches::compared_entry`] says it. An
+/// earlier harness, which gave them nothing, recorded nothing.
+pub(crate) fn checked_under(toolchain: &[String]) -> String {
+    (toolchain.iter())
+        .find(|t| t.starts_with(COMPARED_ENTRY))
+        .cloned()
+        .unwrap_or_else(|| COMPARED_ENTRY.to_string())
+}
+
+/// The same pieces, in whatever order: a new plan may list them in another,
+/// and the program linked from them is the same.
+pub(crate) fn same_pieces(a: &[Dependency], b: &[Dependency]) -> bool {
+    let sorted = |pieces: &[Dependency]| {
+        let mut all: Vec<(String, bool, String)> = (pieces.iter())
+            .map(|d| {
+                let rust = d.kind == crate::deps::DependencyKind::Rust;
+                (d.unit.clone(), rust, d.digest.clone())
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    sorted(a) == sorted(b)
+}
+
+/// The findings of `unit`'s test programs, the oldest first; no file is
+/// none. A link, a file over [`MAX_FOUND_TO_VARY_BYTES`] or a line that
+/// cannot be read is an error that names the file and the line: a finding is
+/// never dropped in silence.
+pub fn load(ledger: &Ledger, unit: &str) -> Result<Vec<Finding>, Error> {
+    Ok(read(&ledger.found_to_vary_path(unit))?.1)
+}
+
+/// The file's text and its lines.
+fn read(path: &Path) -> Result<(String, Vec<Finding>), Error> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(Error::io(path, e)),
+        Ok(_) => {}
+    }
+    let bytes = crate::ledger::read_regular(path, MAX_FOUND_TO_VARY_BYTES)?;
+    let text = String::from_utf8(bytes).map_err(|_| Error::parse(path, "not UTF-8 text"))?;
+    let found = (text.lines().enumerate())
+        .map(|(n, line)| {
+            serde_json::from_str(line)
+                .map_err(|e| Error::parse(path, format!("line {}: {e}", n + 1)))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((text, found))
+}
+
+/// Add what `record`, a check of `unit`'s test program, found of that kind,
+/// every earlier line kept as it is; nothing when it found none, or when the
+/// file holds a finding of the same files already.
+pub fn add(ledger: &Ledger, unit: &str, record: &DriverValidation) -> Result<(), Error> {
+    let Some(new) = Finding::of(record) else {
+        return Ok(());
+    };
+    let path = ledger.found_to_vary_path(unit);
+    let (mut text, found) = read(&path)?;
+    if found.iter().any(|f| f.same_files(&new)) {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let line = serde_json::to_string(&new)
+        .map_err(|e| Error::Invariant(format!("serialize a finding of varying: {e}")))?;
+    text.push_str(&line);
+    text.push('\n');
+    if text.len() as u64 > MAX_FOUND_TO_VARY_BYTES {
+        return Err(Error::Invariant(format!(
+            "{} would grow past {MAX_FOUND_TO_VARY_BYTES} bytes",
+            path.display()
+        )));
+    }
+    crate::ledger::write_atomic(&path, text.as_bytes())
+}
+
+/// Keep `check`, a check of the test program of `unit` where it lives, as
+/// the newest measure, and, when it `counts`, as the record too. What it
+/// found of varying is added to the list first, and so is what the records
+/// it takes the place of had found (one an earlier harness made is on no
+/// list).
+pub fn keep(
+    ledger: &Ledger,
+    unit: &str,
+    check: &DriverValidation,
+    counts: bool,
+) -> Result<(), Error> {
+    let record = ledger.driver_validation_path(unit);
+    let newest = ledger.driver_measure_path(unit);
+    for path in [&record, &newest] {
+        if let Ok(old) = DriverValidation::load(path) {
+            add(ledger, unit, &old)?;
+        }
+    }
+    add(ledger, unit, check)?;
+    if counts {
+        check.store(&record)?;
+    }
+    check.store(&newest)
+}

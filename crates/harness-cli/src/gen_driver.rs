@@ -13,9 +13,10 @@
 
 use anyhow::{bail, Context, Result};
 use harness_core::driver::DriverValidation;
+use harness_core::found_to_vary::{keep, Finding};
 use harness_core::ledger::Ledger;
 use harness_core::plan::{self as plan_mod, OracleValue};
-use harness_core::test_program::Now;
+use harness_core::test_program::{known_to_vary, Now};
 use harness_core::{hash, Plan, TargetContext};
 use std::path::Path;
 
@@ -327,30 +328,14 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         // Validation builds and runs the driver several times: a line
         // first, so a long wait is never silent.
         out(checking_line().to_string());
-        harness_oracle::validate_driver_pinned(&ctx, unit, candidate).map(
-            |(mut validation, times, pinned)| {
-                // The text of the one in place, given back: what that is
-                // known to do stands, and is what the next turn is told.
-                let lookup = harness_core::deps::Lookup::new(&plan_doc);
-                let known = harness_core::test_program::Now::read(&ctx, &facts, &lookup, unit)
-                    .ok()
-                    .filter(|now| validation.green && now.driver == validation.inputs.driver)
-                    .and_then(|now| varies::known_to_vary(&ledger, &unit.id, &now));
-                if let Some((record, _)) = known {
-                    out(
-                        "gen-driver: this is the test program in place, word for word, which was \
-                         found not to print the same on every run: that it passed this time \
-                         proves nothing, and it is not accepted"
-                            .into(),
-                    );
-                    validation = record;
-                    *last_green.borrow_mut() = None;
-                    return say_times(&ledger, &unit.id, &times, validation);
-                }
-                *last_green.borrow_mut() = pinned.map(|p| (validation.clone(), p));
-                say_times(&ledger, &unit.id, &times, validation)
-            },
-        )
+        let (validation, times, pinned) =
+            harness_oracle::validate_driver_pinned(&ctx, unit, candidate)?;
+        tell_times(&ledger, &unit.id, &times);
+        let validation = with_what_is_known(&ctx, &ledger, &facts, &plan_doc, unit, validation)?;
+        *last_green.borrow_mut() = pinned
+            .filter(|_| validation.green)
+            .map(|p| (validation.clone(), p));
+        Ok(validation)
     };
     // Before the first question (never on a resume or a replay): the piece
     // linked as its test program will be, with an empty one. A piece whose
@@ -595,7 +580,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     let earlier = last_green
         .take()
         .filter(|(v, _)| v.inputs.driver == record.candidate_digest);
-    promote_driver(&ctx, &ledger, unit, &dest, &bytes, earlier.as_ref())?;
+    let known = |v| with_what_is_known(&ctx, &ledger, &facts, &plan_doc, unit, v);
+    promote_driver(&ctx, &ledger, unit, &dest, &bytes, earlier.as_ref(), &known)?;
     if unit.oracle.is_none() {
         plan_mod::set_oracle_table_if_absent(
             &ledger.plan_path(),
@@ -771,7 +757,8 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     let validation_path = ledger.driver_validation_path(unit_id);
     let lookup = piece.lookup();
     let now = piece.now(unit, &lookup)?;
-    if let Some((_, words)) = varies::known_to_vary(ledger, unit_id, &now) {
+    if let Some(found) = known_to_vary(ledger, unit_id, &now)? {
+        let words = found.words();
         out(format!(
             "gen-driver: {unit_id}'s test program was found not to print the same on every run \
              ({words}), and the piece's C, the test program's text and the pieces it is linked \
@@ -833,7 +820,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     if v.green {
-        store_in_place(ledger, unit_id, &v)?;
+        keep(ledger, unit_id, &v, true)?;
         out(format!(
             "gen-driver: measured {unit_id}'s test program again and recorded {}",
             validation_path.display()
@@ -843,7 +830,16 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
         return Ok(0);
     }
-    v.store(&ledger.driver_measure_path(unit_id))?;
+    let varies = Finding::of(&v).map(|found| found.words());
+    let differs = varies::what_a_measure_differs(&v);
+    let in_rust = harness_core::deps::accepted_crate(ledger, unit).is_some();
+    // One that does not print the same on every run can judge nothing: the
+    // record it had was one lucky run's, so this one takes its place. One
+    // that prints something else with the memory checker on can judge no
+    // Rust either; the record of a piece already in Rust stays, since that
+    // Rust was held to the C in the plain build.
+    let counts = varies.is_some() || (differs.is_some() && !in_rust);
+    keep(ledger, unit_id, &v, counts)?;
     out(format!("gen-driver: {}", stopped_words(&v)));
     for line in crate::missed::refusal_lines(
         &ctx.root,
@@ -868,10 +864,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     let ask = crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"));
-    // One that does not print the same on every run can judge nothing: the
-    // record it had was one lucky run's, so this one takes its place.
-    if let Some(words) = varies::what_a_measure_varies(&v) {
-        v.store(&validation_path)?;
+    if let Some(words) = varies {
         out(format!("gen-driver: {words}"));
         out(format!(
             "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
@@ -879,12 +872,9 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         ));
         return Ok(EXIT_ORACLE_RED);
     }
-    // One that prints something else with the memory checker on can judge no
-    // Rust. The record of a piece already in Rust stays: that Rust was held
-    // to the C in the plain build.
-    if let Some(words) = varies::what_a_measure_differs(&v) {
+    if let Some(words) = differs {
         out(format!("gen-driver: {words}"));
-        if harness_core::deps::accepted_crate(ledger, unit).is_some() {
+        if in_rust {
             out(format!(
                 "gen-driver: {unit_id} is in Rust, and stays so: its Rust was held to the C byte \
                  for byte without the memory checker, and its earlier record is kept; `{ask}` \
@@ -892,7 +882,6 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
             ));
             return Ok(EXIT_ORACLE_RED);
         }
-        v.store(&validation_path)?;
         out(format!(
             "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
              counts; `{ask}` asks for a repair of it, told what differed"
@@ -941,14 +930,6 @@ fn lapsed_record_line(why: &str, ask: &str) -> String {
         "gen-driver: its earlier record no longer counts: {why}; `{ask}` asks for a stronger \
          test program"
     )
-}
-
-/// Keep a green check of the test program where it lives: the record that
-/// counts, and the newest measure.
-fn store_in_place(ledger: &Ledger, unit_id: &str, v: &DriverValidation) -> Result<()> {
-    v.store(&ledger.driver_validation_path(unit_id))?;
-    v.store(&ledger.driver_measure_path(unit_id))?;
-    Ok(())
 }
 
 /// `the test program did not pass: <the failed checks>`.
@@ -1033,21 +1014,48 @@ fn unmeasured_words(unit: &str) -> String {
 
 /// Where a validation's time went, beside its record and never in it:
 /// written to the piece's build folder and said in one line (at a terminal
-/// only). Gives `validation` back.
-fn say_times(
-    ledger: &Ledger,
-    unit_id: &str,
-    times: &harness_core::timings::RunTimes,
-    validation: DriverValidation,
-) -> DriverValidation {
-    tell_times(ledger, unit_id, times);
-    validation
-}
-
-/// [`say_times`] without a record.
+/// only).
 fn tell_times(ledger: &Ledger, unit_id: &str, times: &harness_core::timings::RunTimes) {
     harness_core::timings::write(&ledger.build_dir(), unit_id, "gen-driver", times);
     crate::report::human_line(harness_core::timings::line("gen-driver", times));
+}
+
+/// `validation`, a check just made of a text for `unit`'s test program, with
+/// what is known of that text. That it does not print the same on every run
+/// is added to the list of such findings ([`harness_core::found_to_vary`]).
+/// One that was found so before, on this C and these linked pieces, whether
+/// it is the one in place or not, does not pass for having passed now: what
+/// was found stands, and is what the next turn is told.
+fn with_what_is_known(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &harness_core::Facts,
+    plan: &Plan,
+    unit: &harness_core::Unit,
+    validation: DriverValidation,
+) -> Result<DriverValidation, harness_core::Error> {
+    harness_core::found_to_vary::add(ledger, &unit.id, &validation)?;
+    if !validation.green {
+        return Ok(validation);
+    }
+    let lookup = harness_core::deps::Lookup::new(plan);
+    let in_place = Now::read(ctx, facts, &lookup, unit)?;
+    let of_this_text = Now {
+        driver: validation.inputs.driver.clone(),
+        ..in_place.clone()
+    };
+    let Some(found) = known_to_vary(ledger, &unit.id, &of_this_text)? else {
+        return Ok(validation);
+    };
+    out(format!(
+        "gen-driver: this is {}, word for word, which was found not to print the same on every \
+         run: that it passed this time proves nothing, and it is not accepted",
+        match in_place.driver == of_this_text.driver {
+            true => "the test program in place",
+            false => "an earlier test program of this piece",
+        }
+    ));
+    Ok(found.stands_against(validation))
 }
 
 /// The progress line printed before each candidate's check: the check
@@ -1073,7 +1081,8 @@ fn same_in_place_line() -> &'static str {
 /// ([`harness_oracle::check_in_place_timed`]: every input, the first three
 /// checks, one run and the object compared); when all of that is the same,
 /// `earlier` is the record, stored as the full validation would have stored
-/// it. Anything different, or no `earlier`, is the full validation in place.
+/// it. Anything different, or no `earlier`, is the full validation in place,
+/// taken as `known` says ([`with_what_is_known`]).
 fn promote_driver(
     ctx: &TargetContext,
     ledger: &Ledger,
@@ -1081,6 +1090,7 @@ fn promote_driver(
     dest: &Path,
     bytes: &[u8],
     earlier: Option<&(DriverValidation, harness_oracle::Pinned)>,
+    known: &dyn Fn(DriverValidation) -> Result<DriverValidation, harness_core::Error>,
 ) -> Result<()> {
     let previous = if dest.exists() {
         Some(std::fs::read(dest).context("reading the current driver")?)
@@ -1100,7 +1110,7 @@ fn promote_driver(
             Ok((harness_oracle::InPlace::Same, times)) => {
                 out(same_in_place_line().to_string());
                 tell_times(ledger, &unit.id, &times);
-                store_in_place(ledger, &unit.id, validation)?;
+                keep(ledger, &unit.id, validation, true)?;
                 return Ok(());
             }
             // Something differs where it now lives: the full check says.
@@ -1113,11 +1123,13 @@ fn promote_driver(
     }
     out("gen-driver: checking it once more where it now lives …".to_string());
     let validation: Result<DriverValidation, _> =
-        harness_oracle::validate_driver_timed(ctx, unit, dest)
-            .map(|(validation, times)| say_times(ledger, &unit.id, &times, validation));
+        harness_oracle::validate_driver_timed(ctx, unit, dest).and_then(|(validation, times)| {
+            tell_times(ledger, &unit.id, &times);
+            known(validation)
+        });
     match validation {
         Ok(v) if v.green => {
-            store_in_place(ledger, &unit.id, &v)?;
+            keep(ledger, &unit.id, &v, true)?;
             Ok(())
         }
         Ok(v) => {

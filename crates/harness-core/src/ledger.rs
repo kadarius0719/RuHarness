@@ -223,6 +223,11 @@ impl Ledger {
     pub fn ruled_out_path(&self, unit_id: &str) -> PathBuf {
         self.unit_dir(unit_id).join("ruled-out.jsonl")
     }
+    /// What was found not to print the same on every run
+    /// ([`crate::found_to_vary`]).
+    pub fn found_to_vary_path(&self, unit_id: &str) -> PathBuf {
+        self.unit_dir(unit_id).join("found-to-vary.jsonl")
+    }
     /// Gitignored scratch/build directory for oracle runs.
     pub fn build_dir(&self) -> PathBuf {
         self.dir().join("build")

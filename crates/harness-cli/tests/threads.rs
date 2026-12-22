@@ -465,6 +465,165 @@ fn a_threaded_piece_checked_on_single_runs_is_checked_again_without_a_model() {
     assert!(status().contains("verdict=green (fresh)"), "{}", status());
 }
 
+/// What the commands say of a test program known to vary on the files in
+/// place: a new one comes next, and no measure is made of it.
+fn known_to_vary(root: &Path) {
+    let said = ok(root, &["state", "status", "--target", "."]);
+    assert!(
+        said.contains("it does not print the same on every run; `harness gen-driver u-work"),
+        "{said}"
+    );
+    let list = ask(root, &["run", "--list"]).said;
+    assert!(list.contains("u-work — a new test program"), "{list}");
+    let r = harness(
+        root,
+        &["gen-driver", "u-work", "--measure-again", "--target", "."],
+    );
+    assert!(
+        r.code == 10
+            && r.said
+                .contains("was found not to print the same on every run")
+            && !r.said.contains("checking the driver"),
+        "{}",
+        r.said
+    );
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(
+        r.code == 1
+            && r.said
+                .contains("no Rust can be judged by it: mend the test program first"),
+        "{}",
+        r.said
+    );
+}
+
+/// The lines of the list of what was found to vary.
+fn found(unit: &Path) -> Vec<String> {
+    std::fs::read_to_string(unit.join("found-to-vary.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// What varied once varies for good, whatever was measured of other texts in
+/// between: an edit that is undone brings back a text both records have
+/// forgotten.
+#[test]
+fn an_edit_that_is_undone_brings_back_what_was_found_to_vary() {
+    let tmp = with_a_test_program("cli-threads-undone");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let driver = unit.join("driver.c");
+    let varying = STEADY_DRIVER.replace("return 0;", "printf(\"seen %d\\n\", seen);\n  return 0;");
+    let measure = || {
+        harness(
+            root,
+            &["gen-driver", "u-work", "--measure-again", "--target", "."],
+        )
+    };
+    assert_eq!(found(&unit), Vec::<String>::new());
+    std::fs::write(&driver, &varying).unwrap();
+    assert_eq!(measure().code, 10);
+    let first = found(&unit);
+    assert_eq!(first.len(), 1, "{first:?}");
+
+    // Edited, it still varies; the edit is undone.
+    std::fs::write(&driver, varying.replace("i < 9", "i < 10")).unwrap();
+    assert_eq!(measure().code, 10);
+    std::fs::write(&driver, &varying).unwrap();
+    known_to_vary(root);
+    let both = found(&unit);
+    assert!(both.len() == 2 && both[0] == first[0], "{both:?}");
+
+    // Edited, it passes, and both records say so; the edit is undone.
+    std::fs::write(&driver, STEADY_DRIVER).unwrap();
+    let r = measure();
+    assert_eq!(r.code, 0, "{}", r.said);
+    std::fs::write(&driver, &varying).unwrap();
+    known_to_vary(root);
+    assert_eq!(found(&unit), both);
+
+    // The same of the C: mended and measured, and then as it was.
+    std::fs::write(&driver, STEADY_DRIVER).unwrap();
+    let c_and_plan = |c: &str| {
+        common::write(&root.join("src/work.c"), c);
+        ok(root, &["scan", "--target", "."]);
+        ok(root, &["plan", "--target", "."]);
+    };
+    let of_this_text = first[0].replace(
+        &harness_core::hash::bytes_hash(varying.as_bytes()),
+        &harness_core::hash::bytes_hash(STEADY_DRIVER.as_bytes()),
+    );
+    std::fs::write(
+        unit.join("found-to-vary.jsonl"),
+        format!("{}\n{of_this_text}\n", both.join("\n")),
+    )
+    .unwrap();
+    c_and_plan(&WORK_C.replace("given * 3 + 1", "given * 3 + 2"));
+    let r = measure();
+    assert_eq!(r.code, 0, "{}", r.said);
+    c_and_plan(WORK_C);
+    known_to_vary(root);
+
+    // `run` asks for a new one by itself, and measures nothing.
+    let r = ask(root, &["run"]);
+    assert!(
+        r.said.contains("awaiting response") && !r.said.contains("measured again"),
+        "{}",
+        r.said
+    );
+}
+
+/// A text a model hands back is held to the same list, whether it is the one
+/// in place or not, and what is found of it is added there.
+#[test]
+fn a_text_that_varied_once_is_not_taken_from_a_model_either() {
+    let tmp = with_a_test_program("cli-threads-handed-back");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let traces = unit.join("driver-traces");
+    let varying = STEADY_DRIVER.replace("return 0;", "printf(\"seen %d\\n\", seen);\n  return 0;");
+    let again = ["gen-driver", "u-work", "--promote", "--retry"];
+    assert!(ask(root, &again).said.contains("awaiting response"));
+    answer(&question(&traces).0, &[("driver.c", "c", &varying)]);
+    let r = ask(root, &again);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let list = found(&unit);
+    let of = |text: &str| harness_core::hash::bytes_hash(text.as_bytes());
+    assert!(
+        list.len() == 1 && list[0].contains(&of(&varying)),
+        "{list:?}"
+    );
+
+    // One that passes today and was found to vary once: by the list alone.
+    let lucky = STEADY_DRIVER.replace("i < 9", "i < 12");
+    std::fs::write(
+        unit.join("found-to-vary.jsonl"),
+        format!(
+            "{}\n{}\n",
+            list[0],
+            list[0].replace(&of(&varying), &of(&lucky))
+        ),
+    )
+    .unwrap();
+    answer(&question(&traces).0, &[("driver.c", "c", &lucky)]);
+    let r = ask(root, &again);
+    assert!(
+        r.said
+            .contains("this is an earlier test program of this piece, word for word")
+            && r.said.contains("awaiting response"),
+        "{}",
+        r.said
+    );
+    assert_eq!(
+        std::fs::read_to_string(unit.join("driver.c")).unwrap(),
+        STEADY_DRIVER
+    );
+    let (_, user) = question(&traces);
+    assert!(user.contains("The first difference: at line"), "{user}");
+}
+
 /// What was found to vary was found of the files it was found on. Once a
 /// person mended the test program, or the piece's C, every command names the
 /// measure, which asks no model, and a pass counts. Of the same files it

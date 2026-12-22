@@ -102,6 +102,16 @@ pub(crate) fn in_use(
         }
         Err(e) => return Err(e),
     };
+    let lookup = piece.lookup();
+    let now = piece.now(unit, &lookup)?;
+    if harness_core::test_program::known_to_vary(ledger, id, &now)?.is_some() {
+        // No measure of it would say more.
+        out(format!(
+            "gen-driver: {id}'s test program was found not to print the same on every run, so the \
+             question is the ordinary one, without it"
+        ));
+        return Ok(None);
+    }
     if let Some(otherwise) = &newest.otherwise {
         out(format!(
             "gen-driver: the newest measure of {id}'s test program does not count today ({}), so \
