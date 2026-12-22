@@ -736,9 +736,9 @@ impl Narrator {
             return words;
         }
         match ending {
-            Ending::Done if self.measures_test => "its test program passed again".into(),
+            Ending::Done if self.measures_test => "it passed again".into(),
             Ending::Red if self.measures_test => {
-                "its test program did not pass — its card (i) says what to do".into()
+                "it did not pass; the piece's card (i) says what to do".into()
             }
             Ending::Done => match (&self.verdict, self.subcommand.as_str()) {
                 (Some(v), _) => v.clone(),
@@ -970,6 +970,24 @@ mod tests {
                 .iter()
                 .any(|s| s.contains("rolled back — the Rust in use is unchanged")),
             "{steps:#?}"
+        );
+    }
+
+    /// A test program measured again: the command's name is on no line, and
+    /// the end says whether it passed, never "red" (its Rust was not judged).
+    #[test]
+    fn a_test_program_measured_again_says_how_it_ended() {
+        let words = argv(&["harness", "--json", "gen-driver", "u", "--measure-again"]);
+        let mut n = Narrator::new("Measure u's test program", &words);
+        n.on_event(&Event::Message {
+            text: "gen-driver: checking the test program where it lives".into(),
+        });
+        assert_eq!(n.step(), "checking the test program where it lives");
+        let last = |code| n.last(Some(code), None, Duration::from_secs(1));
+        assert_eq!(last(0), "Measure u's test program — it passed again (1 s)");
+        assert_eq!(
+            last(RED),
+            "Measure u's test program — it did not pass; the piece's card (i) says what to do (1 s)"
         );
     }
 

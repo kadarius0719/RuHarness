@@ -461,10 +461,13 @@ fn now_of(
             }));
         }
     }
-    if present && !r.verdict.stale.is_empty() {
-        if done && r.verdict.green == Some(true) && r.a_quiet_recheck_is_due() {
-            return Ok(Now::InRust);
-        }
+    if present
+        && !r.verdict.stale.is_empty()
+        && done
+        && r.verdict.green == Some(true)
+        && r.a_quiet_recheck_is_due()
+    {
+        return Ok(Now::InRust);
     }
     if let Some(words) = disagreement {
         return Ok(Now::NeedsAttention(words));
