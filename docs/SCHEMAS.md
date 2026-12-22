@@ -54,7 +54,12 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   "end_turn"}' answer.txt > "$RESP"`. A response file that is not the envelope (the bare
   reply, a missing field, not JSON) is refused in one sentence naming the file: "the response
   file must hold the envelope {…}: write the model's reply as its "text"", followed by what
-  the reader stumbled on. Every awaiting line names the envelope. The model's name is part of
+  the reader stumbled on. Every awaiting line names the envelope, and so does the request file
+  itself since 2026-12-22, for whoever is given that file alone: its first field,
+  `how_to_answer`, says where the reply goes, the envelope, and that no limit holds. It is a note
+  beside the request, not a part of it: readers take `model`, `system`, `user` and `max_tokens`,
+  so the key is the same with and without it, and a model the harness calls itself is never sent
+  it (nor has the trace of such a call the field). The model's name is part of
   the request's key: name who answers with `--model` on the run that writes the request,
   never after (a later `--model` writes a new request).
 

@@ -12,7 +12,9 @@
 //! pretty-printed on-disk form is NOT the hashed form), hashed with blake3,
 //! lowercase hex, first 8 characters. Every byte of the prompt, the model id
 //! and the token budget therefore participates in the key; the nonce inside
-//! the prompt is itself input-derived (see [`crate::triage`]).
+//! the prompt is itself input-derived (see [`crate::triage`]). The file of a
+//! hand-off says how to answer it beside those four fields ([`HandedOff`]):
+//! that is no part of the request, so none of its key either.
 
 use harness_core::error::Error;
 use harness_core::traits::{CompletionRequest, CompletionResponse, ProviderAdapter};
@@ -534,6 +536,34 @@ pub const ENVELOPE: &str =
 pub const NO_LIMIT_HERE: &str = "the harness sets no limit on the reply's length here: \
      `max_tokens` in the request is what a direct call would be given";
 
+/// A hand-off's request file: how to answer it, first, then the request.
+/// Whoever answers may be given this file and nothing else, so what the
+/// awaiting line says is in it too. A reader takes the request's own four
+/// fields and leaves this one, so the key is the same with and without it,
+/// and it is in no [`CompletionRequest`], so no provider the harness calls
+/// is ever sent it.
+#[derive(serde::Serialize)]
+struct HandedOff<'a> {
+    how_to_answer: String,
+    #[serde(flatten)]
+    request: &'a CompletionRequest,
+}
+
+impl HandedOff<'_> {
+    /// `request`, whose answer goes in the file `response`.
+    fn new<'a>(request: &'a CompletionRequest, response: &Path) -> HandedOff<'a> {
+        let file = response.file_name().unwrap_or_default().to_string_lossy();
+        HandedOff {
+            how_to_answer: format!(
+                "Answer `user`, under the rules in `system`. Write the reply to {file}, beside \
+                 this file, as the envelope {ENVELOPE}: the whole reply is its \"text\". No limit \
+                 on length: {NO_LIMIT_HERE}. A count of 0 means not counted."
+            ),
+            request,
+        }
+    }
+}
+
 /// Read a response file's bytes as the [`ENVELOPE`]. A file that is not
 /// the envelope (a bare reply, a missing field, not JSON) is refused with
 /// one sentence saying what to write, and what the file held instead: what
@@ -614,7 +644,10 @@ impl ProviderAdapter for TraceAdapter {
                     return Ok(response);
                 }
             }
-            write_pretty(&Self::request_path(&self.dir, req)?, req)?;
+            write_pretty(
+                &Self::request_path(&self.dir, req)?,
+                &HandedOff::new(req, &response_path),
+            )?;
             // Typed (docs/CLI-HARDENING.md §4): the trajectory fills in the
             // attempt id; the CLI maps it to its `awaiting` event.
             Err(Error::Awaiting {
@@ -972,6 +1005,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(adapter.complete(&request).unwrap().text, "[]");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whoever answers may see the request file alone: it says how the
+    /// answer is written and that no limit holds. The key is the request's
+    /// with and without those words, and no provider the harness calls is
+    /// sent them.
+    #[test]
+    fn a_handed_off_request_says_how_to_answer_it_and_keeps_its_key() {
+        let dir = temp_dir("how-to-answer");
+        let key = TraceAdapter::request_key(&req()).unwrap();
+        TraceAdapter::new(&dir, true).complete(&req()).unwrap_err();
+        let path = dir.join(format!("{key}.request.json"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let said = file["how_to_answer"].as_str().unwrap();
+        for words in [ENVELOPE, NO_LIMIT_HERE, &format!("{key}.response.json")] {
+            assert!(said.contains(words), "no {words:?} in {said}");
+        }
+        assert!(
+            text.find("how_to_answer") < text.find("\"system\""),
+            "{text}"
+        );
+
+        // Read back, with the words, without them, and with others.
+        let mut without = file.clone();
+        without.as_object_mut().unwrap().remove("how_to_answer");
+        let mut other = file.clone();
+        other["how_to_answer"] = "as you like".into();
+        for file in [file, without, other] {
+            std::fs::write(&path, file.to_string()).unwrap();
+            let read = harness_core::traces::load_pending(&dir, &key).unwrap();
+            assert_eq!(TraceAdapter::request_key(&read).unwrap(), key);
+        }
+
+        // Asked of a model from that very file: the words stay behind, and
+        // so they do in what a live call records.
+        std::fs::write(&path, text).unwrap();
+        let read = harness_core::traces::load_pending(&dir, &key).unwrap();
+        let server = serve_once(response(200, "OK", OK_BODY));
+        let answer = (adapter_for(&server.base_url, None).complete(&read)).unwrap();
+        let sent = server.finish();
+        assert!(!sent[0].body.contains("how_to_answer"), "{}", sent[0].body);
+        TraceAdapter::record(&dir, &read, &answer).unwrap();
+        let recorded = std::fs::read_to_string(&path).unwrap();
+        assert!(!recorded.contains("how_to_answer"), "{recorded}");
+        TraceAdapter::load_recorded(&dir, &key).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
