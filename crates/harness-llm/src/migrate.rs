@@ -1760,7 +1760,7 @@ fn first_turn(
         let class = classify(&verdict);
         Failure {
             class,
-            explanation: verdict_explanation(class, &verdict),
+            explanation: verdict_explanation(class, &verdict).into(),
             evidence: oracle_evidence(&scrub, None, class, &verdict),
         }
     });
@@ -2357,7 +2357,7 @@ impl Stage for MigrateStage<'_> {
                 wrote_candidate: false,
                 failure: Some(Failure {
                     class: "check",
-                    explanation: class_explanation("check"),
+                    explanation: class_explanation("check").into(),
                     evidence: listed.concat(),
                 }),
                 verdict: None,
@@ -2459,7 +2459,7 @@ impl Stage for MigrateStage<'_> {
             let class = classify(&verdict);
             Some(Failure {
                 class,
-                explanation: verdict_explanation(class, &verdict),
+                explanation: verdict_explanation(class, &verdict).into(),
                 evidence: oracle_evidence(ctx.scrub, Some(&self.build_dir), class, &verdict),
             })
         };
@@ -6815,6 +6815,59 @@ int add(int a, int b) { return a + b; }\n";
         assert!(matches!(err, Error::SchemaTooNew { .. }), "{err}");
         assert!(seen.borrow().is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+    }
+
+    /// The same at the piece's Rust: a check may quote an address or a count
+    /// that is another one each time. The repair is asked in the words first
+    /// seen, so its answer is found; and what a finished try is verified by
+    /// is still what the judge says then.
+    #[test]
+    fn an_answer_to_a_repair_of_the_rust_is_found_though_the_judge_has_other_words() {
+        let fx = fixture("first-seen");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        let differs = |address: &str| {
+            verdict(&[
+                ("symbol-set", true, "exports match"),
+                (
+                    "differential-driver",
+                    false,
+                    &format!("outputs differ (lens 40 vs 41): the Rust printed {address}"),
+                ),
+            ])
+        };
+        let answer = |reply: Result<CompletionResponse, String>| {
+            let waits: Vec<String> = pending_keys(&fx.traces)
+                .into_iter()
+                .filter(|k| !fx.traces.join(format!("{k}.response.json")).exists())
+                .collect();
+            let [key] = waits.as_slice() else {
+                panic!("one question waits: {waits:?}")
+            };
+            let path = fx.traces.join(format!("{key}.request.json"));
+            let asked: CompletionRequest =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            TraceAdapter::record(&fx.traces, &asked, &reply.unwrap()).unwrap();
+            asked.user
+        };
+        run_with(&fx, &external, &oracle(vec![]), 1, &[]).unwrap_err();
+        answer(good());
+        run_with(&fx, &external, &oracle(vec![differs("0x2000")]), 1, &[]).unwrap_err();
+        let asked = answer(reply(emit(LOGIC, &format!("{FFI}\n"))));
+        assert!(asked.contains("the Rust printed 0x2000"), "{asked}");
+        let judge = oracle(vec![differs("0x3000"), green()]);
+        let done = run_with(&fx, &external, &judge, 1, &[]).unwrap();
+        assert_eq!(
+            results(&done.record),
+            [("translate", "oracle"), ("repair", "green")]
+        );
+        // Verified, other words are said to be that, as before.
+        let judge = oracle(vec![differs("0x4000"), green()]);
+        let err = run_with(&fx, &external, &judge, 1, &[]).unwrap_err();
+        assert!(err.to_string().contains("in its [EVIDENCE] only"), "{err}");
     }
 
     #[test]

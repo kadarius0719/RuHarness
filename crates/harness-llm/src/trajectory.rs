@@ -183,8 +183,9 @@ const JUDGE_RECORDS: [&str; 2] = ["attempt-verdict.json", "validation.json"];
 pub(crate) struct Failure {
     /// Failure class = the turn's `result`.
     pub(crate) class: &'static str,
-    /// The `[FAILURE CLASS]` explanation.
-    pub(crate) explanation: &'static str,
+    /// The `[FAILURE CLASS]` explanation: a stage's own words, or the ones a
+    /// resumed attempt was asked with ([`Varied`]).
+    pub(crate) explanation: std::borrow::Cow<'static, str>,
     /// The `[EVIDENCE]` text (emission notes are appended by the engine).
     pub(crate) evidence: String,
 }
@@ -201,16 +202,34 @@ pub(crate) struct Judged {
     pub(crate) verdict: Option<harness_core::Verdict>,
 }
 
-/// The turns of an attempt whose judge gave another result from run to run.
-/// Kept because the words (how many runs of how many) and, on a lucky day,
-/// the result itself come out otherwise each time the same files are judged
-/// again, while a resumed attempt must ask the same repair question (its
-/// answer is found by the question's hash) and a finished one must
-/// reproduce. It can only keep a failure a failure: a turn listed here is
-/// never green.
+/// What an attempt keeps of its failed turns, so that evidence is taken once,
+/// when it is first seen. Judging the same files again may say the same
+/// failure in other words (how many runs of how many, what two runs printed,
+/// how far a stopped run had got, what a compiler or a checker of another
+/// version writes), while a resumed attempt must ask the same repair
+/// question: its answer is found by the question's hash.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Varied {
+    /// The turns whose judge gave another result from run to run, or from
+    /// build to build. On a lucky day such a result passes, which proves
+    /// nothing, and a finished attempt must reproduce: a turn listed here is
+    /// never green, and is what it was when it is verified too.
     turns: Vec<VariedTurn>,
+    /// Every other failed turn, as it was first seen. A resumed attempt asks
+    /// its repair in these words when the turn fails again; one that passes
+    /// now passes, and a finished attempt is verified by what the judge says
+    /// then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    seen: Vec<SeenTurn>,
+}
+
+/// One turn of [`Varied::seen`].
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SeenTurn {
+    /// Which turn of the attempt, from 1.
+    turn: usize,
+    #[serde(flatten)]
+    first: VariedTurn,
 }
 
 /// One turn of [`Varied`].
@@ -220,6 +239,10 @@ struct VariedTurn {
     response_hash: String,
     /// The turn's result.
     class: String,
+    /// The words beside the result in its repair question; absent: the
+    /// stage's own on a result that varies ([`Job::varies_explanation`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    explanation: Option<String>,
     /// The `[EVIDENCE]` its repair question carries.
     evidence: String,
     /// The judge's record of that check (one of [`JUDGE_RECORDS`]), by its
@@ -253,6 +276,44 @@ impl Varied {
 
     fn of(&self, response_hash: &str) -> Option<&VariedTurn> {
         self.turns.iter().find(|t| t.response_hash == response_hash)
+    }
+
+    /// How turn `index` was first seen to fail, with this very reply.
+    fn first_seen(&self, index: usize, response_hash: &str) -> Option<&VariedTurn> {
+        self.seen
+            .iter()
+            .find(|t| t.turn == index + 1 && t.first.response_hash == response_hash)
+            .map(|t| &t.first)
+    }
+}
+
+impl VariedTurn {
+    /// `failure` as it is kept; the judge's own record is the caller's.
+    fn new(response_hash: &str, failure: &Failure) -> VariedTurn {
+        VariedTurn {
+            response_hash: response_hash.to_string(),
+            class: failure.class.to_string(),
+            explanation: Some(failure.explanation.to_string()),
+            evidence: failure.evidence.clone(),
+            record: None,
+        }
+    }
+
+    /// The failure this turn was when it was kept; `None` when the file
+    /// holds what no harness wrote there. `varies` are the words of an entry
+    /// that has none of its own.
+    fn failure(&self, varies: &'static str) -> Option<Failure> {
+        let explanation = match &self.explanation {
+            None => varies.into(),
+            // One line of the question, whoever wrote the file.
+            Some(words) if words.contains(char::is_control) => return None,
+            Some(words) => words.clone().into(),
+        };
+        Some(Failure {
+            class: failed_class(&self.class)?,
+            explanation,
+            evidence: self.evidence.clone(),
+        })
     }
 }
 
@@ -589,7 +650,7 @@ impl<'a> Job<'a> {
                 CHECKED_DIFFERS_EXPLANATION,
                 VARIES_SEED_EVIDENCE.to_string(),
             ),
-            Some(f) => (f.class, f.explanation, f.evidence.clone()),
+            Some(f) => (f.class, &*f.explanation, f.evidence.clone()),
             None => (
                 "none",
                 seed.green_explanation,
@@ -2126,7 +2187,11 @@ impl Run<'_> {
     ///   the same words, whatever this check said: one that passes on a
     ///   lucky day proves nothing;
     /// - a failure that says a result varies is kept in `varied`, and
-    ///   explained as what it is;
+    ///   explained as what it is; so is a test program that printed otherwise
+    ///   on another run or in another build, in the words its check has;
+    /// - any other failure is kept too, as it was first seen: a turn that
+    ///   fails again when the attempt is resumed is asked about in those
+    ///   words, whatever other ones today's check has;
     /// - a test program that varies on the C while a Rust is judged is no
     ///   failure of the Rust: an error naming the test program;
     /// - while verifying, a turn recorded green that varies now is
@@ -2142,13 +2207,15 @@ impl Run<'_> {
         verdict: &mut Option<harness_core::Verdict>,
     ) -> Result<Option<Failure>, Error> {
         let explanation = self.job.varies_explanation();
-        if let Some(kept) = varied.of(response_hash) {
-            let class = failed_class(&kept.class).ok_or_else(|| {
+        let as_kept = |kept: &VariedTurn| {
+            kept.failure(explanation).ok_or_else(|| {
                 Error::Invariant(format!(
                     "attempt {}: {VARIED_FILE} holds an unknown result",
                     record.id
                 ))
-            })?;
+            })
+        };
+        if let Some(kept) = varied.of(response_hash) {
             if let (None, None, Some((name, text))) = (self.verifying, &failure, &kept.record) {
                 // The judge's record says what the turn's result rests on.
                 if JUDGE_RECORDS.contains(&name.as_str()) {
@@ -2159,11 +2226,7 @@ impl Run<'_> {
                     }
                 }
             }
-            return Ok(Some(Failure {
-                class,
-                explanation,
-                evidence: kept.evidence.clone(),
-            }));
+            return as_kept(kept).map(Some);
         }
         let Some(mut failure) = failure else {
             return Ok(None);
@@ -2180,7 +2243,30 @@ impl Run<'_> {
                 });
             }
         }
+        let first_seen = match self.verifying {
+            Some(_) => None,
+            None => (varied.first_seen(index, response_hash).map(as_kept)).transpose()?,
+        };
         let Some((check, words)) = varying_words(&failure.evidence) else {
+            if self.verifying.is_some() {
+                return Ok(Some(failure));
+            }
+            let again = first_seen.is_some();
+            let otherwise = prints_otherwise(&failure.evidence);
+            let failure = first_seen.unwrap_or(failure);
+            let mut kept = VariedTurn::new(response_hash, &failure);
+            if otherwise {
+                kept.record = self.judges_record();
+                varied.turns.push(kept);
+            } else if !again {
+                varied.seen.push(SeenTurn {
+                    turn: index + 1,
+                    first: kept,
+                });
+            } else {
+                return Ok(Some(failure));
+            }
+            varied.store(self.work_dir)?;
             return Ok(Some(failure));
         };
         let said = format!("{check}: {words}");
@@ -2201,23 +2287,29 @@ impl Run<'_> {
                     words: said,
                 });
             }
-            Some(was) => failure.class = failed_class(&was.result).unwrap_or(failure.class),
+            Some(was) => {
+                failure.class = failed_class(&was.result).unwrap_or(failure.class);
+                failure.explanation = explanation.into();
+            }
             None => {
-                let judged = JUDGE_RECORDS.iter().find_map(|name| {
-                    let text = std::fs::read_to_string(self.work_dir.join(name)).ok()?;
-                    Some((name.to_string(), text))
-                });
-                varied.turns.push(VariedTurn {
-                    response_hash: response_hash.to_string(),
-                    class: failure.class.to_string(),
-                    evidence: failure.evidence.clone(),
-                    record: judged,
-                });
+                failure.explanation = explanation.into();
+                failure = first_seen.unwrap_or(failure);
+                let mut kept = VariedTurn::new(response_hash, &failure);
+                kept.record = self.judges_record();
+                varied.turns.push(kept);
                 varied.store(self.work_dir)?;
             }
         }
-        failure.explanation = explanation;
         Ok(Some(failure))
+    }
+
+    /// The record the judge just left in the attempt's directory, by its
+    /// file name.
+    fn judges_record(&self) -> Option<(String, String)> {
+        JUDGE_RECORDS.iter().find_map(|name| {
+            let text = std::fs::read_to_string(self.work_dir.join(name)).ok()?;
+            Some((name.to_string(), text))
+        })
     }
 
     /// The last turn of `record`, a try at the piece's Rust, was judged and
@@ -2373,7 +2465,11 @@ impl Run<'_> {
                     texts.earlier, earlier.class, earlier.explanation, earlier.evidence
                 ),
             ),
-            (None, Some(failure)) => (failure.class, failure.explanation, failure.evidence.clone()),
+            (None, Some(failure)) => (
+                failure.class,
+                &*failure.explanation,
+                failure.evidence.clone(),
+            ),
             (None, None) => (
                 "format",
                 format_failure,

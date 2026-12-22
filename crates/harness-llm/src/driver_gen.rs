@@ -1110,7 +1110,7 @@ impl Stage for DriverStage<'_> {
             let class = classify(&validation);
             Failure {
                 class,
-                explanation: explanation(class, &validation),
+                explanation: explanation(class, &validation).into(),
                 evidence: evidence(ctx.scrub, &validation, self.files, self.sources),
             }
         });
@@ -1867,6 +1867,110 @@ return 0;\n}\n";
             run_with(&fx, &external, &judge(), 1).unwrap().record,
             done.record
         );
+    }
+
+    /// What a check has to say of a failed turn can be other words each time
+    /// the same files are judged: what two runs printed, how far a stopped
+    /// run had got, another check that fails first. The repair is asked in
+    /// the words the failure was first seen with, so an answer that waits in
+    /// its file is found by the next run; and a test program that printed two
+    /// different things is not taken back on a day it does not.
+    #[test]
+    fn an_answer_to_a_repair_is_found_though_the_judge_has_other_words() {
+        use harness_core::verdict::{ANOTHER_RUN_PRINTS_OTHERWISE, O0_PRINTS_OTHERWISE};
+        let fixed = || reply(emit(&DRIVER.replace("main(void)", "main( void )"))).unwrap();
+        let two_runs = |address: &str| {
+            failing_at(
+                Some("determinism"),
+                &format!(
+                    "run 2 {ANOTHER_RUN_PRINTS_OTHERWISE}: at line 2: run 1 printed \"at \
+                     0x1000\", run 2 \"at {address}\""
+                ),
+            )
+        };
+        let unset = |byte: u8| {
+            failing_at(
+                Some("opt-levels"),
+                &format!("{O0_PRINTS_OTHERWISE}: at line 4: \"b={byte}\" and \"b=0\""),
+            )
+        };
+        let stopped = |bytes: usize| {
+            failing_at(
+                Some("determinism"),
+                &format!(
+                    "run 1 failed: timed out after 10s; {bytes} bytes of its output had arrived \
+                     by then, the last whole line \"case 1\""
+                ),
+            )
+        };
+        let built = |line: u32| {
+            failing_at(
+                Some("driver-build"),
+                &format!("driver.c:{line}: error: no `x`"),
+            )
+        };
+        for (what, first, later, passes_later) in [
+            ("two-runs", two_runs("0x2000"), two_runs("0x3000"), false),
+            ("o0", unset(7), unset(9), false),
+            ("stopped", stopped(700), stopped(90_001), true),
+            ("stopped-then-said", stopped(700), two_runs("0x3000"), true),
+            ("said-then-stopped", two_runs("0x2000"), stopped(4), false),
+            ("stopped-then-varies", stopped(700), varying(3), true),
+            ("built", built(3), built(4), true),
+        ] {
+            let fx = fixture(&format!("first-seen-{what}"));
+            let external = resolved(
+                Box::new(TraceAdapter::new(&fx.traces, true)),
+                "external",
+                false,
+            );
+            run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+            let asked = request_at(&unanswered(&fx)[0]);
+            TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+            run_with(&fx, &external, &FakeJudge::with(vec![first.clone()]), 1).unwrap_err();
+            let question = unanswered(&fx);
+            assert_eq!(question.len(), 1, "{what}");
+            let repair = request_at(&question[0]);
+            // Its words are the first check's: the result, what it means and
+            // what was seen.
+            let failed = first_failed(&first).unwrap();
+            let said = section(&repair.user, "FAILURE CLASS").trim_end();
+            assert!(
+                said.ends_with(explanation(classify(&first), &first)),
+                "{what}: {said}"
+            );
+            assert!(
+                section(&repair.user, "EVIDENCE").contains(&failed.detail),
+                "{what}"
+            );
+
+            // Not answered yet: run again, the same question waits, alone.
+            let again = FakeJudge::with(vec![later.clone()]);
+            run_with(&fx, &external, &again, 1).unwrap_err();
+            assert_eq!(unanswered(&fx), question, "{what}");
+            // Answered: the next run finds it, whatever its judge says.
+            TraceAdapter::record(&fx.traces, &repair, &fixed()).unwrap();
+            let judge = FakeJudge::with(vec![later.clone(), green()]);
+            let done = run_with(&fx, &external, &judge, 1).unwrap();
+            assert_eq!(done.record.outcome, "green", "{what}");
+            assert_eq!(done.record.turns[0].result, classify(&first), "{what}");
+            assert!(unanswered(&fx).is_empty(), "{what}: nothing was asked");
+
+            // A test program seen to print two different things stays failed
+            // when it is judged on a lucky day; a run that was stopped does
+            // not when it ends.
+            let fx = fixture(&format!("first-seen-lucky-{what}"));
+            let external = resolved(
+                Box::new(TraceAdapter::new(&fx.traces, true)),
+                "external",
+                false,
+            );
+            run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+            TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+            run_with(&fx, &external, &FakeJudge::with(vec![first]), 1).unwrap_err();
+            let lucky = run_with(&fx, &external, &FakeJudge::with(vec![green()]), 1);
+            assert_eq!(lucky.is_ok(), passes_later, "{what}");
+        }
     }
 
     fn results(record: &AttemptRecord) -> Vec<(&str, &str)> {
@@ -3584,13 +3688,15 @@ return 0;\n}\n";
             ("o0-other", "sanitizers", other(1), other(2), false),
         ] {
             let fx = fixture(&format!("printed-lines-{tag}"));
-            let (provider, seen) = scripted("external", false, vec![good(), good()]);
+            // Another file: one seen to print two things is never good later.
+            let fixed = || reply(emit(&DRIVER.replace("main(void)", "main( void )")));
+            let (provider, seen) = scripted("external", false, vec![good(), fixed()]);
             let judge = FakeJudge::with(vec![failing_at(Some(check), &recorded), green()]);
             let outcome = run_with(&fx, &provider, &judge, 1).unwrap();
             let asked = seen.borrow().clone();
             assert!(asked[1].user.contains(&recorded), "{}", asked[1].user);
-            for (request, response) in seen_pairs(&asked[0], &asked[1]) {
-                TraceAdapter::record(&fx.traces, &request, &response).unwrap();
+            for (request, response) in asked.iter().zip([good(), fixed()]) {
+                TraceAdapter::record(&fx.traces, request, &response.unwrap()).unwrap();
             }
             let replay = resolved(
                 Box::new(TraceAdapter::new(&fx.traces, false)),
@@ -3599,6 +3705,14 @@ return 0;\n}\n";
             );
             let judge = FakeJudge::with(vec![failing_at(Some(check), &now), green()]);
             let id = outcome.record.id.as_str();
+            if verifies {
+                // Recorded today, the attempt keeps what it was asked with;
+                // one of an earlier harness has no such file.
+                let same = run_opts(&fx, &replay, &judge, 1, false, Some(id)).unwrap();
+                assert_eq!(same.drifted, Some(vec![]));
+                std::fs::remove_file(outcome.attempt_dir.join("varied.json")).unwrap();
+            }
+            let judge = FakeJudge::with(vec![failing_at(Some(check), &now), green()]);
             let verified = run_opts(&fx, &replay, &judge, 1, false, Some(id));
             if verifies {
                 assert_eq!(verified.unwrap().drifted, Some(vec![1]));

@@ -3229,6 +3229,15 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   The words of such a result (how many runs of how many) come out otherwise each time, so a
   resumed or verified attempt takes that turn's `result` and `[EVIDENCE]` from here: it can keep a
   failure a failure, never make one pass. Kept when an unfinished attempt is started over.
+  *Since 2026-12-22* evidence is taken once, when it is first seen, because a hand-off's answer is
+  found by the bytes of its question. `turns` also holds a test program that printed something else
+  on another run or in its `-O0` build, and every entry has `explanation`, the words beside the
+  result in its question (absent: those of a result that varies). `seen`, absent when empty, is
+  `[{"turn","response_hash","class","explanation","evidence"}]`: every other failed turn, by its
+  number and its reply. A resumed attempt whose turn fails again asks its repair in those words,
+  whatever other lines, times or addresses the judge has now; a turn that passes now passes; and a
+  finished attempt is verified by what the judge says then, never by `seen`. An older harness reads
+  the file and does not see `seen`.
 - *Since 2026-12-15:* `harness migrate <UNIT> --steer-worth-knowing [--from <ATTEMPT>] …` —
   ask for a revision of what a passed check does not see: a steer attempt over the try the
   piece's Rust in use came from, with a note the harness writes from that Rust's notes
