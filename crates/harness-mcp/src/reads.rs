@@ -1128,6 +1128,7 @@ mod tests {
         use harness_core::features::Coverage;
         use harness_core::status::VerdictReport;
         let mut r = UnitReport {
+            tries_left: Vec::new(),
             id: "u1".into(),
             status: "verified".into(),
             source_fresh: true,
@@ -1809,6 +1810,7 @@ mod tests {
             .record
             .clone();
         unit.waiting = vec![harness_core::waiting::WaitingTry {
+            unjudged: false,
             record,
             dir: Default::default(),
             traces: Default::default(),

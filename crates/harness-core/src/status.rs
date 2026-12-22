@@ -150,6 +150,20 @@ pub struct AttemptSummary {
     /// The same in words ([`crate::waiting::WaitingTry::kept_way`]).
     #[serde(skip)]
     pub kept_way: Option<String>,
+    /// Its question was left where it is once another try took its place:
+    /// said in place of its outcome, which is still `in-progress`.
+    #[serde(skip)]
+    pub left: Option<crate::waiting::Left>,
+}
+
+/// One of a piece's tries that nothing waits for, and what is still to be
+/// known of it ([`UnitReport::tries_left`]).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct TryLeft {
+    /// The try.
+    pub attempt: String,
+    /// What became of its question or its answer.
+    pub words: String,
 }
 
 /// How a try whose note the harness wrote from the Speed measurement is
@@ -281,6 +295,13 @@ pub struct UnitReport {
     /// piece.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_program_not_ended: Option<String>,
+    /// Its tries that nothing waits for and that never finished: a first
+    /// question nobody answered, once another try took its place
+    /// ([`crate::waiting::left_of`]), and, while the piece is not in Rust, an
+    /// answer nobody judged that a later try went past
+    /// ([`crate::waiting::passed_over`]), with the command that judges it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tries_left: Vec<TryLeft>,
     /// What its C does that its Rust may do only with the person's yes, one
     /// line each ([`crate::allowed::status_lines`]): what waits and the
     /// command that asks, or what was allowed and what the checks do not see
@@ -931,7 +952,8 @@ impl UnitReport {
     }
 
     /// One line for each try whose answer is kept and not judged yet: that
-    /// it is, and what judges it.
+    /// it is, and what judges it. Then one for each try nothing waits for
+    /// ([`Self::tries_left`]).
     pub fn render_kept_lines(&self) -> Vec<String> {
         (self.attempts.iter())
             .filter_map(|a| {
@@ -941,6 +963,9 @@ impl UnitReport {
                     a.id,
                 ))
             })
+            .chain(
+                (self.tries_left.iter()).map(|t| format!("status:   {}: {}", t.attempt, t.words)),
+            )
             .collect()
     }
 
@@ -950,27 +975,39 @@ impl UnitReport {
             return None;
         }
         let bound = self.attempts.iter().filter(|a| a.bound).count();
+        let outcome = |a: &AttemptSummary| match a.left {
+            Some(left) => left.word().to_string(),
+            None => a.outcome.clone(),
+        };
         let summary: Vec<String> = self
             .attempts
             .iter()
             .map(|a| match a.note_by.as_deref() {
                 Some(attempts::NOTE_BY_SPEED) => format!(
                     "{}:{}:{} ({SPEED_NOTE_WORDS})",
-                    a.id, a.provider_kind, a.outcome
+                    a.id,
+                    a.provider_kind,
+                    outcome(a)
                 ),
                 Some(attempts::NOTE_BY_WORTH_KNOWING) => format!(
                     "{}:{}:{} ({WORTH_KNOWING_NOTE_WORDS})",
-                    a.id, a.provider_kind, a.outcome
+                    a.id,
+                    a.provider_kind,
+                    outcome(a)
                 ),
                 Some(attempts::NOTE_BY_VARIES) => format!(
                     "{}:{}:{} ({VARIES_NOTE_WORDS})",
-                    a.id, a.provider_kind, a.outcome
+                    a.id,
+                    a.provider_kind,
+                    outcome(a)
                 ),
                 Some(attempts::NOTE_BY_MEMORY_CHECKER) => format!(
                     "{}:{}:{} ({MEMORY_CHECKER_NOTE_WORDS})",
-                    a.id, a.provider_kind, a.outcome
+                    a.id,
+                    a.provider_kind,
+                    outcome(a)
                 ),
-                _ => format!("{}:{}:{}", a.id, a.provider_kind, a.outcome),
+                _ => format!("{}:{}:{}", a.id, a.provider_kind, outcome(a)),
             })
             .collect();
         Some(format!(
@@ -1299,12 +1336,36 @@ fn compute(
                 (w.record.id.clone(), (command, w.kept_way(tool, "")))
             })
             .collect();
+    let driver_records = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
+    let left = crate::waiting::left_of(ledger, &records, &driver_records);
+    let mut tries_left: Vec<TryLeft> = (left.iter())
+        .map(|(w, left)| TryLeft {
+            attempt: w.record.id.clone(),
+            words: left.words().to_string(),
+        })
+        .collect();
+    if !done_claimed {
+        let passed_over = crate::waiting::passed_over(ledger, &records, (&source_now, &driver_now));
+        tries_left.extend(passed_over.iter().map(|w| TryLeft {
+            attempt: w.record.id.clone(),
+            words: format!(
+                "its answer was never judged, and a later try has finished since: {}",
+                w.kept_way(tool, "")
+            ),
+        }));
+    }
+    let left_of = |id: &str| {
+        left.iter()
+            .find(|(w, _)| w.record.id == id)
+            .map(|(_, l)| *l)
+    };
     let attempts = records
         .into_iter()
         .map(|a| (kept.remove(&a.id).unzip(), a))
         .map(|((kept, kept_way), a)| AttemptSummary {
             kept,
             kept_way,
+            left: left_of(&a.id),
             note_by: attempts::harness_note_by(&a).map(str::to_string),
             bound: a.unit_source == source_now,
             id: a.id,
@@ -1345,6 +1406,7 @@ fn compute(
         test_program_leaning,
         test_program_unmeasured,
         test_program_not_ended,
+        tries_left,
         permissions: crate::allowed::status_lines(facts, unit, &recorded, |c| {
             crate::runtime_view::command_line(c, ctx.tool.as_deref())
         }),
@@ -1914,6 +1976,7 @@ mod tests {
 
     fn report(state: VerdictState, green: Option<bool>, stale: &[&str]) -> UnitReport {
         UnitReport {
+            tries_left: Vec::new(),
             id: "u1".into(),
             status: "verified".into(),
             source_fresh: true,
@@ -2268,6 +2331,7 @@ mod tests {
     fn the_event_shape_is_pinned() {
         let mut r = report(VerdictState::Present, Some(true), &["source"]);
         r.attempts.push(AttemptSummary {
+            left: None,
             kept: None,
             kept_way: None,
             id: "a-1".into(),

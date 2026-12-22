@@ -196,7 +196,12 @@ impl ToolProgress {
                 .take(1000)
                 .filter_map(|e| harness_core::attempts::AttemptRecord::load(&e.path()).ok())
                 .collect();
-            if records.iter().any(|r| r.outcome == "in-progress") {
+            let ledger = harness_core::ledger::Ledger::at(root, &dir);
+            let left = harness_core::waiting::left_of(&ledger, &records, &[]);
+            let open = (records.iter())
+                .filter(|r| r.outcome == "in-progress")
+                .count();
+            if open > left.len() {
                 p.answer += 1;
             } else if records.iter().any(|r| r.outcome == "green" && !r.promoted) {
                 p.accept += 1;

@@ -166,7 +166,12 @@ The screen and the command line use different words for the same things:
   judges it then. A model is asked only if the judge says no to it
   ([the judge page](judge.md)). A later try that finished takes its place on the row.
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
-  chat (`Tab`), or drop the waiting try from the piece's menu.
+  chat (`Tab`), or drop the waiting try from the piece's menu. A question that was asked
+  again in other words since, or whose piece was accepted from another try, waits for
+  nothing: its try says that it was replaced, or left unanswered.
+- `try a-1b2c has an answer nobody judged yet`: its run was cut short while the judge was
+  at it. The line names the command that judges the answer; dropping the try would throw
+  it away.
 - `✗ failing`: the judge's last check failed; `v` shows each check, the failed
   ones first, the judge's and your scenarios under headings of their own.
 - A greyed menu item says what it does and why it cannot run now, under the menu.

@@ -367,6 +367,14 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         for line in left_out_lines(&ctx, &rp.left_out) {
             out(line);
         }
+        for r in reports
+            .values()
+            .filter(|r| !matches!(r.status.as_str(), "verified" | "merged"))
+        {
+            for t in &r.tries_left {
+                out(format!("run: {}: {}: {}", r.id, t.attempt, t.words));
+            }
+        }
         let behind = read_behind();
         if n == 0 {
             if behind.nothing_to_check() && rp.left_out.is_empty() {

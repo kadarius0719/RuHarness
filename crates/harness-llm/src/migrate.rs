@@ -6417,6 +6417,49 @@ int add(int a, int b) { return a + b; }\n";
         }
     }
 
+    /// Two answers to the same were paid for, neither judged (the words of
+    /// the question changed between them): the second is judged before a
+    /// repair of the first is asked for. When the judge says no to both, one
+    /// repair is asked; when the second passes, none is.
+    #[test]
+    fn a_second_answer_is_judged_before_a_repair_of_the_first_is_asked() {
+        for passes in [false, true] {
+            let fx = fixture(&format!("second-first-{passes}"));
+            let provider = external(&fx);
+            for max_tokens in [4096, 8192] {
+                run_worded(&fx, &provider, &oracle(vec![]), max_tokens, false).unwrap_err();
+            }
+            let asked = unanswered_keys(&fx.traces);
+            assert_eq!(asked.len(), 2);
+            for key in &asked {
+                let path = fx.traces.join(format!("{key}.request.json"));
+                let text = std::fs::read_to_string(path).unwrap();
+                let question: CompletionRequest = serde_json::from_str(&text).unwrap();
+                TraceAdapter::record(&fx.traces, &question, &good().unwrap()).unwrap();
+            }
+            let second = if passes { green() } else { diff_failure() };
+            let judge = oracle(vec![diff_failure(), second]);
+            let done = run_worded(&fx, &provider, &judge, 8192, false);
+            assert_eq!(judge.calls.borrow().len(), 2, "both were judged");
+            let ledger = Ledger::new(fx.target.root.clone());
+            let records = attempts::load_unit_attempts(&ledger, UNIT).unwrap();
+            let mut ended: Vec<_> = (records.iter())
+                .map(|r| (r.outcome.as_str(), r.turns.len()))
+                .collect();
+            ended.sort_unstable();
+            if passes {
+                assert_eq!(done.unwrap().record.outcome, "green");
+                assert_eq!(ended, [("green", 1), ("red", 1)]);
+                assert!(unanswered_keys(&fx.traces).is_empty());
+            } else {
+                let err = done.unwrap_err();
+                assert!(matches!(err, Error::Awaiting { .. }), "{err}");
+                assert_eq!(ended, [("in-progress", 1), ("red", 1)]);
+                assert_eq!(unanswered_keys(&fx.traces).len(), 1, "one repair is asked");
+            }
+        }
+    }
+
     /// The kept answer is the try's second, and under the new test program
     /// the first already passes: the second is nobody's to judge any more,
     /// and no later command begins with that try again.

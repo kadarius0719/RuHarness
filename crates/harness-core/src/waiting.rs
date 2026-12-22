@@ -52,6 +52,117 @@ pub struct WaitingTry {
     /// Why no command goes on with that kept answer any more, though it is
     /// of today's C ([`beyond`]).
     pub beyond: Option<&'static str>,
+    /// Its question was answered and nobody judged the answer: its run was cut
+    /// short while it did, or is still doing so, or nobody asked for it. The
+    /// command that goes on with it judges it, while the C is the same
+    /// ([`waiting_of`]).
+    pub unjudged: bool,
+}
+
+/// What became of a try's first question that nobody answered, once another
+/// try for the same C took its place ([`left`]). Nothing waits for it any
+/// more; the question stays where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// The same was asked again in other words. An answer to the older one
+    /// would still be judged.
+    Replaced,
+    /// Another try's result was accepted.
+    Unanswered,
+}
+
+impl Left {
+    /// In a word, where a try's outcome stands.
+    pub fn word(self) -> &'static str {
+        match self {
+            Left::Replaced => "replaced",
+            Left::Unanswered => "left unanswered",
+        }
+    }
+
+    /// In words, after the try was named.
+    pub fn words(self) -> &'static str {
+        match self {
+            Left::Replaced => {
+                "its question was replaced by a newer one; an answer to it would still be judged"
+            }
+            Left::Unanswered => {
+                "its question was left unanswered: another try was accepted, and nothing waits \
+                 for it"
+            }
+        }
+    }
+}
+
+/// What became of the first question of `w`, a try with no turn, when nobody
+/// answered it and a try of `others` (its piece's) for the same C came after
+/// it, by the numbers both records hold ([`AttemptRecord::step`]): one that
+/// was accepted, or one asked for in the same way, by the same model, in
+/// other words. Of two from before those numbers were kept, only an accepted
+/// one is known to have taken its place, and not that of a question to
+/// change what is in use.
+fn left<'a>(w: &WaitingTry, others: impl Iterator<Item = &'a AttemptRecord>) -> Option<Left> {
+    let r = &w.record;
+    let key = (w.request.as_deref())
+        .filter(|key| r.turns.is_empty() && attempts::first_request_of(r, key))?;
+    let same_c = |o: &&AttemptRecord| {
+        attempts::sample_base(&o.id) != attempts::sample_base(&r.id)
+            && o.stage == r.stage
+            && o.unit_source == r.unit_source
+    };
+    let changes_what_is_in_use = || {
+        r.seeded_from.is_some()
+            || crate::traces::load_pending(&w.traces, key)
+                .is_ok_and(|asked| asked.user.contains(DRIVER_IN_USE_HEADER))
+    };
+    let asked_the_same_way = |o: &AttemptRecord| {
+        (&o.provider, &o.model, &o.requester) == (&r.provider, &r.model, &r.requester)
+            && (&o.seeded_from, &o.steer_note) == (&r.seeded_from, &r.steer_note)
+    };
+    let others: Vec<&AttemptRecord> = others.filter(same_c).collect();
+    let accepted = |o: &&AttemptRecord| {
+        o.promoted && (o.step > r.step || r.step == 0 && !changes_what_is_in_use())
+    };
+    if others.iter().any(accepted) {
+        return Some(Left::Unanswered);
+    }
+    (others.iter())
+        .any(|o| asked_the_same_way(o) && o.began > r.step)
+        .then_some(Left::Replaced)
+}
+
+/// The tries of a piece whose question was left where it is ([`Left`]), by
+/// id, from its records of both stages.
+pub fn left_of(
+    ledger: &Ledger,
+    attempts: &[AttemptRecord],
+    driver: &[AttemptRecord],
+) -> Vec<(WaitingTry, Left)> {
+    in_progress_of(ledger, attempts, driver)
+        .into_iter()
+        .filter_map(|w| left(&w, attempts.iter().chain(driver)).map(|left| (w, left)))
+        .collect()
+}
+
+/// The tries whose answer is kept, for the C `c_now` and by the test program
+/// `driver_now`, and which read as nothing that waits, since a later try has
+/// finished ([`finished_since`]): nobody ever judged that answer, and the
+/// command that does still judges it.
+pub fn passed_over(
+    ledger: &Ledger,
+    attempts: &[AttemptRecord],
+    (c_now, driver_now): (&str, &str),
+) -> Vec<WaitingTry> {
+    in_progress_of(ledger, attempts, &[])
+        .into_iter()
+        .filter(|w| {
+            w.not_judged.is_some()
+                && w.record.unit_source == c_now
+                && beyond(&w.record, driver_now).is_none()
+                && finished_since(ledger, &w.record, attempts)
+                && kept_pairs(ledger, &w.record).is_some()
+        })
+        .collect()
 }
 
 /// The header of the section that shows, in the question for a stronger test
@@ -326,7 +437,8 @@ fn written(dir: &Path) -> Option<SystemTime> {
 /// once the piece's C (`c_now`, its digest) is not the C it was answered
 /// for, or a later try for the same C has finished ([`finished_since`]), or
 /// another try had the same answer judged, or the answer cannot be read any
-/// more. `driver_now` is the digest of the piece's test program ("" without
+/// more. Nor does a question nobody answered once another try took its place
+/// ([`left_of`]). `driver_now` is the digest of the piece's test program ("" without
 /// one).
 pub fn waiting_of(
     ledger: &Ledger,
@@ -336,6 +448,10 @@ pub fn waiting_of(
 ) -> Vec<WaitingTry> {
     let mut waiting = in_progress_of(ledger, attempts, driver);
     waiting.retain_mut(|w| {
+        w.unjudged &= w.record.unit_source == c_now;
+        if left(w, attempts.iter().chain(driver)).is_some() {
+            return false;
+        }
         if w.is_driver() {
             return true;
         }
@@ -553,9 +669,49 @@ fn in_progress_of(
                 traces,
                 written,
                 beyond: None,
+                unjudged: has_an_answer_nobody_judged(ledger, record),
             }
         })
         .collect()
+}
+
+/// Whether an answer to a question of `record` is there that is none of its
+/// turns, and that no other try took over ([`WaitingTry::unjudged`]): in the
+/// folder of its own that a try of a model connected directly has, or, for a
+/// hand-off, to the question the try stopped at.
+fn has_an_answer_nobody_judged(ledger: &Ledger, record: &AttemptRecord) -> bool {
+    let live = crate::config::harness_calls_the_model(&record.provider_kind);
+    let mut dir = traces_dir(ledger, record);
+    if live {
+        dir.push(&record.id);
+    }
+    let its_own = |key: &str| {
+        live || record.awaiting.as_deref() == Some(key)
+            || record.turns.is_empty() && attempts::first_request_of(record, key)
+    };
+    let taken_over = crate::not_judged::put_away_answers(&record_dir(ledger, record));
+    (std::fs::read_dir(&dir).into_iter())
+        .flat_map(|entries| entries.flatten().take(MAX_SCAN))
+        .any(|e| {
+            let name = e.file_name();
+            let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".response.json")) else {
+                return false;
+            };
+            if !its_own(key) {
+                return false;
+            }
+            let Ok((_, answer)) = crate::traces::load_recorded(&dir, key) else {
+                return false;
+            };
+            let answer = crate::not_judged::Answer {
+                request: key.to_string(),
+                response_hash: crate::hash::bytes_hash(answer.text.as_bytes()),
+            };
+            let judged = (record.turns.iter()).any(|t| {
+                t.request_key == answer.request && t.response_hash == answer.response_hash
+            });
+            !judged && !taken_over.contains(&answer)
+        })
 }
 
 /// The tries of `unit` in progress, both stages, read from the ledger: every
@@ -718,6 +874,7 @@ mod tests {
                 written: None,
                 not_judged: None,
                 beyond: None,
+                unjudged: false,
             }
             .goes_on_with(Some("t-x"))
         };
@@ -997,6 +1154,83 @@ mod tests {
         };
         std::fs::write(answers().unwrap(), "{}").unwrap();
         assert!(!counts(), "another answer is in its place");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// A first question nobody answered waits for nothing once another try
+    /// of the same C, asked the same way, was asked after it, or was accepted
+    /// since. Another model's, one of other C and an earlier one take no
+    /// question's place. Between two records from before the order was kept
+    /// only an accepted one does, and not that of a question to change what
+    /// is in use.
+    #[test]
+    fn a_question_another_try_took_the_place_of_waits_for_nothing() {
+        let t = scratch("left");
+        let ledger = Ledger::new(&t);
+        let traces = ledger.unit_dir("u").join("traces");
+        std::fs::create_dir_all(&traces).unwrap();
+        let try_of = |key: &str| {
+            let id = attempts::attempt_id("u", "s", "d", "external", "m", key);
+            std::fs::write(traces.join(format!("{key}.request.json")), "{}").unwrap();
+            record(&id, "u", "in-progress")
+        };
+        let older = AttemptRecord {
+            step: 4,
+            began: 3,
+            ..try_of("00000001")
+        };
+        let newer = AttemptRecord {
+            step: 6,
+            began: 5,
+            ..try_of("00000002")
+        };
+        let left = |others: &[AttemptRecord], driver: &[AttemptRecord]| {
+            let left = left_of(&ledger, others, driver);
+            let waits = waiting_of(&ledger, others, driver, ("s", "d"));
+            assert_eq!(
+                left.len() + waits.len(),
+                others.iter().filter(|r| r.outcome == "in-progress").count()
+            );
+            let left = left.into_iter().map(|(w, left)| (w.record.id, left));
+            left.collect::<Vec<_>>()
+        };
+        let one = |which: &AttemptRecord, left: Left| vec![(which.id.clone(), left)];
+        let with = |change: &dyn Fn(&mut AttemptRecord)| {
+            let mut other = newer.clone();
+            change(&mut other);
+            [older.clone(), other]
+        };
+        assert_eq!(left(std::slice::from_ref(&older), &[]), []);
+        assert_eq!(left(&with(&|_| ()), &[]), one(&older, Left::Replaced));
+        for change in [
+            &(|r: &mut AttemptRecord| r.model = "n".into()) as &dyn Fn(&mut AttemptRecord),
+            &|r| r.unit_source = "s2".into(),
+            &|r| r.began = 2,
+            &|r| r.requester = Some("chat".into()),
+            &|r| r.stage = Some("driver".into()),
+        ] {
+            let mut both = with(change);
+            both[1].outcome = "red".into();
+            assert_eq!(left(&both, &[]), []);
+        }
+        // Accepted since, by whatever model.
+        let accepted = |step: u32| {
+            with(&|r| {
+                (r.outcome, r.promoted) = ("green".into(), true);
+                (r.model, r.step, r.began) = ("n".into(), step, 1);
+            })
+        };
+        assert_eq!(left(&accepted(6), &[]), one(&older, Left::Unanswered));
+        assert_eq!(left(&accepted(2), &[]), [], "asked after that");
+        let old = |seeded: Option<&str>| {
+            let mut both = accepted(0);
+            both[1].began = 0;
+            (both[0].step, both[0].began) = (0, 0);
+            both[0].seeded_from = seeded.map(str::to_string);
+            both
+        };
+        assert_eq!(left(&old(None), &[]), one(&older, Left::Unanswered));
+        assert_eq!(left(&old(Some("a-0")), &[]), []);
         let _ = std::fs::remove_dir_all(&t);
     }
 

@@ -926,6 +926,29 @@ impl App {
                     )
                 }
             }
+            // Its model answered and nobody judged it: its run was cut short
+            // while it did, unless it is still at it elsewhere. Dropping it
+            // would throw away an answer that was paid for.
+            None if unit.waiting.iter().any(|w| w.unjudged) => {
+                let open = unit.waiting.iter().find(|w| w.unjudged);
+                let (short, way) = open.map_or_else(Default::default, |w| {
+                    let tool = self.config.tool.as_deref();
+                    (crate::app::short_id(&w.record.id), w.goes_on_with(tool))
+                });
+                let at = match open.filter(|w| unit.attempt(&w.record.id).is_some()) {
+                    Some(w) => Selection::Attempt(unit.unit.id.clone(), w.record.id.clone()),
+                    None => Selection::Unit(unit.unit.id.clone()),
+                };
+                advice(
+                    format!(
+                        "try {short} has an answer nobody judged yet — unless it still runs \
+                         elsewhere, `{way}` in a terminal judges it, and {}",
+                        harness_core::waiting::KEPT_ASKS_ONLY
+                    ),
+                    None,
+                )
+                .at(at)
+            }
             // No hand-off found: the try may still be running elsewhere.
             // Space goes to it, where its menu offers what can be done
             // (drop it; Retry, when it may be asked again).
@@ -1041,7 +1064,10 @@ impl App {
                 ),
                 Some(Action::Act(Act::Accept)),
             ),
-            "in-progress" => self.waiting_advice(unit),
+            "in-progress" => match unit.left(&r.id) {
+                Some(words) => advice(words.to_string(), None),
+                None => self.waiting_advice(unit),
+            },
             // Cut short: a hand-off is asked again by whoever asked (no
             // setting helps, and a try cut in its first answer has no Rust
             // for Modify to start from); else its card says what to do, then

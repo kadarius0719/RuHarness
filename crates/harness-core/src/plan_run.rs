@@ -1040,6 +1040,7 @@ mod tests {
             edit(&mut v);
             let record: AttemptRecord = serde_json::from_value(v).unwrap();
             let w = crate::waiting::WaitingTry {
+                unjudged: false,
                 beyond: crate::waiting::beyond(&record, driver),
                 record,
                 dir: Default::default(),

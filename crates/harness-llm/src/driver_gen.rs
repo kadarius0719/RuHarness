@@ -3759,6 +3759,50 @@ return 0;\n}\n";
     }
 
     /// The two turns of a scripted attempt as a hand-off's files hold them.
+    /// The answer to a question for a stronger driver, given after the one in
+    /// use was no longer to be made stronger (it is gone, or does not count
+    /// today): judged before the ordinary question is put. One that was to
+    /// be a first driver never takes the place of the one in use.
+    #[test]
+    fn an_answer_for_a_stronger_driver_is_judged_though_an_ordinary_one_is_asked_today() {
+        let fx = fixture("stronger-late");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        let in_use = in_use();
+        let ask = |stronger: bool, judge: FakeJudge| match stronger {
+            true => run_stronger(&fx, &external, &judge, &in_use, None),
+            false => run_with(&fx, &external, &judge, 1),
+        };
+        let answered = |n: usize| {
+            let open = unanswered(&fx);
+            assert_eq!(open.len(), n);
+            for path in open {
+                TraceAdapter::record(&fx.traces, &request_at(&path), &good().unwrap()).unwrap();
+            }
+        };
+        ask(true, FakeJudge::default()).unwrap_err();
+        answered(1);
+        let done = ask(false, FakeJudge::with(vec![green()])).unwrap();
+        assert_eq!(results(&done.record), [("generate", "green")]);
+        answered(0);
+
+        // The other way round.
+        let fx = fixture("ordinary-late");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+        let path = unanswered(&fx).remove(0);
+        TraceAdapter::record(&fx.traces, &request_at(&path), &good().unwrap()).unwrap();
+        let err = run_stronger(&fx, &external, &FakeJudge::default(), &in_use, None).unwrap_err();
+        assert!(matches!(err, Error::Awaiting { .. }), "{err}");
+    }
+
     fn seen_pairs(
         first: &CompletionRequest,
         repair: &CompletionRequest,

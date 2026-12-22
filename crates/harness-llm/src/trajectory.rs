@@ -45,9 +45,9 @@
 //!   shared root — so samples cannot overwrite each other's traces. An
 //!   `in-progress` live attempt is what a crashed or interrupted run leaves
 //!   behind: it is resumed by STARTING OVER in the same directory (its
-//!   leftover candidate and judge record are dropped, every call is made
-//!   again; trace files of the interrupted run stay where they are and are
-//!   overwritten only where a request key recurs).
+//!   leftover candidate and judge record are dropped). The answers it had are
+//!   in its traces and are judged, in the order they were given; a call is
+//!   made only for what no answer is there for ([`Job::going_on`]).
 //! - **`replay`** verifies a recorded attempt and writes nothing under the
 //!   attempts ledger: the record pinned by `--attempt`, else the one whose
 //!   first-turn `request_key` equals the one computed from the tree.
@@ -1022,7 +1022,7 @@ impl<'a> Job<'a> {
         // comes before any new question, in the words it was asked in.
         let going_on = match provider.kind == REPLAY_KIND {
             true => None,
-            false => self.going_on(&first, &first_key)?,
+            false => self.going_on(&first, &first_key, None)?,
         };
         let (first, first_key, going_on) = match going_on {
             Some(going_on) => {
@@ -1220,6 +1220,9 @@ impl<'a> Job<'a> {
         run.judged_before = std::cell::RefCell::new(judged_before);
         run.store(&mut record)?;
         let (wrote_candidate, verdict) = run.drive(&mut record, first)?;
+        if run.gave_way.get() {
+            return self.run();
+        }
 
         Ok(Outcome {
             record,
@@ -1252,10 +1255,15 @@ impl<'a> Job<'a> {
     ///
     /// `None` leaves the run as it is without all this: a question that is
     /// the same today finds its answer by itself.
+    ///
+    /// `besides` is the try a run is at when it asks for another one with an
+    /// answer nobody judged ([`Run::another_to_judge`]): not that try, and no
+    /// question without an answer.
     fn going_on(
         &self,
         first: &CompletionRequest,
         first_key: &str,
+        besides: Option<&str>,
     ) -> Result<Option<GoingOn>, Error> {
         let params = self.params;
         let unit = &self.unit.id;
@@ -1270,9 +1278,8 @@ impl<'a> Job<'a> {
         };
         if of_the_rust && params.answer_key.is_none() {
             let now = (self.unit_source.as_str(), self.driver.as_str());
-            if let Some((of, pairs)) =
-                harness_core::waiting::kept_for(self.ledger, unit, now, &asker)?
-            {
+            let kept = harness_core::waiting::kept_for(self.ledger, unit, now, &asker)?;
+            if let Some((of, pairs)) = kept.filter(|(of, _)| besides != Some(of.id.as_str())) {
                 let asked = pairs.into_iter().map(|(q, a)| (q, Some(a))).collect();
                 return Ok(Some(GoingOn { of, asked }));
             }
@@ -1290,7 +1297,10 @@ impl<'a> Job<'a> {
             |q: &CompletionRequest| q.user.contains(harness_core::waiting::DRIVER_IN_USE_HEADER);
         let mut found = Vec::new();
         for of in &records {
-            if of.unit_source != self.unit_source || !asker.made(of) {
+            if of.unit_source != self.unit_source
+                || !asker.made(of)
+                || besides == Some(of.id.as_str())
+            {
                 continue;
             }
             let Some(judged) = self.judged_pairs(of) else {
@@ -1305,12 +1315,18 @@ impl<'a> Job<'a> {
                     {
                         // A hand-off's answered first question that is still
                         // today's is read by the run itself.
-                        if handed_off && judged.is_empty() && !begins_otherwise(&key) {
+                        if handed_off
+                            && judged.is_empty()
+                            && !begins_otherwise(&key)
+                            && besides.is_none()
+                        {
                             continue;
                         }
                         (2, Some((question, answer)))
                     }
-                    _ if params.answer_key.is_some() || !handed_off => continue,
+                    _ if params.answer_key.is_some() || !handed_off || besides.is_some() => {
+                        continue
+                    }
                     _ => {
                         let today = self.today_id(first_key);
                         let started = load_record(&self.attempts_dir().join(&today), &today)?;
@@ -1341,7 +1357,14 @@ impl<'a> Job<'a> {
             };
             let mut asked: Vec<Asked> = judged.into_iter().map(|(q, a)| (q, Some(a))).collect();
             asked.extend(next);
-            if !of_the_rust && strengthens(&asked[0].0) != strengthens(first) {
+            // An answer that was paid for and never judged is judged,
+            // whichever of the two was asked: but one that was to be a first
+            // test program never takes the place of the one in use.
+            let other_kind = match (strengthens(&asked[0].0), strengthens(first)) {
+                (true, false) => rank == 0,
+                (asked, today) => asked != today,
+            };
+            if !of_the_rust && other_kind {
                 continue;
             }
             let of_today = of.driver == self.driver;
@@ -1592,6 +1615,7 @@ impl<'a> Job<'a> {
             max_turns,
             asked: Vec::new(),
             took_over: None,
+            gave_way: std::cell::Cell::new(false),
             judged_before: std::cell::RefCell::new(Vec::new()),
             scrub: {
                 let mut scrub = scrub_list(
@@ -2654,6 +2678,9 @@ struct Run<'a> {
     /// The try whose questions and answers [`Run::asked`] holds, where this
     /// run judges them in another one.
     took_over: Option<AttemptRecord>,
+    /// Whether the run closed its try before a question for a repair, for an
+    /// answer of another try that nobody judged ([`Run::another_to_judge`]).
+    gave_way: std::cell::Cell<bool>,
     /// Absolute paths replaced in quoted tool output ([`scrub_list`]).
     scrub: Vec<(String, String)>,
     /// The features this run judges under.
@@ -2686,7 +2713,7 @@ impl Run<'_> {
             None => RepairState::default(),
         };
         let mut wrote_candidate = false;
-        let mut last_verdict: Option<harness_core::Verdict>;
+        let mut last_verdict: Option<harness_core::Verdict> = None;
         let mut varied = match self.verifying {
             Some(rec) => Varied::load_with_samples(&self.job.attempts_dir(), &rec.id)?,
             None => Varied::load(self.work_dir)?,
@@ -2742,6 +2769,15 @@ impl Run<'_> {
             if other_way {
                 self.judged_before.borrow_mut().truncate(index);
                 self.store(record)?;
+            }
+            // Two answers to the same were paid for: the second is judged
+            // before a repair of the first is asked for.
+            if index > 0 && self.another_to_judge(record, index, &head_key)? {
+                let outcome = exhausted_outcome(&record.turns);
+                self.finish(record, outcome)?;
+                self.tell_the_try_taken_over(record)?;
+                self.gave_way.set(true);
+                return Ok((wrote_candidate, last_verdict));
             }
             let kind = if index == 0 {
                 self.job.first_kind()
@@ -3342,6 +3378,39 @@ impl Run<'_> {
             &answer,
             record.outcome != IN_PROGRESS,
         )
+    }
+
+    /// Whether turn `index` of `record`, whose question is `key`, would ask
+    /// for a repair while another try asked for in the same way holds an
+    /// answer nobody judged ([`Job::going_on`]). Not when this question is
+    /// answered already, nor with `--answer`, which names the one meant.
+    fn another_to_judge(
+        &self,
+        record: &AttemptRecord,
+        index: usize,
+        key: &str,
+    ) -> Result<bool, Error> {
+        let params = self.job.params;
+        let answered = match self.asked.get(index) {
+            Some((_, answer)) => answer.is_some(),
+            None => {
+                !params.provider.live
+                    && std::fs::symlink_metadata(harness_core::traces::response_path(
+                        params.traces_dir,
+                        key,
+                    ))
+                    .is_ok()
+            }
+        };
+        if self.verifying.is_some() || params.answer_key.is_some() || answered {
+            return Ok(false);
+        }
+        let first = self.job.first_request()?;
+        let first_key = TraceAdapter::request_key(&first)?;
+        let other = self
+            .job
+            .going_on(&first, &first_key, Some(record.id.as_str()))?;
+        Ok(other.is_some_and(|other| other.of.id != record.id))
     }
 
     /// The try whose answers this run judges in another one is told which of

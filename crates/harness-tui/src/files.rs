@@ -2079,6 +2079,7 @@ mod tests {
             }
             if outcome == "in-progress" {
                 u.waiting = vec![harness_core::waiting::WaitingTry {
+                    unjudged: false,
                     record: a.record.clone(),
                     dir: Default::default(),
                     traces: Default::default(),

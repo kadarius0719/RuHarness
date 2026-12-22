@@ -484,6 +484,14 @@ impl UnitView {
         a.record.outcome == "in-progress" && self.waiting.iter().any(|w| w.record.id == a.record.id)
     }
 
+    /// What became of the question or the answer of its try `id`, when it
+    /// never finished and nothing waits for it
+    /// ([`harness_core::status::UnitReport::tries_left`]).
+    pub fn left(&self, id: &str) -> Option<&str> {
+        let left = self.report.tries_left.iter().find(|t| t.attempt == id)?;
+        Some(&left.words)
+    }
+
     /// Whether `a` is a try at the C the plan has the piece at.
     pub fn of_todays_c(&self, a: &AttemptView) -> bool {
         a.record.unit_source == self.unit.source_hash

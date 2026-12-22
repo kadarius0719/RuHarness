@@ -874,13 +874,13 @@ fn row_label(app: &App, sel: &Selection) -> (&'static str, String) {
         Selection::Units | Selection::Features | Selection::Speed => app.node_label(sel),
         Selection::Attempt(u, a) => {
             let (_, word) = app.node_label(sel);
-            let glyph = match app
-                .snapshot
-                .unit(u)
+            let unit = app.snapshot.unit(u);
+            let glyph = match unit
                 .and_then(|x| x.attempt(a))
                 .map(|x| x.record.outcome.as_str())
             {
                 Some("green") => "✓",
+                Some("in-progress") if unit.is_some_and(|u| u.left(a).is_some()) => "–",
                 Some("in-progress") => "◐",
                 Some(_) => "✗",
                 None => "",
@@ -1628,6 +1628,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             let chat = r.outcome == "in-progress"
                 && app.asks.table.contains_key(&r.id)
                 && app.chat_answering(&unit.unit.id);
+            let left = unit.left(&r.id);
             let outcome = match r.outcome.as_str() {
                 "in-progress" if app.running => "running".to_string(),
                 "in-progress" if chat => "the chat is answering".to_string(),
@@ -1637,6 +1638,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 {
                     "kept, not judged yet".to_string()
                 }
+                "in-progress" if left.is_some() => left.unwrap_or_default().to_string(),
                 "in-progress" if !unit.goes_on(a) && !unit.of_todays_c(a) => {
                     "not judged, and its C changed since".to_string()
                 }
@@ -2277,8 +2279,9 @@ fn attempts_line(unit: &UnitView) -> String {
     let green = count(&|a| is_green(a) && a.bound);
     let old_plan = count(&|a| is_green(a) && a.older_plan);
     let old_c = count(&|a| is_green(a) && !a.bound && !a.older_plan);
-    let running = count(&|a| a.record.outcome == "in-progress");
-    let red = n - green - old_plan - old_c - running;
+    let left = count(&|a| unit.left(&a.record.id).is_some());
+    let running = count(&|a| a.record.outcome == "in-progress") - left;
+    let red = n - green - old_plan - old_c - running - left;
     let mut parts = Vec::new();
     if green > 0 {
         parts.push(format!("{green} green"));
@@ -2294,6 +2297,9 @@ fn attempts_line(unit: &UnitView) -> String {
     }
     if running > 0 {
         parts.push(format!("{running} unfinished"));
+    }
+    if left > 0 {
+        parts.push(format!("{left} that nothing waits for"));
     }
     format!(
         "Tries: {n} — {} (listed under its row in the tree)",

@@ -1918,7 +1918,23 @@ either.
 put, `migrate` and `gen-driver` also go on with a try of the same C and asker that stopped between
 an answer and its verdict (a hand-off answered under older words; a live answer whose judging was
 cut short), and with one an earlier harness ended as `truncated` for a count, when its answer is
-whole to today's reading and no other try had it judged.
+whole to today's reading and no other try had it judged. Where two such answers wait, both are
+judged before a repair is asked for: a try the judge says no to is then closed with the turns it
+has (`red`), and the next one is judged; the repair is of the last one. `gen-driver` judges an
+answer to the question for a stronger test program too when it would put the ordinary question
+today; the other way round it does not, so that an answer that was to be a first test program
+never takes the place of the one in use.
+
+**A first question nobody answered** (2026-12-22) stays where it is when its words change, and an
+answer to it is still judged. It no longer counts as waiting, in any reading, once another try for
+the same C was asked for in the same way after it (by the same provider and model, with the same
+requester and note), nor once another try for that C was accepted since. Of two records without a
+`step` only an accepted one is known to have taken its place, and not that of a question to change
+what is in use. `state status` then says `replaced` or `left unanswered` in place of `in-progress`,
+and a line for the try: `its question was replaced by a newer one; an answer to it would still be
+judged`, or `its question was left unanswered: another try was accepted, and nothing waits for it`;
+`run --list` says it for a piece that is not in Rust, and the cockpit on the try. The `unit` event
+carries them as `tries_left [{attempt, words}]`.
 
 `withdrawn` is for a repair of the Rust that an earlier harness asked for after such a failure: when
 the attempt's `attempt-verdict.json` lacks `c_asked_first`, failed at these two checks alone and

@@ -238,6 +238,38 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     record.store(&dir).unwrap();
     assert!(app.reload(true));
     assert_eq!(of_u_cache(&app), crate::files::UnitState::Kept);
+    // The model answered and nobody judged it (its run was cut short while it
+    // did): never offered to be dropped, which would throw the answer away.
+    let note = dir.join(harness_core::not_judged::NOT_JUDGED_FILE);
+    let aside = dir.join("aside.json");
+    std::fs::rename(&note, &aside).unwrap();
+    // The same of a model that is connected, whose answers are in a folder of
+    // the try's own.
+    let mut record = harness_core::attempts::AttemptRecord::load(&dir).unwrap();
+    let own = harness_core::waiting::traces_dir(&app.config.ledger(), &record);
+    std::fs::create_dir_all(own.join(&id)).unwrap();
+    for ext in ["request", "response"] {
+        let name = format!("{}.{ext}.json", answer.request);
+        std::fs::copy(own.join(&name), own.join(&id).join(&name)).unwrap();
+    }
+    for kind in ["openai", harness_core::attempts::EXTERNAL_KIND] {
+        record.provider_kind = kind.into();
+        record.store(&dir).unwrap();
+        assert!(app.reload(true));
+        let unjudged = app.advice(&unit).unwrap();
+        assert_eq!(
+            unjudged.text,
+            format!(
+            "try {} has an answer nobody judged yet — unless it still runs elsewhere, `harness \
+             migrate u-cache --provider ollama-openai --model llama3.2-1b-32k` in a terminal \
+             judges it, and asks a model only if the judge says no to it",
+            &id[..6]
+        )
+        );
+        assert_eq!(unjudged.at.as_ref(), Some(&at));
+    }
+    std::fs::rename(&aside, &note).unwrap();
+    assert!(app.reload(true));
     // Judged since: the note is moved away, and no screen shows its reason.
     record.turns.push(harness_core::attempts::Turn {
         kind: "translate".into(),
@@ -604,4 +636,53 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
         assert!(card.contains(&whole), "{what}: {card:#?}");
         show(&format!("an answer cut off for its count: {what}"), &whole);
     }
+}
+
+/// The words of a question changed before anybody answered it: the older try
+/// waits for nothing, and says so on its row and in the piece's list of them;
+/// the piece waits on the newer one alone.
+#[test]
+fn a_question_that_was_replaced_is_not_waited_for() {
+    let mut app = app_of("targets/zopfli", "try-replaced");
+    crate::app::asks::tests::give_test_program(&mut app, "u-cache");
+    let id = "a-000000000001";
+    waiting_try(&app, "u-cache", id, false);
+    let (older, answer) = keep_answer(&app, "u-cache", id, "x");
+    let ledger = app.config.ledger();
+    let dir = harness_core::attempts::attempt_dir(&ledger, "u-cache", &older);
+    std::fs::remove_file(dir.join(harness_core::not_judged::NOT_JUDGED_FILE)).unwrap();
+    let mut record = harness_core::attempts::AttemptRecord::load(&dir).unwrap();
+    let traces = harness_core::waiting::traces_dir(&ledger, &record);
+    std::fs::remove_file(traces.join(format!("{}.response.json", answer.request))).unwrap();
+    (record.step, record.began) = (1, 1);
+    record.store(&dir).unwrap();
+    assert!(app.reload(true));
+    let waits = |app: &App| {
+        let unit = app.snapshot.unit("u-cache").unwrap();
+        let ids = unit.waiting.iter().map(|w| w.record.id.clone());
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(waits(&app), vec![older.clone()]);
+
+    let newer = "a-ffffffffffff";
+    (record.id, record.step, record.began) = (newer.into(), 2, 2);
+    record.awaiting = Some("0badf00d".into());
+    let dir = harness_core::attempts::attempt_dir(&ledger, "u-cache", newer);
+    std::fs::create_dir_all(&dir).unwrap();
+    record.store(&dir).unwrap();
+    assert!(app.reload(true));
+    assert_eq!(waits(&app), [newer]);
+    let words = "its question was replaced by a newer one; an answer to it would still be judged";
+    let at = Selection::Attempt("u-cache".into(), older.clone());
+    let next = app.advice(&at).unwrap();
+    assert_eq!((next.text.as_str(), next.action), (words, None));
+    app.select(at);
+    let screen = text(&render(&mut app, 160, 40));
+    assert!(screen.contains(&format!("– {}", &older[..6])), "{screen}");
+    app.select(Selection::Unit("u-cache".into()));
+    let screen = text(&render(&mut app, 200, 60));
+    assert!(
+        screen.contains("1 unfinished, 1 that nothing waits for"),
+        "{screen}"
+    );
 }

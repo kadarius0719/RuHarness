@@ -1263,6 +1263,14 @@ fn a_piece_whose_later_try_ended_red_does_not_read_as_kept() {
     let status = harness(root, &["state", "status", "--target", "."]).said;
     assert!(!status.contains("is kept"), "{status}");
     has(
+        &status,
+        &[
+            ": its answer was never judged, and a later try has finished since: `harness migrate \
+             u-store --provider external --model fixture-model` judges it, and asks a model only \
+             if the judge says no to it\n",
+        ],
+    );
+    has(
         &ask(root, &["run", "--list"]).said,
         &["run: left out: u-store — the judge said no at its last check"],
     );
@@ -1272,6 +1280,73 @@ fn a_piece_whose_later_try_ended_red_does_not_read_as_kept() {
     assert_eq!(r.code, 0, "{}", r.said);
     has(&r.said, &["is judged now", "promoted and verified"]);
     assert_eq!(requests(&traces), 2, "no question was put");
+}
+
+/// The words of a question changed before anybody answered it: the older one
+/// stays where it is and nothing waits for it any more. Status and the list
+/// say that the newer one took its place, and once the piece is in Rust that
+/// it was left unanswered. An answer to it is judged for as long as that
+/// helps.
+#[test]
+fn a_question_nobody_answered_is_said_to_be_replaced_then_left() {
+    let (tmp, _) = project("cli-checker-replaced");
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(
+        &ask(root, &["migrate", "u-area", "--promote"]).said,
+        &["awaiting response"],
+    );
+    let said = || {
+        let status = harness(root, &["state", "status", "--target", "."]).said;
+        (status, ask(root, &["run", "--list"]).said)
+    };
+    let replaced =
+        "its question was replaced by a newer one; an answer to it would still be judged";
+    let (status, list) = said();
+    assert!(!status.contains(replaced) && !list.contains(replaced));
+    let traces = unit_dir(root, "u-area").join("traces");
+    let (older, _) = question(&traces);
+    let text = std::fs::read_to_string(root.join("harness.toml")).unwrap();
+    std::fs::write(
+        root.join("harness.toml"),
+        text + "\n[llm.migrate]\nmax_tokens = 9000\n",
+    )
+    .unwrap();
+    has(
+        &ask(root, &["migrate", "u-area", "--promote"]).said,
+        &["awaiting response"],
+    );
+    let (status, list) = said();
+    has(
+        &status,
+        &[replaced, ":external:replaced", ":external:in-progress"],
+    );
+    has(&list, &[replaced, "(a try waits for its answer)"]);
+
+    let newer = unanswered(&traces);
+    let newer = newer.iter().find(|p| **p != older).unwrap();
+    answer(
+        newer,
+        &[
+            ("src/logic.rs", "rust", AREA_LOGIC),
+            ("src/ffi.rs", "rust", AREA_FFI),
+        ],
+    );
+    let r = ask(root, &["migrate", "u-area", "--promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let (status, list) = said();
+    has(
+        &status,
+        &[
+            "its question was left unanswered: another try was accepted, and nothing waits for it",
+            ":external:left unanswered",
+        ],
+    );
+    assert!(!status.contains(":in-progress"), "{status}");
+    assert!(!list.contains("left unanswered"), "{list}");
+    assert_eq!(unanswered(&traces), [older], "it stays where it is");
 }
 
 /// Every file under `dir` and what it holds.

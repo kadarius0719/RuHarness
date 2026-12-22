@@ -412,11 +412,11 @@ const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 /// themselves decides: those made for today's inputs (`today`) come after
 /// the others, then the ones checked by later rules, then a try that began
 /// from another one, a later sample of a question, and the larger id.
-pub fn newest<'a>(
-    records: &'a [AttemptRecord],
+pub fn newest(
+    records: &[AttemptRecord],
     counts: impl Fn(&AttemptRecord) -> bool,
     today: impl Fn(&AttemptRecord) -> bool,
-) -> Option<&'a AttemptRecord> {
+) -> Option<&AttemptRecord> {
     let seeds = |r: &AttemptRecord| {
         let mut from = r.seeded_from.as_deref();
         let mut n = 0;
