@@ -1386,6 +1386,9 @@ impl Ctx<'_> {
             not_ended = repeat::did_not_end("determinism", &ended);
             gate!(match repeat::test_varies(&ended, false) {
                 Some(words) if self.threaded => fail("determinism", words),
+                // What the runs before it gave says more than a time-out.
+                _ if ended.last().is_some_and(|r| repeat::c_cut_off(r).is_some()) =>
+                    two_that_differ(&outputs, &lefts).unwrap_or(check),
                 _ => check,
             });
         }
@@ -1401,8 +1404,7 @@ impl Ctx<'_> {
                 if let Some(words) = repeat::test_varies(&ended, false).filter(|_| self.threaded) {
                     gate!(fail("determinism", words));
                 }
-                let differs = determinism_check(&outputs);
-                if !differs.passed {
+                if let Some(differs) = two_that_differ(&outputs, &lefts) {
                     gate!(differs);
                 }
             }
@@ -2511,6 +2513,19 @@ fn left_determinism(lefts: &[Left]) -> Option<Check> {
             left::two_run_differences(first, other).join("; ")
         ),
     ))
+}
+
+/// The check of runs that ended when two of them did not give the same: what
+/// they printed first, then what they left. `None` when all did.
+fn two_that_differ(outputs: &[RunOutput], lefts: &[Left]) -> Option<Check> {
+    if outputs.windows(2).any(|two| two[0] != two[1]) {
+        return Some(determinism_check(outputs));
+    }
+    lefts
+        .windows(2)
+        .any(|two| !two[0].same_but_time(&two[1]))
+        .then(|| left_determinism(lefts))
+        .flatten()
 }
 
 /// Which streams two runs differ in, as a label for the detail, and the
