@@ -565,6 +565,17 @@ pub struct Pending {
     pub stdin: Option<String>,
 }
 
+impl Pending {
+    /// The act its words are those of: the chat's "make the test program" of
+    /// a piece whose test program is only measured again is that measure.
+    fn shown_as(&self) -> Act {
+        match self.act == Act::GenDriver && self.argv.iter().any(|a| a == "--measure-again") {
+            true => Act::MeasureTestProgram,
+            false => self.act,
+        }
+    }
+}
+
 /// What the event loop must do after a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -3803,7 +3814,7 @@ impl App {
                 _ => "A model call, as the paused run's. Can take minutes.".to_string(),
             },
         };
-        match p.act {
+        match p.shown_as() {
             Act::ProjectMap | Act::ProjectAsk | Act::SaveFeatures | Act::SaveWorkloads => {
                 full.to_vec()
             }
@@ -4078,7 +4089,7 @@ impl App {
         let attempt = p.attempt.clone().unwrap_or_default();
         let named = short_id(&attempt);
         let routing = || self.migrate_model.clone();
-        let (title, mut body) = match p.act {
+        let (title, mut body) = match p.shown_as() {
             Act::ProjectMap | Act::ProjectAsk | Act::ProjectAccept => {
                 return self.project_dialog_words(p);
             }

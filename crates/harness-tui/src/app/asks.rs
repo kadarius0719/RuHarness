@@ -816,15 +816,17 @@ impl App {
             "harness_gen_driver" => {
                 let mut p = self.chat_gen_driver_argv(&unit, &model)?;
                 p.chat = Some(Box::new(tag(grant)));
+                let measured = p.argv.iter().any(|a| a == "--measure-again");
                 Ok(Request {
-                    words: format!(
-                        "Make {unit}'s test program — a model call{}",
-                        if external {
-                            ", answered here in chat"
-                        } else {
-                            ""
+                    words: match (measured, external) {
+                        (true, _) => {
+                            format!("Measure {unit}'s test program again — no model is asked")
                         }
-                    ),
+                        (_, true) => format!(
+                            "Make {unit}'s test program — a model call, answered here in chat"
+                        ),
+                        (_, false) => format!("Make {unit}'s test program — a model call"),
+                    },
                     pending: p,
                     shown_at: None,
                     continue_asks: false,
@@ -1133,7 +1135,9 @@ impl App {
     /// returned when it reproduces, superseded by a new sample when the
     /// judge changed — docs/REPLAY-DESIGN.md §4) — `<p>` and `<m>` as for
     /// Migrate. Only a unit before its Rust whose test program is missing or
-    /// out of date.
+    /// out of date. One that measuring its test program again may clear gets
+    /// `gen-driver <unit> --measure-again` instead: no model writes a new
+    /// one before that was tried.
     fn chat_gen_driver_argv(&self, unit: &str, model: &str) -> Result<Pending, String> {
         if !harness_core::plan::is_clean_segment(unit) {
             return Err(format!("{unit:?} is not a plain piece id"));
@@ -1189,6 +1193,31 @@ impl App {
                 state.word()
             ));
         }
+        let pending = |argv: Vec<OsString>, label: String| Pending {
+            stdin: None,
+            act: Act::GenDriver,
+            argv,
+            label,
+            unit: Some(unit.to_string()),
+            attempt: None,
+            cleanup: None,
+            expect_attempt: None,
+            note: None,
+            shown_digest: None,
+            chat: None,
+        };
+        if u.comes_first() == Some(harness_core::ruled_out::First::Measure) {
+            let rest = [
+                os("gen-driver"),
+                os(unit),
+                os("--measure-again"),
+                self.target_arg(),
+            ];
+            return Ok(pending(
+                self.with_sandbox_flag(self.harness_argv(&rest)?),
+                format!("Measure {unit}'s test program again (asked in chat)"),
+            ));
+        }
         let provider = self
             .config
             .providers
@@ -1217,19 +1246,10 @@ impl App {
         if u.driver_attempts.iter().any(|a| a.outcome != "in-progress") {
             rest.push(os("--retry"));
         }
-        Ok(Pending {
-            stdin: None,
-            act: Act::GenDriver,
-            argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
-            label: format!("Make {unit}'s test program (asked in chat)"),
-            unit: Some(unit.to_string()),
-            attempt: None,
-            cleanup: None,
-            expect_attempt: None,
-            note: None,
-            shown_digest: None,
-            chat: None,
-        })
+        Ok(pending(
+            self.with_sandbox_flag(self.harness_argv(&rest)?),
+            format!("Make {unit}'s test program (asked in chat)"),
+        ))
     }
 
     /// Why the chat's Retry of `r` is refused (§3.1): only a record labelled

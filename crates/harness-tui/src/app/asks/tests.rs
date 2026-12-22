@@ -2777,6 +2777,36 @@ fn the_chat_makes_a_stream_pieces_old_test_program_again() {
     assert!(a.chat_migrate_argv("u-cache", MODEL).is_ok());
 }
 
+/// A piece whose test program was never held to what it prints with the
+/// memory checker on: the chat's Make the test program measures it again,
+/// and no model writes a new one.
+#[test]
+fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
+    let mut a = app_of("targets/zopfli", "chat-measure-first");
+    stream_piece_with_old_test_program(&mut a, "u-cache");
+    record_streams_in_memory(&mut a, "u-cache");
+    let ledger = Ledger::new(&a.config.target);
+    let path = ledger.driver_validation_path("u-cache");
+    let mut v = harness_core::driver::DriverValidation::load(&path).unwrap();
+    v.inputs
+        .toolchain
+        .retain(|t| t != harness_core::memory_checker::COMPARED_ENTRY);
+    v.store(&path).unwrap();
+    a.reload(true);
+    let p = a.chat_gen_driver_argv("u-cache", MODEL).expect("allowed");
+    let argv = strs(&p.argv);
+    assert!(argv.iter().any(|x| x == "--measure-again"), "{argv:?}");
+    assert!(
+        !argv
+            .iter()
+            .any(|x| x == "--promote" || x.contains("provider") || x.contains("model")),
+        "{argv:?}"
+    );
+    let (title, body) = a.act_words(&p);
+    assert_eq!(title, "Measure u-cache's test program again?");
+    assert!(!body.join(" ").contains("A model call"), "{body:?}");
+}
+
 /// A piece whose test program the model, asked, answered none can check
 /// stays C: the chat's Migrate is refused in `harness migrate`'s own line,
 /// and its Make the test program stays allowed — the way out, asked again
