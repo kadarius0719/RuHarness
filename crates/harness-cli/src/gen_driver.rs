@@ -640,9 +640,12 @@ impl Piece {
         {
             return Ok(());
         }
-        if let Some(gone) =
-            harness_core::test_program::record_gone(&self.ledger, unit_id, self.ctx.tool.as_deref())
-        {
+        let gone = harness_core::test_program::record_gone(
+            &self.ledger,
+            unit_id,
+            self.ctx.tool.as_deref(),
+        );
+        if let Some(gone) = gone.filter(|_| self.ledger.driver_path(unit_id).exists()) {
             bail!("`{unit_id}`'s test program: {}", gone.words());
         }
         // One a person wrote: `gen-driver` never replaces it, so it is no

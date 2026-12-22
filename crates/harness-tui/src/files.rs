@@ -170,6 +170,15 @@ pub enum Cause {
         /// Measuring it again is what to do.
         measure: bool,
     },
+    /// Its newest check ended with no verdict ([`harness_core::not_judged`])
+    /// ("Re-check", which says what stands in the way, once that is put
+    /// right).
+    NotJudged {
+        /// That it is so, and why.
+        why: String,
+        /// The other pieces whose Rust has a part in it.
+        pieces: Vec<String>,
+    },
     /// The verdict is out of date only because a piece the unit calls
     /// changed — its Rust was accepted, or its code changed since
     /// (docs/BEYOND-LEAVES-DESIGN.md §4) ("Re-check"): which ones, in the
@@ -210,6 +219,7 @@ impl Cause {
             Cause::SourceChanged => "its C changed since it was planned".into(),
             Cause::PartOutOfDate(part) => part.why.clone(),
             Cause::StaleVerdict => "its last check is out of date".into(),
+            Cause::NotJudged { why, .. } => why.clone(),
             Cause::TestProgramCheck { why, .. } => {
                 format!("its test program is out of date: {why}")
             }
@@ -245,6 +255,11 @@ impl Cause {
                 "its C is a part of a file that changed — Refresh the plan".into()
             }
             Cause::StaleVerdict => "its last check is out of date — Re-check with the judge".into(),
+            // Which pieces have a part in it is on its own line and card.
+            Cause::NotJudged { .. } => format!(
+                "{} — press i: its card says what to do",
+                harness_core::status::NOT_JUDGED_WORDS
+            ),
             // Its reason is on the piece's own line and card: here it would
             // push what to do off the row.
             Cause::TestProgramCheck { measure: true, .. } => {
@@ -309,6 +324,15 @@ impl Cause {
             }
             Cause::PartOutOfDate(_) => "Refresh the plan: the parts are written again".into(),
             Cause::StaleVerdict => "its last check is out of date — Re-check it".into(),
+            // Its reason is the line above it.
+            Cause::NotJudged { pieces, .. } if pieces.is_empty() => {
+                "Re-check it: it says what stands in the way, and judges it once that is gone"
+                    .into()
+            }
+            Cause::NotJudged { pieces, .. } => format!(
+                "look at the Rust of {} first, then Re-check it",
+                harness_core::memory_checker::some_of(pieces, 3)
+            ),
             // Its reason is the line above it.
             Cause::TestProgramCheck { measure: true, .. } => {
                 "Measure its test program again — no model is asked".into()
@@ -758,6 +782,10 @@ pub enum UnitState {
     /// stopped at a hand-off (a run of the command line's, or the
     /// cockpit's).
     Waiting,
+    /// `⚑ Rust kept, not judged yet`: pending, a try has its answer and the
+    /// judge could say nothing of it ([`harness_core::not_judged`]). Nothing
+    /// is asked for the piece before that answer is judged.
+    Kept,
     /// `⚑ the chat is answering`: a [`UnitState::Waiting`] piece whose open
     /// hand-off the cockpit's chat is answering right now — nothing for the
     /// person to do. Never made by [`unit_state`] (it reads the ledger
@@ -812,7 +840,7 @@ impl UnitState {
             UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => "✓",
             UnitState::RustGreen => "✓?",
             UnitState::RustTried => "◐",
-            UnitState::Waiting | UnitState::ChatAnswering => "⚑",
+            UnitState::Waiting | UnitState::Kept | UnitState::ChatAnswering => "⚑",
             UnitState::MovesLast | UnitState::NoTestPossible => "·",
             UnitState::TestProgramReady | UnitState::LastReady => "◈",
             UnitState::TestProgramStale | UnitState::NoTestProgram => "◇",
@@ -836,6 +864,7 @@ impl UnitState {
             UnitState::Migrated(_) | UnitState::OriginUnknown => "done".into(),
             UnitState::RecheckDue(_) => RECHECK_DUE_WORD.into(),
             UnitState::Waiting => "waiting for your answer".into(),
+            UnitState::Kept => "Rust kept, not judged yet".into(),
             UnitState::ChatAnswering => "the chat is answering".into(),
             // What is in its way is said on its card and in the greyed
             // items, not in the row (the row stays short).
@@ -862,6 +891,7 @@ impl UnitState {
             // pane at 80 columns, where "re-check due" does not.
             UnitState::RecheckDue(_) => "recheck".into(),
             UnitState::Waiting => "waiting".into(),
+            UnitState::Kept => "kept".into(),
             UnitState::ChatAnswering => "in chat".into(),
             // Its whole word does not fit beside six letters of its name;
             // what it means does.
@@ -1299,6 +1329,12 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         // checked on single runs): said so — calmly on an accepted green
         // piece, where nothing is the person's to fix (a Re-check, or a plan
         // run's end, brings it up to date).
+        if let Some(n) = &r.not_judged {
+            return UnitState::Attention(Cause::NotJudged {
+                why: r.stale_in_words(),
+                pieces: n.pieces.clone(),
+            });
+        }
         if r.a_quiet_recheck_is_due() {
             let mut changed = r.changed_callees.clone();
             let named = !changed.is_empty() || r.only_callees_changed();
@@ -1339,6 +1375,11 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         };
     }
     if status == "pending" {
+        // One whose answer is kept is judged before anything is asked.
+        let kept = |w: &harness_core::waiting::WaitingTry| w.not_judged.is_some();
+        if !unit.waiting.is_empty() && unit.waiting.iter().all(kept) {
+            return UnitState::Kept;
+        }
         // An attempt stopped at a hand-off waits for its answer, not a new
         // attempt (fix pass, item 3).
         if unit
@@ -1421,6 +1462,10 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
         UnitState::Failing => Now::Failing,
         UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => Now::InRust,
         UnitState::RustGreen => Now::GreenWaits(acceptable(unit).unwrap_or_default().to_string()),
+        UnitState::Kept => Now::Kept(
+            rust,
+            (unit.waiting.first()).map_or_else(String::new, |w| w.goes_on_with(None)),
+        ),
         UnitState::Waiting | UnitState::ChatAnswering => Now::Waiting(if driver_waiting(unit) {
             test_program
         } else {

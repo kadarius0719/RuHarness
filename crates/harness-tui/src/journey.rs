@@ -301,6 +301,7 @@ pub fn unit_stage(unit: &UnitView, state: &UnitState) -> Option<usize> {
         UnitState::TestProgramReady
         | UnitState::RustTried
         | UnitState::Waiting
+        | UnitState::Kept
         | UnitState::ChatAnswering => 7,
         // A verdict to make again, or one that went red: the stage the unit
         // was in, from what it holds.

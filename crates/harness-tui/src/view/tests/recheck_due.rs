@@ -266,3 +266,44 @@ fn every_reason_a_check_is_out_of_date_is_said_in_words() {
         );
     }
 }
+
+/// A piece in Rust whose newest check ended with no verdict: never "done",
+/// never current; what was seen is on its card, and Space checks it again.
+#[test]
+fn a_piece_whose_newest_check_ended_with_no_verdict_is_never_done() {
+    let (mut app, [first, _]) = two_due("recheck-no-verdict");
+    let at = (app.snapshot.units.iter())
+        .position(|u| u.unit.id == first)
+        .unwrap();
+    let report = &mut app.snapshot.units[at].report;
+    report.verdict.stale = vec![harness_core::status::NOT_JUDGED.into()];
+    report.not_judged = Some(harness_core::not_judged::Recheck {
+        unit: first.clone(),
+        when: "2026-12-22T10:00:00Z".into(),
+        switches: None,
+        pieces: vec!["u-room".into()],
+        why: "With the memory checker on it fails already:\n  in work_sum".into(),
+        verdict: String::new(),
+    });
+    let state = crate::files::unit_state(&app.snapshot.units[at]);
+    assert!(!state.in_rust() && state.word() == "needs attention");
+    app.files.units[at].state = state;
+    let sel = Selection::Unit(first.clone());
+    let next = app.advice(&sel).unwrap();
+    assert_eq!(next.action, Some(Action::Act(Act::Verify)));
+    assert_eq!(
+        next.text,
+        "look at the Rust of u-room first, then Re-check it"
+    );
+    app.select(sel);
+    let screen = text(&render(&mut app, 240, 40));
+    assert!(
+        screen.contains("its newest check ended with no verdict on it"),
+        "{screen}"
+    );
+    let card = crate::explain::explain(&app, &app.selection)
+        .card
+        .join("\n");
+    assert!(card.contains("in work_sum"), "{card}");
+    assert!(app.behind_pieces().contains(&first));
+}

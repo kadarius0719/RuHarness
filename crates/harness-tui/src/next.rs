@@ -182,6 +182,7 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
         Cause::Contradiction
         | Cause::PromotionInterrupted { .. }
         | Cause::StaleVerdict
+        | Cause::NotJudged { .. }
         | Cause::CalleeChanged(_)
         | Cause::ExportsChanged { .. }
         | Cause::MadeElsewhere { .. } => Some(Action::Act(Act::Verify)),
@@ -579,7 +580,9 @@ impl App {
             UnitState::NoTestPossible => {
                 idle("nothing to do here — it stays in C; nothing else is affected")
             }
-            UnitState::Waiting | UnitState::ChatAnswering => self.waiting_advice(unit),
+            UnitState::Waiting | UnitState::Kept | UnitState::ChatAnswering => {
+                self.waiting_advice(unit)
+            }
             // The piece holding main, once it can move, takes the stage
             // words of a piece whose test program is ready: it has none.
             UnitState::RustGreen

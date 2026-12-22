@@ -6389,6 +6389,15 @@ impl App {
             );
         }
         let movable = |(_, s): &&(&str, &UnitState)| no_rust(s);
+        // Nothing else to move: a piece whose answer is kept, not judged.
+        if !in_order.iter().any(|p| movable(&p)) {
+            if let Some((id, _)) = in_order.iter().find(|(_, s)| **s == UnitState::Kept) {
+                return say(
+                    format!("{id}'s Rust is kept, not judged yet"),
+                    Some(Action::OpenUnit(id.to_string())),
+                );
+            }
+        }
         // The one count about moving: the pieces that can move are the
         // denominator (the whole-journey check, item 4).
         let (pieces, done, _) = crate::explain::piece_counts(self);

@@ -142,6 +142,10 @@ pub struct AttemptSummary {
     /// omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_by: Option<String>,
+    /// Its last answer got no verdict and is kept ([`crate::not_judged`]):
+    /// the command that judges it. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
 }
 
 /// How a try whose note the harness wrote from the Speed measurement is
@@ -202,6 +206,11 @@ pub struct UnitReport {
     /// `contradiction`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub made_elsewhere: bool,
+    /// Its newest check ended with no verdict ([`crate::not_judged`]): when,
+    /// why, and which pieces have a part in it. Then [`NOT_JUDGED`] is in
+    /// `stale`. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_judged: Option<crate::not_judged::Recheck>,
     /// The pieces it calls whose code, or whose form (C or accepted Rust),
     /// differs from what its verdict was built with, in the plan's
     /// execution order: why `dependencies` is in `stale`
@@ -303,6 +312,16 @@ pub const MEMORY_CHECKER: &str = "memory-checker";
 pub const MEMORY_CHECKER_WORDS: &str = "the C is given other switches with the memory checker on \
                                         than when it was checked (memory_checker_defines)";
 
+/// The reason in [`VerdictReport::stale`] of a verdict that is not of the
+/// piece's newest check: that one ended with none ([`crate::not_judged`]).
+/// Neither green nor red, so nothing changes for its Rust, but the piece is
+/// not current.
+pub const NOT_JUDGED: &str = "not-judged";
+
+/// [`NOT_JUDGED`] in words; which pieces have a part in it, and what to do,
+/// are [`crate::not_judged::Recheck`]'s.
+pub const NOT_JUDGED_WORDS: &str = "its newest check ended with no verdict on it";
+
 /// The reason in [`VerdictReport::stale`] of a verdict whose test program
 /// is no longer there: a re-check has nothing to run.
 pub const DRIVER_MISSING: &str = "driver-missing";
@@ -323,6 +342,7 @@ pub fn stale_words(reason: &str) -> &str {
         "dependencies" => CHECKED_WITH_CHANGED,
         ONE_RUN => ONE_RUN_WORDS,
         MEMORY_CHECKER => MEMORY_CHECKER_WORDS,
+        NOT_JUDGED => NOT_JUDGED_WORDS,
         other => other,
     }
 }
@@ -331,7 +351,7 @@ pub fn stale_words(reason: &str) -> &str {
 /// put right first. Not among them: Rust that is not the Rust that was
 /// checked (whether it is wanted is the person's to say), and a test
 /// program that is gone.
-const RECHECK_CLEARS: [&str; 7] = [
+const RECHECK_CLEARS: [&str; 8] = [
     "source",
     "driver",
     "exports",
@@ -339,6 +359,7 @@ const RECHECK_CLEARS: [&str; 7] = [
     "dependencies",
     ONE_RUN,
     MEMORY_CHECKER,
+    NOT_JUDGED,
 ];
 
 /// What the line says after the status of the piece holding `main`, while
@@ -593,7 +614,9 @@ impl UnitReport {
     /// [`UnitReport::only_a_recheck_is_due`], and what its Rust answers for
     /// did not change: its C, how it is built and what it must define are
     /// what they were. Such a piece still counts as in Rust while it waits
-    /// for its re-check; any other is for a person to look at.
+    /// for its re-check; any other is for a person to look at, and so is one
+    /// whose newest check ended with no verdict: a re-check was made, and
+    /// something else has to be put right first.
     pub fn a_quiet_recheck_is_due(&self) -> bool {
         self.only_a_recheck_is_due()
             && (self.verdict.stale.iter()).all(|s| {
@@ -613,6 +636,8 @@ impl UnitReport {
             .stale
             .iter()
             .map(|s| match (s.as_str(), self.changed_callees.as_slice()) {
+                (NOT_JUDGED, _) => (self.not_judged.as_ref())
+                    .map_or_else(|| stale_words(s).to_string(), |n| n.words()),
                 ("dependencies", ids) if !ids.is_empty() => format!(
                     "{CHECKED_WITH_CHANGED} ({})",
                     crate::text::safe_line(&ids.join(", "))
@@ -649,6 +674,27 @@ impl UnitReport {
             why.push(said);
         }
         why.join("; ")
+    }
+
+    /// What a command that hands the program over, or calls it done, still
+    /// says of the piece: that its newest check ended with no verdict and
+    /// what to do, and [`Self::test_program_attention`].
+    pub fn attention(&self, tool: Option<&str>) -> Option<String> {
+        let not_judged =
+            (self.not_judged.as_ref()).map(|n| format!("{}: {}", n.words(), n.to_do(tool)));
+        let said: Vec<String> = (not_judged.into_iter())
+            .chain(self.test_program_attention())
+            .collect();
+        (!said.is_empty()).then(|| said.join("; "))
+    }
+
+    /// Its last verdict is green, and all that is out of date about it is
+    /// that a later check ended with none.
+    pub fn only_not_judged(&self) -> bool {
+        self.verdict.state == VerdictState::Present
+            && self.verdict.green == Some(true)
+            && self.not_judged.is_some()
+            && self.verdict.stale.iter().all(|s| s == NOT_JUDGED)
     }
 
     /// The words for a test program whose own check does not count today:
@@ -785,6 +831,9 @@ impl UnitReport {
             Some(_) => "after that, ",
             None => "",
         };
+        if let Some(n) = &self.not_judged {
+            return Some(format!("{first}{}", n.to_do(tool)));
+        }
         let verify = crate::runtime_view::command_line(&format!("verify {}", self.id), tool);
         Some(format!("{first}`{verify}` checks it again"))
     }
@@ -827,6 +876,8 @@ impl UnitReport {
             Some(crate::features::Coverage::Behind(reasons)) => {
                 format!("{desc} features=behind({})", reasons.join(", "))
             }
+            // Of the last verdict, and that is not of its newest check.
+            Some(crate::features::Coverage::Current) if self.not_judged.is_some() => desc,
             Some(crate::features::Coverage::Current) => format!("{desc} features=current"),
             None => desc,
         };
@@ -853,15 +904,35 @@ impl UnitReport {
             String::new()
         };
         format!(
-            "status: {} [{}]{main} plan={} verdict={desc}{tail}",
+            "status: {} [{}{}]{main} plan={} verdict={desc}{tail}",
             self.id,
             self.status,
+            match self.not_judged {
+                Some(_) => "; not judged since",
+                None => "",
+            },
             if self.source_fresh {
                 "fresh"
             } else {
                 "out-of-date"
             },
         )
+    }
+
+    /// One line for each try whose answer is kept and not judged yet: that
+    /// it is, and the command that judges it. Nothing is asked of a model
+    /// for the piece before.
+    pub fn render_kept_lines(&self) -> Vec<String> {
+        (self.attempts.iter())
+            .filter_map(|a| {
+                let again = a.kept.as_ref()?;
+                Some(format!(
+                    "status:   the answer of {} is kept, not judged yet: `{again}` judges it, \
+                     asks no model, and says what stands in the way if it still cannot",
+                    a.id
+                ))
+            })
+            .collect()
     }
 
     /// The human attempts line (`None` when there are no attempts).
@@ -1057,6 +1128,7 @@ fn compute(
     let mut made_elsewhere = false;
     let mut changed_callees = Vec::new();
     let verdict_path = ledger.verdict_latest_path(&unit.id);
+    let not_judged = crate::not_judged::Recheck::of(ledger, &unit.id);
     let mut judged = None;
     let verdict = match Verdict::load(&verdict_path) {
         Ok(v) => {
@@ -1141,6 +1213,9 @@ fn compute(
                     stale.push(MEMORY_CHECKER.into());
                 }
             }
+            if not_judged.is_some() {
+                stale.push(NOT_JUDGED.into());
+            }
             let green = Some(v.green);
             judged = Some(v);
             VerdictReport {
@@ -1190,9 +1265,17 @@ fn compute(
         None => (None, None),
     };
 
-    let attempts = attempts::load_unit_attempts(ledger, &unit.id)?
+    let records = attempts::load_unit_attempts(ledger, &unit.id)?;
+    let kept: std::collections::BTreeMap<String, String> =
+        crate::waiting::waiting_of(ledger, &records, &[])
+            .into_iter()
+            .filter(|w| w.not_judged.is_some())
+            .map(|w| (w.record.id.clone(), w.goes_on_with(ctx.tool.as_deref())))
+            .collect();
+    let attempts = records
         .into_iter()
         .map(|a| AttemptSummary {
+            kept: kept.get(&a.id).cloned(),
             note_by: attempts::harness_note_by(&a).map(str::to_string),
             bound: a.unit_source == source_now,
             id: a.id,
@@ -1221,6 +1304,7 @@ fn compute(
         },
         features: coverage,
         made_elsewhere,
+        not_judged,
         changed_callees,
         part_out_of_date: crate::cut::part_out_of_date(ctx, facts, lookup, unit),
         holds_main: unit.holds_main(),
@@ -1814,6 +1898,7 @@ mod tests {
             attempts: Vec::new(),
             features: None,
             made_elsewhere: false,
+            not_judged: None,
             changed_callees: Vec::new(),
             part_out_of_date: None,
             files_cut: Vec::new(),
@@ -1831,6 +1916,42 @@ mod tests {
     /// change in the cockpit's words, and a verified piece out of date
     /// only for it carries no contradiction marker; the piece holding main
     /// says so after its status.
+    /// A re-check that ended with no verdict: the piece is not called
+    /// verified, its last verdict not fresh, its features not current, and
+    /// what to do is said, with the pieces that have a part in it.
+    #[test]
+    fn a_check_that_ended_with_no_verdict_is_said_and_is_not_current() {
+        let mut r = report(VerdictState::Present, Some(true), &[NOT_JUDGED]);
+        r.contradiction = true;
+        r.features = Some(crate::features::Coverage::Current);
+        r.not_judged = Some(crate::not_judged::Recheck {
+            unit: "u1".into(),
+            when: "2026-12-22T10:00:00Z".into(),
+            switches: None,
+            pieces: vec!["u-room".into()],
+            why: "what was seen".into(),
+            verdict: String::new(),
+        });
+        assert_eq!(
+            r.render_line(Some("t-x")),
+            "status: u1 [verified; not judged since] plan=fresh verdict=green (out of date: its \
+             newest check ended with no verdict on it (2026-12-22T10:00:00Z): with the memory \
+             checker on, its test program already does something else there before its Rust is \
+             linked, and the Rust of u-room has a part in that)  << look at the Rust of that \
+             piece first (`harness verify u-room --tool t-x`); then `harness verify u1 --tool \
+             t-x` judges it again and says what stands in the way"
+        );
+        assert!(!r.fresh_green() && r.only_a_recheck_is_due() && !r.a_quiet_recheck_is_due());
+        assert!(r.only_not_judged() && r.disagreement(None).is_none());
+        assert!(r.recheck_words().contains("u-room has a part"));
+        let said = r.attention(None).expect("said");
+        assert!(said.contains("ended with no verdict") && said.contains("harness verify u1"));
+        // Out of date for another reason too: not its last verdict's word
+        // for the program as it stands.
+        r.verdict.stale.insert(0, "dependencies".into());
+        assert!(!r.only_not_judged());
+    }
+
     #[test]
     fn a_callee_change_and_the_main_holder_are_said_in_words() {
         let mut r = report(VerdictState::Present, Some(true), &["dependencies"]);
@@ -2116,6 +2237,7 @@ mod tests {
     fn the_event_shape_is_pinned() {
         let mut r = report(VerdictState::Present, Some(true), &["source"]);
         r.attempts.push(AttemptSummary {
+            kept: None,
             id: "a-1".into(),
             provider_kind: "external".into(),
             outcome: "green".into(),

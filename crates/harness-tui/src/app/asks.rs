@@ -1081,7 +1081,8 @@ impl App {
         }
         if !(state.before_rust()
             || state == UnitState::Failing
-            || (state == UnitState::Waiting && waits_on_chat_tries(u, false)))
+            || (matches!(state, UnitState::Waiting | UnitState::Kept)
+                && waits_on_chat_tries(u, false)))
         {
             return Err(format!(
                 "piece {unit} is {} — Migrate is for a piece with no Rust accepted yet, or failing",

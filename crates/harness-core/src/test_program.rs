@@ -386,12 +386,10 @@ pub fn the_harness_wrote_it(ledger: &Ledger, unit: &str) -> bool {
 /// The piece `unit` has a test program the harness wrote, and the record of
 /// its check is gone: why nothing can go by it, and what to do. Without a
 /// record the file could be a person's own, so no command of the harness
-/// takes it over. `None` when the record is there, when a person wrote the
-/// test program, and when there is none.
+/// takes it over. `None` when the record is there, and when a person wrote
+/// the test program. Asked of a test program that is there.
 pub fn record_gone(ledger: &Ledger, unit: &str, tool: Option<&str>) -> Option<Leaning> {
-    let gone = the_harness_wrote_it(ledger, unit)
-        && !ledger.driver_validation_path(unit).exists()
-        && ledger.driver_path(unit).exists();
+    let gone = the_harness_wrote_it(ledger, unit) && !ledger.driver_validation_path(unit).exists();
     gone.then(|| Leaning {
         why: "the record of its check is gone (driver-validation.json)".into(),
         way_out: format!(

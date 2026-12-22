@@ -31,11 +31,15 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
     let in_rust = |id: &str| built.in_rust.iter().any(|u| u == id);
     let (_, elsewhere) = crate::pieces_where(&target, |_, _, r| r.made_elsewhere)?;
     let (_, behind) = crate::pieces_where(&target, harness_core::status::needs_recheck)?;
-    // Whose test program's own check does not count, or could not say how
-    // strong it is: said, never a refusal.
+    // Whose newest check ended with no verdict, or whose test program's own
+    // check does not count or could not say how strong it is: said, never a
+    // refusal.
     let attention = std::cell::RefCell::new(Vec::new());
     crate::pieces_where(&target, |_, unit, r| {
-        if let Some(words) = r.test_program_attention().filter(|_| in_rust(&unit.id)) {
+        if let Some(words) = r
+            .attention(ctx.tool.as_deref())
+            .filter(|_| in_rust(&unit.id))
+        {
             attention.borrow_mut().push((unit.id.clone(), words));
         }
         false

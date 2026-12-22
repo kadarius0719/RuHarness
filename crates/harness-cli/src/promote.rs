@@ -236,7 +236,7 @@ fn finish(
     record: &AttemptRecord,
     p: &Paths,
 ) -> Result<()> {
-    verdict.store(&ledger.verdict_latest_path(&unit.id))?;
+    harness_core::not_judged::store_verdict(ledger, &unit.id, verdict)?;
     verdict.store(&ledger.verdict_last_green_path(&unit.id))?;
     harness_core::ledger::write_atomic(
         &ledger.verdict_md_path(&unit.id),
@@ -503,6 +503,27 @@ pub(crate) fn promote_attempt(
                 attempt: &record.id,
                 result: "rolled-back",
             });
+            // Neither green nor red: the try is what it was, and says so.
+            if let Err(Error::NotJudged {
+                unit: id,
+                words,
+                pieces,
+            }) = other
+            {
+                return Err(Error::NotJudged {
+                    unit: id,
+                    words: format!(
+                        "{words}\nThe try {} stays as it is, green and not accepted, and {} is \
+                         what it was before. Once that is done, `{}` judges it in its place and \
+                         accepts it.",
+                        record.id,
+                        unit.id,
+                        crate::hint(ctx, &format!("promote {} {}", unit.id, record.id))
+                    ),
+                    pieces,
+                }
+                .into());
+            }
             other?; // a harness error surfaces as such; a red verdict falls through
             return Ok(Promotion::RolledBack);
         }

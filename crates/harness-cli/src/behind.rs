@@ -3,12 +3,13 @@
 //! `harness build` say that they are there.
 
 use crate::{
-    allow, cmd_verify, hint, out, piece_of, pieces, pieces_where, require_sandbox, TargetArg,
+    allow, hint, out, piece_of, pieces, pieces_where, report, require_sandbox, verify_after,
+    TargetArg,
 };
 use anyhow::Result;
 use harness_core::ledger::Ledger;
 use harness_core::status::{self, UnitReport};
-use harness_core::{hash, Facts, TargetContext, Unit};
+use harness_core::{hash, Error, Facts, TargetContext, Unit};
 
 /// The pieces in Rust that ask for something, in the plan's order.
 #[derive(Default)]
@@ -127,10 +128,11 @@ fn beside(
     }
 }
 
-/// `harness verify --behind`: [`cmd_verify`] on each piece due, one after
+/// `harness verify --behind`: `harness verify` on each piece due, one after
 /// the other, each preceded by its "(1 of 3)" line and why it is taken; it
-/// stops at the first that does not end green, with that verify's own exit
-/// (or error). What a re-check does not put right is said, with the way
+/// stops at the first that ends red or in an error, with that verify's own
+/// exit (or error). A piece that could not be judged is neither: it goes on
+/// with the others, and names that piece at the end. What a re-check does not put right is said, with the way
 /// out: after its piece, and at the end for the pieces passed over or not
 /// taken. While there is any of those it exits 1: nobody may take such a
 /// run for one that left nothing to do.
@@ -166,11 +168,19 @@ pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> R
         crate::parts_are_current(&target.load()?)?;
     }
     let mut still_needs = false;
+    // Those that ended with no verdict, and the pieces found to stand in
+    // their way: tried first for the ones after.
+    let mut not_judged: Vec<&str> = Vec::new();
+    let mut found: Vec<String> = Vec::new();
     for (i, piece) in due.iter().enumerate() {
         let unit = &piece.unit;
         out(piece_of(unit, i, n));
         out(format!("verify: taken because {}", piece.why));
-        let ended = cmd_verify(unit.clone(), target.clone(), allow_unsandboxed);
+        let ended = verify_after(unit.clone(), target.clone(), allow_unsandboxed, &mut found);
+        if ended.as_ref().is_err_and(say_no_verdict) {
+            not_judged.push(unit);
+            continue;
+        }
         if !matches!(ended, Ok(0)) {
             let more = n - i - 1;
             out(if more == 0 {
@@ -181,6 +191,7 @@ pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> R
                     pieces(more)
                 )
             });
+            say_not_judged(&target.load()?, &not_judged);
             say_the_rest();
             return ended;
         }
@@ -189,13 +200,15 @@ pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> R
             out(format!("verify: {unit} still needs this: {words}"));
         }
     }
-    if n > 0 {
+    let green = n - not_judged.len();
+    if green > 0 {
         out(format!(
             "verify: {} re-checked on the program as it stands — {}",
-            pieces(n),
-            if n == 1 { "green" } else { "all green" }
+            pieces(green),
+            if green == 1 { "green" } else { "all green" }
         ));
     }
+    say_not_judged(&target.load()?, &not_judged);
     say_the_rest();
     if !passed_over.is_empty() {
         out(format!(
@@ -208,8 +221,39 @@ pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> R
             }
         ));
     }
-    let clean = passed_over.is_empty() && left.is_empty() && !still_needs;
+    let clean = passed_over.is_empty() && left.is_empty() && !still_needs && not_judged.is_empty();
     Ok(u8::from(!clean))
+}
+
+/// When `e` is a check that ended with no verdict, say what it said.
+pub(crate) fn say_no_verdict(e: &anyhow::Error) -> bool {
+    let Some(Error::NotJudged { words, .. }) = e.downcast_ref() else {
+        return false;
+    };
+    for line in words.lines() {
+        out(format!("verify: {}", report::terminal_safe(line)));
+    }
+    true
+}
+
+/// Name each piece whose check ended with no verdict: what stood in its way
+/// was said when it did.
+pub(crate) fn say_not_judged(ctx: &TargetContext, units: &[&str]) {
+    let ledger = Ledger::of(ctx);
+    if units.is_empty() {
+        return;
+    }
+    out(format!(
+        "verify: {} could not be judged, and {} not count as checked:",
+        pieces(units.len()),
+        if units.len() == 1 { "does" } else { "do" }
+    ));
+    for unit in units {
+        let to_do = harness_core::not_judged::Recheck::of(&ledger, unit)
+            .map(|n| n.to_do(ctx.tool.as_deref()))
+            .unwrap_or_default();
+        out(format!("verify:   {unit} — {to_do}"));
+    }
 }
 
 /// Name each piece no re-check was made of, and what it needs first.

@@ -15,6 +15,13 @@
 //! made since then says so ([`Verdict::c_asked_first`]), and its question is
 //! never taken back.
 
+//!
+//! A re-check of Rust that is in use can end the same way. Its last verdict
+//! stands, since nothing was proved against that Rust, but the piece is not
+//! current: `oracle-not-judged.json`, beside that verdict, says so
+//! ([`Recheck`]) until the next verdict on the piece is stored
+//! ([`store_verdict`]).
+
 use crate::attempts::{self, AttemptRecord, Turn};
 use crate::error::Error;
 use crate::ledger::Ledger;
@@ -129,19 +136,134 @@ pub fn settle(
     Ok(())
 }
 
+/// The file beside a piece's `oracle-latest.json`: its newest check, one of
+/// the Rust in use, ended with no verdict.
+pub const RECHECK_FILE: &str = "oracle-not-judged.json";
+
+/// What [`RECHECK_FILE`] holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recheck {
+    /// The piece.
+    pub unit: String,
+    /// When it was checked (UTC).
+    pub when: String,
+    /// The switches its builds with the memory checker were given, as a
+    /// verdict records them; absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switches: Option<String>,
+    /// The other pieces whose Rust was found to have a part in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<String>,
+    /// What was seen and what to do, in the words that were said.
+    pub why: String,
+    /// The hash of the verdict that stands, the last one made: once another
+    /// is there, by whatever harness, this says nothing any more. Empty when
+    /// there was none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub verdict: String,
+}
+
+/// The hash of `unit`'s latest verdict; empty when there is none.
+fn verdict_digest(ledger: &Ledger, unit: &str) -> String {
+    crate::hash::file_hash(&ledger.verdict_latest_path(unit)).unwrap_or_default()
+}
+
+impl Recheck {
+    /// That of `unit`, when its newest check ended so.
+    pub fn of(ledger: &Ledger, unit: &str) -> Option<Recheck> {
+        let path = ledger.unit_dir(unit).join(RECHECK_FILE);
+        let bytes = crate::ledger::read_regular(&path, MAX_BYTES).ok()?;
+        let found: Recheck = serde_json::from_slice(&bytes).ok()?;
+        (found.verdict == verdict_digest(ledger, unit)).then_some(found)
+    }
+
+    /// Store it for `unit`, whose Rust is in use. The caller holds the
+    /// writer lock.
+    pub fn keep(
+        ledger: &Ledger,
+        unit: &str,
+        switches: &crate::memory_checker::Switches,
+        pieces: &[String],
+        why: &str,
+    ) -> Result<(), Error> {
+        let mut text = serde_json::to_string_pretty(&Recheck {
+            unit: unit.to_string(),
+            when: crate::ledger::now_utc(),
+            switches: switches.entry(),
+            pieces: pieces.to_vec(),
+            why: why.to_string(),
+            verdict: verdict_digest(ledger, unit),
+        })
+        .map_err(|e| Error::Invariant(format!("serialize {RECHECK_FILE}: {e}")))?;
+        text.push('\n');
+        let path = ledger.unit_dir(unit).join(RECHECK_FILE);
+        crate::ledger::write_atomic(&path, text.as_bytes())
+    }
+
+    /// That it is so, why, and the pieces with a part in it.
+    pub fn words(&self) -> String {
+        let part = match self.pieces.as_slice() {
+            [] => String::new(),
+            pieces => format!(
+                ", and the Rust of {} has a part in that",
+                crate::text::safe_line(&crate::memory_checker::some_of(pieces, 3))
+            ),
+        };
+        format!(
+            "{} ({}): with the memory checker on, its test program already does something else \
+             there before its Rust is linked{part}",
+            crate::status::NOT_JUDGED_WORDS,
+            crate::text::safe_line(&self.when)
+        )
+    }
+
+    /// What to do about it.
+    pub fn to_do(&self, tool: Option<&str>) -> String {
+        let verify = |id: &str| {
+            let id = crate::text::safe_line(id);
+            crate::runtime_view::command_line(&format!("verify {id}"), tool)
+        };
+        let again = format!(
+            "`{}` judges it again and says what stands in the way",
+            verify(&self.unit)
+        );
+        match self.pieces.as_slice() {
+            [] => again,
+            [one] => format!(
+                "look at the Rust of that piece first (`{}`); then {again}",
+                verify(one)
+            ),
+            _ => format!("look at the Rust of those pieces first; then {again}"),
+        }
+    }
+}
+
+/// Store `verdict` as the latest of `unit`: whatever was kept of a check
+/// that ended without one is of an earlier check now, and moves to the
+/// piece's [`WITHDRAWN_DIR`]. The one way a command stores a piece's latest
+/// verdict. The caller holds the writer lock.
+pub fn store_verdict(ledger: &Ledger, unit: &str, verdict: &Verdict) -> Result<(), Error> {
+    verdict.store(&ledger.verdict_latest_path(unit))?;
+    move_away(&ledger.unit_dir(unit), RECHECK_FILE)
+}
+
 /// Move the file in `dir`, when there is one, to the first free name in
 /// `withdrawn/`: `not-judged.json`, `not-judged-2.json`, …
 fn put_away(dir: &Path) -> Result<(), Error> {
-    let from = dir.join(NOT_JUDGED_FILE);
+    move_away(dir, NOT_JUDGED_FILE)
+}
+
+fn move_away(dir: &Path, name: &str) -> Result<(), Error> {
+    let from = dir.join(name);
     if std::fs::symlink_metadata(&from).is_err() {
         return Ok(());
     }
     let to_dir = dir.join(WITHDRAWN_DIR);
     std::fs::create_dir_all(&to_dir).map_err(|e| Error::io(&to_dir, e))?;
-    let mut to = to_dir.join(NOT_JUDGED_FILE);
+    let mut to = to_dir.join(name);
     let mut number = 2u32;
     while std::fs::symlink_metadata(&to).is_ok() {
-        to = to_dir.join(format!("not-judged-{number}.json"));
+        to = to_dir.join(format!("{}-{number}.json", name.trim_end_matches(".json")));
         number += 1;
     }
     std::fs::rename(&from, &to).map_err(|e| Error::io(&from, e))
@@ -459,5 +581,48 @@ mod tests {
         assert_eq!(waiting(&ledger), ["c"]);
         settle(&ledger, "u", &other, &answer("k1"), true).unwrap();
         assert_eq!(waiting(&ledger), Vec::<String>::new());
+    }
+
+    /// A re-check that ended with no verdict is of the verdict that stood
+    /// then: the next one stored moves it away, and one an older harness
+    /// stores makes it say nothing.
+    #[test]
+    fn what_is_kept_of_a_recheck_goes_with_the_next_verdict() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-recheck-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let config =
+            toml::from_str("schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n")
+                .expect("config");
+        let ledger = Ledger::of(&crate::TargetContext::folder_form(root.clone(), config));
+        let old = verdict(&[("sanitizers", true, "clean")]);
+        store_verdict(&ledger, "u", &old).unwrap();
+        let keep = || {
+            let switches = crate::memory_checker::Switches::default();
+            Recheck::keep(&ledger, "u", &switches, &["u-b".to_string()], "why\nmore").unwrap();
+        };
+        assert_eq!(Recheck::of(&ledger, "u"), None);
+        keep();
+        let kept = Recheck::of(&ledger, "u").expect("kept");
+        assert_eq!(
+            (kept.pieces, kept.why.as_str()),
+            (vec!["u-b".into()], "why\nmore")
+        );
+        // The very same verdict again is a verdict all the same.
+        store_verdict(&ledger, "u", &old).unwrap();
+        assert_eq!(Recheck::of(&ledger, "u"), None);
+        assert!(ledger
+            .unit_dir("u")
+            .join(WITHDRAWN_DIR)
+            .join(RECHECK_FILE)
+            .exists());
+        keep();
+        verdict(&[("sanitizers", false, "red")])
+            .store(&ledger.verdict_latest_path("u"))
+            .unwrap();
+        assert_eq!(Recheck::of(&ledger, "u"), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

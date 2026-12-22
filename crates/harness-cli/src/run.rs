@@ -45,6 +45,10 @@ enum Ended {
     Done,
     /// The piece was not moved: why, in a sentence.
     NotMoved(String),
+    /// Its Rust is kept, and the judge could say nothing of it: the pieces
+    /// whose Rust was found to have a part in that. No fault of the set-up,
+    /// which made that Rust and judged it as far as it goes.
+    NotJudged(Vec<String>),
     /// The run stops here, for a reason that is not the piece's: what to
     /// say, its kind for a script, and the step's own error.
     Stop(String, &'static str, anyhow::Error),
@@ -82,7 +86,8 @@ struct EndEvent<'a> {
     not_moved: &'a [String],
     left_out: Vec<LeftOutEvent>,
     /// Why it stopped before its end: `waiting`, `locked`, `stale`,
-    /// `provider`, `interrupted`, `not-moved-in-a-row`; absent at its end.
+    /// `provider`, `interrupted`, `not-moved-in-a-row`,
+    /// `not-judged-in-a-row`; absent at its end.
     #[serde(skip_serializing_if = "Option::is_none")]
     stopped: Option<&'static str>,
     seconds: u64,
@@ -258,7 +263,9 @@ fn list_words(t: &Taken, why: Option<&str>) -> String {
         Step::Rust { .. } => "its Rust".into(),
         Step::Start { .. } => "its Rust, judged as the whole program".into(),
     };
-    if t.waiting {
+    if t.kept {
+        format!("{what} (its answer is kept, not judged yet: judged first, and no model is asked)")
+    } else if t.waiting {
         format!("{what} (a try waits for its answer)")
     } else {
         what
@@ -372,6 +379,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let mut moved: Vec<String> = Vec::new();
     let mut not_moved: Vec<String> = Vec::new();
     let mut in_a_row = 0usize;
+    // The pieces, one after another, whose Rust could not be judged, and
+    // those whose Rust has a part in that.
+    let mut kept_in_a_row: Vec<&str> = Vec::new();
+    let mut stand_in_the_way: Vec<String> = Vec::new();
     let end = |moved: &[String], not_moved: &[String], stopped: Option<&'static str>| {
         report::event(&EndEvent {
             k: "run-end",
@@ -425,6 +436,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         match ended {
             Ended::Done => {
                 in_a_row = 0;
+                kept_in_a_row.clear();
                 moved.push(t.id.clone());
                 report::shown(format!("{at}: in Rust and accepted ({took})"));
                 report::event(&ResultEvent {
@@ -435,8 +447,60 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     seconds: piece_started.elapsed().as_secs(),
                 });
             }
+            Ended::NotJudged(pieces) => {
+                let why = "its Rust could not be judged yet, and is kept: the lines above say \
+                           what stands in the way";
+                // The set-up made it and judged it as far as it goes.
+                in_a_row = 0;
+                if kept_in_a_row.is_empty() {
+                    stand_in_the_way.clear();
+                }
+                kept_in_a_row.push(&t.id);
+                for piece in pieces {
+                    if !stand_in_the_way.contains(&piece) {
+                        stand_in_the_way.push(piece);
+                    }
+                }
+                not_moved.push(t.id.clone());
+                report::shown(format!("{at}: not moved — {why} ({took})"));
+                report::event(&ResultEvent {
+                    k: "run-result",
+                    unit: &t.id,
+                    result: "not-moved",
+                    why: Some(why),
+                    seconds: piece_started.elapsed().as_secs(),
+                });
+                if kept_in_a_row.len() == NOT_MOVED_IN_A_ROW {
+                    out(format!(
+                        "run: stopped after the Rust of {NOT_MOVED_IN_A_ROW} pieces in a row \
+                         could not be judged"
+                    ));
+                    end(&moved, &not_moved, Some("not-judged-in-a-row"));
+                    anyhow::bail!(
+                        "the set-up is not the cause, and nothing is said against that Rust: the \
+                         test programs of {} already do something else with the memory checker \
+                         on before it is part of them{}. Their answers are kept, and no model is \
+                         asked for them again. Once what the lines above say is done, the same \
+                         command judges them and goes on",
+                        plan_run::named(
+                            &kept_in_a_row
+                                .iter()
+                                .map(|p| p.to_string())
+                                .collect::<Vec<_>>()
+                        ),
+                        match stand_in_the_way.as_slice() {
+                            [] => String::new(),
+                            pieces => format!(
+                                ", and the Rust of {} has a part in that",
+                                plan_run::named(pieces)
+                            ),
+                        }
+                    );
+                }
+            }
             Ended::NotMoved(why) => {
                 in_a_row += 1;
+                kept_in_a_row.clear();
                 not_moved.push(t.id.clone());
                 report::shown(format!("{at}: not moved — {why} ({took})"));
                 report::event(&ResultEvent {
@@ -647,15 +711,11 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             e,
         ),
         // Said whole: it names what stands in the way and what to do.
-        Some(Error::NotJudged { words, .. }) => {
+        Some(Error::NotJudged { words, pieces, .. }) => {
             for line in words.lines() {
                 out(report::terminal_safe(line));
             }
-            Ended::NotMoved(
-                "its Rust could not be judged yet, and is kept: the lines above say what stands \
-                 in the way"
-                    .into(),
-            )
+            Ended::NotJudged(pieces.clone())
         }
         Some(Error::Interrupted) => Ended::Stop("stopped".into(), "interrupted", e),
         Some(err) if harness_llm::providers::is_provider_failure(err) => Ended::Stop(

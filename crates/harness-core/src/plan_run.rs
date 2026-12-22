@@ -88,6 +88,9 @@ pub enum Now {
     MovesLast,
     /// It can take `Step` now.
     Next(Step),
+    /// A try of `Step` has its answer, kept because the judge could say
+    /// nothing of it ([`crate::not_judged`]): the command that judges it.
+    Kept(Step, String),
 }
 
 /// What is in the way of the piece holding `main`.
@@ -125,6 +128,9 @@ pub struct Taken {
     /// A try of that step waits for a hand-off answer: running the step
     /// again reads the answer (or waits again).
     pub waiting: bool,
+    /// That try has its answer, which the judge could say nothing of
+    /// ([`crate::not_judged`]): running the step judges it, and asks nobody.
+    pub kept: bool,
 }
 
 /// Why a run leaves a piece out.
@@ -148,6 +154,9 @@ pub enum Why {
     /// A try waits for an answer (only when the run does not take such a
     /// piece, as the cockpit's does not).
     Waiting,
+    /// Its Rust is kept, not judged yet ([`crate::not_judged`]), in the same
+    /// case: the command that judges it.
+    Kept(String),
     /// The piece holding `main`: it moves last, and these pieces stay C
     /// after this run.
     MovesLast(Vec<String>),
@@ -179,6 +188,10 @@ impl Why {
                 cmd(&format!("promote {id} {attempt}"))
             ),
             Why::Waiting => "waits for an answer".into(),
+            Why::Kept(again) => format!(
+                "its Rust is kept, not judged yet: `{again}` judges it, asks no model, and says \
+                 what stands in the way if it still cannot"
+            ),
             Why::MovesLast(still) => format!(
                 "it holds the program's start and moves last, but {} {} C",
                 named(still),
@@ -249,6 +262,7 @@ pub fn plan_run(pieces: &[Piece], take_waiting: bool) -> RunPlan {
                 id: p.id.clone(),
                 step,
                 waiting,
+                kept: matches!(p.now, Now::Kept(..)),
             }),
             Decision::Leave(why) => plan.left_out.push(LeftOut {
                 id: p.id.clone(),
@@ -288,6 +302,7 @@ pub fn plan_run(pieces: &[Piece], take_waiting: bool) -> RunPlan {
                 id: p.id.clone(),
                 step,
                 waiting,
+                kept: matches!(p.now, Now::Kept(..)),
             }),
             Decision::Leave(why) => plan.left_out.push(LeftOut {
                 id: p.id.clone(),
@@ -316,15 +331,16 @@ fn decide(p: &Piece, take_waiting: bool) -> Decision {
         Now::Failing => return Decision::Leave(Why::Failing),
         Now::GreenWaits(id) => return Decision::Leave(Why::GreenWaits(id.clone())),
         Now::StaysC => return Decision::Leave(Why::StaysC),
-        Now::MovesLast | Now::Waiting(_) | Now::Next(_) => {}
+        Now::MovesLast | Now::Waiting(_) | Now::Kept(..) | Now::Next(_) => {}
     }
     if let Some(why) = &p.cannot_move {
         return Decision::Leave(Why::CannotMove(why.clone()));
     }
-    match p.now {
+    match &p.now {
         Now::Waiting(_) if !take_waiting => Decision::Leave(Why::Waiting),
-        Now::Waiting(step) => Decision::Take(step, true),
-        Now::Next(step) => Decision::Take(step, false),
+        Now::Kept(_, again) if !take_waiting => Decision::Leave(Why::Kept(again.clone())),
+        Now::Waiting(step) => Decision::Take(*step, true),
+        Now::Kept(step, _) | Now::Next(step) => Decision::Take(*step, false),
         _ => Decision::Leave(Why::MovesLast(Vec::new())),
     }
 }
@@ -475,6 +491,14 @@ fn now_of(
     if let Some(words) = disagreement {
         return Ok(Now::NeedsAttention(words));
     }
+    // A re-check was made and ended with no verdict: what it said to do.
+    if let Some(n) = r.not_judged.as_ref().filter(|_| present) {
+        return Ok(Now::NeedsAttention(format!(
+            "{}: {}",
+            r.stale_in_words(),
+            n.to_do(ctx.tool.as_deref())
+        )));
+    }
     if present && !r.verdict.stale.is_empty() {
         return Ok(Now::NeedsAttention(format!(
             "{}: `{}` checks it again",
@@ -515,6 +539,14 @@ fn now_of(
         Some(_) => Step::Start { earlier_try },
         None => Step::Rust { earlier_try },
     };
+    // Its kept answer is judged before anything else is done with it.
+    let waiting = crate::waiting::waiting_of(ledger, &records, &[]);
+    if let Some(kept) = waiting.iter().find(|w| w.not_judged.is_some()) {
+        return Ok(Now::Kept(
+            rust_step(finished(&records)),
+            kept.goes_on_with(ctx.tool.as_deref()),
+        ));
+    }
     if in_progress(&records) || in_progress(&driver_records) {
         return Ok(Now::Waiting(if in_progress(&driver_records) {
             test_step
@@ -732,17 +764,21 @@ mod tests {
     fn a_waiting_piece_is_taken_only_when_asked() {
         let pieces = vec![
             piece("u-a", Now::Waiting(RUST)),
+            piece("u-kept", Now::Kept(RUST, "harness migrate u-kept".into())),
             start(Now::MovesLast, &["u-a"], None),
         ];
         let plan = plan_run(&pieces, true);
-        assert_eq!(ids(&plan), ["u-a", "u-main"]);
-        assert!(plan.taken[0].waiting);
+        assert_eq!(ids(&plan), ["u-a", "u-kept", "u-main"]);
+        assert!(plan.taken[0].waiting && !plan.taken[0].kept);
+        // An answer that is kept is judged: nobody is waited for.
+        assert!(!plan.taken[1].waiting && plan.taken[1].kept);
         let plan = plan_run(&pieces, false);
         assert!(plan.taken.is_empty());
         assert_eq!(
             left(&plan),
             [
                 ("u-a", &Why::Waiting),
+                ("u-kept", &Why::Kept("harness migrate u-kept".into())),
                 ("u-main", &Why::MovesLast(vec!["u-a".to_string()])),
             ]
         );

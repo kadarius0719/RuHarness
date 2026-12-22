@@ -116,8 +116,9 @@ pub struct Exported {
     pub worth_knowing: usize,
     /// The sample checks it passed.
     pub checks: Vec<Check>,
-    /// The pieces whose test program's own check does not count today, or
-    /// left code unmeasured (`(piece, words)`,
+    /// The pieces whose newest check ended with no verdict
+    /// ([`harness_core::not_judged`]), and those whose test program's own
+    /// check does not count today, or left code unmeasured (`(piece, words)`,
     /// [`harness_core::status::UnitReport::test_program_attention`]): said, and
     /// noted in the README, never a refusal.
     pub attention: Vec<(String, String)>,
@@ -199,8 +200,15 @@ fn export_inner(
     let facts = load_facts(target)?;
     let Standing {
         behind,
+        stuck,
+        not_judged,
         test_programs,
     } = standing(target, &facts, &plan)?;
+    // One of these is behind too, and a re-check of it was made: what it
+    // needs is said, not "re-check it" alone.
+    if let Some(words) = stuck.first() {
+        refuse!("{words}. Then export again");
+    }
     if !behind.is_empty() {
         let shown: Vec<&str> = behind
             .iter()
@@ -281,6 +289,7 @@ fn export_inner(
         name: &name,
         licences: &licences,
         test_programs: &test_programs,
+        not_judged: &not_judged,
     })? {
         Ok(assembled) => assembled,
         Err(words) => return Ok(ExportOutcome::Refused(words)),
@@ -443,8 +452,8 @@ fn export_inner(
         replaced,
         checks,
         worth_knowing: assembled.worth_knowing,
-        attention: (test_programs.into_iter())
-            .map(|t| (t.unit, t.words))
+        attention: (not_judged.into_iter().map(|n| (n.unit, n.words)))
+            .chain(test_programs.into_iter().map(|t| (t.unit, t.words)))
             .collect(),
     })))
 }
@@ -453,9 +462,25 @@ fn export_inner(
 struct Standing {
     /// The pieces that are behind, in the plan's order.
     behind: Vec<String>,
+    /// Of those, the ones whose re-check was made and ended with no verdict:
+    /// each with why and what to do.
+    stuck: Vec<String>,
+    /// Those that are not behind, whose last verdict is green and of the
+    /// program as it stands, and whose newest check ended with none.
+    not_judged: Vec<NotJudged>,
     /// Those whose test program's own check does not count, or could not say
     /// how strong it is.
     test_programs: Vec<TestProgram>,
+}
+
+/// A piece whose newest check ended with no verdict.
+struct NotJudged {
+    /// The piece.
+    unit: String,
+    /// When that was.
+    when: String,
+    /// That it is so, why, and what to do.
+    words: String,
 }
 
 /// A piece whose test program's own check does not count today.
@@ -484,6 +509,8 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
         harness_core::features::FeaturesNow::compute(target, facts, &FeatureSnapshot::load(target));
     let mut out = Standing {
         behind: Vec::new(),
+        stuck: Vec::new(),
+        not_judged: Vec::new(),
         test_programs: Vec::new(),
     };
     // One look-up of the plan for every piece (each digest hashed once).
@@ -497,12 +524,35 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
             unit,
             now.as_ref(),
         )?;
-        let behind = report.contradiction
-            || report.verdict.green != Some(true)
-            || !report.verdict.stale.is_empty()
-            || harness_core::status::needs_recheck(&ledger, unit, &report);
+        // Nothing was proved against Rust whose newest check ended with no
+        // verdict, and its last verdict is of the program as it stands: the
+        // export goes on, and says it there and in the README.
+        let not_judged = report.not_judged.as_ref().map(|n| {
+            let words = format!("{}: {}", n.words(), n.to_do(target.tool.as_deref()));
+            (n.when.clone(), words)
+        });
+        let features = harness_core::status::needs_features_recheck(&ledger, unit, &report);
+        let behind = !(report.only_not_judged() && !features)
+            && (report.contradiction
+                || report.verdict.green != Some(true)
+                || !report.verdict.stale.is_empty()
+                || harness_core::status::needs_recheck(&ledger, unit, &report));
         if behind {
             out.behind.push(unit.id.clone());
+        }
+        match not_judged {
+            Some((_, words)) if behind => {
+                out.stuck.push(format!(
+                    "{} is not checked as the program stands: {words}",
+                    unit.id
+                ));
+            }
+            Some((when, words)) => out.not_judged.push(NotJudged {
+                unit: unit.id.clone(),
+                when,
+                words,
+            }),
+            None => {}
         }
         if let Some(words) = report.test_program_attention() {
             let (why, in_part) = match report.test_program_unmeasured {
@@ -653,6 +703,8 @@ struct Assembly<'a> {
     licences: &'a [(String, Vec<u8>)],
     /// The pieces whose test program's own check does not count.
     test_programs: &'a [TestProgram],
+    /// Those whose newest check ended with no verdict.
+    not_judged: &'a [NotJudged],
 }
 
 /// The export's files and what the marker records of its crates.
@@ -760,6 +812,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
     // Every other piece.
     let mut record_pieces = Vec::new();
     let mut test_programs = Vec::new();
+    let mut not_judged = Vec::new();
     let mut marker_pieces = Vec::new();
     let mut readme_pieces = Vec::new();
     for piece in a.pieces {
@@ -838,6 +891,9 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             unit: piece.unit.clone(),
             digest: core_program::crate_digest_of(unit, &dir)?,
         });
+        for n in a.not_judged.iter().filter(|n| n.unit == piece.unit) {
+            not_judged.push((folder.clone(), n.when.clone()));
+        }
         for t in a.test_programs.iter().filter(|t| t.unit == piece.unit) {
             test_programs.push(ReadmeTestProgram {
                 folder: folder.clone(),
@@ -891,6 +947,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         real_inputs,
         worth_knowing,
         test_programs,
+        not_judged,
         licence_files: a.licences.iter().map(|(f, _)| f.clone()).collect(),
     });
     files.push((ex::README_FILE.to_string(), readme.into_bytes()));

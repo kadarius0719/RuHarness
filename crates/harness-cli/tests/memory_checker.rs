@@ -108,8 +108,16 @@ const SETTING: &str = "memory_checker_defines = [\"WORK_NO_SPARE_BYTES\"]\n";
 
 /// The project, scanned and planned.
 fn project(tag: &str) -> (TempDir, String) {
+    project_with(tag, &[])
+}
+
+/// [`project`] with the files `more` beside the others.
+fn project_with(tag: &str, more: &[(&str, &str)]) -> (TempDir, String) {
     let tmp = TempDir::new(tag);
     let root = tmp.path();
+    for (rel, text) in more {
+        common::write(&root.join(rel), text);
+    }
     for (rel, text) in [
         (
             "harness.toml",
@@ -626,4 +634,216 @@ fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be()
     // Judged: what was said while it could not be is put away.
     assert!(!tries[0].join("not-judged.json").exists());
     assert!(tries[0].join("withdrawn/not-judged.json").exists());
+}
+
+/// Rust in use whose re-check ends with no verdict: that is no pass and no
+/// failure. It is stored, every command says it and what to do, `verify
+/// --behind` goes on with the other pieces and ends with 1, and the next
+/// verdict on the piece ends it.
+#[test]
+fn a_recheck_that_ends_with_no_verdict_is_said_everywhere_until_there_is_one() {
+    let tail_c = "#include \"tail.h\"\nint tail_twice(int n) { return n * 2; }\n";
+    let (tmp, _) = project_with(
+        "cli-checker-recheck",
+        &[
+            ("src/tail.c", tail_c),
+            ("src/tail.h", "int tail_twice(int n);\n"),
+        ],
+    );
+    let root = tmp.path();
+    set(root, SETTING);
+    let config = root.join("harness.toml");
+    let with_the_switch = std::fs::read_to_string(&config).unwrap();
+    let tail_driver = "#include <stdio.h>\n#include \"tail.h\"\nint main(void) {\n  \
+                       for (int i = -9; i < 9; i++) printf(\"%d\\n\", tail_twice(i));\n  \
+                       return 0;\n}\n";
+    let tail_logic = "/// Twice `n`.\npub fn twice(n: i32) -> i32 {\n    n * 2\n}\n";
+    let tail_ffi = "use crate::logic;\n\n#[no_mangle]\npub extern \"C\" fn tail_twice(n: i32) -> \
+                    i32 {\n    logic::twice(n)\n}\n";
+    for (unit, driver, logic, ffi) in [
+        ("u-area", AREA_PRINTS_THE_SIZE, AREA_LOGIC, AREA_FFI),
+        ("u-store", STORE_DRIVER, STORE_LOGIC, STORE_FFI),
+        ("u-tail", tail_driver, tail_logic, tail_ffi),
+    ] {
+        let r = give_test_program(root, unit, driver);
+        assert_eq!(r.code, 0, "{unit}: {}", r.said);
+        let r = give_rust(root, unit, logic, ffi);
+        assert_eq!(r.code, 0, "{unit}: {}", r.said);
+    }
+    let whole = "\n[oracle.whole_program]\nargs = [\"-c\"]\n";
+    let line_of = |unit: &str| {
+        let said = harness(root, &["state", "status", "--target", "."]).said;
+        let line = said
+            .lines()
+            .find(|l| l.starts_with(&format!("status: {unit} ")));
+        line.unwrap_or_default().to_string()
+    };
+    let note = unit_dir(root, "u-store").join("oracle-not-judged.json");
+    let verdict = || std::fs::read(unit_dir(root, "u-store").join("oracle-latest.json")).unwrap();
+    let before = verdict();
+
+    // Without the switch u-store's own C writes past the size u-area's Rust
+    // says: nobody can say anything of u-store's Rust.
+    set(root, whole);
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "u-store's Rust was not judged, and nothing is said against it",
+            "u-store's Rust stays in use, and its last verdict stays on record",
+            "(3 of 3)",
+            "u-tail GREEN",
+            "verify: 2 pieces re-checked on the program as it stands — all green",
+            "verify: 1 piece could not be judged, and does not count as checked:",
+            "verify:   u-store — look at the Rust of that piece first (`harness verify u-area",
+        ],
+    );
+    let stored = std::fs::read_to_string(&note).unwrap();
+    has(
+        &stored,
+        &["\"pieces\": [", "\"u-area\"", "Two things can be behind it"],
+    );
+    assert_eq!(verdict(), before, "its last verdict stands");
+    let line = line_of("u-store");
+    has(
+        &line,
+        &[
+            "[verified; not judged since]",
+            "its newest check ended with no verdict on it",
+            "the Rust of u-area has a part in that",
+            "`harness verify u-store",
+        ],
+    );
+    assert!(line_of("u-tail").contains("green (fresh)"));
+
+    // Every other command that shows the piece.
+    let r = harness(root, &["run", "--list", "--target", "."]);
+    has(
+        &r.said,
+        &[
+            "run: left out: u-store — needs attention first: ",
+            "ended with no verdict",
+        ],
+    );
+    let outside = TempDir::new("cli-checker-recheck-built");
+    let to = outside.path().join("built");
+    let r = harness(
+        root,
+        &["build", "--target", ".", "--to", to.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(
+        &r.said,
+        &["build: u-store: its newest check ended with no verdict"],
+    );
+
+    // Tried again it is said again, and is no verdict either.
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &["(1 of 1)", "its newest check ended with no verdict on it"],
+    );
+    assert!(!r.said.contains("u-tail"), "{}", r.said);
+
+    // Judged again once it can be: current, and what was kept is put away.
+    std::fs::write(&config, with_the_switch).unwrap();
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!note.exists());
+    assert!(unit_dir(root, "u-store")
+        .join("withdrawn/oracle-not-judged.json")
+        .exists());
+    let line = line_of("u-store");
+    has(&line, &["[verified]", "green (fresh)"]);
+}
+
+/// Three answers in a row the judge can say nothing of: `run` says what
+/// they are, and blames no set-up. The same command judges them later.
+#[test]
+fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for name in ["one", "two", "three"] {
+        files.push((
+            format!("src/{name}.c"),
+            format!(
+                "#include \"sums.h\"\n{}",
+                STORE_C.replace("store_sum", &format!("{name}_sum"))
+            ),
+        ));
+    }
+    files.push((
+        "src/sums.h".into(),
+        "int one_sum(int n);\nint two_sum(int n);\nint three_sum(int n);\n".into(),
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let (tmp, _) = project_with("cli-checker-three", &files);
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_rust(root, "u-area", AREA_LOGIC, AREA_FFI);
+    assert_eq!(r.code, 0, "{}", r.said);
+    set(root, "");
+    // Each piece's test program, and its answer on file.
+    for name in ["one", "two", "three"] {
+        let unit = format!("u-{name}");
+        let call = format!("{name}_sum");
+        let driver = STORE_DRIVER
+            .replace("work.h", "sums.h")
+            .replace("store_sum", &call);
+        let r = give_test_program(root, &unit, &driver);
+        assert_eq!(r.code, 0, "{}", r.said);
+        let r = ask(root, &["migrate", &unit, "--promote"]);
+        has(&r.said, &["awaiting response"]);
+        let (asked, _) = question(&unit_dir(root, &unit).join("traces"));
+        let ffi = STORE_FFI.replace("store_sum", &call);
+        answer(
+            &asked,
+            &[
+                ("src/logic.rs", "rust", STORE_LOGIC),
+                ("src/ffi.rs", "rust", &ffi),
+            ],
+        );
+    }
+    // u-store comes in between with no test program: set it aside.
+    let plan = root.join("migration/plan.toml");
+    let mut text: String = std::fs::read_to_string(&plan).unwrap();
+    let at = text.find("id = \"u-store\"").unwrap();
+    let status = at + text[at..].find("status = \"pending\"").unwrap();
+    text.replace_range(
+        status..status + "status = \"pending\"".len(),
+        "status = \"blocked\"",
+    );
+    std::fs::write(&plan, text).unwrap();
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "run: stopped after the Rust of 3 pieces in a row could not be judged",
+            "the set-up is not the cause, and nothing is said against that Rust",
+            "the Rust of u-area has a part in that",
+            "Their answers are kept, and no model is asked for them again",
+        ],
+    );
+    assert!(!r.said.contains("doctor"), "{}", r.said);
+    // What is kept is said, with the command that judges it.
+    let r = harness(root, &["run", "--list", "--target", "."]);
+    has(
+        &r.said,
+        &["its answer is kept, not judged yet: judged first, and no model is asked"],
+    );
+    let r = harness(root, &["state", "status", "--target", "."]);
+    has(
+        &r.said,
+        &[
+            " is kept, not judged yet: `harness migrate u-one",
+            "--provider external --model fixture-model` judges it",
+        ],
+    );
 }

@@ -2144,11 +2144,20 @@ fn cmd_verify_made_elsewhere(target: TargetArg, allow_unsandboxed: bool) -> Resu
         return Ok(0);
     }
     let mut failed: Vec<String> = Vec::new();
+    let mut not_judged: Vec<&str> = Vec::new();
+    let mut found: Vec<String> = Vec::new();
     let mut exit = 0;
     for (i, unit) in picked.iter().enumerate() {
         out(piece_of(unit, i, n));
-        let code = match cmd_verify(unit.clone(), target.clone(), allow_unsandboxed) {
+        let ended = verify_after(unit.clone(), target.clone(), allow_unsandboxed, &mut found);
+        let code = match ended {
             Ok(code) => code,
+            // Neither green nor red: named apart.
+            Err(e) if behind::say_no_verdict(&e) => {
+                not_judged.push(unit);
+                exit = if exit == 0 { 1 } else { exit };
+                continue;
+            }
             Err(e) => {
                 out(format!("verify: {unit} could not be checked: {e:#}"));
                 1
@@ -2161,7 +2170,10 @@ fn cmd_verify_made_elsewhere(target: TargetArg, allow_unsandboxed: bool) -> Resu
             }
         }
     }
-    out(made_elsewhere_summary(&ctx, n, &failed));
+    if n > not_judged.len() {
+        out(made_elsewhere_summary(&ctx, n - not_judged.len(), &failed));
+    }
+    behind::say_not_judged(&ctx, &not_judged);
     Ok(exit)
 }
 
@@ -2189,6 +2201,19 @@ fn made_elsewhere_summary(ctx: &TargetContext, n: usize, failed: &[String]) -> S
 }
 
 fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
+    verify_after(unit_id, target, allow_unsandboxed, &mut Vec::new())
+}
+
+/// [`cmd_verify`], in a command that checks one piece after another.
+/// `found`: the pieces whose Rust was found, earlier in this command, to
+/// stand in the way of another's check; those found now are added. When the
+/// same is seen here, they are tried first.
+fn verify_after(
+    unit_id: String,
+    target: TargetArg,
+    allow_unsandboxed: bool,
+    found: &mut Vec<String>,
+) -> Result<u8> {
     require_sandbox(allow_unsandboxed, "harness verify")?;
     let ctx = target.load()?;
     let ledger = Ledger::of(&ctx);
@@ -2235,8 +2260,20 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
     harness_core::program::check_kind(unit)?;
     let (verdict, times) = match unit.oracle_kind() {
         Some("c-abi-differential") => {
-            let strategy = harness_oracle::CAbiDifferential;
-            strategy.verify_timed(&ctx, unit, &features)?
+            let judged =
+                harness_oracle::CAbiDifferential.verify_after(&ctx, unit, &features, found);
+            match judged {
+                Err(Error::NotJudged {
+                    unit: id,
+                    words,
+                    pieces,
+                }) => {
+                    let new = pieces.iter().filter(|p| !found.contains(p));
+                    found.extend(new.cloned().collect::<Vec<_>>());
+                    return Err(not_judged(&ctx, &ledger, unit, id, words, pieces)?.into());
+                }
+                judged => judged?,
+            }
         }
         Some(harness_core::program::PROGRAM_DIFFERENTIAL_KIND) => {
             harness_oracle::ProgramDifferential.verify_timed(&ctx, unit, &features)?
@@ -2263,6 +2300,37 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
     Ok(exit)
 }
 
+/// A check of `unit` ended with no verdict: when its Rust is in use, that is
+/// stored, beside its last verdict, which stands
+/// ([`harness_core::not_judged::Recheck`]). The error to end with.
+fn not_judged(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &harness_core::Unit,
+    id: String,
+    words: String,
+    pieces: Vec<String>,
+) -> Result<Error> {
+    let words = if harness_core::deps::accepted_crate(ledger, unit).is_some() {
+        let switches =
+            harness_core::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
+        harness_core::not_judged::Recheck::keep(ledger, &id, &switches, &pieces, &words)?;
+        format!(
+            "{words}\n{id}'s Rust stays in use, and its last verdict stays on record. But it does \
+             not count as checked, and every output of the harness says so, until a check of it \
+             ends with a verdict: once that is done, `{}` makes one.",
+            hint(ctx, &format!("verify {id}"))
+        )
+    } else {
+        words
+    };
+    Ok(Error::NotJudged {
+        unit: id,
+        words,
+        pieces,
+    })
+}
+
 /// What `verify` stores and says of `verdict`, and its exit code.
 fn verify_outcome(
     ctx: &TargetContext,
@@ -2287,7 +2355,7 @@ fn verify_outcome(
         ));
     }
     let verdict = held.as_ref().unwrap_or(verdict);
-    verdict.store(&ledger.verdict_latest_path(unit_id))?;
+    harness_core::not_judged::store_verdict(ledger, unit_id, verdict)?;
     harness_core::ledger::write_atomic(
         &ledger.verdict_md_path(unit_id),
         verdict.render_md().as_bytes(),
@@ -2499,6 +2567,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         )?;
         out(r.render_line(ctx.tool.as_deref()));
         if let Some(line) = r.render_attempts_line() {
+            out(line);
+        }
+        for line in r.render_kept_lines() {
             out(line);
         }
         for line in &r.permissions {

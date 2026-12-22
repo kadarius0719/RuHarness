@@ -182,7 +182,11 @@ enum Left {
 
 fn left_kind(why: &Why) -> Left {
     match why {
-        Why::Failing | Why::GreenWaits(_) | Why::NeedsAttention(_) | Why::Waiting => Left::NeedsYou,
+        Why::Failing
+        | Why::GreenWaits(_)
+        | Why::NeedsAttention(_)
+        | Why::Waiting
+        | Why::Kept(_) => Left::NeedsYou,
         Why::MovesLast(_) => Left::Waits,
         Why::StaysC | Why::SetAside | Why::Busy | Why::CannotMove(_) => Left::StaysC,
     }
@@ -472,6 +476,9 @@ impl App {
             Why::Failing => "the judge said no at its last check".into(),
             Why::GreenWaits(_) => "a try passed and waits for your Accept".into(),
             Why::Waiting => "a try waits for your answer".into(),
+            Why::Kept(_) => {
+                "its Rust is kept, not judged yet — press i on it: its card says what to do".into()
+            }
             Why::NeedsAttention(_) => match self.start_state_of(id) {
                 Some(UnitState::Attention(cause)) => format!("needs attention: {}", cause.short()),
                 _ => why.words(id, None),

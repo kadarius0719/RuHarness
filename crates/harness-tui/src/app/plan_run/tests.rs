@@ -259,6 +259,56 @@ fn test_program_step(a: &mut App, log: &Path, rid: &str, unit: &str, outcome: &s
     assert!(told(log, rid, outcome));
 }
 
+/// Three pieces in a row whose Rust the judge could say nothing of: the run
+/// stops and says what they are, never that the set-up is wrong; the piece
+/// says so on its row, and the check-up of this computer is not run.
+#[test]
+fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
+    let tmp = TmpDir::new("plan-kept");
+    let (mut a, log) = started("plan-kept", &tmp);
+    for (n, unit) in ["u-cache", "u-hash", "u-lz77"].iter().enumerate() {
+        a.plan_run_step(quiet());
+        test_program_step(&mut a, &log, &format!("t{n}"), unit, "green");
+        ask(&mut a, &format!("m{n}"), "harness_migrate", unit);
+        assert_eq!(spawned(&mut a).act, Act::Migrate);
+        rust_try(&mut a, unit, TRY, "in-progress");
+        let dir = attempts::attempt_dir(&Ledger::new(&a.config.target), unit, TRY);
+        let answer = harness_core::not_judged::Answer {
+            request: "00000001".into(),
+            response_hash: "blake3:0".into(),
+        };
+        harness_core::not_judged::keep(&dir, "seen before its Rust", answer).unwrap();
+        reaped(&mut a, 1);
+        turn_ends(&mut a);
+        a.plan_run_step(quiet());
+        assert_eq!(a.plan_run_not_moved_reason(unit), Some(KEPT_REASON));
+        let i = (a.snapshot.units.iter())
+            .position(|u| u.unit.id == **unit)
+            .unwrap();
+        assert_eq!(a.files.units[i].state, UnitState::Kept);
+        // What to do with it judges it, as the command that does.
+        let next = a.advice(&Selection::Unit(unit.to_string())).unwrap();
+        assert!(
+            next.text.contains(&format!("`harness migrate {unit} "))
+                && next.text.contains("asks no model"),
+            "{}",
+            next.text
+        );
+    }
+    assert!(a.plan_run.is_none());
+    let said = last(&a);
+    assert!(
+        said.starts_with(
+            "The plan run stopped at u-lz77: the judge could say nothing of the Rust of three \
+             pieces in a row, u-cache, u-hash and u-lz77: "
+        ),
+        "{said}"
+    );
+    assert!(said.contains("nothing is wrong with your set-up"), "{said}");
+    assert!(!said.contains(SETUP_DOUBT), "{said}");
+    assert_eq!(a.checkup_step(), Command::None);
+}
+
 /// The chat was told `rid`'s outcome: `word`.
 fn told(log: &Path, rid: &str, word: &str) -> bool {
     let m = wait_denial(log, rid);
@@ -3283,6 +3333,11 @@ fn each_stop_ends_the_record_and_only_the_runs_own_open_the_report() {
         (
             "three",
             Stop::ThreeInARow(["u-a".into(), "u-b".into(), "u-c".into()]),
+            true,
+        ),
+        (
+            "three-kept",
+            Stop::ThreeNotJudged(["u-a".into(), "u-b".into(), "u-c".into()]),
             true,
         ),
         ("esc", Stop::Esc, false),

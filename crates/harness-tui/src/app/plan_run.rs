@@ -223,6 +223,10 @@ const FOREIGN_TROUBLE: &str = "a message the cockpit did not send reached it";
 pub const UNANSWERED_REASON: &str = "the chat ended its reply before answering — its try is \
                                      unfinished (its card offers to drop it and ask again)";
 
+/// Why a piece is not moved whose Rust the judge could say nothing of.
+pub const KEPT_REASON: &str = "its Rust is kept: the judge could say nothing of it yet (press i \
+                               on it: its card says what stands in the way)";
+
 /// The part of [`UNANSWERED_REASON`] that speaks of the unfinished try, in
 /// today's words and in the words a report was stored with before
 /// 2026-12-11: a piece's card leaves it out once the piece has no
@@ -349,6 +353,9 @@ pub enum Stop {
     Stale(String),
     /// Three pieces in a row were not moved (the last three).
     ThreeInARow([String; 3]),
+    /// Three pieces in a row have Rust the judge could say nothing of (the
+    /// last three): kept, and no fault of the set-up.
+    ThreeNotJudged([String; 3]),
     /// The person's Esc, after the step in hand.
     Esc,
     /// The person stopped the chat ([Stop], Ctrl-C).
@@ -408,6 +415,17 @@ impl Stop {
                 ),
                 format!("{OPEN_THEM}; then {AGAIN}"),
             ),
+            Stop::ThreeNotJudged([a, b, c]) => (
+                format!(
+                    "the judge could say nothing of the Rust of three pieces in a row, {a}, {b} \
+                     and {c}: the memory checker stops their test programs before that Rust is \
+                     part of them. It is kept, and nothing is wrong with your set-up"
+                ),
+                format!(
+                    "open one and press i: its card says what stands in the way; once that is \
+                     gone, {AGAIN}"
+                ),
+            ),
             Stop::Esc => ("you pressed Esc".into(), again()),
             Stop::ChatStopped => ("you stopped the chat".into(), again()),
             Stop::Cancelled => ("you stopped the running command".into(), again()),
@@ -439,6 +457,7 @@ impl Stop {
         matches!(
             self,
             Stop::ThreeInARow(_)
+                | Stop::ThreeNotJudged(_)
                 | Stop::UsageLimit(_)
                 | Stop::Unavailable(_)
                 | Stop::Stale(_)
@@ -581,6 +600,10 @@ pub struct PlanRun {
     /// The pieces not moved since the last that went green or was
     /// accepted (three in a row stop).
     in_a_row: Vec<String>,
+    /// The pieces, one after another, whose Rust the judge could say nothing
+    /// of: the set-up made and judged it as far as it goes, so they are not
+    /// among [`Self::in_a_row`].
+    not_judged_in_a_row: Vec<String>,
     /// The person's Esc: stop after the step in hand.
     pub esc: bool,
     /// The chat's generation the current piece's message went to.
@@ -1039,6 +1062,7 @@ impl App {
             sent_at: None,
             chat_gone: false,
             in_a_row: Vec::new(),
+            not_judged_in_a_row: Vec::new(),
             esc: false,
             gen: self.chat.gen,
             sent: false,
@@ -2097,6 +2121,7 @@ impl App {
         if let Some(run) = self.plan_run.as_mut() {
             run.green.push(id.to_string());
             run.in_a_row.clear();
+            run.not_judged_in_a_row.clear();
         }
         self.runlog.push(
             runlog::Kind::Cockpit,
@@ -2176,6 +2201,9 @@ impl App {
             self.plan_run_last_words()
                 .map_or_else(String::new, |w| format!(" — it said: “{}”", quoted(&w)))
         };
+        if self.rust_kept(id) {
+            return KEPT_REASON.into();
+        }
         if !u.waiting.is_empty() {
             return format!("{UNANSWERED_REASON}{}", quote());
         }
@@ -2219,6 +2247,12 @@ impl App {
         }
     }
 
+    /// Piece `id`'s Rust is kept, not judged yet
+    /// ([`harness_core::not_judged`]).
+    fn rust_kept(&self, id: &str) -> bool {
+        (self.snapshot.unit(id)).is_some_and(|u| u.waiting.iter().any(|w| w.not_judged.is_some()))
+    }
+
     /// The current piece is not moved, for `reason`: kept, logged, and the
     /// run goes on — unless it is the third in a row (the breaker) or Esc
     /// was pressed.
@@ -2247,15 +2281,25 @@ impl App {
                 runlog::Tone::Plain,
             );
         }
+        let kept = self.rust_kept(id);
         let mut three = None;
         let mut tail = String::new();
         if let Some(run) = self.plan_run.as_mut() {
             tail = tail_of(&run.spent, id);
             run.green.retain(|g| g != id);
             run.not_moved.push((id.to_string(), reason.clone()));
-            run.in_a_row.push(id.to_string());
-            if let [.., a, b, c] = run.in_a_row.as_slice() {
-                three = Some([a.clone(), b.clone(), c.clone()]);
+            let (this, other) = match kept {
+                true => (&mut run.not_judged_in_a_row, &mut run.in_a_row),
+                false => (&mut run.in_a_row, &mut run.not_judged_in_a_row),
+            };
+            other.clear();
+            this.push(id.to_string());
+            if let [.., a, b, c] = this.as_slice() {
+                let ids = [a.clone(), b.clone(), c.clone()];
+                three = Some(match kept {
+                    true => Stop::ThreeNotJudged(ids),
+                    false => Stop::ThreeInARow(ids),
+                });
             }
         }
         self.runlog.push(
@@ -2267,7 +2311,7 @@ impl App {
         );
         self.plan_record_now();
         if let Some(three) = three {
-            self.plan_run_stop(Stop::ThreeInARow(three));
+            self.plan_run_stop(three);
             return;
         }
         self.plan_run_go_on();
@@ -2493,6 +2537,7 @@ impl App {
             run.green.retain(|g| g != id);
             run.accepted.push(id.to_string());
             run.in_a_row.clear();
+            run.not_judged_in_a_row.clear();
         }
         self.runlog.push(
             runlog::Kind::Cockpit,

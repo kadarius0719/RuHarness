@@ -829,6 +829,7 @@ fn unit_state_clause(s: &UnitState) -> String {
             crate::files::callee_changed(changed)
         ),
         UnitState::Waiting => "a try stopped to wait for your answer".into(),
+        UnitState::Kept => "its Rust is kept, and the judge could say nothing of it yet".into(),
         UnitState::ChatAnswering => "the chat is answering its question".into(),
         UnitState::MovesLast => MOVES_LAST_CLAUSE.into(),
         UnitState::LastReady => LAST_READY_CLAUSE.into(),
@@ -869,6 +870,7 @@ fn cause_words(c: &Cause) -> String {
         Cause::SourceChanged => "its C changed since it was planned".into(),
         Cause::PartOutOfDate(part) => part.why.clone(),
         Cause::StaleVerdict => "the judge's check is out of date".into(),
+        Cause::NotJudged { why, .. } => why.clone(),
         Cause::TestProgramCheck { why, .. } => {
             format!("its test program is out of date: {why}")
         }
@@ -1070,6 +1072,12 @@ fn unit(app: &App, id: &str) -> Explained {
         format!("Now: {state_clause}."),
     ];
     // Only a terminal clears it: its own line says how, whole.
+    // What was seen, as the check said it.
+    if let (UnitState::Attention(Cause::NotJudged { .. }), Some(n)) = (&state, &u.report.not_judged)
+    {
+        let seen = harness_core::text::safe_line(&n.why.replace('\n', " "));
+        card.push(format!("What was seen: {seen}"));
+    }
     if let UnitState::Attention(Cause::TestProgramCheck {
         way_out,
         measure: false,

@@ -241,6 +241,51 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     );
     assert!(first.join("two/Cargo.toml").is_file());
 
+    // A piece whose newest check ended with no verdict: its last one stands
+    // for the program as it is, so it is handed over, and that is said, on
+    // the screen and in the README.
+    let ledger = Ledger::of(&target);
+    let kept = |pieces: &[String]| {
+        let none = harness_core::memory_checker::Switches::default();
+        harness_core::not_judged::Recheck::keep(&ledger, "u-callee", &none, pieces, "seen")
+            .unwrap();
+    };
+    kept(&[]);
+    let (code, stdout, stderr) = harness(&["export", "--target", root_s, "--allow-unsandboxed"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("export: u-callee: its newest check ended with no verdict on it")
+            && stdout.contains("harness verify u-callee"),
+        "{stdout}"
+    );
+    let readme = std::fs::read_to_string(first.join("README.md")).unwrap();
+    assert!(
+        readme.contains(
+            "- `pieces/callee_rs/`: checked against its C and found the same, but its \
+                         newest check, of "
+        ),
+        "{readme}"
+    );
+    // Out of date for another reason too: refused, with what stands in the
+    // way, not a bare "re-check it".
+    let lib = root.join("migration/units/u-callee/callee_rs/src/lib.rs");
+    std::fs::write(&lib, format!("{}\n// changed\n", two::CALLEE_RS)).unwrap();
+    kept(&["u-caller".to_string()]);
+    let (code, stdout, stderr) = harness(&["export", "--target", root_s, "--allow-unsandboxed"]);
+    assert_eq!(code, 1, "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("u-callee is not checked as the program stands: ")
+            && stderr.contains("the Rust of u-caller has a part in that"),
+        "{stderr}"
+    );
+    std::fs::write(&lib, two::CALLEE_RS).unwrap();
+    let store = |unit: &str| {
+        let path = ledger.verdict_latest_path(unit);
+        let verdict = harness_core::Verdict::load(&path).unwrap();
+        harness_core::not_judged::store_verdict(&ledger, unit, &verdict).unwrap();
+    };
+    store("u-callee");
+
     // An explicit folder and name win, and replace the record.
     let second = tmp.path().join("second");
     let (code, stdout, stderr) = harness(&[

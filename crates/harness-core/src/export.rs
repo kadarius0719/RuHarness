@@ -423,6 +423,9 @@ pub struct ReadmeFacts {
     /// those whose strength could not be measured, or not for all their code
     /// ([`crate::test_program::Unmeasured::why`]).
     pub test_programs: Vec<ReadmeTestProgram>,
+    /// The folders of the pieces whose newest check ended with no verdict
+    /// ([`crate::not_judged::Recheck`]), each with when that was.
+    pub not_judged: Vec<(String, String)>,
     /// The licence files copied beside the README.
     pub licence_files: Vec<String>,
 }
@@ -541,6 +544,18 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         text.push_str(&format!("{}\n\n", crate::worth_knowing::CLOSING));
     }
     list(&mut text, false);
+    if !facts.not_judged.is_empty() {
+        for (folder, when) in &facts.not_judged {
+            text.push_str(&format!(
+                "- `{}/`: checked against its C and found the same, but its newest check, of {}, \
+                 ended with no verdict: its test program did something else with the memory \
+                 checker on before this Rust was part of it, so nothing could be said of it\n",
+                code_span(folder),
+                crate::text::safe_line(when)
+            ));
+        }
+        text.push('\n');
+    }
     if !facts.test_programs.is_empty() {
         for t in &facts.test_programs {
             text.push_str(&format!(
@@ -1045,6 +1060,7 @@ mod tests {
                 memory_grant: false,
             }],
             test_programs: Vec::new(),
+            not_judged: Vec::new(),
             licence_files: vec!["LICENSE".into()],
         }
     }
@@ -1217,6 +1233,17 @@ This is a translation of the original program, and its licence terms apply. The 
              part: it was checked on other C\n"
         ));
         f.test_programs.clear();
+        // So is a newest check that ended with no verdict.
+        f.not_judged = vec![("pieces/callee_rs".into(), "2026-12-22T10:00:00Z".into())];
+        assert!(
+            readme_text(&f).contains(
+                "\n## Worth knowing\n\n- `pieces/callee_rs/`: checked against its C and found the \
+                 same, but its newest check, of 2026-12-22T10:00:00Z, ended with no verdict: "
+            ),
+            "{}",
+            readme_text(&f)
+        );
+        f.not_judged.clear();
         f.licence_files.clear();
         f.pieces.truncate(1);
         let text = readme_text(&f);
