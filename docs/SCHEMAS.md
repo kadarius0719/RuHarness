@@ -1853,9 +1853,11 @@ says the C alone failed or printed otherwise, and the question is unanswered, `m
 `withdrawn`), says so, and goes on. A question asked again after that stays, and one whose taking
 back was cut short is finished by the next `migrate`. Nothing is deleted.
 
-Two things follow, and are meant: while a kept answer waits, `--retry` buys no fresh one; and a
-try whose result an older harness recorded as varying keeps that verdict, without
-`c_asked_first`, so its question can be taken back once and is asked again after a full judging.
+Two things follow, and are meant: while a kept answer waits that the command would take (its own
+try, the same provider and model, no note, the question unchanged), `--retry` judges that one and
+buys no fresh one, and in every other case it asks anew; and a try whose result an older harness
+recorded as varying keeps that verdict, without `c_asked_first`, so its question can be taken
+back once and is asked again after a full judging.
 
 **Only for its own C** (2026-12-22): a kept answer counts while the attempt's `unit_source` is the
 piece's C as it is now. Once that changed, no command or screen says that it waits, the next
