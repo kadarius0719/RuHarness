@@ -14,6 +14,7 @@
 use crate::confine::{Confinement, DriverRun};
 use crate::exec::{RunFailure, RunOutput, Runner};
 use crate::left::{self, Left};
+use crate::repeat;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
@@ -205,7 +206,8 @@ pub enum Difference {
 /// and `pinned`, what that validation saw: compute every input as
 /// [`validate_driver`] records it, run its first three checks
 /// (`driver-build`, `driver-shape`, `symbols-called`) exactly as it does,
-/// run the -O2 program once, and compare. [`InPlace::Same`] only when the
+/// run the -O2 program once (its many runs were made a moment before, of the
+/// same object), and compare. [`InPlace::Same`] only when the
 /// inputs and the policy equal `earlier`'s, no name a quoted `#include` of
 /// the test program spells (in any `#if` branch) exists beside it where it
 /// now lives (file, folder or link), the three checks equal
@@ -334,6 +336,8 @@ struct Setup {
     grant: DriverGrant,
     /// The planted bugs the person ruled out on today's C.
     rulings: Standing,
+    /// Its test program may run threads ([`harness_core::threads`]).
+    threaded: bool,
 }
 
 impl Setup {
@@ -380,6 +384,16 @@ impl Setup {
         if grant == DriverGrant::Streams {
             toolchain.push(harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY.to_string());
         }
+        // Where its test program may run threads, every run an answer is
+        // taken from is repeated (`crate::repeat`), and the record says so.
+        let threaded = harness_core::threads::may_start(
+            &prep.facts,
+            harness_core::deps::plan_for(&Ledger::of(target), unit)?.as_ref(),
+            unit,
+        );
+        if threaded {
+            toolchain.push(harness_core::threads::RUNS_TOOLCHAIN_ENTRY.to_string());
+        }
         let inputs = DriverValidationInputs {
             unit_source,
             driver: driver_digest,
@@ -402,6 +416,7 @@ impl Setup {
             driver_args,
             grant,
             rulings,
+            threaded,
         })
     }
 
@@ -426,6 +441,7 @@ impl Setup {
             facts: &prep.facts,
             grant: self.grant,
             rulings: &self.rulings,
+            threaded: self.threaded,
         }
     }
 }
@@ -971,6 +987,9 @@ struct Ctx<'a> {
     /// The planted bugs the person ruled out on today's C, by key: one the
     /// test program misses is not counted.
     rulings: &'a Standing,
+    /// Its test program may run threads: every run an answer is taken from
+    /// is repeated.
+    threaded: bool,
 }
 
 fn pass(name: &str, detail: String) -> Check {
@@ -1081,14 +1100,22 @@ impl Ctx<'_> {
 
         // 4. determinism: three separate runs, each in its own empty
         // folder, identical in what they print and what they leave, bounded.
+        let repeats = repeat::Repeats::new(self.threaded);
         let mut outputs: Vec<RunOutput> = Vec::new();
         let mut lefts: Vec<Left> = Vec::new();
+        // Where threads run, the runs as they ended: one that ends badly
+        // now and then is a result that varies.
+        let mut ended: Vec<repeat::Run> = Vec::new();
         let mut run_failed: Option<Check> = None;
         let mut slowest = Duration::ZERO;
         watch.check("determinism");
         for i in 0..DETERMINISM_RUNS {
             let started = std::time::Instant::now();
-            match self.confined.run_driver(&o2)? {
+            let run = self.confined.run_driver(&o2)?;
+            if self.threaded {
+                ended.push(run.clone());
+            }
+            match run {
                 Ok(run) => {
                     // The first run of a just-linked binary can carry the
                     // system's first-exec check (seconds on macOS): the
@@ -1106,7 +1133,10 @@ impl Ctx<'_> {
             }
         }
         if let Some(check) = run_failed {
-            gate!(check);
+            gate!(match repeat::test_varies(&ended, false) {
+                Some(words) => fail("determinism", words),
+                None => check,
+            });
         }
         // A mutant timeout counts as a KILL only because the original driver
         // finishes far inside the mutant limit; a slow driver would make
@@ -1130,8 +1160,29 @@ impl Ctx<'_> {
             out: outputs.first().cloned().unwrap_or_default(),
             left: lefts.first().cloned().unwrap_or(Left::Entries(Vec::new())),
         };
+        if self.threaded {
+            // Three runs say little of what timing decides: many more, a
+            // few at once, held to one another.
+            watch.part("run it again and again");
+            let last = ended.pop().unwrap_or_else(|| Ok(pinned.clone()));
+            ended.extend(repeats.more(last, 1, &|| self.confined.run_driver(&o2))?);
+            if let Some(words) = repeat::test_varies(&ended, false) {
+                gate!(fail("determinism", words));
+            }
+        }
         gate!(match determinism_check(&outputs) {
-            check if check.passed => left_determinism(&lefts).unwrap_or(check),
+            check if check.passed => match left_determinism(&lefts) {
+                Some(check) => check,
+                None if self.threaded => pass(
+                    "determinism",
+                    format!(
+                        "{} runs, {} bytes, byte-identical",
+                        ended.len(),
+                        pinned.out.stdout.len()
+                    ),
+                ),
+                None => check,
+            },
             check => check,
         });
 
@@ -1146,7 +1197,11 @@ impl Ctx<'_> {
             Err(stderr) => fail("opt-levels", format!("the -O0 build failed: {stderr}")),
             Ok(()) => {
                 watch.part("run");
-                match self.confined.run_driver(&o0)? {
+                let mut runs = repeats.runs(1, &|| self.confined.run_driver(&o0))?;
+                let of = runs.len();
+                let varies = repeat::test_varies(&runs, false);
+                match runs.swap_remove(0) {
+                    _ if varies.is_some() => fail("opt-levels", varies.unwrap_or_default()),
                     Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
                     Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => {
                         fail(
@@ -1160,7 +1215,11 @@ impl Ctx<'_> {
                     }
                     Ok(DriverRun { out, .. }) if out == pinned.out => pass(
                         "opt-levels",
-                        format!("-O0 output identical to -O2 ({} bytes)", out.stdout.len()),
+                        format!(
+                            "-O0 output identical to -O2 ({} bytes){}",
+                            out.stdout.len(),
+                            repeat::passed_tail(of)
+                        ),
                     ),
                     Ok(DriverRun { out, .. }) => {
                         let (stream, a, b) = differing_stream(&out, &pinned.out);
@@ -1192,7 +1251,7 @@ impl Ctx<'_> {
             Err(stderr) => fail("sanitizers", format!("sanitizer build failed: {stderr}")),
             Ok(()) => {
                 watch.part("run");
-                crate::sanitizer_check(self.runner, &self.confined, &san)?
+                crate::sanitizer_check(self.runner, &self.confined, &san, &repeats)?
             }
         });
 
@@ -1619,8 +1678,8 @@ impl Ctx<'_> {
         })?;
         again(trials.jobs > 1 && ran.iter().any(|t| matches!(t, Trial::TimedOut(_))));
         let mut ran = settle(ran, trials.jobs, |bin| {
-            let run = trials.confined_alone.run_driver(bin)?;
-            Ok(match judge_run(run, trials.pinned, bin) {
+            let trial = self.judge_mutant(trials.pinned, trials.confined_alone, bin)?;
+            Ok(match trial {
                 Trial::Done(outcome) => outcome,
                 Trial::TimedOut(_) => MutantOutcome::Killed,
             })
@@ -1772,8 +1831,52 @@ impl Ctx<'_> {
         if built.is_err() {
             return Ok(Trial::Done(MutantOutcome::NotCompiled));
         }
-        Ok(judge_run(confined.run_driver(&bin)?, pinned, &bin))
+        self.judge_mutant(pinned, confined, &bin)
     }
+
+    /// Run the trial change's program `bin` and judge it ([`judge_run`]).
+    /// Where the test program may run threads, a catch must be a catch on
+    /// every run: one that was made only because the output varied (the
+    /// planted bug's doing or not, no one run can tell) is made again
+    /// [`CATCHES_CONFIRMED`] times, and one run that gives what the
+    /// original gives takes it back. The strict reading: it can only
+    /// lower what the test program is credited with.
+    fn judge_mutant(
+        &self,
+        pinned: &DriverRun,
+        confined: &Confinement<'_>,
+        bin: &Path,
+    ) -> Result<Trial, Error> {
+        let trial = judge_run(confined.run_driver(bin)?, pinned, bin);
+        if self.threaded {
+            return a_catch_on_every_run(trial, || {
+                Ok(judge_run(confined.run_driver(bin)?, pinned, bin))
+            });
+        }
+        Ok(trial)
+    }
+}
+
+/// How many more times a caught trial change is run where the test program
+/// may run threads. The original gave one result on some sixty runs before
+/// any bug was planted, so two are enough to take back a chance catch.
+const CATCHES_CONFIRMED: usize = 2;
+
+/// `trial`, taken back when it is a catch that `again`, asked
+/// [`CATCHES_CONFIRMED`] more times, once gives as no difference at all.
+fn a_catch_on_every_run(
+    trial: Trial,
+    again: impl Fn() -> Result<Trial, Error>,
+) -> Result<Trial, Error> {
+    if trial == Trial::Done(MutantOutcome::Killed) {
+        for _ in 0..CATCHES_CONFIRMED {
+            let once_more = again()?;
+            if once_more == Trial::Done(MutantOutcome::Survived) {
+                return Ok(once_more);
+            }
+        }
+    }
+    Ok(trial)
 }
 
 /// How one trial change came out among the others.
@@ -2100,6 +2203,37 @@ ld.lld: error: undefined symbol: DEFAULT_MEM_ALLOCATOR\n\
 >>> referenced by node.c\n\
 >>>               /p/migration/build/u-node/test-link/obj/002-node.o:(cmark_node_new)\n\
 clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+
+    /// Where threads run, a planted bug counts as caught only when every
+    /// run of its program shows a difference: output that varies by itself
+    /// catches nothing.
+    #[test]
+    fn a_catch_that_one_run_does_not_show_is_none() {
+        let killed = || Trial::Done(MutantOutcome::Killed);
+        let survived = || Trial::Done(MutantOutcome::Survived);
+        let runs = std::cell::Cell::new(0);
+        let then = |second: Trial, third: Trial| {
+            runs.set(0);
+            move |n: usize| match n {
+                1 => second.clone(),
+                _ => third.clone(),
+            }
+        };
+        let judged = |first: Trial, later: &dyn Fn(usize) -> Trial| {
+            a_catch_on_every_run(first, || {
+                runs.set(runs.get() + 1);
+                Ok(later(runs.get()))
+            })
+            .unwrap()
+        };
+        assert_eq!(judged(killed(), &then(killed(), killed())), killed());
+        assert_eq!(runs.get(), CATCHES_CONFIRMED);
+        assert_eq!(judged(killed(), &then(killed(), survived())), survived());
+        assert_eq!(judged(killed(), &then(survived(), killed())), survived());
+        // A missed one is not run again.
+        assert_eq!(judged(survived(), &then(killed(), killed())), survived());
+        assert_eq!(runs.get(), 0);
+    }
 
     /// Half the cores by default, at least 1; the variable over it when it
     /// reads as a whole number of at least 1; never more than there are.

@@ -404,6 +404,8 @@ pub(crate) fn promote_attempt(
     }
     std::fs::rename(&staged, &p.crate_dir).context("swapping candidate in")?;
 
+    // What an earlier check of these same files found to vary still holds.
+    let earlier = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
     // The judge again, the Rust now in its place: its time said in its own
     // line, as the first check's is (at a terminal only).
     let in_place = oracle
@@ -413,7 +415,10 @@ pub(crate) fn promote_attempt(
                 &format!("{command}: the check again, with the Rust in its place"),
                 &times,
             ));
-            verdict
+            match &earlier {
+                Some(earlier) => verdict.keeping_what_varied(earlier),
+                None => verdict,
+            }
         });
     let verdict = match in_place {
         Ok(v) if v.green => v,

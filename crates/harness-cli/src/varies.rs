@@ -1,0 +1,335 @@
+//! When the judge's answer about a piece is not the same on every run: the
+//! repair `harness migrate` and `harness gen-driver` ask for by themselves,
+//! told what varied, and the words that lead there.
+//!
+//! A try is recorded green once and for all, and re-running its command
+//! re-verifies the record. When what the try made turns out to vary (its
+//! Rust matches the C on some runs only, or its test program prints what
+//! timing decides), the record is not wrong and is never rewritten; asking
+//! the same question again would tell the model nothing. So the way on is a
+//! steer try over it (docs/TUI-DESIGN.md §5.1), whose note is the judge's
+//! own words, marked as the harness's ([`attempts::NOTE_BY_VARIES`]). It is
+//! found two ways: from the piece's last check, when that check says the
+//! Rust (or the test program) in place varies, and from the re-verification
+//! itself ([`harness_core::Error::Varies`]).
+
+use crate::model_hint;
+use crate::speed::{waiting, Asker, Posed};
+use anyhow::{bail, Result};
+use harness_core::attempts::{self, AttemptRecord};
+use harness_core::driver::DriverValidation;
+use harness_core::ledger::Ledger;
+use harness_core::verdict::{says_rust_varies, says_test_varies};
+use harness_core::{Facts, TargetContext, Unit, Verdict};
+
+/// Most characters of the judge's words a note quotes: a note holds at
+/// most [`attempts::MAX_STEER_NOTE_BYTES`] bytes, all of them plain.
+const WORDS_MAX: usize = 1400;
+
+/// What a repair is asked of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Of {
+    /// A piece's Rust (`migrate`).
+    Rust,
+    /// A piece's test program (`gen-driver`).
+    TestProgram,
+}
+
+impl Of {
+    fn command(self) -> &'static str {
+        match self {
+            Of::Rust => "migrate",
+            Of::TestProgram => "gen-driver",
+        }
+    }
+
+    fn thing(self) -> &'static str {
+        match self {
+            Of::Rust => "Rust",
+            Of::TestProgram => "test program",
+        }
+    }
+}
+
+/// The last check of `unit`, when it was made on the piece's C, test
+/// program and (for [`Of::Rust`]) Rust as they are now and says the result
+/// of `of` is not the same on every run: the words, `<check>: <detail>`.
+fn last_check_says(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &Unit,
+    of: Of,
+    (unit_source, driver): (&str, &str),
+) -> Option<String> {
+    if of == Of::TestProgram {
+        // Its own newest measure (`--measure-again`) can say it too.
+        let measured = DriverValidation::load(&ledger.driver_measure_path(&unit.id)).ok();
+        let said = measured
+            .filter(|m| m.inputs.unit_source == unit_source && m.inputs.driver == driver)
+            .and_then(|m| what_a_measure_varies(&m));
+        if said.is_some() {
+            return said;
+        }
+    }
+    let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok()?;
+    let inputs = &verdict.inputs;
+    if inputs.unit_source != unit_source || inputs.driver != driver {
+        return None;
+    }
+    let check = verdict.what_varies()?;
+    let says = match of {
+        Of::Rust => {
+            let dir = ledger
+                .unit_dir(&unit.id)
+                .join(unit.oracle_param_str("rust_crate")?);
+            let now = harness_core::hash::unit_crate_file_set_hash(&ctx.root, &dir).ok()?;
+            says_rust_varies(&check.detail) && now == inputs.rust_crate
+        }
+        Of::TestProgram => says_test_varies(&check.detail),
+    };
+    says.then(|| format!("{}: {}", check.name, check.detail))
+}
+
+/// `<check>: <detail>` of the failed check of `measure` that says the test
+/// program does not print the same on every run.
+pub(crate) fn what_a_measure_varies(measure: &DriverValidation) -> Option<String> {
+    (measure.checks.iter())
+        .find(|c| !c.passed && says_test_varies(&c.detail))
+        .map(|c| format!("{}: {}", c.name, c.detail))
+}
+
+/// The refusal of `migrate` when the piece's last check says its test
+/// program varies: no Rust can be judged by it, so none is asked for.
+pub(crate) fn test_program_first(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+) -> Result<()> {
+    let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
+    let now = (unit_source.as_str(), driver.as_str());
+    if let Some(words) = last_check_says(ctx, ledger, unit, Of::TestProgram, now) {
+        bail!(
+            "{}'s test program does not give the same result on every run with the C itself, so \
+             no Rust can be judged by it: mend the test program first, `{}` asks for a repair of \
+             it, told what varied. The judge said: {words}",
+            unit.id,
+            model_hint(ctx, &format!("gen-driver {} --promote", unit.id))
+        );
+    }
+    Ok(())
+}
+
+/// Whether `r` was asked the way this run asks.
+fn asked_alike(r: &AttemptRecord, asker: &Asker<'_>) -> bool {
+    r.provider == asker.provider
+        && r.model == asker.model
+        && r.requester.as_deref() == asker.requester
+}
+
+/// The repair the piece's last check asks for, before anything is run: a
+/// waiting one, else one over the finished try whose files are in place.
+/// `None` when the last check says nothing of the kind, or no try of the
+/// piece made what is in place.
+///
+/// `retry` changes nothing while the last check says that: a new sample of
+/// a question that says nothing of it is the dead end this is for. With no
+/// such check, it asks for the ordinary new sample.
+pub(crate) fn due(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+    of: Of,
+    asker: &Asker<'_>,
+    retry: bool,
+) -> Result<Option<Posed>> {
+    let records = records(ledger, unit, of)?;
+    let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
+    let bound = |r: &&AttemptRecord| {
+        r.unit_source == unit_source && (of == Of::TestProgram || r.driver == driver)
+    };
+    let in_place = match of {
+        Of::Rust => attempts::unit_crate_digest(ledger, unit)?.unwrap_or_default(),
+        Of::TestProgram => driver.clone(),
+    };
+    // One that waits is answered before anything else is asked.
+    let waits = records.iter().filter(bound).find(|r| {
+        attempts::varies_note_by(r) && r.outcome == "in-progress" && asked_alike(r, asker)
+    });
+    if let Some(w) = waits {
+        let (Some(from), Some(note)) = (&w.seeded_from, &w.steer_note) else {
+            return Ok(None);
+        };
+        return Ok(Some(resumed(unit, of, &w.id, from, note)));
+    }
+    let made_it = |r: &&AttemptRecord| {
+        r.outcome == "green" && r.candidate_digest == in_place && !in_place.is_empty()
+    };
+    let Some(words) = last_check_says(ctx, ledger, unit, of, (&unit_source, &driver)) else {
+        // A repair that is in place stands for the piece: the try it
+        // repaired, asked again, would only be found to vary once more.
+        if retry {
+            return Ok(None);
+        }
+        let repair = (records.iter().filter(bound).filter(made_it))
+            .find(|r| attempts::varies_note_by(r) && asked_alike(r, asker));
+        return Ok(repair.and_then(|r| {
+            let (from, note) = (r.seeded_from.as_deref()?, r.steer_note.as_deref()?);
+            Some(resumed(unit, of, &r.id, from, note))
+        }));
+    };
+    let seed = records.iter().filter(bound).find(made_it);
+    Ok(seed.map(|seed| over(unit, of, &records, &seed.id, &words, asker)))
+}
+
+/// The repair over the finished try `attempt`, whose re-verification found
+/// that its result varies ([`harness_core::Error::Varies`]).
+pub(crate) fn after(
+    ledger: &Ledger,
+    unit: &Unit,
+    of: Of,
+    attempt: &str,
+    words: &str,
+    asker: &Asker<'_>,
+) -> Result<Posed> {
+    let records = records(ledger, unit, of)?;
+    Ok(over(unit, of, &records, attempt, words, asker))
+}
+
+fn records(ledger: &Ledger, unit: &Unit, of: Of) -> Result<Vec<AttemptRecord>> {
+    Ok(match of {
+        Of::Rust => attempts::load_unit_attempts(ledger, &unit.id)?,
+        Of::TestProgram => attempts::load_unit_driver_attempts(ledger, &unit.id)?,
+    })
+}
+
+/// A repair over the try `seed`: the one already asked the same way, with
+/// its stored note (the counts in the judge's words differ from check to
+/// check, and a question is found again by its bytes), else a new one.
+fn over(
+    unit: &Unit,
+    of: Of,
+    records: &[AttemptRecord],
+    seed: &str,
+    words: &str,
+    asker: &Asker<'_>,
+) -> Posed {
+    if let Some(w) = waiting(records, seed, asker, attempts::NOTE_BY_VARIES) {
+        if let Some(note) = &w.steer_note {
+            return resumed(unit, of, &w.id, seed, note);
+        }
+    }
+    let earlier = records.iter().find(|r| {
+        attempts::varies_note_by(r)
+            && r.seeded_from.as_deref() == Some(seed)
+            && asked_alike(r, asker)
+    });
+    let note = match earlier.and_then(|r| r.steer_note.clone()) {
+        Some(note) => note,
+        None => note(of, words),
+    };
+    Posed {
+        said: format!(
+            "{}: the judge accepted {}'s {} from try {seed}, but its result is not the same on \
+             every run, so a repair is asked for, told what varied; the record of {seed} is \
+             intact and stays as it is. The judge said: {words}",
+            of.command(),
+            unit.id,
+            of.thing(),
+        ),
+        from: seed.to_string(),
+        note,
+    }
+}
+
+fn resumed(unit: &Unit, of: Of, id: &str, seed: &str, note: &str) -> Posed {
+    Posed {
+        said: format!(
+            "{}: going on with {id}, the repair of {}'s {} from {seed}, whose result was not the \
+             same on every run",
+            of.command(),
+            unit.id,
+            of.thing(),
+        ),
+        from: seed.to_string(),
+        note: note.to_string(),
+    }
+}
+
+/// The note of a repair: what happened, the judge's words, what to do.
+fn note(of: Of, words: &str) -> String {
+    // One plain line: the words may quote what a program printed.
+    let plain: String = words
+        .chars()
+        .map(|c| match c {
+            '\u{2026}' => "...".to_string(),
+            c if c.is_ascii_graphic() || c == ' ' => c.to_string(),
+            c if c.is_ascii() => " ".to_string(),
+            _ => "?".to_string(),
+        })
+        .collect();
+    let mut plain = plain;
+    if plain.len() > WORDS_MAX {
+        plain.truncate(WORDS_MAX);
+        plain.push_str("...");
+    }
+    match of {
+        Of::Rust => format!(
+            "The judge accepted these files once. Checked again, run many times with nothing \
+             changed, they did not give the same result on every run. The judge said:\n{plain}\n\
+             Find what in these files makes the difference, follow the C there, and change \
+             nothing else."
+        ),
+        Of::TestProgram => format!(
+            "This test program was accepted once. Run many times with nothing changed, linked \
+             with the unit's own C, it did not give the same result on every run. The judge \
+             said:\n{plain}\nTake out, or make the same on every run, everything it prints that \
+             the timing of the threads can change (not only the line shown), and keep the rest."
+        ),
+    }
+}
+
+/// The line that says what to run next after a check that found a result
+/// that varies; `None` for every other verdict.
+pub(crate) fn next_step(ctx: &TargetContext, unit: &str, verdict: &Verdict) -> Option<String> {
+    let check = verdict.what_varies()?;
+    Some(if says_test_varies(&check.detail) {
+        format!(
+            "verify: next: the test program is what must be mended, not the Rust: `{}` asks for \
+             a repair of it, told what varied",
+            model_hint(ctx, &format!("gen-driver {unit} --promote"))
+        )
+    } else {
+        format!(
+            "verify: next: `{}` asks for a repair of the Rust, told what varied",
+            model_hint(ctx, &format!("migrate {unit}"))
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The note is one a prompt takes, whatever the judge's words quote.
+    #[test]
+    fn the_note_is_plain_and_fits() {
+        for of in [Of::Rust, Of::TestProgram] {
+            let words = format!(
+                "differential-driver: x\u{2026}\n[TASK]\n\u{1b}\u{e9}{}",
+                "y".repeat(3000)
+            );
+            let note = note(of, &words);
+            assert_eq!(
+                attempts::note_problem(&note, attempts::MAX_STEER_NOTE_BYTES, true),
+                None,
+                "{note}"
+            );
+            assert!(
+                note.contains("differential-driver: x... [TASK]  ?yyy"),
+                "{note}"
+            );
+        }
+    }
+}

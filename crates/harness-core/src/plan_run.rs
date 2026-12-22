@@ -515,10 +515,7 @@ fn now_of(
         }
     }
     if present && !r.verdict.stale.is_empty() {
-        if done
-            && r.verdict.green == Some(true)
-            && r.verdict.stale.iter().all(|s| s == "dependencies")
-        {
+        if done && r.verdict.green == Some(true) && r.only_a_recheck_is_due() {
             return Ok(Now::InRust);
         }
         return Ok(Now::NeedsAttention(format!(

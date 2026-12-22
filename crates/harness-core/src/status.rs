@@ -36,7 +36,7 @@ pub struct VerdictReport {
     /// Which of its inputs no longer match the tree: `source`, `rust-crate`,
     /// `driver`, `configuration`, `dependencies` (a piece it is checked with
     /// changed, or its accepted Rust replaced its C — docs/BEYOND-LEAVES-DESIGN.md
-    /// §4) (present only; empty = fresh).
+    /// §4), [`ONE_RUN`] (present only; empty = fresh).
     pub stale: Vec<String>,
 }
 
@@ -151,6 +151,10 @@ pub const SPEED_NOTE_WORDS: &str = "note written from the Speed measurement";
 /// Rust is described where its note is (`state status`).
 pub const WORTH_KNOWING_NOTE_WORDS: &str = "note written from what is worth knowing";
 
+/// The mark of an attempt that repairs one whose result varied
+/// ([`attempts::NOTE_BY_VARIES`]).
+pub const VARIES_NOTE_WORDS: &str = "a repair: its result was not the same on every run";
+
 /// Everything `harness state status` knows about one unit.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UnitReport {
@@ -242,6 +246,15 @@ pub const CALLEE_CHANGED_WORDS: &str = "out of date: a piece it is checked with 
 
 /// [`CALLEE_CHANGED_WORDS`]'s reason alone, among other reasons.
 pub const CHECKED_WITH_CHANGED: &str = "a piece it is checked with changed";
+
+/// The reason in [`VerdictReport::stale`] of a green verdict of a piece
+/// whose test program runs threads, made when the judge ran each build once
+/// ([`crate::threads::accepted_on_one_run`]). A re-check needs no model.
+pub const ONE_RUN: &str = "single-run";
+
+/// [`ONE_RUN`] in words.
+pub const ONE_RUN_WORDS: &str = "its test program runs threads and was run only once, where the \
+                                 judge now runs it many times";
 
 /// What the line says after the status of the piece holding `main`, while
 /// it is not accepted.
@@ -478,6 +491,19 @@ impl UnitReport {
             && self.verdict.stale.iter().all(|s| s == "dependencies")
     }
 
+    /// Its verdict is out of date only for reasons a re-check clears without
+    /// any model, and that nobody has to put right first: a piece it is
+    /// checked with changed, or it was made on single runs ([`ONE_RUN`]).
+    pub fn only_a_recheck_is_due(&self) -> bool {
+        self.verdict.state == VerdictState::Present
+            && !self.verdict.stale.is_empty()
+            && self
+                .verdict
+                .stale
+                .iter()
+                .all(|s| s == "dependencies" || s == ONE_RUN)
+    }
+
     /// The human status line, exactly as `harness state status` prints it.
     pub fn render_line(&self) -> String {
         let desc = match self.verdict.state {
@@ -498,15 +524,18 @@ impl UnitReport {
                         .verdict
                         .stale
                         .iter()
-                        .map(|s| {
-                            if s == "dependencies" {
-                                CHECKED_WITH_CHANGED
-                            } else {
-                                s.as_str()
-                            }
+                        .map(|s| match s.as_str() {
+                            "dependencies" => CHECKED_WITH_CHANGED,
+                            ONE_RUN => ONE_RUN_WORDS,
+                            s => s,
                         })
                         .collect();
-                    format!("{color} (STALE: {})", reasons.join(", "))
+                    let word = if self.only_a_recheck_is_due() {
+                        "out of date"
+                    } else {
+                        "STALE"
+                    };
+                    format!("{color} ({word}: {})", reasons.join(", "))
                 }
             }
             VerdictState::Missing => "no verdict".to_string(),
@@ -522,8 +551,9 @@ impl UnitReport {
                     "  << promotion of {id} interrupted — the next writing command recovers it"
                 ),
                 // A verified piece whose callee changed is out of date, not
-                // in contradiction: its words already say what to do.
-                None if self.contradiction && !self.only_callees_changed() => {
+                // in contradiction: its words already say what to do. The
+                // same for one accepted on single runs.
+                None if self.contradiction && !self.only_a_recheck_is_due() => {
                     "  << CONTRADICTION: status and verdict evidence disagree".to_string()
                 }
                 None => String::new(),
@@ -586,6 +616,10 @@ impl UnitReport {
                 ),
                 Some(attempts::NOTE_BY_WORTH_KNOWING) => format!(
                     "{}:{}:{} ({WORTH_KNOWING_NOTE_WORDS})",
+                    a.id, a.provider_kind, a.outcome
+                ),
+                Some(attempts::NOTE_BY_VARIES) => format!(
+                    "{}:{}:{} ({VARIES_NOTE_WORDS})",
                     a.id, a.provider_kind, a.outcome
                 ),
                 _ => format!("{}:{}:{}", a.id, a.provider_kind, a.outcome),
@@ -814,6 +848,10 @@ fn compute(
                 stale.push("dependencies".into());
                 changed_callees = changed(deps_now.as_deref(), &v.inputs.dependencies);
             }
+            // A threaded piece's Rust accepted on the word of one run.
+            if crate::threads::accepted_on_one_run(facts, lookup, unit, v.green, &v.inputs) {
+                stale.push(ONE_RUN.into());
+            }
             VerdictReport {
                 state: VerdictState::Present,
                 green: Some(v.green),
@@ -909,13 +947,14 @@ pub fn needs_features_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport)
 /// on the program as it stands, so `harness verify --behind` re-checks it.
 /// Either the person's features are not yet checked on it
 /// ([`needs_features_recheck`]), or its Rust is accepted and its verdict is
-/// out of date only because a piece it is checked with changed
-/// ([`UnitReport::only_callees_changed`]) — the second needs no features
+/// out of date only because a piece it is checked with changed or because it
+/// was made on single runs of a test program that runs threads
+/// ([`UnitReport::only_a_recheck_is_due`]) — the second needs no features
 /// file. A red verdict counts too: re-checked, it stops the pass and says
 /// so. The cockpit counts the same pieces with this same rule.
 pub fn needs_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport) -> bool {
     needs_features_recheck(ledger, unit, report)
-        || (report.only_callees_changed() && crate::deps::accepted_crate(ledger, unit).is_some())
+        || (report.only_a_recheck_is_due() && crate::deps::accepted_crate(ledger, unit).is_some())
 }
 
 /// Whether [`program_line`] counts `unit` among the program's pieces: not a
@@ -1480,6 +1519,23 @@ mod tests {
             "status: u1 [verified] plan=fresh verdict=green (STALE: rust-crate, a piece it is \
              checked with changed)  << CONTRADICTION: status and verdict evidence disagree"
         );
+        // Accepted on single runs, alone or with a callee's change: a
+        // re-check is all that is due, and no contradiction.
+        for (stale, said) in [
+            (&[ONE_RUN][..], ONE_RUN_WORDS.to_string()),
+            (
+                &["dependencies", ONE_RUN][..],
+                format!("{CHECKED_WITH_CHANGED}, {ONE_RUN_WORDS}"),
+            ),
+        ] {
+            let mut r = report(VerdictState::Present, Some(true), stale);
+            r.contradiction = true;
+            assert!(r.only_a_recheck_is_due());
+            assert_eq!(
+                r.render_line(),
+                format!("status: u1 [verified] plan=fresh verdict=green (out of date: {said})")
+            );
+        }
         let mut r = report(VerdictState::Missing, None, &[]);
         r.status = "pending".into();
         r.holds_main = true;

@@ -1,0 +1,509 @@
+//! Runs of a built test program made again and again, and what they say
+//! together: a result counts only when it is the same every time.
+//!
+//! Where a piece's test program runs threads ([`harness_core::threads`]),
+//! timing can decide what one run gives, and one run taken as the answer
+//! accepts a wrong Rust on a lucky day (zstd's `u-zstdmt_compress`,
+//! 2026-12-21). So every kind of run the judge takes an answer from (each
+//! build of the test program linked with the C, and with the Rust) is made
+//! [`RUNS`] times there, a few at once: a busy machine only makes timing
+//! show itself sooner. Nothing is built again.
+//!
+//! A piece without threads keeps its single run of the C (which its check
+//! as a test program ran three times already) and gets one more run of the
+//! Rust ([`RUST_RUNS_ALONE`]): cheap, and enough to see an answer that
+//! depends on an address or on a hash map's order.
+
+use crate::confine::DriverRun;
+use crate::diff_lines;
+use crate::exec::RunFailure;
+use crate::left;
+use crate::pool;
+use crate::sanitizers_rust::End;
+use harness_core::error::Error;
+use harness_core::threads::RUNS;
+use harness_core::verdict::{
+    FAULT_ON_SOME_RUNS, RUST_VARIES_LEAD_IN, SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
+};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+/// How many times the test program linked with the Rust runs for a piece
+/// without threads.
+pub(crate) const RUST_RUNS_ALONE: usize = 2;
+
+/// How many rounds of [`RUNS`] the C is run again before a Rust that varies
+/// is blamed for it: what the test program prints could vary on the C too,
+/// only more rarely.
+const ROUNDS_BEFORE_BLAME: usize = 2;
+
+/// The time the repeats of one check of a threaded piece may take, all
+/// kinds of run together. Past it, each kind of run is still made
+/// [`FEWEST`] times.
+const BUDGET: Duration = Duration::from_secs(60);
+
+/// A kind of run is never made fewer times than this for a threaded piece:
+/// a result wrong one run in three passes 8 runs four times in a hundred,
+/// and the check has several kinds.
+const FEWEST: usize = 8;
+
+/// How many runs go at once, at most.
+const AT_ONCE: usize = 4;
+
+/// How one run of a test program ended.
+pub(crate) type Run = Result<DriverRun, RunFailure>;
+
+/// The repeats of one check: whether the piece's test program may run
+/// threads, and the time its repeats took so far.
+#[derive(Debug)]
+pub(crate) struct Repeats {
+    threaded: bool,
+    spent: Cell<Duration>,
+}
+
+impl Repeats {
+    /// The repeats of a check of a piece whose test program may run
+    /// threads (`threaded`) or cannot.
+    pub(crate) fn new(threaded: bool) -> Repeats {
+        Repeats {
+            threaded,
+            spent: Cell::new(Duration::ZERO),
+        }
+    }
+
+    /// Every run of one build: `once` made [`RUNS`] times where threads
+    /// run, else `alone` times. The first runs alone.
+    pub(crate) fn runs(
+        &self,
+        alone: usize,
+        once: &(dyn Fn() -> Result<Run, Error> + Sync),
+    ) -> Result<Vec<Run>, Error> {
+        let first = once()?;
+        self.more(first, alone, once)
+    }
+
+    /// `first`, already made, and the runs that go with it, in that order.
+    pub(crate) fn more(
+        &self,
+        first: Run,
+        alone: usize,
+        once: &(dyn Fn() -> Result<Run, Error> + Sync),
+    ) -> Result<Vec<Run>, Error> {
+        if !self.threaded {
+            let mut runs = vec![first];
+            // A run stopped at the time limit is not waited for twice.
+            while runs.len() < alone && !timed_out(&runs[0]) {
+                runs.push(once()?);
+            }
+            return Ok(runs);
+        }
+        let started = Instant::now();
+        let before = self.spent.get();
+        let runs = repeat(first, RUNS, FEWEST, once, &|| {
+            before + started.elapsed() >= BUDGET
+        });
+        self.spent.set(before + started.elapsed());
+        runs
+    }
+
+    /// Whether the C, which gave the same on every one of `runs`, still
+    /// does over more rounds: asked before a Rust that varies is blamed.
+    /// The words of a test program that varies, `None` when the C is steady.
+    pub(crate) fn c_varies_after_all(
+        &self,
+        first: &Run,
+        checked: bool,
+        once: &(dyn Fn() -> Result<Run, Error> + Sync),
+    ) -> Result<Option<String>, Error> {
+        if !self.threaded {
+            return Ok(None);
+        }
+        let runs = repeat(
+            clone_of(first),
+            1 + ROUNDS_BEFORE_BLAME * RUNS,
+            1 + ROUNDS_BEFORE_BLAME * FEWEST,
+            once,
+            &|| self.spent.get() >= BUDGET,
+        )?;
+        Ok(test_varies(&runs, checked))
+    }
+}
+
+/// `first` and runs of `once` after it until there are `wanted`, or, once
+/// `out_of_time`, at least `fewest`. A run stopped at the time limit while
+/// others ran beside it may be the machine's doing: it is dropped and the
+/// runs go on one at a time. One stopped while alone counts, and one more
+/// run says whether it always is.
+fn repeat(
+    first: Run,
+    wanted: usize,
+    fewest: usize,
+    once: &(dyn Fn() -> Result<Run, Error> + Sync),
+    out_of_time: &dyn Fn() -> bool,
+) -> Result<Vec<Run>, Error> {
+    let mut at_once = pool::workers().min(AT_ONCE);
+    let mut runs = vec![first];
+    if timed_out(&runs[0]) {
+        runs.push(once()?);
+        return Ok(runs);
+    }
+    while runs.len() < wanted && !(runs.len() >= fewest && out_of_time()) {
+        let batch = at_once.min(wanted - runs.len());
+        let mut results: Vec<Result<Run, Error>> = Vec::new();
+        pool::run(
+            batch,
+            batch,
+            &|_| once(),
+            &|r| r.is_err(),
+            pool::StopAt::Worker,
+            |_, r| results.push(r),
+        );
+        for result in results {
+            let run = result?;
+            if timed_out(&run) {
+                if batch > 1 {
+                    at_once = 1;
+                    continue;
+                }
+                runs.push(run);
+                return Ok(runs);
+            }
+            runs.push(run);
+        }
+    }
+    Ok(runs)
+}
+
+fn timed_out(run: &Run) -> bool {
+    matches!(run, Err(RunFailure::TimedOut { .. }))
+}
+
+/// A copy of `run`, as far as [`same`] and its words read it.
+fn clone_of(run: &Run) -> Run {
+    match run {
+        Ok(r) => Ok(r.clone()),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+/// Two runs gave the same result: the same streams and the same files left
+/// (times aside), or the same bad end.
+pub(crate) fn same(a: &Run, b: &Run) -> bool {
+    match (a, b) {
+        (Ok(a), Ok(b)) => a.out == b.out && (a.left == b.left || a.left.same_but_time(&b.left)),
+        (Err(_), Err(_)) => End::of(a).same_as(&End::of(b)),
+        _ => false,
+    }
+}
+
+/// What a set of runs held to a rule says.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Together {
+    /// Every run passed.
+    Passed,
+    /// Every run failed, the same way: the first one's words are all there
+    /// is to say.
+    FailedAlike,
+    /// Some passed and some did not, or none passed but not all in the
+    /// same way.
+    Varies {
+        /// How many failed.
+        failed: usize,
+        /// The first that failed.
+        example: usize,
+    },
+}
+
+/// `runs` judged together: `passed[i]` says whether run `i` passed.
+pub(crate) fn together(runs: &[Run], passed: &[bool]) -> Together {
+    let failed = passed.iter().filter(|p| !**p).count();
+    let Some(example) = passed.iter().position(|p| !p) else {
+        return Together::Passed;
+    };
+    if failed == runs.len() && runs.iter().all(|r| same(r, &runs[0])) {
+        return Together::FailedAlike;
+    }
+    Together::Varies { failed, example }
+}
+
+/// The words of a Rust whose result varies: on how many of its `of` runs
+/// it did not match, that the C gave one result on all of its `c_runs`
+/// (when there were several), what that points at, and then `example`, the
+/// words of one run that did not match. A memory fault keeps its own words
+/// first, as every reader of them expects.
+pub(crate) fn rust_varies(
+    threaded: bool,
+    failed: usize,
+    of: usize,
+    c_runs: usize,
+    example: &str,
+) -> String {
+    let count = if failed == of {
+        format!("all {of} runs differed from the C, and not all in the same way")
+    } else {
+        format!(
+            "{failed} of {of} runs did not match the C, and the other {} did",
+            of - failed
+        )
+    };
+    let points_at = if threaded {
+        "Nothing was changed between the runs, which points at timing between threads: something \
+         the Rust does in another order than the C, or without a lock or a wait the C has"
+    } else {
+        "Nothing was changed between the runs, which points at something that is not the same \
+         from run to run: an address, the order of a hash map, the time, or memory read before \
+         it was written"
+    };
+    if let Some((fault, rest)) = SANITIZERS_RUST_FAULTS.iter().find_map(|f| {
+        example
+            .strip_prefix(f)
+            .and_then(|r| r.strip_prefix(" ("))
+            .map(|r| (f, r))
+    }) {
+        return format!("{fault} ({FAULT_ON_SOME_RUNS}{count}. {points_at}. The report: {rest}");
+    }
+    let c = if c_runs > 1 {
+        format!("; the C gave the same result on each of its {c_runs} runs")
+    } else {
+        String::new()
+    };
+    format!("{RUST_VARIES_LEAD_IN}{count}{c}. {points_at}. One run that did not match: {example}")
+}
+
+/// Two runs of the same program, as a difference between them is said.
+const RUNS_OF_ONE: diff_lines::Sides<'static> = diff_lines::Sides {
+    a: "most runs",
+    b: "one run",
+};
+
+/// The words of a test program linked with the C whose `runs` are not all
+/// the same, `None` when they are: on how many of how many runs, and the
+/// first difference of one of them from what most runs gave. `checked`:
+/// these runs were made with the memory checker on.
+pub(crate) fn test_varies(runs: &[Run], checked: bool) -> Option<String> {
+    let agree = |i: usize| runs.iter().filter(|r| same(r, &runs[i])).count();
+    // What most runs gave; the earliest when several were as common.
+    let (usual, most) = (0..runs.len())
+        .map(|i| (i, agree(i)))
+        .fold((0, 0), |best, now| if now.1 > best.1 { now } else { best });
+    let odd = runs.iter().find(|r| !same(r, &runs[usual]))?;
+    let of = runs.len();
+    let count = if most == 1 {
+        format!("no two of {of} runs agreed")
+    } else {
+        format!("{} of {of} runs differed from the others", of - most)
+    };
+    let with = if checked {
+        " with the memory checker on"
+    } else {
+        ""
+    };
+    Some(format!(
+        "{TEST_VARIES_LEAD_IN}{count}{with}, and nothing was changed between them, so timing \
+         between threads decides part of what it gives. It must print only what is the same \
+         whichever thread runs first. The first difference: {}",
+        difference(&runs[usual], odd)
+    ))
+}
+
+/// Where `odd` first differs from `usual`, two runs of one program.
+fn difference(usual: &Run, odd: &Run) -> String {
+    let (Ok(a), Ok(b)) = (usual, odd) else {
+        let ended = |run: &Run| match run {
+            Err(e) => format!("{} ({e})", End::of(run).words()),
+            Ok(_) => End::of(run).words(),
+        };
+        return format!("most runs {}, one run {}", ended(usual), ended(odd));
+    };
+    if a.out.stdout != b.out.stdout {
+        return diff_lines::words(&a.out.stdout, &b.out.stdout, RUNS_OF_ONE);
+    }
+    if a.out.stderr != b.out.stderr {
+        return format!(
+            "on stderr, {}",
+            diff_lines::words(&a.out.stderr, &b.out.stderr, RUNS_OF_ONE)
+        );
+    }
+    format!(
+        "one run left other files than most runs: {}",
+        left::two_run_differences(&a.left, &b.left).join("; ")
+    )
+}
+
+/// What a passing check says of its repeats, after its own words; nothing
+/// for a single run.
+pub(crate) fn passed_tail(runs: usize) -> String {
+    if runs > 1 {
+        format!(", the same on each of {runs} runs")
+    } else {
+        String::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::RunOutput;
+    use crate::left::Left;
+    use harness_core::verdict::{says_rust_varies, says_test_varies};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn printed(out: &str) -> Run {
+        Ok(DriverRun {
+            out: RunOutput {
+                stdout: out.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            },
+            left: Left::empty(),
+        })
+    }
+
+    fn stopped() -> Run {
+        Err(RunFailure::TimedOut {
+            secs: 5,
+            stdout_len: 0,
+            ending: String::new(),
+            by_line: true,
+        })
+    }
+
+    /// Where threads run, every kind of run is made [`RUNS`] times; where
+    /// none run, as often as the caller says; and a run stopped at the
+    /// time limit is not waited for again and again.
+    #[test]
+    fn how_many_times_a_program_is_run() {
+        let made = AtomicUsize::new(0);
+        let once = || {
+            made.fetch_add(1, Ordering::SeqCst);
+            Ok(printed("x\n"))
+        };
+        assert_eq!(Repeats::new(true).runs(1, &once).unwrap().len(), RUNS);
+        assert_eq!(made.swap(0, Ordering::SeqCst), RUNS);
+        let alone = Repeats::new(false);
+        assert_eq!(alone.runs(1, &once).unwrap().len(), 1);
+        assert_eq!(alone.runs(RUST_RUNS_ALONE, &once).unwrap().len(), 2);
+        assert_eq!(made.swap(0, Ordering::SeqCst), 3);
+        let slow = || {
+            made.fetch_add(1, Ordering::SeqCst);
+            Ok(stopped())
+        };
+        assert_eq!(alone.runs(RUST_RUNS_ALONE, &slow).unwrap().len(), 1);
+        assert_eq!(Repeats::new(true).runs(1, &slow).unwrap().len(), 2);
+        assert_eq!(made.load(Ordering::SeqCst), 3);
+    }
+
+    /// Out of time, each kind of run is still made [`FEWEST`] times.
+    #[test]
+    fn a_spent_budget_leaves_the_fewest_runs() {
+        let repeats = Repeats::new(true);
+        repeats.spent.set(BUDGET);
+        let runs = repeats.runs(1, &|| Ok(printed("x\n"))).unwrap();
+        assert!((FEWEST..FEWEST + AT_ONCE).contains(&runs.len()));
+    }
+
+    /// A run stopped while others ran beside it is made again alone, and
+    /// only that one counts.
+    #[test]
+    fn a_time_out_among_others_is_the_machines_doing() {
+        let n = AtomicUsize::new(0);
+        let runs = repeat(
+            printed("x\n"),
+            RUNS,
+            FEWEST,
+            &|| {
+                Ok(
+                    if n.fetch_add(1, Ordering::SeqCst) == 0 && pool::workers() > 1 {
+                        stopped()
+                    } else {
+                        printed("x\n")
+                    },
+                )
+            },
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(runs.len(), RUNS);
+        assert!(runs.iter().all(Result::is_ok));
+    }
+
+    #[test]
+    fn a_test_program_that_varies_is_said_with_its_count_and_difference() {
+        let runs = [
+            printed("a\nallocs=18\n"),
+            printed("a\nallocs=16\n"),
+            printed("a\nallocs=16\n"),
+        ];
+        let words = test_varies(&runs, false).expect("it varies");
+        assert_eq!(
+            words,
+            "the test program does not give the same result on every run with the C itself: 1 of \
+             3 runs differed from the others, and nothing was changed between them, so timing \
+             between threads decides part of what it gives. It must print only what is the same \
+             whichever thread runs first. The first difference: at line 2, after \"a\": most \
+             runs printed \"allocs=16\", one run \"allocs=18\""
+        );
+        assert!(says_test_varies(&words) && !says_rust_varies(&words));
+        assert_eq!(test_varies(&runs[1..], false), None);
+        let words = test_varies(&[printed("1"), printed("2")], true).expect("it varies");
+        assert!(
+            words.contains("no two of 2 runs agreed with the memory checker on"),
+            "{words}"
+        );
+        let words = test_varies(&[printed("1"), printed("1"), stopped()], false).unwrap();
+        assert!(
+            words.contains("most runs exited 0, one run timed out (timed out after 5s"),
+            "{words}"
+        );
+    }
+
+    #[test]
+    fn a_rust_that_varies_is_said_with_its_count() {
+        let runs = [printed("a"), printed("b"), printed("a")];
+        assert_eq!(
+            together(&runs, &[true, false, true]),
+            Together::Varies {
+                failed: 1,
+                example: 1
+            }
+        );
+        assert_eq!(together(&runs, &[true; 3]), Together::Passed);
+        assert_eq!(
+            together(&[printed("b"), printed("b")], &[false; 2]),
+            Together::FailedAlike
+        );
+        assert_eq!(
+            together(&runs, &[false; 3]),
+            Together::Varies {
+                failed: 3,
+                example: 0
+            }
+        );
+        let words = rust_varies(true, 1, 20, 60, "outputs differ (lens 1 vs 1)");
+        assert_eq!(
+            words,
+            "the Rust does not give the same result on every run: 1 of 20 runs did not match \
+             the C, and the other 19 did; the C gave the same result on each of its 60 runs. \
+             Nothing was changed between the runs, which points at timing between threads: \
+             something the Rust does in another order than the C, or without a lock or a wait \
+             the C has. One run that did not match: outputs differ (lens 1 vs 1)"
+        );
+        assert!(says_rust_varies(&words) && !says_test_varies(&words));
+        // A memory fault's words stay first, for those who read them.
+        let fault = format!("{} (ERROR: x)", SANITIZERS_RUST_FAULTS[1]);
+        let words = rust_varies(true, 2, 20, 20, &fault);
+        assert!(
+            words.starts_with(
+                "memory was used after it was given back (on some runs only: 2 of 20 runs"
+            ) && words.ends_with("The report: ERROR: x)"),
+            "{words}"
+        );
+        assert!(says_rust_varies(&words));
+        // Without threads, nothing is said of threads or of the C's runs.
+        let words = rust_varies(false, 2, 2, 1, "x");
+        assert!(
+            words.contains("all 2 runs differed from the C, and not all in the same way.")
+                && !words.contains("thread"),
+            "{words}"
+        );
+    }
+}

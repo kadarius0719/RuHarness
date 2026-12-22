@@ -351,7 +351,7 @@ pub(crate) struct RunOutput {
 
 /// Why a built binary's run is not usable as evidence of success. Always
 /// mapped to a failed [`harness_core::verdict::Check`], never a harness error.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum RunFailure {
     /// The wall-clock timeout expired and the binary was killed. What had
     /// arrived on its stdout by then is said after the normative

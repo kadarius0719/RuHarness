@@ -42,6 +42,7 @@ pub mod status;
 #[doc(hidden)]
 pub mod test_folders;
 pub mod text;
+pub mod threads;
 pub mod timings;
 pub mod traces;
 pub mod traits;

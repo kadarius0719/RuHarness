@@ -27,6 +27,7 @@ mod report;
 mod revise;
 mod run;
 mod speed;
+mod varies;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -2173,6 +2174,20 @@ fn verify_outcome(
     verdict: &harness_core::Verdict,
 ) -> Result<u8> {
     let unit_id = &unit.id;
+    // A result seen to vary is not taken back by a check that did not see
+    // it: the same files stay red until one of them changes.
+    let earlier = harness_core::Verdict::load(&ledger.verdict_latest_path(unit_id)).ok();
+    let held = earlier.filter(|_| verdict.green).and_then(|earlier| {
+        Some(verdict.clone().keeping_what_varied(&earlier)).filter(|v| !v.green)
+    });
+    if held.is_some() {
+        out(format!(
+            "verify: this time every run gave the same result, but an earlier check of these \
+             same files found a result that is not the same on every run. One steady check does \
+             not take that back: {unit_id} stays red until its Rust or its test program changes"
+        ));
+    }
+    let verdict = held.as_ref().unwrap_or(verdict);
     verdict.store(&ledger.verdict_latest_path(unit_id))?;
     harness_core::ledger::write_atomic(
         &ledger.verdict_md_path(unit_id),
@@ -2212,6 +2227,9 @@ fn verify_outcome(
                 ));
             }
             _ => out(format!("verify: {unit_id} RED")),
+        }
+        if let Some(line) = varies::next_step(ctx, unit_id, verdict) {
+            out(line);
         }
         Ok(EXIT_ORACLE_RED)
     }
@@ -2358,6 +2376,7 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     );
     let mut elsewhere: Vec<String> = Vec::new();
     let mut no_test: Vec<String> = Vec::new();
+    let mut one_run: Vec<String> = Vec::new();
     // One look-up of the plan for every piece (each digest hashed once).
     let lookup = harness_core::deps::Lookup::new(&plan_doc);
     for unit in &plan_doc.units {
@@ -2380,12 +2399,18 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         if r.no_test_possible {
             no_test.push(r.id.clone());
         }
+        if (r.verdict.stale.iter()).any(|s| s == harness_core::status::ONE_RUN) {
+            one_run.push(r.id.clone());
+        }
         report::event(&UnitEvent {
             k: "unit",
             report: &r,
         });
     }
     if let Some(line) = made_elsewhere_line(&ctx, &elsewhere) {
+        out(line);
+    }
+    if let Some(line) = one_run_line(&ctx, &one_run) {
         out(line);
     }
     // How much of the program as it stands is Rust, which piece holds main
@@ -2431,6 +2456,27 @@ fn made_elsewhere_line(ctx: &TargetContext, units: &[String]) -> Option<String> 
         "status: {n} verdict{s} ({}) {were} made elsewhere, before you adopted this folder; run \
          `{}` to make {them} here",
         units.join(", "),
+        hint(ctx, &verify),
+    ))
+}
+
+/// The line under the units when some pieces were accepted on single runs
+/// of a test program that runs threads ([`harness_core::status::ONE_RUN`]):
+/// which, why it matters, and the one command that checks them again.
+fn one_run_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
+    let first = units.first()?;
+    let (what, verify, them) = match units.len() {
+        1 => (format!("{first} was"), format!("verify {first}"), "it"),
+        n => (
+            format!("{n} pieces ({}) were", units.join(", ")),
+            "verify --behind".to_string(),
+            "them",
+        ),
+    };
+    Some(format!(
+        "status: {what} accepted on a single run of a test program that runs threads, whose \
+         result can change from run to run; run `{}` to check {them} again with many runs (no \
+         model is asked)",
         hint(ctx, &verify),
     ))
 }
@@ -3079,6 +3125,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
 
     let facts = crate::load_facts(&ctx, &ledger)?;
     cannot_move_first(&facts, unit)?;
+    // A test program seen to vary judges no Rust: said before the plain
+    // "its test program's check is `failed`".
+    varies::test_program_first(&ctx, &ledger, &facts, unit)?;
     // The plan's staleness rule and R6 (a generated driver must carry a
     // FRESH green validation) — shared with `harness promote`.
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "migrate")?;
@@ -3129,6 +3178,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let max_repairs = stage.and_then(|m| m.max_repairs).unwrap_or(3);
     let promote_on_green = stage.and_then(|m| m.promote_on_green).unwrap_or(true);
 
+    let asker = speed::Asker {
+        provider: &provider_name,
+        model: &model,
+        requester: requester.as_deref(),
+    };
     // Make it faster (docs/SPEED-BUDGET-DESIGN.md §4): the seed is the try
     // the Rust in use came from, the note the harness's, written from the
     // stored rows — or the one a waiting speed try already holds.
@@ -3139,18 +3193,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                  --attempt <try> without --steer-speed"
             );
         }
-        let posed = speed::seed_and_note(
-            &ctx,
-            &ledger,
-            &facts,
-            unit,
-            from.as_deref(),
-            speed::Asker {
-                provider: &provider_name,
-                model: &model,
-                requester: requester.as_deref(),
-            },
-        )?;
+        let posed = speed::seed_and_note(&ctx, &ledger, &facts, unit, from.as_deref(), asker)?;
         out(posed.said);
         (
             Some(posed.from),
@@ -3167,18 +3210,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                  pass --attempt <try> without --steer-worth-knowing"
             );
         }
-        let posed = revise::seed_and_note(
-            &ctx,
-            &ledger,
-            &facts,
-            unit,
-            from.as_deref(),
-            speed::Asker {
-                provider: &provider_name,
-                model: &model,
-                requester: requester.as_deref(),
-            },
-        )?;
+        let posed = revise::seed_and_note(&ctx, &ledger, &facts, unit, from.as_deref(), asker)?;
         out(posed.said);
         (
             Some(posed.from),
@@ -3192,7 +3224,24 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             (Some(f), Some(n)) => speed::wrote_it(&ledger, &unit_id, f, n)?,
             _ => None,
         };
-        (from, steer, note_by)
+        // The Rust in place was accepted and its result varies since: the
+        // repair is asked for by itself, told what varied (never over what
+        // the person asked for by name).
+        let mut posed = None;
+        if from.is_none() && attempt.is_none() && provider_name != "replay" {
+            posed = varies::due(&ctx, &ledger, &facts, unit, varies::Of::Rust, &asker, retry)?;
+        }
+        match posed {
+            Some(posed) => {
+                out(posed.said);
+                (
+                    Some(posed.from),
+                    Some(posed.note),
+                    Some(attempts::NOTE_BY_VARIES),
+                )
+            }
+            None => (from, steer, note_by),
+        }
     };
     // A steer reply carries the piece's two Rust files whole: through a
     // direct model connection, a reply cut at `max_tokens` is lost.
@@ -3302,7 +3351,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         }
         Ok(found)
     };
-    let params = harness_llm::migrate::MigrateParams {
+    let mut params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
         layouts: Some(harness_llm::CompilerProbe {
             layouts: &layouts,
@@ -3328,24 +3377,57 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     };
     // What is worth knowing of a green try is said by this grant.
     let memory_grant = harness_core::worth_knowing::memory_granted(&facts, unit);
-    let run = harness_llm::migrate::run_migration(
+    let mut run = harness_llm::migrate::run_migration(
         &params, oracle, &ctx, &facts, &plan_doc, unit, &hazards,
-    )
-    // The refusal names `harness gen-driver <unit>`: spelled for this
-    // target and tool, so the command it gives runs as typed.
-    .map_err(|e| match e {
-        Error::InvalidPlan(m) => {
-            let mut cmd = hint(&ctx, &format!("gen-driver {unit_id}"));
-            if let Some(m) = &model_given {
-                cmd.push_str(&format!(" --model {}", report::shell_quote(m)));
+    );
+    // The finished try this command re-verified gives a result that varies:
+    // its repair is what the command asks for now, told what varied.
+    let repair =
+        match &run {
+            Err(Error::Varies { attempt, words }) if resolved.kind != "replay" => Some(
+                varies::after(&ledger, unit, varies::Of::Rust, attempt, words, &asker)?,
+            ),
+            _ => None,
+        };
+    if let Some(repair) = &repair {
+        out(repair.said.clone());
+        speed::answer_fits(
+            &ctx,
+            &ledger,
+            &unit_id,
+            &repair.from,
+            &provider_name,
+            max_tokens,
+            stage,
+        )?;
+        params.attempt = None;
+        params.steer = Some(repair.steer());
+        run = harness_llm::migrate::run_migration(
+            &params, oracle, &ctx, &facts, &plan_doc, unit, &hazards,
+        );
+    }
+    let run = run
+        // The refusal names `harness gen-driver <unit>`: spelled for this
+        // target and tool, so the command it gives runs as typed.
+        .map_err(|e| match e {
+            Error::InvalidPlan(m) => {
+                let mut cmd = hint(&ctx, &format!("gen-driver {unit_id}"));
+                if let Some(m) = &model_given {
+                    cmd.push_str(&format!(" --model {}", report::shell_quote(m)));
+                }
+                Error::InvalidPlan(
+                    m.replace(
+                        &format!("`harness gen-driver {unit_id}`"),
+                        &format!("`{cmd}`"),
+                    )
+                    .replace(
+                        &format!("`harness gen-driver {unit_id} --promote`"),
+                        &format!("`{cmd} --promote`"),
+                    ),
+                )
             }
-            Error::InvalidPlan(m.replace(
-                &format!("`harness gen-driver {unit_id}`"),
-                &format!("`{cmd}`"),
-            ))
-        }
-        e => e,
-    });
+            e => e,
+        });
     if matches!(&run, Err(e) if harness_llm::is_too_large(e)) {
         // Refused before anything was asked: nothing of this run stays.
         for dir in made_here.iter().rev() {
@@ -3649,6 +3731,36 @@ mod tests {
                 "status: 2 verdicts (u-a, u-b) were made elsewhere, before you adopted this \
                  folder; run `harness verify --made-elsewhere --tool t-y` to make them here"
             )
+        );
+    }
+
+    /// The status line of the pieces accepted on single runs: none, one by
+    /// its own command, several by `--behind`.
+    #[test]
+    fn the_single_run_line_names_the_command() {
+        let ctx = TargetContext {
+            root: PathBuf::from("/p"),
+            ledger: PathBuf::from("/p/migration/tools/t-y"),
+            tool: Some("t-y".into()),
+            config: serde_json::from_str(
+                r#"{"schema_version": 1, "target": {"name": "t", "source_dir": "src"}}"#,
+            )
+            .expect("config"),
+        };
+        assert_eq!(one_run_line(&ctx, &[]), None);
+        assert_eq!(
+            one_run_line(&ctx, &["u-a".into()]).as_deref(),
+            Some(
+                "status: u-a was accepted on a single run of a test program that runs threads, \
+                 whose result can change from run to run; run `harness verify u-a --tool t-y` to \
+                 check it again with many runs (no model is asked)"
+            )
+        );
+        let two = one_run_line(&ctx, &["u-a".into(), "u-b".into()]).expect("a line");
+        assert!(
+            two.starts_with("status: 2 pieces (u-a, u-b) were accepted on a single run")
+                && two.contains("run `harness verify --behind --tool t-y` to check them again"),
+            "{two}"
         );
     }
 

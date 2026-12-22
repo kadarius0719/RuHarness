@@ -13,6 +13,7 @@ use harness_core::plan::UnitStatus;
 use harness_core::{Facts, TargetContext, Unit};
 
 /// Who asks: a waiting speed try asked the same way is resumed first.
+#[derive(Clone, Copy)]
 pub(crate) struct Asker<'a> {
     /// The provider profile.
     pub(crate) provider: &'a str,
@@ -30,6 +31,17 @@ pub(crate) struct Posed {
     pub(crate) note: String,
     /// What the command says before it runs.
     pub(crate) said: String,
+}
+
+impl Posed {
+    /// The steer of a repair of files whose result varies (`varies.rs`).
+    pub(crate) fn steer(&self) -> harness_llm::SteerArgs<'_> {
+        harness_llm::SteerArgs {
+            from: &self.from,
+            note: &self.note,
+            note_by: Some(attempts::NOTE_BY_VARIES),
+        }
+    }
 }
 
 /// The try a speed steer is seeded from and its note — or the refusal, with

@@ -29,8 +29,9 @@ use crate::emission::{DRIVER_PATH, DRIVER_SPEC};
 use crate::migrate::MigrateParams;
 use crate::trajectory::{
     abi_section, c_source_section, fresh_candidate_dir, printable, quote, read_sources,
-    scrub_paths, unit_section, unit_source_hash, write_new, Failure, Job, Judged, RunCtx,
-    SourceFile, Stage, StageTexts, BUILD_EVIDENCE_MAX_BYTES, DETAIL_MAX_BYTES, MAX_FAILED_CHECKS,
+    scrub_paths, unit_section, unit_source_hash, write_new, Failure, FirstTurn, Job, Judged,
+    RunCtx, SourceFile, Stage, StageTexts, SteerSeed, BUILD_EVIDENCE_MAX_BYTES, DETAIL_MAX_BYTES,
+    IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
 };
 use harness_core::attempts::{self, AttemptRecord, DRIVER_STAGE};
 use harness_core::config::TargetContext;
@@ -378,6 +379,14 @@ contract layout (or <blocked>reason</blocked>). Keep every input and printed val
 already works; when mutants survived, add inputs and printed observations that make each \
 listed mutation change the output.";
 
+/// `[TASK]` of the first turn of a repair over a finished attempt's driver
+/// (the one steer this stage has: its result was not the same on every run).
+const DRIVER_STEER_TASK: &str = "\
+Fix the driver as the [GUIDANCE] says, so that it gives the same result on every run with the \
+unit's own C. Reply with the whole file in the emission contract layout (or \
+<blocked>reason</blocked>). Keep every input and printed value that is already the same on \
+every run.";
+
 /// The driver stage's texts and names.
 static DRIVER_TEXTS: LazyLock<StageTexts> = LazyLock::new(|| StageTexts {
     first_kind: "generate",
@@ -387,7 +396,7 @@ static DRIVER_TEXTS: LazyLock<StageTexts> = LazyLock::new(|| StageTexts {
     spec: &DRIVER_SPEC,
     first_task: GENERATE_TASK,
     repair_task: DRIVER_REPAIR_TASK,
-    steer_task: None,
+    steer_task: Some(DRIVER_STEER_TASK),
     current_section: "CURRENT DRIVER",
     no_current: "(none: no reply so far could be parsed into driver.c)\n",
     earlier: "The file under [CURRENT DRIVER] is from your last parseable reply; it had",
@@ -428,6 +437,10 @@ pub struct DriverOutcome {
 /// `check`; anything else (`determinism`, `opt-levels`, `sanitizers`,
 /// `mutation`) → `oracle`.
 ///
+/// `params.steer` poses one kind of steer attempt here: a repair of a
+/// finished attempt's driver whose result varies from run to run (`note_by`
+/// [`attempts::NOTE_BY_VARIES`]). Any other is refused.
+///
 /// The unit needs no `[unit.oracle]` table and no existing driver — only a
 /// plan entry with `symbols`. Errors, journaling, re-run and verification
 /// semantics are exactly [`crate::migrate::run_migration`]'s (the shared
@@ -459,7 +472,10 @@ pub fn run_driver_generation_checked(
     plan: &Plan,
     unit: &Unit,
 ) -> Result<DriverOutcome, Error> {
-    if params.steer.is_some() {
+    if params
+        .steer
+        .is_some_and(|s| s.note_by != Some(attempts::NOTE_BY_VARIES))
+    {
         return Err(Error::Invariant(
             "internal: a driver-generation attempt cannot be steered".to_string(),
         ));
@@ -507,6 +523,7 @@ pub fn run_driver_generation_checked(
         .map(|u| u.id.clone())
         .collect();
 
+    let first_turn = first_turn(params, &ledger, unit, &unit_source)?;
     let stage = DriverStage {
         judge,
         before_asking,
@@ -523,7 +540,7 @@ pub fn run_driver_generation_checked(
         pinned: &pinned,
         unit_source,
         driver: String::new(),
-        first_turn: &crate::trajectory::TRANSLATE_FIRST,
+        first_turn: &first_turn,
         // The driver stage runs no oracle: no features.
         features: &crate::trajectory::NO_FEATURES,
         program: String::new(),
@@ -537,6 +554,62 @@ pub fn run_driver_generation_checked(
         candidate_driver: outcome.candidate,
         drifted: outcome.drifted,
     })
+}
+
+/// How the attempt's first turn is posed: from the RECORD of a pinned
+/// replay's attempt, else from `params.steer`; without either, the stage's
+/// own first turn. The seed is a finished attempt of this stage, bound to
+/// today's C, whose driver is still what its record says.
+fn first_turn(
+    params: &MigrateParams,
+    ledger: &Ledger,
+    unit: &Unit,
+    unit_source: &str,
+) -> Result<FirstTurn, Error> {
+    let pinned = match (params.provider.kind == REPLAY_KIND, params.attempt) {
+        (true, Some(id)) => attempts::load_pinned_driver(ledger, &unit.id, id)?,
+        _ => None,
+    };
+    let (from, note, note_by) = match (&pinned, params.steer) {
+        (Some(record), _) => match (&record.seeded_from, &record.steer_note) {
+            (Some(seed), Some(note)) => (seed.as_str(), note.as_str(), record.note_by.clone()),
+            _ => return Ok(FirstTurn::Translate),
+        },
+        (None, Some(steer)) => (steer.from, steer.note, steer.note_by.map(str::to_string)),
+        (None, None) => return Ok(FirstTurn::Translate),
+    };
+    crate::migrate::validate_note(note, crate::migrate::MAX_STEER_NOTE_BYTES, true)?;
+    let refuse = |why: &str| {
+        Error::Invariant(format!(
+            "test-program attempt {}: {why}",
+            printable(from, 64)
+        ))
+    };
+    let seed = attempts::load_pinned_driver(ledger, &unit.id, from)?
+        .ok_or_else(|| refuse("the unit has no such attempt"))?;
+    if seed.outcome == IN_PROGRESS || seed.unit_source != unit_source {
+        return Err(refuse(
+            "it is not finished, or was made for other C than today's",
+        ));
+    }
+    let dir = attempts::driver_attempt_dir(ledger, &unit.id, from);
+    let driver = dir.join("candidate").join(DRIVER_PATH);
+    if hash::file_hash(&driver)? != seed.candidate_digest {
+        return Err(refuse(
+            "integrity: its driver.c does not match its candidate_digest — the attempt \
+             directory was modified after it finished",
+        ));
+    }
+    Ok(FirstTurn::Steer(SteerSeed {
+        note: note.to_string(),
+        files: vec![std::fs::read_to_string(&driver).map_err(|e| Error::io(&driver, e))?],
+        failure: None,
+        // Never shown: a repair of what varies says what varies.
+        green_explanation: "",
+        verdict_hash: hash::file_hash(&dir.join("validation.json"))?,
+        note_by,
+        seed_id: seed.id,
+    }))
 }
 
 /// Refuse units no driver can be generated for — and a unit whose C uses
@@ -1208,6 +1281,232 @@ return 0;\n}\n";
         run_opts(fx, provider, judge, max_repairs, false, None)
     }
 
+    /// A check that found the driver to vary, on `odd` of its runs.
+    fn varying(odd: usize) -> DriverValidation {
+        failing_at(
+            Some("determinism"),
+            &format!(
+                "{}{odd} of 22 runs differed from the others. The first difference: at line 2: \
+                 most runs printed \"allocs=16\", one run \"allocs=18\"",
+                harness_core::verdict::TEST_VARIES_LEAD_IN
+            ),
+        )
+    }
+
+    const VARIES_NOTE: &str = "The judge said:\ndeterminism: 4 of 22 runs differed";
+
+    /// [`run_with`] posing the repair of `from`, whose result varies.
+    fn run_repair(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        judge: &FakeJudge,
+        from: &str,
+        note_by: Option<&'static str>,
+    ) -> Result<DriverOutcome, Error> {
+        let params = MigrateParams {
+            as_built: None,
+            layouts: None,
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: Some(crate::SteerArgs {
+                from,
+                note: VARIES_NOTE,
+                note_by,
+            }),
+        };
+        let f = |path: &Path| judge.judge(path);
+        run_driver_generation(&params, &f, &fx.target, &fx.facts, &fx.plan, fx.unit())
+    }
+
+    /// The unanswered requests of `fx`, by path.
+    fn unanswered(fx: &Fx) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&fx.traces)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().ends_with(".request.json"))
+            .filter(|p| {
+                !Path::new(&p.to_string_lossy().replace(".request.", ".response.")).exists()
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn request_at(path: &Path) -> CompletionRequest {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// A finished green attempt whose driver is found to vary when it is
+    /// judged again: said as that, not as a record that does not reproduce,
+    /// and nothing is rewritten. Its repair is a steer over it, whose
+    /// question carries the driver, what varied and what to do; no other
+    /// steer is this stage's.
+    #[test]
+    fn a_recorded_driver_that_varies_leads_to_a_repair_told_what_varied() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let fx = fixture("varies-recorded");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+        let asked = request_at(&unanswered(&fx)[0]);
+        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        let first = run_with(&fx, &external, &FakeJudge::with(vec![green()]), 1).unwrap();
+        let before = snapshot(&fx.unit_dir());
+
+        let err = run_with(&fx, &external, &FakeJudge::with(vec![varying(4)]), 1).unwrap_err();
+        let Error::Varies { attempt, words } = &err else {
+            panic!("{err}")
+        };
+        assert_eq!(attempt, &first.record.id);
+        assert!(
+            words.starts_with("determinism: the test program does not give the same result"),
+            "{words}"
+        );
+        let said = err.to_string();
+        assert!(
+            said.contains("its result is not the same on every run")
+                && !said.contains("does not reproduce"),
+            "{said}"
+        );
+        assert_eq!(snapshot(&fx.unit_dir()), before, "nothing was rewritten");
+
+        let from = first.record.id.as_str();
+        let judge = FakeJudge::default();
+        let err = run_repair(&fx, &external, &judge, from, None).unwrap_err();
+        assert!(err.to_string().contains("cannot be steered"), "{err}");
+        let varies = Some(attempts::NOTE_BY_VARIES);
+        let err = run_repair(&fx, &external, &judge, from, varies).unwrap_err();
+        assert!(err.to_string().starts_with("awaiting response: "), "{err}");
+        let pending = unanswered(&fx);
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        let asked = request_at(&pending[0]);
+        assert!(section(&asked.user, "CURRENT DRIVER").contains(DRIVER.trim_end()));
+        assert!(section(&asked.user, "FAILURE CLASS")
+            .contains("it does not give the same result on every run with the unit's own C"));
+        assert_eq!(section(&asked.user, "GUIDANCE").trim_end(), VARIES_NOTE);
+        assert!(section(&asked.user, "TASK").contains(DRIVER_STEER_TASK));
+        check_prompt_fixture("driver-steer-varies.txt", &fixture_text(&asked));
+
+        // Answered, it finishes as its own attempt, marked as the harness's.
+        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        let done = run_repair(
+            &fx,
+            &external,
+            &FakeJudge::with(vec![green()]),
+            from,
+            varies,
+        )
+        .unwrap();
+        assert_eq!(results(&done.record), [("steer", "green")]);
+        assert_eq!(done.record.seeded_from.as_deref(), Some(from));
+        assert!(attempts::varies_note_by(&done.record));
+        // And replays from its record, without being told the note.
+        let replay = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, false)),
+            "replay",
+            false,
+        );
+        let judge = FakeJudge::with(vec![green()]);
+        let again = run_opts(&fx, &replay, &judge, 1, false, Some(&done.record.id)).unwrap();
+        assert_eq!(again.record, done.record);
+    }
+
+    /// A reply a rule refused when it was recorded, which no rule refuses
+    /// now (zstd's u-zstd_common, 2026-12-21): the record does not
+    /// reproduce, and the refusal says why, and what it says nothing about.
+    #[test]
+    fn a_reply_an_older_rule_refused_is_said_to_be_that() {
+        let fx = fixture("older-rule");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        let refused = failing_at(Some("driver-shape"), "calls strtok");
+        for judged in [vec![], vec![refused.clone()]] {
+            run_with(&fx, &external, &FakeJudge::with(judged), 1).unwrap_err();
+            let asked = request_at(&unanswered(&fx)[0]);
+            TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        }
+        let judge = FakeJudge::with(vec![refused, green()]);
+        let done = run_with(&fx, &external, &judge, 1).unwrap();
+        assert_eq!(
+            results(&done.record),
+            [("generate", "check"), ("repair", "green")]
+        );
+        let replay = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, false)),
+            "replay",
+            false,
+        );
+        let judge = FakeJudge::with(vec![green()]);
+        let err = run_opts(&fx, &replay, &judge, 1, false, Some(&done.record.id)).unwrap_err();
+        let said = err.to_string();
+        assert!(
+            said.contains("does not reproduce from its traces")
+                && said.contains(
+                    "turn 1 result: recorded check, replayed green (the rule that refused this \
+                     reply when it was recorded does not refuse it now"
+                )
+                && said.contains(&format!("which `harness verify {UNIT}` checks)")),
+            "{said}"
+        );
+    }
+
+    /// A turn found to vary stays that failure in the same words, whatever a
+    /// later check of the same reply says: the repair question already
+    /// posed is found again by its bytes, and a lucky check makes nothing
+    /// green.
+    #[test]
+    fn a_turn_that_varied_stays_failed_in_the_same_words() {
+        let fx = fixture("varies-turn");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+        let asked = request_at(&unanswered(&fx)[0]);
+        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        let mut posed = Vec::new();
+        for said in [varying(4), varying(9), green(), weak(1)] {
+            let err = run_with(&fx, &external, &FakeJudge::with(vec![said]), 1).unwrap_err();
+            assert!(err.to_string().starts_with("awaiting response: "), "{err}");
+            posed = unanswered(&fx);
+            assert_eq!(posed.len(), 1, "{posed:?}");
+        }
+        let repair = request_at(&posed[0]);
+        assert!(section(&repair.user, "EVIDENCE").contains("4 of 22 runs differed"));
+        assert!(section(&repair.user, "FAILURE CLASS").contains("Print only what is the same"));
+        TraceAdapter::record(
+            &fx.traces,
+            &repair,
+            &reply(emit(&DRIVER.replace("main(void)", "main( void )"))).unwrap(),
+        )
+        .unwrap();
+        let judge = || FakeJudge::with(vec![green(), green()]);
+        let done = run_with(&fx, &external, &judge(), 1).unwrap();
+        assert_eq!(
+            results(&done.record),
+            [("generate", "oracle"), ("repair", "green")]
+        );
+        // The finished record reproduces, though its first reply passes now.
+        assert_eq!(
+            run_with(&fx, &external, &judge(), 1).unwrap().record,
+            done.record
+        );
+    }
+
     fn results(record: &AttemptRecord) -> Vec<(&str, &str)> {
         record
             .turns
@@ -1794,6 +2093,7 @@ return 0;\n}\n";
             ("LINKED_VARIABLES", LINKED_VARIABLES),
             ("GENERATE_TASK", GENERATE_TASK),
             ("DRIVER_REPAIR_TASK", DRIVER_REPAIR_TASK),
+            ("DRIVER_STEER_TASK", DRIVER_STEER_TASK),
             ("build", explanation("build", &first_failed("driver-build"))),
             ("check", explanation("check", &first_failed("driver-shape"))),
             (

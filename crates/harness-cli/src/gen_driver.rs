@@ -19,7 +19,7 @@ use harness_core::{hash, Plan, TargetContext};
 use std::path::Path;
 
 use crate::{
-    lock_ledger, out, report, require_sandbox, safe_ledger_dir, TargetArg, EXIT_ORACLE_RED,
+    lock_ledger, out, report, require_sandbox, safe_ledger_dir, varies, TargetArg, EXIT_ORACLE_RED,
 };
 
 /// Arguments of `harness gen-driver`.
@@ -251,7 +251,23 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     // Asked only when the question would be too large to show whole: the
     // piece's C files as this build reads them, from the compiler.
     let as_built = || harness_oracle::directive_pass(&ctx, unit);
-    let params = harness_llm::migrate::MigrateParams {
+    // The test program in place gives a result that varies: its repair is
+    // asked for by itself, told what varied.
+    let asker = crate::speed::Asker {
+        provider: &provider_name,
+        model: &model,
+        requester: requester.as_deref(),
+    };
+    let of = varies::Of::TestProgram;
+    let due = if attempt.is_none() && resolved.kind != "replay" {
+        varies::due(&ctx, &ledger, &facts, unit, of, &asker, retry)?
+    } else {
+        None
+    };
+    if let Some(posed) = &due {
+        out(posed.said.clone());
+    }
+    let mut params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
         // A test program is C: it reads the headers themselves.
         layouts: None,
@@ -264,7 +280,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         traces_dir: &traces,
         retry,
         attempt: attempt.as_deref(),
-        steer: None,
+        steer: due.as_ref().map(|posed| posed.steer()),
     };
     // The last green validation the judge made in this run, with what it
     // pinned: the check where a promoted test program lives is held to it
@@ -304,15 +320,31 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             None => Ok(()),
         }
     };
-    let run = harness_llm::run_driver_generation_checked(
-        &params,
-        &judge,
-        &before_asking,
-        &ctx,
-        &facts,
-        &plan_doc,
-        unit,
-    );
+    let ask = |params: &harness_llm::migrate::MigrateParams| {
+        harness_llm::run_driver_generation_checked(
+            params,
+            &judge,
+            &before_asking,
+            &ctx,
+            &facts,
+            &plan_doc,
+            unit,
+        )
+    };
+    let mut run = ask(&params);
+    // Or the finished try this command re-verified is found to vary.
+    let repair = match &run {
+        Err(harness_core::Error::Varies { attempt, words }) if resolved.kind != "replay" => {
+            Some(varies::after(&ledger, unit, of, attempt, words, &asker)?)
+        }
+        _ => None,
+    };
+    if let Some(repair) = &repair {
+        out(repair.said.clone());
+        params.attempt = None;
+        params.steer = Some(repair.steer());
+        run = ask(&params);
+    }
     let too_large = matches!(&run, Err(e) if harness_llm::is_too_large(e));
     if refused.get() || too_large {
         // Nothing of this run stays in the unit's records.
@@ -653,6 +685,17 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     let ask = crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"));
+    // One that does not print the same on every run can judge nothing: the
+    // record it had was one lucky run's, so this one takes its place.
+    if let Some(words) = varies::what_a_measure_varies(&v) {
+        v.store(&validation_path)?;
+        out(format!("gen-driver: {words}"));
+        out(format!(
+            "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
+             counts; `{ask}` asks for a repair of it, told what varied"
+        ));
+        return Ok(EXIT_ORACLE_RED);
+    }
     // The record made before counts only while the decisions it rests on
     // stand.
     let kept = DriverValidation::load(&validation_path)?;

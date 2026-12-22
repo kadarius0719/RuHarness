@@ -1719,6 +1719,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                         .map(|s| match s.as_str() {
                             "dependencies" => harness_core::status::CHECKED_WITH_CHANGED,
                             "exports" => "the plan's shared variables changed",
+                            harness_core::status::ONE_RUN => harness_core::status::ONE_RUN_WORDS,
                             _ => s.as_str(),
                         })
                         .collect::<Vec<_>>()

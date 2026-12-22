@@ -44,6 +44,46 @@ pub const SANITIZERS_RUST_FAULTS: [&str; 5] = [
     "the memory checker stopped the run",
 ];
 
+/// The words a failed check's detail leads with when the test program linked
+/// with the Rust matched the C on some of its runs and not on others, then
+/// on how many of how many. The Rust is at fault: the C gave one result on
+/// every run.
+pub const RUST_VARIES_LEAD_IN: &str = "the Rust does not give the same result on every run: ";
+
+/// What follows one of [`SANITIZERS_RUST_FAULTS`] and ` (` when the memory
+/// checker found the fault on some runs only.
+pub const FAULT_ON_SOME_RUNS: &str = "on some runs only: ";
+
+/// The words a failed check's detail leads with when the test program linked
+/// with the C itself does not print the same on every run: the test program
+/// is what must change, and nothing is said of any Rust.
+pub const TEST_VARIES_LEAD_IN: &str =
+    "the test program does not give the same result on every run with the C itself: ";
+
+/// Whether a check's `detail` says a result that is not the same on every
+/// run of the same program.
+pub fn says_it_varies(detail: &str) -> bool {
+    says_rust_varies(detail) || says_test_varies(detail)
+}
+
+/// Whether a check's `detail` says the Rust's result varies
+/// ([`RUST_VARIES_LEAD_IN`], or a memory fault on some runs only).
+pub fn says_rust_varies(detail: &str) -> bool {
+    detail.starts_with(RUST_VARIES_LEAD_IN)
+        || SANITIZERS_RUST_FAULTS.iter().any(|f| {
+            detail
+                .strip_prefix(f)
+                .and_then(|rest| rest.strip_prefix(" ("))
+                .is_some_and(|rest| rest.starts_with(FAULT_ON_SOME_RUNS))
+        })
+}
+
+/// Whether a check's `detail` says the test program varies on the C
+/// ([`TEST_VARIES_LEAD_IN`]).
+pub fn says_test_varies(detail: &str) -> bool {
+    detail.starts_with(TEST_VARIES_LEAD_IN)
+}
+
 /// How a timed-out run's words say none of its output had arrived, after
 /// the leading `timed out after <N>s` (harness-oracle's
 /// `RunFailure::TimedOut`); then one of [`TIMED_OUT_NONE_ENDS`].
@@ -194,6 +234,60 @@ impl Verdict {
         }
     }
 
+    /// This verdict, held to what an `earlier` one of the same inputs found
+    /// out: a result that varied once is not steady because one more check
+    /// did not see it vary. When this verdict passes the check that varied
+    /// there, that check stays failed, in the earlier words; only another
+    /// Rust, another test program, other pieces beside it or another way of
+    /// checking clears it. Every other verdict comes back as it is.
+    pub fn keeping_what_varied(self, earlier: &Verdict) -> Verdict {
+        /// Said after the earlier words, once.
+        const SEEN_EARLIER: &str =
+            " (an earlier check of these same files found this; the last one did not see it)";
+        let (now, then) = (&self.inputs, &earlier.inputs);
+        let same_test = now.unit_source == then.unit_source
+            && now.driver == then.driver
+            && now.toolchain == then.toolchain
+            && now.dependencies == then.dependencies;
+        let same_rust = now.rust_crate == then.rust_crate;
+        let mut checks = self.checks;
+        let mut kept = false;
+        for old in earlier.checks.iter().filter(|c| !c.passed) {
+            let holds = same_test
+                && (says_test_varies(&old.detail) || same_rust && says_rust_varies(&old.detail));
+            if !holds {
+                continue;
+            }
+            let mut old = old.clone();
+            if !old.detail.ends_with(SEEN_EARLIER) {
+                old.detail.push_str(SEEN_EARLIER);
+            }
+            match checks.iter_mut().find(|c| c.name == old.name) {
+                Some(new) if new.passed => *new = old,
+                Some(_) => continue,
+                None => checks.push(old),
+            }
+            kept = true;
+        }
+        if kept {
+            Verdict::new(self.unit, self.inputs, checks)
+        } else {
+            Verdict { checks, ..self }
+        }
+    }
+
+    /// The failed check whose result is not the same on every run, when
+    /// there is one: a test program that varies on the C first, since
+    /// nothing said of the Rust counts then.
+    pub fn what_varies(&self) -> Option<&Check> {
+        let failed = |says: fn(&str) -> bool| {
+            self.checks
+                .iter()
+                .find(move |c| !c.passed && says(&c.detail))
+        };
+        failed(says_test_varies).or_else(|| failed(says_rust_varies))
+    }
+
     /// Write as pretty JSON (deterministic field order, trailing newline,
     /// atomic replace).
     pub fn store(&self, path: &Path) -> Result<(), Error> {
@@ -266,5 +360,84 @@ impl Verdict {
             ));
         }
         md
+    }
+}
+
+#[cfg(test)]
+mod varying_tests {
+    use super::*;
+
+    fn verdict(checks: &[(&str, bool, &str)], rust: &str, driver: &str) -> Verdict {
+        Verdict::new(
+            "u1",
+            VerdictInputs {
+                driver: driver.into(),
+                rust_crate: rust.into(),
+                ..Default::default()
+            },
+            checks
+                .iter()
+                .map(|(name, passed, detail)| Check {
+                    name: (*name).into(),
+                    passed: *passed,
+                    detail: (*detail).into(),
+                })
+                .collect(),
+        )
+    }
+
+    /// A result that varied once stays red on the same files, in the same
+    /// words however often it is checked, and is cleared by what could have
+    /// mended it: another Rust, another test program.
+    #[test]
+    fn one_steady_check_does_not_take_back_a_result_that_varied() {
+        let words = format!("{RUST_VARIES_LEAD_IN}1 of 20 runs did not match the C");
+        let steady = |rust: &str, driver: &str| {
+            verdict(
+                &[
+                    ("symbol-set", true, "ok"),
+                    ("differential-driver", true, "ok"),
+                ],
+                rust,
+                driver,
+            )
+        };
+        let varied = verdict(
+            &[
+                ("symbol-set", true, "ok"),
+                ("differential-driver", false, &words),
+            ],
+            "r1",
+            "d1",
+        );
+        let kept = steady("r1", "d1").keeping_what_varied(&varied);
+        assert!(!kept.green);
+        let said = kept.what_varies().expect("said").detail.clone();
+        assert!(
+            says_rust_varies(&said) && said.starts_with(&words),
+            "{said}"
+        );
+        assert!(
+            said.contains("an earlier check of these same files"),
+            "{said}"
+        );
+        // Again, and again the same words.
+        let again = steady("r1", "d1").keeping_what_varied(&kept);
+        assert_eq!(again.what_varies().expect("said").detail, said);
+        assert!(steady("r2", "d1").keeping_what_varied(&varied).green);
+        assert!(steady("r1", "d2").keeping_what_varied(&varied).green);
+        // A test program that varies is no Rust's doing: another Rust does
+        // not clear it, another test program does.
+        let words = format!("{TEST_VARIES_LEAD_IN}4 of 20 runs differed");
+        let varied = verdict(&[("sanitizers", false, &words)], "r1", "d1");
+        assert!(!steady("r2", "d1").keeping_what_varied(&varied).green);
+        assert!(steady("r2", "d2").keeping_what_varied(&varied).green);
+        // An ordinary red is taken back by a green, as it always was.
+        let red = verdict(
+            &[("differential-driver", false, "outputs differ")],
+            "r1",
+            "d1",
+        );
+        assert!(steady("r1", "d1").keeping_what_varied(&red).green);
     }
 }

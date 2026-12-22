@@ -60,8 +60,19 @@ pub const NOTE_BY_SPEED: &str = "speed";
 /// worth knowing of the piece's Rust in use (`harness migrate
 /// --steer-worth-knowing`, [`crate::worth_knowing::revision_note`]).
 pub const NOTE_BY_WORTH_KNOWING: &str = "worth-knowing";
+/// `note_by` of a steer attempt whose note the harness wrote because the
+/// judge's answer about the seed's files is not the same on every run: a
+/// repair, told what varied. The one note the driver stage can carry too
+/// (a test program that varies on the C itself).
+pub const NOTE_BY_VARIES: &str = "varies";
 /// Every `note_by` value (closed).
-pub const NOTE_BY: &[&str] = &[NOTE_BY_SPEED, NOTE_BY_WORTH_KNOWING];
+pub const NOTE_BY: &[&str] = &[NOTE_BY_SPEED, NOTE_BY_WORTH_KNOWING, NOTE_BY_VARIES];
+
+/// Whether `r` is a repair asked for because the judge's answer about its
+/// seed's files varies from run to run.
+pub fn varies_note_by(r: &AttemptRecord) -> bool {
+    r.seeded_from.is_some() && r.note_by.as_deref() == Some(NOTE_BY_VARIES)
+}
 
 /// Whether `r` is a steer attempt whose note the harness wrote from the
 /// Speed measurement.

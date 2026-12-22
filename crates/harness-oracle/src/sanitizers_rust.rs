@@ -92,7 +92,7 @@ impl End {
     }
 
     /// The end in words, for a mismatch.
-    fn words(&self) -> String {
+    pub(crate) fn words(&self) -> String {
         match self {
             End::Clean(_) => "exited 0".into(),
             End::Exited {
@@ -107,7 +107,7 @@ impl End {
     /// Two ends are the same: both clean (streams compared apart), or the
     /// same exit code with as much printed, or both timed out, or both
     /// failed to run.
-    fn same_as(&self, other: &End) -> bool {
+    pub(crate) fn same_as(&self, other: &End) -> bool {
         match (self, other) {
             (End::Clean(_), End::Clean(_)) => true,
             (a @ End::Exited { .. }, b @ End::Exited { .. }) => a == b,
@@ -153,9 +153,9 @@ pub(crate) struct Plain {
 pub(crate) fn check(
     plain: &Plain,
     reference: Option<&Result<DriverRun, RunFailure>>,
-    san: Result<DriverRun, RunFailure>,
+    san: &Result<DriverRun, RunFailure>,
 ) -> Check {
-    let Some(words) = red_words(reference, &san) else {
+    let Some(words) = red_words(reference, san) else {
         return Check {
             name: SANITIZERS_RUST_CHECK.into(),
             passed: true,
@@ -168,7 +168,7 @@ pub(crate) fn check(
         .and_then(|checked| c_build_words(&plain.c, checked));
     let detail = match c_words {
         None => words,
-        Some(c_words) if plain.rust.same_run(&plain.c) && End::of(&san).same_run(&plain.rust) => {
+        Some(c_words) if plain.rust.same_run(&plain.c) && End::of(san).same_run(&plain.rust) => {
             build_dependent(&c_words)
         }
         Some(c_words) => format!(
@@ -367,7 +367,7 @@ SUMMARY: AddressSanitizer: double-free\n";
                 rust: end,
             },
             reference,
-            san,
+            &san,
         )
     }
 
@@ -391,7 +391,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         let c = super::check(
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
-            clean("size 48\n", ""),
+            &clean("size 48\n", ""),
         );
         assert!(c.passed, "{c:?}");
     }
@@ -403,7 +403,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         let c = super::check(
             &plain("n 1\nsize 32\n"),
             Some(&clean("n 1\nsize 48\n", "")),
-            clean("n 1\nsize 40\n", ""),
+            &clean("n 1\nsize 40\n", ""),
         );
         assert!(!c.passed);
         assert_eq!(
@@ -419,7 +419,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         let c = super::check(
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
-            exited(Some(1), 0, DOUBLE_FREE),
+            &exited(Some(1), 0, DOUBLE_FREE),
         );
         assert!(c.detail.starts_with("a block was given back twice ("));
         assert!(c.detail.ends_with(
@@ -431,7 +431,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         let c = super::check(
             &plain("size 32\n"),
             Some(&exited(Some(1), 0, "")),
-            clean("size 32\n", "x\n"),
+            &clean("size 32\n", "x\n"),
         );
         assert!(
             c.detail.ends_with(
@@ -454,7 +454,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         let c = super::check(
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
-            clean("size 32\n", ""),
+            &clean("size 32\n", ""),
         );
         assert!(!c.passed, "never excused");
         assert_eq!(
@@ -476,7 +476,7 @@ SUMMARY: AddressSanitizer: double-free\n";
                 rust: End::of(&clean("size 33\n", "")),
             },
             Some(&clean("size 48\n", "")),
-            clean("size 33\n", ""),
+            &clean("size 33\n", ""),
         );
         assert!(
             c.detail.starts_with("with the memory checker on,"),
@@ -488,7 +488,7 @@ SUMMARY: AddressSanitizer: double-free\n";
         let c = super::check(
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
-            clean("size 40\n", ""),
+            &clean("size 40\n", ""),
         );
         assert!(
             c.detail.starts_with("with the memory checker on,"),

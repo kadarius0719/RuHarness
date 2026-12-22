@@ -1,0 +1,447 @@
+//! A piece whose C starts a thread, from its test program to its accepted
+//! Rust, when a result is not the same on every run (the zstd run of
+//! 2026-12-21: a worker-thread piece accepted on a lucky run, then red about
+//! one run in three, with no way on but asking the same question again):
+//!
+//! - an answer whose Rust varies is not accepted, and its repair question
+//!   says on how many runs it differed, the same question however often the
+//!   command is run again;
+//! - a Rust accepted before the judge ran it more than once is out of date,
+//!   by name; checked again it is red, and stays red;
+//! - `harness migrate` on it asks for a repair told what varied, by itself,
+//!   without `--retry`, and the answer takes its place;
+//! - a test program that varies stops both, and `harness gen-driver` asks
+//!   for its repair.
+
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::TempDir;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Run {
+    code: i32,
+    said: String,
+}
+
+fn harness(root: &Path, args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .current_dir(root)
+        .args(args)
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        said: format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+fn ok(root: &Path, args: &[&str]) -> String {
+    let r = harness(root, args);
+    assert_eq!(r.code, 0, "{args:?}: {}", r.said);
+    r.said
+}
+
+/// One worker adds. `work_seen` is what timing decides, stood in for by the
+/// clock's microseconds: a test must not itself pass or fail by luck, and
+/// twenty runs all agree less than once in a hundred thousand million times.
+const WORK_C: &str = "#include <pthread.h>\n#include <time.h>\n#include \"work.h\"\n\
+static int given;\nstatic int sum;\n\
+static void* run(void* p) {\n  (void)p;\n  sum = given * 3 + 1;\n\
+  for (int i = 0; i < 5; i++) sum += (given + i) * (i + 2);\n\
+  if (given > 3) sum -= 7;\n  return 0;\n}\n\
+int work_sum(int n) {\n  pthread_t worker;\n  given = n;\n\
+  if (pthread_create(&worker, 0, run, 0) != 0) return -1;\n\
+  pthread_join(worker, 0);\n  return sum;\n}\n\
+int work_seen(void) {\n  struct timespec now;\n  clock_gettime(CLOCK_REALTIME, &now);\n\
+  return (int)(now.tv_nsec / 1000 % 4);\n}\n";
+
+const STEADY_DRIVER: &str = "#include <stdio.h>\n#include \"work.h\"\nint main(void) {\n\
+  for (int i = -4; i < 9; i++) printf(\"sum %d = %d\\n\", i, work_sum(i));\n\
+  int seen = work_seen();\n\
+  printf(\"seen in range %d\\n\", seen >= 0 && seen < 4);\n  return 0;\n}\n";
+
+const LOGIC: &str = "use std::sync::atomic::{AtomicI32, Ordering};\n\
+use std::sync::Arc;\n\n\
+/// The sum a worker works out.\n\
+pub fn sum(n: i32) -> Option<i32> {\n    \
+    let out = Arc::new(AtomicI32::new(0));\n    \
+    let theirs = Arc::clone(&out);\n    \
+    let worker = std::thread::Builder::new()\n        \
+        .stack_size(1 << 18)\n        \
+        .spawn(move || theirs.store(work(n), Ordering::SeqCst))\n        \
+        .ok()?;\n    \
+    worker.join().ok()?;\n    \
+    Some(out.load(Ordering::SeqCst))\n}\n\n\
+fn work(n: i32) -> i32 {\n    \
+    let sum = (0..5).fold(n * 3 + 1, |sum, i| sum + (n + i) * (i + 2));\n    \
+    if n > 3 {\n        sum - 7\n    } else {\n        sum\n    }\n}\n\n\
+/// A number the clock decides.\n\
+pub fn seen() -> i32 {\n    \
+    std::time::SystemTime::now()\n        \
+        .duration_since(std::time::UNIX_EPOCH)\n        \
+        .map_or(0, |d| i32::try_from(d.subsec_micros() % 4).unwrap_or(0))\n}\n";
+
+const FFI: &str = "use crate::logic;\n\n\
+#[no_mangle]\npub extern \"C\" fn work_sum(n: i32) -> i32 {\n    logic::sum(n).unwrap_or(-1)\n}\n\n\
+#[no_mangle]\npub extern \"C\" fn work_seen() -> i32 {\n    logic::seen()\n}\n";
+
+/// The same Rust, one sum of which the clock decides.
+fn varying_logic() -> String {
+    let varying = LOGIC.replace(
+        "Some(out.load(Ordering::SeqCst))",
+        "Some(out.load(Ordering::SeqCst) + i32::from(n == 5 && seen() == 0))",
+    );
+    assert_ne!(varying, LOGIC);
+    varying
+}
+
+fn lay_out(root: &Path) {
+    for (rel, text) in [
+        (
+            "harness.toml",
+            "schema_version = 1\n\n[target]\nname = \"work\"\nsource_dir = \"src\"\n\n\
+             [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+        ),
+        ("src/work.h", "int work_sum(int n);\nint work_seen(void);\n"),
+        ("src/work.c", WORK_C),
+        (
+            "src/main.c",
+            "#include <stdio.h>\n#include \"work.h\"\n\
+             int main(void) { printf(\"%d %d\\n\", work_sum(2), work_seen() < 4); return 0; }\n",
+        ),
+    ] {
+        common::write(&root.join(rel), text);
+    }
+}
+
+const ASKED: [&str; 3] = ["--target=.", "--provider=external", "--model=fixture-model"];
+
+fn ask(root: &Path, command: &[&str]) -> Run {
+    let mut args = command.to_vec();
+    args.extend(ASKED);
+    harness(root, &args)
+}
+
+/// The one unanswered question in `dir`.
+fn question(dir: &Path) -> (PathBuf, String) {
+    let mut waiting: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".request.json"))
+        .filter(|p| !Path::new(&p.to_string_lossy().replace(".request.", ".response.")).exists())
+        .collect();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    let path = waiting.remove(0);
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    (path, json["user"].as_str().unwrap().to_string())
+}
+
+/// Answer `question` with `files` (path, language, text).
+fn answer(question: &Path, files: &[(&str, &str, &str)]) {
+    let mut text = String::new();
+    for (path, lang, body) in files {
+        text.push_str(&format!("{path}\n```{lang}\n{body}```\n"));
+    }
+    text.push_str("RUHARNESS_END_OF_OUTPUT\n");
+    let body = serde_json::json!({
+        "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    let to = question
+        .to_string_lossy()
+        .replace(".request.", ".response.");
+    std::fs::write(to, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+}
+
+fn answer_rust(question: &Path, logic: &str) {
+    answer(
+        question,
+        &[("src/logic.rs", "rust", logic), ("src/ffi.rs", "rust", FFI)],
+    );
+}
+
+fn edit_json(path: &Path, change: impl Fn(&mut serde_json::Value)) {
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    change(&mut json);
+    std::fs::write(path, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();
+}
+
+/// A project with the test program of `u-work` accepted.
+fn with_a_test_program(tag: &str) -> TempDir {
+    let tmp = TempDir::new(tag);
+    let root = tmp.path();
+    lay_out(root);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    ok(root, &["plan", "--target", "."]);
+    let r = ask(root, &["gen-driver", "u-work"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let (asked, _) = question(&root.join("migration/units/u-work/driver-traces"));
+    answer(&asked, &[("driver.c", "c", STEADY_DRIVER)]);
+    let r = ask(root, &["gen-driver", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    tmp
+}
+
+const RUST_VARIES: &str = "the Rust does not give the same result on every run: ";
+
+#[test]
+fn a_rust_that_varies_is_never_accepted_and_leads_to_a_repair_told_so() {
+    let tmp = with_a_test_program("cli-threads-rust");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let traces = unit.join("traces");
+    assert!(ask(root, &["migrate", "u-work"])
+        .said
+        .contains("awaiting response"));
+    let (asked, _) = question(&traces);
+    answer_rust(&asked, &varying_logic());
+
+    // The answer varies: not accepted, and the repair question says so.
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let (repair, user) = question(&traces);
+    for words in [
+        RUST_VARIES,
+        " of 20 runs did not match the C, and the other ",
+        "which points at timing between threads",
+        "look for work that is done, counted, handed over, waited for or given back in another \
+         order than the C does it",
+    ] {
+        assert!(user.contains(words), "no {words:?} in:\n{user}");
+    }
+    // Run again, the count comes out otherwise; the question is the same.
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    assert_eq!(question(&traces).0, repair);
+
+    // The same answer as a harness that ran it once took it on a lucky day:
+    // a green try, accepted, its files in place.
+    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(tries.len(), 1, "{tries:?}");
+    let lucky = &tries[0];
+    edit_json(&lucky.join("attempt.json"), |a| {
+        a["outcome"] = "green".into();
+        a["promoted"] = true.into();
+        a["turns"].as_array_mut().unwrap().truncate(1);
+        a["turns"][0]["result"] = "green".into();
+    });
+    std::fs::remove_file(lucky.join("varied.json")).unwrap();
+    std::fs::remove_file(&repair).unwrap();
+    let plan_path = root.join("migration/plan.toml");
+    let plan = harness_core::Plan::load(&plan_path).unwrap();
+    let krate = unit.join(
+        plan.unit("u-work")
+            .unwrap()
+            .oracle_param_str("rust_crate")
+            .unwrap(),
+    );
+    let mut files = vec!["Cargo.toml".to_string(), "Cargo.lock".to_string()];
+    for entry in std::fs::read_dir(lucky.join("candidate/src")).unwrap() {
+        files.push(format!(
+            "src/{}",
+            entry.unwrap().file_name().to_string_lossy()
+        ));
+    }
+    for file in files {
+        let text = std::fs::read_to_string(lucky.join("candidate").join(&file)).unwrap();
+        common::write(&krate.join(&file), &text);
+    }
+    let digest = harness_core::attempts::unit_crate_digest(
+        &harness_core::ledger::Ledger::new(root.to_path_buf()),
+        plan.unit("u-work").unwrap(),
+    )
+    .unwrap();
+    edit_json(&lucky.join("attempt.json"), |a| {
+        a["candidate_digest"] = digest.clone().unwrap().into();
+    });
+    harness_core::plan::set_status(
+        &plan_path,
+        "u-work",
+        harness_core::plan::UnitStatus::Verified,
+    )
+    .unwrap();
+
+    // `migrate` re-verifies the try, finds that it varies, and asks for its
+    // repair at once: no `--retry`, no word of a record that does not match.
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(
+        r.said
+            .contains("its result is not the same on every run, so a repair is asked for")
+            && r.said.contains("awaiting response")
+            && !r.said.contains("does not reproduce")
+            && !r.said.contains("--retry"),
+        "{}",
+        r.said
+    );
+    let (repair, user) = question(&traces);
+    for words in ["[GUIDANCE]\n", RUST_VARIES, "seen() == 0"] {
+        assert!(user.contains(words), "no {words:?} in:\n{user}");
+    }
+
+    // Checked where it lives: red, with the count and what to run next.
+    let r = harness(root, &["verify", "u-work", "--target", "."]);
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains(RUST_VARIES)
+            && r.said.contains("demoted verified -> in-progress")
+            && r.said.contains("harness migrate u-work"),
+        "{}",
+        r.said
+    );
+    // And the same repair goes on, in the words it was asked in.
+    // `--retry`, which `harness run` and the cockpit pass, too.
+    for command in [
+        &["migrate", "u-work"][..],
+        &["migrate", "u-work", "--retry"],
+    ] {
+        let r = ask(root, command);
+        assert!(r.said.contains("going on with a-"), "{}", r.said);
+        assert_eq!(question(&traces).0, repair);
+    }
+
+    // Answered with a Rust that does not vary: accepted in its place, and
+    // the command, run again, stands by it.
+    answer_rust(&repair, LOGIC);
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(r.said.contains("promoted and verified"), "{}", r.said);
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!r.said.contains("awaiting"), "{}", r.said);
+
+    // A check that saw a result vary is not taken back by one that did not.
+    let latest = unit.join("oracle-latest.json");
+    edit_json(&latest, |v| {
+        v["green"] = false.into();
+        for c in v["checks"].as_array_mut().unwrap() {
+            if c["name"] == "differential-driver" {
+                c["passed"] = false.into();
+                c["detail"] = format!("{RUST_VARIES}1 of 20 runs did not match the C").into();
+            }
+        }
+    });
+    for _ in 0..2 {
+        let r = harness(root, &["verify", "u-work", "--target", "."]);
+        assert_eq!(r.code, 10, "{}", r.said);
+        assert!(
+            r.said.contains("One steady check does not take that back")
+                && r.said.contains("1 of 20 runs did not match the C"),
+            "{}",
+            r.said
+        );
+    }
+    let plan = std::fs::read_to_string(&plan_path).unwrap();
+    assert!(plan.contains("status = \"in-progress\""), "{plan}");
+}
+
+/// A green check made on single runs is out of date by name, and one
+/// command makes it again; the piece holding `main` has none to make.
+#[test]
+fn a_threaded_piece_checked_on_single_runs_is_checked_again_without_a_model() {
+    let tmp = with_a_test_program("cli-threads-once");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    ask(root, &["migrate", "u-work"]);
+    answer_rust(&question(&unit.join("traces")).0, LOGIC);
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let status = || ok(root, &["state", "status", "--target", "."]);
+    assert!(status().contains("verdict=green (fresh)"), "{}", status());
+
+    edit_json(&unit.join("oracle-latest.json"), |v| {
+        let entries = v["inputs"]["toolchain"].as_array_mut().unwrap();
+        let before = entries.len();
+        entries.retain(|t| !t.as_str().unwrap().starts_with("threads: "));
+        assert_eq!(entries.len(), before - 1);
+    });
+    let said = status();
+    assert!(
+        said.contains("its test program runs threads and was run only once")
+            && said.contains("harness verify u-work"),
+        "{said}"
+    );
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(status().contains("verdict=green (fresh)"), "{}", status());
+}
+
+/// A test program that prints what timing decides, accepted before it was
+/// run again and again: no Rust is asked for on its word, and `gen-driver`
+/// asks for its repair, told what varied.
+#[test]
+fn a_test_program_that_varies_is_mended_first() {
+    let tmp = with_a_test_program("cli-threads-test");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let varying = STEADY_DRIVER.replace("return 0;", "printf(\"seen %d\\n\", seen);\n  return 0;");
+    // Its try, its record and the file in place, as that harness left them.
+    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("driver-attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let lucky = &tries[0];
+    let digest = harness_core::hash::bytes_hash(varying.as_bytes());
+    for path in [unit.join("driver.c"), lucky.join("candidate/driver.c")] {
+        std::fs::write(path, &varying).unwrap();
+    }
+    edit_json(&lucky.join("attempt.json"), |a| {
+        a["candidate_digest"] = digest.clone().into();
+    });
+    edit_json(&unit.join("driver-validation.json"), |v| {
+        v["inputs"]["driver"] = digest.clone().into();
+    });
+
+    let r = harness(
+        root,
+        &["gen-driver", "u-work", "--measure-again", "--target", "."],
+    );
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains(
+            "the test program does not give the same result on every run with the C itself: "
+        ) && r.said.contains("its earlier record no longer counts"),
+        "{}",
+        r.said
+    );
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    assert!(
+        r.said
+            .contains("no Rust can be judged by it: mend the test program first")
+            && r.said.contains("harness gen-driver u-work --promote"),
+        "{}",
+        r.said
+    );
+    let traces = unit.join("driver-traces");
+    let r = ask(root, &["gen-driver", "u-work", "--promote"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let (repair, user) = question(&traces);
+    assert!(
+        user.contains("Print only what is the same whichever thread runs first")
+            && user.contains("The first difference: at line"),
+        "{user}"
+    );
+    let mended = STEADY_DRIVER.replace("i < 9", "i < 11");
+    answer(&repair, &[("driver.c", "c", &mended)]);
+    let r = ask(root, &["gen-driver", "u-work", "--promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert_eq!(
+        std::fs::read_to_string(unit.join("driver.c")).unwrap(),
+        mended
+    );
+    // Mended, the way to its Rust is open again.
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+}

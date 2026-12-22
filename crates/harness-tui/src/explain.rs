@@ -996,12 +996,14 @@ fn unit(app: &App, id: &str) -> Explained {
                 format!("{id} is in Rust and accepted; its last check is out of date: {which}."),
                 format!("{id}: in Rust; re-check due — {which}."),
                 format!(
-                    "{id}: {} ({} changed).",
+                    "{id}: {} ({}).",
                     state.word(),
-                    if changed.is_empty() {
-                        "a piece it is checked with".to_string()
-                    } else {
-                        changed.join(", ")
+                    match changed.as_slice() {
+                        [] => "a piece it is checked with changed".to_string(),
+                        [one] if one == harness_core::status::ONE_RUN => {
+                            "its test program was run only once".to_string()
+                        }
+                        names => format!("{} changed", names.join(", ")),
                     }
                 ),
                 format!("{id}: {}.", state.word()),

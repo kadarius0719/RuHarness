@@ -2264,7 +2264,7 @@ bump the version. Every value is the ledger's own, verbatim.
 |---|---|
 | `message` | `text` — every human line the command prints, but the line that says where a judge's time went (`verify: took …`, `migrate: took …`, `gen-driver: took …`), which is for a terminal only |
 | `facts` | `files`, `stale` (`state status`) |
-| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|exports\|configuration\|dependencies]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
+| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|exports\|configuration\|dependencies\|single-run]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
 | `turn-start` | `unit`, `attempt`, `index` (1-based), `kind`, `request_key` (HEAD's rendering) |
 | `turn-end` | `unit`, `attempt`, `index`, and the Turn verbatim: `kind`, `result` (the closed set `green \| format \| check \| build \| oracle \| crash-timeout \| truncated \| blocked`, treated as open), `request_key`, `response_hash`, `input_tokens`, `output_tokens` |
 | `attempt` | `unit`, `id`, `outcome`, `provider`, `model`, `promoted`, `promotion` (the reason, courtesy) |
@@ -2435,7 +2435,25 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   its attempts line, and the `unit` event's attempt summaries carry `note_by`; harness-mcp's
   `harness_unit` shows it beside `steer_note`. *Since 2026-12-15:* the closed set is `speed`,
   `worth-knowing` (below); `state status` adds ` (note written from what is worth knowing)`
-  after a `worth-knowing` try.
+  after a `worth-knowing` try. *Since 2026-12-21:* also `varies` (next entry), in a
+  driver-stage record too; `state status` adds ` (a repair: its result was not the same on
+  every run)`.
+- *Since 2026-12-21:* **a result that varies leads to a repair, not to `--retry`.** Verifying a
+  finished attempt whose turn was recorded green and whose judge now says that the result varies
+  is `Error::Varies` ("attempt … was recorded green, but its result is not the same on every run
+  (the record itself is intact, and was left untouched): …"), not "does not reproduce from its
+  traces", which every other difference keeps. `harness migrate` and `harness gen-driver` (any
+  provider but `replay`) then pose, in the same run, a steer attempt over that one whose note the
+  harness writes from the judge's words, with `note_by: "varies"`; they pose it before anything
+  else when the piece's last check already says that the Rust (or the test program) in place
+  varies, and go on with one that waits, with its stored note (`--retry` changes neither). `gen-driver` takes no other steer.
+  A test program that varies stops `migrate` (exit 1) with the `gen-driver … --promote` command.
+- *Since 2026-12-21:* `varied.json` in an attempt's directory: `{"turns":[{"response_hash",
+  "class","evidence","record"?}]}`, one entry per turn whose judge said that the result varies,
+  written by the run that saw it; `record` is `[<file name>, <text>]` of the judge's own record.
+  The words of such a result (how many runs of how many) come out otherwise each time, so a
+  resumed or verified attempt takes that turn's `result` and `[EVIDENCE]` from here: it can keep a
+  failure a failure, never make one pass. Kept when an unfinished attempt is started over.
 - *Since 2026-12-15:* `harness migrate <UNIT> --steer-worth-knowing [--from <ATTEMPT>] …` —
   ask for a revision of what a passed check does not see: a steer attempt over the try the
   piece's Rust in use came from, with a note the harness writes from that Rust's notes
@@ -4404,6 +4422,32 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   C and test program). `harness promote`, `bench` and the other users of
   `attempts::current_binding` are unchanged: promote judges the try again, and its "same
   exports" check refuses a Rust that lacks the variable.
+- **Runs made again and again (2026-12-21).** For a piece whose test program may run threads
+  (`harness_core::threads::may_start`: its own C calls `pthread_create`, or a function it calls
+  does, followed function by function), the judge runs each build of the test program up to 20
+  times where it ran it once (built once, a few runs at a time, at most 60 s of repeats per
+  check and then at least 8 runs of each build), and both `oracle-latest.json`'s and
+  `driver-validation.json`'s `inputs.toolchain` gain `threads: each build of the test program is
+  run again and again, up to 20 times`. Every other piece's records keep their bytes; its Rust
+  runs twice instead of once. Three wordings of a failed check's `detail` are read by program
+  (`harness_core::verdict::says_test_varies`, `says_rust_varies`): it begins `the test program
+  does not give the same result on every run with the C itself: `, or `the Rust does not give the
+  same result on every run: `, or, for a memory fault, has `(on some runs only: ` after the
+  fault's words.
+- **The `single-run` reason.** `state status` adds `single-run` to the stale inputs of a green
+  verdict that judged a Rust for such a piece and lacks that entry: it rests on one run of each
+  build. A piece without threads, a red verdict and one that judged no Rust never get it. Like
+  `dependencies`, it needs no model: `harness verify <UNIT>`, or `harness verify --behind`, which
+  takes such pieces too; the line reads `out of date: its test program runs threads and was run
+  only once, where the judge now runs it many times`, and one line after the units names them all
+  with the command. `driver-validation.json` freshness does not read the entry: `verify` runs the
+  C again and again itself, and refuses a test program that varies.
+- **A result that varied is not taken back by one steady check.** When `oracle-latest.json` holds
+  a failed check that says a result varies, and `verify` (or the check in place of a promotion)
+  passes on the same `unit_source`, `driver`, `toolchain`, `dependencies` and, for a Rust that
+  varies, `rust_crate`, that check stays failed in the earlier words, which end ` (an earlier
+  check of these same files found this; the last one did not see it)`; the verdict stored is red,
+  exit 10.
 - **The features' `program` digest** (pass B). A verdict's `inputs.program` is the program as
   it stands for its unit: the C program's digest (`program_digest_now`), with every OTHER
   accepted piece's (unit id, crate digest) folded in, in execution order — `blake3` of

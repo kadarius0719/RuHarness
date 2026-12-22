@@ -127,6 +127,9 @@ pub struct Lookup<'p> {
     c_digests: std::cell::RefCell<std::collections::HashMap<String, String>>,
     /// [`rust_digest`] by crate folder.
     rust_digests: std::cell::RefCell<std::collections::HashMap<PathBuf, String>>,
+    /// What leads to a thread ([`crate::threads::ToThreads`]), found on
+    /// first use.
+    to_threads: std::cell::OnceCell<crate::threads::ToThreads>,
 }
 
 impl<'p> Lookup<'p> {
@@ -147,12 +150,20 @@ impl<'p> Lookup<'p> {
             linked: Default::default(),
             c_digests: Default::default(),
             rust_digests: Default::default(),
+            to_threads: std::cell::OnceCell::new(),
         }
     }
 
     /// The plan read.
     pub fn plan(&self) -> &'p Plan {
         self.plan
+    }
+
+    /// What of the plan's pieces leads to a thread, by `facts`, worked out
+    /// once.
+    pub(crate) fn to_threads(&self, facts: &Facts) -> &crate::threads::ToThreads {
+        self.to_threads
+            .get_or_init(|| crate::threads::ToThreads::of(facts, self.plan))
     }
 
     /// `ctx`'s include rule, made once: what

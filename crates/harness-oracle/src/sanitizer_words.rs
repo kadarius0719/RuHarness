@@ -74,7 +74,7 @@ pub(crate) fn check(
 }
 
 /// Whether a sanitizer reported anything in `stderr`.
-fn reported(stderr: &[u8]) -> bool {
+pub(crate) fn reported(stderr: &[u8]) -> bool {
     String::from_utf8_lossy(stderr).lines().any(is_report_line)
 }
 

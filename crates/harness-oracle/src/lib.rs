@@ -106,6 +106,7 @@ mod probebuild;
 mod probecopy;
 mod program;
 pub mod projectmap;
+mod repeat;
 mod sandbox;
 mod sanitizer_words;
 mod sanitizers_rust;
@@ -1127,6 +1128,20 @@ impl CAbiDifferential {
         inputs
             .toolchain
             .push(OBSERVABLE_TOOLCHAIN_ENTRY.to_string());
+        // Where the test program may run threads, one run is one of several
+        // possible results: every run an answer is taken from is repeated
+        // (`repeat`), and the verdict says so.
+        let threaded = harness_core::threads::may_start(
+            &facts,
+            harness_core::deps::plan_for(&harness_core::ledger::Ledger::of(target), unit)?.as_ref(),
+            unit,
+        );
+        if threaded {
+            inputs
+                .toolchain
+                .push(harness_core::threads::RUNS_TOOLCHAIN_ENTRY.to_string());
+        }
+        let repeats = repeat::Repeats::new(threaded);
 
         // The callees as the program stands: an accepted one's Rust built
         // as the unit's own was, else its C. Recorded for freshness.
@@ -1337,31 +1352,81 @@ impl CAbiDifferential {
         }
         // Each run in its own empty folder; what both left is compared too.
         watch.part("run the C side");
-        let c_run = confined.run_driver(&build.join("drv_c"))?;
+        let drv_c = build.join("drv_c");
+        let run_c = || confined.run_driver(&drv_c);
+        let mut c_runs = repeats.runs(1, &run_c)?;
+        // A test program that varies on the C itself can judge no Rust.
+        if let Some(words) = repeat::test_varies(&c_runs, false) {
+            checks.push(Check {
+                name: "differential-driver".into(),
+                passed: false,
+                detail: words,
+            });
+            return Ok(finish(inputs, checks));
+        }
+        let steady_runs = c_runs.len();
+        let c_run = c_runs.remove(0);
         watch.part("run the Rust side");
-        let rs_run = confined.run_driver(&build.join("drv_rs"))?;
+        let drv_rs = build.join("drv_rs");
+        let mut rs_runs =
+            repeats.runs(repeat::RUST_RUNS_ALONE, &|| confined.run_driver(&drv_rs))?;
         watch.part("compare");
         // A candidate with the memory module is run once more under the
         // sanitizers (step 7b): how these plain runs ended tells whether
         // the C itself prints differently there.
         let san_plain = sanitizers_rust::holds_cmem(&crate_dir).then(|| sanitizers_rust::Plain {
             c: sanitizers_rust::End::of(&c_run),
-            rust: sanitizers_rust::End::of(&rs_run),
+            rust: sanitizers_rust::End::of(&rs_runs[0]),
         });
-        match (c_run, rs_run) {
-            (Ok(c), Ok(rs)) => {
-                write_file(&build.join("drv_c.out"), &c.out.stdout)?;
-                write_file(&build.join("drv_rs.out"), &rs.out.stdout)?;
-                write_file(&build.join("drv_c.err"), &c.out.stderr)?;
-                write_file(&build.join("drv_rs.err"), &rs.out.stderr)?;
-                checks.push(driver_diff_check("differential-driver", &c, &rs));
+        let held: Vec<Check> = rs_runs
+            .iter()
+            .map(|rs| driver_check("differential-driver", &c_run, rs))
+            .collect();
+        let passed: Vec<bool> = held.iter().map(|c| c.passed).collect();
+        let (judged, shown) = match repeat::together(&rs_runs, &passed) {
+            repeat::Together::Passed => {
+                let mut check = held[0].clone();
+                if threaded {
+                    check.detail += &repeat::passed_tail(rs_runs.len());
+                }
+                (check, 0)
             }
-            (c, r) => checks.push(run_failure_check(
-                "differential-driver",
-                c.map(|c| c.out),
-                r.map(|r| r.out),
-            )),
+            repeat::Together::FailedAlike => (held[0].clone(), 0),
+            repeat::Together::Varies { failed, example } => {
+                // Before the Rust is blamed: does the C hold up over more
+                // runs still?
+                watch.part("run the C side again");
+                if let Some(words) = repeats.c_varies_after_all(&c_run, false, &run_c)? {
+                    checks.push(Check {
+                        name: "differential-driver".into(),
+                        passed: false,
+                        detail: words,
+                    });
+                    return Ok(finish(inputs, checks));
+                }
+                let check = Check {
+                    name: "differential-driver".into(),
+                    passed: false,
+                    detail: repeat::rust_varies(
+                        threaded,
+                        failed,
+                        rs_runs.len(),
+                        steady_runs,
+                        &held[example].detail,
+                    ),
+                };
+                (check, example)
+            }
+        };
+        // What the two sides printed, for a repair question: the run whose
+        // words the check gives.
+        if let (Ok(c), Ok(rs)) = (&c_run, &rs_runs.swap_remove(shown)) {
+            write_file(&build.join("drv_c.out"), &c.out.stdout)?;
+            write_file(&build.join("drv_rs.out"), &rs.out.stdout)?;
+            write_file(&build.join("drv_c.err"), &c.out.stderr)?;
+            write_file(&build.join("drv_rs.err"), &rs.out.stderr)?;
         }
+        checks.push(judged);
 
         // 6. Whole-program (opt-in, R8): all C vs (all minus replaces) +
         // staticlib, run with the configured flags over the deterministic
@@ -1387,10 +1452,15 @@ impl CAbiDifferential {
         let san_bin = build.join("drv_c_san");
         watch.check("sanitizers");
         watch.part("build");
+        // Whether the C-linked build gave one result there on every run.
+        let mut c_san_steady = true;
         let c_san_built = match cc(&san_bin, &drv_c_inputs, &san_flags) {
             Ok(()) => {
                 watch.part("run");
-                checks.push(sanitizer_check(&runner, &confined, &san_bin)?);
+                let check = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
+                let steady = !harness_core::verdict::says_test_varies(&check.detail);
+                checks.push(check);
+                c_san_steady = steady;
                 true
             }
             Err(e) => {
@@ -1411,7 +1481,9 @@ impl CAbiDifferential {
         // Rust side with step 7's flags, run as step 5 runs it, and held to
         // step 7's C-linked build run the same way (the C can print
         // differently under the sanitizers: `sanitizers_rust`'s docs).
-        if let Some(plain) = &san_plain {
+        // Skipped when that build does not give one result on every run:
+        // there is nothing to hold the Rust to, and the check above is red.
+        if let Some(plain) = san_plain.as_ref().filter(|_| c_san_steady) {
             let san_rs_bin = build.join("drv_rs_san");
             watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
             watch.part("build");
@@ -1425,15 +1497,49 @@ impl CAbiDifferential {
                         env: &env,
                         collect: None,
                     };
+                    let run_san = |bin: &Path| Ok(confined.run_driver_with(bin, &[], &extras)?.0);
                     let reference = if c_san_built {
                         watch.part("run the C side");
-                        Some(confined.run_driver_with(&san_bin, &[], &extras)?.0)
+                        Some(run_san(&san_bin)?)
                     } else {
                         None
                     };
                     watch.part("run the Rust side");
-                    let (run, _) = confined.run_driver_with(&san_rs_bin, &[], &extras)?;
-                    checks.push(sanitizers_rust::check(plain, reference.as_ref(), run));
+                    // One run without threads: the plain runs above already
+                    // showed whether its result can vary.
+                    let runs = repeats.runs(1, &|| run_san(&san_rs_bin))?;
+                    let held: Vec<Check> = runs
+                        .iter()
+                        .map(|run| sanitizers_rust::check(plain, reference.as_ref(), run))
+                        .collect();
+                    let passed: Vec<bool> = held.iter().map(|c| c.passed).collect();
+                    checks.push(match repeat::together(&runs, &passed) {
+                        repeat::Together::Passed => Check {
+                            detail: held[0].detail.clone() + &repeat::passed_tail(runs.len()),
+                            ..held[0].clone()
+                        },
+                        repeat::Together::FailedAlike => held[0].clone(),
+                        repeat::Together::Varies { failed, example } => {
+                            // As in step 5: the C is asked again first,
+                            // unless a fault in the memory speaks for itself.
+                            let words = &held[example].detail;
+                            let fault = (harness_core::verdict::SANITIZERS_RUST_FAULTS.iter())
+                                .any(|f| words.starts_with(f));
+                            let on_c = match &reference {
+                                Some(c) if !fault => {
+                                    repeats.c_varies_after_all(c, true, &|| run_san(&san_bin))?
+                                }
+                                _ => None,
+                            };
+                            Check {
+                                name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),
+                                passed: false,
+                                detail: on_c.unwrap_or_else(|| {
+                                    repeat::rust_varies(threaded, failed, runs.len(), 1, words)
+                                }),
+                            }
+                        }
+                    });
                 }
                 Err(e) => checks.push(Check {
                     name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),
@@ -1707,7 +1813,11 @@ pub(crate) fn sample_checks(
             (Ok(gz_c), Ok(gz_mixed)) => {
                 checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
             }
-            (c, r) => checks.push(run_failure_check(&check_name, c, r)),
+            (c, r) => checks.push(run_failure_check(
+                &check_name,
+                c.as_ref().err(),
+                r.as_ref().err(),
+            )),
         }
     }
     Ok(checks)
@@ -1945,7 +2055,9 @@ pub(crate) fn link_program_with(
 
 /// The `sanitizers` check: run `bin`, the test program built with the
 /// sanitizers and linked with the C, and judge it by their report
-/// ([`sanitizer_words`]). What it prints is not compared.
+/// ([`sanitizer_words`]). What it prints is compared only with itself,
+/// where the test program may run threads: then it is run many times
+/// (`repeats`), every run must end well, and all must give the same.
 ///
 /// This instruments the C baseline and driver ONLY. Stable Rust has no
 /// AddressSanitizer, so the candidate crate's `ffi.rs` shim is not
@@ -1955,6 +2067,7 @@ pub(crate) fn sanitizer_check(
     runner: &Runner,
     confined: &confine::Confinement<'_>,
     bin: &Path,
+    repeats: &repeat::Repeats,
 ) -> Result<Check, Error> {
     let env: Vec<(&str, &std::ffi::OsStr)> = sanitizer_words::ENV
         .iter()
@@ -1964,8 +2077,40 @@ pub(crate) fn sanitizer_check(
         env: &env,
         collect: None,
     };
-    let (run, _) = confined.run_driver_with(bin, &[], &extras)?;
-    sanitizer_words::check(runner, bin, run.map(|run| run.out))
+    let mut runs = repeats.runs(1, &|| Ok(confined.run_driver_with(bin, &[], &extras)?.0))?;
+    let of = runs.len();
+    let bad = runs.iter().filter(|r| r.is_err()).count();
+    // A sanitizer's report says more than a difference between two runs.
+    let reported = runs.iter().position(|r| match r {
+        Err(RunFailure::Exited { stderr, .. }) => sanitizer_words::reported(stderr),
+        _ => false,
+    });
+    if reported.is_none() {
+        if let Some(words) = repeat::test_varies(&runs, true) {
+            return Ok(Check {
+                name: "sanitizers".into(),
+                passed: false,
+                detail: words,
+            });
+        }
+    }
+    let run = runs.swap_remove(reported.unwrap_or(0));
+    let mut check = sanitizer_words::check(runner, bin, run.map(|run| run.out))?;
+    if check.passed {
+        check.detail += &repeat::passed_tail(of);
+    } else if bad < of {
+        check.detail += &format!("\non {bad} of {of} runs; the others ended well");
+    }
+    Ok(check)
+}
+
+/// The check of one run of the test program linked with the Rust against
+/// one linked with the C.
+fn driver_check(name: &str, c: &repeat::Run, rs: &repeat::Run) -> Check {
+    match (c, rs) {
+        (Ok(c), Ok(rs)) => driver_diff_check(name, c, rs),
+        (c, rs) => run_failure_check(name, c.as_ref().err(), rs.as_ref().err()),
+    }
 }
 
 /// A failed check for a run where at least one side did not exit cleanly
@@ -1975,14 +2120,14 @@ pub(crate) fn sanitizer_check(
 /// found a real C-baseline SIGBUS exactly this way.
 fn run_failure_check(
     name: &str,
-    c_side: Result<RunOutput, RunFailure>,
-    candidate: Result<RunOutput, RunFailure>,
+    c_side: Option<&RunFailure>,
+    candidate: Option<&RunFailure>,
 ) -> Check {
     let mut parts: Vec<String> = Vec::new();
-    if let Err(e) = &c_side {
+    if let Some(e) = c_side {
         parts.push(format!("C-side run failed: {e}"));
     }
-    if let Err(e) = &candidate {
+    if let Some(e) = candidate {
         parts.push(format!("candidate run failed: {e}"));
     }
     Check {
@@ -3255,11 +3400,8 @@ mod tests {
     fn timeouts_of_built_binaries_become_failed_checks() {
         let check = run_failure_check(
             "differential-driver",
-            Ok(RunOutput {
-                stdout: b"fine".to_vec(),
-                stderr: Vec::new(),
-            }),
-            Err(RunFailure::TimedOut {
+            None,
+            Some(&RunFailure::TimedOut {
                 secs: 120,
                 stdout_len: 80_412,
                 ending: "\"nest n=64 obj=1 len=385 ok=1\"".into(),
@@ -3277,8 +3419,8 @@ mod tests {
 
         let both = run_failure_check(
             "x",
-            Err(RunFailure::Failed("boom".into())),
-            Err(RunFailure::TimedOut {
+            Some(&RunFailure::Failed("boom".into())),
+            Some(&RunFailure::TimedOut {
                 secs: 3,
                 stdout_len: 0,
                 ending: String::new(),

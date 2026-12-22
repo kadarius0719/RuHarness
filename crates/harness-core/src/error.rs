@@ -77,6 +77,21 @@ pub enum Error {
         /// green record needs `loosening` unless this is not green).
         replayed_outcome: String,
     },
+    /// A recorded attempt's last files, judged again, do not give the same
+    /// result on every run: its record is what the judge saw then, and the
+    /// judge would not say it now. Not an [`Error::Diverged`]: nothing is
+    /// wrong with the record or its traces, and the way on is a repair told
+    /// what varied, not a new sample.
+    #[error(
+        "attempt {attempt} was recorded green, but its result is not the same on every run (the \
+         record itself is intact, and was left untouched): {words}"
+    )]
+    Varies {
+        /// The attempt id.
+        attempt: String,
+        /// The failed check's name and detail.
+        words: String,
+    },
     /// Another harness command holds the ledger's writer lock
     /// (docs/CLI-HARDENING.md §1). `holder` is the record it wrote — `None`
     /// when it had not written one yet.
