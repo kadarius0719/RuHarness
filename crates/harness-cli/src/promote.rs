@@ -489,12 +489,18 @@ pub(crate) fn promote_attempt(
                 id,
                 verdict,
             )
+        })
+        .map(|held| {
+            if let Some(words) = &held.not_asked {
+                out(format!("promote: {words}"));
+            }
+            held.verdict
         });
     // And, from before there was a list of that, what a check of the try, of
     // another sample of its question, or the repair asked for because of it,
     // keeps: whatever it says, a try it speaks of is not accepted.
     let in_place = match in_place {
-        Ok(v) if v.green => match harness_llm::seen_to_vary(ledger, record, &v) {
+        Ok(v) if v.green => match harness_llm::seen_to_vary(ledger, record, (&p.crate_dir, &v)) {
             Ok(Some(words)) => {
                 let (name, detail) = words.split_once(": ").unwrap_or(("", &words));
                 Ok(

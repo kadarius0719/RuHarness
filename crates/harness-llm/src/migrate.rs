@@ -2505,7 +2505,8 @@ impl Stage for MigrateStage<'_> {
             &of.toolchain,
             &of.dependencies,
             ctx.features,
-        );
+        )
+        .of_crate(&candidate)?;
         Ok(Judged {
             wrote_candidate: true,
             failure,
@@ -7833,7 +7834,8 @@ int add(int a, int b) { return a + b; }\n";
             "{err}"
         );
         let ledger = Ledger::new(fx.target.root.clone());
-        let varied = |verdict: &Verdict| crate::seen_to_vary(&ledger, &seed, verdict).unwrap();
+        let dir = repair.attempt_dir.join("candidate");
+        let varied = |v: &Verdict| crate::seen_to_vary(&ledger, &seed, (&dir, v)).unwrap();
         assert_eq!(varied(&green()), Some(words));
         let mut others = green();
         others.inputs.toolchain[0] = "rustc 2".into();
@@ -7865,7 +7867,8 @@ int add(int a, int b) { return a + b; }\n";
         );
         // Nor does what puts a try in its place by itself (`promote`).
         let ledger = Ledger::new(fx.target.root.clone());
-        let words = crate::seen_to_vary(&ledger, &first.record, &green()).unwrap();
+        let dir = first.attempt_dir.join("candidate");
+        let words = crate::seen_to_vary(&ledger, &first.record, (&dir, &green())).unwrap();
         assert!(words.is_some_and(|w| w.starts_with("differential-driver: ")));
     }
 
@@ -7928,6 +7931,7 @@ int add(int a, int b) { return a + b; }\n";
                     &ledger, UNIT, &candidate, None, verdict,
                 )
                 .unwrap()
+                .verdict
             };
             assert!(!held(green()).green);
             let mut others = green();
@@ -13727,6 +13731,61 @@ int add(int a, int b) { return a + b; }\n";
             ),
             other => panic!("expected Diverged, got {other}"),
         }
+    }
+
+    /// Rust seen to vary beside one text of the harness's own module is
+    /// judged anew once the harness mended that module: the program that
+    /// varied is not the one that runs now.
+    #[test]
+    fn what_varied_beside_an_older_module_of_the_harness_is_judged_anew() {
+        let fx = fixture("varied-module");
+        let facts = memory_facts(&fx);
+        let run = |judge: FakeOracle| {
+            let (provider, _) = scripted("anthropic", true, vec![good()]);
+            let params = MigrateParams {
+                as_built: None,
+                layouts: None,
+                requester: None,
+                answer_key: None,
+                provider: &provider,
+                model: "m",
+                max_tokens: 4096,
+                max_repairs: 0,
+                traces_dir: &fx.traces,
+                retry: true,
+                attempt: None,
+                steer: None,
+            };
+            run_migration(
+                &params,
+                &judge,
+                &fx.target,
+                &facts,
+                &fx.plan,
+                fx.unit(),
+                &[],
+            )
+            .unwrap()
+        };
+        let red = run(oracle(vec![rust_varies()]));
+        let again = run(oracle(vec![green()]));
+        assert_eq!(results(&again.record), [("translate", "oracle")]);
+        // As an earlier harness kept it, whose module had another text.
+        let now =
+            harness_core::rust_varied::modules_digest(&red.attempt_dir.join("candidate")).unwrap();
+        let then = hash::bytes_hash(b"another");
+        let list = Ledger::new(fx.target.root.clone()).rust_found_to_vary_path(UNIT);
+        for path in [
+            list,
+            red.attempt_dir.join("varied.json"),
+            again.attempt_dir.join("varied.json"),
+        ] {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains(&now), "{}: {text}", path.display());
+            std::fs::write(&path, text.replace(&now, &then)).unwrap();
+        }
+        let anew = run(oracle(vec![green()]));
+        assert_eq!(results(&anew.record), [("translate", "green")]);
     }
 
     /// The module's items as the prompt lists them, read from the constant,

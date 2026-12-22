@@ -33,6 +33,12 @@ pub struct Finding {
     /// program, the tools and the linked pieces
     /// ([`crate::verdict::judged_by`]).
     pub inputs: String,
+    /// The digest of the harness's own modules beside them
+    /// ([`modules_digest`]): once the harness mends one, the program that
+    /// varied is not the one that would run. Left out when there are none;
+    /// it then holds beside any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub modules: String,
     /// The check that saw it.
     pub check: String,
     /// What it said.
@@ -42,6 +48,39 @@ pub struct Finding {
     /// The try whose files they were, where the check knew it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<String>,
+}
+
+/// What a finding holds for: one Rust, judged with the same.
+#[derive(Debug, Clone, Copy)]
+pub struct Of<'a> {
+    /// [`Finding::files`].
+    pub files: &'a str,
+    /// [`Finding::inputs`].
+    pub inputs: &'a str,
+    /// [`Finding::modules`].
+    pub modules: &'a str,
+}
+
+/// The digest of the modules the harness itself wrote into the crate in
+/// `dir` ([`crate::worth_knowing::HARNESS_MODULES`]), by their names; empty
+/// when it holds none.
+pub fn modules_digest(dir: &Path) -> Result<String, Error> {
+    let mut modules = Vec::new();
+    for name in crate::worth_knowing::HARNESS_MODULES {
+        let path = dir.join("src").join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) => modules.push((name, crate::hash::bytes_hash(&bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::io(path, e)),
+        }
+    }
+    if modules.is_empty() {
+        return Ok(String::new());
+    }
+    // Strings: nothing here can fail to serialize.
+    Ok(crate::hash::bytes_hash(
+        &serde_json::to_vec(&modules).unwrap_or_default(),
+    ))
 }
 
 /// The digest of a piece's Rust: `logic` and `ffi`, the texts of its
@@ -60,6 +99,24 @@ fn digest_of_crate(dir: &Path) -> Option<String> {
 }
 
 impl Finding {
+    /// Whether `of` is not accepted for it: one that names no module of the
+    /// harness's holds beside any.
+    fn holds_for(&self, of: Of<'_>) -> bool {
+        let modules = match self.modules.is_empty() {
+            true => "",
+            false => of.modules,
+        };
+        self.is_of(Of { modules, ..of })
+    }
+
+    fn is_of(&self, of: Of<'_>) -> bool {
+        (
+            self.files.as_str(),
+            self.inputs.as_str(),
+            self.modules.as_str(),
+        ) == (of.files, of.inputs, of.modules)
+    }
+
     /// `<check>: <detail>`.
     pub fn words(&self) -> String {
         format!("{}: {}", self.check, self.detail)
@@ -76,40 +133,35 @@ impl Finding {
     }
 }
 
-/// What was seen to vary of the Rust `files` ([`files_digest`]) of `unit`
-/// when it was judged with `inputs` ([`crate::verdict::judged_by`]). A list
-/// that cannot be read is an error: a finding is never dropped in silence.
-pub fn known(
-    ledger: &Ledger,
-    unit: &str,
-    files: &str,
-    inputs: &str,
-) -> Result<Option<Finding>, Error> {
+/// What was seen to vary of the Rust `of` of `unit`. A list that cannot be
+/// read is an error: a finding is never dropped in silence.
+pub fn known(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<Option<Finding>, Error> {
     let (_, found) = read(&ledger.rust_found_to_vary_path(unit))?;
-    Ok((found.into_iter()).find(|f| f.files == files && f.inputs == inputs))
+    Ok(found.into_iter().find(|f| f.holds_for(of)))
 }
 
-/// Add that `check` (its name and its words) saw the Rust `files` of `unit`
-/// vary when it was judged with `inputs`; nothing when the list says so of
-/// the two already. The caller holds the writer lock.
+/// Add that `check` (its name and its words) saw the Rust `of` of `unit`
+/// vary; nothing when the list says so of it already. The caller holds the
+/// writer lock.
 pub fn add(
     ledger: &Ledger,
     unit: &str,
-    (files, inputs): (&str, &str),
+    of: Of<'_>,
     (check, detail): (&str, &str),
     attempt: Option<&str>,
 ) -> Result<(), Error> {
     let path = ledger.rust_found_to_vary_path(unit);
     let (mut text, found) = read(&path)?;
-    if found.iter().any(|f| f.files == files && f.inputs == inputs) {
+    if found.iter().any(|f| f.is_of(of)) {
         return Ok(());
     }
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
     let line = serde_json::to_string(&Finding {
-        files: files.to_string(),
-        inputs: inputs.to_string(),
+        files: of.files.to_string(),
+        inputs: of.inputs.to_string(),
+        modules: of.modules.to_string(),
         check: check.to_string(),
         detail: detail.to_string(),
         on: crate::ledger::now_utc().chars().take(10).collect(),
@@ -127,36 +179,82 @@ pub fn add(
     crate::ledger::write_atomic(&path, text.as_bytes())
 }
 
+/// A verdict as [`held_to_what_varied`] takes it.
+#[derive(Debug)]
+#[must_use]
+pub struct Held {
+    /// The verdict to store and to go by.
+    pub verdict: Verdict,
+    /// Said when the list was not asked, for the crate does not hold the two
+    /// files it is known by there: the verdict is then no proof that nothing
+    /// was seen to vary.
+    pub not_asked: Option<String>,
+}
+
 /// `verdict`, a check of the crate in `dir` as the Rust of `unit`, as it is
 /// to be taken: what it saw vary is added to the list, and one that passes is
 /// red when the list knows better. `attempt` is the try the crate came from.
+/// The caller says [`Held::not_asked`].
 pub fn held_to_what_varied(
     ledger: &Ledger,
     unit: &str,
     dir: &Path,
     attempt: Option<&str>,
     verdict: Verdict,
-) -> Result<Verdict, Error> {
+) -> Result<Held, Error> {
     let Some(files) = digest_of_crate(dir) else {
-        return Ok(verdict);
+        let not_asked = Some(format!(
+            "{unit}'s Rust has no {} and {} that can be read, the two files it is known by in the \
+             list of what an earlier check saw change from run to run \
+             (rust-found-to-vary.jsonl): the list was not asked, and nothing is added to it",
+            FILES[0], FILES[1]
+        ));
+        return Ok(Held { verdict, not_asked });
     };
+    let modules = modules_digest(dir)?;
     let inputs = verdict.inputs.judged_by();
+    let of = Of {
+        files: &files,
+        inputs: &inputs,
+        modules: &modules,
+    };
     let saw = (verdict.checks.iter()).find(|c| !c.passed && says_rust_varies(&c.detail));
     if let Some(saw) = saw {
-        let check = (saw.name.as_str(), saw.detail.as_str());
-        add(ledger, unit, (&files, &inputs), check, attempt)?;
+        add(ledger, unit, of, (&saw.name, &saw.detail), attempt)?;
     }
-    if !verdict.green {
-        return Ok(verdict);
-    }
-    Ok(match known(ledger, unit, &files, &inputs)? {
-        Some(found) => found.stands_against(verdict),
-        None => verdict,
+    let found = match verdict.green {
+        true => known(ledger, unit, of)?,
+        false => None,
+    };
+    Ok(Held {
+        verdict: match found {
+            Some(found) => found.stands_against(verdict),
+            None => verdict,
+        },
+        not_asked: None,
     })
 }
 
-/// The file's text and its lines; no file is none.
+/// The file's text and its lines; no file is none. An error says the way
+/// out: without the file every finding in it is gone.
 fn read(path: &Path) -> Result<(String, Vec<Finding>), Error> {
+    read_lines(path).map_err(|e| {
+        let said = match e {
+            Error::Parse { message, .. } => message,
+            Error::Io { source, .. } => source.to_string(),
+            other => other.to_string(),
+        };
+        Error::parse(
+            path,
+            format!(
+                "{said}. This is the list of what a check saw change from run to run, and the \
+                 piece's Rust is not accepted without asking it. Put that file back as it was (git)"
+            ),
+        )
+    })
+}
+
+fn read_lines(path: &Path) -> Result<(String, Vec<Finding>), Error> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(Error::io(path, e)),
@@ -209,7 +307,11 @@ mod tests {
                 ],
             )
         };
-        let held = |v: Verdict| held_to_what_varied(&ledger, "u", &dir, Some("a-1"), v).expect("v");
+        let held = |v: Verdict| {
+            let held = held_to_what_varied(&ledger, "u", &dir, Some("a-1"), v).expect("v");
+            assert_eq!(held.not_asked, None);
+            held.verdict
+        };
         write("// one\n");
         assert!(held(verdict("same", true, "c")).green);
         assert!(!ledger.rust_found_to_vary_path("u").exists());
@@ -229,11 +331,33 @@ mod tests {
         assert!(held(verdict("same", true, "c")).green);
         write("// one\n");
         assert!(!held(verdict("same", true, "c")).green);
-        // A list that cannot be read stops the command.
+        // With a module of the harness's beside them it is another program,
+        // and once that module is mended another one again.
+        let cmem = dir.join("src/cmem.rs");
+        std::fs::write(&cmem, "// first\n").expect("cmem");
+        assert!(!held(verdict("same", true, "c")).green, "seen without any");
+        write("// three\n");
+        assert!(held(verdict("same", true, "c")).green);
+        held(verdict(&words, false, "c"));
+        assert!(!held(verdict("same", true, "c")).green);
+        std::fs::write(&cmem, "// mended\n").expect("cmem");
+        assert!(held(verdict("same", true, "c")).green);
+        std::fs::remove_file(&cmem).expect("cmem");
+        // A crate written by hand another way is not known by the list, and
+        // that is said.
+        std::fs::rename(dir.join("src/ffi.rs"), dir.join("src/lib.rs")).expect("rename");
+        let v = verdict("same", true, "c");
+        let other = held_to_what_varied(&ledger, "u", &dir, None, v).expect("v");
+        let said = other.not_asked.expect("said");
+        assert!(other.verdict.green && said.contains("the list was not asked"));
+        std::fs::rename(dir.join("src/lib.rs"), dir.join("src/ffi.rs")).expect("rename");
+        // A list that cannot be read stops the command, and says the way out.
         std::fs::write(ledger.rust_found_to_vary_path("u"), "{}\n").expect("write");
         let v = verdict("same", true, "c");
         let err = held_to_what_varied(&ledger, "u", &dir, None, v).expect_err("unreadable");
-        assert!(err.to_string().contains("line 1: "), "{err}");
+        let err = err.to_string();
+        assert!(err.contains("line 1: "), "{err}");
+        assert!(err.ends_with("Put that file back as it was (git)"), "{err}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

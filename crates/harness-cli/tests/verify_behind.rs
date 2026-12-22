@@ -163,6 +163,14 @@ fn two_pieces(tag: &str) -> common::Scratch {
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let r = harness(&["verify", "u-util", "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    // Written by hand another way: no list says whether it was seen to vary,
+    // and the command says that.
+    assert!(
+        r.stdout
+            .contains("verify: u-util's Rust has no src/logic.rs and src/ffi.rs"),
+        "{}",
+        r.stdout
+    );
     common::Scratch::new(t)
 }
 

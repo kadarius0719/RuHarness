@@ -219,6 +219,11 @@ pub(crate) struct JudgedUnder {
     /// however far the checks got. Empty in a file written before it was kept.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     inputs: String,
+    /// Digest of the harness's own modules beside a piece's Rust
+    /// ([`harness_core::rust_varied::modules_digest`]); empty without any,
+    /// and in a file written before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    modules: String,
     /// The person's features ("" without a usable features file): like
     /// `beside`, for a failure's words alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -242,8 +247,26 @@ impl JudgedUnder {
             .unwrap_or_default();
         JudgedUnder {
             inputs: judged_by((unit_source, driver), toolchain, dependencies),
+            modules: String::new(),
             features: features.to_string(),
             beside: String::new(),
+        }
+    }
+
+    /// The same, of the Rust in the crate `dir`.
+    pub(crate) fn of_crate(self, dir: &Path) -> Result<JudgedUnder, Error> {
+        Ok(JudgedUnder {
+            modules: harness_core::rust_varied::modules_digest(dir)?,
+            ..self
+        })
+    }
+
+    /// What the piece's list keeps of the Rust `files` judged under this.
+    fn listed<'a>(&'a self, files: &'a str) -> harness_core::rust_varied::Of<'a> {
+        harness_core::rust_varied::Of {
+            files,
+            inputs: &self.inputs,
+            modules: &self.modules,
         }
     }
 
@@ -406,6 +429,7 @@ impl Varied {
                 t.files == turn.files
                     && (!t.files.is_empty() || t.response_hash == turn.response_hash)
                     && t.under.inputs == turn.under.inputs
+                    && t.under.modules == turn.under.modules
             };
             if !self.turns.iter().any(same) {
                 self.turns.push(turn);
@@ -441,6 +465,10 @@ impl VariedTurn {
     /// features have no part in it. An entry from before its inputs were kept
     /// has them in the judge's record beside it; one without either holds.
     fn holds(&self, now: &JudgedUnder) -> bool {
+        if !self.under.modules.is_empty() && self.under.modules != now.modules {
+            // The harness mended its own part of the program since.
+            return false;
+        }
         if !self.under.inputs.is_empty() {
             return self.under.inputs == now.inputs;
         }
@@ -483,8 +511,8 @@ fn words_of_a_note(note: &str) -> &str {
 }
 
 /// What the tries' own records hold of the files `record`, a finished try at
-/// a piece's Rust, ended with having been seen to vary, while what `verdict`
-/// rests on beside them is the same: `<check>: <words>`, as any sample of its
+/// a piece's Rust, ended with having been seen to vary, while what `verdict`,
+/// a check of the crate in `dir`, rests on beside them is the same: `<check>: <words>`, as any sample of its
 /// question keeps it, or as the note of the repair asked for because of it
 /// does. A check that passes does not undo it, so nothing that accepts the
 /// try may. For what an earlier harness saw: since 2026-12-22 the piece's own
@@ -492,7 +520,7 @@ fn words_of_a_note(note: &str) -> &str {
 pub fn seen_to_vary(
     ledger: &Ledger,
     record: &AttemptRecord,
-    verdict: &harness_core::Verdict,
+    (dir, verdict): (&Path, &harness_core::Verdict),
 ) -> Result<Option<String>, Error> {
     let spec = &emission::MIGRATE_SPEC;
     let of = &verdict.inputs;
@@ -514,7 +542,8 @@ pub fn seen_to_vary(
         let under = JudgedUnder {
             inputs: of.judged_by(),
             ..JudgedUnder::default()
-        };
+        }
+        .of_crate(dir)?;
         let dir = harness_core::waiting::record_dir(ledger, record);
         let attempts_dir = dir.parent().unwrap_or(&dir);
         let varied = Varied::load_with_samples(attempts_dir, &record.id)?;
@@ -574,7 +603,7 @@ pub(crate) fn list_what_varies(
     let Some(saw) = failed_check_that(&failure.evidence, says_rust_varies) else {
         return Ok(());
     };
-    let of = (files, under.inputs.as_str());
+    let of = under.listed(files);
     harness_core::rust_varied::add(ledger, &record.unit, of, saw, Some(&record.id))
 }
 
@@ -589,7 +618,7 @@ pub(crate) fn known_to_vary(
     let Some(now) = under else {
         return Ok(None);
     };
-    harness_core::rust_varied::known(ledger, unit, files, &now.inputs)
+    harness_core::rust_varied::known(ledger, unit, now.listed(files))
 }
 
 /// Whether a failed check in `evidence` says that the test program printed

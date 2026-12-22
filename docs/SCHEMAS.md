@@ -2776,15 +2776,18 @@ a check that passes, whatever became of the try that saw it: finished, dropped, 
 refused as too large, its question asked in other words since.
 
 ```json
-{"files":"blake3:…","inputs":"blake3:…","check":"differential-driver","detail":"the Rust does not give the same result on every run: 1 of 20 runs …","on":"2026-12-22","attempt":"a-…"}
+{"files":"blake3:…","inputs":"blake3:…","modules":"blake3:…","check":"differential-driver","detail":"the Rust does not give the same result on every run: 1 of 20 runs …","on":"2026-12-22","attempt":"a-…"}
 ```
 `files`: the digest of the Rust's own two files, `src/logic.rs` and `src/ffi.rs`, whatever a reply
-says around them and whatever the harness puts beside them. `inputs`: the digest of what they were
+says around them. `inputs`: the digest of what they were
 judged with (the C, the test program, the tools with the memory checker's switches, the linked
-pieces in any order: `harness_core::verdict::judged_by`). A line holds for the two together: with
-another compiler or another linked piece the Rust is judged anew. `check`, `detail`: the check that
-saw it and its words. `on`: the day (UTC). `attempt`: the try, where the check knew it. The same two
-digests are listed once.
+pieces in any order: `harness_core::verdict::judged_by`). `modules`: the digest of the harness's own
+modules beside them (`src/sys.rs`, `src/cmem.rs`, `src/layout.rs`: those the crate holds; left out
+when it holds none, and such a line holds beside any). A line holds for the three together: with another compiler, another linked
+piece, or a module a later harness mended, another program runs, and the Rust is judged anew.
+`check`, `detail`: the check that
+saw it and its words. `on`: the day (UTC). `attempt`: the try, where the check knew it. The same
+three digests are listed once.
 
 Written at the moment it is seen: by `migrate` for a reply it judges and for a finished try it
 checks again (one recorded green too: its record is never rewritten), by `verify` for the Rust in
@@ -2793,7 +2796,10 @@ before they accept anything, through one function (`harness_core::rust_varied::k
 try's own `varied.json` would answer the same question, the list answers; `varied.json` stays what
 the try's repair is asked with. `bench --recheck` accepts nothing and neither reads nor writes it. A
 project an earlier harness made has no list: there the tries' own files and the notes of their
-repairs are all that is known, as before. The reader is strict, as that of `found-to-vary.jsonl`.
+repairs are all that is known, as before. The reader is strict, as that of `found-to-vary.jsonl`, and
+its error says the way out: put that file back as it was (git). A crate without `src/logic.rs` and
+`src/ffi.rs` (one written by hand another way) is not known by this list: `verify` says in one line
+that the list was not asked, and adds nothing to it.
 
 ### ruled-out.jsonl (2026-12-21)
 
@@ -3385,13 +3391,15 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   - **What an entry is tied to.** `inputs`: the digest of the C, the test program, the toolchain
     (its entries name the memory checker's switches) and the linked pieces, in any order
     (`harness_core::verdict::judged_by`, which `Verdict::keeping_what_varied` compares too);
+    `modules`: the digest of the harness's own modules beside a piece's Rust, as in
+    `rust-found-to-vary.jsonl` (an entry without it holds beside any);
     `features`: the features' digest; `beside`: the rest of the program's C, or the planted bugs
     the person ruled out. Each is absent when empty. They do not depend on how far a check got,
     but for one: a linked piece whose Rust does not build that day is recorded otherwise, so what
     is judged then is of other inputs (and fails, for its test cannot be linked). An
     entry without `inputs` is one a rule refused before any judge ran, or an older one: in `turns`
     the judge's `record` beside it says what it was judged under.
-  - **`turns` holds while `inputs` are the same**, whatever the judge says that day: the turn
+  - **`turns` holds while `inputs` and `modules` are the same**, whatever the judge says that day: the turn
     stays failed, for a resumed, a new and a verified sample. With another compiler, another
     switch or another linked piece the turn is judged anew, and can pass; the entry stays, for the
     inputs it is of. (That speaks of the Rust. What was found of a test program is in

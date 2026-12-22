@@ -2377,13 +2377,17 @@ fn verify_outcome(
         let made_by = (!now.green)
             .then(|| harness_core::attempts::made_what_is_in_place(ledger, unit))
             .flatten();
-        now = harness_core::rust_varied::held_to_what_varied(
+        let held = harness_core::rust_varied::held_to_what_varied(
             ledger,
             unit_id,
             &dir,
             made_by.as_deref(),
             now,
         )?;
+        if let Some(words) = &held.not_asked {
+            out(format!("verify: {words}"));
+        }
+        now = held.verdict;
     }
     if let Some(earlier) = earlier.as_ref().filter(|_| now.green) {
         now = now.keeping_what_varied(earlier);
