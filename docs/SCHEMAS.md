@@ -5921,8 +5921,14 @@ lines, refusals and exit); without either, the run ends naming the command
 **Pieces in Rust that ask for something** (2026-12-21) are named wherever the run says it is
 done: at its start with nothing to move (`run: every piece is in Rust — nothing to move`), with
 `--list`, and at its end. One `verify --behind` takes: `run: 1 piece in Rust is not yet checked
-on the program as it stands: `harness verify --behind` checks it`, then `run:   u-mix — its test
-program was replaced since it was last checked`. One that needs something else first is left
+on the program as it stands: `harness verify --behind` checks it, and asks no model`, then
+`run:   u-mix — its test program was replaced since it was last checked`. A run that has pieces to
+move never re-checks those in Rust; it says that one line, without the pieces, after its
+`run: left out:` lines (so `--list` shows it) and again where it ends or stops, whatever the
+reason (only a Ctrl-C that ends the process at once prints nothing more). The number is what
+`verify --behind` would check, read from the same list; `; it passes over 1 more, and says why`
+follows when it would pass some over, and with none it would check the line is `run: 1 piece in
+Rust cannot be checked again yet: `harness verify --behind` says why`. With none behind, no line. One that needs something else first is left
 out, with its own `run: left out:` line. While a piece is behind, the end names that command in place of the export:
 `run: re-check first, then the program can be written: …`. While the newest check of a piece ended
 with no verdict (and nothing else is missing), the run writes no program either, and its last

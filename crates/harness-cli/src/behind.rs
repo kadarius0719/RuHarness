@@ -42,6 +42,30 @@ impl Behind {
         self.due.is_empty() && self.passed_over.is_empty()
     }
 
+    /// How many pieces a re-check would check now and the one command that
+    /// does it, in one line, for `run`; how many it would pass over comes
+    /// with it. `None` when no piece is behind.
+    pub fn line(&self, tool: Option<&str>) -> Option<String> {
+        let (due, over) = (self.due_line(tool), self.passed_over.len());
+        if over == 0 {
+            return due;
+        }
+        Some(match due {
+            Some(due) => format!("{due}; it passes over {over} more, and says why"),
+            None => format!(
+                "{} in Rust cannot be checked again yet: `{}` says why",
+                pieces(over),
+                harness_core::runtime_view::command_line("verify --behind", tool)
+            ),
+        })
+    }
+
+    /// The first part of [`Self::line`]: the pieces [`Self::due`] alone.
+    pub fn due_line(&self, tool: Option<&str>) -> Option<String> {
+        let line = harness_core::build_to::recheck_lines(0, self.due.len(), tool).pop()?;
+        Some(format!("{line}, and asks no model"))
+    }
+
     /// The line before the pieces [`Self::passed_over`], for `run` and
     /// `build`; `None` when there is none.
     pub fn waits_line(&self) -> Option<String> {
@@ -297,5 +321,42 @@ impl Attention<'_> {
         (pieces.iter())
             .map(|(unit, words)| Attention { unit, words })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One line whatever is behind, with the number a re-check would check
+    /// and, beside it, the number it would pass over.
+    #[test]
+    fn a_run_says_in_one_line_how_many_pieces_are_behind() {
+        let found = |due: usize, over: usize| Behind {
+            due: (0..due)
+                .map(|i| Due {
+                    unit: format!("u-{i}"),
+                    why: String::new(),
+                    test_program: None,
+                })
+                .collect(),
+            passed_over: vec![(String::new(), String::new()); over],
+            ..Behind::default()
+        };
+        assert_eq!(found(0, 0).line(None), None);
+        assert_eq!(
+            found(39, 0).line(Some("t-a")).unwrap(),
+            "39 pieces in Rust are not yet checked on the program as it stands: `harness verify \
+             --behind --tool t-a` checks them, and asks no model"
+        );
+        assert_eq!(
+            found(1, 2).line(None).unwrap(),
+            "1 piece in Rust is not yet checked on the program as it stands: `harness verify \
+             --behind` checks it, and asks no model; it passes over 2 more, and says why"
+        );
+        assert_eq!(
+            found(0, 1).line(None).unwrap(),
+            "1 piece in Rust cannot be checked again yet: `harness verify --behind` says why"
+        );
     }
 }

@@ -38,7 +38,7 @@ Every check passes: **GREEN**, and the command ends with exit code 0. Anything e
 memory_checker_defines = ["ZSTD_ASAN_DONT_POISON_WORKSPACE"]
 ```
 
-It goes to the builds with the memory checker and to no others: your program and its Rust are built as before. It may cost something: the checker may no longer see the memory your C marks for it. Only names go in (`NAME` or `NAME=1`), never a compiler option, never `NDEBUG` (your C's own assertions would go silent there), and no name that begins with an underscore (those belong to the compiler). The plan always shows the line of C beside the switch: read it first, since a name there may also be a platform's. Changing it makes earlier results out of date; `harness verify --behind` checks them again, and no model is asked.
+It goes to the builds with the memory checker and to no others: your program and its Rust are built as before. It may cost something: the checker may no longer see the memory your C marks for it. Only names go in (`NAME` or `NAME=1`), never a compiler option, never `NDEBUG` (your C's own assertions would go silent there), and no name that begins with an underscore (those belong to the compiler). The plan always shows the line of C beside the switch: read it first, since a name there may also be a platform's. Changing it makes earlier results out of date; `harness verify --behind` checks them again, and no model is asked. `harness run` does not do that by itself: it says how many there are, at its start and where it ends or stops, with that command.
 
 What follows from it:
 

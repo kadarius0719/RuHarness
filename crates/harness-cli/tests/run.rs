@@ -357,6 +357,98 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
     a_finished_program_says_which_pieces_still_ask_for_something(root);
 }
 
+/// A piece in Rust that is behind is said in one line by a run that has
+/// other pieces to move: at its start (so `--list` says it) and where it
+/// stops, for whatever reason. With none behind, the run prints what it
+/// always did.
+#[test]
+fn a_run_with_pieces_to_move_says_how_many_in_rust_are_behind() {
+    let tmp = TempDir::new("run-behind");
+    let root = tmp.path();
+    lay_out(root);
+    // u-mix moves; the run stops at u-fold's first question.
+    let mut stopped = run(root, &[]);
+    while waits(&stopped) && !root.join("migration/units/u-fold/driver-traces").exists() {
+        assert!(answer_all(root, Answer::Right) > 0);
+        stopped = run(root, &[]);
+    }
+    assert!(waits(&stopped), "{}{}", stopped.stdout, stopped.stderr);
+    let list = |root: &Path| {
+        let r = run(root, &["--list"]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        r.stdout
+    };
+    let clean = (list(root), run(root, &[]).stdout);
+    assert_eq!(
+        run_lines(&clean.0),
+        [
+            "run: would move 3 pieces, one after another, with external, model fixture-model:",
+            "run:   1. u-fold — its test program, then its Rust (a try waits for its answer)",
+            "run:   2. u-twist — its test program, then its Rust",
+            "run:   3. u-main — its Rust, judged as the whole program",
+            "run: nothing was run (--list)",
+        ]
+    );
+    let waiting = "run: piece 1 of 3, u-fold: waits for an answer — write it as the lines above \
+                   say, then run the same command again: harness run --provider external --model \
+                   fixture-model";
+    assert_eq!(
+        run_lines(&clean.1),
+        [
+            "run: 3 pieces to move, one after another, with external, model fixture-model",
+            "run: Ctrl-C stops it; run the same command again to go on from there",
+            "run: piece 1 of 3, u-fold: its test program",
+            waiting,
+        ]
+    );
+
+    // u-mix's test program is replaced: its Rust was never checked with it.
+    let driver = root.join("migration/units/u-mix/driver.c");
+    let text = std::fs::read_to_string(&driver).unwrap();
+    common::write(
+        &driver,
+        &text.replacen("int main(", "/* new */ int main(", 1),
+    );
+    let r = harness_in(root, &["gen-driver", "u-mix", "--measure-again"]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    let line = "run: 1 piece in Rust is not yet checked on the program as it stands: `harness \
+                verify --behind` checks it, and asks no model";
+    // The same output with the line where it belongs, and nothing else.
+    let with_line = |clean: &str, before: &[&str]| -> String {
+        (clean.lines())
+            .map(|l| match before.iter().any(|b| l.starts_with(b)) {
+                true => format!("{line}\n{l}\n"),
+                false => format!("{l}\n"),
+            })
+            .collect()
+    };
+    assert_eq!(list(root), with_line(&clean.0, &["run: nothing was run"]));
+    assert_eq!(
+        run(root, &[]).stdout,
+        with_line(&clean.1, &["run: piece 1 of 3, u-fold: its test"]) + line + "\n"
+    );
+
+    // A run that ends with pieces not moved says it too, once more.
+    assert!(answer_all(root, Answer::Blocked) > 0);
+    let runs = drive(root, Answer::Blocked);
+    let last = runs.last().unwrap();
+    assert_eq!(last.code, 10, "{}{}", last.stdout, last.stderr);
+    let lines = run_lines(&last.stdout);
+    let at: Vec<usize> = (lines.iter().enumerate())
+        .filter(|(_, l)| *l == line)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at.len(), 2, "{lines:?}");
+    let done = (lines.iter()).position(|l| l.starts_with("run: done in"));
+    assert!(at[0] < done.unwrap() && at[1] > done.unwrap(), "{lines:?}");
+
+    // The one command does it, and the line is gone.
+    let r = harness_in(root, &["verify", "--behind"]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    assert!(r.stdout.contains("verify: u-mix (1 of 1)"), "{}", r.stdout);
+    assert!(!list(root).contains("not yet checked"));
+}
+
 /// The status line of `unit` in `root`.
 fn status_line(root: &Path, unit: &str) -> String {
     let r = harness_in(root, &["state", "status"]);
@@ -414,7 +506,7 @@ fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
     );
     ok(&["gen-driver", "u-mix", "--measure-again"]);
     let waits = "run: 1 piece in Rust is not yet checked on the program as it stands: `harness \
-                 verify --behind` checks it";
+                 verify --behind` checks it, and asks no model";
     let why = "run:   u-mix — its test program was replaced since it was last checked";
     let list = run(root, &["--list"]);
     assert_eq!(list.code, 0, "{}{}", list.stdout, list.stderr);

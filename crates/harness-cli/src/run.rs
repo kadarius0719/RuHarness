@@ -235,7 +235,7 @@ fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String
 /// command would pass over, each with what it waits for; and those whose
 /// test program could not be measured, which ask for nothing.
 fn say_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
-    for line in harness_core::build_to::recheck_lines(0, behind.due.len(), tool) {
+    if let Some(line) = behind.due_line(tool) {
         out(format!("run: {line}"));
     }
     for piece in &behind.due {
@@ -249,6 +249,22 @@ fn say_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
     }
     for (unit, why) in &behind.unmeasured {
         out(format!("run: {unit}: {why}"));
+    }
+}
+
+/// That pieces in Rust are behind, in one line; nothing when none is.
+fn count_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
+    if let Some(line) = behind.line(tool) {
+        out(format!("run: {line}"));
+    }
+}
+
+/// The same where a run stops early: read anew, since the pieces it moved
+/// may have put others behind. What cannot be read is not counted: the
+/// reason the run stops is what must be said.
+fn count_behind_now(target: &TargetArg, tool: Option<&str>) {
+    if let Ok(behind) = crate::behind::read(target) {
+        count_behind(tool, &behind);
     }
 }
 
@@ -335,19 +351,21 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         for line in left_out_lines(&ctx, &rp.left_out) {
             out(line);
         }
+        let behind = crate::behind::read(&args.target)?;
         if n == 0 {
-            let behind = crate::behind::read(&args.target)?;
             if behind.nothing_to_check() && rp.left_out.is_empty() {
                 out("run: every piece is in Rust and accepted".into());
             }
             say_behind(tool, &behind);
+        } else {
+            count_behind(tool, &behind);
         }
         out("run: nothing was run (--list)".into());
         return Ok(0);
     }
     crate::require_sandbox(args.allow_unsandboxed, "harness run")?;
+    let behind = crate::behind::read(&args.target)?;
     if n == 0 {
-        let behind = crate::behind::read(&args.target)?;
         if rp.left_out.is_empty() {
             out(if behind.nothing_to_check() {
                 "run: every piece is in Rust and accepted — nothing to move".into()
@@ -390,6 +408,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     for line in left_out_lines(&ctx, &rp.left_out) {
         out(line);
     }
+    count_behind(tool, &behind);
 
     let mut moved: Vec<String> = Vec::new();
     let mut not_moved: Vec<String> = Vec::new();
@@ -516,6 +535,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                         "run: stopped after the Rust of {NOT_MOVED_IN_A_ROW} pieces in a row \
                          could not be judged"
                     ));
+                    count_behind_now(&args.target, tool);
                     end(&moved, &not_moved, Some("not-judged-in-a-row"));
                     anyhow::bail!(
                         "the set-up is not the cause, and this is no verdict on that Rust: the \
@@ -556,6 +576,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     out(format!(
                         "run: stopped after {NOT_MOVED_IN_A_ROW} pieces in a row were not moved"
                     ));
+                    count_behind_now(&args.target, tool);
                     end(&moved, &not_moved, Some("not-moved-in-a-row"));
                     anyhow::bail!(
                         "when one piece after another is not moved, the setup is the likelier \
@@ -571,6 +592,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     }
                 }
                 report::shown(format!("{at}: {words}"));
+                count_behind_now(&args.target, tool);
                 end(&moved, &not_moved, Some(kind));
                 return Err(e);
             }
@@ -597,10 +619,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     // What comes next, from the records as the run leaves them.
     let (ctx, ledger, plan, facts) = read(&args.target)?;
     let after = plan_run::plan_run(&plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?, true);
+    // The pieces moved now may have changed what an earlier one was checked
+    // with.
+    let behind = crate::behind::read(&args.target)?;
     if after.taken.is_empty() && after.left_out.is_empty() {
-        // The pieces moved now may have changed what an earlier one was
-        // checked with.
-        let behind = crate::behind::read(&args.target)?;
         say_behind(ctx.tool.as_deref(), &behind);
         if !args.then_finish {
             return Ok(0);
@@ -612,8 +634,8 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 out(line);
             }
         }
+        count_behind(ctx.tool.as_deref(), &behind);
         if after.taken.is_empty() {
-            let behind = crate::behind::read(&args.target)?;
             if let Some(line) = export_goes_on(&ctx, &ledger, &args, &after.left_out, &behind) {
                 out(line);
             }
