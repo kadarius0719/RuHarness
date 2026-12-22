@@ -451,17 +451,6 @@ fn made_elsewhere_takes_no_piece_and_not_behind() {
 const NOTHING_ELSEWHERE: &str =
     "verify: nothing here was checked on another computer: there is nothing to re-check\n";
 
-/// Set `path`'s modification time long before any adoption: a verdict as
-/// a copy brings it along.
-fn age(path: &Path) {
-    std::fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
-        .unwrap();
-}
-
 /// A project copied with two verified pieces (u001 and u-util) and adopted
 /// for real (`--adopt`): the adoption and status lines name the one
 /// command; `verify --made-elsewhere` checks both in plan order, goes on
@@ -547,12 +536,16 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert_eq!(r.stdout, NOTHING_ELSEWHERE, "{}", r.stderr);
 
-    // The Rust mended, and both verdicts made elsewhere again: both green
-    // in one go, in the events stream.
-    std::fs::write(&lib, &good).unwrap();
-    for unit in ["u001-katajainen", "u-util"] {
-        age(&c.join(format!("migration/units/{unit}/oracle-latest.json")));
-    }
+    // Another copy, whose Rust builds: both are green in one go, in the
+    // events stream.
+    let copy = copy.with_file_name(format!("verify-elsewhere-again-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&copy);
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_tree(&t, &copy);
+    let c = copy.canonicalize().unwrap();
+    let target = c.to_str().unwrap();
+    let r = harness(&["state", "status", "--target", target, "--adopt"]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let r = harness(&["--json", "verify", "--made-elsewhere", "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let events: Vec<serde_json::Value> = r

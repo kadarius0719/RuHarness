@@ -417,7 +417,16 @@ fn steer_and_override_on_zopfli() {
     let r = override_(&["--note", "a comment for the reviewer"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert_eq!(record(&unit_dir, &human_id)["outcome"], "green");
-    assert_eq!(std::fs::read_to_string(&attempt_json).unwrap(), finished);
+    // The same record, written later.
+    let mut again = record(&unit_dir, &human_id);
+    let mut first: serde_json::Value = serde_json::from_str(&finished).unwrap();
+    assert!(again["step"].as_u64() > first["step"].as_u64());
+    for one in [&mut again, &mut first] {
+        for number in ["step", "began"] {
+            one.as_object_mut().unwrap().remove(number);
+        }
+    }
+    assert_eq!(again, first);
     // §R2 6: a deny-scan red says why, and keeps what was submitted.
     let good_logic = hand.clone();
     std::fs::write(
